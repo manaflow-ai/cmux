@@ -23,6 +23,9 @@ public final class DaemonStore: StateResourceQueries {
     public internal(set) var workspaces: [WorkspaceModel] {
         get {
             workspaceListReads &+= 1
+            #if DEBUG
+            Self.onWorkspaceListRead?(self)
+            #endif
             access(keyPath: \.workspaces)
             return workspaceList
         }
@@ -34,6 +37,11 @@ public final class DaemonStore: StateResourceQueries {
             adoptUnread(from: old)
         }
     }
+    #if DEBUG
+    /// Counts workspace-list reads by the task under test and its children.
+    @TaskLocal package static var onWorkspaceListRead: (@MainActor @Sendable (DaemonStore) -> Void)?
+    #endif
+
     @ObservationIgnored var workspaceList: [WorkspaceModel] = []
     @ObservationIgnored public internal(set) var workspaceListReads = 0 // tests: one read per daemon a pass (68046daecf)
     /// The list when the overlay lifted (writes held until it is back); nil otherwise.
