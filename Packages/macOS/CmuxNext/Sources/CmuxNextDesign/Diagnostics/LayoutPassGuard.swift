@@ -132,6 +132,8 @@ public final class LayoutPassGuard {
 
     /// The launch's first window layout pass by view class (`LayoutPassGuard+FirstPass.swift`).
     public var onFirstPass: (([String: Double]) -> Void)?
+    /// A launch harness is collecting subclass overrides in the first window's layout pass.
+    public var timesFirstPassOverrides = false
     var firstPass = FirstPassTiming()
 
     /// Clears the counts and reports (`debug.layers` `reset`, stress runs).
@@ -163,6 +165,7 @@ public final class LayoutPassGuard {
 
     private func dropLeakedWindowLayouts() {
         if !windowLayouts.isEmpty { windowLayouts.removeAll() }
+        resetFirstPassAttribution()
     }
 
     /// Layout calls of one view in one window layout above which the window
@@ -289,7 +292,34 @@ public final class LayoutPassGuard {
         let selector = #selector(NSView.layout)
         guard let method = class_getInstanceMethod(NSView.self, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
-        method_setImplementation(method, imp_implementationWithBlock(override(calling: original, selector)))
+        method_setImplementation(method, imp_implementationWithBlock(override(calling: original, selector, countsLayout: true)))
+    }
+
+    struct LayoutOverride {
+        let method: Method
+        let original: IMP
+
+        func restore() { method_setImplementation(method, original) }
+    }
+
+    /// Times the effective overrides already present in the window tree. The methods are shared by class, so
+    /// install each once, including methods inherited by multiple views, and exclude the permanent base hook.
+    func wrapLayoutOverrides(in window: NSWindow) -> [LayoutOverride] {
+        let selector = #selector(NSView.layout)
+        guard let base = class_getInstanceMethod(NSView.self, selector), let content = window.contentView else { return [] }
+        var seen: Set<Method> = [base]
+        var views = [content.superview ?? content]
+        var installed: [LayoutOverride] = []
+        while let view = views.popLast() {
+            views.append(contentsOf: view.subviews)
+            guard let method = class_getInstanceMethod(object_getClass(view), selector),
+                  seen.insert(method).inserted else { continue }
+            let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
+            let replacement = imp_implementationWithBlock(Self.override(calling: original, selector, countsLayout: false))
+            installed.append(LayoutOverride(method: method, original: method_setImplementation(method, replacement)))
+        }
+        // Keep the once-per-launch trampolines alive: a caller could have fetched an IMP before restoration.
+        return installed
     }
 
     private static func swizzleWindowLayout() {
@@ -302,13 +332,18 @@ public final class LayoutPassGuard {
     /// Built outside the main actor so the block carries no isolation
     /// check: AppKit lays out on the main thread, and a view laid out
     /// elsewhere is passed through uncounted.
-    private nonisolated static func override(calling original: Layout, _ selector: Selector) -> @convention(block) (NSView) -> Void {
+    private nonisolated static func override(calling original: Layout, _ selector: Selector,
+                                             countsLayout: Bool) -> @convention(block) (NSView) -> Void {
         { view in
             guard Thread.isMainThread else { return original(view, selector) }
             let began = CACurrentMediaTime()
             original(view, selector)
-            let ended = CACurrentMediaTime()
-            MainActor.assumeIsolated { LayoutPassGuard.shared.laid(view, began: began, ended: ended) } // main-proof: checked above
+            MainActor.assumeIsolated { // main-proof: checked above
+                let guardian = LayoutPassGuard.shared
+                guardian.attributeLayout(view, began: began)
+                // Only the base implementation feeds the loop detector and existing pass counts.
+                if countsLayout { guardian.record(view) }
+            }
         }
     }
 
