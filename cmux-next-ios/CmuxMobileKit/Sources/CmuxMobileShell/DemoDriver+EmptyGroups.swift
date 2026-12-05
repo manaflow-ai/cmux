@@ -31,7 +31,7 @@ extension DemoDriver {
     /// Folds or opens one group of `macID` as a tap on its header does, empty or not.
     private func toggleGroupFold(_ groupID: String, on macID: String) {
         let creator = shell.creator
-        guard let group = creator.foldableGroups(on: macID).first(where: { $0.id == groupID }) else { return }
+        guard let group = (creator.shownGroups(on: macID) + creator.emptyGroups(on: macID)).first(where: { $0.id == groupID }) else { return }
         withAnimation(.smooth) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
     }
 }

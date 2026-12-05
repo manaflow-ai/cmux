@@ -42,15 +42,12 @@ public final class WorkspaceGroupFolds: @unchecked Sendable {
     }
 
     /// Collapse or expand the group on this phone only. Saved at once; nothing goes to the Mac.
-    /// Returns whether the phone's fold changed.
-    @discardableResult
-    public func set(macID: String, groupID: String, collapsed: Bool) -> Bool {
+    public func set(macID: String, groupID: String, collapsed: Bool) {
         let key = Self.key(macID: macID, groupID: groupID)
-        return lock.withLock {
-            guard map[key] != collapsed else { return false }
+        lock.withLock {
+            guard map[key] != collapsed else { return }
             map[key] = collapsed
             write(map)
-            return true
         }
     }
 
