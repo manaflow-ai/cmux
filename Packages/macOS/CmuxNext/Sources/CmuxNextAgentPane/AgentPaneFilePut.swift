@@ -1,7 +1,7 @@
 public import Foundation
 
 /// Why a file the person dropped into a chat whose agent runs on an ssh peer (acpmux peering, a
-/// chat named `huge-blue/<name>`) did not reach that machine (``AgentPaneHostProviding/putFile(sessionId:name:data:)``).
+/// chat named `a fleet host/<name>`) did not reach that machine (``AgentPaneHostProviding/putFile(sessionId:name:data:)``).
 public nonisolated enum AgentPaneFilePutFailure: Error, Equatable, Sendable {
     /// This Mac's acpmux or the peer's takes no files (a build from before `_acpmux/file_put`), or
     /// the host has no acpmux: the chat takes no uploads and the composer keeps its own note.

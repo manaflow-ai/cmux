@@ -11,7 +11,7 @@ public import Observation
 /// The agent chats running on other machines, in the sidebar (Leo 2026-10-24: "it should just be
 /// able to show me, say on my sidebar, right? Like we already discussed this, like with the cloud
 /// icon, the group where, you know, on a different machine or whatever, there's the other agent
-/// sessions"). One group per acpmux peer this Mac's daemon mirrors (huge-blue, big-red, cmux16…):
+/// sessions"). One group per acpmux peer this Mac's daemon mirrors (a fleet host, a fleet host, a fleet host…):
 /// a header row with the cloud icon, the machine's name and its live chats' count, folded by
 /// default; unfolded, its live chats newest first, a page at a time. A click on a chat opens its
 /// chat in a tab (the Priority view's path), never a terminal and never a new workspace. A peer

@@ -74,7 +74,7 @@ final class CEFHostedPageView: NSView {
 
     /// cmux-ad m81: the page's top-left corner stays on this view's top-left corner, whatever size the fork's root has in
     /// a frame. The fork sizes its root to the page window (`adoptDisplayLayers`), and that size and this view's size do
-    /// not show in the same frame (cmux21, 120 Hz: the root showed the next spring frame's height while the pane showed
+    /// not show in the same frame (a fleet host, 120 Hz: the root showed the next spring frame's height while the pane showed
     /// this one's). Held by its bottom-left corner in this unflipped view, the page moved as a whole by the difference in
     /// each such frame of a split, then back. Held by its top-left corner, a size that differs only cuts or uncovers the
     /// page's bottom edge, beside the page's backdrop, as the trailing edge already does. The layer host's position is

@@ -6,7 +6,7 @@ import Testing
 
 /// `ScaleKeeper` puts the content-less layers of a Home tab's trees at the tab's scale. Each engine change asked it to
 /// walk every tree of every tab, and a key in the field is an engine change: at a 3,000-character draft the walk was
-/// about 0.3 ms of each key's main-thread work (cmux21 `sample`, 300 keys; a1250, 2026-11-20). A key that keeps the
+/// about 0.3 ms of each key's main-thread work (a fleet host `sample`, 300 keys; a1250, 2026-11-20). A key that keeps the
 /// field's frame changes only the compose layers (the window view's commit touches no row), so it asks for the compose
 /// tree alone. The real Home view over the mock owner, in an offscreen window.
 @MainActor @Suite(.serialized) struct HomeKeyScaleWalkTests {

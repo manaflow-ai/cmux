@@ -306,7 +306,7 @@ inline std::vector<std::pair<std::string, std::string>> PageResponseHeaders(cons
 // Every agent chat is the same site, and the fork runs one renderer per site for cmux pages
 // (`cmux-process-per-site-schemes`), so a key typed in one chat waited on that renderer's main
 // thread behind every other chat's stream work (key to the page's listener p95 31-37 ms on
-// cmux20-bench while the app's main thread was mostly idle). Chromium keys that one renderer by the
+// a fleet host while the app's main thread was mostly idle). Chromium keys that one renderer by the
 // whole SiteInfo, which includes the document's cross-origin isolation (WebExposedIsolationInfo): a
 // document answered with `Cross-Origin-Opener-Policy: same-origin` and
 // `Cross-Origin-Embedder-Policy: credentialless` is cross-origin isolated, so it goes to the site's

@@ -6,14 +6,14 @@ import Foundation
 public nonisolated struct AcpmuxPeerList: Sendable {
     /// One peer as the daemon lists it.
     public struct Peer: Hashable, Sendable {
-        /// The peer's acpmux name (`huge-blue`), the `peer` its mirrored sessions carry.
+        /// The peer's acpmux name (`a fleet host`), the `peer` its mirrored sessions carry.
         public let name: String
         /// The daemon's link to it is up.
         public let connected: Bool
         /// The machine's resources from the link's last reading (`health` on the peer row, read
         /// every 60 s by the daemon); nil for a build that does not report them or before the first.
         public let resources: Resources?
-        /// Where the daemon reaches it (`ssh://cosmic-gray`); nil when the row names none.
+        /// Where the daemon reaches it (`ssh://a fleet host`); nil when the row names none.
         public let url: String?
         /// The SF Symbol of the kind of device it is (`macmini`, `server.rack`), as the peer
         /// reported it (`health.deviceSymbol`, cmux-device-kind); nil from an older build.

@@ -5,7 +5,7 @@ import Foundation
 /// Every agent chat is `cmux-page://cmux.agent/`, and the fork runs one renderer per site for cmux pages
 /// (`CEFSwitches.processPerSitePageSchemes`, a memory decision: 100 chats held 107 renderers and 17.5 GB
 /// before). A key typed in one chat then waited on that renderer's main thread behind every other chat's
-/// stream work: key to the page's listener p95 31-37 ms on cmux20-bench while the app's main thread was
+/// stream work: key to the page's listener p95 31-37 ms on a fleet host while the app's main thread was
 /// mostly idle.
 ///
 /// The most recently focused agent chat is named to the shim (`cmux_shim_page_own_renderer`), which answers

@@ -62,7 +62,7 @@ set -euo pipefail
 # test-src and test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
 # IOS_LIVE_ROOT), `slot-take` takes no new slot (exit 3, as when every slot is held, so the client goes on to the next
 # host; a holder still renews hers), `test-start` starts no run (exit 3) and the warm keeper starts no build.
-# aws-m4pro-7, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
+# A pair host, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
 # whose df says nothing readable (Linux df has no -g) keeps no floor. The disk cap (disk_py, by warm_tick) keeps a cold
 # build from starting over the floor and ending under it.
 #
@@ -72,7 +72,7 @@ set -euo pipefail
 # slot of the host. A local miss reads the fleet's component store and the R2 seed (no token: reads need none) and waits
 # for a fleet step already building that key; a slot never uploads or claims a key (that takes a step's CI_JOB_DIR and
 # job id, which a slot never has). A miss builds in the cache's warm cargo targets, not in each checkout's
-# cmux-next-ios/rust/target (about 9 GiB a checkout, removed). aws-m4pro-1, 2026-12-04: every slot build said
+# cmux-next-ios/rust/target (about 9 GiB a checkout, removed). A pair host, 2026-12-04: every slot build said
 # "ios-ffi cache: off" and built the FFI cold, 1982-4259 s each.
 #
 # Build slots (IOS_LIVE_BUILD_SLOTS, default a quarter of the host's cores, at least 1): at most that many builds at once
@@ -80,7 +80,7 @@ set -euo pipefail
 # and phone-build, a pair's Mac app, and a test run's compiles (xcodebuild build, build-for-testing, test; cargo build,
 # run, test; through shims on the run's PATH). Each holds one flock of IOS_LIVE_ROOT/logs/build.N.lock while it runs;
 # test-without-building and the simulator runs take none. A build that finds every slot held says so in one line and
-# waits; a test run counts that wait in its wait_s. aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once
+# waits; a test run counts that wait in its wait_s. A pair host (14 cores, 6 slots), 2026-12-04: six cold builds at once
 # held its load average at 600-1000.
 base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
 slot="${IOS_LIVE_SLOT:-}"
@@ -135,7 +135,7 @@ warm_cap_every=1800
 cap_owner=ios-live-disk-cap
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
-# AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
+# AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (a pair host,
 # 2026-12-01: `pair tap` was "axe: command not found", and brew there refused for an old Command Line Tools).
 axe_version=2.2.0
 axe_sha256=456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922
@@ -161,7 +161,7 @@ below_floor() {
 # may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
 floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
 
-# A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
+# A test run's end (test-start, _test-run, test-status). A pair host, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
 # run died, and its EXIT trap could not write tests/ID/rc either (".../rc: No space left on device"). With no rc,
 # test-status said "running" for good and `ios-live test` polled for 30-60 min; three agents read it as a slot hung in
@@ -211,8 +211,8 @@ test_run_last_line() {
 }
 # The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
 # fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
-# tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
-# cmux10s-mac-mini (~/.bun had 1.3.6; the fleet tools had 1.4.4).
+# tagged Mac build stopped at "need bun 1.4.4 or newer" on a pair host (1.4.4 in ~/.bun, not on PATH) and on
+# A pair host (~/.bun had 1.3.6; the fleet tools had 1.4.4).
 if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
 # No fleet tools folder (a laptop, the tests) must not stop the script: ls fails there and pipefail would end it.
 fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
@@ -414,10 +414,10 @@ checkout() {
     fi
   fi
   # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
-  # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
+  # pair at "the tip" was built at whatever the tip was days ago (a pair host, 2026-12-01: 6470c206, before --hold).
   if [[ "$ref" == "origin/$branch" ]]; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
-    # A host mirror that stopped fetching still answers with its old tip (cmux11s-mac-mini, 2026-12-01: its LAN source
+    # A host mirror that stopped fetching still answers with its old tip (a pair host, 2026-12-01: its LAN source
     # was down from 14:40Z, and its pair rebuilt a tip that no longer compiled): when GitHub's tip differs, from GitHub.
     # GitHub not answering (the tip read or its fetch) is said, never read as no tip; the build then goes on from this
     # checkout's origin/$branch.
@@ -612,7 +612,7 @@ build_shims() {
 
 # test_proof SUMMARY: why a run that exited 0 proves nothing (printed), or nothing. A step that ran prints its header and
 # its build line; a test run, test results from an xcresult with at least one test run; shots, its screens line.
-# cmux10s-mac-mini, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): a ref whose sim script sourced a
+# A pair host, 2026-12-04 (runs 20261204T140113Z-59596, 20261204T140634Z-6446): a ref whose sim script sourced a
 # lib file the commit lacks exited 0 in 1-3 s under /bin/bash 3.2 (a failed `source` under set -e with an EXIT trap
 # exits 0), and `ios-live test` reported a pass with no build and no test.
 test_proof() { python3 -I -c '
@@ -644,7 +644,7 @@ elif head.group(1) == "shots" and not re.search(r"^- screens: \d+ s$", text, re.
 
 # The test device: iPhone 17 Pro, unless the run names one (device=NAME) or its scene picks one (appstore=). Named, so
 # cmux-next-ios-sim.sh takes the newest runtime that has it: its fallback, the newest runtime's first iPhone, was the
-# two-display iPhone Duo on cmux10s-mac-mini (2026-12-04: its newest runtime, iOS 27.2 iPhone19,4, lists only that).
+# two-display iPhone Duo on a pair host (2026-12-04: its newest runtime, iOS 27.2 iPhone19,4, lists only that).
 test_device="iPhone,17,Pro"
 # device_say DEVICE: "iPhone 17 Pro, iOS 27.2 (24B8117)", the device type and runtime the run gets, by
 # scripts/ci/ios_sim_runtime.py of this slot's test tree (else its app checkout); the bare name when neither is there.
@@ -670,7 +670,7 @@ print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$
 ffi_stamp() { git -C "$src" ls-files -s cmux-next-ios/rust | git hash-object --stdin; git -C "$src" diff HEAD -- cmux-next-ios/rust | git hash-object --stdin; }
 build_ffi() {
   [[ -x "${CARGO_HOME:-$HOME/.cargo}/bin/rustup" ]] && PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
-  # A fleet Mac's rustup is Homebrew's (cmux33, 2026-11-29: ~/.cargo/bin empty), and a reach command's PATH has no
+  # A fleet Mac's rustup is Homebrew's (a pair host, 2026-11-29: ~/.cargo/bin empty), and a reach command's PATH has no
   # /opt/homebrew/bin, so a cache miss died with "this host has no rustup". Appended, as cmux-next-ios-sim.sh does.
   command -v rustup >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
   local stamp xcf="$src/cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
@@ -737,7 +737,7 @@ has_live_code() {
 
 # A slot keeps its DerivedData across bases, and Xcode keys an explicit .pcm by its compile arguments without checking
 # its input headers: when a binary target's pin moves (same header path, same arguments) the old .pcm is reused and
-# clang refuses it. cmux11s-mac-mini slot 2, 2026-12-04: the GhosttyNextKit pin moved (d4b0f4a7; ghostty.h 89704 ->
+# clang refuses it. A pair host slot 2, 2026-12-04: the GhosttyNextKit pin moved (d4b0f4a7; ghostty.h 89704 ->
 # 91746 bytes, both dated 1980-01-01 as the release zip has them) and every `ios-live up` there failed for 12 h on
 # "ghostty.h has been modified since the module file .../SwiftExplicitPrecompiledModules/GhosttyNextKit-*.pcm was
 # built". A build killed mid-write or a full disk leaves "is not a valid module file". The signs and the folders are
@@ -1045,7 +1045,7 @@ supervise_one() {
 }
 
 # Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
-# cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
+# cap first: a relaunch on a loaded host can take 40 min (a pair host, 2026-12-04: 2303611 ms), and the cap must not
 # wait behind it (its trim runs detached).
 supervise_all() {
   local d n
@@ -1080,15 +1080,15 @@ sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] 
 
 # --- the disk cap (supervisor_version 6) -----------------------------------------------------------------------------
 # The Data floor stops new work only once a host is under it, and a cold slot build that started over it takes 25-50 GiB
-# more (src, test-src, test-dd): on 2026-12-04 cmux10s-mac-mini refilled 25 GiB within 30 min of a cleanup, and
-# aws-m4pro-1 reached 0 bytes free and its test runs died on ENOSPC. A client older than #74522 also sends warm 6/600
+# more (src, test-src, test-dd): on 2026-12-04 a pair host refilled 25 GiB within 30 min of a cleanup, and
+# A pair host reached 0 bytes free and its test runs died on ENOSPC. A client older than #74522 also sends warm 6/600
 # with every take, which host.conf keeps, so the warm keeper rebuilt up to six slots per tip move. An old client runs
 # its own host.sh for slot-take and test-start, so the cap lives in the launchd supervisor (which only a copy with a
 # higher supervisor_version replaces), and it acts through what every host.sh honours, the slot's lease/owner.json:
 #   - warm_tick keeps at most warm_cap_slots (2) slots warm, at most one start per warm_cap_every (1800) s, whatever
 #     host.conf or the env says;
 #   - room: how many cold slot builds the volume takes now, (free - floor) / IOS_LIVE_COLD_SLOT_GIB (default 35: a full
-#     slot on cmux11s-mac-mini, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot someone
+#     slot on a pair host, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot someone
 #     took in the last 90 min that is still growing (not up, and no test run of theirs has ended). A warm build starts
 #     only with room for one, and this host.sh's slot-take takes a slot that is not up only with room for one;
 #   - disk_cap_tick holds free slots under the lease owner ios-live-disk-cap: every free slot while the host is under
@@ -1109,7 +1109,7 @@ base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 LOG_BASE = base
 '"$lease_log_py"'
 now = time.time()
-# A hold outlives a supervise pass: one app relaunch held a pass for 38 min on cmux11s-mac-mini (2026-12-04), and a
+# A hold outlives a supervise pass: one app relaunch held a pass for 38 min on a pair host (2026-12-04), and a
 # 10 min hold lapsed meanwhile. It is renewed once under 90 min is left, and released as soon as there is room.
 PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 2 * 3600, 90 * 60, 2 * 3600
 stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -1434,7 +1434,7 @@ cmd="${1:-status}"; shift || true
 
 # The supervisor and what it starts (the warm keeper's builds and test runs, the disk cap's trim) keep a floor of at
 # least 40 GiB whatever host.conf says: the last take's client may have sent a lower one, 0, or none (a client older
-# than the floor drops min_free_gib from host.conf; cmux11s-mac-mini, 2026-12-04). Only their own env lowers it (tests).
+# than the floor drops min_free_gib from host.conf; a pair host, 2026-12-04). Only their own env lowers it (tests).
 case "$cmd" in
   supervise|_warm-one|_disk-trim)
     if [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]]; then
@@ -1599,7 +1599,7 @@ except Exception: print(0)' "$root/state.json")" ;;
       pair-e2e) [[ -f "$signin_file" ]] || die "pair-e2e needs this host's agent session: ios-live signin $(hostname -s)" ;;
       *) die "test runs cmux-next-ios-sim.sh test, shots, build or pair-e2e (got ${args[0]:-nothing})" ;;
     esac
-    # A run grows test-src and test-dd; under the Data floor it would fill the volume (cmux10s-mac-mini, 2026-12-04: a
+    # A run grows test-src and test-dd; under the Data floor it would fill the volume (a pair host, 2026-12-04: a
     # UI test's app install found no space and xcodebuild retried it for 58 min, no test run).
     ! below_floor || floor_refuse "no test run here"
     # The device (test_device unless the run names one), said before the id: the client prints it first.
@@ -1670,7 +1670,7 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
         rc=1; printf -- '- ios-live: exit 1, no proof of a run: %s\n' "$why" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
       fi
     fi
-    # A full Data volume shows only deep in the step log, and SUMMARY.md said "exit status: 1" (cmux12s-mac-mini,
+    # A full Data volume shows only deep in the step log, and SUMMARY.md said "exit status: 1" (a pair host,
     # 2026-12-04, run 20261204T165817Z-70282): say it where test-summary reads first (the step log's tail with no SUMMARY).
     if grep -q "No space left on device" "$tdir/step.log" 2>/dev/null; then
       below_floor || true
@@ -1861,7 +1861,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
     # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on
-    # cmux11s-mac-mini, 2026-12-01): one more build after clearing them, as cmux-next-ios-sim.sh does for dd-test.
+    # A pair host, 2026-12-01): one more build after clearing them, as cmux-next-ios-sim.sh does for dd-test.
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
@@ -1875,7 +1875,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
         fi
       fi
       # The clear's refusal or failure goes to the log: hidden, a refused mac-dd left the same stale module for
-      # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
+      # the second build (a pair host's pair 1, 2026-12-05).
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
         >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
@@ -1889,7 +1889,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     tag="${1:?}"; cd "$src"
     {
       # Every build, not only when a submodule is missing: `checkout` moves the tree with `git checkout`, which
-      # leaves a submodule where it was. cmux10s-mac-mini pair 1 kept ghostty-next at dc2b974 while the tip's
+      # leaves a submodule where it was. A pair host pair 1 kept ghostty-next at dc2b974 while the tip's
       # gitlink moved to eec9bac (2026-12-04 22:3xZ): cmux-tui failed on GHOSTTY_TERMINAL_SCREEN_DIGEST_VERSION
       # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
       # At the gitlink already, this fetches nothing.
@@ -1934,8 +1934,8 @@ PLIST
     mv "$plist.tmp" "$plist"
     domain="gui/$(id -u)"
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    # bootout returns before the old job is gone; a bootstrap then fails with "5: Input/output error" (cmux10s-mac-mini
-    # and cmux11s-mac-mini, 2026-12-01: the pair stayed down until a hand retry loaded it). Wait for it, then retry.
+    # bootout returns before the old job is gone; a bootstrap then fails with "5: Input/output error" (a pair host
+    # and a pair host, 2026-12-01: the pair stayed down until a hand retry loaded it). Wait for it, then retry.
     for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl print "$domain/$label" >/dev/null 2>&1 || break; sleep 1; done
     loaded=""
     for _ in 1 2 3 4 5; do
@@ -1979,7 +1979,7 @@ PLIST
     [[ -n "$pair" ]] || die "pair-take needs IOS_LIVE_PAIR"
     owner="${1:?pair-take OWNER [MIN]}"
     # A pair that is not up (building, or its hold failing) is skipped like a held one, so `ios-live pair` goes on to
-    # one that answers (2026-12-01: it took aws-m4pro-7/1 mid-build while two pairs were up); your own lease renews.
+    # one that answers (2026-12-01: it took a pair host mid-build while two pairs were up); your own lease renews.
     if [[ "${IOS_LIVE_PAIR_TAKE_DOWN:-}" != 1 && "$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" != "$owner" ]] \
       && ! bash "$self" pair-status 2>/dev/null | grep -q '"up": true'; then
       echo "ios-live: pair $pair is not up (building or restarting; ios-live pair list)" >&2; exit 3
@@ -2025,7 +2025,7 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-
     echo "pair $pair: building and starting at the tip, detached (log $root/logs/reset.log; \`ios-live pair list\` says up)" ;;
   video)  # video SECONDS OUT.mp4: the device's screen for SECONDS (1-120), H.264 (read-only)
     secs="${1:-10}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 120 )) || die "video SECONDS (1-120)"
-    # On a full Data volume simctl records nothing and says nothing (cmux12s-mac-mini, 2026-12-04 16:58Z: a 0 B video).
+    # On a full Data volume simctl records nothing and says nothing (a pair host, 2026-12-04 16:58Z: a 0 B video).
     # Under video_min_free GiB no recording starts, and an empty recording says when the disk is full.
     video_min_free=2
     below_floor || true
@@ -2076,7 +2076,7 @@ print(json.dumps({"pair": int(sys.argv[2]), "host": sys.argv[3], "up": up, "tag"
     out="${1:-$root/mac-shot.png}"; [[ "$out" == /* ]] || out="$PWD/$out"  # the app resolves --out from its own cwd
     # The app's own capture (`cmux window screenshot`, over its control socket): no Screen Recording grant, and it works
     # from a reach (ssh) session, where screencapture has no WindowServer ("could not create image from window",
-    # cmux10s-mac-mini, 2026-12-01). Private areas come back masked grey, as for any agent.
+    # A pair host, 2026-12-01). Private areas come back masked grey, as for any agent.
     sock="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("socket",""))' "$root/pair.json")"
     mac_app="$(state_get mac_app)"; rm -f "$out"
     env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin CMUX_NEXT_SOCKET_PATH="$sock" CMUX_QUIET=1 \

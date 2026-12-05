@@ -51,6 +51,10 @@ path = "tests/test_check_swift_acpmux_protocol.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_tailnet_names.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_team_hosts.py"
 lane = "linux-guard"
 

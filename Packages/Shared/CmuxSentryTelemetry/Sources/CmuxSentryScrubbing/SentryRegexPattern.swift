@@ -61,7 +61,7 @@ public struct SentryRegexPattern: Sendable {
     /// while later matches are spliced out. The splice works on UTF-16 offsets
     /// (`NSMutableString`), so each match costs its own length: turning every
     /// `NSRange` into a `String.Index` walked the string from the start, which
-    /// made a long string with many matches quadratic (cosmic-gray sample,
+    /// made a long string with many matches quadratic (a fleet host sample,
     /// 2026-11-21: `Substring.index(_:offsetBy:)` under the event scrubber).
     ///
     /// - Parameters:

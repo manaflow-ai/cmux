@@ -14,7 +14,7 @@ import Foundation
 /// A session a live tab already shows gets no second tab; the run answers that tab (a dead binding opens anew). Only a run that may change the view (the
 /// person's, or `focus: true`) selects and shows the tab; a script's run adds it and leaves the
 /// person's view as it is. Arguments: `session` (required), `host` (`chief:<home id>`: the session
-/// runs in this app's Chief home's acpmux; an acpmux peer's name such as `huge-blue`: its chat as
+/// runs in this app's Chief home's acpmux; an acpmux peer's name such as `a fleet host`: its chat as
 /// this Mac's acpmux mirrors it (`AgentPeerSession`); absent: this Mac's).
 enum AgentSessionTab {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {

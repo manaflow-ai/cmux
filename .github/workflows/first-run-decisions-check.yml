@@ -2,7 +2,7 @@ name: first run decisions check
 
 # Decisions before the composer, counted on the pull request that changes first run (goal first-run-one-screen,
 # cmuxterm-hq goals/first-run-one-screen.md: at most one decision screen before the composer on a fresh Mac's first
-# run). Until now only the nightly onboarding golden-path walk (cmuxterm-hq synthetic-probes, cmux24) judged it: one
+# run). Until now only the nightly onboarding golden-path walk (cmuxterm-hq synthetic-probes, a fleet host) judged it: one
 # sample a night after hours in its queue, 0/5 passing in the 24 h to 2026-11-30, and a failure that did not say which
 # screen counted. This counts it at the PR head in about 10 minutes, so the nightly walk only confirms.
 #

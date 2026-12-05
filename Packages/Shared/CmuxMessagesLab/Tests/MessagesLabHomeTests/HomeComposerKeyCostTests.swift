@@ -79,7 +79,7 @@ import Testing
     }
 
     /// A key that keeps the field's height moves no row and no scroll: it places no scroll thumb (each key found
-    /// the first visible row again for it, cmux21 `sample`, 3,000 characters).
+    /// the first visible row again for it, a fleet host `sample`, 3,000 characters).
     @Test func aKeyThatKeepsTheFieldPlacesNoThumb() async throws {
         let r = try await rig()
         defer { r.close() }
@@ -137,7 +137,7 @@ import Testing
     /// One long paragraph, the shape of a long prompt typed or pasted as one block: TextKit 2 lays out
     /// and draws a paragraph as one piece, so each key at its end laid out, measured the caret in and
     /// drew all of it again (typing-frame-bench.py home --prefill 3000, one paragraph: the key's own
-    /// work 2.9 ms empty, 7.5 to 10.3 ms at 3000 characters on cmux21, Lawrence 2026-11-20 "typing
+    /// work 2.9 ms empty, 7.5 to 10.3 ms at 3000 characters on a fleet host, Lawrence 2026-11-20 "typing
     /// still lags").
     @Test func aKeyAtTheEndOfOneLongParagraphCostsWhatAKeyInAShortOneDoes() async throws {
         let r = try await rig()
@@ -159,7 +159,7 @@ import Testing
 
     /// A key at the end of a long draft typesets none of it again for the field's height: the field's
     /// TextKit 1 layout already laid out the key's line, and the height takes its lines. The height
-    /// came from a second, plain CoreText measure of the draft's last lines on every key (cmux21
+    /// came from a second, plain CoreText measure of the draft's last lines on every key (a fleet host
     /// `sample`, 3,000 characters: 0.13 ms a key).
     @Test func aKeyTypesetsNothingAgainForTheFieldsHeight() async throws {
         let r = try await rig()

@@ -10,7 +10,7 @@ name: nightly-next tick
 # (green Release compile, published cmux-tui tree, fresh strings;
 # scripts/cmux-next/request-nightly-next.sh). The event path still starts builds
 # as soon as possible, and a 30-minute catch-up handles missed workflow events
-# (the dedicated builder Mac is cmux22, plans/cmux-next/nightly-builder-DESIGN.md).
+# (the dedicated builder Mac is a fleet host, plans/cmux-next/nightly-builder-DESIGN.md).
 # Main's promote job ignores
 # a request that does not move nightly-next forward, and the shared concurrency
 # group below keeps one tick running and the newest one waiting, so a burst of
