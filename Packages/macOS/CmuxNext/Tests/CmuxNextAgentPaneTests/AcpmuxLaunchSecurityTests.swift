@@ -117,6 +117,24 @@ struct AcpmuxLaunchSecurityTests {
         #expect(environment == nil)
     }
 
+    /// Crash reporting reads the daemon's panic log at launch, on the main thread: the log's home
+    /// is found without checking any code signature (issue 74458), and it is the home a trusted
+    /// resolve gives.
+    @Test func theLogHomeIsTheTrustedHomeWithoutTheSignatureCheck() throws {
+        let bin = URL(fileURLWithPath: "/App/bin", isDirectory: true)
+        let user = URL(fileURLWithPath: "/Users/test", isDirectory: true)
+        let trusted = try #require(AcpmuxEnvironment.resolve(
+            build: nil, bundledBinDirectory: bin, environment: [:], userHome: user, uid: 501,
+            isExecutable: { _ in true }, executableOverride: nil,
+            teamIdentifier: "TEAM123", isTrustedExecutable: { _, _ in true }))
+        let home = AcpmuxEnvironment.homeSkippingTrustCheck(
+            build: nil, bundledBinDirectory: bin, environment: [:], userHome: user, uid: 501, isExecutable: { _ in true })
+        #expect(home == trusted.home)
+        #expect(AcpmuxEnvironment.homeSkippingTrustCheck(
+            build: nil, bundledBinDirectory: bin, environment: [:], userHome: user, uid: 501, isExecutable: { _ in false }) == nil,
+                "no acpmux installed still means no daemon log to read")
+    }
+
     @Test func signedResolutionDefersItsPersonKeyUntilPeerEnrollment() throws {
         let environment = try #require(AcpmuxEnvironment.resolve(
             build: nil,
