@@ -35,17 +35,23 @@ struct WorkspaceColorPlaygroundSection {
     static let width: CGFloat = 240
 
     /// The sheet: one look per treatment.
+    /// Every style, then the two looks cmux.json picks apart from the Debug style: `workspaceColors.indicatorStyle` `fill`
+    /// and `sidebar.showColors` off, so a change to either still shows here.
     func section() -> SidebarStatesPlaygroundSection {
-        SidebarStatesPlaygroundSection(title: Strings.title, looks: ColorStyle.allCases.map(look))
+        let styles = ColorStyle.allCases.map { look($0 == .current ? "\($0.title) (app)" : $0.title, style: $0) }
+        let settings = [look("cmux.json: indicatorStyle fill", style: .current, indicator: .fill),
+                        look("cmux.json: showColors off", style: .current, showsColors: false)]
+        return SidebarStatesPlaygroundSection(title: Strings.title, looks: styles + settings)
     }
 
-    private func look(_ style: ColorStyle) -> SidebarStatesPlaygroundLook {
-        SidebarStatesPlaygroundLook(title: style == .current ? "\(style.title) (app)" : style.title) { root in
+    private func look(_ title: String, style: ColorStyle, indicator: WorkspaceColorIndicatorStyle = .leftRail,
+                      showsColors: Bool = true) -> SidebarStatesPlaygroundLook {
+        SidebarStatesPlaygroundLook(title: title) { root in
             let height = SidebarDensityTokens.rowHeight, pitch = height + 2
             let total = pitch * CGFloat(Self.rows.count)
             let frame = NSRect(x: 0, y: root.bounds.height - total, width: Self.width, height: total)
             var options = SidebarLayoutOptions()
-            options.colorStyle = style
+            (options.colorStyle, options.colorIndicator, options.showsColors) = (style, indicator, showsColors)
             for (index, sample) in Self.rows.enumerated() {
                 var ws = SidebarWorkspace(id: WorkspaceID("ws_color_\(index)"), title: sample.title,
                                           icon: sample.color.map(WorkspaceIcon.swatch), color: sample.color)

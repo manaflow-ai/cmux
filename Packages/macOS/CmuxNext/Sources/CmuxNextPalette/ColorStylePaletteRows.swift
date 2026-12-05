@@ -26,7 +26,7 @@ import CmuxNextDesign
             let title = "Tab/Workspace Color Style: \(style.title)"
             return PaletteItem(
                 id: "colorStyle:\(style.rawValue)", title: title, subtitle: style.summary,
-                accessory: style == active ? "Current" : nil,
+                accessory: style == active ? "In use" : nil,
                 symbol: style == active ? "checkmark" : "paintpalette", section: section,
                 keywords: keywords + [style.title.lowercased()],
                 primary: PaletteCommand(id: "run", title: title, symbol: "return", effect: .perform {
@@ -37,7 +37,7 @@ import CmuxNextDesign
         let galleries: [(id: String, title: String, subtitle: String, action: ActionID)] = [
             ("sidebar", "Tab/Workspace Color Style Gallery: Workspaces", "Every style's workspace rows, light and dark",
              "debug.sidebarStatesPlayground"),
-            ("tabs", "Tab/Workspace Color Style Gallery: Tabs", "Every style's tab bar (Tab Colors page)", "debug.tabBarPlayground"),
+            ("tabs", "Tab/Workspace Color Style Gallery: Tabs", "Opens the Tab Bar Playground: pick its Tab Colors page", "debug.tabBarPlayground"),
         ]
         items += galleries.map { gallery in
             PaletteItem(

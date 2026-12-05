@@ -32,13 +32,24 @@ extension VerticalTabListView {
         }
     }
 
-    /// The dot on the icon's corner (``TabColorMark/badge``).
-    func drawColorBadge(_ item: TabItem, iconFrame: CGRect, selected: Bool, alpha: CGFloat) {
+    /// The icon's color: today's look tints it, and so does a title-colored style on a row that draws no title.
+    func iconTint(_ item: TabItem, iconOnly: Bool) -> NSColor? {
+        let style = ColorStyle.tunable.value
+        guard style.tabMark == .icon || (style.tabMark == .title && iconOnly) else { return nil }
+        return item.tint?.styleColor(style.palette)
+    }
+
+    /// The dot on the icon's top trailing corner (``TabColorMark/badge``), ringed in the row's own fill so it reads off
+    /// the icon.
+    func drawColorBadge(_ item: TabItem, iconFrame: CGRect, selected: Bool, hovered: Bool, alpha: CGFloat) {
         let style = ColorStyle.tunable.value
         guard style.tabMark == .badge, let token = item.tint else { return }
         let side: CGFloat = 7
-        let dot = CGRect(x: iconFrame.maxX - side + 1.5, y: iconFrame.maxY - side + 1.5, width: side, height: side)
-        (selected ? Palette.selectionFill : Palette.windowBackground).withAlphaComponent(alpha).setFill()
+        let dot = CGRect(x: iconFrame.maxX - side + 1.5, y: iconFrame.minY - 1.5, width: side, height: side)
+        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+        let ground = GroupColor.ground(tokens)
+        let under = selected ? tokens.selectionFill : hovered ? tokens.hoverFill : nil
+        (under.map { $0.composited(over: ground) } ?? ground).withAlpha(1).nsColor.withAlphaComponent(alpha).setFill()
         NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
         token.styleColor(style.palette).withAlphaComponent(alpha).setFill()
         NSBezierPath(ovalIn: dot).fill()
@@ -50,9 +61,6 @@ extension VerticalTabListView {
         let style = ColorStyle.tunable.value
         guard style.tabMark == .title, let token = item.tint else { return text }
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        let ground = GroupColor.ground(tokens)
-        var surfaces = [ground, tokens.hoverFill.composited(over: ground).withAlpha(1)]
-        if selected { surfaces.append(tokens.selectionFill.composited(over: ground).withAlpha(1)) }
-        return token.textRGB(style.palette, tokens: tokens, on: surfaces).nsColor
+        return token.textRGB(style.palette, tokens: tokens, on: GroupColor.titleSurfaces(tokens, over: GroupColor.ground(tokens))).nsColor
     }
 }

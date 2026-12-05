@@ -103,6 +103,9 @@ public nonisolated struct WorkspaceRailLook: Hashable, Sendable {
         }
     }
 
+    /// The Dot style on a row whose leading slot holds a symbol, emoji or favicon: the dot after the name.
+    static let dotAfterTitle = WorkspaceRailLook(palette: .app, tag: true)
+
     /// Creates a look with the style fields.
     init(barWidth: CGFloat = 0, length: Length = .line, lead: CGFloat = 1.5, rounded: Bool = true, ink: Ink = .quiet,
          wash: CGFloat = 0, titleTint: CGFloat = 0, palette: ColorStylePalette, washShape: WashShape = .flat,

@@ -409,7 +409,7 @@ final class TabCell {
             }
             spinnerLayer?.colors = spinnerColors
             statusGlyphLayer?.colors = indicatorColors
-            let tint = colorStyle.tabMark == .icon ? item.tint?.markColor : nil
+            let tint = tintsIcon ? item.tint.map { $0.styleColor(colorStyle.palette) } : nil
             iconLayer.contents = iconImage(tint: tint ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
             applyColorMark()
             applySeparatorColor()
@@ -545,7 +545,6 @@ final class TabCell {
             iconX = Self.iconX(form: rest, pillWidth: bounds.width, metrics: m)
         }
         let iconFrame = CGRect(x: pixel(iconX), y: pixel(midY - iconSide / 2), width: iconSide, height: iconSide)
-        layoutColorMark(pill: backgroundLayer.frame, iconFrame: iconFrame, showsIcon: visibility.showsIcon)
         // Lawrence 2026-10-19: nothing but the favicon (or the tab's icon) draws in the leading
         // slot; the unread or status mark, the loading indicator and the other marks draw in the
         // trailing cluster (TabCell+TrailingMarks). A tab too narrow for its title has no
@@ -560,6 +559,8 @@ final class TabCell {
         iconLayer.bounds = CGRect(origin: .zero, size: iconFrame.size)
         iconLayer.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
         layoutHibernationRing(iconFrame: iconFrame, visible: showsIconArt)
+        // `bounds` is the pill before a folder tab's foot: a mark stays on the tab, never down in the card.
+        layoutColorMark(pill: bounds, iconFrame: iconFrame, showsIcon: showsIconArt)
         // A hover that gives an untitled tab's slot to the x fades the icon and its marks with the x (and back).
         let fadesStatus = animatesCloseChange && !onPath && m.hoverCloseSwap != .instant
         setStatusMark(iconLayer, shown: showsIconArt, was: iconLayer.opacity, animated: fadesStatus, landsShown: true)

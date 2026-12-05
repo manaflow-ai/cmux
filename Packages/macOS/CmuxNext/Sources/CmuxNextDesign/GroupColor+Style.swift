@@ -46,9 +46,20 @@ extension GroupColor {
         styleRGB(palette, tokens: tokens).fitted(contrast: surfaces.map { (on: $0, minimum: minimum) }, lighter: tokens.isDark)
     }
 
-    /// The opaque surface a sidebar row or tab sits on: the sidebar over the window.
+    /// The opaque surface a sidebar row sits on: the sidebar over the window.
     nonisolated public static func ground(_ tokens: ThemeTokens) -> ThemeRGB {
         tokens.sidebarBackground.composited(over: tokens.windowBackground.withAlpha(1)).withAlpha(1)
+    }
+
+    /// The opaque surface a tab in the strip sits on: the chrome over the window.
+    nonisolated public static func chromeGround(_ tokens: ThemeTokens) -> ThemeRGB {
+        tokens.chromeBackground.composited(over: tokens.windowBackground.withAlpha(1)).withAlpha(1)
+    }
+
+    /// Every surface a colored title can sit on over `ground`: the bare ground, hovered, multi-selected and selected.
+    /// A title fitted on all of them keeps one color through every state, at the contrast it promises on each.
+    nonisolated public static func titleSurfaces(_ tokens: ThemeTokens, over ground: ThemeRGB) -> [ThemeRGB] {
+        [ground] + [tokens.hoverFill, tokens.secondarySelectionFill, tokens.selectionFill].map { $0.composited(over: ground).withAlpha(1) }
     }
 
     /// ``styleRGB(_:tokens:)`` in the active theme scope (the app theme outside one).

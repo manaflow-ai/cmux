@@ -242,7 +242,12 @@ nonisolated extension SidebarLayoutOptions {
             // A Debug color style draws its own mark; the bare swatch would say the color twice.
             (content.rowColor, content.colorStyle, content.railLook) = (color, .leftRail, look)
             if case .swatch? = content.icon { content.icon = nil }
-        } else if colorStyle == .dot || colorIndicator == .dot {
+        } else if colorStyle == .dot, case .swatch? = content.icon {
+            // The Dot style: the swatch before the name says the color.
+        } else if colorStyle == .dot, let color = ws.color ?? ws.icon?.color {
+            // The Dot style on a row whose symbol, emoji or favicon takes the dot's slot: the dot follows the name.
+            (content.rowColor, content.colorStyle, content.railLook) = (color, .leftRail, .dotAfterTitle)
+        } else if colorIndicator == .dot {
             // The dot: the swatch icon says the color.
         } else if let color = ws.color ?? ws.icon?.color {
             // The rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.

@@ -97,8 +97,8 @@ extension VerticalTabListView {
         let size = metrics.iconSize
         let iconX = iconOnly ? frame.midX - size / 2 : frame.minX + metrics.padding
         let iconFrame = CGRect(x: pixel(iconX), y: pixel(frame.midY - size / 2), width: size, height: size)
-        drawIcon(item, in: iconFrame, tint: (ColorStyle.tunable.value.tabMark == .icon ? item.tint?.markColor : nil) ?? text, alpha: alpha)
-        drawColorBadge(item, iconFrame: iconFrame, selected: selected, alpha: alpha)
+        drawIcon(item, in: iconFrame, tint: iconTint(item, iconOnly: iconOnly) ?? text, alpha: alpha)
+        drawColorBadge(item, iconFrame: iconFrame, selected: selected, hovered: isHovered, alpha: alpha)
         let close = closeFrame(row).map(viewRect)
         // The hovered close replaces the status. Rows without a close keep their mark in place.
         if !(isHovered && close != nil), let badge = badgeColor(item) {

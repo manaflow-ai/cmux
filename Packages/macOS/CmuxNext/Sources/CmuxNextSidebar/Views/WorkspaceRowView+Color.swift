@@ -49,7 +49,7 @@ extension WorkspaceRowView {
                 : color.railColor(emphasized: emphasized, muted: look.ink == .muted, palette: look.palette)
             colorRail.layer?.backgroundColor = ink.withAlphaComponent(dim).cgColor
             if look.titleInk {
-                title.textColor = titleInk(color, palette: look.palette, emphasized: emphasized).withAlphaComponent(dim)
+                title.textColor = titleInk(color, palette: look.palette).withAlphaComponent(dim)
             } else if look.titleTint > 0, let tinted = title.textColor.blended(withFraction: look.titleTint, of: swatch) {
                 title.textColor = tinted
             }
@@ -70,13 +70,11 @@ extension WorkspaceRowView {
     }
 
     /// The title's ink in `color`: the palette's color with only its lightness moved until it reads at 4.5:1 on the
-    /// sidebar and, on a selected row, on the selection over it.
-    private func titleInk(_ color: GroupColor, palette: ColorStylePalette, emphasized: Bool) -> NSColor {
+    /// sidebar and on every state fill over it (hover, multi-selection or on screen, selection), so it never changes
+    /// as the row's state does.
+    private func titleInk(_ color: GroupColor, palette: ColorStylePalette) -> NSColor {
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        let ground = GroupColor.ground(tokens)
-        var surfaces = [ground, tokens.hoverFill.composited(over: ground).withAlpha(1)]
-        if emphasized { surfaces.append(tokens.selectionFill.composited(over: ground).withAlpha(1)) }
-        return color.textRGB(palette, tokens: tokens, on: surfaces).nsColor
+        return color.textRGB(palette, tokens: tokens, on: GroupColor.titleSurfaces(tokens, over: GroupColor.ground(tokens))).nsColor
     }
 
     /// Lays the bar out (``WorkspaceRailLook``): down the row inside its inset, or a short pill on the title's line
@@ -169,15 +167,17 @@ extension WorkspaceRowView {
         return tag
     }
 
-    /// Places the tag after the title's last glyph (at the title's end when it is clipped), on its line.
-    func layoutColorTag() {
+    /// Places the tag after the title's last glyph (at the title's end when it is clipped), on its line; it gives way,
+    /// as the other trailing marks do, when the hover controls starting at `coverStart` would meet it.
+    func layoutColorTag(coverStart: CGFloat?) {
         guard let tag = colorTagLayer else { return }
         let (side, gap) = Self.colorTagSize
-        let textEnd = title.frame.minX + min(title.intrinsicContentSize.width, max(0, title.frame.width - side - gap))
+        let visibleEnd = title.frame.maxX - title.trailingOcclusion
+        let textEnd = min(title.frame.minX + title.intrinsicContentSize.width, visibleEnd - side - gap)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tag.frame = NSRect(x: (textEnd + gap).rounded(), y: (title.frame.midY - side / 2).rounded(), width: side, height: side)
-        tag.isHidden = title.isHidden
+        tag.isHidden = title.isHidden || coverStart.map { tag.frame.maxX > $0 - Metrics.space1 } == true
         CATransaction.commit()
     }
 

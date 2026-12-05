@@ -10,6 +10,16 @@ extension TabCell {
     /// The style this cell draws a tab color in: the strip's (a playground row), else the Debug tunable.
     var colorStyle: ColorStyle { metrics.colorStyle ?? ColorStyle.tunable.value }
 
+    /// The icon takes the tab's color: today's look, or a title-colored style on a tab that draws no title (a pinned
+    /// tile, a tab too narrow for its name), which would otherwise show no color at all.
+    var tintsIcon: Bool {
+        switch colorStyle.tabMark {
+        case .icon: true
+        case .title: !visibility.showsTitle
+        default: false
+        }
+    }
+
     /// The mark's layer kind for this tab now; nil when it draws none (no color, or the icon or title carries it).
     private var drawnColorMark: TabColorMark? {
         guard item.tint != nil else { return nil }
@@ -42,8 +52,10 @@ extension TabCell {
         case .fill, .glass, .fade:
             mark.frame = pill
         case .badge:
+            // The icon's top trailing corner: its bottom trailing one holds the theme badge and a working spinner.
+            // The cell's geometry runs top-down (a folder tab's foot grows its pill's maxY into the card).
             let side: CGFloat = 7
-            mark.frame = CGRect(x: pixel(iconFrame.maxX - side + 1.5), y: pixel(iconFrame.maxY - side + 1.5), width: side, height: side)
+            mark.frame = CGRect(x: pixel(iconFrame.maxX - side + 1.5), y: pixel(iconFrame.minY - 1.5), width: side, height: side)
             mark.cornerRadius = side / 2
             mark.maskedCorners = Self.allCorners
             mark.isHidden = !showsIcon
@@ -57,11 +69,11 @@ extension TabCell {
     func applyColorMark() {
         guard let tint = item.tint else { return }
         let style = colorStyle, tokens = themeScope.tokens
+        let ground = GroupColor.chromeGround(tokens)
         if style.tabMark == .title {
-            let ground = GroupColor.ground(tokens)
-            var surfaces = [ground, tokens.hoverFill.composited(over: ground).withAlpha(1)]
-            if fillsSelection { surfaces.append(tokens.selectionFill.composited(over: ground).withAlpha(1)) }
-            titleLayer.foregroundColor = tint.textRGB(style.palette, tokens: tokens, on: surfaces).cgColor
+            // Fitted on the strip's own chrome and every state fill over it, so it holds 4.5:1 and one color.
+            guard visibility.showsTitle else { return }
+            titleLayer.foregroundColor = tint.textRGB(style.palette, tokens: tokens, on: GroupColor.titleSurfaces(tokens, over: ground)).cgColor
             return
         }
         guard let kind = drawnColorMark, let mark = colorMark?.layer else { return }
@@ -97,7 +109,8 @@ extension TabCell {
                 mark.borderColor = (color.blended(withFraction: 0.28, of: .black) ?? color).cgColor
             } else {
                 mark.borderWidth = 1.5
-                mark.borderColor = (fillsSelection ? tokens.selectionFill.composited(over: GroupColor.ground(tokens)) : GroupColor.ground(tokens)).cgColor
+                let under = fillsSelection ? tokens.selectionFill : isHovered ? tokens.hoverFill : nil
+                mark.borderColor = (under.map { $0.composited(over: ground) } ?? ground).withAlpha(1).cgColor
             }
         case .icon, .title:
             break
