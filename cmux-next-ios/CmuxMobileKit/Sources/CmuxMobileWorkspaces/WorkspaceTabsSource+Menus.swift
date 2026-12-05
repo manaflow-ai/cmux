@@ -39,14 +39,13 @@ extension WorkspaceTabsSource {
     }
 
     /// Reopen Saved Tab Group…: the Mac reopens it in this tab's pane; its tabs arrive with
-    /// the Mac's list.
+    /// the Mac's list (no toast: they are the answer).
     public func reopenSaved(_ saved: SavedTabGroup, besides id: TabsKitTab.ID) async {
         savedGroupsChooser = nil
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         if saved.isOpen { return show(SavedTabGroupAction.alreadyOpen) }
         do {
             try await creator.backend.reopenSavedTabGroup(saved, besides: tab, in: workspace)
-            show("Reopened \(saved.displayName).")
             CmuxMobileTheme.standard.haptics.success()
         } catch {
             savedGroupFailed(error, .reopen)
@@ -54,13 +53,12 @@ extension WorkspaceTabsSource {
     }
 
     /// Delete Saved Tab Group…: the record goes on the Mac; an open group stays, unpinned (the
-    /// Mac's list says so).
+    /// Mac's list says so). The chooser closing is the answer, as the Mac shows nothing.
     public func deleteSaved(_ saved: SavedTabGroup) async {
         savedGroupsChooser = nil
         guard let workspace, let creator else { return }
         do {
             try await creator.backend.deleteSavedTabGroup(saved, on: workspace.macID)
-            show("Deleted \(saved.displayName).")
         } catch {
             savedGroupFailed(error, .delete)
         }

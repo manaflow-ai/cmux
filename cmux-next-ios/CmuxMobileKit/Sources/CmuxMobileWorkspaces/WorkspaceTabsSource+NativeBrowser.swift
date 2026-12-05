@@ -25,7 +25,8 @@ extension WorkspaceTabsSource {
     /// Open on iPhone: the tab's page loads in this iPhone's own web view at the
     /// Mac's current address. The Mac's tab stays as it is (its stream pauses while
     /// hidden). A Mac `localhost:<port>` page opens here too when the Mac forwards
-    /// `localhost` (`LocalhostForwarder`); a `file:` page and the like stay mirrored.
+    /// `localhost` (`LocalhostForwarder`); a `file:` page and the like stay mirrored. No toast:
+    /// the page's toolbar and its Mirror from <Mac> say it is the phone's page.
     public func openOnPhone(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .browser, let mirror = mirrored(tab) else { return }
         let url = mirror.url ?? tab.url
@@ -34,7 +35,6 @@ extension WorkspaceTabsSource {
         native.open(tab: tab.id, macID: workspace?.macID, at: url)
         // The person's tap shows in this turn: the tab's toolbar reads the phone's page now.
         refreshTab(tab.id)
-        show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
     }
 
     /// Mirror from the Mac again. When the person browsed on the iPhone, the Mac's
@@ -52,15 +52,14 @@ extension WorkspaceTabsSource {
 
     /// A browser tab this iPhone just opened (New Browser Tab, a page's new-tab link,
     /// Open in New Tab, a terminal's Cmd-click): placed by Settings → Browser → Open New
-    /// Pages at once, so it shows where the rule says when it comes up. Says so when the
-    /// page lands on the phone.
-    func placeNewBrowserTab(_ tab: WorkspaceTab, announce: Bool) {
+    /// Pages at once, so it shows where the rule says when it comes up. Nothing is said: the
+    /// page itself shows where it is (Settings → Browser explains the rule).
+    func placeNewBrowserTab(_ tab: WorkspaceTab) {
         guard tab.kind == .browser else { return }
         let decision = native.place(tab: tab.id, macID: workspace?.macID ?? store.workspace(id: workspaceID)?.macID, url: tab.url)
         guard let decision else { return }
         placementLog.info("browser placement \(tab.id, privacy: .public): \(decision.target.rawValue, privacy: .public) (\(decision.reason.rawValue, privacy: .public))")
         refreshTab(tab.id)
-        if announce, let notice = decision.notice(macName: macName) { show(notice) }
     }
 
     /// Whether the tab's mirrored page can load in this iPhone's own web view (linked to its Mac):

@@ -149,7 +149,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(phone.url?.absoluteString == "https://example.com/mac", "the phone opens at the Mac's current page")
         #expect(try menuIDs(source).contains("browser.mirrorFromMac"))
         #expect(!(try menuIDs(source).contains("browser.openOnPhone")))
-        #expect(source.toastText?.contains("Sign-ins on") == true, "the person learns the Mac's sign-ins stay there")
+        #expect(source.toastText == nil, "the page's toolbar says it is the phone's; no toast")
         // The toolbar follows the phone's page.
         #expect(source.tabs.first { $0.id == tab }?.subtitle == "example.com")
 

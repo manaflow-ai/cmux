@@ -157,10 +157,10 @@ struct ShellView: View {
             Text("They'll get an email invitation to join.")
         }
         .onChange(of: shell.live?.followed) { _, followed in
-            guard let followed else { return }
-            // Followed to another team: the old team's screens close, as on a tap.
+            guard followed != nil else { return }
+            // Followed to another team: the old team's screens close, as on a tap. No toast: the
+            // list shows the team the Mac is in (the Mac says nothing either).
             shell.closeTeamScreens()
-            shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
         // Notification taps: open now, or once the Mac's tree places the tab.

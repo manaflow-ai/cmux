@@ -884,7 +884,8 @@ final class ShellModel {
         live?.retryConnection()
     }
 
-    /// Saves a team's color and emoji (and `PUT /prefs` when live).
+    /// Saves a team's color and emoji (and `PUT /prefs` when live). Silent: the color shows here
+    /// at once; a `PUT` that fails keeps it on this iPhone and goes to the log, not a toast.
     func saveAppearance(_ appearance: TeamAppearance, for team: Team) {
         guard let live else {
             store.setAppearance(appearance, for: team.id)
@@ -894,7 +895,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Saved on this iPhone only")
+                shellLog.error("team appearance kept on this iPhone only: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
