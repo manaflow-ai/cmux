@@ -101,7 +101,8 @@ import Testing
         failing.send(.target(nil))
         failLatency.flush()
         let failed = try #require(failSink.records.first { code($0, "op") == "total" })
-        #expect(number(failed, "timeout_count") == 1)
+        // The dial is retried at once, so more than one may have failed by the time the window is read.
+        #expect((number(failed, "timeout_count") ?? 0) >= 1)
         #expect(number(failed, "ok_count") == 0)
     }
 
