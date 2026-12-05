@@ -40,11 +40,47 @@ import Testing
     }
 
     @Test func aCapturedPageHasThePagesBeforeItOnTheStack() {
-        let all = SetupFlow.order.filter { $0 != .createTeam }
+        let all = SetupFlow.captureSteps(sellsPlans: true, permissions: false)
+        #expect(all == [.intro, .team, .pairMac, .notifications, .plan])
         #expect(SetupFlow.path(to: .intro, in: all) == [])
         #expect(SetupFlow.path(to: .plan, in: all) == [.team, .pairMac, .notifications, .plan])
         #expect(SetupFlow.path(to: .pairMac, in: [.intro, .pairMac]) == [.pairMac])
         #expect(SetupFlow.path(to: .team, in: [.intro, .pairMac]) == [])
+        // The permissions page (T14 prototype) only with its switch on, after Connect your Mac.
+        let withPermissions = SetupFlow.captureSteps(sellsPlans: false, permissions: true)
+        #expect(withPermissions == [.intro, .team, .pairMac, .permissions, .notifications])
+        #expect(SetupFlow.path(to: .permissions, in: withPermissions) == [.team, .pairMac, .permissions])
+    }
+
+    /// The permissions page (T14 prototype, `devswitch.onboarding.permissions`): off, setup is as it was; on, the
+    /// page follows Connect your Mac and takes the notifications page's place, except Minimal, which asks only
+    /// for folders and leaves setup's notifications page after it.
+    @Test func thePermissionsSwitchOffLeavesSetupAsItWas() {
+        for (teams, ready, asks, sells) in [(0, false, true, false), (1, false, false, true), (2, true, true, true), (1, true, false, false)] {
+            #expect(SetupFlow.plan(teamCount: teams, macReady: ready, asksNotifications: asks, sellsPlans: sells, permissions: nil)
+                == SetupFlow.plan(teamCount: teams, macReady: ready, asksNotifications: asks, sellsPlans: sells))
+        }
+    }
+
+    @Test func thePermissionsPageFollowsConnectYourMacInPlaceOfNotifications() {
+        for variant in [PermissionsOnboardingVariant.checklist, .cards, .recommended] {
+            #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, permissions: variant)
+                == [.intro, .team, .pairMac, .permissions])
+            #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true, sellsPlans: true, permissions: variant)
+                == [.intro, .permissions, .plan])
+            #expect(SetupFlow.plan(teamCount: 1, macReady: false, asksNotifications: false, permissions: variant)
+                == [.intro, .pairMac, .permissions])
+        }
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, permissions: .minimal)
+            == [.intro, .team, .pairMac, .permissions, .notifications])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, permissions: .minimal).isEmpty)
+    }
+
+    /// Never on its own: an account with nothing else to ask still sees no setup.
+    @Test func thePermissionsPageAloneIsNoSetup() {
+        for variant in PermissionsOnboardingVariant.allCases {
+            #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, permissions: variant).isEmpty)
+        }
     }
 
     @Test func everyStepNameRoundTrips() {
