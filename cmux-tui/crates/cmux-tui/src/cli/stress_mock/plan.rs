@@ -67,7 +67,7 @@ pub(super) fn seat_at(index: usize, groups: usize, key: String) -> Seat {
 /// The index a new seat takes: past every seat's, and past `floor` (the highest one churn gave
 /// out, so a retired seat's name and key are never given again).
 pub(super) fn next_index(seats: &[Seat], floor: usize) -> usize {
-    seats.iter().map(|s| s.index + 1).max().unwrap_or(0).max(floor)
+    seats.iter().map(|s| s.index.saturating_add(1)).max().unwrap_or(0).max(floor)
 }
 
 /// What one of the other workspaces shows: the mix a person has beside their agent chats.

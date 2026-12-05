@@ -12,6 +12,9 @@ use super::target::Target;
 use super::{Link, load_state, open_seat, reload_config, save_state, seated_sessions};
 use crate::cli::GlobalArgs;
 
+/// The waits between a failed close or kill and the next try.
+const RETRY_GAPS: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1000)];
+
 /// One step of `run --churn`: retires a random live seat (its workspace closed through the app's
 /// daemon, its chat ended) and opens a new one in its place: no profile write and no config
 /// reload, so acpmux keeps every other harness as it was. The new chat's session; None when no
@@ -26,7 +29,8 @@ pub(super) async fn churn_once(
     let state = load_state(target);
     let live: Vec<&Seat> = state.seats.iter().filter(|s| s.session.is_some()).collect();
     let Some(last) = live.len().checked_sub(1) else { return Ok(None) };
-    let old = live[rng.range(0, last as u64) as usize].clone();
+    let pick = usize::try_from(rng.range(0, u64::try_from(last).unwrap_or(0))).unwrap_or(0);
+    let Some(old) = live.get(pick).map(|s| (*s).clone()) else { return Ok(None) };
     close_workspace(target, &old.key).await?;
     if let Some(session) = &old.session {
         // One it could not end is still on the mock's harness: `clear` finds it there.
@@ -45,7 +49,7 @@ pub(super) async fn churn_once(
     }
     let mut state = load_state(target);
     state.seats.retain(|s| s.key != old.key);
-    state.next_index = state.next_index.max(index + 1);
+    state.next_index = state.next_index.max(index.saturating_add(1));
     let made = match opened {
         Ok(session) => {
             seat.session = Some(session.clone());
@@ -66,7 +70,7 @@ async fn close_workspace(target: &Target, key: &str) -> Result<bool, String> {
         .map_err(|e| format!("the {} app's daemon socket: {e:#}", target.tag))?;
     let global = GlobalArgs { socket: Some(socket), ..GlobalArgs::default() };
     let mut last = String::new();
-    for attempt in 0..3u32 {
+    for attempt in 0..3usize {
         let request = json!({"cmd": "close-workspace", "key": key, "end_terminals": true});
         let g = global.clone();
         match tokio::task::spawn_blocking(move || crate::cli::ext::daemon_call(&g, request)).await {
@@ -78,7 +82,10 @@ async fn close_workspace(target: &Target, key: &str) -> Result<bool, String> {
         }
         if attempt < 2 {
             // Retry backoff for a busy or restarting daemon, not a wait for a known event.
-            tokio::time::sleep(Duration::from_millis(500 << attempt)).await;
+            tokio::time::sleep(
+                RETRY_GAPS.get(attempt).copied().unwrap_or(Duration::from_millis(500)),
+            )
+            .await;
         }
     }
     Err(format!("workspace {key} would not close: {last}"))
@@ -112,7 +119,7 @@ pub(super) async fn clear(target: &Target) -> Result<Value, String> {
     let (mut stuck, mut refusal) = (Vec::<String>::new(), None);
     for key in &keys {
         match close_workspace(target, key).await {
-            Ok(true) => closed += 1,
+            Ok(true) => closed = closed.saturating_add(1),
             Ok(false) => {}
             Err(why) => {
                 refusal.get_or_insert(why);
@@ -130,7 +137,7 @@ pub(super) async fn clear(target: &Target) -> Result<Value, String> {
     chats.extend(rig_sessions(&client, target).await?);
     for session in &chats {
         if end_chat_on(&link, session).await {
-            ended += 1;
+            ended = ended.saturating_add(1);
         }
     }
     let client = link.within(CLEAR_WAIT).await?;
@@ -195,14 +202,17 @@ pub(super) fn rig_rows(reply: &Value, projects: &Path) -> Vec<String> {
 
 /// [`end_chat`], tried three times, each on a connection made again when the app went away.
 async fn end_chat_on(link: &Link, session: &str) -> bool {
-    for attempt in 0..3u32 {
+    for attempt in 0..3usize {
         let Ok(client) = link.within(CLEAR_WAIT).await else { return false };
         if end_chat(&client, session).await.is_ok() {
             return true;
         }
         if attempt < 2 {
             // Retry backoff for a busy or restarting daemon, not a wait for a known event.
-            tokio::time::sleep(Duration::from_millis(500 << attempt)).await;
+            tokio::time::sleep(
+                RETRY_GAPS.get(attempt).copied().unwrap_or(Duration::from_millis(500)),
+            )
+            .await;
         }
     }
     false
