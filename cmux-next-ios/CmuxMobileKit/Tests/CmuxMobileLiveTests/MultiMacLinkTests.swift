@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTerminal
@@ -582,6 +583,53 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(link.dialGeneration > firstGeneration)
         #expect(second.link.dialGeneration == secondGeneration)
         #expect(live.focusedMacID == "m2")
+    }
+
+    /// ios-link-stability: a redial of a Mac this phone was linked to (back from the background,
+    /// a dead path) said "Reconnecting…" at once and "Connected" a second later, on every return to
+    /// the app. Within the banner's grace (``LinkNoticeGrace/delay``) the banner stays away and the
+    /// header keeps "Connected"; past it both say "Reconnecting…", and a redial that keeps failing
+    /// still ends with the banner's Retry (hidden words keep Retry).
+    @Test func aRedialOfALinkedMacIsQuietUntilTheBoundAndThenOffersRetry() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer()
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        await settle { store.macConnection["m1"] == .connected }
+        let session = try #require(live.sessions["m1"])
+        try #require(live.focused === session)
+        session.outdated = false
+        let link = session.link
+        // The link drops; the redial and its silent retry fail: a retry waits out its backoff.
+        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
+        live.phaseChanged(session)
+        #expect(live.banner == nil, "no banner the moment a redial starts")
+        #expect(store.macLinkStatus["m1"] == "Connected")
+        link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        guard case .waiting = link.phase else {
+            Issue.record("expected retry backoff")
+            return
+        }
+        live.phaseChanged(session)
+        #expect(live.banner == nil, "none while the retry is within the quiet")
+        #expect(store.macLinkStatus["m1"] == "Connected")
+        // Past the quiet: the banner and the header say it.
+        session.linkDownSince = ContinuousClock.now - LinkNoticeGrace.delay - .milliseconds(1)
+        live.phaseChanged(session)
+        #expect(live.banner?.text == "Reconnecting…")
+        #expect(live.banner?.identity == "m1")
+        #expect(store.macLinkStatus["m1"] == "Reconnecting…")
+        // Still failing after the first redials: the banner offers Retry.
+        for _ in 0..<LiveCoordinator.reconnectingAttempts {
+            link.send(.retryDue(generation: link.dialGeneration))
+            link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        }
+        live.phaseChanged(session)
+        #expect(live.banner?.offersRetry == true, "\(String(describing: live.banner))")
     }
 
     @Test(arguments: [false, true])
