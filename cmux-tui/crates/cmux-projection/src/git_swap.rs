@@ -262,12 +262,10 @@ pub fn prepare_carry(
     }
     init.arg(local);
     output(init)?;
-    for (key, value) in [
-        ("core.repositoryformatversion", "1"),
-        ("core.bare", "false"),
-        ("core.checkStat", "minimal"),
-        ("core.trustctime", "false"),
-    ] {
+    for (key, value) in [("core.repositoryformatversion", "1"), ("core.bare", "false")]
+        .into_iter()
+        .chain(crate::GIT_STAT_CONFIG)
+    {
         let mut set = git(local);
         set.args(["config", key, value]);
         output(set)?;
