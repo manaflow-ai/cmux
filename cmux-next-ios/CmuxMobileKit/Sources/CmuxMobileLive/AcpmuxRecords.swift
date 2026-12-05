@@ -27,8 +27,11 @@ struct AcpmuxRecords {
             var events: [AgentSessionEvent] = (mux?["subagents"]?.arrayValue ?? []).compactMap {
                 AgentSubagentChange($0, at: at).map(AgentSessionEvent.subagent)
             }
-            guard let update = msg["params"]?["update"] ?? msg["update"],
-                  let decoded = try? Self.decode(ACPSessionUpdate.self, update) else { return events }
+            guard let update = msg["params"]?["update"] ?? msg["update"] else { return events }
+            // A harness's housekeeping call draws nothing on the Mac (hiddenTools.ts): its to-do
+            // tool and Codex's sleep. Its updates then find no call and draw nothing either.
+            if Self.isHousekeepingCall(update) { return events }
+            guard let decoded = try? Self.decode(ACPSessionUpdate.self, update) else { return events }
             if let owner = mux?["subagent"]?.stringValue {
                 events.append(.subagentUpdate(subagentID: owner, decoded))
             } else {
@@ -52,6 +55,21 @@ struct AcpmuxRecords {
         }
     }
 
+    /// Claude Code's to-do tools, by the name acpmux gives the call (`_meta.claude.tool`).
+    private static let todoTools: Set<String> = ["TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
+
+    /// A `tool_call` the Mac's chat never draws (webviews `hiddenTools.ts`): a harness's to-do tool
+    /// (Claude Code's TodoWrite, one acpmux marked `planTool`, Muse's `write_todos`; cmux keeps no
+    /// to-do list) or the Codex app server's `sleep` ("Wait 45000 ms").
+    static func isHousekeepingCall(_ update: JSONValue) -> Bool {
+        guard update["sessionUpdate"]?.stringValue == "tool_call" else { return false }
+        let meta = update["_meta"]
+        if meta?["acpmux"]?["planTool"] == .bool(true) { return true }
+        if let tool = meta?["claude"]?["tool"]?.stringValue, todoTools.contains(tool) { return true }
+        if update["name"]?.stringValue == "write_todos" { return true }
+        return meta?["codexAppServer"]?["itemType"]?.stringValue == "sleep"
+    }
+
     /// A tool call record (`tool_call` or `tool_call_update`, the chat's or a subagent's) as the
     /// update it makes: what a cut output's whole record (``AcpmuxSessionSource/fullToolOutput(_:)``)
     /// puts in place. Nil for any other record.
@@ -67,7 +85,7 @@ struct AcpmuxRecords {
             case .toolCall(let call):
                 return ACPToolCallUpdate(toolCallId: call.id, title: call.title, kind: call.kind, status: call.status,
                                          content: call.content, locations: call.locations, rawInput: call.rawInput,
-                                         rawOutput: call.rawOutput, outputCut: call.outputCut)
+                                         rawOutput: call.rawOutput, outputCut: call.outputCut, terminalOutput: call.terminalOutput)
             default: continue
             }
         }

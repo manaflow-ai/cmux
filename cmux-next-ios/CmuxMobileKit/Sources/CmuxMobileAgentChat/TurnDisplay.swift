@@ -39,6 +39,12 @@ extension AgentTurn {
 
 /// The row rules (`AgentTurn.rows`) over `items[from...]`, with the item each row starts at, so
 /// a list that changes at its tail builds rows from there only (`SubagentRowsMemo`).
+///
+/// The rows are the Mac pane's at Normal detail (webviews `toolGroups.ts`, `runStretches`, Aziz
+/// 2026-12-03: "full parity with mac"): thoughts draw nothing and split no run; consecutive calls
+/// are one run, drawn as one line (a lone call, one group "Ran 3 commands", or a stretch of several
+/// groups "Read 2 files and ran a command", `MacToolRun.label`). An approved ask draws nothing; a
+/// refused or cancelled one draws its record. A reply with no text splits nothing.
 enum TurnRowBuilder {
     /// The tool calls a permission request covers (their pending row hides under its card).
     static func permissionTools(_ items: [TurnItem]) -> Set<String> {
@@ -61,6 +67,10 @@ enum TurnRowBuilder {
         func flush() {
             switch pending.count {
             case 0: break
+            // A lone edit keeps its diff snippet (the Mac draws an "Edited <file>" line that opens to it).
+            // A failed call keeps the diffs it proposed, but nothing was edited: it stays a tool row,
+            // "Couldn't edit dial.rs" with its red mark, as the Mac marks it failed (EditedFilesCard.tsx).
+            case 1 where !pending[0].diffs.isEmpty && !pending[0].isFailed: add(.edit(pending[0]), pendingStart)
             case 1: add(.tool(pending[0]), pendingStart)
             default: add(.toolGroup(id: pending[0].id, calls: pending), pendingStart)
             }
@@ -71,9 +81,6 @@ enum TurnRowBuilder {
             case .tool(let call):
                 if hidden.contains(call.id) {
                     continue
-                } else if !call.diffs.isEmpty {
-                    flush()
-                    add(.edit(call), index)
                 } else if permissionTools.contains(call.id), call.status == .pending {
                     continue
                 } else if WhoElseCall(call) != nil {
@@ -84,14 +91,17 @@ enum TurnRowBuilder {
                     if pending.isEmpty { pendingStart = index }
                     pending.append(call)
                 }
-            case .thought(let id, let text):
-                // Thoughts sit inside the work run without breaking a group.
-                flush()
-                add(.thought(id: id, text: text), index)
+            case .thought:
+                // Normal detail draws no thoughts, and a thought splits no run (it sits in the run's step).
+                continue
             case .message(let id, let markdown):
+                // A reply with no text draws nothing, so it splits nothing (turns.ts `drawsNothing`).
+                if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
                 flush()
                 add(.message(id: id, markdown: markdown), index)
             case .permission(let record):
+                // An approved ask is the call's own business: the call draws, the ask does not.
+                if case .chose(let option)? = record.resolution, option.isAllow { continue }
                 flush()
                 add(.permission(record), index)
             case .question(let question):
@@ -114,24 +124,27 @@ enum TurnRowBuilder {
 public struct ToolWording: Sendable {
     public init() {}
 
+    /// The row's verb and its object. A call that failed never reads as done ("Couldn't edit",
+    /// not "Edited", over the failure's red sign: I35 audit); a failed command keeps "Failed".
     public func verb(_ call: ACPToolCall) -> (verb: String, object: String?) {
         let running = call.isRunning
+        func done(_ verb: String, failed: String) -> String { call.isFailed ? failed : verb }
         switch call.kind {
         case .read:
-            return (running ? "Reading" : "Read", call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
+            return (running ? "Reading" : done("Read", failed: "Couldn't read"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
         case .edit, .fileChange:
-            return (running ? "Editing" : "Edited", call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
+            return (running ? "Editing" : done("Edited", failed: "Couldn't edit"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
         case .delete:
-            return (running ? "Deleting" : "Deleted", call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? "Deleting" : done("Deleted", failed: "Couldn't delete"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .move:
-            return (running ? "Moving" : "Moved", call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? "Moving" : done("Moved", failed: "Couldn't move"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .search:
-            return (running ? "Searching for" : "Searched for", call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
+            return (running ? "Searching for" : done("Searched for", failed: "Couldn't search for"), call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
         case .execute:
             let verb = call.status == .pending ? "Run" : (running ? "Running" : (call.isFailed ? "Failed" : "Ran"))
             return (verb, call.command ?? call.title)
         case .fetch:
-            return (running ? "Fetching" : "Fetched", call.title)
+            return (running ? "Fetching" : done("Fetched", failed: "Couldn't fetch"), call.title)
         case .think:
             return ("Thought", nil)
         case .switchMode:
@@ -173,7 +186,8 @@ public struct ToolWording: Sendable {
             case .read:
                 if let path = call.locations.first?.path, !readPaths.insert(path).inserted { continue }
                 add("read")
-            case .edit, .fileChange, .delete, .move: add("edit")
+            // A failed edit edited nothing: it counts as a tool used, not "edited a file".
+            case .edit, .fileChange, .delete, .move: add(call.isFailed ? "tool" : "edit")
             case .search: add("search")
             case .execute: add("run")
             case .fetch: add("web")
