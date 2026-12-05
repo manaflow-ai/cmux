@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "An agent's reply streams into an iPhone chat and rises into view line by line, with no jumps near the composer.",
+  "launch_args": ["-cmux-mobile-tab", "feed", "-CmuxMobileDemo", "chat-feed"],
+  "steps": [
+    {"title": "The Feed tour", "wait": 24},
+    {"title": "The agent chat opens and the prompt is sent", "wait": 6},
+    {"title": "The reply streams in and rises line by line", "wait": 7, "clip": true}
+  ],
+  "crop": [0, 0.3, 1, 0.7]
+}
