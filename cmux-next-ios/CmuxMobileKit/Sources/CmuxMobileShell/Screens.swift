@@ -80,6 +80,9 @@ struct WorkspacesScreen: View {
 
     private var list: some View {
         @Bindable var shell = shell
+        // Read here, not only in the destination: a new value re-runs this body, so the page
+        // that is up gets its new identity even when the path's value stayed the same.
+        let page = shell.workspacePage
         return NavigationStack(path: $shell.workspacesPath) {
             WorkspacesList(
                 store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
@@ -105,6 +108,8 @@ struct WorkspacesScreen: View {
                 .navigationDestination(for: Workspace.self) { ws in
                     WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                                     openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
+                        // Built again when a link or notification shows a workspace over it (`ShellModel.present`).
+                        .id("\(ws.id)#\(page)")
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.

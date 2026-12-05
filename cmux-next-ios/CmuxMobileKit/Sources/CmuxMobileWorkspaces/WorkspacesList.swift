@@ -540,6 +540,9 @@ public struct WorkspacesList: View {
         /// listed Mac's groups as it lists them (a group made or deleted on the Mac), in Mac order only.
         var groupsRevision: Int
         var macGroups: [String: [MacWorkspaceGroup]]
+        /// This phone's folds (`AppStore.groupFoldsRevision`): an empty group's header has no row
+        /// to carry its fold, so a tap on it changes only this.
+        var groupFolds: Int
     }
 
     /// Sections and items for the collection, built once per change of their input.
@@ -566,7 +569,8 @@ public struct WorkspacesList: View {
                                    pending: store.pendingWorkspaceIDs, tracks: store.tracksMacData, compact: compactList,
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
-                                   groupsRevision: creator.groupsRevision, macGroups: macGroups)
+                                   groupsRevision: creator.groupsRevision, macGroups: macGroups,
+                                   groupFolds: store.groupFoldsRevision)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -818,11 +822,12 @@ public struct WorkspacesList: View {
 
     /// A Mac workspace group's header, as its sidebar shows it: a tap folds or
     /// unfolds it on this phone only (the Mac's sidebar keeps its own fold, so the
-    /// tap needs no Mac and cannot fail); hold it for the Mac's group actions.
+    /// tap needs no Mac and cannot fail); hold it for the Mac's group actions. An
+    /// empty group folds and opens too (Aziz, 2026-12-04: "i should be able to open /
+    /// close empty groups as well"): its fold is kept for when a workspace joins it.
     private func groupHeader(_ header: WorkspaceGroupHeaderModel) -> some View {
         let (group, canEdit) = (header.group, header.canEdit)
         return Button {
-            guard header.count > 0 else { return }
             theme.haptics.selection()
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: header.macID, !group.isCollapsed) }
         } label: {
