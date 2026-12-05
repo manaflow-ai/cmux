@@ -118,7 +118,8 @@ public final class BrowserChromeView: NSView {
     /// The shown tab's loads (history, finished pages, the https fallback): its own, or the bound tab's (`BrowserPageLoads`).
     var loads = BrowserPageLoads()
     private var showsStop = false
-    var isToolbarHidden = false
+    var isToolbarHidden = false; var toolbarAnimationGeneration = 0
+    private var findBarPresented = false; var findBarFadingOut = false; private var findBarGeneration = 0
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
     /// The edge the toolbar rows sit on (`browser.toolbarPosition`); the pane sets it.
@@ -210,21 +211,21 @@ public final class BrowserChromeView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public func showFindBar() {
-        let findBar = findBar
-        if findBar.isHidden {
-            findBar.isHidden = false
-            findBar.alphaValue = 0
-            Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 }
-            updateOcclusion()
-        }
+        let findBar = self.findBar, wasHidden = findBar.isHidden
+        let needsFade = wasHidden || findBarFadingOut || findBar.alphaValue < 1
+        findBarGeneration += 1; findBarPresented = true; findBarFadingOut = false
+        if wasHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
+        if needsFade { Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 } }
+        if wasHidden { updateOcclusion() }
         findBar.focus()
     }
 
     public func hideFindBar() {
-        guard let findBar = pageBars.findBarIfMade, !findBar.isHidden else { return }
-        Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: {
-            findBar.isHidden = true
-            self.updateOcclusion()
+        guard let findBar = pageBars.findBarIfMade, !findBar.isHidden, !findBarFadingOut else { return }
+        findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
+        Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: { [weak self] in
+            guard let self, self.findBarGeneration == gen, !self.findBarPresented else { return }
+            self.findBarFadingOut = false; self.pageBars.findBarIfMade?.isHidden = true; self.updateOcclusion()
         })
         returnFocusToPage()
     }
@@ -411,10 +412,8 @@ public final class BrowserChromeView: NSView {
         toolbarButtons.bind(tab)
         addressBar.bindKeywords(of: tab)
         addressBar.bindPreloading(of: tab)
-        if let findBar = pageBars.findBarIfMade, !findBar.isHidden {
-            old?.clearFind()
-            findBar.isHidden = true
-        }
+        findBarGeneration += 1; findBarPresented = false; findBarFadingOut = false
+        if let findBar = pageBars.findBarIfMade, !findBar.isHidden { old?.clearFind(); findBar.isHidden = true }
         observation = ObservationLoop { [weak self] in self?.render() }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
