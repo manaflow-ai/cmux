@@ -1,3 +1,4 @@
+public import AppKit
 public import Observation
 
 /// How the omnibars of one suggestion engine show addresses, from cmux.json
@@ -21,6 +22,11 @@ public final class OmnibarDisplay {
     /// "Manage Search Engines…" in the right-click menu: the App opens
     /// Settings at the search engine. Nil hides the item.
     public var manageSearchEngines: (() -> Void)?
+
+    /// The App's own rows in the right-click menu, before the two above
+    /// ("Search Bar Layout", `browser.addressBarLayout`), made for each menu.
+    /// Nil: none.
+    public var appMenuItems: (@MainActor () -> [NSMenuItem])?
 
     public init() {}
 }

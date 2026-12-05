@@ -173,6 +173,46 @@ struct OmnibarChromeGapsTests {
         #expect(managed == 1)
     }
 
+    /// The App's rows ("Search Bar Layout") come first, above the bar's two.
+    @Test func theAppsRowsComeFirst() {
+        let bar = AddressBarView()
+        #expect(bar.omnibarMenuItems().isEmpty)
+        bar.suggestionEngine.display.appMenuItems = { [NSMenuItem(title: "Search Bar Layout", action: nil, keyEquivalent: "")] }
+        #expect(bar.omnibarMenuItems().map(\.title) == ["Search Bar Layout"])
+        bar.suggestionEngine.display.setShowsFullURLs = { _ in }
+        bar.suggestionEngine.display.manageSearchEngines = {}
+        #expect(bar.omnibarMenuItems().map(\.title) == ["Search Bar Layout", "Always Show Full URLs", "Manage Search Engines…"])
+    }
+
+    /// The bar's rows are one group right after Cut, Copy and Paste, above the system's writing rows. A menu with no
+    /// line after Paste gets them at its end.
+    @Test func theBarsRowsSitRightAfterCutCopyPaste() {
+        func menu(_ titles: [String]) -> NSMenu {
+            let menu = NSMenu()
+            for title in titles {
+                let action: Selector? = title == "Paste" ? #selector(NSText.paste(_:)) : nil
+                menu.addItem(title == "—" ? .separator() : NSMenuItem(title: title, action: action, keyEquivalent: ""))
+            }
+            return menu
+        }
+        func rows() -> [NSMenuItem] { ["Search Bar Layout", "Always Show Full URLs"].map { NSMenuItem(title: $0, action: nil, keyEquivalent: "") } }
+        func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "—" : $0.title } }
+        let field = AddressField()
+        let system = menu(["Cut", "Copy", "Paste", "Paste and Go", "—", "Show Writing Tools", "—", "AutoFill"])
+        field.placeOwnRows(rows(), in: system)
+        #expect(titles(system) == ["Cut", "Copy", "Paste", "Paste and Go", "—", "Search Bar Layout", "Always Show Full URLs", "—",
+                                   "Show Writing Tools", "—", "AutoFill"])
+        let short = menu(["Cut", "Copy", "Paste"])
+        field.placeOwnRows(rows(), in: short)
+        #expect(titles(short) == ["Cut", "Copy", "Paste", "—", "Search Bar Layout", "Always Show Full URLs"])
+        let last = menu(["Cut", "Copy", "Paste", "—"])
+        field.placeOwnRows(rows(), in: last)
+        #expect(titles(last) == ["Cut", "Copy", "Paste", "—", "Search Bar Layout", "Always Show Full URLs"])
+        let untouched = menu(["Cut", "Copy", "Paste", "—", "AutoFill"])
+        field.placeOwnRows([], in: untouched)
+        #expect(titles(untouched) == ["Cut", "Copy", "Paste", "—", "AutoFill"])
+    }
+
     // MARK: Site icons
 
     /// Page rows show the site's icon once it loads; searches keep their glyph.

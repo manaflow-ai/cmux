@@ -6,7 +6,8 @@ import CmuxNextDesign
 /// above turn on vertical tabs"; "change it to Search Bar Layout and have it say Separate, Compact"): a submenu of
 /// the two layouts, the one in effect checked. A choice writes `browser.addressBarLayout`, so every window follows.
 /// A hand row: that menu's own rows come from the action catalog, which ships in the pinned app library. A menu with
-/// no vertical tabs row (a pane with no tab bar) gets none.
+/// no vertical tabs row (a pane with no tab bar) gets none. The address field's right-click menu shows the same row
+/// (``item(settings:)``; Lucas 2026-12-05: "also add Search Bar Layout to right clicking the omnibar here too").
 @MainActor
 public final class AddressBarLayoutMenuRow: NSObject, NSMenuItemValidation {
     static let identifier = NSUserInterfaceItemIdentifier("cmux.setting.browser.addressBarLayout")
@@ -19,27 +20,42 @@ public final class AddressBarLayoutMenuRow: NSObject, NSMenuItemValidation {
 
     /// `menu` with the row. The settings bring the written layout back to every pane (`SettingsApplier.applyPlacement`).
     public static func add(to menu: NSMenu, settings: SettingsController?) -> NSMenu {
-        guard let settings else { return menu }
+        row(settings: settings)?.add(to: menu) ?? menu
+    }
+
+    /// The row alone, with no icon, for a menu that places it itself (the address field's right-click menu, whose
+    /// own rows show none). Nil with no settings to write.
+    public static func item(settings: SettingsController?) -> NSMenuItem? {
+        row(settings: settings)?.item(icon: false)
+    }
+
+    private static func row(settings: SettingsController?) -> AddressBarLayoutMenuRow? {
+        guard let settings else { return nil }
         let path = ChromePlacementSetting.browserAddressBarLayoutPath
-        let row = AddressBarLayoutMenuRow(isManaged: { settings.managedKey(forPath: path) != nil }, write: { layout in
+        return AddressBarLayoutMenuRow(isManaged: { settings.managedKey(forPath: path) != nil }, write: { layout in
             // task-owner: one settings write; ends when it lands
             Task { @MainActor in
                 let value: JSONValue? = layout == ChromePlacementSetting.browserAddressBarLayoutDefault ? nil : .string(layout.rawValue)
                 do { try await settings.setSetting(at: path, to: value, by: .user) } catch { NSSound.beep() }
             }
         })
-        return row.add(to: menu)
     }
 
     func add(to menu: NSMenu) -> NSMenu {
         let isVerticalTabsRow = { (item: NSMenuItem) in ActionRegistry.menuRun(of: item)?.id.rawValue.hasPrefix("tabs.verticalTabs.") == true }
         guard let below = menu.items.firstIndex(where: isVerticalTabsRow) else { return menu }
+        // Icons are all or none in a group of rows (`ActionRegistry.styleV2`).
+        menu.insertItem(item(icon: menu.items[below].image != nil), at: below)
+        return menu
+    }
+
+    /// The row: its title and a submenu of the layouts, the one in effect checked.
+    func item(icon: Bool) -> NSMenuItem {
         let item = NSMenuItem(title: Self.title, action: nil, keyEquivalent: "")
         // The item keeps the row: a choice holds its target weakly.
         item.representedObject = self
         item.identifier = Self.identifier
-        // Icons are all or none in a group of rows (`ActionRegistry.styleV2`).
-        if menu.items[below].image != nil { item.image = NSImage.menuSymbol("menubar.rectangle") }
+        if icon { item.image = NSImage.menuSymbol("menubar.rectangle") }
         let choices = NSMenu(title: Self.title)
         for layout in OmnibarPlacement.allCases {
             let choice = NSMenuItem(title: Self.title(of: layout), action: #selector(choose(_:)), keyEquivalent: "")
@@ -49,8 +65,7 @@ public final class AddressBarLayoutMenuRow: NSObject, NSMenuItemValidation {
             choices.addItem(choice)
         }
         item.submenu = choices
-        menu.insertItem(item, at: below)
-        return menu
+        return item
     }
 
     @objc func choose(_ sender: NSMenuItem) {

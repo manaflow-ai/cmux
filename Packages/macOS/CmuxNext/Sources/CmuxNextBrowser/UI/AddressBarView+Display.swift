@@ -20,10 +20,10 @@ extension AddressBarView {
         updateQuietIcons(fade: nil)
     }
 
-    /// The bar's own items at the end of the field's context menu.
+    /// The bar's own items in the field's context menu, the App's first ("Search Bar Layout" above "Always Show Full URLs").
     func omnibarMenuItems() -> [NSMenuItem] {
         let display = suggestionEngine.display
-        var items: [NSMenuItem] = []
+        var items = display.appMenuItems?() ?? []
         if display.setShowsFullURLs != nil {
             let item = NSMenuItem(title: Strings.alwaysShowFullURLs, action: #selector(toggleFullURLs(_:)), keyEquivalent: "")
             item.target = self
