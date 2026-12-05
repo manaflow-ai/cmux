@@ -75987,127 +75987,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toggle Browser Design Mode"
+            "value": "Annotate Page"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ブラウザのデザインモードを切り替え"
+            "value": "ページに注釈を付ける"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تبديل وضع تصميم المتصفح"
+            "value": "التعليق على الصفحة"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Prebaci dizajnerski način preglednika"
+            "value": "Komentariši stranicu"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Slå browserens designtilstand til/fra"
+            "value": "Kommentér side"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Browser-Designmodus umschalten"
+            "value": "Seite kommentieren"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alternar modo de diseño del navegador"
+            "value": "Anotar página"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Basculer le mode conception du navigateur"
+            "value": "Annoter la page"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Attiva/disattiva modalità design del browser"
+            "value": "Annota pagina"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បិទ/បើករបៀបរចនាកម្មវិធីរុករក"
+            "value": "ចំណារពន្យល់ទំព័រ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "브라우저 디자인 모드 전환"
+            "value": "페이지에 주석 달기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Slå nettleserens designmodus av/på"
+            "value": "Kommenter side"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Przełącz tryb projektowania przeglądarki"
+            "value": "Dodaj adnotacje do strony"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Alternar Modo de Design do Navegador"
+            "value": "Anotar Página"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Режим дизайна браузера"
+            "value": "Аннотировать страницу"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "สลับโหมดออกแบบเบราว์เซอร์"
+            "value": "ใส่คำอธิบายประกอบหน้า"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tarayıcı Tasarım Modunu Aç/Kapat"
+            "value": "Sayfaya Not Ekle"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Перемкнути режим дизайну браузера"
+            "value": "Анотувати сторінку"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bật/tắt chế độ thiết kế trình duyệt"
+            "value": "Chú thích trang"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "切换浏览器设计模式"
+            "value": "批注页面"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "切換瀏覽器設計模式"
+            "value": "註解頁面"
           }
         }
       }

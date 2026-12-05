@@ -57,11 +57,15 @@ fn awaiting_repin() -> Vec<String> {
 }
 
 /// `rows` without the `hidden` ids, a folder or submenu left with no row dropped, and one
-/// separator between sections with none at the ends.
+/// separator between sections with none at the ends. A folder sits after its group's rows in the
+/// group's last section, so when the hidden rows were that whole section, the folder moves up
+/// into the section before: the separator above the hidden rows goes too.
 fn without(rows: &[Value], hidden: &[String]) -> Vec<Value> {
     let mut result: Vec<Value> = Vec::new();
+    let mut section_hidden = false;
     for row in rows {
         if row == "-" {
+            section_hidden = false;
             if result.last().is_some_and(|last| last != "-") {
                 result.push(row.clone());
             }
@@ -69,8 +73,16 @@ fn without(rows: &[Value], hidden: &[String]) -> Vec<Value> {
         }
         let id = ["action", "choices", "submenu"].iter().find_map(|k| row[*k].as_str());
         if id.is_some_and(|id| hidden.iter().any(|h| h == id)) {
+            section_hidden |= result.last().is_some_and(|last| last == "-");
             continue;
         }
+        if row.get("folder").is_some()
+            && section_hidden
+            && result.last().is_some_and(|last| last == "-")
+        {
+            result.pop();
+        }
+        section_hidden = false;
         let mut row = row.clone();
         if let Some(children) = row.get("children").and_then(Value::as_array) {
             let kept = without(children, hidden);
