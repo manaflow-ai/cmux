@@ -1263,6 +1263,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/share_fork_land",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/auto_session/leftover",
       "params": true,
       "result": true

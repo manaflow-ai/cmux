@@ -200,7 +200,8 @@ mod journal_restore_tests;
 pub(crate) mod key_route;
 mod key_store;
 pub(crate) mod session_lifecycle;
-// A dead lane on a peer tells its starter here (`lane_death_watch.rs`).
+pub(crate) mod share_fork_land;
+// A peer's dead lane tells its starter.
 mod lane_death_watch;
 // A closed session's exit record goes to its parent (`exit_notify.rs`).
 mod exit_notify;

@@ -3144,11 +3144,11 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("archived must be true or false"))?;
             hub.cold_archive_request(s, archived).await
         }
-        // Auto mode (`auto_session/surface.rs`): the chat's own machine switches it and settles
-        // its kept changes, and only for the person (`auto_gate.rs`).
+        // Auto mode and a fork's landing, only for the person (`auto_gate.rs`).
         method::MUX_AUTO_SESSION_SET
         | method::MUX_AUTO_SESSION_MOVE
         | method::MUX_CHAT_MOVE
+        | method::MUX_SHARE_FORK_LAND
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
         | method::MUX_AUTO_SESSION_TRANSCRIPT => {

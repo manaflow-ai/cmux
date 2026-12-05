@@ -16,6 +16,15 @@ export type GuestPromptState = {
 /** Why the share ended for this guest: the room's `end` reason, or `kicked`. */
 export type GuestEnd = "revoked" | "expired" | "closed" | "kicked";
 export type GuestConnection = "connecting" | "live" | "reconnecting";
+/**
+ * This guest's fork of the chat into their own cloud (docs/chat-share-fork.md in cmux-platform):
+ * `fork_pending` carries the one-hour claim the guest's own cmux reads the bundle with, then
+ * `fork_ready` or `fork_refused` (a `share.*` reason) for the same fork id.
+ */
+export type GuestFork =
+  | { state: "pending"; fork_id: string; claim: string; expires_at?: number }
+  | { state: "ready"; fork_id: string }
+  | { state: "refused"; fork_id?: string; reason: string };
 
 export type ShareSnapshot = {
   chat: GuestChat;
@@ -32,6 +41,8 @@ export type ShareListener = {
   promptState(state: GuestPromptState): void;
   connection(state: GuestConnection): void;
   ended(reason: GuestEnd): void;
+  /** A fork frame for this guest; optional for a listener that never asks to fork. */
+  fork?(fork: GuestFork): void;
 };
 
 /** The part of a WebSocket this client uses, so tests can hand it a fake room. */
@@ -208,6 +219,33 @@ const participantsOf = (value: unknown): GuestParticipant[] =>
       })
     : [];
 
+/** A `fork_pending`, `fork_ready` or `fork_refused` frame, or undefined for a malformed one. */
+export function forkOf(frame: Record<string, unknown>): GuestFork | undefined {
+  const forkId = typeof frame.fork_id === "string" && frame.fork_id ? frame.fork_id : undefined;
+  switch (frame.t) {
+    case "fork_pending":
+      if (!forkId || typeof frame.claim !== "string" || !frame.claim) return undefined;
+      return {
+        state: "pending",
+        fork_id: forkId,
+        claim: frame.claim,
+        ...(typeof frame.expires_at === "number" && Number.isFinite(frame.expires_at)
+          ? { expires_at: frame.expires_at }
+          : {}),
+      };
+    case "fork_ready":
+      return forkId ? { state: "ready", fork_id: forkId } : undefined;
+    case "fork_refused":
+      // A view guest's refusal comes at once, before any fork id is minted.
+      return {
+        state: "refused",
+        ...(forkId ? { fork_id: forkId } : {}),
+        reason: typeof frame.reason === "string" && frame.reason ? frame.reason : "share.refused",
+      };
+  }
+  return undefined;
+}
+
 const chatOf = (value: unknown): GuestChat => {
   if (!isObject(value)) return {};
   return {
@@ -264,6 +302,11 @@ export class ShareSocket {
   /** Asks for the page of history before `beforeSeq`; it comes as `page`. */
   older(beforeSeq: number): boolean {
     return this.send({ t: "older", before_seq: beforeSeq });
+  }
+
+  /** Asks the room to fork the chat into this guest's own cloud, through `through` (a relay seq) or now. */
+  fork(through?: number): boolean {
+    return this.send(through === undefined ? { t: "fork" } : { t: "fork", through });
   }
 
   /** Sends a guest frame (`prompt`, `typing`) on a synced connection; false when there is none. */
@@ -328,6 +371,14 @@ export class ShareSocket {
         {
           const state = promptStateOf(frame);
           if (state) this.listener.promptState(state);
+        }
+        return;
+      case "fork_pending":
+      case "fork_ready":
+      case "fork_refused":
+        {
+          const fork = forkOf(frame);
+          if (fork) this.listener.fork?.(fork);
         }
         return;
       case "end":

@@ -63,6 +63,20 @@ export default componentEntry<GuestPageProps>({
       props: { ...live(joinFrames(workingRecords())), role: "drive", invite: true },
       note: "A named Drive invite can send a message or stop the current turn.",
     },
+    "fork-pending": {
+      props: {
+        ...live([
+          ...joinFrames(workingRecords()),
+          { v: 1, t: "fork_pending", fork_id: "fk-gallery", claim: "claim-gallery", expires_at: 0 },
+        ]),
+        role: "drive",
+      },
+      note: 'A guest pressed "Fork into my cloud" (RFD 0115 step 4): the owner\'s cmux is making the copy, and "Open in cmux" hands the claim to the guest\'s own cmux, which waits for it.',
+    },
+    "fork-refused": {
+      props: live([...joinFrames(workingRecords()), { v: 1, t: "fork_refused", reason: "share.host_offline" }]),
+      note: "The owner's cmux made no copy (here it was offline): the guest may ask again.",
+    },
     "guest-messages": {
       props: live(joinFrames(guestMessageRecords(), "Uploader retries")),
       note: 'Two signed-in guests\' approved messages as prompts under their 20px picture (else initials) and name (guest); Leo, 2026-11-07: "as if the user sent it, but, like, with their profile avatar picture instead".',

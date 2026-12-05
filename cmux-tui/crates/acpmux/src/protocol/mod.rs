@@ -392,6 +392,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_AUTO_SESSION_SET, Request),
         untyped(method::MUX_AUTO_SESSION_MOVE, Request),
         untyped(method::MUX_CHAT_MOVE, Request),
+        untyped(method::MUX_SHARE_FORK_LAND, Request),
         untyped(method::MUX_AUTO_SESSION_LEFTOVER, Request),
         untyped(method::MUX_AUTO_SESSION_WAKE, Request),
         untyped(method::MUX_AUTO_SESSION_TRANSCRIPT, Request),
