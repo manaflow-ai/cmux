@@ -29,10 +29,12 @@ struct PageMenu: View {
 
     /// The capsule a menu opened from a page's own row (`TabsKitContentContext.openPageMenu`)
     /// grows from: `anchor`, moved left when the menu would run past the screen's trailing edge
-    /// (a row's capsule can start further right than the bar's), keeping 8 pt from either edge.
-    static func capsule(from anchor: CGRect, screenWidth: CGFloat, menuWidth: CGFloat) -> CGRect {
+    /// (a row's capsule can start further right than the bar's), keeping 8 pt from either edge,
+    /// measured inside the screen's side safe-area insets.
+    static func capsule(from anchor: CGRect, screenWidth: CGFloat, menuWidth: CGFloat,
+                        safeLeading: CGFloat = 0, safeTrailing: CGFloat = 0) -> CGRect {
         var r = anchor
-        r.origin.x = max(8, min(anchor.minX, screenWidth - menuWidth - 8))
+        r.origin.x = max(safeLeading + 8, min(anchor.minX, screenWidth - safeTrailing - menuWidth - 8))
         return r
     }
 
