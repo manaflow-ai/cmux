@@ -93,7 +93,7 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
 /// Cut, Copy and Paste where WebKit offers them (Copy on a selection, Cut and Paste in the
 /// composer); for the message under the pointer Copy message and Copy message as Markdown,
 /// Retry/Edit and Resend, the rail-owned Pin as chapter seam, Fork from Here and Open Link; the
-/// chat's menu (Change Background, zoom...) on empty space; and on selected text the combined
+/// chat's menu (Appearance, zoom...) on empty space; and on selected text the combined
 /// Copy, Quote in Reply, Attach selection as context, Search the Web and Ask About This rows.
 /// While developer tools for cmux pages are on (`developerTools.appPages`), one more row: Inspect
 /// Element, the page's Web Inspector or Chromium DevTools. The UI pointer picker (Point at Element)

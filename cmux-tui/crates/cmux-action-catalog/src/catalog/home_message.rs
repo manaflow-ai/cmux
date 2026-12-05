@@ -30,7 +30,7 @@ pub static ACTIONS: &[Action] = &[
         category: "window",
         symbol: "paperplane",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceRow", "navigate", 50), Placement::at("tab", "navigate", 50), Placement::at("agentChat", "navigate", 50)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceRow", "navigate", 50), Placement::at("tab", "navigate", 50)], ..SurfacePlan::DEFAULT },
         targets: &["workspace", "tab"],
         cli_name: "action home-message-about",
         ..Action::DEFAULT

@@ -68,8 +68,9 @@ struct PointerMenuTrimTests {
             }
         }
         // Shared commands retain their other pointer surfaces.
+        // Ask Chief About This… left the chat menu (chat_menu_no_ask_chief.rs); the workspace row and tab keep it.
         for (context, id): (ActionMenuContext, ActionID) in [(.workspaceRow, "home.messageAbout"),
-                                                            (.agentChat, "home.messageAbout"), (.agentChat, "cloudMove"), (.agentChat, "cloudBringBack")] {
+                                                            (.agentChat, "cloudMove"), (.agentChat, "cloudBringBack")] {
             #expect(catalog.referencedIDs(catalog.entries(for: context)).contains(id))
         }
     }
