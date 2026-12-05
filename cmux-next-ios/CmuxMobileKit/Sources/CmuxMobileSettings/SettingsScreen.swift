@@ -149,6 +149,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                         .accessibilityIdentifier("settings.longPressMenus")
                     }
+                } header: {
+                    // Every section below the account and team rows has a header; this one had none.
+                    Text("General")
                 }
                 Section {
                     // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
@@ -475,6 +478,104 @@ struct SettingsLabel: View {
                     Text(value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2).lineLimit(1)
                 }
             }
+        }
+    }
+}
+
+/// One choice of a single-choice list (Transport, Browser): an optional icon in the icon column, the
+/// title, a one-line-or-more detail under it, and the checkmark on the chosen row. Every choice page
+/// draws its rows with this, so they share one type ramp, press fill, haptic and checkmark.
+struct SettingsChoiceRow: View {
+    let title: String
+    let detail: String?
+    let symbol: String?
+    let selected: Bool
+    let choose: () -> Void
+
+    init(_ title: String, detail: String? = nil, symbol: String? = nil, selected: Bool, choose: @escaping () -> Void) {
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.selected = selected
+        self.choose = choose
+    }
+
+    var body: some View {
+        Button {
+            guard !selected else { return }
+            choose()
+            theme.haptics.selection()
+        } label: {
+            HStack(alignment: .center, spacing: CmuxMobileListColumn.groupedGap) {
+                if let symbol {
+                    SettingsIcon(symbol).foregroundStyle(theme.colors.label).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    UnbrokenText(title).foregroundStyle(theme.colors.label)
+                    if let detail {
+                        Text(detail)
+                            .font(theme.type.meta)
+                            .foregroundStyle(theme.colors.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(theme.colors.label)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, detail == nil ? 0 : 4)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A disclosure row drawn like the other settings rows: the label in the icon and text columns, and
+/// the same small gray chevron the navigation rows end with, turned down while open (the system
+/// style drew a bold chevron in the tint, unlike every row around it).
+struct SettingsDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(theme.motion.snap.animation.unlessReduceMotion) { configuration.isExpanded.toggle() }
+            } label: {
+                HStack {
+                    configuration.label
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.colors.label3)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(Text(configuration.isExpanded ? "Expanded" : "Collapsed"))
+            if configuration.isExpanded {
+                // Under the title, on the page's text column.
+                VStack(alignment: .leading, spacing: 10) {
+                    configuration.content
+                }
+                .padding(.top, 10)
+                .cmuxMobileTextColumn()
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+extension TransportKind {
+    /// Its icon on the Transport page.
+    var settingsSymbol: String {
+        switch self {
+        case .wireguard: "link"
+        case .webrtc: "point.3.connected.trianglepath.dotted"
+        case .tailscale: "network"
         }
     }
 }

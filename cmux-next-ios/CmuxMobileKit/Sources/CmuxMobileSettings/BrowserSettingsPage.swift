@@ -17,29 +17,10 @@ struct BrowserSettingsPage: View {
         List {
             Section {
                 ForEach(BrowserOpenDefault.allCases) { choice in
-                    Button {
+                    SettingsChoiceRow(choice.title, detail: Self.detail(choice), symbol: Self.symbol(choice),
+                                      selected: settings.browserOpenDefault == choice) {
                         settings.browserOpenDefault = choice
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(choice.title).foregroundStyle(theme.colors.label)
-                                Text(Self.detail(choice))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 8)
-                            if settings.browserOpenDefault == choice {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(settings.browserOpenDefault == choice ? .isSelected : [])
                     .accessibilityIdentifier("settings.browser.openDefault.\(choice.rawValue)")
                 }
             } header: {
@@ -50,20 +31,24 @@ struct BrowserSettingsPage: View {
             if settings.browserOpenDefault == .automatic {
                 Section {
                     ForEach(Self.automaticRules, id: \.title) { rule in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Image(systemName: rule.onPhone ? "iphone" : "play.display")
-                                .frame(width: 22)
-                                .foregroundStyle(rule.onPhone ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                            // The icon column every settings row uses: where the page opens, iPhone or Mac.
+                            SettingsIcon(rule.onPhone ? "iphone" : "play.display")
+                                .foregroundStyle(theme.colors.label2)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(rule.title).foregroundStyle(theme.colors.label)
-                                Text(rule.example).font(.footnote).foregroundStyle(.secondary)
+                                UnbrokenText(rule.title).foregroundStyle(theme.colors.label)
+                                Text(verbatim: rule.example).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                             }
                             Spacer(minLength: 8)
                             Text(rule.onPhone ? "iPhone" : "Stream")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .font(theme.type.meta.weight(.medium))
+                                .foregroundStyle(theme.colors.label2)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(theme.colors.surfaceRaised.color, in: .capsule)
                         }
+                        .padding(.vertical, 2)
                         .accessibilityElement(children: .combine)
                     }
                 } header: {
@@ -73,9 +58,15 @@ struct BrowserSettingsPage: View {
                 }
             } else if settings.browserOpenDefault == .phone {
                 Section {
-                    Label("Sign-ins on the Mac don't carry over to this iPhone. Pages only the Mac can open, such as an older Mac's localhost, still stream.", systemImage: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    CmuxMobileGutterRow {
+                        SettingsIcon("info.circle").foregroundStyle(theme.colors.label2).accessibilityHidden(true)
+                    } content: {
+                        Text("Sign-ins on the Mac don't carry over to this iPhone. Pages only the Mac can open, such as an older Mac's localhost, still stream.")
+                            .font(theme.type.meta)
+                            .foregroundStyle(theme.colors.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -87,6 +78,15 @@ struct BrowserSettingsPage: View {
         case .automatic: String(localized: "Public pages and HTML files open on this iPhone; signed-in sites and private hosts stream from the Mac.")
         case .phone: String(localized: "Every page this iPhone can load opens in its own browser.")
         case .stream: String(localized: "Every page shows the Mac's browser, streamed.")
+        }
+    }
+
+    /// Each choice's icon, the same marks the rules below use (iPhone, Mac stream).
+    static func symbol(_ choice: BrowserOpenDefault) -> String {
+        switch choice {
+        case .automatic: "wand.and.sparkles"
+        case .phone: "iphone"
+        case .stream: "play.display"
         }
     }
 
