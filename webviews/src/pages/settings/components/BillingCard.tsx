@@ -9,7 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { useStore } from "../context";
-import type { BillingMeter, BillingSummary } from "../ops";
+import { BillingInference } from "./BillingInference";
+import type { AccountCreditKind, BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
 
@@ -75,6 +76,12 @@ export function BillingCard() {
       }}
       onUpgrade={(plan) => void runBillingAction("palette.pro.upgrade", { plan, source: "settings" })}
       onManageBilling={() => void runBillingAction("billing.openPortal", {})}
+      // The billing page sells the packs (cmux.com's dashboard, Stripe Checkout); it is told which one was clicked.
+      onBuyCredits={(kind, pack) =>
+        void runBillingAction("billing.openPortal", { credits: kind, pack, source: "settings" })
+      }
+      // The agreement and its switch are Settings > Cloud's.
+      onSharedData={() => void (window.location.hash = "#/settings/cloud")}
     />
   );
 }
@@ -93,6 +100,8 @@ export type BillingCardViewProps = {
   onRetry(): void;
   onUpgrade?(plan: string): void;
   onManageBilling?(): void;
+  onBuyCredits?(kind: AccountCreditKind, pack: string): void;
+  onSharedData?(): void;
 };
 
 const METER_TITLE: Record<BillingMeter["id"], string> = {
@@ -188,6 +197,8 @@ export function BillingCardView({
   onRetry,
   onUpgrade,
   onManageBilling,
+  onBuyCredits,
+  onSharedData,
 }: BillingCardViewProps) {
   const title = (
     <h3 className="group-title" id="billing-card-title">
@@ -292,6 +303,14 @@ export function BillingCardView({
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />
         ))}
+        {summary.account_usage && (
+          <BillingInference
+            usage={summary.account_usage}
+            busy={busy}
+            {...(onBuyCredits ? { onBuyCredits } : {})}
+            {...(onSharedData ? { onSharedData } : {})}
+          />
+        )}
         {summary.missing.length > 0 && (
           <div className="row settings-error-row" data-billing-partial="">
             <p className="row-error">{t("settingsPage.billing.partial")}</p>

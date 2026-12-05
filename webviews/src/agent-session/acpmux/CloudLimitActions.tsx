@@ -1,8 +1,8 @@
 // A Cloud plan limit's card body (cloudLimit.ts): how much is used and when it resets, then the ways past it.
 // Upgrade goes through the pricing card's own path (`cloud.plan.subscribe`, cloudPlanSubscribe.ts): back from the
-// checkout with the plan on, the held start goes again by itself. Buy credits and Manage billing open the account's
-// billing page, and Use my own login opens Settings > Cloud; each is the app's action, run on the person's click
-// (the host refuses one page script made). After those, Retry sends the same start again.
+// checkout with the plan on, the held start goes again by itself. Buy credits and Manage billing open Settings >
+// Accounts > Billing; Use my own login and the data-tier switches open Settings > Cloud. After those, Retry sends
+// the same start again.
 import { useState } from "react";
 import { useCloudPlan } from "./cloudMachines";
 import {
@@ -17,32 +17,32 @@ import {
 import { CLOUD_PLANS, isCloudPlanId } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
 import { usePaneLanguage, useT } from "./i18n";
-import { postNative } from "./native";
+import { settingsLink } from "./links";
 import { errorMessage } from "./transportErrors";
 
-/// The app actions behind the card's buttons (AgentPaneModel+Actions.swift): the billing page for credits and for
-/// the cap, Settings > Cloud for the person's own model login.
-export const CLOUD_LIMIT_APP_ACTIONS = {
-  // The data-sharing switch lives in Settings > Cloud; the person turns it off there and sends again.
-  "switch-zdr": "openSettings",
-  // Shared-data mode is agreed to on its own popup; until a chat can raise it, the switch is in Settings > Cloud.
-  "switch-retained": "openSettings",
-  "buy-credits": "billing.addCredits",
-  "manage-billing": "billing.openPortal",
-  "own-login": "openSettings",
+/// Where each of the card's own buttons goes: a page of Settings, opened by the app from the person's click on a
+/// link in this build's scheme (links.ts), as Set up Cloud does. Credits and the cap are on Settings > Accounts >
+/// Billing (the packs for sale, the wallets, Manage Billing); the person's own model login and the data-tier switch
+/// are on Settings > Cloud. No money moves from the chat: the checkout opens from the billing card.
+export const CLOUD_LIMIT_SETTINGS = {
+  "switch-zdr": "cloud",
+  "switch-retained": "cloud",
+  "buy-credits": "accounts",
+  "manage-billing": "accounts",
+  "own-login": "cloud",
 } as const;
-type AppAction = keyof typeof CLOUD_LIMIT_APP_ACTIONS;
+type AppAction = keyof typeof CLOUD_LIMIT_SETTINGS;
 
-/// Runs one of the card's app actions; rejects with the host's words when it ran nothing.
+/// Runs one of the card's own buttons; rejects with words when nothing opened.
 export type CloudLimitHandlers = { run(action: AppAction, limit: CloudLimit): Promise<unknown> };
 
 const appHandlers: CloudLimitHandlers = {
-  run: (action, limit) =>
-    postNative("action.run", {
-      id: CLOUD_LIMIT_APP_ACTIONS[action],
-      // Which credits the person came for; the app opens the same page either way.
-      ...(action === "buy-credits" && limit.credits ? { kind: limit.credits.kind } : {}),
-    }),
+  run: (action) => {
+    const link = document.createElement("a");
+    link.href = settingsLink(CLOUD_LIMIT_SETTINGS[action]);
+    link.click();
+    return Promise.resolve({});
+  },
 };
 
 const LABEL: Record<
