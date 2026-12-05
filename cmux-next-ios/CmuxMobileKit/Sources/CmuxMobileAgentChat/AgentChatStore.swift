@@ -1470,7 +1470,7 @@ public final class AgentChatStore {
         spillIfOffScreen()
     }
 
-    /// The loading state's Try Again: the source reads the chat again now.
+    /// The loading state's automatic retry (past the quiet bound, while shown): the source reads the chat again now.
     public func retryLoading() { source.retryLoading() }
 
     /// A chat that stays in memory while the person is elsewhere (its tab's store, made for the

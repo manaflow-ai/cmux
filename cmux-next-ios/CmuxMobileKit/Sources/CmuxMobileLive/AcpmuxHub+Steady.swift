@@ -129,11 +129,13 @@ extension AcpmuxHub {
         if recovering == task { recovering = nil }
     }
 
-    /// A chat's Try Again with no ready channel (its bind failed or never came on a link that is up):
-    /// the coordinator opens a fresh channel once, shared with any recovery under way.
+    /// A loading chat's automatic retry with no ready channel (its bind failed or never came on a link that is up):
+    /// the coordinator opens a fresh channel once, shared with any recovery under way. A bind in
+    /// flight (a slow first bind, `AgentsChannelKeeper`'s reopen) is never cut short: it ends ready,
+    /// or down, which the keeper picks up; retrying every few seconds must not replace it.
     func recoverChannel() {
-        guard recovering == nil, let onStall else { return }
-        log.info("acpmux channel not ready: recovering for a chat's Try Again")
+        guard recovering == nil, connection == nil, let onStall else { return }
+        log.info("acpmux channel not ready: recovering for a loading chat's retry")
         let task = Task { @MainActor in await onStall() }
         recovering = task
         Task { @MainActor [weak self] in

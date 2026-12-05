@@ -17,7 +17,7 @@ import Testing
 /// ones) showed "Connecting to <Mac>…" for as long as that went on.
 ///
 /// Now a channel that keeps sending is never stalled, the chat on screen attaches first, and the
-/// loading state offers Try Again instead of spinning without end.
+/// loading state reads the chat again on its own instead of spinning without end.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct ChatOpenUnderLoadTests {
     /// A Mac's acpmux channel on a loaded Mac: `initialize` and the watch at once; a list page
@@ -266,8 +266,8 @@ import Testing
 
     // MARK: Never a spinner without end
 
-    /// The loading state's Try Again reaches the source.
-    @Test func tryAgainReachesTheSource() {
+    /// The loading state's automatic retry reaches the source.
+    @Test func loadingRetryReachesTheSource() {
         final class Counting: AgentSessionSource {
             let summary = AgentSessionSummary(id: "c", name: "c", harness: "codex", agentName: "Codex", cwd: "/tmp", workspaceTitle: "w", macName: "mini")
             var retries = 0

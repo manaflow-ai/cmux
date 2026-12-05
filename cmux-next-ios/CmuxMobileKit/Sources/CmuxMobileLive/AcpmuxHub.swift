@@ -1944,7 +1944,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
-    /// The person asked to load the chat again (the loading state's Try Again): an attach that
+    /// A chat still loading past the quiet bound reads again (its loading state's automatic retry): an attach that
     /// waits out a backoff goes now; a hub with no ready channel asks its coordinator for one.
     public func retryLoading() {
         guard let hub else { return }

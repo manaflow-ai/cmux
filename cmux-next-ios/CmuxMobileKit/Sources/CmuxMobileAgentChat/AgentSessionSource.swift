@@ -316,7 +316,7 @@ public protocol AgentSessionSource: AnyObject {
     func observeShown(_ isShown: @escaping @MainActor () -> Bool)
     /// A transcript started or stopped showing this chat: the source asks again.
     func shownChanged()
-    /// The person asked a chat that is still loading to try again (its loading state's Try Again).
+    /// A chat still loading past the quiet bound reads again (its loading state retries on its own while shown).
     func retryLoading()
 
     // Chat polish parity (the Mac's copy rows, Session Info, bookmarks, permissions, Event
