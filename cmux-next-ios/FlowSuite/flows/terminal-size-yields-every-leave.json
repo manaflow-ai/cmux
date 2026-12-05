@@ -2,7 +2,7 @@
   "id": "terminal-size-yields-every-leave",
   "title": "Every way the terminal stops being in front of the person gives the Mac its grid back: the app switcher, Control Center, Notification Center and system alerts (1 s), the app lock, the terminal's own chat face, the camera and the workspace sheets that take the screen (palette, New Agent Chat With..., Screen Sharing, Move and Group); a warm neighbour nobody opened never claims",
   "source": [
-    "pr:SIZEYIELD",
+    "pr:74731",
     "aziz:2026-12-05"
   ],
   "kit": [
