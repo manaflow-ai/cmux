@@ -139,8 +139,8 @@ curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -H
 picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml" ${build:+--build "$build"})" \
   || { echo "GAMUT no nightly build on the feed"; exit 3; }
 echo "$picked" | sed 's/^/GAMUT pick /'
-newest="$(sed -n 's/^build=//p' <<<"$picked")"
-dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+newest="$(sed -n 's/^build=//p' < <(printf '%s\n' "$picked"))"
+dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
 # The update rounds' older build: the newest Nightly-offered item below the measured one.
 older="$(python3 -c '
 import re, sys

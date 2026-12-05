@@ -2,6 +2,10 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_ci_access_levels.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_acpmux_job_home.py"
 lane = "linux-guard"
 
@@ -577,6 +581,10 @@ path = "tests/test_ci_ios_loading_placeholders.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_source_scanners_route.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
@@ -730,6 +738,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_macos_stubs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_tailnet_keeps_dns.py"
 lane = "linux-guard"
 
 [[test]]

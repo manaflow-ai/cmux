@@ -126,10 +126,10 @@ entry, path, actual = secrets.choice(available)
 print(json.dumps({"entry": entry, "local_path": str(path), "sha256": actual}, separators=(",", ":")))
 PY
 ) || die "backdrop selection failed"
-BACKDROP_FILE=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["local_path"])' <<<"$backdrop_selection")
-BACKDROP_SHA256=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["sha256"])' <<<"$backdrop_selection")
-BACKDROP_ENTRY_JSON=$(python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["entry"], separators=(",",":")))' <<<"$backdrop_selection")
-BACKDROP_ENTRY_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["entry"]["id"])' <<<"$backdrop_selection")
+BACKDROP_FILE=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["local_path"])' < <(printf '%s\n' "$backdrop_selection"))
+BACKDROP_SHA256=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["sha256"])' < <(printf '%s\n' "$backdrop_selection"))
+BACKDROP_ENTRY_JSON=$(python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["entry"], separators=(",",":")))' < <(printf '%s\n' "$backdrop_selection"))
+BACKDROP_ENTRY_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["entry"]["id"])' < <(printf '%s\n' "$backdrop_selection"))
 [[ $BACKDROP_ENTRY_ID =~ ^[A-Za-z0-9._-]+$ ]] || die "backdrop id is not safe: $BACKDROP_ENTRY_ID"
 [[ ! -e $ARCHIVE ]] || die "capture archive already exists: $ARCHIVE (choose a new date or preserve and move it first)"
 mkdir -p "$RECEIPTS" "$STILL_ROOT" "$REEL_ROOT"
@@ -214,7 +214,7 @@ if (( ! SKIP_BUILD )) && [[ -z $APP_PATH && -z $ARTIFACT_JOB ]]; then
  [[ -n $REF ]] || REF=$(git rev-parse HEAD); [[ $REF =~ ^[0-9a-f]{40}$ ]] || die "--ref must be a full pushed SHA"
  [[ -n $WORKSPACE_URL && -n $SUBMITTER ]] || die "--workspace and --submitter are required when building"
  job_json=$("$HOME/.local/bin/cmux-ci" build cmux --ref "$REF" --tag "$TAG" --workspace "$WORKSPACE_URL" --submitter "$SUBMITTER" --backend-mode local --receipt "$RECEIPTS/$REF-submit.json")
- printf '%s\n' "$job_json" > "$RECEIPTS/job.json"; ARTIFACT_JOB=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$job_json")
+ printf '%s\n' "$job_json" > "$RECEIPTS/job.json"; ARTIFACT_JOB=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < <(printf '%s\n' "$job_json"))
  "$HOME/.local/bin/cmux-ci" wait "$ARTIFACT_JOB" --receipt "$RECEIPTS/$REF-terminal.json"
 fi
 if [[ -z $APP_PATH && -n $ARTIFACT_JOB ]]; then

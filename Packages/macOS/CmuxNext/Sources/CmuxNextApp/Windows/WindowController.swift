@@ -546,12 +546,12 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         return super.performKeyEquivalent(with: event)
     }
 
-    /// The Chromium fork adds each page window as a child ordered above
-    /// everything, the overlay panel included. Lift the overlay (and the app
-    /// panels above it) in the same call, before the window server shows a
-    /// frame with the page over the focus ring; the notifications that
-    /// follow the page would come a frame late.
-    override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
+    /// The Chromium fork adds each page window as a child ordered above everything, the overlay panel included. Lift the
+    /// overlay (and the app panels above it) in the same call, before the window server shows a frame with the page over the
+    /// focus ring; the notifications that follow the page would come a frame late. The child is optional: macOS 14.0's text
+    /// cursor accessory sends nil, which a nonnull parameter read at launch (SIGSEGV; check-appkit-nil-arguments.py).
+    override func addChildWindow(_ childWin: NSWindow?, ordered place: NSWindow.OrderingMode) {
+        guard let childWin else { return } // AppKit does nothing for a nil child either
         ChildWindowPolicy.admit(childWin, parent: self) // only the overlay host panel and page windows belong here (debug and test builds record the rest); a panel joins full screen Spaces only with this window
         ChromiumPageWindowMissionControl.keepOut(childWin) // a parked page's input window, 100 000 pt off, shrank Mission Control to nothing (cmux#48535)
         super.addChildWindow(childWin, ordered: place)
@@ -559,7 +559,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         WindowOverlayHost.childWindowsDidChange(of: self)
         if childWin.isChromiumPageWindow, let c = windowController as? WindowController { c.services.notifications.focusDidSettle(c.focus.state, in: c) } // a page window that took the keys first (a chat still loading) holds them only now, with no key change: look again (cmux#46908)
     }
-    override func removeChildWindow(_ childWin: NSWindow) { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } // a panel off this window gets its own full screen behavior back
+    override func removeChildWindow(_ childWin: NSWindow?) { if let childWin { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } } // nil from AppKit is ignored; a panel off this window gets its own full screen behavior back
 
     /// The display cycle's layout pass (`-[NSWindow layoutIfNeeded]`).
     /// Work that crosses windows (the overlay panel's planes, Chromium page

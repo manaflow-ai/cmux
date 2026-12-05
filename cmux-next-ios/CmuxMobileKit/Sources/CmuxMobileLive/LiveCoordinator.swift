@@ -32,6 +32,10 @@ public final class LiveCoordinator {
     /// Pairing with the linked Mac (verify/phone-approvals.md): the Mac asks the
     /// user the first time; Allow then signs with the approval key.
     public internal(set) var pairingState: LinkPairing.State = .idle
+    /// Where each linked Mac stands on this phone (every Mac's, not only the focused one's):
+    /// setup's Connect your Mac waits until one of the team's Macs allows the phone. No entry
+    /// while a Mac's link is still coming up.
+    public internal(set) var macAccess: [String: MacAccess] = [:]
     /// The last time the phone moved to another team because one of the
     /// account's Macs is there (the shell shows a toast).
     public private(set) var followed: Followed?
@@ -81,6 +85,101 @@ public final class LiveCoordinator {
     @ObservationIgnored private var blockUDP: Bool
     @ObservationIgnored private let dialer: any MacLinkDialer
     @ObservationIgnored let feedStore: FeedStore
+    /// Whether the Feed shows (``FeedGate``, read live; a test names it). While it is hidden
+    /// nothing reads what only the Feed shows: its saved copy on disk (read at sign-in), finished
+    /// turns' cards and their whole replies (`LiveFeed.cards`), and the Mac app's own Feed
+    /// requests (`MacNeedsYouFeed`, asked on each link). Asks and terminal agents' events still
+    /// reach `feedStore`: Workspaces' Needs-you marks, a notification's answer and voice mode
+    /// read them there.
+    @ObservationIgnored let feedOverride: Bool?
+    var feedEnabled: Bool { feedOverride ?? FeedGate.isEnabled() }
+
+    /// One Mac's answer about this phone (verify/phone-approvals.md).
+    public enum MacAccess: Equatable, Sendable {
+        /// The Mac shows "Allow … to connect?" for this phone.
+        case asking
+        /// The Mac serves this phone: it allowed it (now or before), or it predates pairing.
+        case allowed
+        /// The Mac's person refused this phone.
+        case refused
+        /// Pairing failed for another reason (no answer in time, a changed Mac key, rate
+        /// limited): a sentence for the person, and whether asking again on this link can help.
+        case failed(String, canRetry: Bool)
+
+        /// What a link's pairing state says; nil while it asks again (or before it served:
+        /// a Mac that serves without pairing is allowed once it serves).
+        public init?(_ pairing: LinkPairing.State) {
+            switch pairing {
+            case .waiting, .waitingAfterNewKeys: self = .asking
+            case .paired: self = .allowed
+            case .denied: self = .refused
+            case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
+            case .idle: return nil
+            }
+        }
+
+        /// The Mac's refusal `error` (not "denied") said as a whole sentence for Connect your Mac.
+        /// `LinkPairing.refusalText` is a fragment that follows "Pairing failed: ".
+        public static func failure(_ error: LinkError) -> MacAccess {
+            // Asking again re-asks the Mac's Allow prompt, so the person asks when they are at the Mac.
+            switch error.code {
+            case "timeout":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+                .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+            case "rate_limited":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+                .failed(String(localized: "The Mac asked about this iPhone a moment ago. Wait a minute, then try again."), canRetry: true)
+            case "busy":
+                .failed(String(localized: "The Mac is already asking about this iPhone. Look for cmux on your Mac."), canRetry: true)
+            case "unavailable":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+                .failed(String(localized: "The Mac isn't ready to pair yet. Try again in a moment."), canRetry: true)
+            // The same proof fails again on any link: only removing the Mac in Settings helps.
+            case "mac_identity_changed":
+                .failed(LinkPairing.identityChanged, canRetry: false)
+            // Asking again on this link can't change these (`LinkPairing.retryDelay`): another
+            // host answered, or the exchange was malformed. No Try Again.
+            case "bad_mac_proof", "wrong_mac", "bad_request", "unpaired":
+                .failed(String(localized: "This Mac didn't prove it's yours, so this iPhone won't connect to it. Check that cmux is up to date on your Mac."),
+                        canRetry: false)
+            default:
+                .failed(error.errorDescription ?? LinkPairing.pairingFailed, canRetry: true)
+            }
+        }
+    }
+
+    /// Why the phone has no answer from a Mac it dials: the link can't reach it, or the
+    /// account's session ended (nothing redials until the person signs in again).
+    public enum LinkTrouble: Equatable, Sendable {
+        case unreachable
+        case signedOut
+    }
+
+    /// The active team's online Macs this phone links now (the owner's own, one build per
+    /// computer, at most `linkPolicy.maxLinks`): the ones setup's Connect your Mac asks to
+    /// allow this phone. A Mac past the cap has no link, so nothing could answer for it.
+    public var ownOnlineMacs: [MacDevice] {
+        guard let team = store.activeTeam else { return [] }
+        return listedMacs(team).filter { $0.isOnline && isLinked(macID: $0.id) }
+    }
+
+    /// Why the phone can't reach the Mac now, for Connect your Mac (instead of "Connecting…").
+    /// Unreachable: a dial failed since the link last connected. That stays true through the
+    /// redials (`.connecting` between the backoff waits), so the row and its Try Again don't
+    /// flicker away while the link keeps trying. Nil: connecting for the first time, or connected.
+    public func linkTrouble(macID: String) -> LinkTrouble? {
+        guard let link = sessions[macID]?.link, link.target != nil else { return nil }
+        if link.phase == .signedOut { return .signedOut }
+        return !link.phase.isConnected && link.lastFailure != nil ? .unreachable : nil
+    }
+
+    /// Setup's Continue: Home opens on a Mac that allowed this phone. The focused Mac stays
+    /// when it did; otherwise the first allowed one by name (the page's order) takes the focus.
+    public func focusAllowedMac() {
+        if let focusedMacID, macAccess[focusedMacID] == .allowed { return }
+        guard let mac = ownOnlineMacs.filter({ macAccess[$0.id] == .allowed }).min(by: { $0.name < $1.name }) else { return }
+        select(macID: mac.id)
+    }
 
     /// The focused Mac's session, else the idle stand-in.
     var focused: MacSession { focusedMacID.flatMap { sessions[$0] } ?? idleSession }
@@ -177,9 +276,13 @@ public final class LiveCoordinator {
     @ObservationIgnored private var snapshotSavePending = false
     /// Reads the cached rows past each Mac's first screen, after launch (`restoreRest`).
     @ObservationIgnored private var restTask: Task<Void, Never>?
-    /// The spaces on screen are the launch snapshot's one space, not the account's list yet
-    /// (Stack's team list has not answered): a pairing code is not judged against them.
-    @ObservationIgnored private(set) var spacesFromSnapshot = false
+    #if DEBUG
+    /// Test-only (compiled out of Release): the Mac the end-of-task hand-off names
+    /// (`CMUX_MOBILE_FOCUS_MAC`, cmux-next-ios/scripts/review.sh), remembered as its team's pick once
+    /// that team's Macs list it, so the phone focuses the tagged build and not another build of the
+    /// same computer. It only picks a Mac, as a tap in the Macs list does: the Mac still decides pairing.
+    @ObservationIgnored public var dogfoodFocusMacID: String?
+    #endif
     /// The team whose registration, Macs and presence are running or done.
     @ObservationIgnored private var startedTeamID: String?
     /// The team the Feed's items came from. Feed items carry no Mac, so on a switch they
@@ -191,8 +294,10 @@ public final class LiveCoordinator {
     @ObservationIgnored var feedActions: MultiMacFeedActions?
     /// How long a connected Mac may take to send its workspace list before
     /// the list says it could not load them (with Retry), instead of a
-    /// skeleton that never ends.
+    /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
+    static let workspacesLate = "the Mac didn't send its workspaces"
 
     /// The personal space id for a user (PROTOCOL.md "Personal space").
     public static func personalTeamID(userID: String) -> String { "personal-\(userID)" }
@@ -215,8 +320,12 @@ public final class LiveCoordinator {
         pins: MacPins? = nil,
         push: PushKeys? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
-        watchesConnectivity: Bool = true
+        watchesConnectivity: Bool = true,
+        feedOverride: Bool? = nil
     ) {
+        self.feedOverride = feedOverride
+        // The init's own copy: `feedEnabled` reads self, which is not whole yet.
+        let feedShown = feedOverride ?? FeedGate.isEnabled()
         self.secrets = secrets
         ConnectTimeline.shared.mark("coordinator_start")
         self.snapshots = snapshots
@@ -251,21 +360,30 @@ public final class LiveCoordinator {
         idleSession = MacSession(
             macID: "", name: "", link: LinkController(transport: transport, dialer: dialer, clock: clock,
                                                      accessToken: { try await apiForLink.accessToken($0) }),
-            deviceID: identity.link, deviceName: deviceName, feedStore: feedStore)
+            deviceID: identity.link, deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         // The default Chief is the account's Cloud Chief (same sign-in);
         // the Mac Chief below stays reachable beside it.
         // In the same build space as the mobile service (a dev build's own cloud data).
         ChiefSources.shared.start(userID: userID, config: .current(buildSpace: api.buildSpace)) { try await apiForLink.accessToken($0) }
-        // The Feed as this phone last saw it; the Mac's history merges in on connect.
-        let archive = FeedArchive.forAccount(userID)
+        // The Feed as this phone last saw it; the Mac's history merges in on connect. While the
+        // Feed is hidden (FeedGate) none of it is read or kept.
+        let archive: FeedArchive? = feedShown ? FeedArchive.forAccount(userID) : nil
         feedStore.useReadMarks(readMarks ?? .forAccount(userID))
-        // Events past the Feed's window wait on disk while the app runs, not in memory.
-        feedStore.useSpill(.inCaches("feed", scope: userID))
-        feedStore.replaceAll(archive.load())
+        // Events past the Feed's window wait on disk while the app runs, not in memory. While the
+        // Feed is hidden no spill is set up: rows past the window (only asks reach the store then)
+        // are dropped, nothing goes to disk.
+        feedStore.useSpill(feedShown ? .inCaches("feed", scope: userID) : nil)
+        feedStore.replaceAll(archive?.load() ?? [])
+        // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
+        // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.
+        feedStore.derivedScheduler = NextDisplayFrame.schedule
         feedStore.onItemsChange = { [weak self] items in
-            self?.scheduleFeedSave(archive)
+            if let archive { self?.scheduleFeedSave(archive) }
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
         }
+        // While the reader is deep (MEM-CAP) a live event changes the Feed's newest, not its window. Only
+        // with the Feed shown: hidden, there is no archive and no spill to read deep from.
+        if let archive { feedStore.onHeadChange = { [weak self] in self?.scheduleFeedSave(archive) } }
         let feedActions = MultiMacFeedActions(coordinator: self)
         self.feedActions = feedActions
         feedStore.actions = feedActions
@@ -275,9 +393,11 @@ public final class LiveCoordinator {
         store.tracksMacData = true
         store.macData = [:]
         store.macConnection = [:]
+        store.macLinkReport = [:]
         store.teamDataState = .loading
+        serveLinkReports()
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
-            guard let self else { return UnboundAgentSource(summary: summary, macName: nil) }
+            guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
             // whose link is closed opens it, and is rebuilt once its tree lists the tab.
             let owner = self.session(tabID: summary.id, macID: summary.macID.isEmpty ? nil : summary.macID)
@@ -319,7 +439,7 @@ public final class LiveCoordinator {
             let session = owner?.tree?.agentTabs[summary.id]?.session
             self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: session, provisional: false)
             guard let owner, let session else {
-                return UnboundAgentSource(summary: summary, macName: owner?.name ?? self.link.target?.name)
+                return self.startOnSendSource(owner, summary: scoped, macName: owner?.name ?? self.link.target?.name)
             }
             return self.agentSource(owner, session: session, summary: scoped)
         }
@@ -327,6 +447,40 @@ public final class LiveCoordinator {
         // Which chat each terminal agent shows, read now: an offline relaunch opens on its kept turns.
         if let kept = transcriptCache?.terminalChats { Task { await kept.load() } }
         watchNetwork()
+    }
+
+    /// An agent tab with no session yet: the phone's first message starts it on the tab's Mac
+    /// (``StartOnSendAgentSource``). With no known Mac (its link never came) the start waits for one.
+    private func startOnSendSource(_ owner: MacSession?, summary: AgentSessionSummary, macName: String?) -> StartOnSendAgentSource {
+        let tabID = summary.id
+        // The chat opened: the link and its agents warm now, so the first send asks no handshake.
+        if !summary.macID.isEmpty { touch(summary.macID) }
+        let macID = owner?.macID ?? summary.macID
+        let hooks = StartOnSendAgentSource.Hooks(
+            start: { [weak self, weak owner] homeConfirmed in
+                guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
+                return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
+                                                            homeConfirmed: homeConfirmed)
+            },
+            sessionSource: { [weak self, weak owner] session in
+                guard let self, let owner else { return nil }
+                return self.agentSource(owner, session: session, summary: summary)
+            },
+            waitForMac: { [weak self, weak owner] in
+                if let macID = owner?.macID ?? (macID.isEmpty ? nil : macID) { self?.touch(macID) }
+                guard let owner else {
+                    try? await Task.sleep(for: .seconds(3))
+                    return false
+                }
+                let ready = await owner.acpmux.waitUntilReady(timeout: .seconds(30), clock: ContinuousClock())
+                if !owner.creation.canManage(on: owner.macID) { try? await Task.sleep(for: .seconds(1)) }
+                return ready && owner.creation.canManage(on: owner.macID)
+            })
+        // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
+        // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
+        return StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in
+            owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true
+        }, hooks: hooks)
     }
 
     /// The Mac's acpmux source for `session`; one that drops a kept copy too old to catch up from
@@ -415,13 +569,15 @@ public final class LiveCoordinator {
         self.snapshot = snapshot
         store.teams = [Team(id: snapshot.teamID, name: snapshot.teamName, macs: snapshot.macs)]
         store.activeTeamID = snapshot.teamID
-        spacesFromSnapshot = true
         var workspaces: [Workspace] = []
         var total = 0
         for mac in snapshot.macs {
             guard let saved = snapshot.workspaces[mac.id] else { continue }
             workspaces += saved.workspaces
             total += saved.total
+            // Rows already in the Feed at launch whose tab closed before the app last saw the Mac
+            // go before it answers (the Mac's own tree then judges every row).
+            feedStore.setOpenTabs(FeedOpenTabs(workspaces: saved.workspaces, complete: false), macID: mac.id)
             store.handleMacData(.restored(count: saved.total, savedAt: saved.savedAt), macID: mac.id)
         }
         store.workspaces = workspaces
@@ -463,6 +619,7 @@ public final class LiveCoordinator {
             snapshot?.workspaces[macID] = list
             guard store.macData[macID]?.source == .cache(savedAt: list.savedAt) else { continue }
             store.replaceWorkspaces(macID: macID, with: list.workspaces)
+            feedStore.setOpenTabs(FeedOpenTabs(workspaces: list.workspaces, complete: false), macID: macID)
             if list.total != current.total { store.handleMacData(.restored(count: list.total, savedAt: list.savedAt), macID: macID) }
             added += list.workspaces.count - current.workspaces.count
         }
@@ -511,11 +668,9 @@ public final class LiveCoordinator {
         // A team the phone already shows (picked, or followed to a Mac) stays active.
         let keep = list.contains { $0.id == store.activeTeamID } ? store.activeTeamID : selectedID
         store.applyLiveTeams(list, selectedID: keep)
-        spacesFromSnapshot = false
         activeTeamChanged()
         for team in list { loadPrefs(team.id) }
         discovery.start { [weak self] in await self?.lookForMacs() }
-        steerToInvite()
     }
 
     /// The user chose their personal space (setup's "Choose a space"): it
@@ -673,6 +828,8 @@ public final class LiveCoordinator {
         // Its link closes first, and its phase change must not write data for it back.
         closeSession(id)
         parkedTerminals[id] = nil
+        // Its Feed rows' open-tab record goes too: a Mac added again under this id starts from a whole tree.
+        feedStore.forgetOpenTabs(macID: id)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
         lastShown[id] = nil
@@ -693,8 +850,13 @@ public final class LiveCoordinator {
         }
         store.setMacs(macs.map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: $0.online, lastSeenAt: $0.lastSeenDate,
                                            ownerUserID: $0.ownerUserId, machineID: $0.machineId) }, teamID: teamID)
+        #if DEBUG
+        if let id = dogfoodFocusMacID, macs.contains(where: { $0.deviceId.lowercased() == id.lowercased() }) {
+            UserDefaults.standard.set(id, forKey: "cmuxMobile.live.mac.\(teamID)")
+            dogfoodFocusMacID = nil
+        }
+        #endif
         retarget()
-        steerToInvite()
         scheduleSnapshotSave()
     }
 
@@ -704,8 +866,8 @@ public final class LiveCoordinator {
         guard let team = store.activeTeam, registeredTeamID == team.id else { return }
         let remembered = UserDefaults.standard.string(forKey: "cmuxMobile.live.mac.\(team.id)")
             ?? (snapshot?.teamID == team.id ? snapshot?.linkedMacID : nil)
-        // The remembered Mac stands for its computer (a build this phone paired by its code, beside
-        // another build of the same computer), in the focus and in every list (``MacRoster``).
+        // The remembered Mac (one this phone picked) is the team's picked Mac: it takes the focus.
+        // Every build is listed on its own (``MacRoster``).
         store.setPickedMac(remembered, teamID: team.id)
         let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID)
         // The focused Mac's session exists before the focus moves to it.
@@ -714,22 +876,16 @@ public final class LiveCoordinator {
         applyLinks()
     }
 
-    /// The Macs the phone focuses and the screens list: the owner's own, one
-    /// build per computer (``MacRoster``).
+    /// The Macs the phone focuses and the screens list: the owner's own, each
+    /// build as its own Mac (``MacRoster``).
     private func listedMacs(_ team: Team) -> [MacDevice] {
         MacRoster(team.macs.filter { !othersMacs.contains($0.id) }, preferring: team.pickedMacID).visible
     }
 
-    /// The Macs this phone may link: the listed ones, and another build on a
-    /// listed Mac while something names it (a Feed answer or a notification of
-    /// that build, `touch`, or a link it still holds until idle), so an ask
-    /// from that build is still answered on it.
-    /// A Mac whose pairing code is held is one too, while the code is.
+    /// The Macs this phone may link: every listed one (each build is listed as its
+    /// own Mac); ``MacLinkPolicy`` picks which of them hold a link.
     private func dialableMacs(_ team: Team) -> [MacDevice] {
-        let own = team.macs.filter { !othersMacs.contains($0.id) }
-        let listed = Set(MacRoster(own, preferring: team.pickedMacID).visible.map(\.id))
-        let invited = pairing?.invites.pending()?.mac
-        return own.filter { listed.contains($0.id) || lastShown[$0.id] != nil || $0.id == invited }
+        listedMacs(team)
     }
 
     /// The focused Mac changed: the last one stays linked while it is recent
@@ -740,7 +896,7 @@ public final class LiveCoordinator {
         focusedMacID = macID
         appearance.focus(macID: macID)
         if let macID { lastShown[macID] = instants.now() }
-        pairingState = focused.pairingState
+        publishPairing()
         chiefFollowsFocus()
         ChiefComputer.shared.macChanged()
         phaseChanged(focused)
@@ -751,9 +907,7 @@ public final class LiveCoordinator {
         guard let team = store.activeTeam, registeredTeamID == team.id else { return }
         let macs = dialable ?? dialableMacs(team)
         let now = instants.now()
-        // nil (Workspaces, the Feed): every listed Mac. Another build of a listed Mac is
-        // never "shown" by that: it keeps its link only for the idle window after
-        // something named it (`touch`), then closes.
+        // nil (Workspaces, the Feed): every listed Mac.
         let showing = showingMacs ?? Set(listedMacs(team).map(\.id))
         for id in showing { lastShown[id] = now }
         // A live link that presence briefly calls offline (a signaling reset) ranks as online:
@@ -764,8 +918,7 @@ public final class LiveCoordinator {
             live.isOnline = true
             return live
         }
-        let decision = linkPolicy.decide(macs: ranked, focused: focusedMacID, showing: showing, lastShown: lastShown, now: now,
-                                         pinned: pairing?.invites.pending()?.mac)
+        let decision = linkPolicy.decide(macs: ranked, focused: focusedMacID, showing: showing, lastShown: lastShown, now: now)
         for mac in macs where decision.linked.contains(mac.id) {
             let session = session(for: mac)
             session.name = mac.name
@@ -797,6 +950,7 @@ public final class LiveCoordinator {
         for id in showingMacs ?? Set(sessions.keys) { lastShown[id] = now }
         showingMacs = macIDs
         applyLinks()
+        askAgainOnOpen(macIDs)
     }
 
     /// The session for `mac`, made on first use with its own link.
@@ -807,10 +961,11 @@ public final class LiveCoordinator {
                                         accessToken: { try await apiForLink.accessToken($0) })
         if isBackgrounded { controller.send(.background) }
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
-                                 deviceName: deviceName, feedStore: feedStore)
+                                 deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
+        session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
@@ -826,6 +981,8 @@ public final class LiveCoordinator {
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
+        session.agentsKeeper.stop()
+        macAccess[id] = nil
         for relay in session.cloudChats.values { relay.retire() }
         session.cloudChats.removeAll()
         session.link.send(.target(nil))
@@ -836,12 +993,15 @@ public final class LiveCoordinator {
         store.macLinkDiagnostics[id] = nil
         session.offlineTask?.cancel()
         session.workspacesTimeout?.cancel()
+        // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
+        // proves itself (a missed probe) holds that link as standby, and no close is said for it.
+        endWorkspacesRebind(session)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
         if stopped { session.acpmux.transcriptCache = nil }
         Task {
-            await session.workspaces.bind(nil, macID: "")
+            await session.workspaces.unbind()
             await session.acpmux.bind(nil)
         }
     }
@@ -1015,6 +1175,8 @@ public final class LiveCoordinator {
         registeredTeamID = nil
         startedTeamID = nil
         closeAllSessions()
+        store.readLinkReports = nil
+        store.macLinkReport = [:]
         let link = idleSession.link
         Task { await link.resetWarmState() }
     }
@@ -1149,41 +1311,4 @@ final class PendingAgentSource: AgentSessionSource {
     }
 }
 
-/// An agent tab with no acpmux session yet: a new chat on the Mac that has
-/// not had its first message. The Mac starts a chat's session from its own
-/// first send (the daemon starts only `registry:` tabs), so the phone says so;
-/// once the Mac binds the session the coordinator rebuilds the store live.
-@MainActor
-final class UnboundAgentSource: AgentSessionSource {
-    let summary: AgentSessionSummary
-    let macName: String
-
-    init(summary: AgentSessionSummary, macName: String?) {
-        self.summary = summary
-        self.macName = macName ?? summary.macName
-    }
-
-    static func notStarted(agent: String, mac: String) -> String {
-        "\(agent) hasn't started in this tab. Send the first message from cmux on \(mac); the chat continues here."
-    }
-
-    private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
-        continuation.yield(.clientError(Self.notStarted(agent: summary.agentName, mac: macName)))
-        continuations.append(continuation)
-        return stream
-    }
-
-    /// A prompt can't start the chat from the phone: say why again.
-    func send(_ intent: AgentClientIntent) {
-        let message = Self.notStarted(agent: summary.agentName, mac: macName)
-        for continuation in continuations { continuation.yield(.clientError(message)) }
-    }
-
-    var artifactSource: any ArtifactSource {
-        LinkFileArtifactSource(macName: summary.macName, baseDirectory: summary.cwd) { nil }
-    }
-}
 #endif

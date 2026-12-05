@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Whether cmux lists the chats other apps on this Mac run: which apps' sessions cmux reads is the person's choice, and an agent must not widen what it can see."
+}

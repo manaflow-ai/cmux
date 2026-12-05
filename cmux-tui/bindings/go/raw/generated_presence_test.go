@@ -44433,6 +44433,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "proxy", true, "{\"value\":true}")
 	})
+	t.Run("UpdateFrontendBrowserTabRequest.Engine", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Engine.IsAbsent() {
+			t.Fatal("Engine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "engine", false, "")
+		var nullValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"engine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Engine.IsNull() {
+			t.Fatal("Engine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "engine", true, "null")
+		var presentValue UpdateFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"surface\":1,\"engine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Engine.Get(); !ok {
+			t.Fatal("Engine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "engine", true, "\"value\"")
+	})
 	t.Run("UpdateFrontendBrowserTabRequest.FaviconURL", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabRequest
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err != nil {
@@ -44562,6 +44588,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("URL did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "url", true, "\"value\"")
+	})
+	t.Run("UpdateFrontendBrowserTabOptions.Engine", func(t *testing.T) {
+		var missing UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Engine.IsAbsent() {
+			t.Fatal("Engine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "engine", false, "")
+		var nullValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"engine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Engine.IsNull() {
+			t.Fatal("Engine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "engine", true, "null")
+		var presentValue UpdateFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Engine.Get(); !ok {
+			t.Fatal("Engine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "engine", true, "\"value\"")
 	})
 	t.Run("UpdateFrontendBrowserTabOptions.FaviconURL", func(t *testing.T) {
 		var missing UpdateFrontendBrowserTabOptions
@@ -48540,6 +48592,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Index did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "index", true, "1")
+	})
+	t.Run("ScreenChangedEvent.Transaction", func(t *testing.T) {
+		var missing ScreenChangedEvent
+		if err := json.Unmarshal([]byte("{\"entity\":{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null},\"screen\":1,\"workspace\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Transaction.IsAbsent() {
+			t.Fatal("Transaction did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "transaction", false, "")
+		var nullValue ScreenChangedEvent
+		if err := json.Unmarshal([]byte("{\"entity\":{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null},\"screen\":1,\"workspace\":1,\"transaction\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Transaction.IsNull() {
+			t.Fatal("Transaction did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "transaction", true, "null")
+		var presentValue ScreenChangedEvent
+		if err := json.Unmarshal([]byte("{\"entity\":{\"active\":true,\"active_pane\":1,\"id\":1,\"layout\":{\"pane\":1,\"type\":\"leaf\"},\"name\":null,\"panes\":[],\"zoomed_pane\":null},\"screen\":1,\"workspace\":1,\"transaction\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Transaction.Get(); !ok {
+			t.Fatal("Transaction did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "transaction", true, "\"value\"")
 	})
 	t.Run("ScreenDeviceChangedEvent.ScreenDeviceID", func(t *testing.T) {
 		var missing ScreenDeviceChangedEvent
@@ -70639,8 +70717,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1985
-	generatedOptionalNullableFieldCount    = 1371
+	generatedFieldShapeCount               = 1988
+	generatedOptionalNullableFieldCount    = 1374
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 433
 	generatedRequiredFieldCount            = 1685

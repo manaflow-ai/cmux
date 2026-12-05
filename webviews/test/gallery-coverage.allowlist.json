@@ -206,12 +206,5 @@
     "viewer-empty/DiffEmptyState.tsx#DiffEmptyState",
     "viewer-empty/icons.tsx#EmptyIcon"
   ],
-  "pages": [
-    "cmux.certificate",
-    "cmux.cookie-import",
-    "cmux.server-cards",
-    "cmux.setup-card",
-    "cmux.site-data",
-    "cmux.site-settings"
-  ]
+  "pages": ["cmux.certificate", "cmux.server-cards", "cmux.setup-card", "cmux.site-data", "cmux.site-settings"]
 }

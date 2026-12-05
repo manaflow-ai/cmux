@@ -2,11 +2,14 @@ import Foundation
 
 /// Mirrors the app's windows into the daemon's window records
 /// (`window-records-v1`, plans/cmux-next/reopen-closed.md 4): which
-/// workspaces each lists and whether it is open. Closed history names the
-/// window each group left from them, and a window that closes becomes a
-/// `window` group. Only those fields go there (a selection change writes
-/// nothing); the window projection stays the restore record. A failed write
-/// is logged and tried again on the next sync.
+/// workspaces each lists, whether it is open, its front-to-back order, the
+/// screen it shows, its selected tab per pane and its focused pane. Closed
+/// history names the window each group left from them, and a window that
+/// closes becomes a `window` group; readers follow the window's focus from
+/// the selection fields (state-ownership.md 3). A record is written only when
+/// it changed, so a selection change writes the one window it moved in; the
+/// window projection stays the restore record. A failed write is logged and
+/// tried again on the next sync.
 public final class WindowRecordMirror {
     /// The records this install last put, by window id: written again only when they change.
     private var written: [String: JSONValue] = [:]
@@ -29,6 +32,13 @@ public final class WindowRecordMirror {
             var fields: [String: JSONValue] = ["id": .string(record.id), "open": .bool(!record.isClosed),
                                                "workspace_keys": .array(record.workspaceKeys.map { .string($0.rawValue) })]
             if let key = record.workspaceKey { fields["workspace_key"] = .string(key.rawValue) }
+            // The window's own selection (state-ownership.md 3): the CLI, TUI, iOS and extensions
+            // (`window_record.changed`) read the focused tab as `selected_tabs[focused_pane]` of the
+            // front open record, not the daemon's shared default.
+            fields["order"] = .number(Double(record.order))
+            fields["selected_tabs"] = .object(record.selectedTabs.mapValues { .string($0) })
+            if let pane = record.focusedPane { fields["focused_pane"] = .string(pane) }
+            if let screen = record.screenID { fields["screen_id"] = .string(screen.rawValue) }
             wanted[record.id] = .object(fields)
         }
         for (id, record) in wanted where written[id] != record {

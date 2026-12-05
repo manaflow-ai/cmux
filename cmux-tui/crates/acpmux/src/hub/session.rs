@@ -559,6 +559,9 @@ pub struct Session {
     /// be before this daemon started (negative). A turn that hears nothing for `stalledTurnEndMs`
     /// from it ends (`stalled_turn.rs`).
     pub(super) heard_at: std::sync::atomic::AtomicI64,
+    /// The hub clock's time this daemon last logged `turn_alive` for the running turn
+    /// (`stalled_turn.rs` `log_alive`); 0 for never.
+    pub(super) alive_logged_at: std::sync::atomic::AtomicI64,
     /// The hub clock's time before which a turn held at its stalled deadline is not looked at
     /// again (`stalled_turn.rs`); 0 for none.
     pub(super) stalled_recheck: AtomicU64,

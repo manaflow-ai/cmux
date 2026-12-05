@@ -24,7 +24,8 @@ public struct TerminalDemoRoot: View {
                 accent: "blue")), keep: false)
         }
         let session: any TerminalSession = TerminalHostGridDemoSession.requestedSpec
-            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize)
+            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize,
+                                                                           rowCodes: CommandLine.arguments.contains("-CmuxMobileTerminalDemoRowCodes"))
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "zsh — cmux-next")
         _model = State(initialValue: model)
         _host = State(initialValue: TerminalTabHost(model: model))
@@ -152,6 +153,12 @@ final class TerminalDemoDriver {
         if selected.contains("kbinterrupt") { await keyboardInterrupt() }
         if selected.contains("kbtui") { await keyboardOverTUI() }
         if selected.contains("kbclaude") { await keyboardOverTUI(command: "claude") }
+        // The same with the agent's transcript streaming under its header (Aziz, 2026-12-04).
+        if selected.contains("kbclaudestream") { await keyboardOverTUI(command: "claude --stream") }
+        // Claude Code as it really draws: no fixed header, the whole screen
+        // scrolls and is redrawn for each line (Aziz, 2026-12-04 19:4x).
+        if selected.contains("kbclaudereal") { await keyboardOverTUI(command: "claude --real") }
+        if selected.contains("kbclauderealstream") { await keyboardOverTUI(command: "claude --real --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
         if selected.contains("historyfling") { await historyFling() }
         mark("end")
@@ -276,7 +283,14 @@ final class TerminalDemoDriver {
     /// instead of vim.
     /// `kbclaude` (opt-in): the same with the mock Claude Code screen (its
     /// header box on the first rows, the cursor in its input box at the
-    /// bottom), whose header stays pinned above the keyboard.
+    /// bottom).
+    /// `kbclaudestream` (opt-in): `kbclaude` with its transcript streaming.
+    /// `kbclaudereal` (opt-in): a screen drawn as Claude Code draws its own
+    /// (`claude --real`: no fixed header, everything scrolls);
+    /// `kbclauderealstream`: the same, redrawn for a new line every 120 ms.
+    /// A full-screen app gets the rows above the keyboard: each toggle is one
+    /// resize, and the done label's `redraw=` gives how long each redraw
+    /// took after the keyboard stopped (`TerminalModel.keyboardRedrawMs`).
     private func keyboardOverTUI(command: String? = nil) async {
         let program = command ?? (UserDefaults.standard.string(forKey: "CmuxMobileTerminalDemoTUI") == "htop" ? "htop" : "vim README.md")
         model.controller?.surface.sendText(program, pressReturn: true)
@@ -384,6 +398,11 @@ final class TerminalDemoDriver {
             model.composerText = "codex 14"
             model.send()
             await wait(2)
+        case "codes":
+            // Numbered rows ending in their row code (the continuity check).
+            model.composerText = "rowlines 200"
+            model.send()
+            await wait(3)
         default:
             await wait(1)
         }
@@ -414,7 +433,10 @@ final class TerminalDemoDriver {
             stepLog.append(label + ":")
             stepResizes = model.ptyResizesSent
         }
-        model.demoNote = label.hasPrefix("done.") ? label + ".steps=" + stepLog.joined(separator: ",") : label
+        // `redraw=` before `steps=`, which readers take to the label's end.
+        model.demoNote = label.hasPrefix("done.")
+            ? label + ".redraw=" + model.keyboardRedrawMs.map(String.init).joined(separator: ",") + ".steps=" + stepLog.joined(separator: ",")
+            : label
     }
 
     private func keyboardInterrupt() async {
