@@ -34,6 +34,8 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     @ObservationIgnored public let inspectorWatch = WebKitInspectorWatch()
     /// Files an agent offered this page's next file chooser (`runOpenPanelWith` takes them first).
     @ObservationIgnored public let agentFiles = BrowserAgentFiles()
+    /// Parse untrusted async bodies away from the UI thread before WebKit wraps them.
+    @ObservationIgnored let functionBodySyntax = BrowserFunctionBodySyntax()
     /// An agent drove or read this page (``markAgentDriven()``, WebKitTab+AgentMarks); never cleared.
     @ObservationIgnored public internal(set) var isAgentDriven = false
     /// The agent session that last drove this page (``noteAgentSession(_:)``).

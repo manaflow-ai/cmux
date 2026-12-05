@@ -6,7 +6,7 @@
       "owner": "cloud:ConversationDO",
       "class": "mutation",
       "risk": "mutate-own",
-      "digest": "ffdb7b32bc94b54b"
+      "digest": "83087b7586c1e2fe"
     },
     "message.retract": {
       "source": "cloud",
@@ -20,7 +20,7 @@
       "owner": "cloud:ConversationDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "c44e34d2133f2f34"
+      "digest": "b54b29913dce1cb1"
     }
   }
 }

@@ -724,6 +724,26 @@ wire_enum! {
     }
 }
 
+/// A screenshot the agent uploaded to this conversation (intent, then PUT; image/png, image/jpeg or image/webp, at most 4 MiB); the owner refuses a hash it does not hold with the same type and size. Fetch it with POST /v1/home/attachments/url {hash: image.hash}.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeCardImage {
+    pub hash: HomeSha256,
+    pub mime_type: HomeCardImageMimeType,
+    pub byte_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub width: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub height: Option<Option<i64>>,
+}
+
+wire_enum! {
+    HomeCardImageMimeType {
+        ImagePng = "image/png",
+        ImageJpeg = "image/jpeg",
+        ImageWebp = "image/webp",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HomeChief {
     pub id: ChiefId,
@@ -854,48 +874,5 @@ wire_enum! {
         Admin = "admin",
         Member = "member",
         ReadOnly = "read_only",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInboxEntry {
-    pub conversation: ConversationId,
-    pub rev: i64,
-    pub kind: ConversationKind,
-    pub title: String,
-    pub last_seq: i64,
-    pub last_at: Timestamp,
-    pub preview: String,
-    /// Attachments of the last message, for a localized preview ("2 photos"); preview is empty for an attachment-only message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_attachments: Option<HomeInboxEntryPreviewAttachments>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dm_peer: Option<ParticipantId>,
-    pub removed: bool,
-    /// A large group: inbox.list pulls this row from the conversation, and the inbox stream bumps it only when you are named (a mention, your own message, being added or removed).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub large: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub member_count: Option<i64>,
-    pub unread: i64,
-    pub mentions: i64,
-    pub counts_rev: i64,
-    pub pinned: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pin_position: Option<i64>,
-    pub muted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub muted_until: Option<WireNumber>,
-    pub archived: bool,
-    pub archived_seq: i64,
-    pub marked_unread: bool,
-}
-
-wire_enum! {
-    HomeInboxEntryPreviewAttachmentsKind {
-        Photo = "photo",
-        Video = "video",
-        Audio = "audio",
-        File = "file",
     }
 }

@@ -138,6 +138,10 @@ pub fn part(part: &Part) -> (MessagePart, Option<Value>) {
         Part::Unknown { kind, payload } if kind == "question" => {
             return (MessagePart::text("question"), Some(payload.clone()));
         }
+        // A Chief's card (cmux issue 25830); one this build cannot read shows as its text.
+        Part::Unknown { kind, payload } if kind == "card" && card_readable(payload) => {
+            MessagePart::Card { card: payload.clone() }
+        }
         Part::Unknown { kind, payload } if kind == "widget" => match payload.get("fallback") {
             // Chat widgets are gone; an older build's stored one shows its fallback text.
             Some(Value::String(fallback)) if !fallback.is_empty() => {
@@ -148,6 +152,43 @@ pub fn part(part: &Part) -> (MessagePart, Option<Value>) {
         Part::Unknown { .. } => MessagePart::text(part.plain_text()),
     };
     (mapped, None)
+}
+
+/// Whether Swift's `ChiefCard` decodes `payload` (its kinds and the field each needs): one it
+/// cannot would fail the whole message's mapping.
+fn card_readable(payload: &Value) -> bool {
+    let text = |key: &str| match payload.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(value)) => Some(Some(value.as_str())),
+        Some(_) => None,
+    };
+    let (Some(step), Some(site), Some(_), Some(_)) =
+        (text("step"), text("site"), text("target"), text("url"))
+    else {
+        return false;
+    };
+    if !matches!(payload.get("live"), None | Some(Value::Null) | Some(Value::Bool(_))) {
+        return false;
+    }
+    match payload.get("surface") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(surface)) if surface == "browser" || surface == "computer" => {}
+        Some(_) => return false,
+    }
+    let choices = match payload.get("choices") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(items)) => items.iter().map(|c| c.as_str()).collect::<Option<Vec<_>>>(),
+        Some(_) => None,
+    };
+    let Some(choices) = choices else {
+        return false;
+    };
+    match payload.get("kind").and_then(Value::as_str) {
+        Some("browser") => step.is_some_and(|s| !s.is_empty()),
+        Some("sign_in") => site.is_some_and(|s| !s.is_empty()),
+        Some("next_steps") => choices.iter().any(|c| !c.trim().is_empty()),
+        _ => false,
+    }
 }
 
 /// `HomeCoreMapping.reaction`: a tapback this build does not know reads as an emoji.
@@ -280,7 +321,7 @@ fn location_text(location: &Value) -> String {
 }
 
 /// `HomeCoreMapping.parts`: the parts an op sends. The local owner stores text, work, attachment and
-/// link preview parts; approval, location and question go as their text (`plain_texts[i]` when the
+/// link preview parts; approval, location, question and card go as their text (`plain_texts[i]` when the
 /// caller gives it: a question's transcript text is the Home core's).
 pub fn wire_parts(parts: &[MessagePart], plain_texts: &[Option<String>]) -> Vec<Part> {
     parts
@@ -334,6 +375,10 @@ pub fn wire_parts(parts: &[MessagePart], plain_texts: &[Option<String>]) -> Vec<
                     text: given().unwrap_or_else(|| "question".into()),
                     runs: Vec::new(),
                 },
+                // A person never sends a card (agents post them): its text.
+                MessagePart::Card { .. } => {
+                    Part::Text { text: given().unwrap_or_else(|| "card".into()), runs: Vec::new() }
+                }
             }
         })
         .collect()

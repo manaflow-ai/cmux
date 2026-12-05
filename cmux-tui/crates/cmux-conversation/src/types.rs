@@ -135,6 +135,10 @@ pub enum Part {
     /// it; only `question.answer` moves it out of pending, except the
     /// author's edit that cancels it.
     Question(crate::question::Question),
+    /// A card an agent shows beside its words (card.rs): a live browser or
+    /// computer, a Secure Store sign-in, or suggested next steps. A browser
+    /// card's `image` names an attachment record the owner checks.
+    Card(crate::card::Card),
     /// An extension's widget (widget.rs): drawn by a client with that
     /// extension, else shown as its fallback text. Only agents post it, and
     /// never one naming a first-party app (cmux ships no widgets of its own).

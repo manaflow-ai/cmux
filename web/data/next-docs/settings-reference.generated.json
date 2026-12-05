@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 902,
+  "count": 903,
   "sections": [
     {
       "id": "general",
@@ -7168,6 +7168,14 @@
           "key": "browser.agents.openSignedOut",
           "title": "Open Agent Tabs Signed Out",
           "help": "Agent tabs open in the Agents profile, signed in nowhere, until you lend a site. Off, they use the workspace's profile.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Input"
+        },
+        {
+          "key": "browser.agentSecureStoreFill",
+          "title": "Let Agents Sign In from the Secure Store",
+          "help": "When an agent's page needs a sign-in you saved in the Secure Store, cmux fills it into the agent's own tab. The agent never sees the password, and its scripts are refused on that site from then on.",
           "kind": "toggle",
           "default": false,
           "group": "Agent Input"

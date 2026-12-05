@@ -6,7 +6,7 @@
       "owner": "cloud:ConversationDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "9065ac5d9638d9f2"
+      "digest": "0559eb7043abdd05"
     },
     "conversation.draft": {
       "source": "local",
@@ -76,14 +76,14 @@
       "owner": "cloud:ConversationDO",
       "class": "read",
       "risk": "read",
-      "digest": "e3dd116619f6051f"
+      "digest": "7a008032cde4fdac"
     },
     "conversation.thread": {
       "source": "cloud",
       "owner": "cloud:ConversationDO",
       "class": "read",
       "risk": "read",
-      "digest": "30308b7b093e8bc7"
+      "digest": "8d66ad89b2f32d45"
     },
     "conversation.typing": {
       "source": "local",

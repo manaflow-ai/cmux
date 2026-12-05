@@ -5,6 +5,49 @@
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInboxEntry {
+    pub conversation: ConversationId,
+    pub rev: i64,
+    pub kind: ConversationKind,
+    pub title: String,
+    pub last_seq: i64,
+    pub last_at: Timestamp,
+    pub preview: String,
+    /// Attachments of the last message, for a localized preview ("2 photos"); preview is empty for an attachment-only message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_attachments: Option<HomeInboxEntryPreviewAttachments>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_peer: Option<ParticipantId>,
+    pub removed: bool,
+    /// A large group: inbox.list pulls this row from the conversation, and the inbox stream bumps it only when you are named (a mention, your own message, being added or removed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub large: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_count: Option<i64>,
+    pub unread: i64,
+    pub mentions: i64,
+    pub counts_rev: i64,
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_position: Option<i64>,
+    pub muted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted_until: Option<WireNumber>,
+    pub archived: bool,
+    pub archived_seq: i64,
+    pub marked_unread: bool,
+}
+
+wire_enum! {
+    HomeInboxEntryPreviewAttachmentsKind {
+        Photo = "photo",
+        Video = "video",
+        Audio = "audio",
+        File = "file",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HomeInboxEntryPreviewAttachments {
     pub kind: HomeInboxEntryPreviewAttachmentsKind,
     pub count: i64,
@@ -104,6 +147,9 @@ pub enum HomePart {
     Work(HomePartWork),
     Attachment(HomePartAttachment),
     LinkPreview(HomePartLinkPreview),
+    HomePartCardBrowser(HomePartCardBrowser),
+    HomePartCardSignIn(HomePartCardSignIn),
+    HomePartCardNextSteps(HomePartCardNextSteps),
     /// A member this build does not know (a newer backend), kept verbatim.
     Unknown(Value),
 }
@@ -165,6 +211,48 @@ pub struct HomePartLinkPreview {
     pub site: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
     pub image: Option<Option<HomeLinkPreviewImage>>,
+}
+
+/// A live browser or computer-use card. step is the current step (no control characters); live (default false) is true while the agent still drives; target is what Open opens (browser:right, or machine:<id> for a Cloud machine's desktop); the agent edits the card (message.edit) as steps change. Text fallback: "Browser: <step>" or "Computer: <step>".
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomePartCardBrowser {
+    pub r#type: LitCard,
+    pub kind: LitBrowser,
+    pub surface: HomePartCardBrowserSurface,
+    pub step: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub target: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub url: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub image: Option<Option<HomeCardImage>>,
+}
+
+wire_enum! {
+    HomePartCardBrowserSurface {
+        Browser = "browser",
+        Computer = "computer",
+    }
+}
+
+/// Suggested next steps (1 to 3 distinct choices, no control characters). Tapping one sends a person message whose text is the choice. Text fallback: each choice on its own line after "→ ".
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomePartCardNextSteps {
+    pub r#type: LitCard,
+    pub kind: LitNextSteps,
+    pub choices: Vec<String>,
+}
+
+/// A Secure Store card: the agent asks the person to save a sign-in for site (a lowercase DNS name) on their Mac; the password never enters the conversation. Text fallback: "Secure Store: sign in to <site>".
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomePartCardSignIn {
+    pub r#type: LitCard,
+    pub kind: LitSignIn,
+    pub site: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub url: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -809,93 +897,3 @@ pub struct RunError {
 
 /// One automation run; also its Workflow instance id.
 pub type RunId = String;
-
-wire_enum! {
-    RunState {
-        Queued = "queued",
-        Running = "running",
-        Sleeping = "sleeping",
-        Waiting = "waiting",
-        Succeeded = "succeeded",
-        Failed = "failed",
-        Cancelled = "cancelled",
-        Skipped = "skipped",
-        Dead = "dead",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct RunWithBody {
-    pub id: RunId,
-    pub automation: AutomationId,
-    pub automation_version: i64,
-    pub owner: TeamId,
-    pub trigger: RunWithBodyTrigger,
-    pub state: RunState,
-    pub step: i64,
-    pub created_at: i64,
-    pub started_at: Option<i64>,
-    pub finished_at: Option<i64>,
-    pub error: Option<RunError>,
-    pub outcome: Option<RunWithBodyOutcome>,
-    pub body: Body,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct RunWithBodyTrigger {
-    pub id: Option<TriggerId>,
-    pub r#type: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scheduled_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_run: Option<RunId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root_run: Option<RunId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct RunWithBodyOutcome {
-    pub goal_met: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SamlSettings {
-    pub idp_entity_id: String,
-    pub sso_url: String,
-    pub certificates: Vec<PemCertificate>,
-}
-
-pub type ServerCapability = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ServerNetworkBinding {
-    pub state: LitConfirmed,
-    pub tenant: NativeTenantId,
-    pub mesh: NativeMeshId,
-    pub device: NativeDeviceId,
-    pub confirmed_at: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub install_grant: Option<GrantId>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ServerNetworkProof {
-    #[serde(rename = "signedAt")]
-    pub signed_at: i64,
-    pub nonce: String,
-    pub signature: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ServerNetworkReservation {
-    pub state: LitReserved,
-    pub tenant: NativeTenantId,
-    pub mesh: NativeMeshId,
-    pub device: NativeDeviceId,
-}
