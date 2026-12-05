@@ -270,6 +270,17 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         prepareIfNeeded()
     }
 
+    /// How far the rows the reader sees move in the update being applied (an older page going in
+    /// above them): the offset moves with them inside the update. Moved after it, the list first laid
+    /// out the old offset, a screen of the new page's rows, made their cells and let them go again.
+    var updateShift: CGFloat = 0
+
+    override func targetContentOffset(forProposedContentOffset proposed: CGPoint) -> CGPoint {
+        guard updateShift != 0 else { return super.targetContentOffset(forProposedContentOffset: proposed) }
+        ChatPerfSignal.count("chat.shiftInUpdate")
+        return CGPoint(x: proposed.x, y: proposed.y + updateShift)
+    }
+
     override class var layoutAttributesClass: AnyClass { ChatRowAttributes.self }
 
     /// The revision and disclosures of row `id` as laid out now (its cell is configured with them).
@@ -418,6 +429,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         #if DEBUG
         let shownState = (preferred as? ChatRowAttributes)?.shown
         ChatPerfSignal.event("chat.resized", "\(items[row].id.prefix(2)) \(items[row].exact ? "exact" : "est") \(shownState == nil ? "noState" : (shownState?.revision == items[row].revision ? "same" : "otherRev")) \(delta > 0 ? "+" : "-")")
+        if ChatSteadyHeights.probes {
+            let states = measured[items[row].id]?.states.map { "r\($0.revision) f\($0.fold % 1000) \($0.height)" }.joined(separator: ", ") ?? ""
+            ChatPerfSignal.event("chat.seedMissRow", "\(items[row].id)|\(preferred.size.height - delta) RESIZED top \(Int(tops[row] - collectionView.contentOffset.y)) of \(Int(collectionView.bounds.height)) item r\(items[row].revision) f\(items[row].fold % 1000) exact \(items[row].exact) est \(items[row].estimate) shown r\(shownState?.revision ?? -1) f\((shownState?.fold ?? -1) % 1000) measured [\(states)]|\(preferred.size.height)")
+        }
         #endif
         #if DEBUG
         ChatMotionLog.note(String(format: "agent selfsize row=%d delta=%.1f adjust=%.1f inh=%.3f", row, delta,
@@ -862,6 +877,28 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         readAheadIfNear()
         steadyWarmNear()
+        measureStreamIfNear()
+    }
+
+    /// A row of the running answer that changed while the reader was far from it and has no height
+    /// yet (`streamsOffScreen`), if any.
+    private var streamUnmeasured: String?
+    private var reloading = false
+
+    /// The reader nears the running answer's unmeasured rows: they get their heights now, before
+    /// their cells show. Nothing else would give them one while the answer stands still (a tool call
+    /// running, no tokens): a fling or a jump to the bottom then showed the call's line at its 32 pt
+    /// guess and grew it to 66 under the reader.
+    private func measureStreamIfNear() {
+        guard let id = streamUnmeasured, let top = layout.top(of: id) else { return }
+        let view = collectionView.bounds
+        guard top < view.maxY + 4 * view.height, top + (layout.height(of: id) ?? 0) > view.minY - 4 * view.height else { return }
+        streamUnmeasured = nil
+        if reloading {
+            Task { @MainActor [weak self] in self?.reload() }
+        } else {
+            reload()
+        }
     }
 
     /// Older history is read well before the top shows: within `AgentChatStore.readAheadScreens`
@@ -1144,6 +1181,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Steady: no row has a height before the list has a width.
         if steady != nil, lookup.layouts.environment == nil { return }
         let reloadStart = ContinuousClock.now
+        let wasReloading = reloading
+        reloading = true
+        defer { reloading = wasReloading }
         defer {
             let spent = reloadStart.duration(to: .now)
             reloadTime += spent
@@ -1229,11 +1269,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let runningTurn = pace?.trailingTurn ?? source.runningTurn()
         // A reader scrolled up off the streaming answer: its changed rows are laid out when they come
         // into view (prefetch, or the cell's own dequeue), not on the main thread for every token.
-        var onScreen: Set<String>?
+        // "Into view" is four screens either side of what they see: a fling comes down on the answer
+        // faster than a cell is made, and a row first laid out as it showed grew under the reader
+        // (a tool line with a call running, 34 pt, at the end of a fling to the bottom).
+        let near = collectionView.bounds.insetBy(dx: 0, dy: -4 * max(collectionView.bounds.height, 1))
         func streamsOffScreen(_ row: ChatRow) -> Bool {
             guard loaded, row.turnID == runningTurn, !surface.following else { return false }
-            if onScreen == nil { onScreen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) }) }
-            return onScreen?.contains(row.id) == false
+            // A row not in the list yet goes in at its end.
+            let top = layout.top(of: row.id) ?? layout.contentHeight
+            let bottom = top + (layout.height(of: row.id) ?? 0)
+            return bottom < near.minY || top > near.maxY
         }
         var missing: [String] = []
         // The newest rows on the first reload with a width: laid out as their revision is set below.
@@ -1421,6 +1466,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Steady: the rows at the top of what the reader sees, held where they are whatever goes in or
         // changes above them, following or not (a following chat's newest row is the controller's).
         let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
+        let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
         layout.setItems(items)
@@ -1473,7 +1519,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     self?.foldSpringEnded()
                 }
             } else {
+                // The reader's row is held inside the update (`ChatTranscriptLayout.updateShift`).
+                for held in steadyAnchors {
+                    guard let top = layout.top(of: held.id) else { continue }
+                    if abs(top - held.top) > 0.5 { layout.updateShift = top - held.top }
+                    break
+                }
                 dataSource.apply(snapshot, animatingDifferences: false)
+                layout.updateShift = 0
             }
         } else if !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
             // The same rows, only content changed (a streamed token): the cell on screen for each
@@ -1502,7 +1555,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         for held in steadyAnchors {
             guard let top = layout.top(of: held.id) else { continue }
             if abs(top - held.top) > 0.5 {
-                collectionView.contentOffset.y += top - held.top
+                // What the update did not already move it by.
+                let rest = top - held.top - (collectionView.contentOffset.y - offsetBefore)
+                if abs(rest) > 0.5 { collectionView.contentOffset.y += rest }
                 ChatPerfSignal.count("chat.heldPt", Double(abs(top - held.top)))
             }
             break
@@ -1743,6 +1798,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 heightIn += turn.items.reduce(0) { $0 + $1.estimate + $1.gap }
             }
         }
+        streamUnmeasured = nil
         // Exact heights for the rows in the list that lack one.
         let start = CACurrentMediaTime()
         let cellWidth = layout.columnWidth
@@ -1757,7 +1813,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 let id = turn.ids[position]
                 guard turn.unready.contains(id), let row = rows[id] else { continue }
                 // A streaming row the reader scrolled away from is laid out when it comes into view.
-                if streamsOffScreen(row) { continue }
+                if streamsOffScreen(row) {
+                    streamUnmeasured = id
+                    continue
+                }
                 guard budget > 0, CACurrentMediaTime() - start < Self.steadySyncSeconds, cellWidth > 0 else {
                     late.append(id)
                     continue

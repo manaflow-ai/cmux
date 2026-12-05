@@ -139,6 +139,12 @@ final class ChatScrollBench: NSObject {
         var seedMissKinds: [String: Int] = [:]
         var worstFrames: [[String: Any]] = []
         var memMaxMB = 0.0
+        /// Frames over 33 ms: how many had a page come or go, and in how many the main thread worked
+        /// for most of the frame (the rest waited: for the host's CPU, or on something else).
+        var slowPaged = 0
+        var slowWorking = 0
+        /// The most turns the chat held in memory at once (its window, however far the reader went).
+        var turnsMax = 0
         var cpuStart = 0.0, mainCpuStart = 0.0
 
         mutating func note(_ shift: ShiftRecord) {
@@ -339,7 +345,11 @@ final class ChatScrollBench: NSObject {
         stats.seconds += interval
         let ms = interval * 1000
         if ms > 20 { stats.over20 += 1 }
-        if ms > 33.4 { stats.over33 += 1 }
+        if ms > 33.4 {
+            stats.over33 += 1
+            if paged { stats.slowPaged += 1 }
+            if (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000 > ms * 0.6 { stats.slowWorking += 1 }
+        }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
         // What the list did in the slowest frames (its own counters over the frame).
@@ -379,6 +389,7 @@ final class ChatScrollBench: NSObject {
             stats.pinWorst = max(stats.pinWorst, off)
             if off > 2 { stats.pinFrames += 1 }
         }
+        stats.turnsMax = max(stats.turnsMax, store.turns.count)
         if stats.frames % 6 == 0 {
             let memory = Self.footprintMB()
             stats.memMaxMB = max(stats.memMaxMB, memory)
@@ -708,8 +719,9 @@ final class ChatScrollBench: NSObject {
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst)] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],
+            "slow": ["paged": stats.slowPaged, "working": stats.slowWorking] as [String: Any],
             "traveledPt": num(stats.traveled, 0), "pageEvents": stats.pageEvents,
-            "turns": ["memory": store.turns.count, "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk,
+            "turns": ["memory": store.turns.count, "memoryMax": stats.turnsMax, "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk,
                       "inOrder": Self.historyInOrder(store.turns), "history": Self.historyCount(store.turns)] as [String: Any],
             "rows": Int(gauges["chat.rows"] ?? 0), "rowsWaiting": Int(gauges["chat.rowsWaiting"] ?? 0),
             "measureMs": num(stats.measureMs, 1), "heldPt": num(stats.heldPt, 1),
