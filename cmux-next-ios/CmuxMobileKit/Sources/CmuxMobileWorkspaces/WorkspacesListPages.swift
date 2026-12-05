@@ -13,6 +13,9 @@ import Foundation
 public struct WorkspacesListPages: Equatable, Sendable {
     /// Workspaces a page.
     public static let size = 100
+    /// A stress bench run asked for every workspace at once (`PerfTools.Load.wholeList`): never
+    /// stored, so an app that ends mid-run comes back paged.
+    @MainActor public static var benchShowsAll = false
 
     /// Workspaces the pages shown still have room for.
     public private(set) var left: Int

@@ -187,7 +187,7 @@ final class PerfHub {
         }
     }
 
-    /// The named preset, with the query's own numbers over it (`rows`, `agents`, `hz`, `seconds`, `scroll`).
+    /// The named preset, with the query's own numbers over it (`rows`, `agents`, `hz`, `seconds`, `scroll`, `whole`).
     private static func load(_ query: [String: String]) -> PerfTools.Load? {
         guard var load = PerfTools.presets.first(where: { $0.id == query["preset"] ?? "aziz" }) else { return nil }
         if let rows = query["rows"].flatMap(Int.init), rows > 0 { load.rows = min(rows, 50_000) }
@@ -195,6 +195,7 @@ final class PerfHub {
         if let hz = query["hz"].flatMap(Double.init), hz > 0 { load.titleHz = min(hz, 20) }
         if let seconds = query["seconds"].flatMap(Double.init), seconds >= 0 { load.seconds = min(seconds, 3600) }
         if let scroll = query["scroll"] { load.autoScroll = scroll != "0" }
+        if let whole = query["whole"] { load.wholeList = whole != "0" }
         load.agents = min(load.agents, load.rows)
         return load
     }

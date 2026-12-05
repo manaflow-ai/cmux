@@ -102,6 +102,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
     <option value="600">10 min</option><option value="0">Until stopped</option>
   </select>
   <label><input type="checkbox" id="scroll"> Scroll the list for me</label>
+  <label><input type="checkbox" id="whole"> Every workspace at once (no pages)</label>
   <button class="primary" id="start">Start</button>
   <button class="stop" id="stop" hidden>Stop</button>
   <span class="sub num" id="running"></span>
@@ -321,7 +322,7 @@ function drawRuns() {
   for (const run of runs) for (const v of run.verdicts) if (!names.includes(v.name)) names.push(v.name);
   $("runs").innerHTML = `<table><thead><tr><th>Started</th><th>Load</th><th class="n">Seconds</th><th class="n">Rows</th>${names.map((n) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>`
     + runs.map((run) => `<tr><td class="num">${new Date(run.startedAt * 1000).toLocaleString("en-GB")}</td>
-      <td><strong>${esc(run.title)}</strong>${run.autoScroll ? " · scrolled by the bench" : ""}<div class="sub">${esc(run.load)}</div></td>
+      <td><strong>${esc(run.title)}</strong>${run.autoScroll ? " · scrolled by the bench" : ""}${run.wholeList ? " · no pages" : ""}<div class="sub">${esc(run.load)}</div></td>
       <td class="n">${fmt(run.seconds)}</td><td class="n">${fmt(run.rowsStart)} → ${fmt(run.rowsEnd)}</td>
       ${names.map((name) => { const v = run.verdicts.find((v) => v.name === name); return v ? `<td><span class="${v.pass ? "ok" : "bad"}">${v.pass ? "✓ Pass" : "✕ Fail"}</span><div class="sub">${esc(v.text)}</div></td>` : "<td>–</td>"; }).join("")}</tr>`).join("")
     + "</tbody></table>";
@@ -352,7 +353,7 @@ function drawControls() {
   const running = state.running;
   $("start").hidden = !!running;
   $("stop").hidden = !running;
-  for (const id of ["preset", "seconds", "scroll"]) $(id).disabled = !!running;
+  for (const id of ["preset", "seconds", "scroll", "whole"]) $(id).disabled = !!running;
   $("running").textContent = running
     ? `${running.title} · ${fmt(state.elapsed)} s${running.seconds > 0 ? " of " + fmt(running.seconds) : ""}`
     : state.error || "";
@@ -411,7 +412,7 @@ async function post(path) {
   } catch (error) { $("running").textContent = "The phone did not answer."; }
 }
 
-$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").checked ? 1 : 0}`));
+$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").checked ? 1 : 0}&whole=${$("whole").checked ? 1 : 0}`));
 $("stop").addEventListener("click", () => demo ? null : post("/api/bench/stop"));
 $("range").addEventListener("change", () => { S.range = Number($("range").value); draw(); });
 $("download").addEventListener("click", () => {

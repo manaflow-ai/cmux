@@ -44,6 +44,9 @@ public final class PerfTools {
         /// (the real daemon's 64 KiB pages hold about 14 rows; a relay answers one in tens of ms).
         public var pageRows = 14
         public var pageDelay = 0.02
+        /// The list shows every workspace at once for the run, as it did before it showed them a
+        /// page at a time (`WorkspacesListPages`): the two compared on one build.
+        public var wholeList = false
 
         public init(id: String, title: String, rows: Int, agents: Int, titleHz: Double = 3, addEvery: Double = 2,
                     closeEvery: Double = 0, moveEvery: Double = 0, burst: Int = 0, autoScroll: Bool = false, seconds: Double = 0) {

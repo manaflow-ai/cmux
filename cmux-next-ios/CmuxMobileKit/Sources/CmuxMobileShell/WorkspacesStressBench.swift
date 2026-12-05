@@ -19,6 +19,8 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
     var title: String
     var load: String
     var autoScroll: Bool
+    /// The list showed every workspace at once (nil in a run saved before the list had pages).
+    var wholeList: Bool?
     var startedAt: Double
     var seconds: Double
     var rowsStart = 0
@@ -75,6 +77,7 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
         title = load.title
         self.load = load.summary
         autoScroll = load.autoScroll
+        wholeList = load.wholeList
         self.startedAt = startedAt
         self.seconds = (seconds * 10).rounded() / 10
         guard let first = samples.first, let last = samples.last else {
@@ -136,7 +139,8 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
 
     /// The run as lines, for Settings.
     var lines: [String] {
-        ["\(title): \(load), \(seconds.formatted()) s" + (autoScroll ? ", scrolled by the bench" : "")]
+        ["\(title): \(load), \(seconds.formatted()) s" + (autoScroll ? ", scrolled by the bench" : "")
+            + (wholeList == true ? ", every workspace in the list at once" : "")]
             + verdicts.map { "\($0.pass ? "PASS" : "FAIL")  \($0.name): \($0.text)" }
     }
 }
@@ -210,6 +214,7 @@ final class WorkspacesStressBench {
         // The bench's Mac: listed, shown alone, and live as a linked Mac is. The list's Mac filter
         // shows it without storing it: an app killed mid-run comes back with the person's own.
         keeping = true
+        WorkspacesListPages.benchShowsAll = load.wholeList
         addMac()
         keep(serial)
         shell.macFilter.show(.mac(Self.macID), in: team.id)
@@ -279,6 +284,7 @@ final class WorkspacesStressBench {
         await rig?.stop()
         // The Mac and everything of it leave the store, and the list shows what it showed before.
         keeping = false
+        WorkspacesListPages.benchShowsAll = false
         let store = shell.store
         store.replaceWorkspaces(macID: Self.macID, with: [])
         store.macData[Self.macID] = nil

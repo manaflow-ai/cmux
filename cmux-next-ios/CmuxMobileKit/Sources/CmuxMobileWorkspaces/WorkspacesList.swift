@@ -585,7 +585,7 @@ public struct WorkspacesList: View {
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups,
-                                   limit: pagingSwitch == "off" ? nil : listLimit)
+                                   limit: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : listLimit)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in

@@ -13,6 +13,7 @@ struct PerfPage: View {
     @State private var tools = PerfTools.shared
     @State private var seconds: Double = 60
     @State private var autoScroll = false
+    @State private var wholeList = false
     @AppStorage(DevSwitches.key(PerfTools.switchName)) private var monitor = "off"
 
     var body: some View {
@@ -74,11 +75,16 @@ struct PerfPage: View {
                         SettingsLabel(verbatim: "Scroll the list for me", symbol: "arrow.up.and.down")
                     }
                     .accessibilityIdentifier("settings.perf.scroll")
+                    Toggle(isOn: $wholeList) {
+                        SettingsLabel(verbatim: "Every workspace at once (no pages)", symbol: "list.bullet")
+                    }
+                    .accessibilityIdentifier("settings.perf.whole")
                     ForEach(PerfTools.presets) { preset in
                         Button {
                             var load = preset
                             load.seconds = seconds
                             load.autoScroll = autoScroll
+                            load.wholeList = wholeList
                             tools.start(load)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
