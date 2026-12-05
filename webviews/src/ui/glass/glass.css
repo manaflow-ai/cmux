@@ -67,6 +67,19 @@
   --glass-join: none;
 }
 
+/* THE ONE EDGE, RESOLVED (issue 74715): the edge a surface the App draws its glass under reports
+   (hostGlass.ts hostGlassEdge), so the App's glass draws an edge exactly where the page's would. A
+   registered colour computes to one colour on the surface itself, its `light-dark()`, `color-mix()` and
+   `var()` resolved there, so the page reads it without parsing them. */
+@property --glass-edge-resolved {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+[data-host-glass] {
+  --glass-edge-resolved: var(--glass-edge, transparent);
+}
+
 /* The rim, declared again on each glass: a custom property's var() resolves where it is declared,
    so a surface's own --glass-rim or --glass-edge reaches its rim only through these. */
 :root,

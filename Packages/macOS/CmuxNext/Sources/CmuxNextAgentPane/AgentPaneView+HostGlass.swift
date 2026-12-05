@@ -56,6 +56,7 @@ extension AgentPaneView {
             let radius = surface.radius * zoom
             if view.cornerRadius != radius { view.cornerRadius = radius }
             if view.alphaValue != surface.opacity { view.alphaValue = surface.opacity }
+            view.drawsEdge = surface.edge
         }
         for (id, view) in holder.views where !kept.contains(id) {
             view.removeFromSuperview()

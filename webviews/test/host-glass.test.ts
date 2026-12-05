@@ -125,6 +125,26 @@ test("a surface asks for a known role's glass by name and never for an unknown o
   expect(hostGlassSurface(element, "g1")).not.toHaveProperty("role");
 });
 
+test("a surface whose own edge is clear tells the App to draw none (issue 74715)", () => {
+  const doc = page();
+  const element = surface(doc) as HTMLElement;
+  // No edge token, or a visible one: the App keeps its theme edge, and the report is unchanged.
+  expect(hostGlassSurface(element, "g1")).not.toHaveProperty("edge");
+  element.style.setProperty("--glass-edge", "color-mix(in srgb, white 22%, black)");
+  expect(hostGlassSurface(element, "g1")).not.toHaveProperty("edge");
+  // A clear edge, as the composer family's (newtab/screen.css), in each spelling a computed colour takes.
+  for (const clear of ["transparent", "rgba(0, 0, 0, 0)", "color(srgb 1 1 1 / 0)", "oklab(0.5 0 0 / 0%)"]) {
+    element.style.setProperty("--glass-edge", clear);
+    expect(hostGlassSurface(element, "g1")?.edge).toBe(false);
+  }
+  // The registered, resolved colour wins over the raw token where the engine has it.
+  element.style.setProperty("--glass-edge", "var(--acpmux-composer-edge)");
+  element.style.setProperty("--glass-edge-resolved", "rgba(0, 0, 0, 0)");
+  expect(hostGlassSurface(element, "g1")?.edge).toBe(false);
+  element.style.setProperty("--glass-edge-resolved", "rgb(80, 80, 80)");
+  expect(hostGlassSurface(element, "g1")).not.toHaveProperty("edge");
+});
+
 test("a surface the App has not drawn by the deadline keeps the page's own glass", async () => {
   const doc = page();
   stop = reportHostGlass(doc, () => new Promise(() => undefined));

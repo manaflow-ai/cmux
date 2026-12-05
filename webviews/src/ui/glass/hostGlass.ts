@@ -103,6 +103,9 @@ export type HostGlassSurface = {
   bottom: number;
   radius: number;
   opacity: number;
+  /** `false` when the surface's one edge (`--glass-edge`, glass.css THE ONE EDGE) is clear: the App's
+   * glass then draws no edge of its own either (`hostGlassEdge`). Absent: the App's theme edge. */
+  edge?: false;
 };
 
 export const HOST_GLASS_MAX = 16;
@@ -168,7 +171,31 @@ export function hostGlassSurface(element: Element, id: string): HostGlassSurface
     bottom: round(box.bottom),
     radius: round(Math.min(radius, (box.right - box.left) / 2, (box.bottom - box.top) / 2)),
     opacity: Number.isFinite(opacity) ? round(Math.min(1, Math.max(0, opacity))) : 1,
+    ...(style && !hostGlassEdge(style) && { edge: false as const }),
   };
+}
+
+/** Whether a surface's one edge shows: its `--glass-edge` (glass.css THE ONE EDGE) as the page draws it
+ * on that surface, resolved there (`--glass-edge-resolved`, a registered colour, so `light-dark()`,
+ * `color-mix()` and `var()` come back as one colour). Issue 74715 (Austin, Liquid Glass on): New Tab's
+ * composer is borderless and its suggestions are too, but the App drew its theme edge under every
+ * surface it drew, so the suggestions, on the App's glass, had a border and the composer, on the page's,
+ * had none. Which of the two draws a surface is timing (the deadline) and cover (what it can blur), so
+ * the edge rides with the report and both glasses draw the page's one edge. */
+export function hostGlassEdge(style: CSSStyleDeclaration): boolean {
+  const resolved = style.getPropertyValue("--glass-edge-resolved").trim();
+  // An engine without @property (or a test page) has the raw token: only a literal clear is clear.
+  const value = resolved && !resolved.includes("var(") ? resolved : style.getPropertyValue("--glass-edge").trim();
+  return !clearColor(value);
+}
+
+/** A computed colour with no alpha: `transparent`, `rgba(r, g, b, 0)` or a `/ 0` alpha. */
+function clearColor(value: string): boolean {
+  if (value === "transparent") return true;
+  const alpha = /\/\s*([\d.]+)(%?)\s*\)$/.exec(value) ?? /^rgba\((?:[^,]+,){3}\s*([\d.]+)(%?)\)$/.exec(value);
+  if (!alpha) return false;
+  const number = Number(alpha[1]) / (alpha[2] ? 100 : 1);
+  return Number.isFinite(number) && number < 0.01;
 }
 
 /** Whether a drawn surface keeps the page's own glass (glass.css HOST GLASS, same test): one over
@@ -591,6 +618,8 @@ export function reportHostGlass(
       LIVE_BACKGROUND_ATTRIBUTE,
       "data-reduce-transparency",
       GLASS_ATTRIBUTE,
+      // appearance.borders: the edge a report carries (hostGlassEdge).
+      "data-borders",
       HOST_GLASS_ENDING_ATTRIBUTE,
       KEEPS_UNDERLAY_ATTRIBUTE,
       OVER_ATTRIBUTE,
