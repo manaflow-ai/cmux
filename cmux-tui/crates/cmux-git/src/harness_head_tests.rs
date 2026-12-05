@@ -108,3 +108,21 @@ fn a_harness_folder_linked_to_a_folder_keeps_the_head_unmarked() {
         "a root harness folder linked to the subpath"
     );
 }
+
+#[test]
+fn habit_files_are_instructions_manifests_and_lockfiles_at_any_depth() {
+    for (path, want) in [
+        ("CLAUDE.md", true),
+        ("crates/cmux-git/Cargo.toml", true),
+        ("packages/web/package.json", true),
+        ("packages/web/pnpm-lock.yaml", true),
+        ("svc/api/go.mod", true),
+        ("app/AGENTS.md", true),
+        ("src/main.rs", false),
+        ("docs/Cargo.toml.md", false),
+        ("vendor/.git/Cargo.toml", false),
+        ("notCargo.toml", false),
+    ] {
+        assert_eq!(habit_file(path), want, "{path}");
+    }
+}

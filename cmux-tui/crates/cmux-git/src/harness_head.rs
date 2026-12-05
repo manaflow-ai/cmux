@@ -12,6 +12,49 @@ use std::path::Path;
 pub const HEAD_DIRS: &[&str] =
     &[".agents", ".claude", ".codex", ".cursor", ".gemini", ".github", ".vscode", ".devcontainer"];
 
+/// The files an agent reads first in a folder below the head, by name (RFD 0206, "agent habits"):
+/// its instructions, its package manifest and its lockfile. The root's and the subpath folders'
+/// own are in the head already; a monorepo's nested ones (`crates/x/Cargo.toml`,
+/// `packages/web/package.json`, `app/CLAUDE.md`) are not, so a seed checks these out first,
+/// before the files history says are hot. Small files: their whole cost is the fetch.
+pub const HABIT_FILES: &[&str] = &[
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "GEMINI.md",
+    "Cargo.toml",
+    "Cargo.lock",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "tsconfig.json",
+    "go.mod",
+    "go.sum",
+    "pyproject.toml",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+    "Gemfile",
+    "Gemfile.lock",
+    "Package.swift",
+    "Package.resolved",
+    "build.gradle",
+    "build.gradle.kts",
+    "pom.xml",
+    "Makefile",
+    "justfile",
+];
+
+/// Whether the file at `relative` (`/`-separated) is one an agent reads first by habit
+/// ([`HABIT_FILES`]), wherever it is. Never a file inside `.git`.
+pub fn habit_file(relative: &str) -> bool {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    HABIT_FILES.contains(&name) && !relative.split('/').any(|part| part == ".git")
+}
+
 /// The head's harness settings that run a command when the harness starts (hooks): a start at
 /// the head would run them on a partial checkout, so such a head is never marked.
 ///

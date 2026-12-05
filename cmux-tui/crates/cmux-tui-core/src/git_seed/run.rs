@@ -153,6 +153,18 @@ impl Widened {
     }
 }
 
+/// The paths of `in_work` (`ls-tree -z --name-only`) an agent reads first by habit
+/// ([`cmux_git::harness_head::habit_file`]), shallowest first (a monorepo's top manifests
+/// before its leaves'), `\0`-separated like the listing it came from.
+pub(super) fn habit_listing(in_work: &[u8]) -> Vec<u8> {
+    let mut habit: Vec<&[u8]> = in_work
+        .split(|byte| *byte == 0)
+        .filter(|path| std::str::from_utf8(path).is_ok_and(cmux_git::harness_head::habit_file))
+        .collect();
+    habit.sort_by_key(|path| path.iter().filter(|byte| **byte == b'/').count());
+    habit.join(&0u8)
+}
+
 /// Whether a non-cone sparse pattern names `path` as it is: no glob, escape or comment
 /// character, no leading `!` and no surrounding space.
 pub(super) fn literal_path(path: &str) -> bool {
@@ -984,13 +996,17 @@ impl Seed {
             && self.git_index(&["sparse-checkout", "reapply"]).is_ok()
     }
 
-    /// What WORK changed against HEAD (the person's own edits), then what the last
-    /// [`HOT_COMMITS`] commits of HEAD changed: paths that are in WORK and that a pattern
+    /// The files an agent reads first by habit below the head (nested instructions,
+    /// manifests and lockfiles: [`habit_listing`], RFD 0206), then what WORK changed against
+    /// HEAD (the person's own edits), then what the last [`HOT_COMMITS`] commits of HEAD changed: paths that are in WORK and that a pattern
     /// names literally, at most [`HOT_MAX`]. Trees only: a blobless clone has them.
     fn hot_files(&self) -> Vec<String> {
         let (head, work) = (self.params.head.clone(), self.params.work.clone());
         let commits = format!("-n{HOT_COMMITS}");
-        let mut listings = Vec::new();
+        let Ok(in_work) = self.git(&["ls-tree", "-r", "-z", "--name-only", &work]) else {
+            return Vec::new();
+        };
+        let mut listings = vec![habit_listing(&in_work)];
         if let Ok(changed) = self.git(&["diff", "--name-only", "-z", "--no-renames", &head, &work])
         {
             listings.push(changed);
@@ -1000,9 +1016,6 @@ impl Seed {
         {
             listings.push(changed);
         }
-        let Ok(in_work) = self.git(&["ls-tree", "-r", "-z", "--name-only", &work]) else {
-            return Vec::new();
-        };
         let in_work: std::collections::HashSet<&[u8]> =
             in_work.split(|byte| *byte == 0).filter(|path| !path.is_empty()).collect();
         let mut seen = std::collections::HashSet::new();

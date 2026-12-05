@@ -3,7 +3,9 @@
 //! the blobless clone does not have yet.
 
 use super::*;
-use run::{Widened, download_missing, fill_after, head_ledger, literal_path, write_fill};
+use run::{
+    Widened, download_missing, fill_after, habit_listing, head_ledger, literal_path, write_fill,
+};
 
 /// A repository with `a/x`, `a/sub/y`, `a/sub/z`, `b/deep/w`, `c/d/e`, `top` committed.
 fn repo(home: &Home) -> PathBuf {
@@ -137,4 +139,24 @@ fn fill_runs_ten_to_ninety_nine_and_lives_in_the_marker() {
     write_fill(&folder, 250);
     let text = std::fs::read_to_string(git_dir.join("cmux-seed-filling")).unwrap();
     assert_eq!(text.trim(), r#"{"fill":100}"#);
+}
+
+/// RFD 0206 habit head: a monorepo's nested instructions, manifests and lockfiles come before
+/// what history says is hot, shallowest first; source files and look-alikes stay out.
+#[test]
+fn habit_files_come_first_shallowest_first() {
+    let listing = b"src/main.rs\0crates/a/src/lib.rs\0crates/a/Cargo.toml\0Cargo.lock\0packages/web/app/CLAUDE.md\0packages/web/package.json\0docs/Cargo.toml.md\0";
+    let habit = habit_listing(listing);
+    let habit: Vec<&str> =
+        habit.split(|byte| *byte == 0).map(|path| std::str::from_utf8(path).unwrap()).collect();
+    assert_eq!(
+        habit,
+        [
+            "Cargo.lock",
+            "crates/a/Cargo.toml",
+            "packages/web/package.json",
+            "packages/web/app/CLAUDE.md"
+        ]
+    );
+    assert!(habit_listing(b"src/main.rs\0").is_empty());
 }
