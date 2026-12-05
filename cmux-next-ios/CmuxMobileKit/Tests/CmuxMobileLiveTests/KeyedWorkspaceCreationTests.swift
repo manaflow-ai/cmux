@@ -159,7 +159,7 @@ import Testing
             get { lock.withLock { isHeld } }
             set { lock.withLock { isHeld = newValue } }
         }
-        func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
+        func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
             while held { try await Task.sleep(for: .milliseconds(10)) }
             return MockMacLink(transport: transport)
         }
