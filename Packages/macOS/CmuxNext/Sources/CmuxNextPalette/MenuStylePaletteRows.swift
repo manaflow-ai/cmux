@@ -5,13 +5,16 @@ import CmuxNextDesign
 /// Cmd-Shift-P "Menu Style: <name>" (one row per ``MenuStyle``, the one in use marked) and "Menu Style
 /// Gallery": switch every menu's look at once, with no relaunch, and remember it (Debug Settings
 /// `menus.style`). Lawrence, 2026-12-03: "show me dev build with debug that lets me switch between all
-/// the different variations". Every palette carries them (``PaletteSources``); they show for a query.
+/// the different variations". Every palette carries them (``PaletteSources``); they show for a query, in DEV
+/// and NIGHTLY builds only.
 enum MenuStylePaletteRows {
     static func provider() -> AsyncPaletteProvider {
         AsyncPaletteProvider(id: "menuStyles", showsItemsForEmptyQuery: false) { rows() }
     }
 
     static func rows() -> [PaletteItem] {
+        // Debug switches: only where the Debug settings are live (DEV and NIGHTLY); Release and RC show none.
+        guard MenuStyle.debugSwitchesShow else { return [] }
         let design = DesignSettings.shared
         let active = design.menuStyle
         let section = RegistryPaletteProvider.section(for: .settings)

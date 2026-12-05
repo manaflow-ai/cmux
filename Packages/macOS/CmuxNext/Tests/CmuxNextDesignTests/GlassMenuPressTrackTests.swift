@@ -141,6 +141,23 @@ import Testing
         #expect(fixture.target.ran.isEmpty)
     }
 
+    /// The owner closes the menu while a picked row blinks (its workspace went away): the blink ends, the
+    /// menu closes, and the row never runs on a stale target (review of #74143).
+    @Test func closingDuringTheBlinkEndsItAndRunsNothing() throws {
+        let fixture = try Self.fixture()
+        defer { fixture.close() }
+        let settings = try fixture.center(of: 0)
+        try fixture.press(.leftMouseDragged, at: settings)
+        try fixture.press(.leftMouseUp, at: settings)
+        #expect(fixture.glass.isBlinking, "a release on a row did not start the blink")
+        fixture.glass.close()
+        #expect(!fixture.glass.isBlinking)
+        #expect(!fixture.glass.isShown)
+        fixture.glass.finishBlinkNow()
+        Self.runLoopTurn()
+        #expect(fixture.target.ran.isEmpty)
+    }
+
     /// Dragged over the menu, then released off it and off the control: the menu closes, nothing runs.
     @Test func releasingOutsideClosesTheMenuAndRunsNothing() throws {
         let fixture = try Self.fixture()

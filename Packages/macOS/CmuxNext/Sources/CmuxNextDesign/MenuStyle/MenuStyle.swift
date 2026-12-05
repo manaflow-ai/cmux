@@ -5,7 +5,9 @@ public import CmuxNextDesignTokens
 /// "Menu Style: …"): the drawn menus (``GlassMenu``: the account menu, the browser's More, the sidebar
 /// group menu), the popovers on ``Glass/makeMenuPanel(content:cornerRadius:interactive:)`` (page info,
 /// extensions, the Chief card, the group editors) and the page menus (their tokens through ``WebTheme``).
-/// Standard right-click menus stay the system's `NSMenu` (Lawrence's rule, ``GlassMenu``), in every style.
+/// The sidebar's workspace and group menus take the style from the "…" button and from a right-click alike
+/// (Lawrence, 2026-12-03: "we should make them all reuse same thing"); every other standard right-click menu
+/// stays the system's `NSMenu` (Lawrence's rule, ``GlassMenu``), in every style.
 /// Lawrence, 2026-12-03: "can we redesign appearance of all of these menus?
 /// ... show me dev build with debug that lets me switch between all the different variations".
 ///
@@ -104,8 +106,12 @@ public nonisolated enum MenuStyle: String, Sendable, CaseIterable, Hashable, Tun
     /// Debug Settings > Glass, "Menu style". The App follows the store into ``DesignSettings/menuStyle``.
     public static let tunable = Tunable<MenuStyle>.choice(
         "menus.style", .glass, "Menu style",
-        help: "The look of every menu and menu-like popover cmux draws (drawn menus, popovers, page menus); right-click menus stay the system's. Applies at once.",
+        help: "The look of every menu and menu-like popover cmux draws (drawn menus, popovers, page menus); the sidebar's workspace and group menus take it from a right-click too; other right-click menus stay the system's. Applies at once.",
         default: .current, code: "MenuStyle.tunable")
+
+    /// Whether the Debug switches are live (DEV and NIGHTLY: the tunable store is active). Release and RC
+    /// keep Current and show no switch.
+    public static var debugSwitchesShow: Bool { TunableStore.shared.isActive }
 }
 
 extension DesignSettings {

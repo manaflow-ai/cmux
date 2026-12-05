@@ -142,8 +142,11 @@ public final class GlassMenu {
         return true
     }
 
-    /// Closes the menu and its submenus without running a row.
-    public func close() { root.finish(runs: nil) }
+    /// Closes the menu and its submenus without running a row: a blink under way ends, and its row never runs.
+    public func close() {
+        root.cancelBlink()
+        root.finish(runs: nil)
+    }
 
     /// Whether a picked row is blinking before the chain closes (tests).
     var isBlinking: Bool { root.blinking }
@@ -159,6 +162,7 @@ public final class GlassMenu {
     /// Takes the chain's panels down at once, a fade under way too (tests: no panel outlives its test).
     func closeWithoutFade() {
         let root = root
+        root.cancelBlink()
         if !root.closed { root.finish(runs: nil, animated: false) }
         root.host.hide(animated: false)
         root.submenuHosts.allObjects.forEach { $0.hide(animated: false) }
@@ -344,6 +348,15 @@ public final class GlassMenu {
         finish(runs: pick.item)
     }
 
+    /// The owner closed the menu during a blink: the blink ends and its row does not run.
+    private func cancelBlink() {
+        guard blinking else { return }
+        blinkTimer.cancel()
+        blinkPick = nil
+        blinking = false
+        setChainIgnoresMouse(false)
+    }
+
     private func setChainIgnoresMouse(_ ignores: Bool) {
         var menu: GlassMenu? = self
         while let current = menu {
@@ -355,6 +368,8 @@ public final class GlassMenu {
     /// Runs the root menu's item whose key equivalent `event` presses; false when none does.
     func runKeyEquivalent(_ event: NSEvent) -> Bool {
         let root = root
+        // Keys during a blink do nothing, as clicks do: the picked row runs, never another.
+        if root.blinking { return true }
         // A stepper's shortcut (⌘- ⌘= ⌘0 on the zoom row) steps it in place: the menu stays open.
         // It runs after the key, as the row's arrow keys do (``GlassMenuStepperRowView/handleKey(_:)``).
         if let (stepper, part) = root.stepperPart(matching: event) {
@@ -432,6 +447,9 @@ public final class GlassMenu {
         if !alone, let parentMenu { return parentMenu.root.finish(runs: item) }
         guard !closed, !blinking || item != nil else { return }
         closed = true
+        // A name typed in the header is kept when the menu closes without Return, as Chrome keeps it:
+        // the panel only orders out, so the header never leaves its window to see the close.
+        if parentMenu == nil { header?.menuClosed() }
         closeChild(animated: animated)
         list.postAccessibility(list, GlassMenuListView.menuClosed, nil)
         host.hide(animated: animated)

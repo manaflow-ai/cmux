@@ -68,7 +68,7 @@ open class PopupRowView: NSView {
     /// The menu style this row was made in (``MenuStyle``): its highlight fill and ink.
     private let style = MenuStyle.active.spec
     /// The row's own inks, kept while the style's highlight ink stands in for them.
-    private var restingInks: (title: (() -> NSColor)?, leading: (() -> NSColor)?, trailing: (() -> NSColor)?)?
+    private var restingInks: (title: (() -> NSColor)?, subtitle: (() -> NSColor)?, leading: (() -> NSColor)?, trailing: (() -> NSColor)?)?
     private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
     private var showsFocus = false { didSet { highlightChanged() } }
     private var tracking: NSTrackingArea?
@@ -212,13 +212,15 @@ open class PopupRowView: NSView {
         guard let ink = highlightInk else { return }
         let lit = drawsHighlight
         if lit, restingInks == nil {
-            restingInks = (titleLabel.themeColor, (leadingView as? ThemedImageView)?.themeTint, Self.trailingInk(trailingView))
+            restingInks = (titleLabel.themeColor, subtitleLabel.themeColor, (leadingView as? ThemedImageView)?.themeTint, Self.trailingInk(trailingView))
             titleLabel.themeColor = ink
+            subtitleLabel.themeColor = ink
             (leadingView as? ThemedImageView)?.themeTint = ink
             Self.setTrailingInk(trailingView, ink)
         } else if !lit, let resting = restingInks {
             restingInks = nil
             titleLabel.themeColor = resting.title
+            subtitleLabel.themeColor = resting.subtitle
             if let image = leadingView as? ThemedImageView {
                 image.themeTint = resting.leading
                 if resting.leading == nil, image.ink == nil { image.contentTintColor = nil }

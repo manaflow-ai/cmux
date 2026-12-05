@@ -43,14 +43,23 @@ extension GlassMenu {
         list.needsLayout = true
     }
 
-    /// The card grows or shrinks to its rows, its top edge where it is (a search keeps the box under the pointer).
+    /// The card grows or shrinks to its rows, its top edge where it is (a search keeps the box under the pointer),
+    /// never narrower than it opened and never past the screen's edges (the rows scroll, as ``NativePopupHost`` fits them).
     func resizeCard() {
         guard host.isShown else { return }
         var card = host.cardFrame
         let size = cardSize()
         let top = card.maxY
-        card.size.height = size.height
+        card.size = CGSize(width: max(card.width, size.width), height: size.height)
         card.origin.y = top - size.height
+        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            card.size.width = min(card.width, visible.width)
+            card.origin.x = min(max(card.minX, visible.minX), visible.maxX - card.width)
+            if card.minY < visible.minY {
+                card.origin.y = visible.minY
+                card.size.height = top - visible.minY
+            }
+        }
         panel.setFrame(PopupStyle.standard.windowFrame(forCard: card), display: true)
         surface.layoutSubtreeIfNeeded()
         layoutCard()
@@ -104,7 +113,8 @@ extension GlassMenu {
         menu.update()
         for (index, item) in menu.items.enumerated() where !item.isHidden && !item.isSeparatorItem && item.view == nil {
             if let submenu = item.submenu {
-                collect(in: submenu, path: path + [item.title], query: query, into: &rows)
+                // A disabled submenu's rows are out of reach on the menu, so the search leaves them out too.
+                if item.isEnabled { collect(in: submenu, path: path + [item.title], query: query, into: &rows) }
                 continue
             }
             guard item.isEnabled, item.title.localizedCaseInsensitiveContains(query) || path.contains(where: { $0.localizedCaseInsensitiveContains(query) })

@@ -213,7 +213,8 @@ final class GlassMenuListView: NSView {
         case 126: highlight(step(from: highlighted, by: -1))  // Up
         case 124: if let highlighted { onOpenSubmenu(highlighted) }  // Right
         case 123: onBack()  // Left (Escape is the popup host's: it closes the whole menu)
-        case 36, 76, 49: if let highlighted { onPick(highlighted) }  // Return, Enter, Space
+        case 36, 76: if let highlighted { onPick(highlighted) }  // Return, Enter
+        case 49: if !onTypeText(event), let highlighted { onPick(highlighted) }  // Space: a gap in a filter, else pick
         case 53: onCancel()  // Escape
         default: if !onKeyEquivalent(event), !onTypeText(event), !typeSelect(event) { super.keyDown(with: event) }
         }

@@ -213,12 +213,15 @@ final class GlassMenuHeaderView: NSView {
         super.viewDidMoveToWindow()
         viewDidChangeEffectiveAppearance()
         if isStatic { return }
-        if window == nil {
-            nameField?.menuClosed(by: NSApp.currentEvent)
-            return
-        }
+        if window == nil { return menuClosed() }
         nameField?.reset()
         focusFirstBox()
+    }
+
+    /// The menu closed: the name box keeps a changed name unless Escape closed it (once per opening).
+    func menuClosed() {
+        if isStatic { return }
+        nameField?.menuClosed(by: NSApp.currentEvent)
     }
 
     /// The box that takes the keys as the menu opens: search first where it is first, else the name.
@@ -270,6 +273,8 @@ final class GlassMenuHeaderView: NSView {
         }
         guard let characters = event.characters, !characters.isEmpty,
               characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return false }
+        // Space before any text picks the lit row, as on a system menu; after text it is part of the query.
+        if characters == " ", query.isEmpty { return false }
         setQuery(query + characters, renames: false)
         return true
     }
