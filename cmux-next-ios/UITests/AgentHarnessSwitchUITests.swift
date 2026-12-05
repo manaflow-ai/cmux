@@ -97,6 +97,9 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         openComposer(app)
         XCTAssertTrue(waitFor(15) { (picker().value as? String)?.hasPrefix("GPT-6 Luna, ") ?? false },
                       "the started chat runs Codex's GPT-6 Luna: \(String(describing: picker().value))")
+        // The Mac binds the tab with the agent it started, so the header names Codex, not the tab's Claude.
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Codex · cmux")).firstMatch
+            .waitForExistence(timeout: 5), "the header names Codex\n\(app.debugDescription)")
         attach(app, "empty-\(look)-6-started-on-codex")
     }
 
