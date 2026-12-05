@@ -27,8 +27,10 @@ explicit version and stays valid (`--allow-expired`).
 Usage:
   web-ota-pointer.py payload --manifest M --abi-file F --channel C --commit SHA --committed-at T --out P [--cas CAS]
       --cas: cas-publish's {"manifest", "pack"}; the payload gains "cas": {prefix, manifest, pack}
-  web-ota-pointer.py sign --payload P --key PEM [--extra-key PEM2]... --keys KEYS --out POINTER
+  web-ota-pointer.py sign --payload P --key PEM [--extra-key PEM2]... [--pq-key PQPEM] --keys KEYS --out POINTER
       --extra-key: a rotation's next key; signs too when KEYS lists it, else skipped with a warning
+      --pq-key (else $CMUX_PQ_SIGNING_KEY, the PEM text): the ML-DSA-87 partner of the ed25519 key, when KEYS
+      names it (`ml_dsa_87` on the key's entry); a partner marked `required` signs nothing without it
   web-ota-pointer.py verify --pointer POINTER --keys KEYS [--channel C] [--purpose P [--allow-expired]]
       print the payload
   web-ota-pointer.py newer --pointer NEW --keys KEYS [--current CURRENT]  exit 0 when NEW moves forward
@@ -42,6 +44,11 @@ Usage:
   web-ota-pointer.py sequence --pointer CURRENT --keys KEYS --channel C
       print the Linux release file's sequence (the stamp in its version for a phase-1 file), 0 when none
       verifies; newer refuses a Linux release pointer that would not raise it
+
+A keys file entry may name the key's ML-DSA-87 (FIPS 204) partner: {"id", "ed25519", "ml_dsa_87": {"id", "key",
+"required"}}. Then `sign` adds {"key_id", "alg": "ml-dsa-87", "sig"} beside the ed25519 signature, and `verify`
+holds the file to the Rust reader's rules (cmux-tui/crates/cmux-signed-envelope/src/hybrid.rs): a present
+ML-DSA-87 signature must check, and a required partner's must be present. ML-DSA needs OpenSSL 3.5 or newer.
 
 Signing and verifying run openssl 3.0 or newer (`pkeyutl -rawin` with ed25519): $CMUX_OPENSSL when set,
 else the first OpenSSL 3 `openssl` on PATH, else Homebrew's keg-only openssl@3. A Mac's /usr/bin/openssl is
@@ -65,6 +72,11 @@ OPENSSL3_KEGS = ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/open
 CHANNELS = ("every-merge", "nightly")
 # The SubjectPublicKeyInfo DER prefix of an ed25519 key; the raw 32 bytes follow.
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+# The SubjectPublicKeyInfo DER prefix of an ML-DSA-87 key (OID 2.16.840.1.101.3.4.3.19); the raw 2592 bytes follow.
+ML_DSA_87_SPKI_PREFIX = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+ML_DSA_87 = "ml-dsa-87"
+ML_DSA_87_KEY_LEN = 2592
+ML_DSA_87_SIG_LEN = 4627
 # The exit status of "nothing to publish" (`newer`: the published pointer is current; `payload`: the
 # manifest predates `outputs`), apart from 1 for an error.
 SKIP = 3
@@ -92,8 +104,30 @@ def compact(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def load_partners(path):
+    """{ed25519 key id: (ML-DSA-87 id, raw key, required)} of the keys file's `ml_dsa_87` entries."""
+    partners = {}
+    for entry in json.load(open(path)).get("keys", []):
+        pq = entry.get("ml_dsa_87")
+        if pq is None:
+            continue
+        raw = base64.b64decode(pq["key"])
+        if len(raw) != ML_DSA_87_KEY_LEN:
+            fail(f"{path}: ML-DSA-87 key {pq.get('id')} is not {ML_DSA_87_KEY_LEN} bytes")
+        if hashlib.sha256(raw).hexdigest()[:16] != pq["id"]:
+            fail(f"{path}: ML-DSA-87 key {pq['id']} does not match its id")
+        partners[entry["id"]] = (pq["id"], raw, bool(pq.get("required", False)))
+    return partners
+
+
+class Keys(dict):
+    """The ed25519 keys {id: raw}, and in `partners` their ML-DSA-87 partners (load_partners)."""
+    partners = {}
+
+
 def load_keys(path):
-    keys = {}
+    keys = Keys()
+    keys.partners = load_partners(path)
     for entry in json.load(open(path)).get("keys", []):
         raw = base64.b64decode(entry["ed25519"])
         if len(raw) != 32:
@@ -232,6 +266,8 @@ def sign(args):
     payload = open(args.payload, "rb").read()
     json.loads(payload)
     signed = [signature_of(payload, args.key, keys, args.keys)]
+    partners = load_partners(args.keys)
+    pq_signed = pq_signatures(payload, args, partners, [k for k, _ in signed])
     for pem in args.extra_key or []:
         try:
             key_id, sig = signature_of(payload, pem, keys, args.keys)
@@ -241,7 +277,8 @@ def sign(args):
         if key_id not in [k for k, _ in signed]:
             signed.append((key_id, sig))
     envelope = {"schema": SCHEMA, "payload": base64.b64encode(payload).decode(),
-                "signatures": [{"key_id": k, "sig": base64.b64encode(sig).decode()} for k, sig in signed]}
+                "signatures": [{"key_id": k, "sig": base64.b64encode(sig).decode()} for k, sig in signed]
+                + [{"key_id": k, "alg": ML_DSA_87, "sig": base64.b64encode(sig).decode()} for k, sig in pq_signed]}
     with open(args.out, "w") as out:
         json.dump(envelope, out, indent=1, sort_keys=True)
         out.write("\n")
@@ -251,7 +288,84 @@ class Refused(Exception):
     pass
 
 
-def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True):
+def is_openssl_with_ml_dsa(version):
+    match = re.match(r"OpenSSL (\d+)\.(\d+)", version)
+    return bool(match) and (int(match.group(1)), int(match.group(2))) >= (3, 5)
+
+
+def pq_signatures(payload, args, partners, classical_ids):
+    """[(ML-DSA-87 key id, signature)] of `payload` by the --pq-key (or $CMUX_PQ_SIGNING_KEY) when the keys
+    file names it as the partner of a key that signed; fails when a required partner has no key, so no file
+    goes out that its readers refuse. A key the file does not name is skipped with a warning."""
+    wanted = {cid: partners[cid] for cid in classical_ids if cid in partners}
+    pem_text = None
+    if args.pq_key:
+        pem_text = open(args.pq_key).read()
+    elif os.environ.get("CMUX_PQ_SIGNING_KEY", "").strip():
+        pem_text = os.environ["CMUX_PQ_SIGNING_KEY"]
+    required = [pq_id for pq_id, _, req in wanted.values() if req]
+    if pem_text is None:
+        if required:
+            fail(f"the keys file requires the ML-DSA-87 signature of {', '.join(required)}, and no ML-DSA-87 key "
+                 "was given (--pq-key or CMUX_PQ_SIGNING_KEY)")
+        return []
+    binary, version = openssl_binary()
+    if not is_openssl_with_ml_dsa(version):
+        fail(f"ML-DSA-87 signing needs OpenSSL 3.5 or newer; {binary} is {version}")
+    with tempfile.TemporaryDirectory() as tmp:
+        pem = os.path.join(tmp, "pq.pem")
+        fd = os.open(pem, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(pem_text)
+        ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
+        if not ok or not der.startswith(ML_DSA_87_SPKI_PREFIX) or len(der) != len(ML_DSA_87_SPKI_PREFIX) + ML_DSA_87_KEY_LEN:
+            fail(f"the ML-DSA-87 signing key is not an ML-DSA-87 private key {binary} ({version}) can read")
+        raw = der[len(ML_DSA_87_SPKI_PREFIX):]
+        pq_id = hashlib.sha256(raw).hexdigest()[:16]
+        if not any(pid == pq_id and key == raw for pid, key, _ in wanted.values()):
+            if required:
+                fail(f"the ML-DSA-87 signing key {pq_id} is not the required partner {', '.join(required)}")
+            print(f"::warning::web-ota-pointer: ML-DSA-87 signing key {pq_id} skipped: the keys file does not name "
+                  "it as a signing key's partner", file=sys.stderr)
+            return []
+        data = os.path.join(tmp, "payload")
+        open(data, "wb").write(payload)
+        ok, sig = openssl("pkeyutl", "-sign", "-inkey", pem, "-rawin", "-in", data)
+    if not ok or len(sig) != ML_DSA_87_SIG_LEN:
+        fail("openssl could not sign the payload with ML-DSA-87")
+    return [(pq_id, sig)]
+
+
+def pq_check(tmp, data, payload_path, classical_id, partners, signatures):
+    """Raises Refused unless the file meets the ML-DSA-87 rule for the ed25519 key `classical_id`."""
+    partner = partners.get(classical_id)
+    if partner is None:
+        return
+    pq_id, raw, required = partner
+    entries = [s for s in signatures if isinstance(s, dict) and s.get("key_id") == pq_id]
+    if not entries:
+        if required:
+            raise Refused(f"{payload_path}: key {classical_id} needs its ML-DSA-87 signature too, and the file has none")
+        return
+    binary, version = openssl_binary()
+    if not is_openssl_with_ml_dsa(version):
+        raise Refused(f"{payload_path}: checking ML-DSA-87 needs OpenSSL 3.5 or newer; {binary} is {version}")
+    pub = os.path.join(tmp, "pq.der")
+    open(pub, "wb").write(ML_DSA_87_SPKI_PREFIX + raw)
+    for entry in entries:
+        try:
+            sig_bytes = base64.b64decode(entry.get("sig", ""), validate=True)
+        except (ValueError, TypeError):
+            sig_bytes = b""
+        sig = os.path.join(tmp, "pq.sig")
+        open(sig, "wb").write(sig_bytes)
+        ok, _ = openssl("pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", pub, "-rawin", "-in", data,
+                        "-sigfile", sig)
+        if entry.get("alg") != ML_DSA_87 or not ok:
+            raise Refused(f"{payload_path}: the ML-DSA-87 signature by {pq_id} does not check")
+
+
+def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True, partners=None):
     """The payload of the pointer at `path` when a signature by one of `keys` covers it; else Refused.
 
     With `purpose`, also the payload's purpose, the shape of its kind and (unless not `check_expiry`)
@@ -265,6 +379,7 @@ def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True):
     if envelope.get("schema") != SCHEMA:
         raise Refused(f"{path}: unknown schema {envelope.get('schema')!r}")
     good = False
+    refusal = None
     with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, "payload")
         open(data, "wb").write(payload)
@@ -285,10 +400,16 @@ def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True):
             ok, _ = openssl("pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", pub, "-rawin",
                             "-in", data, "-sigfile", sig)
             if ok:
+                try:
+                    pq_check(tmp, data, path, key_id,
+                             partners if partners is not None else getattr(keys, "partners", {}), signatures)
+                except Refused as why:
+                    refusal = why
+                    continue
                 good = True
                 break
     if not good:
-        raise Refused(f"{path}: no valid signature by a trusted key")
+        raise refusal or Refused(f"{path}: no valid signature by a trusted key")
     value = json.loads(payload)
     if value.get("schema") != SCHEMA:
         raise Refused(f"{path}: unknown payload schema {value.get('schema')!r}")
@@ -484,6 +605,7 @@ def main(argv):
     for name in ("--payload", "--key", "--keys", "--out"):
         s.add_argument(name, required=True)
     s.add_argument("--extra-key", action="append", help="also sign with this key when KEYS lists it (rotation)")
+    s.add_argument("--pq-key", help="the ML-DSA-87 partner's private key (else $CMUX_PQ_SIGNING_KEY, PEM text)")
     v = sub.add_parser("verify")
     v.add_argument("--pointer", required=True)
     v.add_argument("--keys", required=True)
