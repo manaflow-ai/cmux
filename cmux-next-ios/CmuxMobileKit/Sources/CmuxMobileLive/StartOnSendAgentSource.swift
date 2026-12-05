@@ -218,7 +218,11 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 return
             case .untrusted(let cwd):
                 let folder = (cwd as NSString).lastPathComponent
-                giveBack(AgentStartCopy.notTrusted(folder.isEmpty ? cwd : folder))
+                // A workspace with no folder starts in `…/agent-home/<workspace id>`: never show the id.
+                let agentHome = ((cwd as NSString).deletingLastPathComponent as NSString).lastPathComponent == "agent-home"
+                giveBack(agentHome
+                    ? AgentStartCopy.notTrustedWorkspaceFolder
+                    : AgentStartCopy.notTrusted(folder.isEmpty ? cwd : folder))
                 return
             case .homeUnconfirmed(let cwd):
                 if homeConfirmed {

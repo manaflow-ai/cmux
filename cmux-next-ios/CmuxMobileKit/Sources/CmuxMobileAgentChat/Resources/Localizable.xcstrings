@@ -2651,6 +2651,65 @@
         }
       }
     },
+    "mobile.agentChat.start.notTrustedWorkspaceFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُرسل: مجلد مساحة العمل هذه غير موثوق على Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht gesendet: Der Ordner dieses Workspace ist auf dem Mac nicht vertrauenswürdig."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent: this workspace’s folder isn’t trusted on the Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No enviado: la carpeta de este espacio de trabajo no es de confianza en el Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non envoyé : le dossier de cet espace de travail n’est pas approuvé sur le Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未送信：このワークスペースのフォルダは Mac で信頼されていません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내지 않음: 이 워크스페이스의 폴더는 Mac에서 신뢰되지 않습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送：此工作区的文件夹在 Mac 上不受信任。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未傳送：此工作區的資料夾在 Mac 上未受信任。"
+          }
+        }
+      }
+    },
     "mobile.agentChat.start.offline %@": {
       "extractionState": "manual",
       "localizations": {
