@@ -49,6 +49,8 @@ public final class ReopenCoordinator {
     private var closesByMachine: [String: MachineCloseState] = [:]
     private var closeWaiters: [CheckedContinuation<Void, Never>] = []
     private var reopenLanes: [String: Task<Void, Never>] = [:]
+    var activeCloseSizing: [String: Int] = [:]
+    var closeSizingWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var queuedReopenCount: Int = 0
     private var queuedReopenTail: Task<Void, Never>?
 

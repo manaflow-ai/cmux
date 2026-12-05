@@ -9,14 +9,7 @@ import CmuxNextDaemonService
 import CmuxNextWindowRules
 import Foundation
 
-/// Recently closed tabs, screens, and workspaces as the daemon records them
-/// (`closed-history-v2`, state-ownership.md 2, reopen-closed.md). The only
-/// closed history: the app keeps no copy. One shared path for Cmd-Shift-T,
-/// Reopen Closed Screen, Reopen Closed Workspace, the undo toasts, Search
-/// Tabs and every history list: read the item from the mirrored history
-/// (`DaemonStore.closedItems`), reopen it with `closed.reopen`, and show
-/// what came back. Every surface kind the daemon records (terminal, browser,
-/// agent, page and viewer tabs) comes back through the same op.
+/// Recently closed items as the daemon records them (`closed-history-v2`, single shared path for Cmd-Shift-T and lists).
 @MainActor
 enum DaemonClosedHistory {
     struct Entry {
@@ -43,8 +36,7 @@ enum DaemonClosedHistory {
     /// Every kind of closed item: tabs, screens, workspaces and windows.
     static let allKinds: Set<ClosedItem.Kind> = [.tab, .screen, .workspace, .window]
 
-    /// This install's window record id (`install/window`) of window
-    /// `windowID` (`window-records-v1`), nil without an install id.
+    /// This install's window record id (`install/window`) of `windowID`, nil without an install id.
     static func recordID(window windowID: String, in services: AppServices) -> String? {
         guard let install = try? services.cloud.localDeviceID() else { return nil }
         return install + "/" + windowID
@@ -109,7 +101,15 @@ enum DaemonClosedHistory {
         let holds = PendingWorkspaceRows.shared.reopens
         let hold = (item.kind == .workspace || item.kind == .window) ? holds.hold(daemon: daemon, workspaces: Set(daemon.store.workspaces.map(\.id))) : nil
         do {
-            reopened = try await coordinator.runOnReopenLane(machineID: daemon.machineID) { try await connection.state.reopenClosed(item.id) }
+            reopened = try await coordinator.runOnReopenLane(machineID: daemon.machineID) {
+                if item.kind == .tab, let wsID = item.workspaceID, let ws = daemon.store.workspace(resourceID: wsID) {
+                    for content in services.windows.controllers.compactMap(\.content) where content.workspace === ws {
+                        content.applyLayoutIfChanged(); content.layoutModel.discardLandedCloseSizes()
+                    }
+                }
+                await coordinator.waitForPendingCloseSizing(machineID: daemon.machineID)
+                return try await connection.state.reopenClosed(item.id)
+            }
             claimSucceeded = true
             if let hold { holds.release(hold, after: { _ = await daemon.appliedThroughReply(on: connection, after: "reopen placed") }, catchingUp: { [doc = services.sidebarDoc] in doc.catchingUp }) }
             // Where a slow restore spends its time (nxdog52: the first Cmd-Z took over 2 s).

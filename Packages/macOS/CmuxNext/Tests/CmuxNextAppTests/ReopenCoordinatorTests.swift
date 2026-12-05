@@ -209,6 +209,28 @@ struct ReopenCoordinatorTests {
         #expect(!waitedForDelta)
         #expect(!coordinator.hasPendingCloses)
     }
+
+    @Test func reopenWaitsForInFlightCloseSizingPerMachine() async {
+        let coordinator = ReopenCoordinator()
+        coordinator.beginCloseSizing(machineID: "local")
+        coordinator.beginCloseSizing(machineID: "local")
+        var order: [String] = []
+        let (entered, markEntered) = AsyncStream<Void>.makeStream()
+        let waiter = Task { @MainActor in
+            markEntered.yield(())
+            markEntered.finish()
+            await coordinator.waitForPendingCloseSizing(machineID: "local")
+            order.append("reopen-local")
+        }
+        for await _ in entered { break }
+        await coordinator.waitForPendingCloseSizing(machineID: "remote")
+        order.append("reopen-remote")
+        coordinator.endCloseSizing(machineID: "local")
+        order.append("sizing-1-done")
+        coordinator.endCloseSizing(machineID: "local")
+        await waiter.value
+        #expect(order == ["reopen-remote", "sizing-1-done", "reopen-local"])
+    }
 }
 
 @MainActor

@@ -128,24 +128,22 @@ extension LayoutModel {
         if let sizes = PaneCloseReply.call("pane_close_note_landed", request)?.landed { landedCloseSizes = sizes }
     }
 
-    /// Sends the landed close sizes of every screen with no close pending, once: the daemon then has
-    /// what the screen shows. A size the daemon already has, or of a split or column gone, is dropped.
+    /// Drops unsent close-equalization sizes before a reopen sends `closed.reopen`.
+    public func discardLandedCloseSizes() { landedCloseSizes = LandedCloseSizes() }
+
+    /// Sends landed close sizes of screens with no close pending, once; drops matching or gone splits/columns.
     func flushLandedCloseSizes() {
         struct Request: Encodable { var screens: [ScreenLayout], closing: [PaneID], landed: LandedCloseSizes }
         guard !landedCloseSizes.isEmpty else { return }
         let request = Request(screens: daemonScreens.map(\.layout), closing: Array(paneCloses.keys), landed: landedCloseSizes)
         guard let flush = PaneCloseReply.call("pane_close_flush", request) else { return }
         landedCloseSizes = flush.landed ?? LandedCloseSizes()
+        isEmittingCloseSizing = true; defer { isEmittingCloseSizing = false }
         for change in flush.ratios ?? [] { setSplitRatio(change.split, ratio: change.ratio, transaction: .make(), phase: .ended) }
         for resize in flush.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
     }
 
-    /// Sends the sizing intents for the panes and columns that left between two daemon trees
-    /// (Lawrence 2026-10-16, "panes should always equalize when we create and close them"): under
-    /// even sizing the closed pane's same-axis chain shares its space equally again; under fit-screen
-    /// the scrolling columns that fit the viewport share it after a column closes. `landed`: panes
-    /// whose close this window showed; their sizes are the landed close sizes (`noteLandedCloses`).
-    /// No call unless a sizing is on and a screen lost a pane.
+    /// Sends even/fit-screen close sizing intents for un-shown panes that left between two daemon trees.
     func applyCloseSizing(from old: [LayoutScreen], to new: [LayoutScreen], landed: Set<PaneID> = []) {
         struct Request: Encodable { var old, new: [PaneCloseReply.Screen], landed: [PaneID], sizing: PaneCloseReply.Sizing }
         let sizing = closeSizing
@@ -156,6 +154,7 @@ extension LayoutModel {
         let old = old.filter { screen in new.contains { $0.id == screen.id } }
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), landed: Array(landed), sizing: sizing)
         guard let sizes = PaneCloseReply.call("pane_close_sizing", request) else { return }
+        isEmittingCloseSizing = true; defer { isEmittingCloseSizing = false }
         applySplitSizing(sizes.ratios ?? [])
         for resize in sizes.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
     }

@@ -5,10 +5,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
 
-// Layout intents -> daemon commands. A divider or column drag is local until
-// it ends: its one command (the final value, or the final values of a change
-// of several as one `set-layout-sizes`; one daemon `transaction`) settles or
-// rejects the gesture's LayoutTransactionID (no snapshot counting).
+// Layout intents -> daemon commands; ended gestures send one command whose daemon transaction settles or rejects it.
 extension WorkspaceContentController {
     func handle(_ intent: LayoutIntent) {
         switch intent {
@@ -25,7 +22,7 @@ extension WorkspaceContentController {
             guard let wire = handles.gestureSizeValues(sizes.values, noticeOn: daemon) else { return layoutModel.rejectTransaction(sizes.transaction) }
             let commands = LayoutSizeCommands(wire, transaction: gestureTransactions.number(for: sizes.transaction),
                                               batch: daemon.supports(DaemonCapability.layoutSizesBatch.rawValue))
-            sendGesture(sizes.transaction, label: commands.label) { try await commands.send(on: $0) }
+            sendGesture(sizes.transaction, label: commands.label, closeSizing: layoutModel.isEmittingCloseSizing) { try await commands.send(on: $0) }
         case .setColumnDock(_, let anyPane, let dock, let transaction):
             // Hidden until the daemon serves it; a stale intent rolls back.
             guard daemon.supports(DaemonCapability.dockColumns.rawValue), let handle = handles.panes[anyPane] else {
@@ -204,8 +201,11 @@ extension WorkspaceContentController {
     }
 
     /// Sends a gesture's one command; its result settles or rolls back the layout's override.
-    private func sendGesture(_ transaction: LayoutTransactionID, label: String, _ body: @escaping DaemonCommandBody) {
+    private func sendGesture(_ transaction: LayoutTransactionID, label: String, closeSizing: Bool = false, _ body: @escaping DaemonCommandBody) {
+        let coordinator = closeSizing ? services.machines.reopenCoordinator : nil
+        coordinator?.beginCloseSizing(machineID: daemon.machineID)
         Task { [weak self, daemon, layoutModel] in
+            defer { coordinator?.endCloseSizing(machineID: daemon.machineID) }
             let ok = await daemon.run(label, body)
             self?.gestureTransactions.answered(transaction)
             ok ? layoutModel.settleTransaction(transaction) : layoutModel.rejectTransaction(transaction)

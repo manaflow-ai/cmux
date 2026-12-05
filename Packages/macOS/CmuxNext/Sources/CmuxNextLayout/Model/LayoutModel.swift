@@ -218,9 +218,9 @@ public final class LayoutModel {
     @ObservationIgnored var paneCloses: [PaneID: PaneCloseHold] = [:]
     /// The last pending close's order (`PaneCloseHold.sequence`).
     @ObservationIgnored var paneCloseSequence = 0
-    /// Even ratios and fit-screen widths of shown closes that landed while another close on their
-    /// screen was pending, not sent yet (`flushLandedCloseSizes`).
+    /// Even ratios and fit-screen widths of landed closes not yet sent; true while emitting close-sizing intents.
     @ObservationIgnored var landedCloseSizes = LandedCloseSizes()
+    @ObservationIgnored public internal(set) var isEmittingCloseSizing = false
     /// Until this uptime, a ratio-only change is an explicit equalize the screens spring (Lawrence 2026-10-16).
     @ObservationIgnored public internal(set) var explicitReflowUntil: TimeInterval = 0
     static let explicitReflowWindow: TimeInterval = 0.6
@@ -249,9 +249,9 @@ public final class LayoutModel {
     /// its nearest surviving neighbor before it (else after it, else the first).
     public func apply(screens newScreens: [LayoutScreen]) {
         let previous = daemonScreens
-        // Shown closes whose pane leaves the daemon's tree now: their column widths are reconciled
-        // across the closes still pending (`noteLandedColumnClose`), not taken from the raw trees.
+        // Shown closes leaving the daemon's tree now reconcile column widths across pending closes.
         let landed = Set(paneCloses.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
+        landedCloseSizes.pruneStale(from: previous, to: newScreens)
         noteLandedCloses(from: previous, to: newScreens, landed: landed) // before the overlay below reads them
         defer {
             applyCloseSizing(from: previous, to: newScreens, landed: landed)
