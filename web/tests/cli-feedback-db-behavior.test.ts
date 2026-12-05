@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 
-import { cloudDb } from "../db/client";
+import { closeCloudDbForTests, cloudDb } from "../db/client";
 import { storeCliFeedback } from "../services/cliFeedback/store";
 
 const enabled = process.env.CMUX_DB_TEST === "1";
@@ -14,6 +14,7 @@ afterAll(async () => {
   for (const title of titles) {
     await cloudDb().execute(sql`delete from cli_feedback_reports where title = ${title}`);
   }
+  await closeCloudDbForTests();
 });
 
 describe("cli_feedback_reports", () => {

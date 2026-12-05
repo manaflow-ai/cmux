@@ -57,7 +57,7 @@ export async function handleCliFeedback(
     "cmux.feedback.type": report.type,
     "cmux.feedback.message_length": report.body.length,
   });
-  if (looksLikeSecret(report.title, report.body)) {
+  if (reportLooksSecret(report)) {
     setSpanAttributes(span, { "cmux.feedback.local_secret": true });
     return cliError("possible_secret", possibleSecretMessage, 400);
   }
@@ -78,8 +78,9 @@ export async function handleCliFeedback(
 
   const id = storedId ?? trackerId;
   if (id) {
-    if (report.email && config.email) {
-      // The report is kept; a failed inbox copy only loses the reply address.
+    // People see a report in the tracker; one the tracker did not take reaches them by the
+    // inbox. A reply address also goes to the inbox. A failed copy never fails the report.
+    if (config.email && wantsInboxCopy(report, trackerId)) {
       const copied = await emailCliFeedback(report, config.email, { storedId, trackerId });
       setSpanAttributes(span, { "cmux.feedback.inbox_copy_sent": copied });
     }
@@ -96,6 +97,17 @@ export async function handleCliFeedback(
   }
   // The inbox has no report id, so the answer carries none.
   return cliJson({ ok: true, similarCount: 0 }, 201);
+}
+
+/** Every field the person or their CLI wrote, through the local secret check. */
+function reportLooksSecret(report: CliFeedback): boolean {
+  const { meta } = report;
+  return looksLikeSecret(report.title, report.body, meta.cliVersion, meta.os, meta.arch, meta.agent ?? "");
+}
+
+/** A stored report goes to the inbox too when it has a reply address or the tracker missed it. */
+function wantsInboxCopy(report: CliFeedback, trackerId: string | null): boolean {
+  return Boolean(report.email) || trackerId === null;
 }
 
 /** The row kept in cmux's database: the report and the tracker's answer, no IP or headers. */

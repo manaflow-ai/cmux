@@ -190,7 +190,11 @@ describe("feedback route: CLI reports", () => {
       expect(await res.json()).toEqual({ ok: true, id: STORED_ID, similarCount: 0 });
       expect(storedRows).toHaveLength(1);
       expect(storedRows[0]).toMatchObject({ trackerStatus, trackerId: null, similarCount: null });
-      expect(sendEmail).not.toHaveBeenCalled();
+      // The tracker did not take it, so people see it in the inbox, with our id.
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      const sent = (sendEmail.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+      expect(String(sent.text)).toContain(`Report id: ${STORED_ID}`);
+      expect("replyTo" in sent).toBe(false);
     }
   });
 
