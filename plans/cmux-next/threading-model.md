@@ -152,6 +152,9 @@ still waits for everything queued before it on that queue.
 A new thread or queue in `Packages/macOS/CmuxNext/Sources` needs its label here (the `thread-doc` guardrail
 matches the label's literal text; `<x>` matches an interpolation). Its owner row above says what it may block on.
 
+- Cloud compose prep: `cmux.cloud.folder-changes` (CloudFolderChanges, user-initiated, serial: one per Send that takes a
+  compose's prep copy; it replays the folder's FSEvents history since the copy began and answers once, within 1 s, then
+  stops its stream; it blocks on nothing)
 - Disk writes: `com.cmuxterm.app.next.coalescing-file-writer` (CoalescingFileWriter: one utility queue per writer, newest bytes per path, pending bytes bounded, flushed at quit)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
 - Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:

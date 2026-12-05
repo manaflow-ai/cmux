@@ -39,7 +39,44 @@ type Attempt = {
   /// Send, which gives the machine back (`abandon`). Reserves say `auto` for the host's log
   /// (Leo, 2026-11-25: "the new tab page. so when you select cloud/autocloud. that's when it can start.").
   auto?: boolean;
+  /// The last prep intent sent for this key (JSON of a CloudPrepIntent), so an unchanged one goes once.
+  prepared?: string;
 };
+
+/// What a compose's Send would start with on Cloud, sent ahead of the Send as `cloud.prepareCompose` once the
+/// compose's machine is reserved: the host copies the folder onto that machine and warms its agent there, so the
+/// Send only re-checks the copy and takes the warm agent (Austin, 2026-12-04: "we can prewarm and pre project the
+/// cloud machine when the user selects the folder or repo and cloud so that before they send off the prompt we have
+/// something warm"). Only a Mac folder: no folder is the machine's own home (already warmed at reserve), and a
+/// GitHub repository is cloned at Send.
+export type CloudPrepIntent = {
+  cwd: string;
+  harness?: string;
+  model?: string;
+  mode?: string;
+  effort?: string;
+  account?: string;
+};
+
+/// The prep intent of a Send's start fields (PaneComposer.tsx `cloudStartFields`); none when there is nothing to
+/// prepare ahead of the Send.
+export function cloudPrepIntent(fields: {
+  folder: { cwd: string } | { home: true };
+  agent: { harness?: string; model?: string; mode?: string; effort?: string; account?: string };
+}): CloudPrepIntent | undefined {
+  if (!("cwd" in fields.folder)) return undefined;
+  const cwd = fields.folder.cwd;
+  if (!cwd.startsWith("/")) return undefined;
+  const { harness, model, mode, effort, account } = fields.agent;
+  return {
+    cwd,
+    ...(harness ? { harness } : {}),
+    ...(model ? { model } : {}),
+    ...(mode ? { mode } : {}),
+    ...(effort ? { effort } : {}),
+    ...(account ? { account } : {}),
+  };
+}
 
 /// While the person still means to send, the same key is re-reserved at most this often: the platform renews
 /// its hold (cmux-platform RESERVATION_HOLD_MS), so a long-typed prompt still finds its machine ready
@@ -70,6 +107,35 @@ export class CloudComposeReservation {
   private attempt?: Attempt;
   private cancelRelease?: () => void;
   private cancelIdle?: () => void;
+  /// What the compose's Send would start with now (`prepare`); sent for each reserved key until it changes.
+  private intent?: CloudPrepIntent;
+
+  /// The compose's Send as it would go now (none: nothing to prepare). Sent as `cloud.prepareCompose` once the
+  /// current key's reserve answered, and again whenever it changes; an unchanged intent goes once per key. Never
+  /// a reserve of its own: without a reserved machine there is nothing to prepare.
+  prepare(intent: CloudPrepIntent | undefined): void {
+    this.intent = intent;
+    this.sendPrep();
+  }
+
+  private sendPrep(): void {
+    const attempt = this.attempt;
+    const intent = this.intent;
+    if (!attempt || !intent || attempt.transferred || attempt.abandoned || attempt.released) return;
+    const text = JSON.stringify(intent);
+    if (attempt.prepared === text) return;
+    attempt.prepared = text;
+    const forget = () => {
+      if (attempt.prepared === text) attempt.prepared = undefined;
+    };
+    void attempt.ready.then((ready) => {
+      // A failed reserve holds no machine; the next answered reserve sends the intent (`reserve`).
+      if (!ready) return forget();
+      if (this.attempt !== attempt || attempt.abandoned || attempt.prepared !== text) return;
+      // A Send that took the key meanwhile still gains: the host adopts a prep for the folder it starts with.
+      return this.call("cloud.prepareCompose", { composeKey: attempt.key, ...intent }).then(() => undefined, forget);
+    });
+  }
 
   constructor(
     private readonly call: Native,
@@ -168,6 +234,8 @@ export class CloudComposeReservation {
         // A close/switch can race the allocation: release after it settles, or a late create lands after the
         // page's DELETE and leaks until expiry.
         if (attempt.abandoned && !attempt.transferred) void this.release(attempt);
+        // The machine is held now: the Send's folder and agent get ready on it (`prepare`).
+        if (ready && this.attempt === attempt) queueMicrotask(() => this.sendPrep());
         return ready;
       });
   }
