@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47542786562",
+  "recorded_at": "2026-12-05T16:48:16Z",
+  "reason": "image inputs changed in 3ca12913cc8771bd781f058c6a9c901927397a5a..6f711fa839629f8f3bf50dfd3e82186305d84f8c; cmux-tui 425d4d5807bf, the commit the Cloud machine channel serves (pinned b5b052b29616)",
+  "dry_run": false,
+  "cmux_tui": "425d4d5807bfb99dd2dc99e5a103351c9e2ce3e5",
+  "fixes": [
+    {
+      "sha": "6f711fa839629f8f3bf50dfd3e82186305d84f8c",
+      "mergedAt": "2026-12-05T16:34:02Z",
+      "subject": "graduate: sync and log the account's team roles (user.teams.list) before reading the install counts summary (#75113)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T16:48:16Z",
+    "snapshot_id": "sh-9298e5d246634b4e85eb8919ba9b4fbe",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47542786562): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "96bc1bb020d2f7838ba8ebc3cebd5ba6743df513",
+    "image": "cloud-native-auto-425d4d58-47542786562-1",
+    "revision": "ci-47542786562-1",
+    "at": "2026-12-05T16:48:16Z"
+  },
+  "rolled_back": false
+}
