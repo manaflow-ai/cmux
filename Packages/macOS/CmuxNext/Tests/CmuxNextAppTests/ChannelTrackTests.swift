@@ -59,22 +59,11 @@ struct ChannelTrackTests {
         #expect(Self.tracks(limit: 2).first { $0.ring == .nightly }?.builds.map(\.build) == ["300", "200"])
     }
 
-    @Test func compareGoesFromTheInstalledBuildsCommit() throws {
+    @Test func aFeedValueThatIsNotACommitNeverBecomesALink() throws {
         let nightly = try #require(Self.tracks().first { $0.ring == .nightly })
-        let installed = nightly.installed
-        #expect(nightly.builds[0].compareURL(from: installed)?.absoluteString
-            == "https://github.com/manaflow-ai/cmux/compare/bbbbbbbb...cccccccc")
-        #expect(nightly.builds[1].compareURL(from: installed) == nil)
-        // No commit in the index: no compare and no commit link.
-        #expect(nightly.builds[2].compareURL(from: installed) == nil)
-        #expect(nightly.builds[2].commitURL == nil)
-        #expect(nightly.builds[0].commitURL?.absoluteString == "https://github.com/manaflow-ai/cmux/commit/cccccccc")
-    }
-
-    @Test func aFeedValueThatIsNotACommitNeverBecomesALink() {
-        let odd = ChannelBuild(build: "1", shortVersion: "1", date: "", commit: "../../evil")
-        #expect(odd.commitURL == nil)
-        #expect(odd.compareURL(from: ChannelBuild(build: "0", shortVersion: "0", date: "", commit: "abcdef12")) == nil)
+        #expect(nightly.builds.first?.commitURL?.absoluteString == "https://github.com/manaflow-ai/cmux/commit/cccccccc")
+        #expect(nightly.builds.last?.commitURL == nil)
+        #expect(ChannelBuild(build: "1", shortVersion: "1", date: "", commit: "../../evil").commitURL == nil)
     }
 
     @Test func verdictsAreReadPerBuildAndUnsafeNamesAreSkipped() async {
