@@ -1004,9 +1004,10 @@ exit "$rc"
 # #65700 refreshed it. Seven base commits from 2026-11-22 to 11-28 refreshed a snapshot whose inputs they did
 # not touch. The base autofix's window repairs at most one run per window, so it is a backstop, not the gate.
 # The checker builds one crate (serde, serde_json): about 20 s cold, 4 s warm. This runs the same two commands
-# on the pull request that changes the snapshot's inputs, so the stale surface fails there.
+# on the pull request that changes the snapshot's inputs, including the affected landing tier.
 [step.api-compat-surface]
 job = "linux"
+land_gate = true
 timeout = 600
 title = "daemon and acpmux protocol compat snapshots are current"
 about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
