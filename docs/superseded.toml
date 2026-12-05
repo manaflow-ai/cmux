@@ -1,7 +1,7 @@
 # Superseded paths: old code a newer shared runtime replaced, and what to use instead.
 #
-# Leo, 2026-12-04: "we've already done tons of r&d on that sh*t. we can't be having old bullsh*t use old
-# bullsh*t paths". Move to Cloud still ran the 10-11 transfer path (a whole-folder scan, then the agent
+# Leo, 2026-12-04: "we've already done tons of r&d on that stuff. we can't be having old nonsense use old
+# nonsense paths". Move to Cloud still ran the 10-11 transfer path (a whole-folder scan, then the agent
 # transfer pump with its folder copy) while AutoCloud's 11-24 runtime (projected folders, fast start, spare
 # claim) existed, and nothing told the people working on it.
 #
@@ -53,7 +53,7 @@ A Move to Cloud on 2026-12-03 spent most of its time in this path: listing the f
 machine with warm spares unclaimed, and pumping the chat across, each a step AutoCloud's runtime already
 does without the wait.
 """
-leo = "we've already done tons of r&d on that sh*t. we can't be having old bullsh*t use old bullsh*t paths (2026-12-04)"
+leo = "we've already done tons of r&d on that stuff. we can't be having old nonsense use old nonsense paths (2026-12-04)"
 
 [[entry]]
 id = "move-to-cloud-folder-scan"
@@ -82,4 +82,4 @@ new_paths = [
   "cmux-tui/crates/cmux-cloud-start-core/src/spare_setup.rs",
 ]
 why = "The largest step of a slow Move to Cloud on 2026-12-03 was this listing, run before the machine started."
-leo = "we've already done tons of r&d on that sh*t. we can't be having old bullsh*t use old bullsh*t paths (2026-12-04)"
+leo = "we've already done tons of r&d on that stuff. we can't be having old nonsense use old nonsense paths (2026-12-04)"

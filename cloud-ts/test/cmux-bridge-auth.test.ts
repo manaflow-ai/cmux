@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { accountAuth, parseMinted, tokenCommand } from "../apps/cmux-bridge/src/auth.ts";
 import { terminalCommand } from "../apps/cmux-bridge/src/config.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 
 // The bridge signing in as the cmux account, with no token typed: cmux's daemon gives the bridge
 // the command that prints the account's token (`cmux --json auth token`), and a control plane
@@ -17,7 +17,7 @@ const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 const dir = `/tmp/cloud-ts-bridge-auth-test-${process.pid}`;
 const tokenFile = `${dir}/token.json`;
 
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 let jwks: ReturnType<typeof Bun.serve>;
 let key: CryptoKeyPair;
 
@@ -30,8 +30,8 @@ async function jwt(claims: Record<string, unknown>) {
   return `${head}.${body}.${b64(sig)}`;
 }
 
-/** What `cmux --json auth token` prints for a signed-in account. */
-const printed = (token: string) => JSON.stringify({ access_token: token, expires_in: 600, api_origin: "https://cmux-api.test", team: "t1" });
+/** What `cmux --json auth token` prints for a signed-in account, acting in the person's own team (the bridge names no team for it). */
+const printed = (token: string) => JSON.stringify({ access_token: token, expires_in: 600, api_origin: "https://cmux-api.test", team: "team_0123456789abcdef0123" });
 
 beforeAll(async () => {
   mkdirSync(dir, { recursive: true });
@@ -137,7 +137,9 @@ test("cmux signed out: the chat says to sign in, in words", async () => {
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["false"]) });
   try {
     const sessionId = await b.open();
-    await expect(b.prompt(sessionId, "anyone there")).rejects.toThrow("Sign in to cmux to use Cloud v2");
+    // The chat's answer, in words (and `not_signed_in` on the chat for the page's card: plans.test.ts).
+    expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
   } finally {
     b.stop();
   }
@@ -148,7 +150,8 @@ test("an account the control plane does not know is told so, not asked for a tok
   const b = bridge({ CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]) });
   try {
     const sessionId = await b.open();
-    await expect(b.prompt(sessionId, "anyone there")).rejects.toThrow("Cloud v2 did not accept this cmux account");
+    expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
+    expect(b.text()).toContain("Cloud v2 did not accept this cmux account");
   } finally {
     b.stop();
   }
@@ -167,8 +170,10 @@ test("the bridge tells cmux where the chat's thread is: status, machine and its 
     for (let i = 0; i < 200 && read().at(-1)?.status !== "idle"; i++) await Bun.sleep(25);
     const said = read();
     expect(said.length).toBeGreaterThan(1);
-    // The first is said as soon as the thread exists (the start card needs it before any reply).
-    expect(said[0]).toMatchObject({ backend: "v2", threadId: expect.stringMatching(/^th_/) });
+    // The first says Cloud let the start in (its plan gates, before any thread); the next is said as soon as the
+    // thread exists (the start card needs it before any reply).
+    expect(said[0]).toMatchObject({ backend: "v2", admitted: true, threadId: null, refusal: null });
+    expect(said[1]).toMatchObject({ backend: "v2", admitted: true, threadId: expect.stringMatching(/^th_/) });
     const last = said.at(-1)!;
     expect(last.status).toBe("idle");
     expect(last.stage).toBeNull();

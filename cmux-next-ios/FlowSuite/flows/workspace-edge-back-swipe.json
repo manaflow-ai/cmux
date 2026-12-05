@@ -1,0 +1,24 @@
+{
+  "id": "workspace-edge-back-swipe",
+  "title": "A swipe from the left edge leaves a workspace from every kind of tab (terminal and agent chat with the keyboard down and up, a web page with and without history, the Mac's streamed browser and simulator, Screen Sharing, a tab still connecting, a new tab, the tab overview, a wide full-screen terminal app), light and dark: a web page with history goes back a page first, a cancelled swipe keeps the keyboard, first responder, dock and scroll place, the streamed page and simulator get none of it, and a rightward drag that starts mid-screen stays with the page",
+  "source": ["regression:workspace-edge-back-swipe"],
+  "kit": ["CmuxMobileWorkspacesTests/WorkspaceEdgeBackSwipeTests"],
+  "ui": ["WorkspaceEdgeBackSwipeUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/EdgeBackSwipe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/NavigationPopExclusion.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceBackSwipe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedSimulatorPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SidebarContainer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+EdgeBackSwipe.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardInteraction.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardSwipeGesture.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/UITests/WorkspaceEdgeBackSwipeUITests.swift"
+  ]
+}

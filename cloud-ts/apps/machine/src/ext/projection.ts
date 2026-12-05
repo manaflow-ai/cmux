@@ -2,20 +2,24 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
-import type { FolderProjection, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
-import { PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { controlIdentity } from "../identity.ts";
-import { ERRNO, P9Error, type P9Node, type P9Server, type P9Tree, serveP9 } from "./projection-9p.ts";
+import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
+import { serveNfs4 } from "./projection-nfs4.ts";
 import type { MachineApi } from "./types.ts";
 
 // The machine's half of a projected folder (protocol/src/ext/folder.ts): a folder of the
 // person's computer too big to copy, shown here as it is there.
 //
 //   ~/chats/folders/<session>/<name>           the chat's cwd: a kernel overlay of
-//     lower  ~/.cloud-ts/projection/<id>/lower   the folder, read-only: a 9p mount of the server below
+//     lower  ~/.cloud-ts/projection/<id>/lower   the folder, read-only: a 9p or NFSv4 mount of the server below
 //     upper  ~/.cloud-ts/projection/<id>/upper   everything the agent writes (never sent anywhere)
 //
-// The 9p server (projection-9p.ts) answers from `ProjectedTree`: a directory is asked of the
+// Which of the two mounts is the kernel's to say (`projectionTransport`): 9p where it has it, NFSv4
+// where it does not (the standard machine image: no 9p, no FUSE, no modules to load); where it has
+// neither, the start is refused in words. The file server (projection-9p.ts, projection-nfs4.ts)
+// answers from `ProjectedTree`: a directory is asked of the
 // person's computer the first time it is opened (the answer brings the directories below it
 // too, so a walk costs a few questions), a file's bytes the first time they are read, in
 // blocks kept in a sparse file on this machine's disk. The kernel keeps names, stats and pages
@@ -65,6 +69,22 @@ export const nodeCap = (env: Record<string, string | undefined> = process.env, m
 type Node = P9Node & { parent: Node | null; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
 export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
 
+/**
+ * An answer the computer packed (gzip) comes unpacked by `fetch`. Behind the hosted control plane it came
+ * packed still: the edge packs once more a body that says it is gzip, and `fetch` undoes only that. So what
+ * is still gzip is unpacked here; an answer that came right is left as it is.
+ */
+export function unpacked(d: Uint8Array): Uint8Array {
+  for (let i = 0; i < 2 && d.length > 18 && d[0] === 0x1f && d[1] === 0x8b && d[2] === 8; i++) {
+    try {
+      d = Bun.gunzipSync(d as Uint8Array<ArrayBuffer>);
+    } catch {
+      break; // bytes that only begin like gzip
+    }
+  }
+  return d;
+}
+
 const errnoOf = (code: unknown) => (typeof code === "string" && code in ERRNO ? ERRNO[code as keyof typeof ERRNO] : ERRNO.EIO);
 
 export class ProjectedTree implements P9Tree {
@@ -75,6 +95,8 @@ export class ProjectedTree implements P9Tree {
   private running = 0;
   private waiters: (() => void)[] = [];
   readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0 };
+  /** Why the last question that failed did, in the control plane's words (for a start that fails, and the log). */
+  lastFailure = "";
   /** Directories whose entries are held, the one used longest ago first. */
   private readonly held = new Map<Node, true>();
   private readonly folds: boolean;
@@ -120,10 +142,15 @@ export class ProjectedTree implements P9Tree {
       let r: Response;
       try {
         r = await this.fetcher(a);
-      } catch {
+      } catch (e) {
+        this.lastFailure = `no answer from the control plane (${(e as Error).message})`;
         throw new P9Error(ERRNO.EIO); // the link is down, or the answer never came
       }
-      if (!r.ok) throw new P9Error(errnoOf(((await r.json().catch(() => null)) as { code?: string } | null)?.code));
+      if (!r.ok) {
+        const j = (await r.json().catch(() => null)) as { code?: string; error?: string } | null;
+        this.lastFailure = `${r.status}${j?.error ? `: ${j.error}` : ""}`;
+        throw new P9Error(errnoOf(j?.code));
+      }
       return r;
     } catch (e) {
       this.stats.failed++;
@@ -316,7 +343,16 @@ export class ProjectedTree implements P9Tree {
         const forgot = dropped.slice(0, PROJECTION_FORGOT_PATHS);
         const walk = this.walk();
         const t0 = performance.now();
-        const r = (await (await this.ask({ op: "list", path, ...(forgot.length ? { forgot } : {}), ...(walk ? { walk } : {}) })).json()) as ProjectionListing;
+        const answer = await this.ask({ op: "list", path, ...(forgot.length ? { forgot } : {}), ...(walk ? { walk } : {}) });
+        let r: ProjectionListing;
+        try {
+          r = JSON.parse(Buffer.from(unpacked(new Uint8Array(await answer.arrayBuffer()))).toString("utf8")) as ProjectionListing;
+        } catch (e) {
+          // An answer that is not a listing is an I/O error with its reason kept, not an exception with none.
+          this.lastFailure = `the listing could not be read (${(e as Error).message})`;
+          this.stats.failed++;
+          throw new P9Error(ERRNO.EIO);
+        }
         this.stats.listMs += Math.round(performance.now() - t0);
         this.batch++;
         const own = r?.dirs?.[path];
@@ -362,7 +398,9 @@ export class ProjectedTree implements P9Tree {
     const off = i * BLOCK;
     const len = Math.min(count * BLOCK, n.size - off);
     const p = (async () => {
-      const data = new Uint8Array(await (await this.ask({ op: "read", path: this.pathOf(n), off, len })).arrayBuffer());
+      const got = new Uint8Array(await (await this.ask({ op: "read", path: this.pathOf(n), off, len })).arrayBuffer());
+      // Only an answer that is not the bytes asked for is looked at: a file that is itself gzip comes whole, at its own length.
+      const data = got.length === len ? got : unpacked(got);
       // A file that got shorter on the computer since it was listed reads as zeros past its new end.
       this.withCache(n, (fd) => data.length && writeSync(fd, data, 0, Math.min(data.length, len), off));
       for (let k = 0; k < count; k++) n.blocks!.add(i + k);
@@ -440,14 +478,27 @@ export class ProjectedTree implements P9Tree {
 
 }
 
+/** A mount or a setting never runs longer than this: a kernel that does not answer fails the start in words. */
+const RUN_MS = 90_000;
 function run(cmd: string[]): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
     const p = spawn(cmd[0]!, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    const late = setTimeout(() => {
+      out += `\nno answer in ${RUN_MS / 1000} s`;
+      p.kill("SIGKILL");
+    }, RUN_MS);
+    const end = (code: number) => {
+      clearTimeout(late);
+      resolve({ code, out });
+    };
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (out += d));
-    p.on("error", (e) => resolve({ code: 127, out: e.message }));
-    p.on("close", (code) => resolve({ code: code ?? 1, out }));
+    p.on("error", (e) => {
+      out = e.message;
+      end(127);
+    });
+    p.on("close", (code) => end(code ?? 1));
   });
 }
 
@@ -466,7 +517,62 @@ export function controlFetcher(id: string): Fetcher {
   };
 }
 
-type Mounted = { server: P9Server; tree: ProjectedTree; dest: string; lower: string };
+/**
+ * How this machine's kernel can mount a folder this process serves, by what `/proc/filesystems` says it
+ * mounts: 9p where it has it, else NFSv4 (the standard image's kernel has the NFSv4 client, and neither
+ * 9p nor FUSE). `CLOUD_TS_PROJECTION_TRANSPORT` names one outright. Null: neither, and no folder is
+ * projected here.
+ */
+export function projectionTransport(filesystems: string, env: Record<string, string | undefined> = process.env): FolderTransport | null {
+  const asked = env.CLOUD_TS_PROJECTION_TRANSPORT;
+  if (asked === "9p" || asked === "nfs4") return asked;
+  const has = new Set(filesystems.split("\n").map((l) => l.trim().split(/\s+/).pop()));
+  if (has.has("9p")) return "9p";
+  if (has.has("nfs4")) return "nfs4";
+  return null;
+}
+
+/** The mount of the read-only folder. NFS: by its options alone (`-i`), without the mount.nfs helper the image does not have. */
+export function lowerMount(t: FolderTransport, at: { sock: string; port: number }, lower: string): string[] {
+  if (t === "9p") return ["mount", "-t", "9p", "-o", `trans=unix,version=9p2000.L,cache=loose,ro,access=any,msize=${P9_MSIZE}`, at.sock, lower];
+  const opts = [
+    "ro",
+    "vers=4.0",
+    "proto=tcp",
+    `port=${at.port}`,
+    "addr=127.0.0.1",
+    "clientaddr=127.0.0.1",
+    "sec=sys",
+    // A file server that is gone (this process ended) fails a read within a minute or two; it never hangs one.
+    "soft",
+    "timeo=300",
+    "retrans=1",
+    // What the kernel was told it keeps, as with 9p's cache=loose: a name or a stat is asked once.
+    "actimeo=86400",
+    "lookupcache=all",
+    "nocto",
+    "rsize=1048576",
+    // Two folders are two servers on one address: each mount keeps its own.
+    "nosharecache",
+  ];
+  return ["mount", "-i", "-t", "nfs4", "-o", opts.join(","), "127.0.0.1:/", lower];
+}
+
+/** A kernel may have 9p as a module it has not loaded: the list shows it only once it is. */
+async function kernelFilesystems(): Promise<string> {
+  const read = () => {
+    try {
+      return readFileSync("/proc/filesystems", "utf8");
+    } catch {
+      return "";
+    }
+  };
+  if (!/\b9p\b/.test(read())) await root(["modprobe", "-q", "9p"]);
+  return read();
+}
+
+type Server = { count: { ops: number; faults: number; fids: number }; stop(): void };
+type Mounted = { server: Server; tree: ProjectedTree; dest: string; lower: string; transport: FolderTransport };
 const mounted = new Map<string, Mounted>();
 
 /** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
@@ -478,19 +584,27 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
   const dest = join(api.chatsDir, "folders", safe(b.sessionId), safe(b.projection.name));
   for (const d of [lower, upper, work, cache, dest]) mkdirSync(d, { recursive: true });
+  const transport = projectionTransport(await kernelFilesystems());
+  // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
+  if (!transport)
+    throw new Error(
+      `this machine cannot show a folder from the person's computer as it is read (its kernel mounts neither 9p nor NFSv4), and ${b.projection.name} is over what is copied to a machine (${FOLDER_MAX_BYTES / (1024 * 1024)} MB, ${FOLDER_MAX_FILES} files). Start the chat in a smaller folder, or on a repository cloned on the machine.`,
+    );
   const me = userInfo();
   const tree = new ProjectedTree(b.projection, fetcher, cache);
   const sock = join(base, "9p.sock");
-  const server = serveP9(tree, sock, { uid: me.uid, gid: me.gid });
+  const ids = { uid: me.uid, gid: me.gid };
+  const nfs = transport === "nfs4" ? serveNfs4(tree, ids) : null;
+  const server: Server = nfs ?? serveP9(tree, sock, ids);
   const fail = async (what: string, out: string): Promise<never> => {
     await root(["umount", "-l", lower]);
     server.stop();
     throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
   };
   // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
-  await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", "the computer did not answer"));
-  const m9 = await root(["mount", "-t", "9p", "-o", `trans=unix,version=9p2000.L,cache=loose,ro,access=any,msize=${P9_MSIZE}`, sock, lower]);
-  if (m9.code !== 0) await fail("mounting the projected folder", m9.out);
+  await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`));
+  const low = await root(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
+  if (low.code !== 0) await fail(`mounting the projected folder (${transport})`, low.out);
   const ov = await root(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
   if (ov.code !== 0) await fail("mounting the chat's folder", ov.out);
   // A repository in the folder has an index written on the person's computer: its inode, device, owner and
@@ -501,7 +615,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
   await root(["git", "config", "--system", "gc.auto", "0"]);
   await root(["git", "config", "--system", "maintenance.auto", "false"]);
-  mounted.set(b.id, { server, tree, dest, lower });
+  mounted.set(b.id, { server, tree, dest, lower, transport });
   // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
   let last = "";
   let tick = performance.now();
@@ -522,7 +636,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
       shrinks++;
       void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
     }
-    const line = JSON.stringify({ ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
+    const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
     if (line === last) return;
     last = line;
     try {
@@ -530,7 +644,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     } catch {}
   }, 5000);
   for (const t of [watch, report]) (t as { unref?: () => void }).unref?.();
-  return { cwd: dest, ms: Math.round(performance.now() - t0) };
+  return { cwd: dest, ms: Math.round(performance.now() - t0), transport };
 }
 
 export async function unprojectAll() {
@@ -544,5 +658,5 @@ export async function unprojectAll() {
 
 /** What the projections did so far (for the machine's log and tests). */
 export function projectionStats() {
-  return [...mounted].map(([id, m]) => ({ id, ops: m.server.count.ops, ...m.tree.stats }));
+  return [...mounted].map(([id, m]) => ({ id, transport: m.transport, ops: m.server.count.ops, ...m.tree.stats }));
 }

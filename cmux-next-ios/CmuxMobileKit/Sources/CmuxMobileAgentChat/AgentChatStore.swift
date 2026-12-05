@@ -586,6 +586,12 @@ public final class AgentChatStore {
 
     public var effortOption: ACPConfigOption? { configOptions.first(where: \.isEffort) }
 
+    /// A chat that has not started (an agent tab no one sent a message in): the harness its first
+    /// message starts, whose Mac choices the picker shows (``AgentSessionEvent/newChatPicker(harness:loading:)``).
+    public private(set) var newChatHarness: String?
+    /// The Mac has not answered with the new chat's choices yet: the picker shows it loads.
+    public private(set) var newChatPickerLoading = false
+
     // MARK: Intents
 
     /// `denyingPermission`: the message is "Reply instead" for the pending
@@ -862,6 +868,13 @@ public final class AgentChatStore {
     /// The models Retry with another model offers (the Mac shows it only with two or more).
     public var retryModels: [ACPModelInfo] { models.count > 1 ? models : [] }
     public func setMode(_ id: String) { source.send(.setMode(id)) }
+    /// A pick made in the chat this one took the place of (``NewChatPicker/pickIntents``).
+    public func replayPick(_ intent: AgentClientIntent) {
+        switch intent {
+        case .setModel, .setMode, .setConfigOption: source.send(intent)
+        default: break
+        }
+    }
     public func setConfig(_ id: String, value: String) { source.send(.setConfigOption(id: id, value: value)) }
     public func removeQueued(_ id: String) { source.send(.removeQueued(promptId: id)) }
 
@@ -1217,6 +1230,9 @@ public final class AgentChatStore {
             offeredModes = modes
             self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess)
             currentModeID = current
+        case .newChatPicker(let harness, let loading):
+            if newChatHarness != harness { newChatHarness = harness }
+            if newChatPickerLoading != loading { newChatPickerLoading = loading }
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
             refreshEarlierHistory()
