@@ -40,7 +40,7 @@ struct WorkspaceTabPage: View {
             let surface = source.surface(tab.id)
             AgentChatTranscript(
                 store: source.chatStore(tab, workspace), surface: surface,
-                topInset: insets.top + 8,
+                topInset: insets.top + 8, leadingInset: insets.leading, trailingInset: insets.trailing,
                 onUserScroll: { context.reportScroll(fingerDelta: $0) }
             )
             .background(CmuxMobileChatBackdrop())
@@ -55,6 +55,7 @@ struct WorkspaceTabPage: View {
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
             // the page menu's Show Chat / Show Terminal row swaps them.
             TerminalChatPage(source: source, tab: tab, workspace: workspace, topInset: insets.top,
+                             leadingInset: insets.leading, trailingInset: insets.trailing,
                              reportScroll: { context.reportScroll(fingerDelta: $0) }) {
                 terminalPage(tab, workspace)
             }
