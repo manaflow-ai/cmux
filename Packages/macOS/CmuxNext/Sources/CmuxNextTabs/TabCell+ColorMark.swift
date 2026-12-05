@@ -137,9 +137,11 @@ extension TabCell {
         colorMark = nil
     }
 
-    /// A gradient's start and end from the layer's top to its bottom, in a flipped tree or not.
+    /// A gradient's start and end from the cell's visual top to its bottom. The cell's tree is flipped (its geometry
+    /// runs top-down), and in it a gradient's unit y of 1 is the visual top: the gallery shots measured the fade's
+    /// color at the bottom with the row's rule (`contentsAreFlipped() ? 0 : 1`).
     private static func topDown(_ layer: CALayer) -> (CGPoint, CGPoint) {
-        let top: CGFloat = layer.contentsAreFlipped() ? 0 : 1
+        let top: CGFloat = layer.contentsAreFlipped() ? 1 : 0
         return (CGPoint(x: 0.5, y: top), CGPoint(x: 0.5, y: 1 - top))
     }
 
