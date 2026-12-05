@@ -1261,6 +1261,21 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
   `home_confirmed: true`), `agent_session.harness_missing`. Spec:
   cmux-tui/spec/commands.md, agent-session-start.
+- `chief`: splice to the Mac's Chief conversation owner (JSON lines, as
+  `daemon`), every line both ways through hostd's `ChiefPolicy`.
+  **Compressed lines (added 2026-12-05, backward compatible).** A phone that
+  opens it with `{"compression":"deflate"}` gets each line of 16 KiB or more
+  from the Mac as one envelope in place of that line, smaller lines as they
+  are: `0x00`, the text length (u32 big-endian), the deflate length (u32
+  big-endian), then the raw deflate (RFC 1951) of the line's JSON text, its
+  newline left out and none after the envelope. JSON never starts with `0x00`,
+  so the phone reads an envelope at a line's start before it looks for a
+  newline (the envelope's bytes may hold some), and refuses one that inflates
+  past 32 MiB or to any other length than its header says (`DaemonClient`,
+  `DeflatedMessage.swift`; hostd `link_deflate::line_frame`). History pages are
+  most of these bytes: a 100-message page of a long Chief is 69 KB of JSON and
+  about 18 KB deflated, its whole history 8.2 MB and about 2 MB. A Mac before
+  it ignores the argument and sends lines; a phone that sends none gets lines.
 - `acpmux`: splice to the acpmux loopback WebSocket. One WebSocket text
   message (a JSON value) is one write in each direction. A message above
   256 KiB arrives as several data frames, and the receiver joins frames until

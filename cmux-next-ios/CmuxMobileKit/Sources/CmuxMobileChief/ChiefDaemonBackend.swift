@@ -44,8 +44,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
 
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
-        let channel = try await link.openChannel(service: service, args: [:])
-        return ChiefDaemonBackend(client: DaemonClient(channel: channel), identity: identity)
+        let channel = try await link.openChannel(service: service, args: DaemonClient.compressedLineArgs)
+        return ChiefDaemonBackend(client: DaemonClient(channel: channel, compressedLines: true), identity: identity)
     }
 
     /// Answers the question part `partIndex` of `messageID` (`question.answer`).
