@@ -13,6 +13,9 @@
 
 use super::*;
 
+#[path = "steer_handover.rs"]
+pub(super) mod handover;
+
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
@@ -82,6 +85,10 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     on_sent: F,
 ) -> Result<Value, RpcError> {
     let mut ended = session.steer_end.subscribe();
+    // A steer to an agent that hands its turn over, while it is with the agent
+    // (`steer_handover.rs`); its promptId is the one a withdraw names (`steer_turn`).
+    let in_agent = handover::InAgent::new(session);
+    let steer_id = params.pointer("/_meta/promptId").and_then(Value::as_str).map(str::to_owned);
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.
     // Once delivery begins it may already have reached a translator, so do not retry it.
@@ -117,6 +124,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     // The guard is released by `on_sent`, once `write_fenced` has handed the frame to the child;
     // it is also dropped if the request is cut before it is written.
     let request = async {
+        // An agent that aborts a tool call in flight for a steer gets it between tool calls
+        // (`steer_handover.rs`), waited for before the handoff a Stop takes too.
+        if steer {
+            handover::between_tools(session, turn_id).await;
+        }
         let input_handoff = session.input_handoff.clone().lock_owned().await;
         // The turn can settle while this prompt waits behind a Stop's handoff.
         if let Some((turn, answer)) = session.steer_end.borrow().clone()
@@ -125,7 +137,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             published.store(true, std::sync::atomic::Ordering::SeqCst);
             return settled(answer);
         }
-        if bound && session.turn().is_none_or(|t| t.turn_id != turn_id) {
+        // A turn of an agent that hands over has ended when no prompt of it waits on a steer:
+        // written now, the steer would run in the agent with no turn here to show it, so it
+        // goes as its own prompt (`steer_turn`'s fallback).
+        if (bound || (steer && handover::hands_over_now(session)))
+            && session.turn().is_none_or(|t| t.turn_id != turn_id)
+        {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
         }
         // A steer that may not go in now (an inbox notice behind a waiting prompt or past the
@@ -152,6 +169,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
+        // From here an earlier prompt's answer does not end the turn: the agent answers it for
+        // this steer, or this steer starts its next turn (`steer_handover.rs`).
+        if steer && let Some(id) = steer_id.as_deref() {
+            in_agent.written(id);
+        }
         let callback = move || {
             // Tests only: the prompt is written and its `on_sent` has not run yet.
             #[cfg(test)]
@@ -177,14 +199,37 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     loop {
         tokio::select! {
             answer = &mut request => {
+                // Answered only because a later steer took the turn over (Antigravity, Gemini
+                // CLI): the answer that ends the turn is that steer's (`steer_handover.rs`).
+                let handed_over = in_agent.holds_after(turn_id, &answer);
                 if steer
+                    && handed_over.is_none()
                     && !published.load(std::sync::atomic::Ordering::SeqCst)
                     && let Ok(value) = &answer
                     && ends_turn(value)
                 {
                     session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
                 }
-                return answer;
+                in_agent.answered();
+                let Some(style) = handed_over else { return answer };
+                loop {
+                    let answered = style.answered.notified();
+                    tokio::pin!(answered);
+                    answered.as_mut().enable();
+                    if let Some((turn, by_steer)) = ended.borrow_and_update().clone()
+                        && settles(&turn)
+                    {
+                        return settled(by_steer);
+                    }
+                    // The steer failed or was dropped unanswered: this answer stands.
+                    if !style.pending() {
+                        return answer;
+                    }
+                    tokio::select! {
+                        changed = ended.changed() => if changed.is_err() { return answer; },
+                        () = &mut answered => {}
+                    }
+                }
             }
             changed = ended.changed() => {
                 if changed.is_err() {
