@@ -23,8 +23,8 @@ import Foundation
 @MainActor
 enum DebugHomeSidebarFixture {
     static func handle(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
-        // The docked Home's list (a Home tab), else classic Home's top page.
-        guard let page = HomeDockTab.view(services)?.messages ?? services.windows.active?.topPages.views[.home] as? TopHomePageView else {
+        let pages = [HomeDockTab.view(services)?.messages, services.windows.active?.topPages.views[.home] as? TopHomePageView].compactMap { $0 } // both can exist; the one on screen
+        guard let page = pages.first(where: { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }) ?? pages.first else {
             return .object(["error": .string("no Home page in the active window")])
         }
         if let raw = params["intro"]?.stringValue, let kind = ChiefIntroKind(rawValue: raw) { page.host?.transcript.showFirstRunIntro(kind) }
