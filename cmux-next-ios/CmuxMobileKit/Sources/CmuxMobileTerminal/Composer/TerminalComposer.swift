@@ -26,15 +26,20 @@ struct TerminalComposer: View {
             // Nothing is said in the dock: a send that did not go, a failed attachment and the
             // connection's line are the page's top toast (``TerminalModel/pageNotice``), so the
             // key row and this composer keep their height (Aziz, 2026-12-04).
-            if !model.attachments.isEmpty {
+            if !model.attachments.isEmpty, !model.findActive {
                 AttachmentStrip(model: model)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            GlassEffectContainer(spacing: 0) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    if model.attachmentsAvailable { attachMenu }
-                    if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
-                    fieldContainer
+            if model.findActive {
+                // Find is on: its bar takes the composer's place until it is closed.
+                TerminalFindRow(model: model)
+            } else {
+                GlassEffectContainer(spacing: 0) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if model.attachmentsAvailable { attachMenu }
+                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        fieldContainer
+                    }
                 }
             }
         }
