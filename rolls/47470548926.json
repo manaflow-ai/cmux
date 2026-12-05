@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47470548926",
+  "recorded_at": "2026-12-05T03:07:01Z",
+  "reason": "cmux-tui 4f535d1620d0 changes the image's cmux-tui (pinned 2aa0cbdb34ee)",
+  "dry_run": false,
+  "cmux_tui": "4f535d1620d086e36e95aa40bec888284769158c",
+  "fixes": [
+    {
+      "sha": "d44d07de7f13e440b60719380c0194ea05abb16f",
+      "mergedAt": "2026-12-04T17:53:08-08:00",
+      "subject": "cmux-tui: Linux builds travel as zstd siblings (65.6 MB -> 19.1 MB on the wire), decoded and checked against the raw pin (#73497)"
+    },
+    {
+      "sha": "89fd6c077a446da74c5775eb536d0546d021fd86",
+      "mergedAt": "2026-12-05T01:39:11Z",
+      "subject": "acpmux Auto: a chat stuck coming back with a plain folder comes home; a closed chat's failed copy is not retried (#73674)"
+    },
+    {
+      "sha": "e5f150ebfe4e01ad8725106cdf2b8ff1842d93f4",
+      "mergedAt": "2026-12-04T17:02:08-08:00",
+      "subject": "git-cache credential: bound the helper chain and fail fast (#74701)"
+    },
+    {
+      "sha": "a2fb135c26dd8456b69abd365887fbf0f4ddf95f",
+      "mergedAt": "2026-12-05T01:00:32Z",
+      "subject": "cloud: Session Info's AutoCloud reserve row as Rust FFI op cloud_hybrid_reserve_row (#74204)"
+    },
+    {
+      "sha": "bb67df88ae94f95e73a5cf01a430be7c5f376478",
+      "mergedAt": "2026-12-04T16:29:28-08:00",
+      "subject": "Generate the daemon tree-delta event structs from sdk-schema.json (#73583)"
+    },
+    {
+      "sha": "da4853672b68876dc98c4495b13d3ffbb77441d0",
+      "mergedAt": "2026-12-04T16:27:23-08:00",
+      "subject": "cmux-next swift test: fix the cloud-area base reds (#74022)"
+    },
+    {
+      "sha": "e29c755ba7c94b3bd0d3b839d73ef0638044de2e",
+      "mergedAt": "2026-12-05T00:24:45Z",
+      "subject": "screen-share-vs: shape a leg with a root-owned mac-holds.sh when the host has one; mac-holds.sh root-safe (#73915)"
+    },
+    {
+      "sha": "636a509d2bd268c1671c8cef40b666fb0c00106b",
+      "mergedAt": "2026-12-04T16:19:14-08:00",
+      "subject": "Move to Cloud: the import keeps the VM boundary its own guard set, so the first turn on Cloud runs (#74368)"
+    },
+    {
+      "sha": "0e452a2c0e0a2fad586f3bacaf1b997c561d1ef7",
+      "mergedAt": "2026-12-05T00:10:51Z",
+      "subject": "Move to Cloud and Bring Back Local: a keyboard shortcut and a File menu item (#73684)"
+    },
+    {
+      "sha": "a9f2c046beba2818bde4ec7c569077248c85174a",
+      "mergedAt": "2026-12-04T23:31:20Z",
+      "subject": "acpmux-remote-wire: catch up with RemoteAcpmuxWire.swift (fork, host calls, chat notes) (#71635)"
+    },
+    {
+      "sha": "5a462d8241c3d37b719fef777bbcfa3e0ef3d441",
+      "mergedAt": "2026-12-04T23:29:38Z",
+      "subject": "Settings > Models: key/token checks, connection reads and stored-defaults rules as Rust ops (#72370)"
+    },
+    {
+      "sha": "bc19ded4041cb7cb845de36dfbdd7353cc728459",
+      "mergedAt": "2026-12-04T15:19:43-08:00",
+      "subject": "Give the Mac its terminal grid back on every way a phone leaves (#73957)"
+    },
+    {
+      "sha": "169579cdacb7a44d74d998664bb23926aad4c1a4",
+      "mergedAt": "2026-12-04T23:13:34Z",
+      "subject": "CmuxNextDaemon: Cloud session, host replica, runs and requests-list requests generated from the schema (#73725)"
+    },
+    {
+      "sha": "7da3057597159b4b4923ed487d6dccce69bcacc1",
+      "mergedAt": "2026-12-04T23:09:44Z",
+      "subject": "cmux-app-ffi: the release channels' tracks, way back and Channels card as updater ops (step A, swift logic +0) (#73809)"
+    },
+    {
+      "sha": "2923839dbff1bc696cf1ce773c7996417af57ac3",
+      "mergedAt": "2026-12-04T23:09:06Z",
+      "subject": "cmux-palette-ranker: the palette model's rules as model.* ops (step A) (#71604)"
+    },
+    {
+      "sha": "6aa3108ffdb0ee8b300ea3cad60891e479100dc5",
+      "mergedAt": "2026-12-04T23:08:19Z",
+      "subject": "cmux-tui: remove cloud panic ratchet indexing (#73596)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T03:07:01Z",
+    "snapshot_id": "sh-29fe610723224f6c95a861fa9ac4af20",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47470548926): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2e88ca6427395fd78864b0db5b7b499e569bc9ae",
+    "image": "cloud-native-auto-4f535d16-47470548926-1",
+    "revision": "ci-47470548926-1",
+    "at": "2026-12-05T03:07:01Z"
+  },
+  "rolled_back": false
+}
