@@ -85,8 +85,14 @@ public final class NotificationRouter {
     /// Settings → Require Face ID has the app locked (AppLock): replies that
     /// wait until it is unlocked.
     public internal(set) var appLocked = false {
-        didSet { if !appLocked { PushReplies.shared.appStateChanged() } }
+        didSet {
+            if !appLocked { PushReplies.shared.appStateChanged() }
+            // The terminals give the Mac its size back while the lock covers the app.
+            if appLocked != oldValue { NotificationCenter.default.post(name: Self.appLockChanged, object: nil) }
+        }
     }
+    /// Posted when `appLocked` changes.
+    static let appLockChanged = Notification.Name("dev.cmux.mobile.appLockChanged")
     /// Set by the shell: whether this route's screen is what the user is looking at.
     @ObservationIgnored var isShowing: (NotificationRoute) -> Bool = { _ in false }
 

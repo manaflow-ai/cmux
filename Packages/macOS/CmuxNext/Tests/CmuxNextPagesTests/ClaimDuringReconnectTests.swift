@@ -20,8 +20,11 @@ import Testing
     }
 
     /// A claimed page whose document is live, with the claim's answers and reloads in the test's hands.
-    private func page(_ answers: ClaimAnswers) throws -> (PageWebView, StepClock, Reloads) {
+    private func page(_ answers: ClaimAnswers) async throws -> (PageWebView, StepClock, Reloads) {
         let view = try #require(PageWebView(descriptor: descriptor, root: root, testRoot: true, routes: [], route: "#/"))
+        // The view loads its fixture document itself; that document's commit ends any pending claim
+        // (`documentCommitted`), so the claim starts only once it finished, as a parked spare's does.
+        _ = await view.waitUntilLoaded(within: .seconds(10))
         let clock = StepClock()
         let reloads = Reloads()
         view.claimState.clock = clock
@@ -40,7 +43,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         // The first send fails (the sender's context is gone mid-reconnect); the later ones wait for the page.
         let answers = ClaimAnswers(first: .failure(PageError.closed))
-        let (view, clock, reloads) = try page(answers)
+        let (view, clock, reloads) = try await page(answers)
         view.claimDocument(documentAttributes: [:])
         await settle()
         for step in [Duration.milliseconds(250), .milliseconds(750), .milliseconds(1000)] {
@@ -63,7 +66,7 @@ import Testing
     @Test func aResentClaimTheDocumentAlreadyTookIsAcknowledgedNotReloaded() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let answers = ClaimAnswers(first: nil)
-        let (view, clock, reloads) = try page(answers)
+        let (view, clock, reloads) = try await page(answers)
         view.claimDocument(documentAttributes: [:])
         clock.advance(by: .milliseconds(250))
         await settle()
@@ -77,7 +80,7 @@ import Testing
 
     @Test func aDocumentSilentThroughEverySendIsReloadedOnce() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let (view, clock, reloads) = try page(ClaimAnswers(first: nil))
+        let (view, clock, reloads) = try await page(ClaimAnswers(first: nil))
         view.claimDocument(documentAttributes: [:])
         clock.advance(by: PageWebView.claimAcknowledgementBudget)
         await settle()
@@ -93,7 +96,7 @@ import Testing
 
     @Test func aDocumentThatAlreadyRanStillReloadsAtOnce() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let (view, _, reloads) = try page(ClaimAnswers(first: .failure(PageError(code: PageWebView.notParkedCode, message: "ran"))))
+        let (view, _, reloads) = try await page(ClaimAnswers(first: .failure(PageError(code: PageWebView.notParkedCode, message: "ran"))))
         view.claimDocument(documentAttributes: [:])
         await settle()
         #expect(view.lastClaim?.path == .refused)
@@ -103,7 +106,7 @@ import Testing
 
     @Test func aDocumentWhoseProcessEndedIsLeftToTheCrashPath() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let (view, clock, reloads) = try page(ClaimAnswers(first: nil))
+        let (view, clock, reloads) = try await page(ClaimAnswers(first: nil))
         view.claimDocument(documentAttributes: [:])
         // The web content process ended: the crash path (contentProcessTerminated) reloads it itself.
         view.loaded = false

@@ -151,11 +151,16 @@ public struct WorkspacesList: View {
             ListApplyProbe.shared.count("ws.inbox.patch", inboxMemo.patches - patches)
         }
         #endif
-        return inboxMemo.inbox(WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
-                                                         workspacesRevision: store.workspacesRevision, query: query,
-                                                         context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
-                                                                                         phases: phases),
-                                                         changedRows: changed))
+        let input = WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
+                                              workspacesRevision: store.workspacesRevision, query: query,
+                                              context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
+                                                                              phases: phases),
+                                              changedRows: changed)
+        #if DEBUG
+        return ListApplyProbe.shared.phase("ws.inbox") { inboxMemo.inbox(input) }
+        #else
+        return inboxMemo.inbox(input)
+        #endif
     }
 
     /// The Macs with rows on screen whose list is live, for the connect timeline.
@@ -484,7 +489,7 @@ public struct WorkspacesList: View {
             .overlay {
                 // Loading with no Mac line yet: the page's one skeleton (`content`) covers the list.
                 if !inbox.isLoading, inbox.isEmpty {
-                    emptyState
+                    emptyState(inbox)
                 }
             }
             .cmuxMobilePullDownSearch(text: $query)
@@ -532,6 +537,15 @@ public struct WorkspacesList: View {
 
     /// Sections and items for the collection, built once per change of their input.
     private func listModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
+        #if DEBUG
+        return ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox) }
+        #else
+        return memoizedListModel(inbox)
+        #endif
+    }
+
+    /// The list model: the last one patched in place, or built whole (`listModel`).
+    private func memoizedListModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
         var rights: [String: WorkspaceCreator.MacRights] = [:]
         for mac in macs { rights[mac.id] = creator.rights(onMac: mac.id) }
         // The Macs whose empty groups the model lists (one per Mac group run, not per row).
@@ -616,8 +630,8 @@ public struct WorkspacesList: View {
     }
 
     /// Sections and items for the collection, in the SwiftUI list's order:
-    /// the asleep note, Needs You, Pinned, Recent (with its group headers),
-    /// each Mac's fold, then the placeholders.
+    /// the asleep note (over kept rows only: with none, the page's empty state says it),
+    /// Needs You, Pinned, Recent (with its group headers), each Mac's fold, then the placeholders.
     private func buildListModel(_ inbox: WorkspaceInbox, _ input: ListModelInput) -> WorkspacesListModel {
         let names = input.names
         let rights = input.rights
@@ -635,7 +649,7 @@ public struct WorkspacesList: View {
                 return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
             }
         }
-        if inbox.allAsleep && !input.searching { add("asleep", [("asleep", .asleep)]) }
+        if inbox.asleepNote == .overRows { add("asleep", [("asleep", .asleep)]) }
         if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
         if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
         if !inbox.recent.isEmpty {
@@ -722,7 +736,7 @@ public struct WorkspacesList: View {
         case let .title(title):
             AnyView(SectionTitle(title: title))
         case .asleep:
-            AnyView(asleepHeader)
+            AnyView(asleepNote)
         case let .group(header):
             AnyView(groupHeader(header))
         case let .folder(header):
@@ -1036,7 +1050,12 @@ public struct WorkspacesList: View {
         .accessibilityIdentifier("workspaces.fold.\(fold.mac.id)")
     }
 
-    private var asleepHeader: some View {
+
+    /// "Your Macs are offline" over the offline Macs' kept rows (`WorkspaceInbox.asleepNote`
+    /// `.overRows`): the list's first item. It keeps the floating banner's band clear above its moon
+    /// (`ClearOfFloatingBanner`): with every Mac offline that banner is the moon "Offline · Retry" pill,
+    /// which covered the moon (Aziz, TestFlight, 2026-12-04).
+    private var asleepNote: some View {
         VStack(spacing: 8) {
             Image(systemName: "moon.zzz")
                 .font(.system(size: 28))
@@ -1053,12 +1072,15 @@ public struct WorkspacesList: View {
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .modifier(ClearOfFloatingBanner())
+        .padding(.bottom, 28)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.empty.asleep")
+        .accessibilityIdentifier("workspaces.asleep.note")
     }
 
-    @ViewBuilder private var emptyState: some View {
+    /// The list's empty state. Every Mac offline is the inbox's call (`asleepNote`): here only
+    /// when it kept no row, so it never shows under the list's own note.
+    @ViewBuilder private func emptyState(_ inbox: WorkspaceInbox) -> some View {
         if !query.trimmingCharacters(in: .whitespaces).isEmpty {
             ContentUnavailableView.search(text: query)
         } else if let mac = scopedMac {
@@ -1072,14 +1094,19 @@ public struct WorkspacesList: View {
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
-        } else {
+        } else if inbox.asleepNote == .emptyPage {
             EmptyState(
                 symbol: "moon.zzz",
-                // Same as the header above: the service only knows no Mac has cmux connected.
+                // Same as the note above: the service only knows no Mac has cmux connected.
                 title: "Your Macs are offline",
                 message: "Open cmux on a Mac and make sure it's awake and online to see its workspaces."
             )
             .accessibilityIdentifier("workspaces.empty.asleep")
+        } else {
+            // A Mac is online, nothing is listed and no Mac takes a new workspace from here: never
+            // "offline" for an online Mac.
+            EmptyState(symbol: "macwindow", title: "No workspaces")
+                .accessibilityIdentifier("workspaces.empty.all")
         }
     }
 
@@ -1170,6 +1197,19 @@ public struct WorkspacesList: View {
 
     func retry() async {
         await retryLoad?()
+    }
+}
+
+/// Room for the connection banner over the list's top. The banner floats over the list (SPEC 7.4;
+/// the rows stay put when it comes and goes, WorkspacesBannerReaderTests), so the list's first item
+/// keeps the banner's band clear at every text size. The band is always kept, banner or not, so
+/// nothing moves when it comes or goes.
+struct ClearOfFloatingBanner: ViewModifier {
+    /// The banner's band from the list's top: 8 pt above the 36 pt capsule and 8 below it, plus 12 of air.
+    @ScaledMetric(relativeTo: .footnote) private var bannerBand: CGFloat = 64
+
+    func body(content: Content) -> some View {
+        content.padding(.top, bannerBand)
     }
 }
 
