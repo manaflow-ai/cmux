@@ -374,9 +374,9 @@ pub fn identity(pid: u32) -> Option<Identity> {
 /// `sr2.prev`, and it keeps that name once `sr2.prev` holds a newer copy and the running file is
 /// gone. A Claude update moves `~/.local/bin/claude` on to a new version the same way. The
 /// wrapper harness (`sr2 claude2 ...`) was then no wrapper (`sidecar_census.rs` `wrapper`), its
-/// own `claude` counted as unknown work, and the idle chat never hibernated: 6 of 14 Claude
-/// harnesses (1.8 GB) on one Mac, idle up to 12 h (2026-12-05). [`exe`] itself stays the running
-/// file: a replaced binary is what `stale_host_respawn.rs` looks for.
+/// own `claude` counted as unknown work, and the idle chat stayed resident for hours (2026-12-05).
+/// [`exe`] itself stays the running file: a replaced binary is what `stale_host_respawn.rs`
+/// looks for.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn census_exe(
     running: std::path::PathBuf,
