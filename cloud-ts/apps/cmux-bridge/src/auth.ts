@@ -87,6 +87,11 @@ export type AccountAuth = {
   readonly byCommand: boolean;
   /** Whether the last run of the command gave no token (cmux is signed out). */
   readonly signedOut: boolean;
+  /**
+   * Waits up to `waitMs` for the command to give a token: cmux reopens its chats while it starts, and for its
+   * first seconds `cmux auth token` has none to print. Answers whether there is one.
+   */
+  ready(waitMs: number): Promise<boolean>;
   /** Stops keeping the token fresh. */
   close(): void;
 };
@@ -100,9 +105,9 @@ export type AccountAuth = {
 export function accountAuth(
   opts: ClientOpts,
   command: string[] | undefined,
-  deps: { run?: RunTokenCommand; now?: () => number; log?: (line: string) => void } = {},
+  deps: { run?: RunTokenCommand; now?: () => number; log?: (line: string) => void; retryMs?: number } = {},
 ): AccountAuth {
-  if (opts.token || !command) return { byCommand: false, signedOut: false, close() {} };
+  if (opts.token || !command) return { byCommand: false, signedOut: false, ready: async () => true, close() {} };
   const run = deps.run ?? runCommand;
   const now = deps.now ?? Date.now;
   const inner = opts.fetch ?? fetch;
@@ -157,6 +162,16 @@ export function accountAuth(
     byCommand: true,
     get signedOut() {
       return state.signedOut;
+    },
+    async ready(waitMs) {
+      const until = now() + waitMs;
+      for (;;) {
+        if (now() >= goodUntil) await mint();
+        if (opts.token || closed) return Boolean(opts.token);
+        const left = until - now();
+        if (left <= 0) return false;
+        await new Promise((r) => setTimeout(r, Math.min(deps.retryMs ?? 1000, left)));
+      }
     },
     close() {
       closed = true;
