@@ -379,8 +379,12 @@ import Testing
         try await settle(r)
         let (v, spec) = try rootCopy(demo, root: root)
         let body = RowDraw.bodyRect(spec).offsetBy(dx: v.frame.minX, dy: v.frame.minY)
-        // Under the root, right of its middle (the receipts; the tail's blue and the replies on the left are not grey ink).
-        let band = demo.convert(CGRect(x: body.midX, y: body.maxY, width: demo.bounds.width - body.midX, height: 30), to: nil) // window, y up
+        // Under the root, right of its middle (the receipts; the tail's blue and the replies on the left are not grey ink),
+        // in window points, y up. The view's own `convert(_:to: nil)` gives its root view's points, y down: through the
+        // window's content layer instead.
+        let content = try #require(r.window.contentView?.layer)
+        var band = demo.layer.convert(CGRect(x: body.midX, y: body.maxY, width: demo.bounds.width - body.midX, height: 30), to: content)
+        if content.contentsAreFlipped() { band.origin.y = content.bounds.height - band.maxY }
         let screen = try #require(Self.windowServerImage(r.window), "the window server gave no image of the test window")
         let onScreen = try receiptInk(screen, band: band, imageTop: r.window.frame.height, scale: r.window.backingScaleFactor)
         let picture = try render(r.view)
