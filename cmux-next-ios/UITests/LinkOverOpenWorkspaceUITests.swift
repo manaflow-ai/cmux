@@ -21,17 +21,21 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
     static let iosBuild = (url: "cmux://tab/\(id("tab_", 48))", workspace: "ws-ios", tab: "t-ios-build")
     static let cmuxClaude = (url: "cmux://tab/\(id("tab_", 16))", workspace: "ws-cmux", tab: "t-claude")
 
+    /// `restore`: a cold launch that puts the last workspace back (no `-cmux-mobile-tab`).
     @MainActor
-    func launch() -> XCUIApplication {
+    func launch(restore: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-tabbar-probe"]
+        app.launchArguments += restore ? [] : ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tabbar-probe"]
         // The top bar's paged strip: its chips say which tab the page is on.
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<true/>"]
         app.launch()
         app.passFirstRunSetup()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
-        app.tabBars.buttons["Workspaces"].tap()
+        if !restore {
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
+            app.tabBars.buttons["Workspaces"].tap()
+        }
         return app
     }
 
@@ -73,6 +77,22 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
             app.open(URL(string: link.url)!)
             expectPage(app, link.workspace, tab: link.tab, String(format: "%02d-over-page", index + 2))
         }
+    }
+
+    /// The cold launch the T13 run hit next (a notification tapped while the app is not running):
+    /// the app relaunches on the workspace it was left on, and the link arrives over that page.
+    @MainActor
+    func testLinkOverTheRestoredPageAfterAColdLaunch() {
+        let app = launch()
+        app.open(URL(string: Self.cmuxZsh.url)!)
+        expectPage(app, Self.cmuxZsh.workspace, tab: Self.cmuxZsh.tab, "11-before-relaunch")
+        app.terminate()
+        let restored = launch(restore: true)
+        expectPage(restored, Self.cmuxZsh.workspace, tab: Self.cmuxZsh.tab, "12-restored")
+        restored.open(URL(string: Self.iosBuild.url)!)
+        expectPage(restored, Self.iosBuild.workspace, tab: Self.iosBuild.tab, "13-link-over-restored")
+        restored.open(URL(string: Self.webDev.url)!)
+        expectPage(restored, Self.webDev.workspace, tab: Self.webDev.tab, "14-second-link")
     }
 
     @MainActor
