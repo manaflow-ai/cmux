@@ -581,10 +581,6 @@ path = "tests/test_ci_ios_loading_placeholders.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_source_scanners_route.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
@@ -598,6 +594,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_sim_udid.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_source_scanners_route.py"
 lane = "linux-guard"
 
 [[test]]
