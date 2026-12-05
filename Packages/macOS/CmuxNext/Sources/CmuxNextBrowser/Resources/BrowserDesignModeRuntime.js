@@ -140,6 +140,18 @@
   // still receives mouse moves over the card (tracking ignores z-order), so
   // the runtime must treat that region as hover-dead itself.
   let composerFrame = null;
+  // Annotate Page's picker: React Grab in the page world (ReactGrab.swift) hovers and picks while
+  // `grabActive`; its pick reaches this world as a `cmux-annotate-pick` DOM event. A pick counts
+  // only within `grabGestureWindow` ms of a real click or Return outside the overlay, one pick per
+  // gesture, so the page cannot open bubbles on its own.
+  let grabActive = false;
+  let grabGestureAt = -Infinity;
+  let escapeAt = -Infinity;
+  // The Escape (by its `escapeAt`) one of the two paths already handled: React Grab's turn-off or
+  // this world's key listener. One Escape closes the bubble or leaves design mode, never both.
+  let escapeHandled = null;
+  const grabGestureWindow = 3000;
+  const grabContext = new WeakMap();
 
   const number = (value) => {
     const parsed = Number.parseFloat(String(value || "0"));
@@ -599,7 +611,9 @@
     if (!selectors.length) return null;
     const react = reactContextFor(element);
     const explicit = explicitMetadataFor(element);
-    const components = react?.components || [];
+    // What React Grab read in the page world, where React's fiber is (this world cannot see it).
+    const grab = grabContext.get(element);
+    const components = react?.components?.length ? react.components : [...(grab?.components || [])];
     if (explicit?.component && !components.includes(explicit.component)) components.unshift(explicit.component);
     return {
       selector: selectors[0],
@@ -612,7 +626,7 @@
       computed_styles: computedStylesFor(element),
       react_components: components,
       react_prop_keys: react?.propKeys || [],
-      source_location: explicit?.sourceLocation || react?.sourceLocation || null,
+      source_location: explicit?.sourceLocation || grab?.sourceLocation || react?.sourceLocation || null,
     };
   };
 
@@ -1052,14 +1066,26 @@
     return path;
   };
 
+  // The overlay takes the page's pointer for cmux's own picker; under React Grab the page keeps it
+  // (the bubble and the thread cards still take theirs).
+  const overlayPointerEvents = () => (grabActive ? "none" : "auto");
+
+  const applyOverlayPointerEvents = () => {
+    overlayHost?.style.setProperty("pointer-events", overlayPointerEvents(), "important");
+    overlay?.shield.style.setProperty("pointer-events", overlayPointerEvents(), "important");
+  };
+
   const createOverlay = () => {
     if (overlayHost?.isConnected) return;
     overlayHost = document.createElement("div");
     overlayHost.setAttribute("data-cmux-design-mode", "overlay");
+    // React Grab never picks the overlay, and leaves its events (the bubble, the thread cards) alone.
+    overlayHost.setAttribute("data-react-grab-ignore", "");
+    overlayHost.setAttribute("data-react-grab-ignore-events", "");
     overlayHost.style.setProperty("all", "initial", "important");
     overlayHost.style.setProperty("position", "fixed", "important");
     overlayHost.style.setProperty("inset", "0", "important");
-    overlayHost.style.setProperty("pointer-events", "auto", "important");
+    overlayHost.style.setProperty("pointer-events", overlayPointerEvents(), "important");
     overlayHost.style.setProperty("z-index", "2147483647", "important");
     const shadow = overlayHost.attachShadow({ mode: "closed" });
 
@@ -1068,7 +1094,7 @@
       display: "block",
       position: "fixed",
       inset: "0",
-      pointerEvents: "auto",
+      pointerEvents: overlayPointerEvents(),
       cursor: "crosshair",
       background: "transparent",
     });
@@ -2128,7 +2154,7 @@
   };
 
   const onPointerMove = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (!enabled || captureHidden || pendingAnnotation || grabActive) return;
     if (overBubble(event)) {
       if (hoveredElement) {
         hoveredElement = null;
@@ -2242,7 +2268,7 @@
   };
 
   const onPointerLeave = () => {
-    if (!enabled || captureHidden || !hoveredElement) return;
+    if (!enabled || captureHidden || !hoveredElement || grabActive) return;
     hoveredElement = null;
     scheduleOverlayRefresh();
   };
@@ -2255,8 +2281,7 @@
       const candidate = document.elementFromPoint(x, y);
       return candidate === overlayHost || overlayHost?.contains(candidate) ? null : candidate;
     } finally {
-      overlayHost?.style.setProperty("pointer-events", "auto", "important");
-      shield?.style.setProperty("pointer-events", "auto", "important");
+      applyOverlayPointerEvents();
     }
   };
 
@@ -2265,7 +2290,7 @@
   // selects the element. Real pointer sequences suppress the trailing click;
   // a standalone synthetic click still selects (fallback for tests/automation).
   const onPointerDown = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (!enabled || captureHidden || pendingAnnotation || grabActive) return;
     if (overBubble(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2288,7 +2313,7 @@
   };
 
   const onPointerUp = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (!enabled || captureHidden || pendingAnnotation || grabActive) return;
     if (overBubble(event) && !pendingPointer) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2357,7 +2382,7 @@
   };
 
   const onClickFallback = (event) => {
-    if (!enabled || captureHidden) return;
+    if (!enabled || captureHidden || grabActive) return;
     if (overBubble(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2370,7 +2395,7 @@
   };
 
   const blockPageGesture = (event) => {
-    if (!enabled || captureHidden) return;
+    if (!enabled || captureHidden || grabActive) return;
     if (overBubble(event)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2384,6 +2409,10 @@
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
+    if (grabActive && event.isTrusted) {
+      if (escapeHandled === escapeAt) return;
+      escapeHandled = escapeAt;
+    }
     if (pendingAnnotation || pendingPointer?.annotationID) {
       resetPendingAnnotation(true);
       interactionMode = "select";
@@ -2398,9 +2427,82 @@
     handler?.postMessage({ type: "exit_requested" });
   };
 
+  const onOverlay = (event) => Boolean(overlayHost && event.composedPath?.().includes(overlayHost));
+  const now = () => globalThis.performance?.now?.() || Date.now();
+
+  // Window listeners of this world, added once per document before React Grab's (it loads after the
+  // runtime), so they run first: they note real gestures, and keep the page's right click, mouse
+  // buttons and double click from both the page and React Grab's own menu while it picks.
+  const onGrabGuard = (event) => {
+    if (!enabled || !grabActive || !event.isTrusted || onOverlay(event)) return;
+    if (event.type === "keydown") {
+      if (event.key === "Escape") escapeAt = now();
+      if (event.key === "Enter") grabGestureAt = now();
+      return;
+    }
+    if (event.type === "pointerdown") {
+      if (event.button === 0) grabGestureAt = now();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  };
+
+  // What React Grab's plugin read (`{components, file, line}`, the page's own words), bounded.
+  const boundedGrabContext = (value) => {
+    if (!value || typeof value !== "object") return null;
+    const components = (Array.isArray(value.components) ? value.components : [])
+      .filter((name) => typeof name === "string" && name.length > 0)
+      .slice(0, 4)
+      .map((name) => bounded(name, 160));
+    const line = Number(value.line);
+    const sourceLocation = typeof value.file === "string" && value.file && Number.isInteger(line) && line > 0
+      ? { file: bounded(value.file, 512), line, column: null }
+      : null;
+    return components.length || sourceLocation ? { components, sourceLocation } : null;
+  };
+
+  // React Grab's pick (`cmux-annotate-pick` on the element, its component in `data-cmux-annotate`):
+  // the same path as a click on the element in cmux's own picker.
+  const onGrabPick = (event) => {
+    const target = event.composedPath?.()[0] || event.target;
+    if (!target || target.nodeType !== 1) return;
+    const raw = target.getAttribute("data-cmux-annotate");
+    target.removeAttribute("data-cmux-annotate");
+    if (!enabled || !grabActive || captureHidden || pendingAnnotation) return;
+    if (now() - grabGestureAt > grabGestureWindow) return;
+    grabGestureAt = -Infinity;
+    let context = null;
+    try { context = boundedGrabContext(JSON.parse(raw || "null")); } catch (_) {}
+    if (context) grabContext.set(target, context);
+    pickElement(target);
+  };
+
+  // React Grab turned itself off with Escape (no bubble open): design mode leaves with it.
+  const onGrabExit = () => {
+    if (!enabled || !grabActive || now() - escapeAt > 1000 || escapeHandled === escapeAt) return;
+    escapeHandled = escapeAt;
+    if (draft) return void finishDraft(false);
+    handler?.postMessage({ type: "exit_requested" });
+  };
+
+  const installGrabListeners = () => {
+    const guards = globalThis.__cmuxAnnotateGuards;
+    if (guards) return void (guards.runtime = { onGrabGuard, onGrabPick, onGrabExit });
+    const shared = { runtime: { onGrabGuard, onGrabPick, onGrabExit } };
+    globalThis.__cmuxAnnotateGuards = shared;
+    for (const name of ["pointerdown", "keydown", "mousedown", "mouseup", "dblclick", "contextmenu"]) {
+      globalThis.addEventListener(name, (event) => shared.runtime?.onGrabGuard(event), true);
+    }
+    globalThis.addEventListener("cmux-annotate-pick", (event) => shared.runtime?.onGrabPick(event), true);
+    globalThis.addEventListener("cmux-annotate-exit", () => shared.runtime?.onGrabExit(), true);
+  };
+
   const bubbleTextEvents = ["keyup", "keypress", "beforeinput", "input", "compositionstart", "compositionend", "paste", "copy", "cut"];
 
   const installListeners = () => {
+    installGrabListeners();
     document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerleave", onPointerLeave, true);
     document.addEventListener("pointerdown", onPointerDown, true);
@@ -2471,7 +2573,22 @@
       return emit();
     },
 
+    // React Grab picks for the page (true) or cmux's own picker does (false, also when it failed to load).
+    setGrab(on) {
+      grabActive = on === true;
+      grabGestureAt = -Infinity;
+      hoveredElement = null;
+      pendingPointer = null;
+      marqueeActive = false;
+      applyOverlayPointerEvents();
+      if (overlay) overlay.shield.style.cursor = grabActive ? "default" : "crosshair";
+      scheduleOverlayRefresh();
+      return grabActive;
+    },
+
     destroy() {
+      grabActive = false;
+      if (globalThis.__cmuxAnnotateGuards) globalThis.__cmuxAnnotateGuards.runtime = null;
       if (enabled || selectedReferences.length || regionReferences.length || edits.size || overlayHost) revision += 1;
       enabled = false;
       removeListeners();

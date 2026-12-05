@@ -49,10 +49,15 @@ final class BrowserDesignModeController {
         cards[key] = on ? BrowserDesignModeCards() : nil
         if on { picks.follow(tab: key, numbers: { [weak tab] in let numbers = $0; Task { await tab?.setDesignModePinNumbers(numbers) } }, released: { [weak self] in self?.release($0) }) } else { picks.stop(tab: key) }
         _ = threads.offer(nil, on: key)
+        let grab = services?.reactGrab
         Task { [weak self, state = entry.state] in
-            guard on else { return await tab.disableDesignMode() }
+            guard on else {
+                if let grab { await grab.stop(tab) }
+                return await tab.disableDesignMode()
+            }
             do {
                 try await tab.enableDesignMode(self?.script ?? BrowserDesignModeScript())
+                if let grab { await Self.startGrab(grab, on: tab, while: modes) }
                 self?.offerSend(on: tab, key: key)
                 guard let self, let target = threadTarget(near: key), let url = tab.state.url else { return }
                 await threads.restore(url: url, tab: key, git: target.git, folder: target.folder, put: tab.restoreDesignModeThread)
@@ -61,6 +66,15 @@ final class BrowserDesignModeController {
                 state.showNotice(self?.strings.couldNotStart ?? "")
             }
         }
+    }
+
+    /// Annotate Page picks with react-grab (its hover, its component names) once the library is
+    /// here; until then, or when it cannot load (offline, a changed file), the runtime's own picker does.
+    private static func startGrab(_ grab: ReactGrab, on tab: any BrowserTab, while modes: BrowserPageModes) async {
+        guard let library = try? await grab.library(), modes.designMode else { return }
+        await tab.setDesignModeGrab(true)
+        if await grab.start(tab, library: library) { return }
+        await tab.setDesignModeGrab(false)
     }
 
     /// A design mode message from `page` (`BrowserTabIntent.designMode`).

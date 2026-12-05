@@ -268,3 +268,106 @@ test("a kept thread whose element is gone is not put back", () => {
   expect(api.restoreThread("::not a selector", "Bad", { state: "sent" })).toBe(false);
   expect(added()).toEqual([]);
 });
+
+// Annotate Page (Lucas, 2026-12-04: "use the react grab here over the one we have now"): React Grab
+// in the page world hovers and picks (ReactGrab.swift); its pick reaches the runtime as a
+// `cmux-annotate-pick` event on the element, with what it read in `data-cmux-annotate`.
+
+const implOf = (value: object) => {
+  const symbol = Object.getOwnPropertySymbols(value).find((each) => String(each) === "Symbol(impl)");
+  return (symbol ? (value as Record<symbol, unknown>)[symbol] : value) as {
+    isTrusted?: boolean;
+    _dispatch(event: unknown): boolean;
+  };
+};
+
+/** Dispatches `event` on `target` as the engine does for a person's input (jsdom's own
+ *  `dispatchEvent` marks every script event untrusted). */
+function dispatchTrusted(target: EventTarget, event: Event) {
+  const impl = implOf(event);
+  impl.isTrusted = true;
+  implOf(target)._dispatch(impl);
+}
+
+function realClick(selector: string) {
+  const init = { bubbles: true, composed: true, button: 0, clientX: 20, clientY: 20 };
+  dispatchTrusted(doc().querySelector(selector)!, new dom.window.MouseEvent("pointerdown", init));
+}
+
+function grabPick(selector: string, context: object | null) {
+  const element = doc().querySelector(selector)!;
+  if (context) element.setAttribute("data-cmux-annotate", JSON.stringify(context));
+  element.dispatchEvent(new dom.window.CustomEvent("cmux-annotate-pick", { bubbles: true, composed: true }));
+  return element;
+}
+
+const overlayHost = () => doc().querySelector("[data-cmux-design-mode]") as HTMLElement;
+
+test("under React Grab the overlay lets the page's pointer through and stays out of React Grab's picks", () => {
+  expect(overlayHost().style.getPropertyValue("pointer-events")).toBe("auto");
+  (api as unknown as { setGrab(on: boolean): boolean }).setGrab(true);
+  expect(overlayHost().style.getPropertyValue("pointer-events")).toBe("none");
+  expect(overlayHost().hasAttribute("data-react-grab-ignore")).toBe(true);
+  expect(overlayHost().hasAttribute("data-react-grab-ignore-events")).toBe(true);
+  // cmux's own picker is off: a click is React Grab's.
+  click("h1");
+  expect(bubbleOpen()).toBe(false);
+  (api as unknown as { setGrab(on: boolean): boolean }).setGrab(false);
+  expect(overlayHost().style.getPropertyValue("pointer-events")).toBe("auto");
+});
+
+test("React Grab's pick after a real click opens the element's bubble and carries its component", () => {
+  (api as unknown as { setGrab(on: boolean): boolean }).setGrab(true);
+  realClick("h1");
+  const element = grabPick("h1", { components: ["Title", "Page"], file: "src/Title.tsx", line: 12 });
+  expect(element.hasAttribute("data-cmux-annotate")).toBe(false);
+  expect(bubbleOpen()).toBe(true);
+  type("Bigger");
+  key("Enter");
+  const selection = api.snapshot().selections[0] as Selection & {
+    react_components?: string[];
+    source_location?: { file: string; line: number } | null;
+  };
+  expect(selection.comment).toBe("Bigger");
+  expect(selection.react_components).toEqual(["Title", "Page"]);
+  expect(selection.source_location).toMatchObject({ file: "src/Title.tsx", line: 12 });
+});
+
+test("a pick the page sends on its own, or a second one for one click, opens nothing", () => {
+  (api as unknown as { setGrab(on: boolean): boolean }).setGrab(true);
+  grabPick("h1", { components: ["Forged"] });
+  expect(bubbleOpen()).toBe(false);
+  expect(doc().querySelector("h1")!.hasAttribute("data-cmux-annotate")).toBe(false);
+  realClick("p");
+  grabPick("p", null);
+  expect(bubbleOpen()).toBe(true);
+  key("Escape");
+  grabPick("a", null);
+  expect(bubbleOpen()).toBe(false);
+});
+
+test("React Grab turned off with Escape asks to leave design mode", () => {
+  (api as unknown as { setGrab(on: boolean): boolean }).setGrab(true);
+  // Untrusted: the page cannot end design mode.
+  doc().dispatchEvent(new dom.window.CustomEvent("cmux-annotate-exit"));
+  expect(posted.some((message) => message.type === "exit_requested")).toBe(false);
+  dispatchTrusted(dom.window, new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  doc().dispatchEvent(new dom.window.CustomEvent("cmux-annotate-exit"));
+  expect(posted.some((message) => message.type === "exit_requested")).toBe(true);
+});
+
+test("one Escape with an unfocused bubble under React Grab closes the bubble and stays in design mode", () => {
+  (api as unknown as { setGrab(on: boolean): boolean }).setGrab(true);
+  realClick("h1");
+  grabPick("h1", null);
+  expect(bubbleOpen()).toBe(true);
+  field().blur();
+  // React Grab turns off first (window capture), then the key reaches this world's listener.
+  const escape = new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  dom.window.addEventListener("keydown", () => doc().dispatchEvent(new dom.window.CustomEvent("cmux-annotate-exit")), {
+    once: true,
+  });
+  dispatchTrusted(doc().body, escape);
+  expect(bubbleOpen()).toBe(false);
+  expect(posted.some((message) => message.type === "exit_requested")).toBe(false);
+});

@@ -13,6 +13,14 @@ extension BrowserTab {
         _ = try await evaluate(try script.enableScript(chromium: chromium), world: .isolated, gesture: .cmux)
     }
 
+    /// Hands picking to react-grab in the page world (`on`, ``ReactGrab``) or back to the runtime's
+    /// own picker: the runtime then takes react-grab's `cmux-annotate-pick` events as clicks.
+    /// - Returns: False when design mode is off or the page refused the script.
+    @discardableResult
+    public func setDesignModeGrab(_ on: Bool) async -> Bool {
+        (try? await evaluate("globalThis.__cmuxDesignMode?.setGrab(\(on)) === \(on)", world: .isolated, gesture: .cmux)) == .bool(true)
+    }
+
     /// Turns design mode off and puts back every edit it made; harmless when it is off.
     public func disableDesignMode() async {
         _ = try? await evaluate(BrowserDesignModeScript.disableScript, world: .isolated, gesture: .cmux)
