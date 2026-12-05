@@ -190,9 +190,14 @@ final class SimulatorStreamView: UIView, UIKeyInput {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        // A tap at the edge: the back swipe let it go, so the simulator gets the whole tap.
         if let finger, touches.contains(finger), let down = heldDown {
             heldDown = nil
+            // The back swipe took the finger: the simulator never saw it, nothing to lift.
+            guard EdgeBackSwipe.phase(of: finger, down: down, from: self) != .took else {
+                self.finger = nil
+                return
+            }
+            // A tap at the edge: the swipe let it go, so the simulator gets the whole tap.
             sendDown(at: down)
         }
         lift(touches)
