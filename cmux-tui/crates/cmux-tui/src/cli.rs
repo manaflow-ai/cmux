@@ -67,9 +67,9 @@ mod capability_cache;
 mod cloud_host_call;
 #[cfg(unix)]
 mod device_login;
+mod engine_verbs;
 #[cfg(unix)]
 mod feedback;
-mod engine_verbs;
 #[cfg(unix)]
 mod fs_stranded;
 #[cfg(unix)]
@@ -732,6 +732,7 @@ pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
     "teleport",
     "evacuate",
     "video",
+    "feedback",
     "usage",
 ];
 

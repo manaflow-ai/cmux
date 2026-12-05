@@ -44,8 +44,9 @@ Hang reports go to cmux.com only after you agree to send them, and the app never
 ## Feedback
 
 `cmux feedback "<title>"` sends a report to the cmux team only when you run it, and only after you confirm it. It
-prints the whole report first, then asks "Send it?"; with no terminal to ask on (an agent's command), it sends
-nothing unless `--yes` is given, and the agent should show you the report and get your yes first. The report is
+prints the whole report first, then asks "Send it?" (the default is no). It never asks a coding agent, and asks no
+one without a terminal: then it sends nothing unless `--yes` is given, and the agent should show you the report
+and get your yes first. It refuses text with control characters, so the preview on screen is the text it sends. The report is
 what you wrote (title, body, type, your email only with `--email`), the cmux version, the OS and CPU type, and the
 coding agent's name read from its environment. It never carries files, terminal output, your user name or an id of
 this machine, and your home folder in the text becomes `~`. It goes to cmux.com, which keeps the report in the cmux

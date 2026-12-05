@@ -41,7 +41,11 @@ impl Env {
             .env_remove("CMUX_SOCKET_PATH")
             .env_remove("CMUX_BUNDLE_ID")
             .env_remove("CMUX_TAG");
-        for name in ["CLAUDECODE", "CODEX_HOME", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CURSOR_TRACE_ID", "GEMINI_CLI"] {
+        let agents =
+            ["CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CURSOR_TRACE_ID", "GEMINI_CLI"];
+        // A proxy would carry the loopback request elsewhere.
+        let proxies = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy"];
+        for name in agents.iter().chain(&proxies).chain(&["all_proxy"]) {
             c.env_remove(name);
         }
         if agent {
@@ -97,7 +101,11 @@ fn stand_in(status: u16, answer: &'static str) -> (String, mpsc::Receiver<Value>
 fn without_a_terminal_or_yes_nothing_is_sent() {
     let env = Env::new("unconfirmed");
     let (url, received) = stand_in(201, r#"{"ok":true,"id":"r0","similarCount":0}"#);
-    let out = env.run(&url, true, &["--json", "feedback", "The sidebar loses its width", "--type", "bug"]);
+    let out = env.run(
+        &url,
+        true,
+        &["--json", "feedback", "The sidebar loses its width", "--type", "bug"],
+    );
     assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "feedback.not_confirmed", "{error}");
@@ -105,7 +113,10 @@ fn without_a_terminal_or_yes_nothing_is_sent() {
     let report = &error["details"]["report"];
     assert_eq!(report["title"], "The sidebar loses its width", "{error}");
     assert_eq!(report["type"], "bug");
-    assert!(received.recv_timeout(Duration::from_millis(500)).is_err(), "a request reached the server");
+    assert!(
+        received.recv_timeout(Duration::from_millis(500)).is_err(),
+        "a request reached the server"
+    );
 
     // Plain text output says so too, with the preview.
     let out = env.run(&url, false, &["feedback", "The sidebar loses its width"]);
@@ -124,7 +135,16 @@ fn yes_sends_exactly_the_report_with_home_as_tilde() {
     let out = env.run(
         &url,
         true,
-        &["--json", "feedback", "Open fails on a text file", "--body", &body, "--type", "feature", "--yes"],
+        &[
+            "--json",
+            "feedback",
+            "Open fails on a text file",
+            "--body",
+            &body,
+            "--type",
+            "feature",
+            "--yes",
+        ],
     );
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let answer: Value = serde_json::from_slice(&out.stdout).unwrap();

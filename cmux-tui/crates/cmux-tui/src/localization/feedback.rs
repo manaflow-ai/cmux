@@ -4,6 +4,7 @@
 pub(crate) struct FeedbackMessages {
     pub usage: &'static str,
     pub preview_heading: &'static str,
+    pub field_to: &'static str,
     pub field_type: &'static str,
     pub field_title: &'static str,
     pub field_email: &'static str,
@@ -16,6 +17,7 @@ pub(crate) struct FeedbackMessages {
     pub declined: &'static str,
     pub needs_confirmation: &'static str,
     pub sent: &'static str,
+    pub sent_no_id: &'static str,
     pub sent_similar: &'static str,
     pub possible_secret: &'static str,
     pub rate_limited: &'static str,
@@ -28,11 +30,17 @@ pub(crate) struct FeedbackMessages {
     pub unknown_flag: &'static str,
     pub stdin_error: &'static str,
     pub bad_email: &'static str,
+    pub quote_title: &'static str,
+    pub title_control: &'static str,
+    pub body_control: &'static str,
+    pub body_stdin_hint: &'static str,
+    pub bad_url: &'static str,
 }
 
 pub(super) const ENGLISH: FeedbackMessages = FeedbackMessages {
-    usage: "usage: cmux feedback \"<title>\" [--body TEXT|-] [--type bug|feature|feedback] [--email ADDRESS] [--yes] [--json]\n\nSend a bug report, a feature request or other feedback to the cmux team.\n\ncmux shows you the whole report first, and sends it only after you say yes.\nIt sends: the title, the body, the type, your email (only with --email), the\ncmux version, the OS and CPU type, and which coding agent runs the command\n(read from its environment). It sends no files, no terminal output, no user\nname and no id of this machine. Your home folder in the text becomes ~.\ncmux.com uses your IP address only to limit how many reports one network\nsends, and does not pass it on.\n\n  \"<title>\"         One line, 8-200 characters.\n  --body TEXT       Details: what you ran, what happened, what you expected.\n                    `-` reads the body from stdin (at most 20000 characters).\n  --type TYPE       bug, feature or feedback (default feedback).\n  --email ADDRESS   Where the cmux team can answer you. Optional.\n  --yes             Send without the question. Coding agents: show the report to\n                    the person and get their yes first. Without a terminal to\n                    ask on, cmux sends nothing unless --yes is given.\n\nDo not put secrets in a report: cmux.com refuses one that looks like it has one.\n\nExit codes: 0 sent; 1 not sent (you said no, or nothing confirmed it); 2 a usage\nerror, or the report looks like it has a secret; 3 cmux.com did not take it.\n",
-    preview_heading: "This report goes to the cmux team (cmux.com):",
+    usage: "usage: cmux feedback \"<title>\" [--body TEXT|-] [--type bug|feature|feedback] [--email ADDRESS] [--yes] [--json]\n\nSend a bug report, a feature request or other feedback to the cmux team.\n\ncmux shows you the whole report first, and sends it only after you say yes.\nIt sends: the title, the body, the type, your email (only with --email), the\ncmux version, the OS and CPU type, and which coding agent runs the command\n(read from its environment). It sends no files, no terminal output, no user\nname and no id of this machine. Your home folder in the text becomes ~.\ncmux.com uses your IP address only to limit how many reports one network\nsends, and does not pass it on.\n\n  \"<title>\"         One line, 8-200 characters.\n  --body TEXT       Details: what you ran, what happened, what you expected.\n                    `-` reads the body from stdin (at most 20000 characters).\n  --type TYPE       bug, feature or feedback (default feedback).\n  --email ADDRESS   Where the cmux team can answer you. Optional.\n  --yes             Send without the question. cmux never asks a coding agent and\n                    asks no one without a terminal: then it sends nothing unless\n                    --yes is given. Agents: show the report (printed when it is\n                    not sent) to the person, and use --yes only after their yes.\n\nDo not put secrets in a report: cmux.com refuses one that looks like it has one.\n\nExit codes: 0 sent; 1 not sent (you said no, or nothing confirmed it); 2 a usage\nerror, or the report looks like it has a secret; 3 cmux.com did not take it.\n",
+    preview_heading: "This report goes to the cmux team:",
+    field_to: "to",
     field_type: "type",
     field_title: "title",
     field_email: "email",
@@ -45,6 +53,7 @@ pub(super) const ENGLISH: FeedbackMessages = FeedbackMessages {
     declined: "Not sent.",
     needs_confirmation: "Not sent: nothing confirmed it. Show this report to the person; when they agree, run the same command with --yes.",
     sent: "Sent. Thank you. Report {id}.",
+    sent_no_id: "Sent. Thank you.",
     sent_similar: "{count} similar reports came before it.",
     possible_secret: "Not sent: the report looks like it contains a secret. Remove it and run again.",
     rate_limited: "Not sent: too many reports from this network. Try again later.",
@@ -57,11 +66,18 @@ pub(super) const ENGLISH: FeedbackMessages = FeedbackMessages {
     unknown_flag: "unknown option \"{flag}\" (`cmux feedback --help`)",
     stdin_error: "could not read the body from stdin: {error}",
     bad_email: "--email needs an address like name@example.com",
+
+    quote_title: "put the title in quotes: cmux feedback \"The sidebar loses its width\" --body ...",
+    title_control: "the title must be one line of plain text (no control or direction characters)",
+    body_control: "the body must be plain text: no control or direction characters other than new lines and tabs",
+    body_stdin_hint: "Type the body, then press Ctrl-D on a new line.",
+    bad_url: "CMUX_FEEDBACK_URL must be an https:// URL, or http:// to a loopback address",
 };
 
 pub(super) const JAPANESE: FeedbackMessages = FeedbackMessages {
-    usage: "使い方: cmux feedback \"<タイトル>\" [--body テキスト|-] [--type bug|feature|feedback] [--email アドレス] [--yes] [--json]\n\nバグ報告、機能の要望、その他のフィードバックを cmux チームに送ります。\n\ncmux は送る前にレポート全体を表示し、あなたが「はい」と答えたときだけ送ります。\n送る内容: タイトル、本文、種類、メールアドレス (--email を付けたときだけ)、\ncmux のバージョン、OS と CPU の種類、コマンドを実行したコーディングエージェント\n(環境変数から判定)。ファイル、ターミナルの出力、ユーザー名、このマシンの ID は\n送りません。本文中のホームフォルダは ~ に置き換えます。cmux.com は IP アドレスを\n一つのネットワークから送れる件数の制限にだけ使い、他へは渡しません。\n\n  \"<タイトル>\"      1 行、8〜200 文字。\n  --body テキスト   詳細: 実行したこと、起きたこと、期待したこと。\n                    `-` で標準入力から読みます (最大 20000 文字)。\n  --type 種類       bug、feature、feedback のいずれか (既定は feedback)。\n  --email アドレス  cmux チームからの返信先。省略可。\n  --yes             確認せずに送ります。コーディングエージェントへ: 先にレポートを\n                    本人に見せて同意を得てください。確認できるターミナルがない\n                    場合、--yes がなければ何も送りません。\n\nレポートにシークレットを入れないでください。含まれていそうなレポートは cmux.com が拒否します。\n\n終了コード: 0 送信済み、1 未送信 (「いいえ」と答えた、または確認がない)、2 使い方の\n誤り、またはシークレットが含まれていそう、3 cmux.com が受け付けなかった。\n",
-    preview_heading: "このレポートを cmux チーム (cmux.com) に送ります:",
+    usage: "使い方: cmux feedback \"<タイトル>\" [--body テキスト|-] [--type bug|feature|feedback] [--email アドレス] [--yes] [--json]\n\nバグ報告、機能の要望、その他のフィードバックを cmux チームに送ります。\n\ncmux は送る前にレポート全体を表示し、あなたが「はい」と答えたときだけ送ります。\n送る内容: タイトル、本文、種類、メールアドレス (--email を付けたときだけ)、\ncmux のバージョン、OS と CPU の種類、コマンドを実行したコーディングエージェント\n(環境変数から判定)。ファイル、ターミナルの出力、ユーザー名、このマシンの ID は\n送りません。本文中のホームフォルダは ~ に置き換えます。cmux.com は IP アドレスを\n一つのネットワークから送れる件数の制限にだけ使い、他へは渡しません。\n\n  \"<タイトル>\"      1 行、8〜200 文字。\n  --body テキスト   詳細: 実行したこと、起きたこと、期待したこと。\n                    `-` で標準入力から読みます (最大 20000 文字)。\n  --type 種類       bug、feature、feedback のいずれか (既定は feedback)。\n  --email アドレス  cmux チームからの返信先。省略可。\n  --yes             確認せずに送ります。cmux はコーディングエージェントには確認せず、\n                    ターミナルがない場合も確認しません。そのときは --yes がなければ\n                    何も送りません。エージェントへ: 未送信時に表示されるレポートを\n                    本人に見せ、同意を得てから --yes を使ってください。\n\nレポートにシークレットを入れないでください。含まれていそうなレポートは cmux.com が拒否します。\n\n終了コード: 0 送信済み、1 未送信 (「いいえ」と答えた、または確認がない)、2 使い方の\n誤り、またはシークレットが含まれていそう、3 cmux.com が受け付けなかった。\n",
+    preview_heading: "このレポートを cmux チームに送ります:",
+    field_to: "送信先",
     field_type: "種類",
     field_title: "タイトル",
     field_email: "メール",
@@ -74,6 +90,7 @@ pub(super) const JAPANESE: FeedbackMessages = FeedbackMessages {
     declined: "送信しませんでした。",
     needs_confirmation: "送信しませんでした: 確認がありません。このレポートを本人に見せ、同意を得たら同じコマンドに --yes を付けて実行してください。",
     sent: "送信しました。ありがとうございます。レポート {id}。",
+    sent_no_id: "送信しました。ありがとうございます。",
     sent_similar: "似たレポートが以前に {count} 件あります。",
     possible_secret: "送信しませんでした: レポートにシークレットが含まれていそうです。取り除いてからもう一度実行してください。",
     rate_limited: "送信しませんでした: このネットワークからのレポートが多すぎます。後でもう一度試してください。",
@@ -86,4 +103,9 @@ pub(super) const JAPANESE: FeedbackMessages = FeedbackMessages {
     unknown_flag: "不明なオプション「{flag}」(`cmux feedback --help`)",
     stdin_error: "標準入力から本文を読めませんでした: {error}",
     bad_email: "--email には name@example.com のようなアドレスを指定してください",
+    quote_title: "タイトルを引用符で囲んでください: cmux feedback \"サイドバーの幅が戻る\" --body ...",
+    title_control: "タイトルは 1 行のプレーンテキストにしてください (制御文字や方向制御文字は使えません)",
+    body_control: "本文はプレーンテキストにしてください: 改行とタブ以外の制御文字や方向制御文字は使えません",
+    body_stdin_hint: "本文を入力し、新しい行で Ctrl-D を押してください。",
+    bad_url: "CMUX_FEEDBACK_URL には https:// の URL、またはループバックアドレスへの http:// を指定してください",
 };
