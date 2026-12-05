@@ -9,7 +9,7 @@ import XCTest
 /// at the top of the screen, under the clock and the bar, the effect fades the content into the
 /// ground, so the rows there change far less than the rows in the middle of the screen. Without it
 /// the content passes under the clock as sharp as anywhere else. The DEBUG edge probe
-/// (`-cmux-edge-probe`, `ScrollEdgeProbe`) adds what UIKit built: each scroll view's top edge effect
+/// (`-cmux-scroll-edge-probe`, `ScrollEdgeProbe`) adds what UIKit built: each scroll view's top edge effect
 /// and the edge effect views on screen.
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
@@ -144,7 +144,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             pause(1.2)
             let (shown, report) = save(app, "\(name)-\(k)-mid")
             reports.append(report)
-            let probe = app.descendants(matching: .any)["edge.probe"]
+            let probe = app.descendants(matching: .any)["scroll.edge.probe"]
             guard probe.exists else { continue }
             _ = probe.value
             probe.tap()
@@ -249,7 +249,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         guard readProbe else { return (screenshot, "") }
-        let probe = app.descendants(matching: .any)["edge.probe"]
+        let probe = app.descendants(matching: .any)["scroll.edge.probe"]
         let report = probe.exists ? (probe.value as? String ?? "") : "probe not reachable"
         let tabs = tabsButton(app)
         let bar = app.navigationBars.firstMatch
@@ -282,7 +282,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
-                                "-devswitch.shell.toolbarPlacement", "top", "-cmux-edge-probe"] + arguments
+                                "-devswitch.shell.toolbarPlacement", "top", "-cmux-scroll-edge-probe"] + arguments
         app.launch()
         return app
     }

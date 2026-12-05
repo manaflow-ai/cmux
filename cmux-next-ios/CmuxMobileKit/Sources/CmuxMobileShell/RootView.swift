@@ -117,7 +117,7 @@ public struct RootView: View {
         ZStack {
             theme.colors.bg.color.ignoresSafeArea()
             #if DEBUG
-            // `-cmux-edge-probe`: the scroll edge effects on screen, for UI tests.
+            // `-cmux-scroll-edge-probe`: the scroll edge effects on screen, for UI tests.
             if ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
             #endif
             if launchFinished {
