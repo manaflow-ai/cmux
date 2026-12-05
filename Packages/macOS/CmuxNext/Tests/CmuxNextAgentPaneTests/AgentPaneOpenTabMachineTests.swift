@@ -31,6 +31,20 @@ struct AgentPaneOpenTabMachineTests {
         #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": Self.machine()])).machine == nil)
     }
 
+    @Test func aTerminalOpenThatNamesAMachineMarksItsTabAndCarriesNoProxy() throws {
+        // A Cloud v2 chat's Terminal: the command reaches the machine, the name only marks the tab.
+        let named = try #require(Self.open(["kind": "terminal", "text": "term --thread th_1", "run": true, "machine": ["id": "m_9b6049a826fee2fce0e3", "name": "Cloud"]]))
+        #expect(named.cloudTerminal == "Cloud")
+        #expect(named.machine == nil)
+        #expect(named.runsCommand)
+        // No name: the badge's own word. No machine, or one with no id: a plain terminal of this Mac.
+        #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": ["id": "m_1"]])).cloudTerminal == "Cloud")
+        #expect(try #require(Self.open(["kind": "terminal", "text": "ls"])).cloudTerminal == nil)
+        #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": ["name": "Cloud"]])).cloudTerminal == nil)
+        // A browser never takes the terminal's mark.
+        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine()])).cloudTerminal == nil)
+    }
+
     @Test func aMachineThatDoesNotParseIsRefusedNotOpenedOnThisMac() {
         let bad: [[String: Any]] = [
             Self.machine { _, proxy in proxy["host"] = "10.0.0.5" },

@@ -91,6 +91,10 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
+    /// when code shows a workspace over a page (`navigate`'s `.workspaces` step), so that page is
+    /// built again in place.
+    var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
     /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
@@ -285,6 +289,12 @@ final class ShellModel {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
             mock.failNextForPerson = true
         }
+        // `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (with `CMUX_MOBILE_MOCK_GROUPS=1`): the mock Mac Studio also
+        // lists two groups no workspace is in, one open and one folded (EmptyGroupFoldUITests).
+        let environment = ProcessInfo.processInfo.environment
+        if environment["CMUX_MOBILE_MOCK_GROUPS"] == "1", environment["CMUX_MOBILE_MOCK_EMPTY_GROUPS"] == "1" {
+            mock.listedGroups = AppStore.mockListedGroups
+        }
         offlineCreation = mockMode ? mock : UnavailableWorkspaceCreationBackend()
         #else
         offlineCreation = UnavailableWorkspaceCreationBackend()
@@ -401,8 +411,7 @@ final class ShellModel {
     }
 
     /// Shows `workspace` in place of the one on screen (the Chats list's Open in New Workspace).
-    /// The destination keeps its screen state at the same place in the path, so the page on screen
-    /// goes first and the workspace is pushed once that pop has ended (`route(toWorkspace:)`).
+    /// A page on screen is replaced in place and built again (`route(toWorkspace:)`).
     func show(workspace: Workspace) {
         route(toWorkspace: workspace)
     }
@@ -454,7 +463,7 @@ final class ShellModel {
         }
         store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        // A page already up (this one on the tab it had, or another) goes first, then this one.
+        // A page already up (this one on the tab it had, or another) is built again with this one.
         route(toWorkspace: workspace)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
