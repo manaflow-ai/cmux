@@ -136,7 +136,11 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         collection = MessagesWindowView.useRecycler ? RowRecycler(frame: cvFrame, layout: layout)
             : UICollectionView(frame: cvFrame, collectionViewLayout: layout)
         super.init(frame: CGRect(origin: .zero, size: Fixture.windowSize))
-        LongTextCenter.handler = { [weak self] lineages, apply in if let self { self.applyLongTextHeights(lineages, apply) } else { apply() } }
+        LongTextCenter.handler = { [weak self] lineages, apply in
+            if let self { self.applyLongTextHeights(lineages, apply) } else { apply() }
+            // cmux (CMUX-2276): then every pane's open thread view (the handler is one for all panes, the newest one's).
+            for v in MessagesWindowView.live.allObjects { v.redrawThreadLongText(lineages) }
+        }
         (collection as? RowRecycler)?.clock = { [weak self] in self?.clock() ?? 0 }
         MessagesWindowView.live.add(self)
         backgroundColor = Fixture.background
@@ -3387,6 +3391,28 @@ extension MessagesWindowView {
         refreshVisibleCells()
         updateThumb()
         CATransaction.commit()
+    }
+}
+
+extension MessagesWindowView {
+    /// cmux (CMUX-2276): the open thread view draws each row once (`RowDraw.drawStatic` into its own canvas), so a long
+    /// text's copy kept what it drew at the open: no text while its scan was still running (a placeholder index draws
+    /// none), and none for the blocks still being measured off main (`TiledBubble.drawWhole` measures nothing on main).
+    /// When a scan or a measurement of a text the view shows lands (`LongTextCenter.publish`, after the transcript's
+    /// `applyLongTextHeights`), the rows are derived again: a changed height rebuilds the view (`rebuildThread`: the rows
+    /// that stay glide); the same rows redraw only those copies, in place, so a copy still flying open keeps its flight.
+    func redrawThreadLongText(_ lineages: Set<Int>) {
+        guard threadOpen, threadClosing == 0, !threadSpecs.isEmpty else { return }
+        func shows(_ spec: RowSpec) -> Bool {
+            guard case let .part(p) = spec.kind, case let .text(t, _) = p.part, p.text == nil,
+                  let lin = LongTextStore.shared.lineage(t) else { return false }
+            return lineages.contains(lin)
+        }
+        guard threadSpecs.contains(where: shows) else { return }
+        let before = threadSpecs
+        rebuildThread(store.state, at: clock())
+        guard threadSpecs == before else { return }
+        for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { v.setNeedsDisplay() }
     }
 }
 
