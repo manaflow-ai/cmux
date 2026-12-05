@@ -111,6 +111,7 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         var invocation = ActionInvocation(target: payload.target, arguments: payload.arguments)
         // A row scoped to its target's machine (``scopeMenuAction``) validates against that machine, as it runs.
         invocation.targetMachineID = payload.targetMachineID
+        if let allowed = registry.onboardingActionAllowed, !allowed(canonical, invocation) { return false }
         // A main menu toggle reads as the change it makes for the focused target (Pin
         // Workspace or Unpin Workspace, PINNED-ITEMS-END-TO-END); no target title, the
         // catalog's. Context menu items (an ActionMenuPayload) are decorated when built.
