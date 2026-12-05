@@ -104,7 +104,7 @@ export function visibleTo(p: Principal | null | undefined, teamId: string | null
 export class Control {
   readonly machines = new Map<string, Machine>();
   private links = new Map<string, Link>();
-  private linkWaiters = new Map<string, ((l: Link) => void)[]>();
+  private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
   /** The last numbered session message taken from each machine (see LinkSeq). */
   private linkSeq = new Map<string, LinkSeq>();
   private threads = new Map<string, ThreadInfo>();
@@ -398,6 +398,9 @@ export class Control {
     const m = this.machines.get(id);
     if (!m) return;
     await this.o.driver.destroy(m.providerId, this.ownerOf(m));
+    // Whoever waits for this machine's agent to dial in (a thread being placed on it) waits for nothing now.
+    for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Error("the machine was deleted before its agent connected"));
+    this.linkWaiters.delete(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
     this.setMachine(m, { state: "deleted" });
@@ -437,9 +440,9 @@ export class Control {
   waitLink(machineId: string): Promise<Link> {
     const l = this.links.get(machineId);
     if (l) return Promise.resolve(l);
-    return new Promise((res) => {
+    return new Promise((res, rej) => {
       const arr = this.linkWaiters.get(machineId) ?? [];
-      arr.push(res);
+      arr.push({ res, rej });
       this.linkWaiters.set(machineId, arr);
     });
   }
@@ -500,7 +503,7 @@ export class Control {
         this.links.set(machineId, link);
         link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
-        for (const w of this.linkWaiters.get(machineId) ?? []) w(link);
+        for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
         return;
       }
@@ -722,6 +725,8 @@ export class Control {
     for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
     this.rt.waitUntil(
       this.place(t, req, principal, promptId).catch((e) => {
+        // A start something already ended (a host's own limit on a start, say) has said why.
+        if (t.status === "error") return;
         this.append(id, { t: "error", message: (e as Error).message, ...refusalFields(e) });
         this.setThread(t, { status: "error" });
       }),
@@ -756,6 +761,8 @@ export class Control {
     } else {
       m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
       path = "cold";
+      // The start was ended while its machine was being made: it does not come back, and the machine made for it goes.
+      if (t.status === "error") return void this.deleteMachine(m.id).catch(() => {});
     }
     t.marks.path = path;
     this.setThread(t, { machineId: m.id });
