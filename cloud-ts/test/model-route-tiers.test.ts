@@ -1,0 +1,261 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import type { StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
+import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
+import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
+import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
+import { gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
+import { tierRefusal } from "../server/control/src/features/model-route/tiers.ts";
+import { jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { start } from "../server/control/src/main.ts";
+
+// The data tiers of included models on Cloud v2, against a fake cmux model router that keeps what the real one keeps
+// (cmux-platform src/server/inference/RetainedTier.ts): zero data retention is the default; Particle-1, which only a
+// provider that may retain data serves, runs only after the person agreed, inside a quota of its own; a quota or the
+// spend cap ends the turn with a code the chat's card reads. No token is ever on the machine, and nothing is unlimited.
+
+const ISSUER = "https://cmux-api.test/development";
+const dir = `/tmp/cloud-ts-tiers-test-${process.pid}`;
+const tokenFile = `${dir}/token.json`;
+let app: Awaited<ReturnType<typeof start>>;
+let jwks: ReturnType<typeof Bun.serve>;
+let key: CryptoKeyPair;
+
+const b64 = (v: string | ArrayBuffer) => Buffer.from(typeof v === "string" ? v : new Uint8Array(v)).toString("base64url");
+async function jwt(sub: string) {
+  const head = b64(JSON.stringify({ alg: "ES256", typ: "JWT", kid: "k1" }));
+  const body = b64(JSON.stringify({ iss: ISSUER, aud: "api", exp: Math.floor(Date.now() / 1000) + 600, sub, email: `${sub}@example.com`, email_verified: true }));
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, new TextEncoder().encode(`${head}.${body}`));
+  return `${head}.${body}.${b64(sig)}`;
+}
+
+const RESET = Date.UTC(2027, 0, 1);
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr", puts: [] as unknown[], calls: [] as string[] };
+const retention = (): InferenceRetention => ({
+  available: true,
+  providers: ["Particle"],
+  models: [{ id: "particle-ai/particle-1", name: "Particle-1" }],
+  consented_at: state.consentAt,
+  team_required: false,
+  team_enabled: false,
+  can_manage_team: false,
+  active: state.consentAt !== null,
+  quota: [
+    { kind: "five_hours", used_usd: state.retainedUsed, limit_usd: 4, resets_at: null },
+    { kind: "week", used_usd: state.retainedUsed, limit_usd: 18, resets_at: null },
+    { kind: "month", used_usd: state.retainedUsed, limit_usd: 50, resets_at: RESET },
+  ],
+  overage: { available: true, cap_usd: state.cap, default_cap_usd: 25, max_cap_usd: 250, used_usd: 0, resets_at: RESET },
+});
+const included: IncludedModels = {
+  state: "included",
+  plan: "next_pro",
+  plan_label: "Pro",
+  models: [{ id: "particle-ai/particle-1", name: "Particle-1" }],
+  monthly_usd: 13.64,
+  daily_usd: 2.73,
+  used_usd: 1,
+  used_today_usd: 0.5,
+  monthly_credits: 1_500,
+  daily_credits: 300,
+  used_credits: 110,
+  used_today_credits: 55,
+  resets_at: RESET,
+};
+const refuse = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
+  Response.json({ error: { code, message, type: "insufficient_quota", ...(details ? { details } : {}) } }, { status });
+const router = Bun.serve({
+  port: 0,
+  async fetch(req) {
+    const url = new URL(req.url);
+    const auth = req.headers.get("authorization");
+    if (!auth?.startsWith("Bearer ") || jwtExpiry(auth.slice(7)) === null) return Response.json({ error: { code: "auth.unauthorized", message: "sign in" } }, { status: 401 });
+    if (url.pathname === "/v1/inference/included") return Response.json(included);
+    if (url.pathname === "/v1/inference/retention" && req.method === "GET") return Response.json(retention());
+    if (url.pathname === "/v1/inference/retention" && req.method === "PUT") {
+      const b = (await req.json()) as { consent?: boolean; overage_cap_usd?: number | null };
+      state.puts.push(b);
+      if (typeof b.overage_cap_usd === "number" && b.overage_cap_usd > 250) return Response.json({ error: { code: "inference.invalid_request", message: "the cap for Pro is at most $250" } }, { status: 400 });
+      if (b.consent !== undefined) state.consentAt = b.consent ? 1_800_000_000_000 : null;
+      if (b.overage_cap_usd !== undefined) state.cap = b.overage_cap_usd ?? 25;
+      return Response.json(retention());
+    }
+    if (url.pathname === "/v1/inference/v1/messages") {
+      const body = (await req.json()) as { model: string };
+      state.calls.push(body.model);
+      if (state.consentAt === null) return refuse(403, "inference.retention.consent_needed", "Particle-1 runs on a provider that may retain and use prompts and outputs. Agree first.");
+      if (state.refuse === "quota")
+        return refuse(402, "inference.retained.window", "you used the Particle usage included with Pro for these 5 hours", { limit_usd: 4, window_hours: 5, resets_at: RESET });
+      if (state.refuse === "zdr") return refuse(402, "inference.included.reached", "this team used the model usage included with Pro for this month");
+      if (state.refuse === "cap") return refuse(402, "inference.overage.cap_reached", "you reached your $25 spend cap for this month", { cap_usd: 25, resets_at: RESET });
+      return Response.json({ type: "message", model: body.model, content: [{ type: "text", text: "ok" }], usage: { input_tokens: 30, output_tokens: 2 } });
+    }
+    return new Response("no such fake route", { status: 404 });
+  },
+});
+const env: Record<string, string | undefined> = {
+  CLOUD_TS_JWT_ISSUER: ISSUER,
+  CLOUD_TS_JWT_AUDIENCE: "api",
+  CLOUD_TS_JWT_TEAM_CLAIM: "team",
+  CLOUD_TS_SIGNUP: "open",
+  CLOUD_TS_INCLUDED_UPSTREAM: `http://127.0.0.1:${router.port}/v1/inference`,
+  // Only the retained provider is offered here: a chat with no login of its own runs Claude Code on Particle-1.
+  CLOUD_TS_INCLUDED_MODEL: "particle-ai/particle-1",
+};
+
+beforeAll(async () => {
+  mkdirSync(dir, { recursive: true });
+  key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pub = { ...(await crypto.subtle.exportKey("jwk", key.publicKey)), kid: "k1", alg: "ES256", use: "sig" };
+  jwks = Bun.serve({ port: 0, fetch: () => Response.json({ keys: [pub] }) });
+  env.CLOUD_TS_JWT_JWKS_URL = `http://127.0.0.1:${jwks.port}/jwks.json`;
+  app = await start({ port: 0, dataDir: `${dir}/control`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "operator-token", env });
+  env.CLOUD_TS_MODEL_ROUTE_URL = app.url;
+});
+afterAll(() => {
+  app.stop();
+  jwks.stop(true);
+  router.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function until<T>(f: () => T | undefined | false | null | Promise<T | undefined | false | null>, ms = 10_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error("timeout");
+    await Bun.sleep(5);
+  }
+}
+const as = (token: string) => ({ authorization: `Bearer ${token}` });
+const get = async <T>(token: string, path: string, extra: Record<string, string> = {}) => (await (await fetch(`${app.url}${path}`, { headers: { ...as(token), ...extra } })).json()) as T;
+const fromMachine = (thread: ThreadInfo) =>
+  app.control.exec(thread.machineId!, [
+    "/bin/sh",
+    "-c",
+    `curl -sS -w '\\n%{http_code}' "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}" -H "content-type: application/json" -d '{"model":"claude-sonnet-5-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'`,
+  ]);
+const errorsOf = async (token: string, id: string) =>
+  (await get<{ events: StoredEvent[] }>(token, `/v1/threads/${id}/events?since=0`)).events.map((e) => e.ev).filter((e) => e.t === "error") as { t: "error"; message: string; code?: string; details?: Record<string, unknown> }[];
+
+test("the router's refusals in the card's codes", () => {
+  const body = (code: string, details?: Record<string, unknown>) => JSON.stringify({ error: { code, message: "words", ...(details ? { details } : {}) } });
+  expect(tierRefusal(403, body("inference.retention.consent_needed"))).toEqual({ code: INFERENCE_CONSENT_CODE, message: "words", details: { reason: "consent" } });
+  expect(tierRefusal(403, body("inference.retention.team_off"))?.details).toEqual({ reason: "team" });
+  expect(tierRefusal(402, body("inference.retained.window", { window_hours: 168, limit_usd: 18, resets_at: 5 }))).toEqual({
+    code: INFERENCE_LIMIT_CODE,
+    message: "words",
+    details: { tier: "retained", window_hours: 168, resets_at: 5, limit_usd: 18 },
+  });
+  expect(tierRefusal(402, body("inference.retained.reached", { resets_at: 9 }))?.details).toEqual({ tier: "retained", resets_at: 9 });
+  for (const c of ["inference.included.reached", "inference.included.daily_spend", "inference.included.daily_limit"]) expect(tierRefusal(402, body(c))).toMatchObject({ code: INFERENCE_LIMIT_CODE, details: { tier: "zdr" } });
+  for (const c of ["inference.overage.cap_reached", "inference.spend_cap.reached", "inference.member_budget.reached"]) expect(tierRefusal(402, body(c, { cap_usd: 25 }))).toEqual({ code: INFERENCE_SPEND_CAP_CODE, message: "words", details: { cap_usd: 25 } });
+  // Anything else is the harness's to read: an upstream's own 429, a body that is not the router's, a served call.
+  expect(tierRefusal(429, body("inference.rate_limited"))).toBeNull();
+  expect(tierRefusal(402, "not json")).toBeNull();
+  expect(tierRefusal(200, body("inference.included.reached"))).toBeNull();
+  // The bridge passes these codes to the page as they are.
+  expect(gateRefusal({ code: INFERENCE_LIMIT_CODE, message: "m", details: { tier: "retained" } })).toEqual({ code: INFERENCE_LIMIT_CODE, message: "m", details: { tier: "retained" } });
+});
+
+test("a chat with no login: agreement first, then Particle; a quota or the cap ends the turn in the card's code", async () => {
+  const token = await jwt("tiers-1");
+  // Before the person's cmux handed a token on, nothing is known of them.
+  expect(await get<InferenceStatus>(token, "/v1/model-route/inference")).toEqual({ state: "unavailable", reason: "signed_out" });
+  // A client with no live connection hands the account token with the request; it is kept for the model calls.
+  const st = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+  expect(st).toMatchObject({
+    state: "included",
+    tier: "zdr",
+    default: { agent: "claude", model: "particle-ai/particle-1", tier: "retained", consent_needed: true },
+    retention: { available: true, providers: ["Particle"], consented_at: null, active: false },
+  });
+  // Every quota is a number: nothing is unlimited.
+  if (st.state === "unavailable" || !st.retention) throw new Error("no retention");
+  expect(st.retention.quota.every((q) => Number.isFinite(q.limit_usd) && q.limit_usd > 0)).toBe(true);
+  expect(st.retention.overage.cap_usd).toBeLessThanOrEqual(st.retention.overage.max_cap_usd);
+  // Capabilities carry the same answer and the codes.
+  const caps = await get<Capabilities>(token, "/v1/capabilities");
+  expect(caps.inference).toMatchObject({ state: "included", tier: "zdr", default: { consent_needed: true } });
+  expect(caps.refusalCodes).toEqual(expect.arrayContaining([INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE]));
+
+  const res = await fetch(`${app.url}/v1/threads`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ agent: "echo", prompt: "hello" }) });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(() => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+
+  // Not agreed: the router refuses, the harness gets its 403, and the thread says why in the card's code.
+  const first = await until(async () => {
+    const out = await fromMachine(ready);
+    return out.stdout.trim().endsWith("403") ? out : null;
+  });
+  expect(first.stdout).toContain("inference.retention.consent_needed");
+  expect(state.calls).toEqual(["particle-ai/particle-1"]);
+  expect((await errorsOf(token, thread.id)).map((e) => [e.code, e.details])).toEqual([[INFERENCE_CONSENT_CODE, { reason: "consent" }]]);
+  // A second refusal of the same kind within the minute is not said again.
+  await fromMachine(ready);
+  expect((await errorsOf(token, thread.id)).length).toBe(1);
+
+  // Agreeing: only the known fields reach the router, and the answer is the router's.
+  const put = (body: unknown) => fetch(`${app.url}/v1/model-route/retention`, { method: "PUT", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify(body) });
+  expect((await put({})).status).toBe(400);
+  expect((await put({ consent: "yes" })).status).toBe(400);
+  const agreed = await put({ consent: true, team: "other", user: "someone-else" });
+  expect(agreed.status).toBe(200);
+  expect(((await agreed.json()) as InferenceRetention).active).toBe(true);
+  expect(state.puts).toEqual([{ consent: true }]);
+  expect((await get<InferenceStatus>(token, "/v1/model-route/inference")) as unknown).toMatchObject({ tier: "retained", default: { consent_needed: false } });
+  expect((await fromMachine(ready)).stdout.trim().endsWith("200")).toBe(true);
+
+  // The retained quota's 5 hours used: `cloud_inference_limit` with the tier, the window and the reset.
+  state.refuse = "quota";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
+  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_LIMIT_CODE, details: { tier: "retained", window_hours: 5, limit_usd: 4, resets_at: RESET } });
+  // The spend cap: `cloud_spend_cap`.
+  state.refuse = "cap";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
+  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_SPEND_CAP_CODE, details: { cap_usd: 25, resets_at: RESET } });
+  state.refuse = "";
+  // A cap past the plan's maximum is the router's 400, passed on.
+  expect((await put({ overage_cap_usd: 1_000 })).status).toBe(400);
+  // Another person reads nothing of this one: no token of theirs was handed on.
+  expect(await get<InferenceStatus>(await jwt("tiers-2"), "/v1/model-route/inference")).toEqual({ state: "unavailable", reason: "signed_out" });
+});
+
+test("the commands: status, agreeing only with --yes, taking it back, the cap", async () => {
+  state.consentAt = null;
+  state.puts.length = 0;
+  writeFileSync(tokenFile, JSON.stringify({ access_token: await jwt("tiers-cli"), expires_in: 600 }));
+  const c = cloudContext({ CMUX_CLOUD_V2_URL: app.url, CMUX_CLOUD_V2_TOKEN: "", CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]), CMUX_CLOUD_V2_STATE: `${dir}/cli-state` });
+  const run = (tool: string, a: Record<string, unknown> = {}) => CLOUD_OPS.find((o) => o.tool === tool)!.run(c, a);
+  try {
+    expect(await run("cloud_inference_status")).toMatchObject({
+      ok: true,
+      state: "included",
+      tier: "zdr",
+      plan: "next_pro",
+      zdr: { monthly_usd: 13.64, used_usd: 1 },
+      retained: { available: true, providers: ["Particle"], agreed: false, active: false },
+      overage: { cap_usd: 25, max_cap_usd: 250 },
+    });
+    // Without --yes: what would be agreed to, and nothing sent.
+    const asked = await run("cloud_inference_consent");
+    expect(asked).toMatchObject({ ok: false, code: "inference.consent.unconfirmed" });
+    expect(String(asked.error)).toContain("Particle may retain and use your prompts and outputs");
+    expect(state.puts).toEqual([]);
+    expect(await run("cloud_inference_consent", { yes: true })).toMatchObject({ ok: true, agreed: true, active: true });
+    expect(await run("cloud_inference_status")).toMatchObject({ tier: "retained", retained: { agreed: true } });
+    expect(await run("cloud_inference_consent", { revoke: true })).toMatchObject({ ok: true, agreed: false, active: false });
+    expect(await run("cloud_inference_cap", { usd: "40" })).toMatchObject({ ok: true, overage: { cap_usd: 40 } });
+    expect(state.puts).toEqual([{ consent: true }, { consent: false }, { overage_cap_usd: 40 }]);
+    await expect(run("cloud_inference_cap", { usd: "0" })).rejects.toMatchObject({ code: "usage" });
+    await expect(run("cloud_inference_cap", { usd: "1000" })).rejects.toBeDefined();
+    await expect(run("cloud_inference_team", {})).rejects.toMatchObject({ code: "usage" });
+  } finally {
+    c.auth.close();
+  }
+});

@@ -88,6 +88,65 @@ export type IncludedModels =
     }
   | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
 
+/**
+ * The data tiers of included models (cmux platform `GET` and `PUT /v1/inference/retention`). Zero data retention is the
+ * default. The other tier runs on providers that may retain and use prompts and outputs (`providers`, as people read
+ * them): only for a person who agreed, in a shared team only once an admin turned it on, never billed, and inside a
+ * quota of its own (`quota`: USD at the model's list price over a rolling 5 hours, 7 days and the UTC month).
+ * `overage`: billing past the zero-data-retention allowance, under the person's own cap. Nothing is unlimited.
+ */
+export type InferenceQuota = { kind: "five_hours" | "week" | "month"; used_usd: number; limit_usd: number; resets_at: number | null };
+export type InferenceRetention = {
+  available: boolean;
+  providers: string[];
+  models: { id: string; name: string }[];
+  consented_at: number | null;
+  team_required: boolean;
+  team_enabled: boolean;
+  can_manage_team: boolean;
+  active: boolean;
+  quota: InferenceQuota[];
+  overage: { available: boolean; cap_usd: number; default_cap_usd: number; max_cap_usd: number; used_usd: number; resets_at: number | null };
+};
+/**
+ * `PUT /v1/model-route/retention`: `consent` is the person's own agreement (true) or revocation (false, from the next
+ * model call); `team_enabled` an owner's or admin's switch for a shared team; `overage_cap_usd` the person's cap for
+ * a UTC month (null: the plan's default). A client sends `consent: true` only on the person's own press.
+ */
+export type InferenceRetentionChange = { consent?: boolean; team_enabled?: boolean; overage_cap_usd?: number | null };
+/**
+ * `GET /v1/model-route/inference`: the included models and both tiers in one answer. `tier` is the one a call for a
+ * retained-only model would use now (`retained` only while `retention.active`).
+ */
+export type InferenceStatus =
+  | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" }
+  | {
+      state: "off" | "none" | "included";
+      tier: "zdr" | "retained";
+      /**
+       * What a chat with no model login of its own runs: the agent, the model the control plane sends its calls to,
+       * that model's tier, and whether the person must agree first (a client asks once, then starts the chat).
+       */
+      default: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
+      included: Exclude<IncludedModels, { state: "unavailable" }>;
+      retention: InferenceRetention | null;
+    };
+/**
+ * A caller with no live connection (a CLI) hands its cmux account token on these three routes in this header; it is
+ * kept as `account.token` is. Only a token minted as the account, never a fixed API token.
+ */
+export const MODEL_ROUTE_ACCOUNT_HEADER = "x-cmux-account-token";
+
+/**
+ * The `code` of a thread's `error` event when the cmux model router refused an included call (features/model-route/
+ * tiers.ts): a quota is used (`details.tier`, `resets_at`), the person's spend cap is reached, or the model needs the
+ * person's agreement first (`details.reason`: `consent` or `team`). The turn is ended.
+ */
+export const INFERENCE_LIMIT_CODE = "cloud_inference_limit";
+export const INFERENCE_SPEND_CAP_CODE = "cloud_spend_cap";
+export const INFERENCE_CONSENT_CODE = "cloud_inference_consent_needed";
+export const INFERENCE_REFUSAL_CODES = [INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE] as const;
+
 /** control -> machine, type "env": new values for future harness starts (after a token rotation). */
 export type MachineEnvUpdate = { set: Record<string, string> };
 

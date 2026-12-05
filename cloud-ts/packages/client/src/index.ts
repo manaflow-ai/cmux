@@ -48,11 +48,11 @@ export class CloudClient {
     return h;
   }
 
-  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. Throws on a non-2xx answer. */
-  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. `extra`: headers for this call only. Throws on a non-2xx answer. */
+  async call<T = unknown>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, {
       method,
-      headers: this.headers(),
+      headers: extra ? { ...this.headers(), ...extra } : this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const j = (await r.json().catch(() => null)) as (T & { error?: string; code?: unknown; details?: unknown }) | null;

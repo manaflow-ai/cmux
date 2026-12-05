@@ -25,6 +25,9 @@ import {
   MODEL_LOGIN_EVENT,
   MODEL_LOGIN_NEEDED_CODE,
 } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
+import { tierRefusal } from "./model-route/tiers.ts";
 import { visibleTo } from "../control.ts";
 import type { SqlValue } from "../sql.ts";
 import { UsageMeter, type Usage } from "./model-route/meter.ts";
@@ -32,6 +35,7 @@ import {
   type Credential,
   downstreamHeaders,
   includedBody,
+  includedModel,
   includedUpstream,
   jwtExpiry,
   ownCredentials,
@@ -335,6 +339,22 @@ export function modelRoute(): ModelRouteFeature {
   };
 
   /**
+   * The cmux model router refused an included call for a reason the person can act on (model-route/tiers.ts): said on
+   * the thread in the card's code, at most once a minute, and the turn is ended (the harness could only retry it).
+   */
+  const refusedAt = new Map<string, number>();
+  const failIncluded = (thread: ThreadInfo, status: number, text: string) => {
+    const refusal = tierRefusal(status, text);
+    if (!refusal) return;
+    const now = Date.now();
+    const said = `${thread.id} ${refusal.code}`;
+    if (now - (refusedAt.get(said) ?? 0) < 60_000) return;
+    refusedAt.set(said, now);
+    ctx.control.append(thread.id, { t: "error", message: refusal.message, code: refusal.code, details: refusal.details });
+    ctx.control.cancel(thread.id);
+  };
+
+  /**
    * Open (or keep open) the connection to the upstream this thread will use, so its first model
    * call does not pay for DNS and the TLS handshake. One bare HEAD to the origin, with no
    * credential, at most every 20 s per origin; the connection stays in the fetch pool.
@@ -457,6 +477,14 @@ export function modelRoute(): ModelRouteFeature {
       const headers = downstreamHeaders(up.headers);
       // The provider refused the person's own login: said on the thread, so a client can send a fresh one.
       if (up.status === 401 && source === "own" && thread) askLogin(thread, family, "rejected");
+      // The router's own refusal of an included call (a quota, a spend cap, an agreement still needed) is small JSON:
+      // read whole, said on the thread, and handed to the harness as it came.
+      if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429)) {
+        const text = await up.text().catch(() => "");
+        done(up.status, "error", null, ttfbMs);
+        if (thread) failIncluded(thread, up.status, text);
+        return new Response(text, { status: up.status, headers });
+      }
       if (!up.body || !api.metered) {
         done(up.status, up.ok ? "ok" : "error", null, ttfbMs);
         return new Response(up.body, { status: up.status, headers });
@@ -658,6 +686,36 @@ export function modelRoute(): ModelRouteFeature {
     },
 
     routes() {
+      /**
+       * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
+       * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
+       */
+      const router = async (
+        req: Request,
+        userId: string | null | undefined,
+        path: string,
+        put?: unknown,
+      ): Promise<{ status: number; body: unknown } | { reason: "not_configured" | "signed_out" | "upstream" }> => {
+        const base = included();
+        if (!base) return { reason: "not_configured" };
+        const handed = req.headers.get(MODEL_ROUTE_ACCOUNT_HEADER);
+        if (handed) setAccountToken(userId, handed);
+        const token = accountToken(userId);
+        if (!token) return { reason: "signed_out" };
+        try {
+          const res = await fetch(`${base}${path}`, {
+            method: put === undefined ? "GET" : "PUT",
+            headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
+            ...(put === undefined ? {} : { body: JSON.stringify(put) }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          const body = (await res.json().catch(() => null)) as unknown;
+          if (res.status >= 500 || body === null) return { reason: "upstream" };
+          return { status: res.status, body };
+        } catch {
+          return { reason: "upstream" };
+        }
+      };
       const routes: Routes = {
         "GET /v1/model-route/status": () =>
           json({
@@ -682,6 +740,41 @@ export function modelRoute(): ModelRouteFeature {
           } catch {
             return json(unavailable("upstream"));
           }
+        },
+        "GET /v1/model-route/retention": async (req, rc) => {
+          const r = await router(req, rc.principal?.userId, "/retention");
+          return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
+        },
+        "PUT /v1/model-route/retention": async (req, rc) => {
+          // A parse error can quote the body, so it is not echoed. Only the three known fields are passed on.
+          const b = (await req.json().catch(() => null)) as InferenceRetentionChange | null;
+          if (!b || typeof b !== "object") return json({ error: "invalid JSON" }, 400);
+          const change: InferenceRetentionChange = {};
+          if (typeof b.consent === "boolean") change.consent = b.consent;
+          if (typeof b.team_enabled === "boolean") change.team_enabled = b.team_enabled;
+          if (b.overage_cap_usd === null || typeof b.overage_cap_usd === "number") change.overage_cap_usd = b.overage_cap_usd;
+          if (!Object.keys(change).length) return json({ error: "name consent, team_enabled or overage_cap_usd" }, 400);
+          const r = await router(req, rc.principal?.userId, "/retention", change);
+          return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
+        },
+        "GET /v1/model-route/inference": async (req, rc) => {
+          const [inc, ret] = await Promise.all([router(req, rc.principal?.userId, "/included"), router(req, rc.principal?.userId, "/retention")]);
+          if ("reason" in inc) return json({ state: "unavailable", reason: inc.reason } satisfies InferenceStatus);
+          if (inc.status !== 200) return json({ state: "unavailable", reason: "upstream" } satisfies InferenceStatus);
+          const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
+          // A router without the tiers answers no retention: everything is zero data retention there.
+          const retention = !("reason" in ret) && ret.status === 200 ? (ret.body as InferenceRetention) : null;
+          // A chat with no model login of its own: Claude Code on this model (CLOUD_TS_INCLUDED_MODEL, else the router's
+          // default). When only the retained provider serves it, the person agrees once before the first chat.
+          const model = includedModel(ctx.env, "");
+          const kept = !!retention?.available && retention.models.some((m) => m.id === model);
+          return json({
+            state: included.state,
+            tier: retention?.active ? "retained" : "zdr",
+            default: { agent: "claude", model, tier: kept ? "retained" : "zdr", consent_needed: kept && !retention?.active },
+            included,
+            retention,
+          } satisfies InferenceStatus);
         },
         "GET /v1/model-route/usage": (_req, rc) => json(usageQuery(rc.url, rc.principal)),
         "POST /v1/model-route/machines/:id/rotate": async (req, rc) => {

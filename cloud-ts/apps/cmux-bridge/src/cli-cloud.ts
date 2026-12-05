@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
 import { type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
-import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
@@ -297,6 +298,16 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
   } catch {
     // A backend without the route: the plan and admission lines below say what is known.
   }
+  // Included models: the data tier in use and the providers of the other one (`cloud inference status` has the quotas).
+  try {
+    const st = await inferenceStatus(c);
+    const kept = st.retained as { providers?: string[]; active?: boolean; agreed?: boolean } | null | undefined;
+    out.inference = st.ok
+      ? { state: st.state, tier: st.tier, retained: kept ? { providers: kept.providers ?? [], agreed: !!kept.agreed, active: !!kept.active } : null }
+      : { state: "unavailable", reason: st.code };
+  } catch {
+    // A backend without included models says nothing of them.
+  }
   try {
     await admit(c, { size });
     out.admitted = true;
@@ -308,6 +319,75 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
     return fail(r.code, r.error, r.exit);
   }
   return { ...out, ok: true, exit: EXIT.ok };
+}
+
+/**
+ * One model-route call as the person. A command that signs in as the cmux account hands that same token on (the
+ * model router takes only an account token, never a fixed API one); with a fixed token the control plane uses the
+ * one the person's cmux app handed it, if any.
+ */
+async function asAccount<T>(c: CloudContext, method: string, path: string, body?: unknown): Promise<T> {
+  if (c.auth.byCommand) await c.auth.ready(5_000);
+  const token = c.auth.byCommand ? c.opts.token : undefined;
+  try {
+    return await c.client.call<T>(method, path, body, token ? { [MODEL_ROUTE_ACCOUNT_HEADER]: token } : undefined);
+  } catch (e) {
+    if (e instanceof CloudError && e.noRoute) throw new OpError("inference.unavailable", "this Cloud backend has no included models", EXIT.unavailable);
+    throw toOpError(e, "account");
+  }
+}
+
+/** `cloud inference status`: what is included, the data tier a call would use now, and how much of each quota is used. */
+async function inferenceStatus(c: CloudContext): Promise<Json> {
+  const st = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference");
+  if (st.state === "unavailable") {
+    const why = { not_configured: "this Cloud backend has no included models", signed_out: "sign in to cmux: included models are read as your cmux account", upstream: "the cmux model router did not answer" }[st.reason];
+    return { ok: false, state: st.state, code: `inference.${st.reason}`, error: why, exit: st.reason === "signed_out" ? EXIT.auth : EXIT.unavailable };
+  }
+  const r = st.retention;
+  const inc = st.included;
+  return {
+    ok: true,
+    state: st.state,
+    // The tier a call for a model only the retained provider serves would use now. Every other model: zero data retention.
+    tier: st.tier,
+    plan: "plan" in inc ? inc.plan : null,
+    zdr: "monthly_usd" in inc ? { used_usd: inc.used_usd, monthly_usd: inc.monthly_usd, used_today_usd: inc.used_today_usd, daily_usd: inc.daily_usd, resets_at: inc.resets_at } : null,
+    retained: r
+      ? { available: r.available, providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }
+      : null,
+    overage: r?.overage ?? null,
+    exit: EXIT.ok,
+  };
+}
+
+/**
+ * `cloud inference consent`: the person's own agreement to the retained tier, or its revocation. Agreeing takes
+ * `--yes`: without it the command says what is agreed to and changes nothing.
+ */
+async function inferenceConsent(c: CloudContext, a: Json): Promise<Json> {
+  const revoke = a.revoke === true;
+  if (revoke && a.yes === true) throw new OpError("usage", "--yes and --revoke do not go together", EXIT.usage);
+  const st = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference");
+  const r = st.state === "unavailable" ? null : st.retention;
+  if (!r?.available && !revoke) throw new OpError("inference.retention.unavailable", "no provider that retains data is offered to this account: every included model call is zero data retention", EXIT.unavailable);
+  const providers = r?.providers.join(", ") || "the provider";
+  if (!revoke && a.yes !== true)
+    return {
+      ok: false,
+      code: "inference.consent.unconfirmed",
+      error: `${providers} may retain and use your prompts and outputs for models only it serves (${r?.models.map((m) => m.name).join(", ")}). Zero data retention stays the default for every other model. Agree with --yes; take it back with --revoke.`,
+      providers: r?.providers ?? [],
+      exit: EXIT.usage,
+    };
+  const after = await asAccount<{ consented_at: number | null; active: boolean; team_required: boolean; team_enabled: boolean }>(c, "PUT", "/v1/model-route/retention", { consent: !revoke } satisfies InferenceRetentionChange);
+  return { ok: true, agreed: after.consented_at !== null, agreed_at: after.consented_at, active: after.active, team_required: after.team_required, team_enabled: after.team_enabled, exit: EXIT.ok };
+}
+
+/** `cloud inference team` and `cloud inference cap`: an admin's switch for a shared team, the person's own spend cap. */
+async function inferenceChange(c: CloudContext, change: InferenceRetentionChange): Promise<Json> {
+  const after = await asAccount<{ team_enabled: boolean; active: boolean; overage: { cap_usd: number; default_cap_usd: number; max_cap_usd: number } }>(c, "PUT", "/v1/model-route/retention", change);
+  return { ok: true, team_enabled: after.team_enabled, active: after.active, overage: after.overage, exit: EXIT.ok };
 }
 
 /** The machine a command names: by `machine`, or the one a `chat` runs on. */
@@ -495,6 +575,45 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     positional: ["chat"],
     kind: "read",
     run: (c, a) => (str(a, "chat") ? c.ops.githubThread({ thread: a.chat as string }) : c.ops.githubStatus()),
+  },
+  {
+    tool: "cloud_inference_status",
+    cli: [["inference", "status"], ["inference"]],
+    summary: "Included models: the plan's allowance (zero data retention) and what is used, whether the tier whose provider may retain data is on for you, its quotas, and the spend cap. Nothing here is unlimited.",
+    props: {},
+    kind: "read",
+    run: (c) => inferenceStatus(c),
+  },
+  {
+    tool: "cloud_inference_consent",
+    cli: [["inference", "consent"]],
+    summary: "Agree (--yes) that the named provider may retain and use your prompts and outputs for the models only it serves, or take that back (--revoke, from the next model call). Zero data retention stays the default for everything else.",
+    props: { yes: b("Agree. Without it the command says what would be agreed to and changes nothing."), revoke: b("Take the agreement back.") },
+    kind: "write",
+    run: inferenceConsent,
+  },
+  {
+    tool: "cloud_inference_team",
+    cli: [["inference", "team"]],
+    summary: "A team owner or admin turns the retained tier on or off for a shared team (--on, --off). Off until turned on; each person still agrees for themselves.",
+    props: { on: b("Allow it for the team."), off: b("Stop it for the team.") },
+    kind: "write",
+    run: async (c, a) => {
+      if ((a.on === true) === (a.off === true)) throw new OpError("usage", "say --on or --off", EXIT.usage);
+      return inferenceChange(c, { team_enabled: a.on === true });
+    },
+  },
+  {
+    tool: "cloud_inference_cap",
+    cli: [["inference", "cap"]],
+    summary: "Your own cap on billed model usage past the plan's allowance, in USD for a month (--usd N, at most the plan's maximum), or back to the plan's default (--default).",
+    props: { usd: s("The cap in USD."), default: b("Use the plan's default cap.") },
+    kind: "write",
+    run: async (c, a) => {
+      const usd = str(a, "usd") === undefined ? NaN : Number(str(a, "usd"));
+      if (a.default !== true && !(Number.isFinite(usd) && usd > 0)) throw new OpError("usage", "say --usd N (more than 0) or --default", EXIT.usage);
+      return inferenceChange(c, { overage_cap_usd: a.default === true ? null : usd });
+    },
   },
   {
     tool: "cloud_github_connect",
