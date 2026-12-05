@@ -56,6 +56,26 @@ function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
 }
 
+/** The setting that names a new Cloud chat's machine size when the chat picks none (Settings, Machines). */
+export const DEFAULT_SIZE_SETTING = "cloud.defaultMachineSize";
+
+/**
+ * The machine size the person set as their default (`cloud.defaultMachineSize`: sm, md, lg, xl, 2xl), read from
+ * the settings file at each use so a change needs no restart. None while it is `auto`, unset, not a size, or the
+ * file cannot be read: the bridge's own default applies then.
+ */
+export function defaultMachineSize(env: Env = process.env): string | undefined {
+  const path = settingsPath(env);
+  if (!existsSync(path)) return undefined;
+  try {
+    const doc = parseJsonc(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const value = doc[DEFAULT_SIZE_SETTING] ?? (doc.cloud as Record<string, unknown> | undefined)?.defaultMachineSize;
+    return typeof value === "string" && ["sm", "md", "lg", "xl", "2xl"].includes(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Whether this computer's GitHub login may ride to Cloud. CMUX_CLOUD_V2_GITHUB_LOGIN (`on` or
  * `off`) decides when set: whoever starts the bridge passes the effective setting there, which

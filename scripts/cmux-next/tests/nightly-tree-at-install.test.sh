@@ -452,9 +452,13 @@ check '[[ $status == 0 ]]' "INSTALLED_KEY equal to the build's tree keeps the ma
 # The resolver's pending step.
 pending() { # [VAR=value...] -> status, output file
   : > "$TMP/gh-output"; : > "$TMP/summary"; status=0
-  (cd "$TMP/src" && env "${env_common[@]}" "$@" TIP_SHA="$app" GITHUB_OUTPUT="$TMP/gh-output" GITHUB_STEP_SUMMARY="$TMP/summary" \
+  (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=1 "$@" TIP_SHA="$app" GITHUB_OUTPUT="$TMP/gh-output" GITHUB_STEP_SUMMARY="$TMP/summary" \
     bash scripts/ci/nightly-steps/resolve-tree-pending.sh >/dev/null 2>&1) || status=$?
 }
+# By default the fallback search runs beside the compile, not in the build's gate.
+reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=
+check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "searched beside the compile" "$TMP/summary"' \
+  "the resolver leaves the fallback search to the build job"
 reset_cdn; pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "candidates=$own $app" "$TMP/gh-output" && grep -qx "key=$key" "$TMP/gh-output"' \
   "an unpublished tip is built with its same-key candidates, oldest first"

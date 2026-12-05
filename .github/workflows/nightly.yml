@@ -1040,12 +1040,25 @@ jobs:
         run: bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
       - &checkout-build-ref
         name: Checkout build ref
+        id: checkout-build-ref
         if: steps.nightly-source.outputs.ok != 'true'
+        # A failed checkout gets one clean retry below: on 2026-12-05 an xfs stall on the runner work disk made git
+        # exit 128 ("unable to write new index file") in the nightly App Store shelf job.
+        continue-on-error: true
         uses: *a-checkout
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
+      - &checkout-build-ref-retry
+        name: Checkout build ref (once more, in a clean tree)
+        if: steps.checkout-build-ref.outcome == 'failure'
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: false
+          clean: true
 
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -2561,6 +2574,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref
+      - *checkout-build-ref-retry
       - *restore-pinned-bun
 
       - &setup-pinned-bun
@@ -2606,7 +2620,32 @@ jobs:
       - *github-token-for-git
       - *nightly-source-download
       - *nightly-source-unpack
-      - *checkout-build-ref
+      # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
+      - name: Checkout build ref
+        id: shelf-checkout
+        if: steps.nightly-source.outputs.ok != 'true'
+        continue-on-error: true
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: false
+      - name: Clear the half-made checkout before the retry
+        if: steps.shelf-checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::checkout failed (slow or full work disk); cleaning the workspace and retrying once"
+          df -h "$GITHUB_WORKSPACE" || true
+          sleep 20
+          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || true
+      - name: Checkout build ref (retry)
+        if: steps.shelf-checkout.outcome == 'failure'
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: false
+          clean: false
       - name: Install Linux build dependencies
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
@@ -2765,6 +2804,8 @@ jobs:
       - *nightly-source-unpack
       - &checkout-build-ref-2
         name: Checkout build ref
+        id: checkout-build-ref
+        continue-on-error: true
         if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
         with:
@@ -2772,6 +2813,7 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-3.md
           submodules: false
+      - *checkout-build-ref-retry
 
 
       - *wait-through-github-api-rate-l
@@ -2993,6 +3035,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref-2
+      - *checkout-build-ref-retry
 
 
       - *wait-through-github-api-rate-l
@@ -3743,6 +3786,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref
+      - *checkout-build-ref-retry
 
       - *legacy-route-shared-5
       - *select-xcode
@@ -3839,6 +3883,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref
+      - *checkout-build-ref-retry
 
       - &checkout-publication-tooling-a
         name: Checkout publication tooling at the workflow commit
@@ -6365,6 +6410,7 @@ jobs:
       deltas_dmg_release: ${{ steps.deltas-inputs.outputs.dmg_release }}
       deltas_appcast: ${{ steps.deltas-inputs.outputs.appcast }}
       deltas_min_system: ${{ steps.deltas-inputs.outputs.min_system }}
+      deltas_dmg_sha256: ${{ steps.deltas-inputs.outputs.dmg_sha256 }}
       left: ${{ steps.one-leave.outputs.superseded }}
       left_pending: ${{ steps.one-leave.outputs.pending }}
     env: &one-env
@@ -6688,6 +6734,13 @@ jobs:
         continue-on-error: true
         env: {GH_TOKEN: "${{ github.token }}", GH_BUDGET_WAIT_MAX_SECONDS: "0"}
         run: bash .publish-tooling/scripts/ci/timeout.sh 60 gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - name: Start the nearest bases and the notes fetch (no key, no token)
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        env:
+          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          NOTES_HEAD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          PUBLISHED_SHA: ${{ needs.decide.outputs.published_sha }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" bases-start
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-1.md
       - name: Notarize app ticket through final DMG
         if: ${{ !env.LEFT_SLOT }}
@@ -6745,6 +6798,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+      # The bundle size budget reads only the final DMG, so it runs beside the smoke and the delta wait; its
+      # verdict is reported after the feed (the "Bundle size budget" step below).
+      - name: Start the bundle size budget
+        if: ${{ !env.LEFT_SLOT }}
+        continue-on-error: true
+        env:
+          BUDGET_VARIANT: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
+          GH_DOWNLOAD_TOKEN: ${{ github.token }}
+        run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" size-budget -- bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
       - name: Launch smoke from a fresh home
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
@@ -6857,10 +6919,10 @@ jobs:
         if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true
         timeout-minutes: 5
-        env:
-          BUDGET_VARIANT: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
-          GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
+        run: |
+          # Ran beside the smoke and the delta wait ("Start the bundle size budget"); the deltas join read its
+          # status. A red budget fails this step, after the feed is out.
+          [ "${BUDGET_RESULT:-}" != failed ] || { echo "::error::the bundle size budget failed (its log is in the delta wait step)"; exit 1; }
       # Not the rolling-name DMG (note-32). Fed: no DMG, R2 has it. Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -6923,7 +6985,9 @@ jobs:
         run: |
           set -euo pipefail
           floor="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
+          tested="$(awk -v n="$NIGHTLY_DMG_IMMUTABLE" '$2 == n {print $1; exit}' tested/tested-arm64.sha256 2>/dev/null || true)"
           {
+            echo "dmg_sha256=$tested"
             echo "build=$NIGHTLY_BUILD"
             echo "dmg=$NIGHTLY_DMG_IMMUTABLE"
             echo "dmg_release=$NIGHTLY_DMG_RELEASE"
@@ -6941,6 +7005,34 @@ jobs:
       - name: Wipe this job's credentials and temp files
         if: always()
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
+
+  # Why: docs/ci/nightly-workflow-notes/2026-12-05-shadow-release-publisher.md
+  shadow-release-publisher:
+    needs: [decide, nightly-next-one]
+    if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next'
+    environment:
+      name: ${{ needs.decide.outputs.environment }}
+      deployment: false
+    runs-on: cmux-linux
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 60
+      - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          RUN_ID: ${{ github.run_id }}
+          SHADOW_DEPTH: "40"
+        run: python3 scripts/ci/shadow_release_publisher.py
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild.md
   # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
@@ -7290,7 +7382,20 @@ jobs:
         run: |
           input="$(mktemp -d "$RUNNER_TEMP/nightly-delta-input.XXXXXX")"
           echo "path=$input" >> "$GITHUB_OUTPUT"
+      # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
+      - name: Read the build's DMG from R2
+        id: r2-dmg
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          DMG_SHA256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
+          DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-r2.sh"
       - name: Download the build's DMG
+        if: steps.r2-dmg.outcome != 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cmux-nightly-variant-arm64

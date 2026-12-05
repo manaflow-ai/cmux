@@ -1,5 +1,6 @@
 import CmuxConversationCore
 import struct CmuxMobileModel.MacOfflineCopy
+import enum CmuxMobileModel.MacOfflineReason
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -301,9 +302,9 @@ public struct HomeConnectionStatus: Equatable, Sendable {
             self.canRetry = canRetry
         }
 
-        /// An offline Mac: the copy Workspaces shows, and no Retry.
+        /// An offline Mac: the copy and symbol Workspaces shows (the reason's, when the Mac gave one), and no Retry.
         init(offline copy: MacOfflineCopy) {
-            self.init(symbol: MacOfflineCopy.symbol, title: copy.title, message: copy.message, canRetry: false)
+            self.init(symbol: copy.symbol, title: copy.title, message: copy.message, canRetry: false)
         }
     }
 
@@ -317,9 +318,10 @@ public struct HomeConnectionStatus: Equatable, Sendable {
 
     /// Home's status, or nil while the list is live. `linkDown`: the Home Mac's link is neither
     /// connected nor connecting. `macOnline`: the account's presence for the Mac (nil: unknown).
-    /// `failed`: the last read failed. `retrying`: a retry runs.
+    /// `failed`: the last read failed. `retrying`: a retry runs. `macOfflineReason`: why the Mac
+    /// said it went offline (``MacOfflineReason``), for the offline Mac's words.
     public static func make(linkDown: Bool, macOnline: Bool?, failed: Bool, retrying: Bool,
-                            macName: String?) -> HomeConnectionStatus? {
+                            macName: String?, macOfflineReason: MacOfflineReason? = nil) -> HomeConnectionStatus? {
         // The Mac's name, or "your Mac" ("Your Mac" where it starts a sentence).
         let mac = macName ?? String(localized: "your Mac")
         let macAtStart = macName ?? String(localized: "Your Mac")
@@ -343,7 +345,7 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         let empty: Empty? = switch kind {
         case .macOffline:
             // Workspaces' words for the same Mac (``MacOfflineCopy``).
-            Empty(offline: MacOfflineCopy(macName: macAtStart, shows: .conversations))
+            Empty(offline: MacOfflineCopy(macName: macAtStart, shows: .conversations, reason: macOfflineReason))
         case .unreachable:
             Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Can't connect to \(mac)"),
                   message: String(localized: "\(macAtStart) is online, but this iPhone can't reach it."), canRetry: true)
@@ -359,6 +361,35 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     /// The connecting line when no rows show and no empty state applies.
     public static func connectingTitle(macName: String?) -> String {
         String(localized: "Connecting to \(macName ?? String(localized: "your Mac"))…")
+    }
+}
+
+/// The connection toast over Home's kept rows (``ConversationsHome``), in the states Workspaces'
+/// toast uses: nil shows none. With no rows kept, the empty state says it instead.
+///
+/// A pull to refresh shows its own wheel while its retry runs, so that retry adds no toast (Aziz,
+/// 2026-12-04, a pull on his iPhone: "pull tk refresh causes a duplicate reconnection spinner. when
+/// pull to refresh is specifcially used we must let it be the mechanism for indicsting connectinv
+/// rather then showing a new toast."). The toast keeps what it said before the pull: nothing over a
+/// live list, Offline over a dropped link, until the read answers. Every other retry (Retry on the
+/// toast, arriving at Home while it is not live) still says it reconnects.
+public enum HomeToast: Equatable, Sendable {
+    case reconnecting
+    case macOffline
+    case unreachable
+    case refreshFailed
+
+    public static func make(status: HomeConnectionStatus?, keptRowsShow: Bool, pulling: Bool) -> HomeToast? {
+        guard let status, keptRowsShow else { return nil }
+        if status.isRetrying, !pulling { return .reconnecting }
+        switch status.kind {
+        case .macOffline: return .macOffline
+        case .unreachable: return .unreachable
+        case .failed: return .refreshFailed
+        // Only a retry over a live list reads `connecting` (``HomeConnectionStatus/make``): a pull's
+        // wheel is all it shows; a retry the link's return started still says it reconnects.
+        case .connecting: return pulling ? nil : .reconnecting
+        }
     }
 }
 

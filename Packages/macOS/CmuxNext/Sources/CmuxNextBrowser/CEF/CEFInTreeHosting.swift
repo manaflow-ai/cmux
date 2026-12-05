@@ -350,12 +350,29 @@ final class CEFInTreeHosting {
         return InTreePageFocus.holdsTheKeyboard(container, in: window)
     }
 
+    /// cmux took the page's focus away (`CEFTab.setFocused(false)`, Chromium's `SetFocus(false)`): the page's view gives
+    /// up its window's first responder too (CMUX-1256). In tree Chromium's focus follows that responder, and a page that
+    /// kept it with its focus gone never got it back: a grant finds the view holding the keyboard and skips
+    /// (``viewHasTheKeyboard(_:)``), the focus model sees the responder in the page and asks nothing, and a press in it
+    /// changes no responder, so `becomeFirstResponder` never focuses it. The page's own Chromium window did this before
+    /// in-tree pages: it lost the key, and the next press made it key again.
+    /// Only `browser`'s own view gives it up: the pane's other tabs share the container, and a blur of a hidden tab
+    /// never takes the keyboard from the shown one.
+    func resignKeyboard(browser: Int32) {
+        guard let container, let window = container.window, let responder = window.firstResponder as? NSView,
+              let view = calls?.contentView(browser) ?? (browser == self.browser ? page : nil),
+              view.isDescendant(of: container),
+              responder === view || responder.isDescendant(of: view) else { return }
+        _ = FocusRoute(.system, "cmux took an in-tree page's focus").moveKeyboard(in: window, to: nil)
+    }
+
     /// Whether `browser`'s main-frame view (its `RenderWidgetHostViewCocoa`) is in the container and has its window's
     /// keyboard.
     func viewHasTheKeyboard(_ browser: Int32) -> Bool {
         guard page != nil, let container, let window = container.window,
+              let responder = window.firstResponder as? NSView,
               let view = calls?.contentView(browser), view.isDescendant(of: container) else { return false }
-        return window.firstResponder === view
+        return responder.isDescendant(of: view)
     }
 
     /// Gives `browser`'s page the keyboard on cmux's behalf (`CEFTab.grantFocus`): Chromium's focus call and the move of

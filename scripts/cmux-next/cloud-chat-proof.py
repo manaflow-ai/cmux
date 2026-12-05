@@ -192,11 +192,17 @@ START_LOGIN = ("--login", args.login) if args.login and claude_chat(args.agent) 
 CLAUDE_LOGIN_SETTING = ("cloud", "useMyClaudeLoginOnMyCloudMachines")
 CONFIG_DIR = None
 CONFIG_FILE = None
-if args.grant_claude_login:
+# A Codex chat's imported connection (below) is listed only from its route, which acpmux keeps beside the settings
+# file: the import daemon and the app must name the same one (codex_chatgpt_import.py). A DEV build left on its own
+# settings file reads routes from its own folder, never where the import wrote, so a Codex run gets a scratch file too.
+CODEX_IMPORTS = (not claude_chat(args.agent) and not args.cleanup_machine and not args.cleanup_tag
+                 and not args.paused_capture)
+if args.grant_claude_login or CODEX_IMPORTS:
     CONFIG_DIR = os.path.realpath(tempfile.mkdtemp(prefix="cmux-proof-config-"))
     CONFIG_FILE = Path(CONFIG_DIR, "cmux-next.json")
     CONFIG_FILE.touch(mode=0o600)
-    CONFIG_FILE.write_text(json.dumps({CLAUDE_LOGIN_SETTING[0]: {CLAUDE_LOGIN_SETTING[1]: True}}, indent=2) + "\n")
+    settings = {CLAUDE_LOGIN_SETTING[0]: {CLAUDE_LOGIN_SETTING[1]: True}} if args.grant_claude_login else {}
+    CONFIG_FILE.write_text(json.dumps(settings, indent=2) + "\n")
     ENV["CMUX_NEXT_CONFIG_FILE"] = str(CONFIG_FILE)
 BROWSER_PROOF_NONCE = secrets.token_hex(8)
 BROWSER_PROOF_URL = f"https://example.com/?cmux_browser_proof={BROWSER_PROOF_NONCE}"
@@ -250,7 +256,7 @@ evidence = {
     "agent": args.agent,
     "from_folder": bool(FOLDER_PROOF_DIR) and not args.empty_folder,
     "empty_folder": bool(args.empty_folder),
-    "claude_login": {"consent_granted": bool(CONFIG_FILE), "login": START_LOGIN[1] if START_LOGIN else None,
+    "claude_login": {"consent_granted": bool(args.grant_claude_login), "login": START_LOGIN[1] if START_LOGIN else None,
                      "cached": False},
     "prompt_sha256": hashlib.sha256(args.prompt.encode("utf-8")).hexdigest(),
     "prompt_bytes": len(args.prompt.encode("utf-8")),
@@ -939,11 +945,11 @@ launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
 # A Codex chat starts only on a Cloud-serving Codex connection ("No Cloud connection serves codex yet", runs
 # 45999014551 and 46040021553). Import the agent account's Codex login as a chatgpt-plan connection into a fresh
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.
-if (not claude_chat(args.agent) and not args.cleanup_machine and not args.cleanup_tag
-        and not args.paused_capture):
+if CODEX_IMPORTS:
     CODEX_IMPORT = codex_chatgpt_import.Import()
     started = time.monotonic()
-    imported = CODEX_IMPORT.prepare(Path(args.app).resolve(), CODEX_AUTH)
+    # The app's own settings file: the import writes the connection's route beside it, where the app's daemon reads.
+    imported = CODEX_IMPORT.prepare(Path(args.app).resolve(), CODEX_AUTH, CONFIG_FILE)
     record("import codex chatgpt connection", 1 if imported.get("error") else 0, "", imported.get("error", ""),
            elapsed_ms=round((time.monotonic() - started) * 1000), error_code=imported.get("error_code"),
            connection=imported.get("connection"))
@@ -1375,6 +1381,16 @@ if args.model_stub:
     if "stub-ready" not in said:
         kill_titled(stub_machine, args.tag)
         finish("fail: model stub on the machine")
+    # Right before the start: settings.json must still point Claude at the stub (proof_model_stub.keep_command; run
+    # 47475882771: the turn went to the Cloud edge with the made-up login, "401 OAuth access token is invalid").
+    stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
+    if claude_chat(args.agent) and stub_port:
+        keep = proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN)
+        k_code, k_out, k_err = cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", keep,
+                                    "--json", timeout=120)
+        k_said = parsed(k_out).get("stdout", "") if k_code == 0 else ""
+        record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
+               k_err if k_code else "")
 chat_started = time.monotonic()
 chat_deadline = chat_started + 600
 while True:  # bounded: the same start-chat again while its machine is still being made

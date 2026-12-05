@@ -481,6 +481,7 @@ impl Mux {
             remote_host: Default::default(),
             remote_agents: Default::default(),
             computer_use: Default::default(),
+            computer_use_reaper: Default::default(),
             input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),
