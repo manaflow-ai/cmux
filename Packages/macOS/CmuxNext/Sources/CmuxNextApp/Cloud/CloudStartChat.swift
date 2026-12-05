@@ -149,8 +149,14 @@ struct CloudStartChat {
             // The account may have changed while the machine connected: copy nothing then.
             try Self.checkAccount(account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines); _ = try await CloudChatEnv.deliver(start.envVars.compactMap(\.delivery), cwd: chat, machineID: machine.machineID, api: services.cloud.machineAPI, root: services.cloud.paths.root, cli: CloudCLICall(cli: services.bundledCLI), auth: services.cloud.auth, socket: { await services.machines.local.connection?.endpoint?.socketPath }) // the Cloud options' variables, before the agent starts
             let size = AgentPaneCloudStart.sizeText(machine.machine.size) // Remote approvals and GitHub login run in parallel beside the copy, awaited before the chat opens.
-            // The compose's prep of this machine (CloudComposePrep): its copy of this very folder and the agent warmed for its tab.
-            let adopted = await adoptedPrep(start, folder: folder, chat: chat, machine: machine.machineID)
+            // The compose's prep of this machine (CloudComposePrepLedger): its copy of this very folder and the agent warmed for its tab,
+            // awaited by the copy below, beside the approvals and GitHub login.
+            let reservation = start.reservationKey, uploadRoot = start.uploadRoot ?? folder.root, composePrep = services.agentTabs.pageChats.composePrep, machineID = machine.machineID
+            // task-owner: awaited below by the copy and the open; it only waits on the prep's own copy
+            let adoption = Task { @MainActor () -> CloudComposePrep.Adopted? in
+                guard let reservation, let composePrep else { return nil }
+                return await composePrep.adopt(reservation, uploadRoot: uploadRoot, chat: chat, machine: machineID)
+            }
             let copy: Copied = try await RemoteApprovalPreparations.owned({ [services] in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(machine.machineID, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(machine, plan.madeForStart ? .daemonSaidSafe : .checkStatus) { account == services.cloud.account }; await carry; return ready }) {
                 report(.init(name: "folder", folder: folderName, machine: name, size: size))
                 guard await CloudMoveFolder.isFolder(folder.root) else { throw CloudMoveFolder.Gone() } // removed while the machine came up
@@ -159,7 +165,7 @@ struct CloudStartChat {
                 // A refused git seed copies the folder with no question; a copy the machine's disk cannot hold ends the start with its reason (CloudSeedRefusal), Retry kept on this machine.
                 let copy: Copied
                 do {
-                    copy = try await copyFolder(folder, key: adopted?.copyKey ?? start.key, account: account, to: machine, cli: cli,
+                    copy = try await copyFolder(folder, key: await adoption.value?.copyKey ?? start.key, account: account, to: machine, cli: cli,
                                                 declined: { CloudMove.Failure(message: $0.tooLarge, code: $0.pageCode, retry: again) },
                                                 // Timed out or didn't launch: Retry copies again on this machine, into a new folder.
                                                 failed: { CloudMove.Failure(message: CloudMoveStrings.syncFailed(name, CloudStrings.errorText($0)), retry: again) }) {
@@ -185,15 +191,8 @@ struct CloudStartChat {
                 CloudMovedChats.Entry(machineID: machine.machineID, host: $0, session: "", harness: start.harness,
                                       localRoot: folder.root, localChat: chat, remoteFolder: copy.1.folder, remoteChat: copy.1.chat)
             }
-            return try await open(start, from: origin, on: machine, cwd: copy.1.chat, trusted: copy.1.sourceTrusted, tabKey: adopted?.tabKey ?? plan.tabKey, copy: entry, claudeAuth: claudeAuth, gateway: claudeAuth != .own && PersonalGateway.turnNeedsIt(credential: origin.connection) ? gateway : nil)
+            return try await open(start, from: origin, on: machine, cwd: copy.1.chat, trusted: copy.1.sourceTrusted, tabKey: await adoption.value?.tabKey ?? plan.tabKey, copy: entry, claudeAuth: claudeAuth, gateway: claudeAuth != .own && PersonalGateway.turnNeedsIt(credential: origin.connection) ? gateway : nil)
         } }
-    }
-
-    /// The compose's prep of `machine` a Send with a reservation takes for `folder` (``CloudComposePrep/adopt(_:uploadRoot:chat:machine:)``);
-    /// nil when it has none for them.
-    private func adoptedPrep(_ start: AgentPaneCloudStart, folder: CloudMoveFolder, chat: String, machine: String) async -> CloudComposePrep.Adopted? {
-        guard let reservation = start.reservationKey else { return nil }
-        return await services.agentTabs.pageChats.composePrep?.adopt(reservation, uploadRoot: start.uploadRoot ?? folder.root, chat: chat, machine: machine)
     }
 
     /// What a copy answers: the CLI's answer, the chat's folder and the copied folder on the machine, whether it copied now (false: an earlier copy under the key finished) and whether this Mac trusts the source.
@@ -261,11 +260,9 @@ struct CloudStartChat {
         let context = AppActionContext(services: services), daemon = machine.daemon, failure = CloudMove.Failure(message: CloudMoveStrings.notConnected(machine.machine.title), retry: .move(machineID: machine.machineID))
         let (seed, handOff) = AgentPaneSeedSource.handingOffDraft(start.seed(cwd: cwd)) { [services] in services.agentTabs.unsentDrafts.draft(forTab: services.agentTabs.resolve(origin.tab.id), machine: services.agentTabs.daemonListing(origin.tab)?.machineID) } queued: { [services] in services.agentTabs.unsentDrafts.queued(forTab: services.agentTabs.resolve(origin.tab.id), machine: services.agentTabs.daemonListing(origin.tab)?.machineID) }; seed.firstPromptHold = gitHubLogin?.firstPromptHold
         defer { handOff(false) }
-        // The chat's agent launch reads this choice (AgentTabs+RemoteStart): set before the tab exists, under the tab's key.
-        services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: machine.machineID, harness: start.harness, claudeAuth: claudeAuth)
-        // The prewarm's credential, read beside the tab's creation where the copied folder's trust rides the prewarm (CloudStartTrustBeside).
-        let sameAccount: @MainActor @Sendable () -> Bool = { [services, account = origin.account] in account == services.cloud.account }, read = CloudStartTrustBeside.reader(services.cloud.agentCredentials, choice: choice, machine: machine.machineID, harness: start.harness, model: start.model, sameAccount: sameAccount)
-        let prewarm = CloudAgentPrewarm.served(cwd: cwd, harness: start.harness, model: start.model, mode: start.mode, claudeAuth: claudeAuth, supports: { daemon.supports($0) }), early = CloudStartTrustBeside.begin(prewarm, workspaceKey: CloudMachineWorkspace.chatKey(tabKey: tabKey).rawValue, trusted: trusted, supports: { daemon.supports($0) }, endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink, permissionMode: services.agentTabs.startPermissionMode(), sameAccount: sameAccount, read: { try await read(tabKey) }) { [logger = services.cloud.logger] in logger.info("cloud start prewarm: \($0, privacy: .public)") }; defer { early?.cancel() }
+        // The chat's launch choice under the tab's key and its agent's early prewarm, its credential read beside the tab's creation (+Machine `beginPrewarm`).
+        let begun = beginPrewarm(choice, claudeAuth: claudeAuth, on: machine, cwd: cwd, harness: start.harness, model: start.model, mode: start.mode, tabKey: tabKey, trusted: trusted, account: origin.account, log: "cloud start prewarm")
+        let (prewarm, early, sameAccount, read) = (begun.prewarm, begun.early, begun.sameAccount, begun.read); defer { early?.cancel() }
         let inPlace = Self.frontsInPlace(origin.tab, workspace: CloudMachineWorkspace.chatKey(tabKey: tabKey).rawValue, services: services); let open = { (workspace: WorkspaceHandle) in try await services.agentTabs.openFirstPage(workspace: workspace, cwd: cwd, on: daemon, source: seed, mutationID: tabKey) }
         // The chat's own workspace, the chat its only tab: never the machine's first workspace and its starter terminal. The link can be down or drop under this (CloudMachineWorkspace.chatRelinked): it opens once more on the new link, under the same key.
         let (anchor, tab, opened) = try await CloudMachineWorkspace.chatRelinked(in: daemon.store, held: machine.linkHeld) {

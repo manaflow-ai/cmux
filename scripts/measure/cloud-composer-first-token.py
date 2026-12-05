@@ -12,7 +12,7 @@ from the Send (the app's own `cloud send to first token:` line, CloudSendTimelin
 Each run drives a running DEBUG (or CMUX_BENCH_HOOKS) build signed in to Cloud through its own CLI and control socket,
 with the composer's own verbs (`debug.agent_pane`: the actions a click or key runs, no focus taken): a new agent chat on
 this Mac, the folder picked (`pick_folder`, then the trust prompt's Trust), Cloud picked (`run_mode cloud`), `--think`
-seconds as a person types (the compose's reserve and prep run meanwhile, CloudComposePrep.swift), then Return
+seconds as a person types (the compose's reserve and prep run meanwhile, CloudComposePrepLedger.swift), then Return
 (`compose_send`). The app's log line is read from the unified log as it is written (`log stream`, info level, the app's
 pid), so nothing in the app changes for the bench.
 

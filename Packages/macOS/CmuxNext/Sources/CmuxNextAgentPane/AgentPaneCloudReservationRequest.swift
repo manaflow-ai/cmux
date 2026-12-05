@@ -161,7 +161,7 @@ extension AgentPaneModel {
 /// A compose's Send as it would go now (`cloud.prepareCompose`), checked by the pane that holds the compose's
 /// reservation: its folder passed the Send's own folder check (``AgentPaneCloudStart/checkedFolder(_:home:)``) and is
 /// the person's pick on this pane or the tab's own, so it is a folder the Send itself could copy without asking more.
-/// The App copies it to the reserved machine and warms the agent there (CloudComposePrep), and the Send adopts both.
+/// The App copies it to the reserved machine and warms the agent there (CloudComposePrepLedger), and the Send adopts both.
 public nonisolated struct AgentPaneCloudComposePrep: Equatable, Sendable {
     public let composeKey: String
     /// The chat's folder, as the check resolved it.

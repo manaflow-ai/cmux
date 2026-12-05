@@ -40,11 +40,13 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
         public let tabKey: String
     }
 
-    /// One prep's work: the intent, its reserved machine and the copy key the prep owns.
+    /// One prep's work: the intent, its reserved machine, the copy key the prep owns and the account it runs for
+    /// (``Steps/owner``).
     public struct Job: Sendable {
         public let intent: Intent
         public let machine: String
         public let copyKey: String
+        public let owner: String
     }
 
     /// The copied folder's chat path on the machine and whether this Mac trusts its source.
@@ -56,24 +58,35 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
         }
     }
 
-    /// The App's side: whether a prep may run now, the copy, and the agent prewarm. `copy` answers nil when it made no
-    /// copy (the Send copies as before). `warm` calls `replace` right before it starts a prewarm (the previous one ends
-    /// then) and answers how to cancel the one it started, or nil when it warmed nothing.
+    /// The App's side: whether a prep may run now, the signed-in account (a prep and its adoption are that account's
+    /// only), the copy, and the agent prewarm. `copy` answers nil when it made no copy (the Send copies as before).
+    /// `warm` calls `replace` right before it starts a prewarm (the previous one ends then) and answers how to cancel the
+    /// one it started, or nil when it warmed nothing. `clock` and `changed` are ``CloudFolderChanges``: whether anything
+    /// under the folder changed since the copy began.
     public struct Steps {
         public var allowed: @MainActor () -> Bool
+        public var owner: @MainActor () -> String
         public var copy: @MainActor (Job) async -> Copied?
         public var warm: @MainActor (Job, Copied, _ replace: @escaping @MainActor () -> Void) async -> (@MainActor () -> Void)?
         public var log: @MainActor (String) -> Void
+        public var clock: @MainActor () -> UInt64
+        public var changed: @MainActor (_ folder: String, _ since: UInt64) async -> Bool
 
-        public init(allowed: @escaping @MainActor () -> Bool, copy: @escaping @MainActor (Job) async -> Copied?,
+        public init(allowed: @escaping @MainActor () -> Bool, owner: @escaping @MainActor () -> String,
+                    copy: @escaping @MainActor (Job) async -> Copied?,
                     warm: @escaping @MainActor (Job, Copied, _ replace: @escaping @MainActor () -> Void) async -> (@MainActor () -> Void)?,
-                    log: @escaping @MainActor (String) -> Void) {
-            (self.allowed, self.copy, self.warm, self.log) = (allowed, copy, warm, log)
+                    log: @escaping @MainActor (String) -> Void,
+                    clock: @escaping @MainActor () -> UInt64 = { CloudFolderChanges.now() },
+                    changed: @escaping @MainActor (_ folder: String, _ since: UInt64) async -> Bool = { await CloudFolderChanges.changed($0, since: $1) }) {
+            (self.allowed, self.owner, self.copy, self.warm, self.log) = (allowed, owner, copy, warm, log)
+            (self.clock, self.changed) = (clock, changed)
         }
     }
 
     private struct Prep {
         var job: Job
+        /// The folder-change clock when the copy began (``Steps/clock``).
+        let since: UInt64
         var work: Task<Void, Never>?
         /// Whether the prewarm warmed the job's agent.
         var warmed = false
@@ -127,13 +140,24 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
     public func isCurrent(_ job: Job) -> Bool { preps[job.intent.composeKey]?.job.copyKey == job.copyKey }
 
     /// The prep a Send with reservation `composeKey` takes when it starts `chat` (uploading `uploadRoot`) on `machine`:
-    /// nil when there is none for them. The Send awaits a copy still under way here, so it never starts a second copy
-    /// beside it.
+    /// nil when there is none for them, for this account, or when its copy failed. The Send awaits a copy still under way
+    /// here, so it never starts a second copy beside it. A copy of a folder that changed after the copy began is not
+    /// taken: the Send copies the folder as it is now (the prep's copy under its key would never be copied again). A taken
+    /// prep leaves the ledger: the chat owns its copy and warm agent now.
     public func adopt(_ composeKey: String, uploadRoot: String, chat: String, machine: String) async -> Adopted? {
         guard let prep = preps[composeKey], prep.job.machine == machine, prep.job.intent.uploadRoot == uploadRoot,
-              prep.job.intent.folder == chat else { return nil }
+              prep.job.intent.folder == chat, prep.job.owner == steps.owner() else { return nil }
         if let work = prep.work { await work.value }
-        steps.log("the Send takes the prep's copy\(preps[composeKey]?.warmed != true ? "" : " and warm agent")")
+        guard let done = preps[composeKey], done.job.copyKey == prep.job.copyKey, done.copied != nil,
+              done.job.owner == steps.owner() else { return nil }
+        if await steps.changed(uploadRoot, done.since) {
+            steps.log("the folder changed after the prep's copy began; the Send copies it again")
+            if preps[composeKey]?.job.copyKey == prep.job.copyKey { release(composeKey) }
+            return nil
+        }
+        guard preps[composeKey]?.job.copyKey == prep.job.copyKey else { return nil }
+        steps.log("the Send takes the prep's copy\(done.warmed ? " and warm agent" : "")")
+        (preps[composeKey], machines[composeKey], intents[composeKey]) = (nil, nil, nil)
         return .init(copyKey: prep.job.copyKey, tabKey: Self.tabKey(copyKey: prep.job.copyKey))
     }
 
@@ -146,12 +170,13 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
     /// Copies `intent`'s folder to `machine` and warms its agent there. The same folder on the same machine keeps its
     /// copy: only another agent pick prewarms again.
     private func begin(_ intent: Intent, machine: String) {
-        let key = intent.composeKey
+        guard steps.allowed() else { return }
+        let key = intent.composeKey, owner = steps.owner()
         if var prep = preps[key], prep.job.machine == machine, prep.job.intent.uploadRoot == intent.uploadRoot,
-           prep.job.intent.folder == intent.folder {
+           prep.job.intent.folder == intent.folder, prep.job.owner == owner {
             guard prep.job.intent.agent != intent.agent else { return }
             let before = prep.work
-            prep.job = Job(intent: intent, machine: machine, copyKey: prep.job.copyKey)
+            prep.job = Job(intent: intent, machine: machine, copyKey: prep.job.copyKey, owner: owner)
             prep.warmed = false
             // task-owner: preps[key].work; cancelled by release/end, awaited by a Send's adopt
             prep.work = Task { [weak self] in
@@ -162,16 +187,15 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
             return
         }
         end(key)
-        let job = Job(intent: intent, machine: machine, copyKey: newKey())
-        preps[key] = Prep(job: job)
+        let job = Job(intent: intent, machine: machine, copyKey: newKey(), owner: owner)
+        preps[key] = Prep(job: job, since: steps.clock())
         // task-owner: preps[key].work; cancelled by release/end, awaited by a Send's adopt
         preps[key]?.work = Task { [weak self] in
             guard let self else { return }
             let began = ContinuousClock.now
             guard let copied = await self.steps.copy(job), !Task.isCancelled, self.isCurrent(job) else { return }
             preps[key]?.copied = copied
-            let took = began.duration(to: .now).components
-            self.steps.log("copied in \(took.seconds * 1000 + took.attoseconds / 1_000_000_000_000_000) ms")
+            self.steps.log("copied in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms")
             await self.warm(key)
         }
     }

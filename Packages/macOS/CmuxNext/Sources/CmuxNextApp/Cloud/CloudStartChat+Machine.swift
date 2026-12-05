@@ -169,6 +169,32 @@ extension CloudStartChat {
     }
 
     static func checked<T>(_ answer: (CloudMoveCLI.Answer, T)) throws -> T { try CloudMoveStrings.checked(answer) }
+
+    /// What ``beginPrewarm`` began: the agent's prewarm, its early start, and the account check and credential read its finish takes.
+    struct BegunPrewarm {
+        let prewarm: CloudAgentPrewarm?
+        let early: CloudStartTrustBeside.EarlyStart?
+        let sameAccount: @MainActor @Sendable () -> Bool
+        let read: CloudStartTrustBeside.Read
+    }
+
+    /// The chat's launch choice, set under `tabKey` before the tab exists (its agent launch reads it there, AgentTabs+RemoteStart), and its
+    /// agent's early prewarm for the chat workspace `tabKey` names, the credential read beside the tab's creation where the copied folder's
+    /// trust rides the prewarm (CloudStartTrustBeside, cmux#45953): a Send's own (``openUploaded``) and a compose's prep's (``CloudComposePrepLedger``).
+    func beginPrewarm(_ choice: CloudSetup.Choice, claudeAuth: AgentSessionAttachClient.ClaudeAuth?, on machine: CloudMachineSession, cwd: String?, harness: String?,
+                      model: String?, mode: String?, tabKey: String, trusted: Bool, account: [String?], log: String) -> BegunPrewarm {
+        services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: machine.machineID, harness: harness, claudeAuth: claudeAuth)
+        let daemon = machine.daemon
+        let sameAccount: @MainActor @Sendable () -> Bool = { [services] in account == services.cloud.account }
+        let read = CloudStartTrustBeside.reader(services.cloud.agentCredentials, choice: choice, machine: machine.machineID, harness: harness, model: model, sameAccount: sameAccount)
+        let prewarm = CloudAgentPrewarm.served(cwd: cwd, harness: harness, model: model, mode: mode, claudeAuth: claudeAuth, supports: { daemon.supports($0) })
+        let early = CloudStartTrustBeside.begin(
+            prewarm, workspaceKey: CloudMachineWorkspace.chatKey(tabKey: tabKey).rawValue, trusted: trusted, supports: { daemon.supports($0) },
+            endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink,
+            permissionMode: services.agentTabs.startPermissionMode(), sameAccount: sameAccount, read: { try await read(tabKey) }
+        ) { [logger = services.cloud.logger] in logger.info("\(log, privacy: .public): \($0, privacy: .public)") }
+        return .init(prewarm: prewarm, early: early, sameAccount: sameAccount, read: read)
+    }
 }
 
 /// The App's two steps of a Cloud compose's prep (``CloudComposePrepLedger``, which owns the keys, the order and what a
@@ -184,6 +210,7 @@ extension CloudComposePrepLedger where Agent == AgentPaneCloudComposePrep {
             allowed: { [weak services] in
                 services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false
             },
+            owner: { [weak services] in services.map { String(describing: $0.cloud.account) } ?? "" },
             copy: { [weak services] job in
                 guard let services else { return nil }
                 return await Self.copy(job, services: services)
@@ -215,6 +242,7 @@ extension CloudComposePrepLedger where Agent == AgentPaneCloudComposePrep {
     private static func copy(_ job: Job, services: AppServices) async -> Copied? {
         guard let binary = services.cloud.move.cli else { return nil }
         let account = services.cloud.account, log = services.cloud.logger, folderPath = job.intent.folder
+        guard String(describing: account) == job.owner else { return nil }
         guard let session = await Self.connected(job.machine, services: services), !Task.isCancelled, account == services.cloud.account else {
             log.info("cloud compose prep: the machine did not connect; nothing copied"); return nil
         }
@@ -237,29 +265,22 @@ extension CloudComposePrepLedger where Agent == AgentPaneCloudComposePrep {
     /// The early agent prewarm for the chat workspace the Send will open, with the start's own launch values.
     private static func warm(_ job: Job, copied: Copied, services: AppServices, replace: @MainActor () -> Void) async -> (@MainActor () -> Void)? {
         guard let session = services.machines.session(job.machine) else { return nil }
-        let intent = job.intent.agent, machine = job.machine, daemon = session.daemon, log = services.cloud.logger
+        let intent = job.intent.agent
         var start = AgentPaneCloudStart(task: "", cwd: intent.folder, harness: intent.harness, model: intent.model, key: job.copyKey)
         (start.mode, start.effort, start.account) = (intent.mode, intent.effort, intent.account)
         let choice = await services.cloud.setup.plannerReadiness(for: start).choice
         // A chat on the machine's own Claude login starts after the Send checks that login; nothing warms for it here.
         guard choice != .claudeMachineLogin, !Task.isCancelled else { return nil }
         let claudeAuth: AgentSessionAttachClient.ClaudeAuth? = choice.connectionID == nil && choice.claudeAuth == .team ? .team : nil
-        let tabKey = Self.tabKey(copyKey: job.copyKey), account = services.cloud.account
-        let sameAccount: @MainActor @Sendable () -> Bool = { [services] in account == services.cloud.account }
-        // The chat's agent launch reads this choice under the tab's key, as the Send's own start sets it (``CloudStartChat``).
-        services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: machine, harness: intent.harness, claudeAuth: claudeAuth)
-        let read = CloudStartTrustBeside.reader(services.cloud.agentCredentials, choice: choice, machine: machine, harness: intent.harness, model: intent.model, sameAccount: sameAccount)
-        let prewarm = CloudAgentPrewarm.served(cwd: copied.chat, harness: intent.harness, model: intent.model, mode: intent.mode, claudeAuth: claudeAuth, supports: { daemon.supports($0) })
-        guard CloudStartTrustBeside.appliesEarly(cwd: copied.chat, prewarm: prewarm != nil, supports: { daemon.supports($0) }) else {
-            log.info("cloud compose prep: the machine warms no agent before its tab; the Send warms it")
+        replace()
+        let begun = CloudStartChat(services: services).beginPrewarm(choice, claudeAuth: claudeAuth, on: session, cwd: copied.chat, harness: intent.harness, model: intent.model,
+                                                                     mode: intent.mode, tabKey: Self.tabKey(copyKey: job.copyKey), trusted: copied.trusted,
+                                                                     account: services.cloud.account, log: "cloud compose prep: agent prewarm")
+        guard let early = begun.early, CloudStartTrustBeside.appliesEarly(cwd: copied.chat, prewarm: begun.prewarm != nil, supports: { session.daemon.supports($0) }) else {
+            begun.early?.cancel()
+            services.cloud.logger.info("cloud compose prep: the machine warms no agent before its tab; the Send warms it")
             return nil
         }
-        replace()
-        let early = CloudStartTrustBeside.begin(
-            prewarm, workspaceKey: CloudMachineWorkspace.chatKey(tabKey: tabKey).rawValue, trusted: copied.trusted, supports: { daemon.supports($0) },
-            endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
-            permissionMode: services.agentTabs.startPermissionMode(), sameAccount: sameAccount, read: { try await read(tabKey) }
-        ) { [log] in log.info("cloud compose prep: agent prewarm \($0, privacy: .public)") }
-        return early.map { early in { early.cancel() } }
+        return { early.cancel() }
     }
 }
