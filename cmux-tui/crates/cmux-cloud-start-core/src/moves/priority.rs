@@ -33,6 +33,15 @@ pub enum At {
     Cloud,
 }
 
+/// The daemon namespace of a runtime session, paired with its bare `session` string.
+/// It can change on a move without changing the logical chat's identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RuntimeNamespace {
+    Local { daemon_id: String },
+    Cloud { account_scope: String, machine_id: String },
+}
+
 /// A Cloud plan's included slot and pooled-hour limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +85,8 @@ pub fn pool_hours(plan: Option<Plan>) -> Option<u32> {
 #[serde(rename_all = "camelCase", default)]
 pub struct Chat {
     pub session: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_namespace: Option<RuntimeNamespace>,
     pub title: String,
     pub priority: Priority,
     pub pin: Pin,
@@ -93,6 +104,8 @@ pub struct Chat {
 #[serde(rename_all = "camelCase")]
 pub struct Holder {
     pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_namespace: Option<RuntimeNamespace>,
     pub title: String,
 }
 
@@ -104,6 +117,7 @@ pub enum Admit {
     LitAfterReturn { returns: Vec<String> },
     Full { holders: Vec<Holder> },
     NoCloud,
+    AmbiguousSession,
 }
 
 /// The local chats to move and pause when this Mac goes away.
@@ -161,13 +175,35 @@ pub fn holds_slot(chat: &Chat) -> bool {
             || (chat.priority == Priority::Normal && chat.at == At::Cloud))
 }
 
-/// Decide whether `session` can become lit now.
+struct AmbiguousSession;
+
+fn find_chat<'a>(
+    chats: &'a [Chat],
+    session: &str,
+    runtime_namespace: Option<&RuntimeNamespace>,
+) -> Result<Option<(usize, &'a Chat)>, AmbiguousSession> {
+    let mut matches = chats.iter().enumerate().filter(|(_, chat)| {
+        chat.session == session
+            && runtime_namespace
+                .is_none_or(|namespace| chat.runtime_namespace.as_ref() == Some(namespace))
+    });
+    let first = matches.next();
+    if matches.next().is_some() { Err(AmbiguousSession) } else { Ok(first) }
+}
+
+/// Decide whether the uniquely identified bare `session` can become lit now.
 pub fn admit(slots: u32, chats: &[Chat], session: &str) -> Admit {
+    match find_chat(chats, session, None) {
+        Ok(target) => admit_for(slots, chats, target),
+        Err(AmbiguousSession) => Admit::AmbiguousSession,
+    }
+}
+
+fn admit_for(slots: u32, chats: &[Chat], target: Option<(usize, &Chat)>) -> Admit {
     if slots == 0 {
         return Admit::NoCloud;
     }
 
-    let target = chats.iter().enumerate().find(|(_, chat)| chat.session == session);
     if target.is_some_and(|(_, chat)| lit_intent(chat)) {
         return Admit::Lit;
     }
@@ -189,7 +225,11 @@ pub fn admit(slots: u32, chats: &[Chat], session: &str) -> Admit {
     let holders = selected
         .iter()
         .filter(|(_, chat)| lit_intent(chat))
-        .map(|(_, chat)| Holder { session: chat.session.clone(), title: chat.title.clone() })
+        .map(|(_, chat)| Holder {
+            session: chat.session.clone(),
+            runtime_namespace: chat.runtime_namespace.clone(),
+            title: chat.title.clone(),
+        })
         .collect();
     Admit::Full { holders }
 }
@@ -293,12 +333,16 @@ pub fn pauses_in_place(chats: &[Chat]) -> Vec<String> {
         .collect()
 }
 
-/// The button state for one chat, or none when the session is not present.
+/// The button state for one chat, or none when the bare session is missing or ambiguous.
 pub fn view(slots: u32, chats: &[Chat], session: &str) -> Option<View> {
-    let (index, chat) = chats.iter().enumerate().find(|(_, chat)| chat.session == session)?;
+    let target = find_chat(chats, session, None).ok()??;
+    Some(view_for(slots, chats, target))
+}
+
+fn view_for(slots: u32, chats: &[Chat], (index, chat): (usize, &Chat)) -> View {
     let selected = slot_indices(slots, chats);
     let selected_here = selected.iter().any(|&(held, _)| held == index);
-    Some(View {
+    View {
         priority: chat.priority,
         pin: chat.pin,
         at: chat.at,
@@ -309,7 +353,7 @@ pub fn view(slots: u32, chats: &[Chat], session: &str) -> Option<View> {
             && chat.pin != Pin::Local
             && lit_intent(chat)
             && !selected_here,
-    })
+    }
 }
 
 /// Why one chat's cloud control cannot change its place now. The JSON names are the control's
@@ -336,6 +380,8 @@ pub struct Blocked {
 pub struct ControlFacts {
     /// The chat the control is for.
     pub session: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_namespace: Option<RuntimeNamespace>,
     /// A Cloud account is signed in now.
     pub signed_in: bool,
     /// The app is still restoring a saved sign-in: it may yet be signed in, so nothing is blocked.
@@ -402,10 +448,14 @@ pub fn control(facts: &ControlFacts) -> Control {
         },
         (None, None) => None,
     };
-    let chat = facts.chats.iter().find(|chat| chat.session == facts.session);
-    let in_cloud = chat.is_some_and(|chat| chat.at == At::Cloud);
-    let keep = view(slots(plan), &facts.chats, &facts.session);
-    let mut control = match admit(slots(plan), &facts.chats, &facts.session) {
+    let target = match find_chat(&facts.chats, &facts.session, facts.runtime_namespace.as_ref()) {
+        Ok(target) if target.is_some() || facts.runtime_namespace.is_none() => target,
+        _ => return Control::default(),
+    };
+    let in_cloud = target.is_some_and(|(_, chat)| chat.at == At::Cloud);
+    let slots = slots(plan);
+    let keep = target.map(|target| view_for(slots, &facts.chats, target));
+    let mut control = match admit_for(slots, &facts.chats, target) {
         // A chat already in Cloud is never blocked: Only on This Mac must still bring it back.
         Admit::NoCloud if !in_cloud => {
             Control { blocked: Some(Blocked { why: BlockedWhy::NoPlan }), ..Control::default() }
@@ -494,6 +544,73 @@ mod tests {
         .unwrap();
         assert_eq!(facts.plan, Some(Plan::Plus));
         assert_eq!(facts.chats[0].pin, Pin::Auto);
+    }
+
+    #[test]
+    fn runtime_identity_separates_local_and_cloud_with_the_same_bare_session() {
+        let mut facts: ControlFacts = serde_json::from_value(serde_json::json!({
+            "session": "same-chat",
+            "signedIn": true,
+            "planKnown": true,
+            "plan": "trial",
+            "runtimeNamespace": { "kind": "local", "daemonId": "mac" },
+            "chats": [
+                { "session": "same-chat", "at": "cloud", "pin": "cloud", "title": "Cloud chat",
+                  "runtimeNamespace": { "kind": "cloud", "accountScope": "team", "machineId": "vm" } },
+                { "session": "same-chat", "at": "local",
+                  "runtimeNamespace": { "kind": "local", "daemonId": "mac" } }
+            ]
+        }))
+        .unwrap();
+        let local = control(&facts);
+        assert_eq!(local.keep.map(|keep| keep.at), Some(At::Local));
+        assert_eq!(
+            serde_json::to_value(local.holders).unwrap(),
+            serde_json::json!([{ "session": "same-chat", "title": "Cloud chat",
+                "runtimeNamespace": { "kind": "cloud", "accountScope": "team", "machineId": "vm" } }])
+        );
+        let cloud_namespace =
+            RuntimeNamespace::Cloud { account_scope: "team".into(), machine_id: "vm".into() };
+        facts.runtime_namespace = Some(cloud_namespace);
+        let cloud = control(&facts);
+        assert_eq!(cloud.keep.map(|keep| (keep.at, keep.lit)), Some((At::Cloud, true)));
+        assert_eq!(cloud.holders, None);
+
+        facts.plan = None;
+        assert_eq!(control(&facts).blocked, None);
+        facts.runtime_namespace = Some(RuntimeNamespace::Local { daemon_id: "mac".into() });
+        assert_eq!(control(&facts).blocked, Some(Blocked { why: BlockedWhy::NoPlan }));
+    }
+
+    #[test]
+    fn runtime_identity_never_falls_back_to_an_ambiguous_or_stale_route() {
+        let cloud_chat = |account_scope: &str, machine_id: &str| Chat {
+            at: At::Cloud,
+            runtime_namespace: Some(RuntimeNamespace::Cloud {
+                account_scope: account_scope.into(),
+                machine_id: machine_id.into(),
+            }),
+            ..chat("same-id")
+        };
+        let mut facts = ControlFacts {
+            session: "same-id".into(),
+            signed_in: true,
+            plan_known: true,
+            plan: Some(Plan::Plus),
+            chats: vec![cloud_chat("team-a", "vm-a"), cloud_chat("team-b", "vm-b")],
+            ..ControlFacts::default()
+        };
+        assert_eq!(control(&facts), Control::default());
+        assert_eq!(view(3, &facts.chats, "same-id"), None);
+        assert_eq!(admit(3, &facts.chats, "same-id"), Admit::AmbiguousSession);
+
+        facts.runtime_namespace = cloud_chat("team-a", "vm-b").runtime_namespace;
+        assert_eq!(control(&facts), Control::default());
+
+        facts.runtime_namespace = cloud_chat("team-a", "vm-a").runtime_namespace;
+        assert_eq!(control(&facts).keep.map(|keep| keep.at), Some(At::Cloud));
+        facts.chats.push(cloud_chat("team-a", "vm-a"));
+        assert_eq!(control(&facts), Control::default());
     }
 
     #[test]
@@ -623,8 +740,16 @@ mod tests {
             admit(2, &chats, "wanted"),
             Admit::Full {
                 holders: vec![
-                    Holder { session: "old".into(), title: "Older".into() },
-                    Holder { session: "new".into(), title: "new title".into() },
+                    Holder {
+                        session: "old".into(),
+                        runtime_namespace: None,
+                        title: "Older".into()
+                    },
+                    Holder {
+                        session: "new".into(),
+                        runtime_namespace: None,
+                        title: "new title".into()
+                    },
                 ]
             }
         );
