@@ -212,7 +212,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
     if CLOUD_V1_OFF {
-        eprintln!("cmux cloud start-chat is not available: start a Cloud chat from the chat composer");
+        eprintln!(
+            "cmux cloud start-chat is not available: start a Cloud chat from the chat composer"
+        );
         return Some(1);
     }
     if let Some(code) = fault::run_if_requested(&global, rest) {
