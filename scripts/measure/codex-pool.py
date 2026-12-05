@@ -489,7 +489,9 @@ class Arm:
         await a.stop()
         err_a2 = open(self.tmp / "upgrade-a2.err", "w")
         a2 = await self.spawn(9001, stderr=err_a2, codex=str(wrapper), extra_env=idle_env)
+        t_wake = time.monotonic()
         r = await a2.rpc("thread/resume", {"threadId": ta})
+        wake_ms = round((time.monotonic() - t_wake) * 1000)
         woke_on = server_of(err_a2)
         a2_turn = (await a2.turn(ta, self.next_marker())).get("status")
         t0 = time.monotonic()
@@ -498,7 +500,7 @@ class Arm:
         emit(self.name, "upgrade_drain", new_chat_on_new_server=new != old and new is not None,
              running_turn_on_old=a_turn, old_server_kept_through_turn=old_alive_during_turn,
              new_server_turn=b_turn, woken_chat_on_new_server=woke_on == new,
-             woken_thread=r["thread"]["id"] == ta, woken_turn=a2_turn,
+             woken_thread=r["thread"]["id"] == ta, woken_resume_ms=wake_ms, woken_turn=a2_turn,
              old_server_ended_after_idle_s=round(time.monotonic() - t0, 1) if not pid_of(old) else None)
         await a2.stop()
         await b.stop()
@@ -554,7 +556,8 @@ def main():
     p.add_argument("--arms", default="own,pool")
     p.add_argument("--unload-delay", type=int, default=1,
                    help="thread_unload_delay_secs (Codex's default is 60)")
-    p.add_argument("--unload-wait", type=float, default=3.0)
+    p.add_argument("--unload-wait", type=float, default=7.0,
+                   help="seconds after hibernate (a pooled server unloads after 5 s)")
     p.add_argument("--no-crash", dest="crash", action="store_false",
                    help="skip the kill -9 stages")
     p.add_argument("--no-upgrade", dest="upgrade", action="store_false",

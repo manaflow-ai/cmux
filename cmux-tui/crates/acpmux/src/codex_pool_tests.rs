@@ -335,3 +335,27 @@ fn an_upgraded_codex_is_another_server() {
     std::fs::rename(&new, &bin).unwrap();
     assert_ne!(before, fingerprint("codex", dir.path().to_str()));
 }
+
+#[test]
+fn a_resume_refused_while_another_server_holds_the_thread_is_sent_again() {
+    let mut rejoin = Rejoin::default();
+    let mut resume = json!({"id": 7, "method": "thread/resume", "params": {"threadId": "t"}});
+    rejoin.from_client(&mut resume);
+    let refused = json!({"id": 7, "error": {"code": -32600,
+                         "message": "thread t already has an active writer"}});
+    let (pass, _, _) = server(&mut rejoin, refused.clone());
+    assert!(!pass, "the chat does not see the refusal");
+    let due = rejoin.next_due().unwrap();
+    assert!(rejoin.due(due - std::time::Duration::from_millis(1)).is_empty());
+    let again = rejoin.due(due);
+    assert_eq!(again, vec![resume.clone()]);
+    // Answered the second time: the chat gets it.
+    let (pass, _, _) = server(&mut rejoin, json!({"id": 7, "result": {"thread": {"id": "t"}}}));
+    assert!(pass);
+    assert!(rejoin.next_due().is_none());
+    // Another error, or another method, goes to the chat at once.
+    let mut list = json!({"id": 8, "method": "thread/list", "params": {}});
+    rejoin.from_client(&mut list);
+    let (pass, _, _) = server(&mut rejoin, json!({"id": 8, "error": {"message": "active writer"}}));
+    assert!(pass);
+}

@@ -17,6 +17,14 @@
 use super::{OWN_ID, with_thread_env};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// How long a resume refused because another server still holds the thread (`already has an
+/// active writer`: the chat's last server, before it unloads the thread) is sent again: past
+/// Codex's default unload delay (60 s).
+pub const BUSY_WAIT: Duration = Duration::from_secs(90);
+/// How often it is sent again.
+pub const BUSY_EVERY: Duration = Duration::from_millis(250);
 
 /// What the chat is told of a turn the server's end cut short.
 pub const INTERRUPTED: &str = "The shared Codex app-server ended during this turn and was \
@@ -89,6 +97,10 @@ pub struct Rejoin {
     /// The relay's retry requests, to their thread.
     retries: HashMap<String, String>,
     next: u64,
+    /// Resumes to send again, when.
+    busy: Vec<(Instant, Value)>,
+    /// When each refused resume was first refused.
+    busy_since: HashMap<String, Instant>,
     /// How many turns were retried and how many failed, over the relay's life.
     pub retried: u64,
     pub failed: u64,
@@ -165,6 +177,21 @@ impl Rejoin {
             }
             let key = id.to_string();
             let Some(request) = self.requests.remove(&key) else { return true };
+            let writer_busy = msg
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .is_some_and(|m| m.contains("active writer"));
+            if writer_busy && request.get("method").and_then(Value::as_str) == Some("thread/resume")
+            {
+                let now = Instant::now();
+                let first = *self.busy_since.entry(key.clone()).or_insert(now);
+                if now.duration_since(first) < BUSY_WAIT {
+                    self.busy.push((now + BUSY_EVERY, request.clone()));
+                    self.requests.insert(key, request);
+                    return false;
+                }
+            }
+            self.busy_since.remove(&key);
             if request.get("method").and_then(Value::as_str) == Some("turn/start")
                 && let Some(tid) = request.pointer("/params/threadId").and_then(Value::as_str)
                 && self.turns.get(tid).is_some_and(|t| t.request.get("id") == Some(id))
@@ -227,6 +254,19 @@ impl Rejoin {
         true
     }
 
+    /// When the next refused resume is due again.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.busy.iter().map(|(at, _)| *at).min()
+    }
+
+    /// The refused resumes due by `now`, to send again.
+    pub fn due(&mut self, now: Instant) -> Vec<Value> {
+        let (due, later): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.busy).into_iter().partition(|(at, _)| *at <= now);
+        self.busy = later;
+        due.into_iter().map(|(_, msg)| msg).collect()
+    }
+
     /// The chat's thread `tid` ends its running turn as failed.
     fn fail(&mut self, tid: &str) -> Vec<Value> {
         let Some(turn) = self.turns.remove(tid) else { return Vec::new() };
@@ -284,6 +324,8 @@ impl Rejoin {
         let mut chat = Vec::new();
         self.alias.clear();
         self.retries.clear();
+        self.busy.clear();
+        self.busy_since.clear();
         self.resend = self.settings.keys().cloned().collect();
         let mut again: HashSet<String> = HashSet::new();
         let mut running: Vec<String> = self.turns.keys().cloned().collect();

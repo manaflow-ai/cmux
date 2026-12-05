@@ -68,6 +68,9 @@ pub const THREAD_ENV: &str = "ACPMUX_CODEX_POOL_THREAD_ENV";
 pub const SWITCH_ENV: &str = "ACPMUX_CODEX_POOL";
 /// A server with no loaded thread for this long ends.
 pub const SERVER_IDLE: Duration = Duration::from_secs(180);
+/// How long a pooled server keeps a thread no chat is subscribed to (Codex's default is 60 s).
+pub const UNLOAD_DELAY: Duration = Duration::from_secs(5);
+const UNLOAD_DELAY_KEY: &str = "thread_unload_delay_secs";
 /// Another [`SERVER_IDLE`] in seconds, in the launch's env (a measurement's drain).
 pub const SERVER_IDLE_ENV: &str = "ACPMUX_CODEX_POOL_SERVER_IDLE_SECS";
 /// How often the keeper asks the server for its loaded threads.
@@ -861,6 +864,7 @@ async fn relay(
             }
             continue;
         }
+        let busy_at = rejoin.next_due().map(tokio::time::Instant::from_std);
         tokio::select! {
             line = stdin.next_line() => {
                 let Ok(Some(line)) = line else { break };
@@ -886,6 +890,13 @@ async fn relay(
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => lost = true,
                     Some(Ok(_)) => {}
+                }
+            }
+            _ = tokio::time::sleep_until(busy_at.unwrap_or_else(tokio::time::Instant::now)), if busy_at.is_some() => {
+                for msg in rejoin.due(std::time::Instant::now()) {
+                    if ws.send(Message::Text(msg.to_string().into())).await.is_err() {
+                        lost = true;
+                    }
                 }
             }
             _ = term.recv() => break,
@@ -1093,8 +1104,14 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
     loop {
         // Codex listens on a fresh path; a crashed one leaves its socket file behind.
         let _ = std::fs::remove_file(socket);
-        let mut child = tokio::process::Command::new(program)
-            .args(launch)
+        let mut cmd = tokio::process::Command::new(program);
+        cmd.args(launch);
+        if !launch.iter().any(|a| a.contains(UNLOAD_DELAY_KEY)) {
+            // An unsubscribed thread is let go of soon, so another server (an upgrade's, another
+            // shard's) can take it when the chat wakes.
+            cmd.arg("-c").arg(format!("{UNLOAD_DELAY_KEY}={}", UNLOAD_DELAY.as_secs()));
+        }
+        let mut child = cmd
             .arg("--listen")
             .arg(format!("unix://{}", socket.display()))
             .stdin(std::process::Stdio::null())
