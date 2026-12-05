@@ -19,13 +19,11 @@
 #   move-trial.sh list
 #       what move-trial left: run folders, side copies, Cloud machines named mt-*. Exit 1 when any is left.
 #
-# The build (one commit, three binaries): a detached worktree of --ref (default origin/feat-cmux-next) from this
-# checkout; build-cmux-tui-client.sh builds that worktree's cmux-tui client set and build-acpmux.sh its acpmux (Cargo,
-# allowed by CMUX_FLEET_BUILD_TAG), handed to reload.sh as CMUX_TUI_CLIENT_LOCAL and CMUX_NEXT_ACPMUX_BIN, so no
-# published tree of an older commit is bundled (NIGHTLY 8e1a9c6 bundled cmux-tui and acpmux of 1755554b3, which lacked
-# cmux#74401). It fails unless the app's CMUXCommit, `cmux-tui --version`, `cmux --version` and `acpmux --version`
-# all name --ref, and --ref contains every --must-contain commit. DerivedData and Cargo targets are kept warm under
-# the root (shared/), removed after 7 days unused.
+# The build (one commit, three binaries): `cmux-ci build cmux --ref SHA` on the build fleet, never on this Mac (a shared
+# interactive Mac filled to 100% when an earlier version compiled here); the run downloads the app with
+# `cmux-ci artifact`. It fails unless the app's CMUXCommit, `cmux-tui --version`, `cmux --version` and `acpmux
+# --version` all name --ref, and --ref contains every --must-contain commit. shared/ (caches of the old local build)
+# is removed by the reaper after 7 days unused.
 #
 # Sign-in: `cmux auth handoff mint` in the Mac's NIGHTLY, `redeem` in the copy (a new session of the same account,
 # never a copied token). Agent logins: the copy's chats use the Mac account's own harness logins, as any app there
@@ -187,48 +185,36 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# --- build: the app, cmux-tui and acpmux of one commit ------------------------------------------------------------
+# --- build: the app, cmux-tui and acpmux of one commit, on the build fleet -----------------------------------------
+# Nothing is compiled on this Mac: a shared interactive Mac filled to 100% when run 3 (2026-12-05, 05:11-06:02Z) built
+# Cargo and Xcode here. `cmux-ci build cmux` builds the commit on a fleet worker, this run waits for it and downloads
+# the app into its run folder; verify_versions still fails the run unless every bundled binary names --ref.
 build_at() {
-  local src="$run_dir/src" tag="mt${ref:0:7}" log="$run_dir/out/build.log" sub client acp
-  mkdir -p "$run_dir/app"
-  git -C "$repo" worktree prune
-  git -C "$repo" worktree add -q --detach "$src" "$ref" || return 1
-  if [[ "$(git -C "$src" config --bool core.sparseCheckout 2>/dev/null)" == true ]]; then
-    git -C "$src" sparse-checkout disable || return 1
-  fi
-  for sub in ghostty ghostty-next; do
-    grep -q "path = $sub\$" "$src/.gitmodules" 2>/dev/null || continue
-    git -C "$src" submodule update --init --depth 1 "$sub" >>"$log" 2>&1 || return 1
-  done
-  if [[ ! -f "$src/GhosttyKit.xcframework/Info.plist" && -x "$src/scripts/download-prebuilt-ghosttykit.sh" ]]; then
-    (cd "$src" && ./scripts/download-prebuilt-ghosttykit.sh) >>"$log" 2>&1 || return 1
-  fi
-  export CMUX_FLEET_BUILD_TAG="move-trial" CMUX_TUI_CLIENT_TARGET_DIR="$root/shared/cargo-client"
-  export CMUX_NEXT_ACPMUX_TARGET_DIR="$root/shared/cargo-acpmux"
-  # The web bundles need node 22.18+; a shared Mac's ssh or nohup shell may have none on PATH (the first run on
-  # 2026-12-05 failed there after 40 min). The repo's own .node-version goes into the run root's tool cache
-  # (ensure-setup-node.sh: nodejs.org tarball checked against SHASUMS256.txt), never into the Mac's own PATH.
-  if ! command -v node >/dev/null 2>&1 \
-    || ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)'; then
-    local nv nodebin
-    nv="$(cat "$src/.node-version")"
-    nodebin="$(RUNNER_TOOL_CACHE="$root/shared/tool-cache" GITHUB_PATH="$run_dir/out/node-path" \
-      "$src/scripts/ci/ensure-setup-node.sh" "$nv" >>"$log" 2>&1 && tail -n 1 "$run_dir/out/node-path")" || return 1
-    export PATH="$nodebin:$PATH"
-    say "node $(node --version) from $nodebin"
-  fi
-  say "building the cmux-tui client set at ${ref:0:12}"
-  client="$(cd "$src" && nice -n 10 ./scripts/cmux-next/build-cmux-tui-client.sh --print-path 2>>"$log")" || return 1
-  say "building acpmux at ${ref:0:12}"
-  (cd "$src" && nice -n 10 ./scripts/cmux-next/build-acpmux.sh) >>"$log" 2>&1 || return 1
-  acp="$(cd "$src" && ./scripts/cmux-next/build-acpmux.sh --cached-only --print-path 2>>"$log")" || return 1
-  say "building the app at ${ref:0:12} ($config)"
+  local tag="mt${ref:0:7}" log="$run_dir/out/build.log" out job zip found
+  mkdir -p "$run_dir/app" "$run_dir/out"
   local cfg=(); [[ "$config" == release ]] && cfg=(--release)
-  (cd "$src" && CMUX_TUI_CLIENT_LOCAL="$client" CMUX_NEXT_ACPMUX_BIN="$acp" CMUX_DEV_BACKEND_MODE=local \
-    CMUX_STRINGS_BEST_EFFORT=1 CMUX_RELOAD_NATIVE_ARCH=1 CMUX_RELOAD_NO_GLOBAL_CLI_LINKS=1 \
-    nice -n 10 ./scripts/reload.sh --tag "$tag" --prod-auth ${cfg[@]+"${cfg[@]}"} --no-global-cli-links \
-    --build-only --keep-app "$run_dir/app/cmux move trial.app" \
-    --derived-data "$root/shared/DerivedData-$config") >>"$log" 2>&1 || return 1
+  say "queueing the fleet build of ${ref:0:12} ($config)"
+  out="$(cmux-ci build cmux --ref "$ref" --tag "$tag" ${cfg[@]+"${cfg[@]}"} \
+    --reason "move-trial: build on the fleet, run the trial on this Mac" 2>>"$log")" || return 1
+  printf '%s\n' "$out" >>"$log"
+  job="$(printf '%s\n' "$out" | /usr/bin/python3 -c 'import json, sys
+for line in reversed(sys.stdin.read().splitlines()):
+    try:
+        j = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(j, dict) and j.get("id"):
+        print(j["id"]); break')"
+  [[ -n "$job" ]] || return 1
+  say "fleet build job $job (cmux-ci status $job)"
+  cmux-ci wait "$job" >>"$log" 2>&1 || return 1
+  zip="$run_dir/out/app.zip"
+  cmux-ci artifact "$job" "$zip" >>"$log" 2>&1 || return 1
+  /usr/bin/ditto -x -k "$zip" "$run_dir/out/unzip" || return 1
+  found="$(find "$run_dir/out/unzip" -maxdepth 3 -name '*.app' -type d | head -1)"
+  [[ -n "$found" ]] || return 1
+  mv "$found" "$run_dir/app/cmux move trial.app" || return 1
+  rm -rf "$run_dir/out/unzip" "$zip"
   [[ -d "$run_dir/app/cmux move trial.app" ]]
 }
 
@@ -247,10 +233,10 @@ verify_versions() { # APP: every version surface names $ref
   return "$ok"
 }
 
-# The build needs about 15 GiB (DerivedData, Cargo targets); on a shared Mac it waits rather than fill the disk.
+# The download and the side copy need a few GiB; on a shared Mac the run waits rather than fill the disk.
 free_gib="$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')"
-[[ "$free_gib" -ge "${MOVE_TRIAL_MIN_FREE_GIB:-20}" ]] \
-  || die "only $free_gib GiB free on $(hostname -s) (floor ${MOVE_TRIAL_MIN_FREE_GIB:-20} GiB): reclaim first (cmux-disk keepup --apply)" 3
+[[ "$free_gib" -ge "${MOVE_TRIAL_MIN_FREE_GIB:-8}" ]] \
+  || die "only $free_gib GiB free on $(hostname -s) (floor ${MOVE_TRIAL_MIN_FREE_GIB:-8} GiB): reclaim first (cmux-disk keepup --apply)" 3
 if ! build_at; then
   tail -n 60 "$run_dir/out/build.log" | sed 's/^/MT build: /'
   die "build at $ref" 3
