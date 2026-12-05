@@ -130,13 +130,20 @@ public final class PerfDashboardSampler {
             },
         ]
 
-        let timer = DispatchSource.makeTimerSource(queue: core.queue)
-        timer.schedule(deadline: .now() + 1, repeating: 1.0, leeway: .milliseconds(50))
-        timer.setEventHandler { core.sample() }
-        timer.resume()
-        self.timer = timer
+        self.timer = Self.makeTimer(core)
         core.event("perf.start", "")
         log.notice("perf dashboard: sampling to \(url.absoluteString, privacy: .public)")
+    }
+
+    /// The once-a-second timer on the core's queue. Made outside the main actor: a handler written
+    /// in `start` took the main actor's isolation with it, and the first tick on the core's queue
+    /// failed that check and ended the app (every launch with the switch on, 2026-12-04).
+    private nonisolated static func makeTimer(_ core: PerfDashboardCore) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: core.queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1.0, leeway: .milliseconds(50))
+        timer.setEventHandler { @Sendable in core.sample() }
+        timer.resume()
+        return timer
     }
 
     private func stop() {
