@@ -24,6 +24,12 @@ enum ChatListEngine {
         return false
         #endif
     }
+
+    /// `steady-trust`: a SwiftUI row's cell takes the height measured off screen and never measures
+    /// itself on its first show (less work while scrolling). Otherwise the first show checks it.
+    static var trustsMeasures: Bool {
+        UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "steady-trust"
+    }
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads

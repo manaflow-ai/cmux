@@ -195,18 +195,26 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// laid out at it and its cell does not measure itself when it shows.
     func seed(_ id: String, revision: Int, fold: Int, height: CGFloat, width: CGFloat) {
         measured[id, default: RowHeights()].record(Measured(revision: revision, fold: fold, width: width, height: height))
+        if checksSeeds { seeded.insert(id) }
     }
+
+    /// Rows laid out at a seeded height no cell has measured yet. While `checksSeeds`, such a row's
+    /// cell still measures itself the first time it shows: a seed that was off is corrected there
+    /// (and counted), instead of the row drawing at a wrong height.
+    private var seeded: Set<String> = []
+    var checksSeeds = false
 
     /// Drops heights of rows no longer in the transcript.
     func retainMeasured(_ ids: Set<String>) {
         measured = measured.filter { ids.contains($0.key) }
+        if !seeded.isEmpty { seeded.formIntersection(ids) }
     }
 
     /// The height a cell measured for this row's current revision at this width, if any:
     /// a cell showing it again needs no SwiftUI sizing pass.
     func knownHeight(of id: String) -> (height: CGFloat, width: CGFloat)? {
         guard let row = index[id], row < items.count, let known = measured[id]?.height(fold: items[row].fold),
-              known.revision == items[row].revision else { return nil }
+              known.revision == items[row].revision, !seeded.contains(id) else { return nil }
         return (known.height, known.width)
     }
 
@@ -350,6 +358,15 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         guard let shown = (preferred as? ChatRowAttributes)?.shown, shown.revision == item.revision, shown.fold == item.fold,
               measuresSettle(item) else {
             return abs(preferred.size.height - heights[row]) > 0.25
+        }
+        if seeded.remove(item.id) != nil {
+            // The first cell to show a seeded row measured it: how far off the seed was.
+            let off = abs(preferred.size.height - heights[row])
+            ChatPerfSignal.count("chat.seedChecked")
+            if off > 0.5 {
+                ChatPerfSignal.count("chat.seedMiss")
+                ChatPerfSignal.count("chat.seedMissPt", Double(off))
+            }
         }
         measured[item.id, default: RowHeights()].record(Measured(revision: item.revision, fold: item.fold, width: width,
                                                                  height: preferred.size.height))
@@ -641,6 +658,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var committedTurns: Set<String> = []
     /// Steady: turns built but not in the list yet.
     private(set) var steadyWaitingTurns = 0
+    /// Steady: turns that waited `steadyWaitSeconds` with nothing going in are put in as they are
+    /// (rows without a height at their estimates, as the classic core does): a row that cannot be
+    /// measured must not hold older history back.
+    private var steadyWaitCheck: Task<Void, Never>?
+    private var steadyForcesWaiting = false
+    static let steadyWaitSeconds: Double = 2.5
     /// Steady: the visible row the layouts around the reader were last warmed at.
     private var steadyWarmedAt = Int.min / 2
     /// Steady: rows put in on the first reload whatever their heights cost (what opens on screen).
@@ -723,6 +746,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
         if let steady {
+            layout.checksSeeds = !ChatListEngine.trustsMeasures
             steady.attach(to: collectionView)
             steady.context = { [weak lookup] in lookup?.context }
             steady.width = { [weak layout] in layout?.columnWidth ?? 0 }
@@ -1485,7 +1509,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let shownBefore = firstCommitted.map { index >= $0 } ?? false
             if !shownBefore {
                 let primes = opens && (rowsIn < Self.steadyPrimeRows || heightIn < screen * 2)
-                guard primes || turn.unready.isEmpty else { break }
+                guard primes || turn.unready.isEmpty || steadyForcesWaiting else { break }
             }
             boundary = index
             if opens {
@@ -1571,6 +1595,25 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         committedTurns = Set(staged[boundary...])
         steadyWaitingTurns = boundary
+        steadyForcesWaiting = false
+        if boundary == 0 {
+            steadyWaitCheck?.cancel()
+            steadyWaitCheck = nil
+        } else if steadyWaitCheck == nil {
+            let waitingAt = boundary
+            steadyWaitCheck = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(Self.steadyWaitSeconds))
+                guard !Task.isCancelled, let self else { return }
+                self.steadyWaitCheck = nil
+                guard self.steadyWaitingTurns > 0 else { return }
+                // Nothing went in for the whole wait: put the waiting turns in as they are.
+                if self.steadyWaitingTurns >= waitingAt {
+                    self.steadyForcesWaiting = true
+                    ChatPerfSignal.count("chat.forcedIn")
+                }
+                self.reload()
+            }
+        }
         return (ids, items, boundary)
     }
 
