@@ -3312,6 +3312,12 @@ def measure(repo: Path, base: str, head: str) -> tuple[list[tuple[Rule, list[Add
     if diff.strip() and not changes:
         warnings.append(("guardrails", "could not read this push's diff, so no rule ran on it (fail open); tell the "
                          "Performance Lead (PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | head"))
+    elif diff_proc.returncode:
+        # A diff that dies partway (a partial clone's blob fetch failing) parses to the files it printed: the rules
+        # would run on a part of the push and a whole-tree count (--sites) would read as debt paid down.
+        warnings.append(("guardrails", f"could not read all of this push's diff (git diff exited {diff_proc.returncode}),"
+                         " so the rules ran on part of it (fail open); retry the push, or tell the Performance Lead "
+                         "(PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | tail"))
     paths = sorted(changes)
     late = [p for p in paths if p not in set(early)]  # none unless git lists a path one way only
     if late:
@@ -3671,7 +3677,8 @@ def tree_sites(repo: Path, head: str, rule_id: str) -> list[str]:
     sites = [f"{h.path}:{h.number}: {h.text.strip()}" for rule, hits in refusals if rule.id == rule_id for h in hits]
     sites += [f"{h.path}:{h.number}: {h.text.strip()}" for rule, hits in found if rule.id == rule_id
               for h in hits if getattr(h, "warn", False) and not (isinstance(h, NetHit) and h.additive and h.excess <= 0)]
-    return sorted(sites)
+    # Numeric line order: File.swift:34 before File.swift:161.
+    return sorted(sites, key=lambda site: (site.split(":", 2)[0], int(site.split(":", 2)[1]), site))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -3685,6 +3692,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sites", metavar="RULE",
                         help="print every site of RULE in HEAD's whole tree and their count (base debt included)")
     args = parser.parse_args(argv)
+    if args.sites and (args.main_thread_counts or args.base or args.list):
+        parser.error("--sites judges HEAD's whole tree: it takes no --base, --list or --main-thread-counts")
     if args.main_thread_counts:
         repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         print(json.dumps(main_thread_counts(repo, args.main_thread_counts), indent=2))

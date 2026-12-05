@@ -298,6 +298,32 @@ class BlockingRuleTests(unittest.TestCase):
         self.assertIn("guardrails --sites: no count", str(raised.exception))
         self.assertIn("could not read", str(raised.exception))
 
+    def test_sites_fails_closed_when_the_diff_stops_partway(self):
+        # A partial clone's blob fetch can fail mid-diff: git prints some files, then exits 128.
+        real = guardrails.subprocess.Popen
+        def dies_partway(cmd, *args, **kwargs):
+            if cmd[:1] == ["git"] and "-U0" in cmd:
+                cmd = ["sh", "-c", '"$@"; exit 128', "sh", *cmd]
+            return real(cmd, *args, **kwargs)
+        with mock.patch.object(guardrails.subprocess, "Popen", dies_partway), \
+                self.assertRaises(SystemExit) as raised:
+            self.sites_with("RULES", new=guardrails.RULES)
+        self.assertIn("guardrails --sites: no count", str(raised.exception))
+        self.assertIn("git diff exited 128", str(raised.exception))
+
+    def test_sites_sorts_lines_by_number(self):
+        # Line 2 before line 11 (a string sort would put "11" first).
+        self.write(f"{UI}/Old.swift", "func load() {\n    try? Data(contentsOf: url)\n" + "\n" * 8
+                   + "    try? Data(contentsOf: url)\n}\n")
+        self.commit("a second old site at line 11")
+        sites = self.sites_with("RULES", new=guardrails.RULES)
+        self.assertEqual([s.split(":")[1] for s in sites], ["2", "11"])
+
+    def test_sites_refuses_other_modes(self):
+        for extra in (["--base", "HEAD"], ["--list"], ["--main-thread-counts"]):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                guardrails.main(["--sites", "main-blocking", *extra])
+
     def test_sites_fails_closed_when_the_generic_signature_context_fails(self):
         with self.assertRaises(SystemExit) as raised:
             self.sites_with("generic_signature_context", side_effect=RuntimeError("context bug"))
