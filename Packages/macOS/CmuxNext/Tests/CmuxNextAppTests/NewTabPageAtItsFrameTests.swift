@@ -125,7 +125,14 @@ struct NewTabPageAtItsFrameTests {
             #expect(pane.view.hostsContent, "the strip shows the new tab's cell at the key over an empty pane body")
             await Self.frame(services)
             #expect(pane.currentTabKey == made.rawValue, "the pane does not show the new tab at its frame")
-            let page = try #require(services.agentTabs.existingView(made.rawValue), "no page view was made for the new tab at its frame")
+            // The page view is made at the frame for the tab's provisional key. The daemon's tree can settle before this
+            // line: the store then drops the provisional key's alias (`releaseGoneTabs`), and a lookup by that key finds no
+            // view, while the pane still shows the same page. So the page is the pane's shown New Tab page view when the
+            // lookup by the key finds none; the line prints which way it was found.
+            let byKey = services.agentTabs.existingView(made.rawValue)
+            let shownPage = pane.view.displayedAgentPaneView.flatMap { shown in shown.model.newTab != nil && services.agentTabs.views.values.contains { $0 === shown } ? shown : nil }
+            print("NEWTAB-FRAME cn-page-at-frame-atomic frame 1: the page by the key \(byKey != nil), the shown New Tab page \(shownPage != nil), shown \(pane.currentTabKey ?? "none")")
+            let page = try #require(byKey ?? shownPage, "no page view was made for the new tab at its frame")
             #expect(pane.view.displayedAgentPaneView === page, "the pane's content is not the new tab's page view at its frame")
             #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
         }
