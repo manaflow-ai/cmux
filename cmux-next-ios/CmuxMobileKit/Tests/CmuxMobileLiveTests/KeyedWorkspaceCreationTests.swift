@@ -29,8 +29,10 @@ import Testing
         /// The Mac starts a tab's chat from its first message (`agent-session-start-app-tab-v1`);
         /// without it the phone starts the chat first, then makes the workspace.
         var appTabStart = true
-        /// Lists answered before the next one drops the link (nil: none drops).
-        var listsBeforeDrop: Int?
+        /// The first list after a tab is made drops the link (the list a create reads its new
+        /// workspace from); background lists before it are answered.
+        var dropListAfterTab = false
+        private var tabMade = false
 
         var created: [(key: String, id: Int, tab: Bool)] { lock.withLock { workspaces } }
         var sent: [[String: Any]] { lock.withLock { lines } }
@@ -87,9 +89,11 @@ import Testing
                 default:
                     replyBody = #""ok":true,"data":{}"#
                 }
-                if cmd == "list-workspaces", let left = listsBeforeDrop {
-                    if left == 0 { listsBeforeDrop = nil; return .drop }
-                    listsBeforeDrop = left - 1
+                if cmd == "new-conversation-tab", dropListAfterTab { tabMade = true }
+                if cmd == "list-workspaces", dropListAfterTab, tabMade {
+                    dropListAfterTab = false
+                    tabMade = false
+                    return .drop
                 }
                 if dropAfterApplying.remove(cmd) != nil { return .drop }
                 return line(replyBody)
@@ -338,7 +342,7 @@ import Testing
         #expect(daemon.created.isEmpty)
         // Retry 1: the replay finds that workspace gone, so a new one is made with its tab; the
         // list after it (its second) drops the link.
-        daemon.listsBeforeDrop = 1
+        daemon.dropListAfterTab = true
         let lost = try await creationFailure {
             try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(500))
         }
@@ -359,7 +363,7 @@ import Testing
         let daemon = FakeDaemon()
         daemon.appTabStart = false
         let (backend, _) = try await connected(daemon, rebinds: false)
-        daemon.listsBeforeDrop = 0
+        daemon.dropListAfterTab = true
         let asked = request()
         let failure = try await creationFailure {
             try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(500))
