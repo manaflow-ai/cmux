@@ -28,6 +28,7 @@ import { setDeviceChats } from "../newtab/deviceChats";
 import { setRecentlyClosed } from "../newtab/recentlyClosed";
 import { setNowPlaying } from "../newtab/nowPlaying";
 import { setAttentionTabs } from "../needsYou/attentionTabs";
+import { shareChanged } from "../share/shareChanges";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
@@ -37,8 +38,8 @@ import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
 import {
   drawPaneSnapshot,
-  type PendingPaneDraw,
   drawsAtOnce,
+  type PendingPaneDraw,
   keepDrawnMembers,
   KeptMembers,
 } from "../paneSnapshotLane";
@@ -75,10 +76,10 @@ import { perfReporter } from "../perfReporter";
 import { frameTally } from "../conversation/frameTally";
 import { reconciledProject } from "../newtab/startHint";
 import { streamingRow, streamingRowBlocked } from "../streamingRow";
-import { liveToolOutput, toolOutputOnly, sameButRows } from "../liveToolOutput";
-import { liveThought, thoughtOnly, thoughtMiss } from "../liveThought";
+import { liveToolOutput, sameButRows, toolOutputOnly } from "../liveToolOutput";
+import { liveThought, thoughtMiss, thoughtOnly } from "../liveThought";
 import { changeHidden } from "../drawnRows";
-import { callOnly, liveCallLine, setLiveLine, callMiss, callOnlyMiss, setOpenRows } from "../liveCallLine";
+import { callMiss, callOnly, callOnlyMiss, liveCallLine, setLiveLine, setOpenRows } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
 import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
@@ -838,6 +839,9 @@ export function paneSnapshotEffect({
     },
     applyAttentionTabs(tabs) {
       setAttentionTabs(tabs);
+    },
+    applyShareChanged(session) {
+      shareChanged(session);
     },
     applyLinkPlaces(places) {
       setLinkPlaces(places);
