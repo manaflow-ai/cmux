@@ -1310,8 +1310,8 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
 /// codex-acp's config option for the fast (priority) service tier.
 pub const FAST_MODE_OPTION: &str = "fast-mode";
 
-/// `session/new`'s `_meta.acpmux`: name, harness, policy, model, effort,
-/// preset, env and peer. On a peer (a cloud VM) a policy that does not ask is
+/// `session/new`'s `_meta.acpmux`: name, harness, tags (the interactive class,
+/// [`PRIORITY_TAG`]), policy, model, effort, preset, env and peer. On a peer (a cloud VM) a policy that does not ask is
 /// left out: a peer refuses one from a remote connection, and the VM's own
 /// default (its config.json) applies; `ask` (the spawn floor) is still sent.
 pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
@@ -1354,10 +1354,8 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
 /// class every Chief session asks for: its turns, its compactor, its subagents (local or on a
 /// Cloud peer) and its inbox. acpmux reads `_meta.acpmux.tags.priority` at create
 /// (`asked_tag`), so the first start already runs at it, and every restart and resume keeps it.
-/// Without it acpmux started each one `background` (the class of anything no person created),
-/// and the sr2 gateway's background budget turned the Chief's own work away with
-/// "429 Background budget spent" while the person waited on it (Lawrence, 2026-12-04: "we need
-/// to be on priority ... for every single thing").
+/// Without it acpmux starts each one `background`, its class for a session no person created,
+/// though the person is waiting on the Chief's work.
 pub const PRIORITY_TAG: &str = "priority";
 /// The class [`PRIORITY_TAG`] asks for.
 pub const INTERACTIVE: &str = "interactive";
@@ -2138,7 +2136,6 @@ mod wait_start_tests {
                 super::INTERACTIVE,
                 "{what}: {meta}"
             );
-            assert_ne!(meta["tags"][super::PRIORITY_TAG], "background", "{what}");
         }
     }
 
