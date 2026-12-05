@@ -512,6 +512,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         collectionView = view
         #if DEBUG
         ListApplyProbe.shared.shownRows["workspaces"] = { [weak self] in self?.shownRowsForProbe() ?? [] }
+        ListApplyProbe.shared.listView["workspaces"] = { [weak view] in view }
         #endif
         return view
     }
@@ -805,6 +806,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if !liveApply, let anchor { restore(anchor, excluding: travelled) }
         }
         shownSections = sections
+        #if DEBUG
+        ListApplyProbe.shared.orderChanged("workspaces")
+        #endif
         noteReorderCounts()
     }
 

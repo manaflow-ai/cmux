@@ -1,0 +1,443 @@
+// DEBUG and Demo builds only: the performance dashboard's page (Settings > Developer > Performance).
+#if os(iOS) && DEBUG
+/// The page `PerfServer` answers at `/`: one self-contained document (no outside script, font or
+/// image) that reads `/api/samples` once a second and draws the app's CPU, memory, frames and the
+/// Workspaces list's work as small charts on one time axis, with the stress bench's controls,
+/// its runs and the monitor's events. `?demo=1` draws made-up numbers, marked as such, to look at
+/// the page without a phone.
+enum PerfDashboard {
+    static let html = #"""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cmux iPhone performance</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --panel: #ffffff; --text: #191919; --text2: #666666; --grid: #e7e7e7; --ring: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --band: rgba(11,11,11,0.06); --wash: rgba(11,11,11,0.04);
+  --good: #0aac23; --critical: #dc3c3d; --warning: #fbb315; --goodtext: #006c10; --badtext: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #191919; --panel: #191919; --text: #efefef; --text2: #9c9c9c; --grid: #303030; --ring: rgba(255,255,255,0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --band: rgba(255,255,255,0.07); --wash: rgba(255,255,255,0.05);
+    --goodtext: #53c556; --badtext: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+main { max-width: 1500px; margin: 0 auto; padding: 20px 24px 48px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 13px; font-weight: 600; margin: 28px 0 8px; }
+.sub { color: var(--text2); }
+.num { font-variant-numeric: tabular-nums; }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.status { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--text2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text2); }
+.dot.live { background: var(--good); }
+.dot.lost { background: var(--critical); }
+.badge { border: 1px solid var(--ring); border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 600; }
+.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 0 4px; padding: 10px 12px; border: 1px solid var(--ring); border-radius: 8px; }
+.controls .spacer { flex: 1; }
+select, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--ring); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; font-weight: 600; }
+button.primary { background: var(--s1); border-color: transparent; color: #ffffff; }
+button.stop { background: var(--critical); border-color: transparent; color: #ffffff; }
+button:disabled { opacity: 0.45; cursor: default; }
+label { display: inline-flex; align-items: center; gap: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+.tile { border: 1px solid var(--ring); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.tile .k { color: var(--text2); font-size: 12px; }
+.tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap; }
+.tile .v small { font-size: 12px; font-weight: 400; color: var(--text2); margin-left: 3px; }
+.tile .d { color: var(--text2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ok { color: var(--goodtext); font-weight: 600; }
+.bad { color: var(--badtext); font-weight: 600; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 10px; margin-top: 10px; }
+.chart { border: 1px solid var(--ring); border-radius: 8px; padding: 10px 12px 6px; min-width: 0; position: relative; }
+.chart .head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.chart .title { font-weight: 600; }
+.legend { display: flex; gap: 12px; margin-left: auto; color: var(--text2); font-size: 12px; }
+.legend i, .tip i { display: inline-block; width: 10px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 5px; }
+svg { display: block; width: 100%; height: 150px; overflow: visible; }
+svg text { fill: var(--text2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.gridline { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.c0 { stroke: var(--s1); } .c1 { stroke: var(--s2); } .c2 { stroke: var(--s3); }
+.b0 { background: var(--s1); } .b1 { background: var(--s2); } .b2 { background: var(--s3); }
+.f0 { fill: var(--s1); } .f1 { fill: var(--s2); } .f2 { fill: var(--s3); }
+.band { fill: var(--band); }
+.limit { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 3 3; }
+.cross { stroke: var(--text2); stroke-width: 1; }
+.ring { stroke: var(--panel); stroke-width: 2; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--ring); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.12); white-space: nowrap; z-index: 2; display: none; }
+.tip b { font-variant-numeric: tabular-nums; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th { text-align: left; font-weight: 600; color: var(--text2); padding: 5px 10px 5px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { max-height: 340px; overflow: auto; border: 1px solid var(--ring); border-radius: 8px; padding: 2px 12px; }
+.empty { color: var(--text2); padding: 12px 0; }
+.kind { display: inline-block; min-width: 46px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>cmux iPhone performance</h1>
+  <span class="sub" id="device"></span>
+  <span class="badge" id="demo" hidden>Simulated data</span>
+  <span class="status"><span class="dot" id="dot"></span><span id="status">Waiting for the phone</span></span>
+</header>
+
+<div class="controls">
+  <strong>Stress bench</strong>
+  <select id="preset" aria-label="Load"></select>
+  <select id="seconds" aria-label="Run for">
+    <option value="30">30 s</option><option value="60" selected>60 s</option><option value="180">3 min</option>
+    <option value="600">10 min</option><option value="0">Until stopped</option>
+  </select>
+  <label><input type="checkbox" id="scroll"> Scroll the list for me</label>
+  <button class="primary" id="start">Start</button>
+  <button class="stop" id="stop" hidden>Stop</button>
+  <span class="sub num" id="running"></span>
+  <span class="spacer"></span>
+  <label class="sub">Show <select id="range" aria-label="Time range">
+    <option value="60">1 min</option><option value="300" selected>5 min</option><option value="600">10 min</option><option value="3600">1 hour</option>
+  </select></label>
+  <button id="download">Download data</button>
+</div>
+
+<div class="tiles" id="tiles"></div>
+<div class="charts" id="charts"></div>
+
+<h2>Bench runs</h2>
+<div class="scroll" id="runs"></div>
+
+<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, layout shifts, bench starts and stops, memory warnings; newest first</span></h2>
+<div class="scroll" id="events"></div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const demo = new URLSearchParams(location.search).has("demo");
+const S = { samples: [], events: [], state: null, seq: 0, eventSeq: 0, range: 300, hover: null, lastAnswer: 0, busy: false };
+
+const CHARTS = [
+  { id: "cpu", title: "CPU", unit: "% of one core", soft: 100, series: [["cpu", "Whole app"], ["cpuMain", "Main thread"]] },
+  { id: "mem", title: "Memory", unit: "MB", fit: true, series: [["memMB", "Footprint"]] },
+  { id: "fps", title: "Frames drawn", unit: "per second", soft: 60, series: [["fps", "Frames"]] },
+  { id: "hitch", title: "Late-frame time", unit: "ms per second", soft: 20, limit: 10, series: [["hitchMs", "Late-frame time"]] },
+  { id: "frame", title: "Longest frame", unit: "ms", soft: 50, limit: 100, series: [["worstFrameMs", "Longest frame"]] },
+  { id: "shift", title: "Layout shift", unit: "pt, the worst frame of each second", soft: 2, limit: 0.5, stems: true, series: [["maxShift", "Row moved by itself"]] },
+  { id: "apply", title: "List apply time", unit: "ms of main thread per second", soft: 20, series: [["applyMs", "Apply time"]] },
+  { id: "churn", title: "List changes", unit: "per second", soft: 10, series: [["applies", "List applies"], ["writes", "Store writes (bench)"], ["cells", "Cells filled"]] },
+  { id: "wait", title: "Change to screen", unit: "ms, p95 (bench)", soft: 100, limit: 250, series: [["writeToApplyP95", "Wait for the list"]] },
+  { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "In the list"]] },
+];
+const THERMAL = ["Nominal", "Fair", "Serious", "Critical"];
+const NS = "http://www.w3.org/2000/svg";
+const fmt = (v, digits = 0) => v == null ? "–" : Number(v).toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: 0 });
+const clock = (t) => new Date(t * 1000).toLocaleTimeString("en-GB");
+const el = (name, attrs = {}, text) => {
+  const node = document.createElementNS(NS, name);
+  for (const key in attrs) node.setAttribute(key, attrs[key]);
+  if (text != null) node.textContent = text;
+  return node;
+};
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// One card per chart: a title, a legend when it has two series or more, the plot and its tooltip.
+for (const chart of CHARTS) {
+  const card = document.createElement("div");
+  card.className = "chart";
+  const legend = chart.series.length > 1
+    ? `<span class="legend">${chart.series.map((s, i) => `<span><i class="b${i}"></i>${s[1]}</span>`).join("")}</span>` : "";
+  card.innerHTML = `<div class="head"><span class="title">${chart.title}</span><span class="sub">${chart.unit}</span>${legend}</div>
+    <svg role="img" aria-label="${chart.title}, ${chart.unit}"></svg><div class="tip"></div>`;
+  $("charts").appendChild(card);
+  chart.card = card;
+  chart.svg = card.querySelector("svg");
+  chart.tip = card.querySelector(".tip");
+  chart.svg.addEventListener("mousemove", (event) => hover(chart, event));
+  chart.svg.addEventListener("mouseleave", () => { S.hover = null; draw(); });
+}
+
+function niceMax(value) {
+  if (value <= 0) return 1;
+  const power = Math.pow(10, Math.floor(Math.log10(value)));
+  for (const step of [1, 2, 2.5, 5, 10]) if (value <= step * power) return step * power;
+  return 10 * power;
+}
+
+function visible() {
+  const last = S.samples.length ? S.samples[S.samples.length - 1].t : Date.now() / 1000;
+  const from = last - S.range;
+  return { from, to: last, rows: S.samples.filter((s) => s.t >= from) };
+}
+
+function geometry(chart) {
+  const width = chart.svg.clientWidth || 440, height = 150;
+  return { width, height, left: 44, right: 8, top: 8, bottom: 20 };
+}
+
+function drawChart(chart, view) {
+  const g = geometry(chart), svg = chart.svg, rows = view.rows;
+  svg.setAttribute("viewBox", `0 0 ${g.width} ${g.height}`);
+  svg.replaceChildren();
+  const keys = chart.series.map((s) => s[0]);
+  let top = chart.soft || 1, bottom = 0;
+  for (const row of rows) for (const key of keys) top = Math.max(top, row[key] || 0);
+  if (chart.limit && top >= chart.limit * 0.6) top = Math.max(top, chart.limit * 1.1);
+  top = niceMax(top);
+  if (chart.fit && rows.length) {
+    const low = Math.min(...rows.map((r) => r[keys[0]]));
+    const step = niceMax((top - low) || 1) / 2;
+    bottom = Math.max(0, Math.floor(low / step) * step);
+    top = Math.max(top, bottom + 2 * step);
+  }
+  const x = (t) => g.left + (t - view.from) / (view.to - view.from) * (g.width - g.left - g.right);
+  const y = (v) => g.top + (1 - (v - bottom) / (top - bottom)) * (g.height - g.top - g.bottom);
+  chart.x = x; chart.y = y; chart.g = g;
+
+  // The bench's runs, as bands behind the marks.
+  let start = null, name = "";
+  const band = (from, to, label) => {
+    const x0 = Math.max(g.left, x(from)), x1 = Math.min(g.width - g.right, x(to));
+    if (x1 <= x0) return;
+    svg.appendChild(el("rect", { class: "band", x: x0, y: g.top, width: x1 - x0, height: g.height - g.top - g.bottom }));
+    if (x1 - x0 > 60) svg.appendChild(el("text", { x: x0 + 4, y: g.top + 11 }, label.replace(/-\d+$/, "")));
+  };
+  rows.forEach((row, index) => {
+    if (row.bench !== name) {
+      if (name) band(start, rows[index - 1].t, name);
+      name = row.bench; start = row.t;
+    }
+  });
+  if (name && rows.length) band(start, rows[rows.length - 1].t, name);
+
+  for (let i = 0; i <= 2; i++) {
+    const value = bottom + (top - bottom) * i / 2, py = Math.round(y(value)) + 0.5;
+    svg.appendChild(el("line", { class: "gridline", x1: g.left, x2: g.width - g.right, y1: py, y2: py }));
+    svg.appendChild(el("text", { x: g.left - 6, y: py + 4, "text-anchor": "end" }, fmt(value, top - bottom < 10 ? 1 : 0)));
+  }
+  for (let i = 0; i <= 4; i++) {
+    const t = view.from + (view.to - view.from) * i / 4;
+    svg.appendChild(el("text", { x: x(t), y: g.height - 4, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, clock(t)));
+  }
+  if (chart.limit && chart.limit <= top) {
+    const py = Math.round(y(chart.limit)) + 0.5;
+    svg.appendChild(el("line", { class: "limit", x1: g.left, x2: g.width - g.right, y1: py, y2: py }));
+    svg.appendChild(el("text", { x: g.width - g.right, y: py - 4, "text-anchor": "end" }, `bar ${fmt(chart.limit, 1)}`));
+  }
+  chart.series.forEach(([key], index) => {
+    if (chart.stems) {
+      // A shift is one moment: a stem from the baseline, drawn only where there was one.
+      for (const row of rows) {
+        if (!(row[key] > 0)) continue;
+        svg.appendChild(el("line", { class: `line c${index}`, x1: x(row.t), x2: x(row.t), y1: y(bottom), y2: y(row[key]) }));
+      }
+      return;
+    }
+    let path = "", previous = null;
+    for (const row of rows) {
+      // A gap of seconds is the app in the background: the line stops there.
+      const pen = previous && row.t - previous.t < 3.5 ? "L" : "M";
+      path += `${pen}${x(row.t).toFixed(1)},${y(row[key] || 0).toFixed(1)}`;
+      previous = row;
+    }
+    if (path) svg.appendChild(el("path", { class: `line c${index}`, d: path }));
+  });
+  if (!rows.length) svg.appendChild(el("text", { x: g.left + 8, y: g.top + 18 }, "No samples yet"));
+
+  const row = S.hover;
+  if (row && row.t >= view.from) {
+    const px = x(row.t);
+    svg.appendChild(el("line", { class: "cross", x1: px, x2: px, y1: g.top, y2: g.height - g.bottom }));
+    chart.series.forEach(([key], index) => {
+      svg.appendChild(el("circle", { class: `ring f${index}`, cx: px, cy: y(row[key] || 0), r: 4 }));
+    });
+    chart.tip.innerHTML = `<div class="sub">${clock(row.t)}${row.bench ? " · " + esc(row.bench.replace(/-\d+$/, "")) : ""}</div>`
+      + chart.series.map(([key, label], index) => `<div><i class="b${index}"></i>${label} <b>${fmt(row[key], 1)}</b></div>`).join("");
+    chart.tip.style.display = "block";
+    const tipWidth = chart.tip.offsetWidth, cardWidth = chart.card.clientWidth;
+    chart.tip.style.left = `${px + 14 + tipWidth > cardWidth ? Math.max(0, px - tipWidth - 2) : px + 14}px`;
+    chart.tip.style.top = "38px";
+  } else {
+    chart.tip.style.display = "none";
+  }
+}
+
+function hover(chart, event) {
+  if (!chart.x) return;
+  const box = chart.svg.getBoundingClientRect(), view = visible();
+  const t = view.from + (event.clientX - box.left - chart.g.left) / (chart.g.width - chart.g.left - chart.g.right) * (view.to - view.from);
+  let best = null;
+  for (const row of view.rows) if (!best || Math.abs(row.t - t) < Math.abs(best.t - t)) best = row;
+  S.hover = best;
+  draw();
+}
+
+function tile(label, value, unit, detail, cls = "") {
+  return `<div class="tile"><div class="k">${label}</div><div class="v ${cls}">${value}<small>${unit}</small></div><div class="d">${detail}</div></div>`;
+}
+
+function drawTiles(view) {
+  const last = S.samples[S.samples.length - 1];
+  if (!last) { $("tiles").innerHTML = tile("Samples", "–", "", "Turn on Performance Monitor on the phone"); return; }
+  const shown = view.rows.filter((r) => r.listShown);
+  const shifts = shown.reduce((sum, r) => sum + r.shifts, 0), worst = Math.max(0, ...shown.map((r) => r.maxShift));
+  const peak = Math.max(...view.rows.map((r) => r.memMB));
+  const hitch = view.rows.reduce((sum, r) => sum + r.hitchMs, 0) / Math.max(1, view.rows.length);
+  const shiftText = !shown.length ? `<span class="sub">–</span>` : shifts === 0 ? `<span class="ok">✓ None</span>` : `<span class="bad">✕ ${fmt(shifts)}</span>`;
+  $("tiles").innerHTML = [
+    tile("CPU", fmt(last.cpu), "%", `main thread ${fmt(last.cpuMain)}%`),
+    tile("Memory", fmt(last.memMB), "MB", `peak ${fmt(peak)} · ${last.availMB > 0 ? fmt(last.availMB) + " left" : "limit unknown"}`),
+    tile("Frames", fmt(last.fps), "fps", `longest frame ${fmt(last.worstFrameMs)} ms`),
+    tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
+    tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
+    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}`),
+    tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
+    tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
+  ].join("");
+}
+
+function drawRuns() {
+  const runs = (S.state && S.state.runs) || [];
+  if (!runs.length) { $("runs").innerHTML = `<div class="empty">No run yet. Start one above, or on the phone: Settings › Developer › Performance.</div>`; return; }
+  const names = runs[0].verdicts.map((v) => v.name);
+  $("runs").innerHTML = `<table><thead><tr><th>Started</th><th>Load</th><th class="n">Seconds</th><th class="n">Rows</th>${names.map((n) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>`
+    + runs.map((run) => `<tr><td class="num">${new Date(run.startedAt * 1000).toLocaleString("en-GB")}</td>
+      <td><strong>${esc(run.title)}</strong>${run.autoScroll ? " · scrolled by the bench" : ""}<div class="sub">${esc(run.load)}</div></td>
+      <td class="n">${fmt(run.seconds)}</td><td class="n">${fmt(run.rowsStart)} → ${fmt(run.rowsEnd)}</td>
+      ${names.map((name) => { const v = run.verdicts.find((v) => v.name === name); return v ? `<td><span class="${v.pass ? "ok" : "bad"}">${v.pass ? "✓ Pass" : "✕ Fail"}</span><div class="sub">${esc(v.text)}</div></td>` : "<td>–</td>"; }).join("")}</tr>`).join("")
+    + "</tbody></table>";
+}
+
+function drawEvents() {
+  const events = S.events.slice(-200).reverse();
+  if (!events.length) { $("events").innerHTML = `<div class="empty">Nothing yet.</div>`; return; }
+  const unit = { stall: "ms", shift: "pt", memory: "MB" };
+  $("events").innerHTML = `<table><thead><tr><th>Time</th><th>Event</th><th class="n">Size</th><th>Detail</th></tr></thead><tbody>`
+    + events.map((e) => `<tr><td class="num">${clock(e.t)}</td><td><span class="kind ${e.kind === "shift" ? "bad" : ""}">${esc(e.kind)}</span></td>
+      <td class="n">${e.value ? fmt(e.value, 1) + " " + (unit[e.kind] || "") : ""}</td><td>${esc(e.detail)}</td></tr>`).join("") + "</tbody></table>";
+}
+
+function drawControls() {
+  const state = S.state;
+  if (!state) return;
+  $("device").textContent = `${state.device} · ${state.system} · ${state.app}`;
+  if (!$("preset").options.length) {
+    for (const preset of state.presets) {
+      const option = document.createElement("option");
+      option.value = preset.id;
+      option.textContent = `${preset.title}: ${fmt(preset.rows)} rows, ${fmt(preset.agents)} busy`;
+      $("preset").appendChild(option);
+    }
+    if (state.presets.some((p) => p.id === "aziz")) $("preset").value = "aziz";
+  }
+  const running = state.running;
+  $("start").hidden = !!running;
+  $("stop").hidden = !running;
+  for (const id of ["preset", "seconds", "scroll"]) $(id).disabled = !!running;
+  $("running").textContent = running
+    ? `${running.title} · ${fmt(state.elapsed)} s${running.seconds > 0 ? " of " + fmt(running.seconds) : ""}`
+    : state.error || "";
+}
+
+function drawStatus() {
+  const age = Date.now() / 1000 - S.lastAnswer;
+  const live = S.lastAnswer > 0 && age < 4;
+  $("dot").className = "dot " + (live ? "live" : S.lastAnswer > 0 ? "lost" : "");
+  $("status").textContent = live ? (S.state && S.state.monitoring ? "Live" : "Connected · monitor off")
+    : S.lastAnswer > 0 ? `No answer for ${fmt(age)} s. Is cmux in front on the phone?` : "Waiting for the phone";
+}
+
+function draw() {
+  const view = visible();
+  for (const chart of CHARTS) drawChart(chart, view);
+  drawTiles(view);
+}
+
+function take(page) {
+  S.state = page.state;
+  // The app was relaunched: its numbering starts again.
+  if (page.state.sampleSeq < S.seq) { S.seq = 0; S.eventSeq = 0; }
+  for (const sample of page.samples || []) if (sample.seq > S.seq) { S.samples.push(sample); S.seq = sample.seq; }
+  for (const event of page.events || []) if (event.seq > S.eventSeq) { S.events.push(event); S.eventSeq = event.seq; }
+  if (S.samples.length > 3600) S.samples.splice(0, S.samples.length - 3600);
+  if (S.events.length > 1000) S.events.splice(0, S.events.length - 1000);
+  S.lastAnswer = Date.now() / 1000;
+  draw(); drawControls(); drawRuns(); drawEvents(); drawStatus();
+}
+
+async function poll() {
+  if (S.busy) return;
+  S.busy = true;
+  try {
+    const query = S.seq > 0 ? `?since=${S.seq}&events=${S.eventSeq}` : "";
+    const response = await fetch(`/api/samples${query}`, { cache: "no-store" });
+    if (response.ok) take(await response.json());
+  } catch (error) { /* the phone is away: the status line says so */ }
+  S.busy = false;
+  drawStatus();
+}
+
+async function post(path) {
+  try {
+    const response = await fetch(path, { method: "POST", headers: { "X-Cmux-Perf": "1" } });
+    if (response.ok) { S.state = await response.json(); drawControls(); drawRuns(); }
+  } catch (error) { $("running").textContent = "The phone did not answer."; }
+}
+
+$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").checked ? 1 : 0}`));
+$("stop").addEventListener("click", () => demo ? null : post("/api/bench/stop"));
+$("range").addEventListener("change", () => { S.range = Number($("range").value); draw(); });
+$("download").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify({ state: S.state, samples: S.samples, events: S.events }, null, 1)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `cmux-perf-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+window.addEventListener("resize", draw);
+
+// Made-up numbers, marked as such in the header: the page without a phone.
+function simulate() {
+  $("demo").hidden = false;
+  const now = Date.now() / 1000, samples = [], events = [];
+  let mem = 182, rows = 96;
+  for (let i = 300; i >= 0; i--) {
+    const t = now - i, bench = i < 200 && i > 80 ? "aziz-1" : "", busy = bench ? 1 : 0, wave = Math.sin(i / 9);
+    mem += busy ? 0.25 : -0.05; if (bench && rows < 545) rows = 545; if (!bench && i <= 80) rows = 96; if (bench) rows += i % 3 === 0 ? 1 : 0;
+    const shift = bench && (i === 150 || i === 121) ? (i === 150 ? 3.5 : 1) : 0;
+    samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem,
+      fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
+      stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: rows, applies: busy * 8, applyMs: busy * (11 + wave * 3),
+      applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,
+      shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20) });
+    if (shift) events.push({ seq: events.length + 1, t, kind: "shift", value: shift, detail: "at rest: row rig-ws-41 moved without the finger" });
+    if (busy && i % 11 === 0) events.push({ seq: events.length + 1, t, kind: "stall", value: 46, detail: "at rest [ot 41 ms, apply 5 ms]" });
+  }
+  const presets = [{ id: "light", title: "Light", rows: 120, agents: 8 }, { id: "aziz", title: "Aziz's Mac", rows: 545, agents: 40 }, { id: "worst", title: "Worst case", rows: 10000, agents: 500 }];
+  const verdict = (name, pass, text) => ({ name, pass, text });
+  take({ state: { device: "iPhone17,4", system: "iOS 27.2", app: "simulated", monitoring: true, presets, running: null, runID: "", elapsed: 0, sampleSeq: 301, eventSeq: events.length,
+    runs: [{ id: "aziz-1", preset: "aziz", title: "Aziz's Mac", load: "545 rows, 40 busy at 2 Hz, +1 every 1 s", autoScroll: true, startedAt: now - 200, seconds: 120, rowsStart: 545, rowsEnd: 585,
+      verdicts: [verdict("No layout shift", false, "2 frames moved it, the most 3.5 pt."), verdict("Smooth frames", true, "5.9 ms of late frames a second (bar 10), the worst second 26."),
+        verdict("No long freeze", true, "Longest frame 75 ms (bar 100); 11 main-thread stalls over 25 ms."), verdict("CPU held", true, "54.2% of one core on average (bar 80), peak 89%; the main thread 35%."),
+        verdict("Memory held", true, "182 MB at the start, peak 212, 209 at the end; iOS left 2688 MB at the least."), verdict("List keeps up", true, "A change waited at most 80 ms (p95) for the list (bar 250); 8 applies a second, 1.4 ms each.")] }] },
+    samples, events });
+}
+
+if (demo) { simulate(); } else { poll(); setInterval(poll, 1000); }
+</script>
+</body>
+</html>
+"""#
+}
+#endif

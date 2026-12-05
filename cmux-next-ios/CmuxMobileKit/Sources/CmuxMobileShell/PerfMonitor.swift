@@ -1,0 +1,245 @@
+// DEBUG and Demo builds only: the in-app performance monitor (Settings > Developer > Performance).
+#if os(iOS) && DEBUG
+import CmuxMobileDesign
+import CmuxMobileModel
+import UIKit
+
+/// Samples the app once a second while it is used: CPU, memory, the frames the main thread drew,
+/// its stalls, and the Workspaces list's own work and layout shifts (`PerfSample`). The dashboard
+/// (`PerfServer`) and the stress bench (`WorkspacesStressBench`) read what it keeps: the last
+/// hour of samples and the last thousand events.
+///
+/// It only reads: the list's counters are the ones the rigs already use (`ListApplyProbe`), the
+/// shift measure is the stress suite's (`ListReaderWatch`), and nothing it does changes what a
+/// list shows or when. Its own cost is one display-link callback a frame and one sample a second.
+@MainActor
+final class PerfMonitor: NSObject {
+    static let sampleLimit = 3600
+    static let eventLimit = 1000
+    /// Events kept from one second (a flood of stalls says so once it is past this many).
+    static let eventsPerSecond = 12
+
+    private(set) var isRunning = false
+    private(set) var samples: [PerfSample] = []
+    private(set) var events: [PerfEvent] = []
+    private(set) var seq = 0
+    private(set) var eventSeq = 0
+    /// Each sample as it is taken (the bench's own numbers, Settings' status line).
+    var onSample: ((PerfSample) -> Void)?
+    /// The stress bench in progress: its id, and the last second's store writes and write-to-apply p95.
+    var bench: (() -> (id: String, writes: Int, p95: Double)?)?
+
+    private weak var store: AppStore?
+    private var reader = PerfReader()
+    private var frames = PerfFrames()
+    private var link: CADisplayLink?
+    private var timer: Timer?
+    private var watch: ListReaderWatchProbe?
+    private var lastSampled: TimeInterval?
+    private var stalls = 0
+    private var stallMs: Double = 0
+    private var shifts = 0
+    private var maxShift: Double = 0
+    private var applies = 0
+    private var applyMs: Double = 0
+    private var applyMaxMs: Double = 0
+    private var shownFrames = 0
+    private var movingFrames = 0
+    private var eventsThisSecond = 0
+    private var observers: [NSObjectProtocol] = []
+
+    init(store: AppStore) {
+        self.store = store
+        super.init()
+    }
+
+    /// The list's frame pace and shift counts since the last `resetWatch()` (a bench run's own).
+    var watchSummary: (reader: String, pace: String)? {
+        watch.map { ($0.watch.summary, $0.pace.summary) }
+    }
+
+    func resetWatch() { watch?.reset() }
+
+    /// The auto-scroller moves the list from code: those frames are not the reader's to measure.
+    var codeScrolls: Bool {
+        get { watch?.codeScrolls ?? false }
+        set { watch?.codeScrolls = newValue }
+    }
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        reader = PerfReader()
+        _ = reader.cpu()
+        lastSampled = ProcessInfo.processInfo.systemUptime
+        ListApplyProbe.shared.tallying = true
+        _ = ListApplyProbe.shared.takeCounts()
+
+        let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+
+        // The Workspaces list's reader and frame pace, whenever it is on screen.
+        let watch = ListReaderWatchProbe(name: "workspaces") { ListApplyProbe.shared.listView["workspaces"]?() as? UIScrollView }
+        watch.showsLabel = false
+        watch.onStall = { [weak self] ms, state, parts in self?.noteStall(ms, state: state, parts: parts) }
+        watch.onShift = { [weak self] shift, detail in self?.noteShift(shift, detail: detail) }
+        watch.start()
+        self.watch = watch
+        // The probe times each apply for its own pace; the monitor counts them all, moving or not.
+        let inner = ListApplyProbe.shared.onApplyTime
+        ListApplyProbe.shared.onApplyTime = { [weak self] list, ms in
+            inner?(list, ms)
+            guard list == "workspaces", let self else { return }
+            applies += 1
+            applyMs += ms
+            applyMaxMs = max(applyMaxMs, ms)
+        }
+
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sample() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.event("memory", value: PerfReader.footprintMB(), detail: "memory warning")
+                }
+            },
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.frames.pause() }
+            },
+        ]
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        link?.invalidate()
+        link = nil
+        timer?.invalidate()
+        timer = nil
+        watch?.stop()
+        watch = nil
+        ListApplyProbe.shared.tallying = false
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        frames.frame(timestamp: link.timestamp, expected: link.targetTimestamp - link.timestamp)
+        guard let list = ListApplyProbe.shared.listView["workspaces"]?() as? UIScrollView, list.window != nil else { return }
+        shownFrames += 1
+        if list.isDragging || list.isDecelerating { movingFrames += 1 }
+    }
+
+    private func noteStall(_ ms: Double, state: String, parts: String) {
+        stalls += 1
+        stallMs += ms
+        let place = switch state {
+        case "d": "finger down"
+        case "c": "coasting"
+        case "r": "at rest"
+        default: "list off screen"
+        }
+        event("stall", value: ms, detail: "\(place) [\(parts)]")
+    }
+
+    private func noteShift(_ shift: CGFloat, detail: String) {
+        shifts += 1
+        maxShift = max(maxShift, Double(shift))
+        event("shift", value: Double(shift), detail: detail)
+    }
+
+    /// Keeps an event (a bench marks its start and end through this too).
+    func event(_ kind: String, value: Double = 0, detail: String) {
+        eventsThisSecond += 1
+        guard eventsThisSecond <= Self.eventsPerSecond || kind == "bench" else { return }
+        eventSeq += 1
+        let said = eventsThisSecond == Self.eventsPerSecond ? detail + " (more this second not kept)" : detail
+        events.append(PerfEvent(seq: eventSeq, t: Date().timeIntervalSince1970, kind: kind, value: (value * 10).rounded() / 10, detail: said))
+        if events.count > Self.eventLimit { events.removeFirst(events.count - Self.eventLimit) }
+    }
+
+    private func sample() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let wall = max(0.001, now - (lastSampled ?? now - 1))
+        lastSampled = now
+        // A gap of many seconds: the app was in the background. Start again from here.
+        guard wall < 5 else {
+            _ = reader.cpu(now: now)
+            _ = frames.take()
+            resetSecond()
+            return
+        }
+        let cpu = reader.cpu(now: now)
+        let drawn = frames.take()
+        let counts = ListApplyProbe.shared.takeCounts()
+        seq += 1
+        var sample = PerfSample()
+        sample.seq = seq
+        sample.t = Date().timeIntervalSince1970
+        sample.cpu = Self.round1(cpu.process)
+        sample.cpuMain = Self.round1(cpu.main)
+        sample.memMB = Self.round1(PerfReader.footprintMB())
+        sample.availMB = Self.round1(PerfReader.availableMB())
+        sample.fps = Self.round1(Double(drawn.frames) / wall)
+        sample.hitchMs = Self.round1(drawn.hitchMs / wall)
+        sample.worstFrameMs = Self.round1(drawn.worstMs)
+        sample.lateFrames = drawn.late
+        sample.stalls = stalls
+        sample.stallMs = Self.round1(stallMs)
+        sample.thermal = PerfReader.thermal()
+        sample.rows = store?.workspaces.count ?? 0
+        if let list = ListApplyProbe.shared.listView["workspaces"]?() as? UICollectionView {
+            sample.listRows = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+        }
+        sample.applies = applies
+        sample.applyMs = Self.round1(applyMs)
+        sample.applyMaxMs = Self.round1(applyMaxMs)
+        sample.cells = counts["ws.cell.configure"] ?? 0
+        sample.measures = counts["ws.cell.measure"] ?? 0
+        sample.inboxWhole = counts["ws.inbox.whole"] ?? 0
+        sample.inboxPatch = counts["ws.inbox.patch"] ?? 0
+        sample.modelWhole = counts["ws.model.whole"] ?? 0
+        sample.modelPatch = counts["ws.model.patch"] ?? 0
+        sample.rowBodies = counts["ws.row.body"] ?? 0
+        sample.shifts = shifts
+        sample.maxShift = Self.round1(maxShift)
+        sample.listShown = shownFrames > 0
+        sample.moving = shownFrames > 0 ? Self.round1(Double(movingFrames) / Double(shownFrames)) : 0
+        if let bench = bench?() {
+            sample.bench = bench.id
+            sample.writes = bench.writes
+            sample.writeToApplyP95 = bench.p95
+        }
+        samples.append(sample)
+        if samples.count > Self.sampleLimit { samples.removeFirst(samples.count - Self.sampleLimit) }
+        resetSecond()
+        onSample?(sample)
+    }
+
+    private func resetSecond() {
+        stalls = 0
+        stallMs = 0
+        shifts = 0
+        maxShift = 0
+        applies = 0
+        applyMs = 0
+        applyMaxMs = 0
+        shownFrames = 0
+        movingFrames = 0
+        eventsThisSecond = 0
+    }
+
+    private static func round1(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+
+    /// The samples and events after the given numbers, as the dashboard reads them.
+    func since(sample: Int, event: Int) -> (samples: [PerfSample], events: [PerfEvent]) {
+        (samples.filter { $0.seq > sample }, events.filter { $0.seq > event })
+    }
+}
+#endif

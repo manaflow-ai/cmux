@@ -32,9 +32,13 @@ public final class LiveFloodRig {
         /// Every `burstEvery` seconds, this many title changes at once (0: none).
         public var burst: Int
         public var burstEvery: Double
+        /// An idle workspace closes every `closeEvery` seconds, and one moves to another place in the
+        /// Mac's order every `moveEvery` seconds (0: never; the stress bench's structure churn).
+        public var closeEvery: Double
+        public var moveEvery: Double
 
         public init(workspaces: Int, rows: Int? = nil, titleHz: Double = 3, addEvery: Double = 2, notifyEvery: Double = 0.5,
-                    burst: Int = 0, burstEvery: Double = 5) {
+                    burst: Int = 0, burstEvery: Double = 5, closeEvery: Double = 0, moveEvery: Double = 0) {
             self.workspaces = max(1, workspaces)
             self.rows = max(self.workspaces, rows ?? workspaces)
             self.titleHz = titleHz
@@ -42,6 +46,8 @@ public final class LiveFloodRig {
             self.notifyEvery = notifyEvery
             self.burst = burst
             self.burstEvery = burstEvery
+            self.closeEvery = closeEvery
+            self.moveEvery = moveEvery
         }
     }
 
@@ -64,6 +70,9 @@ public final class LiveFloodRig {
     private var allLatencies: [Double] = []
     private var secondApplies: [Int] = []
     private var ticker: Task<Void, Never>?
+    /// The last whole second: the list's applies, the store writes it had to show, and how long a
+    /// write waited for its apply (the stress bench's dashboard reads it).
+    public private(set) var lastSecond = (applies: 0, writes: 0, p95: 0.0, max: 0.0)
 
     public init(store: AppStore, feedStore: FeedStore, macID: String, load: Load, list: String) {
         self.store = store
@@ -130,6 +139,7 @@ public final class LiveFloodRig {
     private func logSecond() {
         log.notice("FRAMELOG list-stress flood-second list=\(self.list, privacy: .public) applies=\(self.applies, privacy: .public) writes=\(self.writes, privacy: .public) write_to_apply_p95_ms=\(Self.p95(self.latencies), privacy: .public) write_to_apply_max_ms=\(self.latencies.max() ?? 0, privacy: .public)")
         secondApplies.append(applies)
+        lastSecond = (applies, writes, Self.p95(latencies), latencies.max() ?? 0)
         applies = 0
         writes = 0
         latencies = []
@@ -155,6 +165,17 @@ public final class LiveFloodRig {
         }
     }
 
+    /// Ends the flood and lets go of the fake Mac (the stress bench, stopped by the person): the
+    /// daemon closes, the sync unbinds, and the apply probe is free again. The store keeps the rows
+    /// until its owner takes them out.
+    public func stop() async {
+        ticker?.cancel()
+        ticker = nil
+        await daemon.close(code: "eof", reason: "rig stopped")
+        await sync.unbind()
+        ListApplyProbe.shared.onApply = nil
+    }
+
     /// What the flood cost the store: its publications, logged once at the end of the run.
     public func logSummary() {
         ticker?.cancel()
@@ -176,6 +197,8 @@ actor LiveFloodDaemon: LinkChannel {
     private var closed = false
     private var flood: Task<Void, Never>?
     private var count: Int
+    /// The workspaces listed, in the Mac's order (a new one goes first).
+    private var order: [Int]
     private var revision = 1
     private var titles: [Int: Int] = [:]
     private var ledger: [[String: Any]] = []
@@ -187,6 +210,7 @@ actor LiveFloodDaemon: LinkChannel {
     init(load: LiveFloodRig.Load) {
         self.load = load
         count = load.rows
+        order = Array(1...load.rows)
     }
 
     func startFlood() {
@@ -198,9 +222,11 @@ actor LiveFloodDaemon: LinkChannel {
     private func run() async {
         let tickHz = 20.0
         let titlesPerTick = max(1, Int((Double(load.workspaces) * load.titleHz / tickHz).rounded()))
-        let addTicks = max(1, Int(load.addEvery * tickHz))
-        let notifyTicks = max(1, Int(load.notifyEvery * tickHz))
+        let addTicks = load.addEvery > 0 ? max(1, Int(load.addEvery * tickHz)) : 0
+        let notifyTicks = load.notifyEvery > 0 ? max(1, Int(load.notifyEvery * tickHz)) : 0
         let burstTicks = max(1, Int(load.burstEvery * tickHz))
+        let closeTicks = load.closeEvery > 0 ? max(1, Int(load.closeEvery * tickHz)) : 0
+        let moveTicks = load.moveEvery > 0 ? max(1, Int(load.moveEvery * tickHz)) : 0
         var tick = 0
         var cursor = 0
         while !Task.isCancelled {
@@ -218,8 +244,10 @@ actor LiveFloodDaemon: LinkChannel {
             let agent = (tick * 7) % load.workspaces + 1
             push(["event": "agent-changed", "surface": agent, "state": tick % 40 == 0 ? "blocked" : "working", "agent": "codex",
                   "updated_at_ms": Int(Date().timeIntervalSince1970 * 1000)])
-            if tick % addTicks == 0 { addWorkspace() }
-            if tick % notifyTicks == 0 { notify((tick / notifyTicks * 13) % load.workspaces + 1) }
+            if addTicks > 0, tick % addTicks == 0 { addWorkspace() }
+            if closeTicks > 0, tick % closeTicks == 0 { closeWorkspace(tick) }
+            if moveTicks > 0, tick % moveTicks == 0 { moveWorkspace(tick) }
+            if notifyTicks > 0, tick % notifyTicks == 0 { notify((tick / notifyTicks * 13) % load.workspaces + 1) }
         }
     }
 
@@ -236,8 +264,29 @@ actor LiveFloodDaemon: LinkChannel {
                                            "cwd": "/Users/aziz/Development/cmux"]]]]]]]
     }
 
+    /// An idle workspace closes (never one of the working agents: their load stays as asked).
+    private func closeWorkspace(_ tick: Int) {
+        let idle = order.indices.filter { order[$0] > load.workspaces }
+        guard !idle.isEmpty else { return }
+        let surface = order.remove(at: idle[(tick &* 31) % idle.count])
+        revision += 1
+        push(["event": "workspace-closed", "workspace": surface, "workspace_revision": revision])
+    }
+
+    /// A workspace moves to another place in the Mac's order.
+    private func moveWorkspace(_ tick: Int) {
+        guard order.count > 2 else { return }
+        let from = (tick &* 17) % order.count
+        let surface = order.remove(at: from)
+        let to = (tick &* 7) % (order.count + 1)
+        order.insert(surface, at: to)
+        revision += 1
+        push(["event": "workspace-moved", "workspace": surface, "index": to, "workspace_revision": revision, "entity": row(surface)])
+    }
+
     private func addWorkspace() {
         count += 1
+        order.insert(count, at: 0)
         revision += 1
         push(["event": "workspace-added", "workspace": count, "index": 0, "workspace_revision": revision, "entity": row(count)])
         push(["event": "agent-changed", "surface": count, "state": "working", "agent": "codex",
@@ -274,7 +323,7 @@ actor LiveFloodDaemon: LinkChannel {
                     // A tree revision, as the real daemon sends: the phone's next list carries
                     // it back as `known` and gets the short `unchanged` answer.
                     reply["data"] = ["tree_revision": "rig-\(revision)", "workspace_revision": revision,
-                                     "workspaces": (1...count).map(row)]
+                                     "workspaces": order.map(row)]
                 }
             case "list-agents":
                 let now = Int(Date().timeIntervalSince1970 * 1000)

@@ -61,6 +61,10 @@ struct ListReaderWatch: Equatable {
     private(set) var draggedSamples = 0
     private(set) var shiftedFrames = 0
     private(set) var maxShift: CGFloat = 0
+    /// The last frame's shift (0 when the frame was not counted): the performance monitor's.
+    private(set) var lastShift: CGFloat = 0
+    /// The last frame over the bar: still or dragged, its row, and what `detail` said of it.
+    private(set) var lastShiftDetail = ""
     private(set) var aboveChanges = 0
     /// The worst frame, and each frame over the bar (the first 64), with what `detail` said of the
     /// row then: a failing UI test says how the row was drawn away from its place.
@@ -81,10 +85,14 @@ struct ListReaderWatch: Equatable {
     /// `reader`: the row being read now (nil at the top of the list, where a new row shows at the
     /// top). `laid`: where a row is laid out now (its top in content space), nil when it is not
     /// laid out. `slide`: how far a row is drawn on screen from where it is laid out on screen (nil
-    /// when not drawn).
+    /// when not drawn). `places`: each row's place in `order`, when the caller keeps it (a long
+    /// list watched every frame); `orderToken` then stands for the rows above the reader, with the
+    /// reader's place (it moves whenever the order may have changed), instead of hashing them.
     mutating func frame(_ motion: Motion, offset: CGFloat, order: [String], reader: String?,
+                        places: [String: Int]? = nil, orderToken: Int? = nil,
                         laid: (String) -> CGFloat?, slide: (String) -> CGFloat? = { _ in nil },
                         detail: (String) -> String = { _ in "" }) {
+        lastShift = 0
         let finger: CGFloat?
         switch motion {
         case .still:
@@ -96,8 +104,15 @@ struct ListReaderWatch: Equatable {
             quiet = 0
             finger = nil
         }
-        var place: [String: Int] = [:]
-        for (index, id) in order.enumerated() { place[id] = index }
+        var place: [String: Int] = places ?? [:]
+        if places == nil { for (index, id) in order.enumerated() { place[id] = index } }
+        func aboveKey(_ index: Int) -> Int {
+            guard let orderToken else { return Self.key(order[..<index]) }
+            var hasher = Hasher()
+            hasher.combine(orderToken)
+            hasher.combine(index)
+            return hasher.finalize()
+        }
         if let finger, let measured = keptRow(place), let now = laid(measured.id) {
             let id = measured.id
             samples += 1
@@ -121,11 +136,20 @@ struct ListReaderWatch: Equatable {
                 worst = "n\(samples)|\(how)|\(id)|os\(Int(onScreen * 10))|do\(Int((offset - lastOffset) * 10))|sl\(drawn)|\(detail(id))"
             }
             maxShift = max(maxShift, shift)
+            lastShift = shift
             if shift > Self.shiftBar {
                 shiftedFrames += 1
-                if shiftLog.count < 64 { shiftLog.append("n\(samples):\(Int(shift * 10)):\(detail(id))") }
+                let said = detail(id)
+                let how: String
+                switch motion {
+                case .still: how = "still"
+                case .dragging: how = "drag"
+                case .moving: how = "moving"
+                }
+                lastShiftDetail = "\(how)|\(id)|\(said)"
+                if shiftLog.count < 64 { shiftLog.append("n\(samples):\(Int(shift * 10)):\(said)") }
             }
-            if let index = place[id], Self.key(order[..<index]) != lastAbove { aboveChanges += 1 }
+            if let index = place[id], aboveKey(index) != lastAbove { aboveChanges += 1 }
         }
         if let reader, let index = place[reader] {
             let low = max(0, index - Self.around)
@@ -133,7 +157,7 @@ struct ListReaderWatch: Equatable {
             readerAt = index - low
             lastY = [:]
             for id in window[readerAt...] { lastY[id] = laid(id) }
-            lastAbove = Self.key(order[..<index])
+            lastAbove = aboveKey(index)
         } else {
             window = []
         }
@@ -348,15 +372,32 @@ struct ListFramePace: Equatable {
 @MainActor
 final class ListReaderWatchProbe: NSObject {
     private let find: () -> UIScrollView?
+    /// The list's `ListApplyProbe` name: its rows' order is read again only when the list says it
+    /// may have changed (`orderSerial`), not every frame (nil: every frame, as the UI tests' rig).
+    private let name: String?
     private weak var list: UICollectionView?
     private var label: UILabel?
     private var link: CADisplayLink?
-    private var watch = ListReaderWatch()
+    private(set) var watch = ListReaderWatch()
+    /// False: no accessibility element (the performance monitor reads the values itself).
+    var showsLabel = true
+    /// The stress bench scrolls the list from code: a frame whose offset moved is the bench's move,
+    /// not the reader's, and is not measured (UIKit's flags say nothing of a scroll from code).
+    var codeScrolls = false
+    private var lastCodeOffset: CGFloat?
+    /// A main run-loop turn over 25 ms: its ms, where it fell (`d`, `c`, `r`; `-` with no list on
+    /// screen) and its parts (`ListFramePace`'s names).
+    var onStall: ((Double, String, String) -> Void)?
+    /// A counted frame that moved the row being read: by how much, and the frame's detail.
+    var onShift: ((CGFloat, String) -> Void)?
+    private var orderSerial: Int?
+    private var rowOrder: [String] = []
+    private var rowPlaces: [String: Int] = [:]
     private var lastTranslation: CGFloat = 0
     private var lastPanState: UIGestureRecognizer.State = .possible
     private var lastInBounds = false
     private var lastInset: UIEdgeInsets?
-    private var pace = ListFramePace()
+    private(set) var pace = ListFramePace()
     private var lastStamp: CFTimeInterval?
     private var lastPaceOffset: CGFloat?
     private var lastDecelerating = false
@@ -369,9 +410,16 @@ final class ListReaderWatchProbe: NSObject {
     private var observers: [CFRunLoopObserver] = []
     private weak var panned: UIPanGestureRecognizer?
 
-    init(find: @escaping () -> UIScrollView?) {
+    init(name: String? = nil, find: @escaping () -> UIScrollView?) {
         self.find = find
+        self.name = name
         super.init()
+    }
+
+    /// Starts the counts again (a bench run's own numbers).
+    func reset() {
+        watch = ListReaderWatch()
+        pace = ListFramePace()
     }
 
     func start() {
@@ -450,7 +498,7 @@ final class ListReaderWatchProbe: NSObject {
     private func turnEnded() {
         let now = CACurrentMediaTime()
         defer { turnBegan() }
-        guard let started = turnStart, let list else { return }
+        guard let started = turnStart else { return }
         let ms = (now - started) * 1000
         guard ms > 25 else { return }
         var parts = turnParts
@@ -461,8 +509,13 @@ final class ListReaderWatchProbe: NSObject {
         parts["ot"] = max(0, ms - named)
         let nested = ["pl", "sn", "tr", "lp", "lc", "la", "lr", "ll", "ls"]
         let order = ["in", "mo", "ap"] + nested + ["ce", "pr", "cm", "in*", "mo*", "ap*"] + nested.map { $0 + "*" } + ["ce*", "ot"]
-        let state = list.isDragging && list.isTracking ? "d" : list.isDecelerating || list.isDragging ? "c" : "r"
-        pace.stall(ms: ms, at: now, parts: order.compactMap { name in parts[name].map { (name, $0) } }, state: state)
+        let shown = list.flatMap { $0.window == nil ? nil : $0 }
+        let state = shown.map { $0.isDragging && $0.isTracking ? "d" : $0.isDecelerating || $0.isDragging ? "c" : "r" } ?? "-"
+        let ordered = order.compactMap { name in parts[name].map { (name, $0) } }
+        if shown != nil { pace.stall(ms: ms, at: now, parts: ordered, state: state) }
+        if let onStall {
+            onStall(ms, state, ordered.filter { $0.1 >= 0.5 }.map { String(format: "%@%.0f", $0.0, $0.1) }.joined(separator: "/"))
+        }
     }
 
     /// The list's pan: each one that begins is a fling, and the finger's speed as it lifts.
@@ -475,16 +528,24 @@ final class ListReaderWatchProbe: NSObject {
     }
 
     @objc private func step() {
-        if list == nil, let found = find() as? UICollectionView, let window = found.window {
+        // The list on screen: found when there is none, and again when the one held left the window
+        // for another (a screen rebuilt its list).
+        if list?.window == nil, let found = find() as? UICollectionView, found !== list, let window = found.window {
+            panned?.removeTarget(self, action: #selector(pan(_:)))
+            label?.removeFromSuperview()
+            label = nil
             list = found
-            let label = UILabel(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
-            label.isAccessibilityElement = true
-            label.accessibilityIdentifier = "list.reader.watch"
-            label.accessibilityLabel = ListReaderWatch().summary
-            label.textColor = .clear
-            label.isUserInteractionEnabled = false
-            window.addSubview(label)
-            self.label = label
+            orderSerial = nil
+            if showsLabel {
+                let label = UILabel(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+                label.isAccessibilityElement = true
+                label.accessibilityIdentifier = "list.reader.watch"
+                label.accessibilityLabel = ListReaderWatch().summary
+                label.textColor = .clear
+                label.isUserInteractionEnabled = false
+                window.addSubview(label)
+                self.label = label
+            }
             found.panGestureRecognizer.addTarget(self, action: #selector(pan(_:)))
             panned = found.panGestureRecognizer
         }
@@ -494,7 +555,12 @@ final class ListReaderWatchProbe: NSObject {
             pace.probe(ms: ms)
             addPart("pr", ms)
         }
-        guard let list, let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
+        guard let list, list.window != nil,
+              let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else {
+            // Off screen (another tab, a pushed page): the next frame on screen starts a new interval.
+            lastStamp = nil
+            return
+        }
         let pan = list.panGestureRecognizer
         let state = pan.state
         // The pace: flings, the list's speed, and frames missed while it moves.
@@ -515,8 +581,10 @@ final class ListReaderWatchProbe: NSObject {
         let top = -inset.top
         let bottom = max(top, list.contentSize.height - list.bounds.height + inset.bottom)
         let inBounds = offset >= top - 0.5 && offset <= bottom + 0.5
+        let codeMoved = codeScrolls && lastCodeOffset.map { abs($0 - offset) > 0.01 } ?? false
+        lastCodeOffset = offset
         let motion: ListReaderWatch.Motion
-        if insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
+        if codeMoved || insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
             // UIKit's own moves: a coast, a bounce or rubber band, the bars or the search drawer.
             motion = .moving
         } else if state == .changed, lastPanState == .changed {
@@ -531,8 +599,23 @@ final class ListReaderWatchProbe: NSObject {
         lastPanState = state
         lastInBounds = inBounds
         lastInset = inset
-        let order = source.snapshot().itemIdentifiers
-        watch.frame(motion, offset: offset, order: order, reader: reader(list, source), laid: { id in
+        let order: [String]
+        var places: [String: Int]?
+        var token: Int?
+        if let name {
+            let serial = ListApplyProbe.shared.orderSerial[name] ?? 0
+            if serial != orderSerial {
+                orderSerial = serial
+                rowOrder = source.snapshot().itemIdentifiers
+                rowPlaces = [:]
+                rowPlaces.reserveCapacity(rowOrder.count)
+                for (index, id) in rowOrder.enumerated() { rowPlaces[id] = index }
+            }
+            (order, places, token) = (rowOrder, rowPlaces, serial)
+        } else {
+            order = source.snapshot().itemIdentifiers
+        }
+        watch.frame(motion, offset: offset, order: order, reader: reader(list, source), places: places, orderToken: token, laid: { id in
             guard let path = source.indexPath(for: id) else { return nil }
             return list.layoutAttributesForItem(at: path)?.frame.minY
         }, slide: { id in
@@ -552,9 +635,11 @@ final class ListReaderWatchProbe: NSObject {
             let cellKeys = (cell.layer.animationKeys() ?? []).joined(separator: "+")
             return "trk\(list.isTracking ? 1 : 0)drg\(list.isDragging ? 1 : 0)|cp\(Int(cellOff * 10))|bp\(Int(listOff * 10))|lk[\(listKeys)]|ck[\(cellKeys)]"
         })
+        if watch.lastShift > ListReaderWatch.shiftBar, let onShift { onShift(watch.lastShift, watch.lastShiftDetail) }
         // Every frame it changes: a test reads the counts of the frame it asks in.
+        guard let label else { return }
         let summary = watch.report + " " + pace.summary
-        if let label, label.accessibilityLabel != summary {
+        if label.accessibilityLabel != summary {
             label.accessibilityLabel = summary
             label.superview?.bringSubviewToFront(label)
         }

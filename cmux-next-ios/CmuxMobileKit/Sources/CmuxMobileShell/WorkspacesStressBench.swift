@@ -1,0 +1,331 @@
+// DEBUG and Demo builds only: the Workspaces stress bench (Settings > Developer > Performance).
+#if os(iOS) && DEBUG
+import CmuxMobileDesign
+import CmuxMobileFeed
+import CmuxMobileLive
+import CmuxMobileModel
+import UIKit
+
+/// One finished bench run: what the monitor measured from its start to its stop.
+struct PerfRun: Codable, Equatable, Sendable, Identifiable {
+    struct Verdict: Codable, Equatable, Sendable {
+        var name: String
+        var pass: Bool
+        var text: String
+    }
+
+    var id: String
+    var preset: String
+    var title: String
+    var load: String
+    var autoScroll: Bool
+    var startedAt: Double
+    var seconds: Double
+    var rowsStart = 0
+    var rowsEnd = 0
+    var cpuAvg: Double = 0
+    var cpuMax: Double = 0
+    var cpuMainAvg: Double = 0
+    var memStartMB: Double = 0
+    var memPeakMB: Double = 0
+    var memEndMB: Double = 0
+    var availMinMB: Double = 0
+    var fpsAvg: Double = 0
+    var fpsMin: Double = 0
+    var hitchAvg: Double = 0
+    var hitchMax: Double = 0
+    var worstFrameMs: Double = 0
+    var stalls = 0
+    var stallMs: Double = 0
+    var shifts = 0
+    var maxShift: Double = 0
+    var appliesPerSecond: Double = 0
+    var applyAvgMs: Double = 0
+    var applyMaxMs: Double = 0
+    var writeToApplyP95: Double = 0
+    var thermalMax = 0
+    /// Seconds of the run the list was on screen (the list's numbers count only those).
+    var shownSeconds = 0
+    var verdicts: [Verdict] = []
+
+    /// The bars a run is held to. They are the bench's own, written here so a number has a reading.
+    enum Bar {
+        /// The row being read moved without the finger.
+        static let shiftPoints = 0.5
+        /// Time past one frame of every late frame, per second (Apple calls over 10 a critical hitch rate).
+        static let hitchMsPerSecond = 10.0
+        static let worstFrameMs = 100.0
+        /// The whole process, as a percent of one core, averaged over the run.
+        static let cpuAverage = 80.0
+        /// How long a change waits for the list to show it (p95).
+        static let writeToApplyMs = 250.0
+    }
+
+    init(id: String, load: PerfTools.Load, startedAt: Double, seconds: Double, samples: [PerfSample]) {
+        self.id = id
+        preset = load.id
+        title = load.title
+        self.load = load.summary
+        autoScroll = load.autoScroll
+        self.startedAt = startedAt
+        self.seconds = (seconds * 10).rounded() / 10
+        guard let first = samples.first, let last = samples.last else {
+            verdicts = [Verdict(name: "Measured", pass: false, text: "The run ended before its first second.")]
+            return
+        }
+        func mean(_ values: [Double]) -> Double {
+            values.isEmpty ? 0 : (values.reduce(0, +) / Double(values.count) * 10).rounded() / 10
+        }
+        let shown = samples.filter(\.listShown)
+        shownSeconds = shown.count
+        rowsStart = first.rows
+        rowsEnd = last.rows
+        cpuAvg = mean(samples.map(\.cpu))
+        cpuMax = samples.map(\.cpu).max() ?? 0
+        cpuMainAvg = mean(samples.map(\.cpuMain))
+        memStartMB = first.memMB
+        memPeakMB = samples.map(\.memMB).max() ?? 0
+        memEndMB = last.memMB
+        availMinMB = samples.map(\.availMB).min() ?? 0
+        fpsAvg = mean(samples.map(\.fps))
+        fpsMin = samples.map(\.fps).min() ?? 0
+        hitchAvg = mean(samples.map(\.hitchMs))
+        hitchMax = samples.map(\.hitchMs).max() ?? 0
+        worstFrameMs = samples.map(\.worstFrameMs).max() ?? 0
+        stalls = samples.reduce(0) { $0 + $1.stalls }
+        stallMs = (samples.reduce(0) { $0 + $1.stallMs } * 10).rounded() / 10
+        shifts = shown.reduce(0) { $0 + $1.shifts }
+        maxShift = shown.map(\.maxShift).max() ?? 0
+        let applies = shown.reduce(0) { $0 + $1.applies }
+        appliesPerSecond = shown.isEmpty ? 0 : (Double(applies) / Double(shown.count) * 10).rounded() / 10
+        applyAvgMs = applies == 0 ? 0 : (shown.reduce(0) { $0 + $1.applyMs } / Double(applies) * 100).rounded() / 100
+        applyMaxMs = shown.map(\.applyMaxMs).max() ?? 0
+        writeToApplyP95 = shown.map(\.writeToApplyP95).max() ?? 0
+        thermalMax = samples.map(\.thermal).max() ?? 0
+
+        let listSeen = !shown.isEmpty
+        verdicts = [
+            Verdict(name: "No layout shift", pass: listSeen && maxShift <= Bar.shiftPoints,
+                    text: !listSeen ? "The Workspaces list was never on screen."
+                        : shifts == 0 ? "The row being read never moved by itself." : "\(shifts) frames moved it, the most \(maxShift) pt."),
+            Verdict(name: "Smooth frames", pass: hitchAvg <= Bar.hitchMsPerSecond,
+                    text: "\(hitchAvg) ms of late frames a second (bar \(Bar.hitchMsPerSecond.formatted())), the worst second \(hitchMax)."),
+            Verdict(name: "No long freeze", pass: worstFrameMs <= Bar.worstFrameMs,
+                    text: "Longest frame \(worstFrameMs) ms (bar \(Bar.worstFrameMs.formatted())); \(stalls) main-thread stalls over 25 ms."),
+            Verdict(name: "CPU held", pass: cpuAvg <= Bar.cpuAverage,
+                    text: "\(cpuAvg)% of one core on average (bar \(Bar.cpuAverage.formatted())), peak \(cpuMax)%; the main thread \(cpuMainAvg)%."),
+            Verdict(name: "Memory held", pass: availMinMB <= 0 || availMinMB >= memPeakMB,
+                    text: "\(memStartMB) MB at the start, peak \(memPeakMB), \(memEndMB) at the end; iOS left \(availMinMB) MB at the least."),
+            Verdict(name: "List keeps up", pass: listSeen && writeToApplyP95 <= Bar.writeToApplyMs,
+                    text: "A change waited at most \(writeToApplyP95) ms (p95) for the list (bar \(Bar.writeToApplyMs.formatted())); \(appliesPerSecond) applies a second, \(applyAvgMs) ms each."),
+        ]
+    }
+
+    /// The run as lines, for Settings.
+    var lines: [String] {
+        ["\(title): \(load), \(seconds.formatted()) s" + (autoScroll ? ", scrolled by the bench" : "")]
+            + verdicts.map { "\($0.pass ? "PASS" : "FAIL")  \($0.name): \($0.text)" }
+    }
+}
+
+/// Puts a load on the Workspaces list at any time, in the app as it is: a fake busy Mac
+/// (`LiveFloodRig`: only the daemon is faked, the phone's live path is the production code) joins
+/// the active team, the list shows that Mac alone, and the performance monitor measures it. Stop
+/// takes the Mac and its rows out and puts the list's Mac filter back.
+@MainActor
+final class WorkspacesStressBench {
+    static let macID = PerfTools.benchMacID
+
+    private let shell: ShellModel
+    private let monitor: PerfMonitor
+    private(set) var load: PerfTools.Load?
+    private(set) var runID = ""
+    private(set) var startedAt: Double = 0
+    private var startedUptime: TimeInterval = 0
+    private var startSeq = 0
+    private var rig: LiveFloodRig?
+    private var teamID: String?
+    private var previousScope: MacScope = .all
+    private var scroller: PerfAutoScroller?
+    private var timer: Task<Void, Never>?
+    private var keeping = false
+    private var serial = 0
+    /// A run ended (by its timer, or stopped).
+    var onEnd: ((PerfRun) -> Void)?
+
+    init(shell: ShellModel, monitor: PerfMonitor) {
+        self.shell = shell
+        self.monitor = monitor
+    }
+
+    var elapsed: Double { load == nil ? 0 : ProcessInfo.processInfo.systemUptime - startedUptime }
+
+    /// Starts `load` (ending the one in progress). Nil, or why it could not start.
+    func start(_ load: PerfTools.Load) async -> String? {
+        if self.load != nil { _ = await stop() }
+        let store = shell.store
+        guard let team = store.activeTeam else { return "No team to list the bench's Mac in. Sign in, or turn on Mock data, first." }
+        serial += 1
+        let serial = serial
+        self.load = load
+        runID = "\(load.id)-\(Int(Date().timeIntervalSince1970))"
+        teamID = team.id
+        previousScope = shell.macFilter.scope(in: team)
+
+        // The bench's Mac: listed, shown alone, and live as a linked Mac is.
+        keeping = true
+        addMac()
+        keep()
+        shell.macFilter.select(.mac(Self.macID), in: team.id)
+        store.macConnection[Self.macID] = .connected
+        store.handleMacData(.connecting, macID: Self.macID)
+        let flood = LiveFloodRig.Load(workspaces: load.agents, rows: load.rows, titleHz: load.titleHz, addEvery: load.addEvery,
+                                      notifyEvery: 0, burst: load.burst, closeEvery: load.closeEvery, moveEvery: load.moveEvery)
+        let rig = LiveFloodRig(store: store, feedStore: FeedStore(items: []), macID: Self.macID, load: flood, list: "workspaces")
+        self.rig = rig
+        shell.tab = .workspaces
+        await rig.start()
+        guard self.serial == serial else { return nil }
+        store.handleMacData(.received(count: store.workspaces.count { $0.macID == Self.macID }), macID: Self.macID)
+
+        monitor.start()
+        monitor.resetWatch()
+        startSeq = monitor.seq
+        startedAt = Date().timeIntervalSince1970
+        startedUptime = ProcessInfo.processInfo.systemUptime
+        monitor.bench = { [weak self] in
+            guard let self, let rig = self.rig else { return nil }
+            return (runID, rig.lastSecond.writes, rig.lastSecond.p95)
+        }
+        monitor.event("bench", detail: "start \(load.title): \(load.summary)" + (load.seconds > 0 ? ", \(load.seconds.formatted()) s" : ""))
+        if load.autoScroll {
+            monitor.codeScrolls = true
+            let scroller = PerfAutoScroller()
+            scroller.start()
+            self.scroller = scroller
+        }
+        if load.seconds > 0 {
+            timer = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(load.seconds))
+                guard !Task.isCancelled, let self, self.serial == serial else { return }
+                timer = nil
+                _ = await stop()
+            }
+        }
+        return nil
+    }
+
+    /// Ends the run and takes the bench's Mac out. The run's numbers, when one was in progress.
+    @discardableResult
+    func stop() async -> PerfRun? {
+        guard let load else { return nil }
+        self.load = nil
+        serial += 1
+        timer?.cancel()
+        timer = nil
+        scroller?.stop()
+        scroller = nil
+        monitor.codeScrolls = false
+        let seconds = ProcessInfo.processInfo.systemUptime - startedUptime
+        let run = PerfRun(id: runID, load: load, startedAt: startedAt, seconds: seconds,
+                          samples: monitor.samples.filter { $0.seq > startSeq })
+        monitor.bench = nil
+        monitor.event("bench", detail: "stop \(load.title): " + run.verdicts.map { "\($0.name) \($0.pass ? "pass" : "FAIL")" }.joined(separator: ", "))
+
+        let rig = rig
+        self.rig = nil
+        await rig?.stop()
+        // The Mac and everything of it leave the store, and the list shows what it showed before.
+        keeping = false
+        let store = shell.store
+        store.replaceWorkspaces(macID: Self.macID, with: [])
+        store.macData[Self.macID] = nil
+        store.macConnection[Self.macID] = nil
+        if let teamID {
+            if let team = store.teams.first(where: { $0.id == teamID }) {
+                store.setMacs(team.macs.filter { $0.id != Self.macID }, teamID: teamID)
+            }
+            shell.macFilter.select(previousScope, in: teamID)
+        }
+        teamID = nil
+        onEnd?(run)
+        return run
+    }
+
+    private func addMac() {
+        guard let teamID, let team = shell.store.teams.first(where: { $0.id == teamID }),
+              !team.macs.contains(where: { $0.id == Self.macID }) else { return }
+        shell.store.setMacs(team.macs + [MacDevice(id: Self.macID, name: "Stress Bench", isOnline: true)], teamID: teamID)
+    }
+
+    /// The team's Macs are replaced whole when a real Mac's presence changes: the bench's Mac goes
+    /// back in while a run is in progress.
+    private func keep() {
+        guard keeping else { return }
+        withObservationTracking {
+            _ = shell.store.teams
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.keeping else { return }
+                self.addMac()
+                self.keep()
+            }
+        }
+    }
+}
+
+/// Scrolls the Workspaces list as a reader skimming it does: three seconds of travel, two seconds
+/// parked (where a layout shift shows), turning at the ends. A finger on the list takes over; the
+/// scroller goes on when it lets go.
+@MainActor
+final class PerfAutoScroller: NSObject {
+    static let speed: CGFloat = 2400
+    static let travel: CFTimeInterval = 3
+    static let park: CFTimeInterval = 2
+
+    private var link: CADisplayLink?
+    private var direction: CGFloat = 1
+    private var last: CFTimeInterval?
+    private var parkedUntil: CFTimeInterval = 0
+    private var travelUntil: CFTimeInterval = 0
+
+    func start() {
+        guard link == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = link.timestamp
+        guard let list = ListApplyProbe.shared.listView["workspaces"]?() as? UIScrollView, list.window != nil,
+              !list.isTracking, !list.isDecelerating else {
+            last = nil
+            return
+        }
+        defer { last = now }
+        guard let last, now >= parkedUntil else { return }
+        if travelUntil <= parkedUntil { travelUntil = now + Self.travel }
+        let top = -list.adjustedContentInset.top
+        let bottom = max(top, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+        var y = list.contentOffset.y + direction * Self.speed * CGFloat(min(now - last, 0.05))
+        var parks = now >= travelUntil
+        if y >= bottom {
+            y = bottom
+            direction = -1
+            parks = true
+        } else if y <= top {
+            y = top
+            direction = 1
+            parks = true
+        }
+        if abs(y - list.contentOffset.y) > 0.01 { list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: false) }
+        if parks { parkedUntil = now + Self.park }
+    }
+}
+#endif

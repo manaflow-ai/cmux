@@ -640,6 +640,11 @@ public final class LiveCoordinator {
     private func saveSnapshot() {
         guard let team = store.activeTeam, registeredTeamID == team.id else { return }
         var saved = snapshot?.teamID == team.id ? snapshot?.workspaces ?? [:] : [:]
+        #if DEBUG
+        // The stress bench's fake Mac is never saved: the next launch must not restore it.
+        var team = team
+        team.macs.removeAll { $0.id == PerfTools.benchMacID }
+        #endif
         let macIDs = Set(team.macs.map(\.id))
         saved = saved.filter { macIDs.contains($0.key) }
         for mac in team.macs where store.macData[mac.id]?.source == .live {
@@ -879,7 +884,13 @@ public final class LiveCoordinator {
     /// The Macs the phone focuses and the screens list: the owner's own, each
     /// build as its own Mac (``MacRoster``).
     private func listedMacs(_ team: Team) -> [MacDevice] {
-        MacRoster(team.macs.filter { !othersMacs.contains($0.id) }, preferring: team.pickedMacID).visible
+        #if DEBUG
+        // The stress bench's fake Mac is rows only: never focused, never dialed.
+        let macs = team.macs.filter { !othersMacs.contains($0.id) && $0.id != PerfTools.benchMacID }
+        #else
+        let macs = team.macs.filter { !othersMacs.contains($0.id) }
+        #endif
+        return MacRoster(macs, preferring: team.pickedMacID).visible
     }
 
     /// The Macs this phone may link: every listed one (each build is listed as its

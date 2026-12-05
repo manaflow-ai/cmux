@@ -18,17 +18,33 @@ public final class ListApplyProbe {
     public init() {}
 
     public func applied(_ list: String) {
+        orderSerial[list, default: 0] &+= 1
         onApply?(list)
     }
+
+    /// Moves each time a list applies a change or shows another order (`applied`, `orderChanged`):
+    /// what watches a list every frame reads its rows' order again only when this moved.
+    public private(set) var orderSerial: [String: Int] = [:]
+
+    /// The list showed another order outside an apply pass (a held order applied at rest).
+    public func orderChanged(_ list: String) {
+        orderSerial[list, default: 0] &+= 1
+    }
+
+    /// Each list's scroll view while it exists (the performance monitor finds the list by name).
+    public var listView: [String: @MainActor () -> AnyObject?] = [:]
 
     /// Named counts the list rig logs once a second and resets (cells configured, heights
     /// measured, inbox builds and updates, list body passes): what each live tick costs.
     public private(set) var counts: [String: Int] = [:]
     /// Set by the rig: the counts are kept only while it measures.
     public var counting = false
+    /// Set by the performance monitor: the counts are kept, and nothing else changes (`counting`
+    /// also makes an apply lay out inside its own timing).
+    public var tallying = false
 
     public func count(_ name: String, _ by: Int = 1) {
-        guard counting else { return }
+        guard counting || tallying else { return }
         counts[name, default: 0] += by
     }
 
