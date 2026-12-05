@@ -7,7 +7,7 @@ nonisolated enum FeedbackStrings {
     }
 
     static var title: String { text("sidebar.help.feedback.title", "Send Feedback") }
-    static var note: String { text("sidebar.help.feedback.note", "A human will read this! You can also reach us at founders@cmux.com.") }
+    static var note: String { text("sidebar.help.feedback.note", "You can also reach us at founders@cmux.com.") }
     static var email: String { text("sidebar.help.feedback.email", "Your Email") }
     static var emailPlaceholder: String { text("sidebar.help.feedback.emailPlaceholder", "you@example.com") }
     static var message: String { text("sidebar.help.feedback.message", "Message") }

@@ -90,7 +90,7 @@ extension SendFeedbackView {
     private func buildMessage(width: CGFloat) {
         messageView.isRichText = false
         messageView.importsGraphics = false
-        messageView.allowsUndo = true
+        messageView.allowsUndo = true // undo-safe: code writes the message only through replaceAllTextUndoably (setMessage)
         messageView.font = Typography.body
         messageView.drawsBackground = false
         messageView.textContainerInset = NSSize(width: Metrics.space2, height: Metrics.space2)
@@ -109,7 +109,7 @@ extension SendFeedbackView {
         messageView.onSubmit = { [weak self] in self?.submit() }
         messageView.onTab = { [weak self] backward in
             guard let self else { return }
-            self.window?.makeFirstResponder(backward ? self.emailField : self.attachButton)
+            _ = FocusRoute(.person, "Tab out of the feedback message").moveKeyboard(in: self.window, to: backward ? self.emailField : self.attachButton)
         }
         messageScroll.documentView = messageView
         messageScroll.hasVerticalScroller = true
@@ -154,6 +154,7 @@ extension SendFeedbackView {
         let wanted = draft.attachments.map { "cmux.sendFeedback.attachment.\($0.id.uuidString)" }
         attachmentList.isHidden = wanted.isEmpty
         guard shown != wanted else { return }
+        // visible-only: at most FeedbackSettings.maxAttachmentCount (10) rows, all on screen at once
         attachmentList.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for attachment in draft.attachments { attachmentList.addArrangedSubview(row(for: attachment)) }
     }
@@ -208,7 +209,7 @@ extension SendFeedbackView: NSTextFieldDelegate {
             submit()
             return true
         case #selector(NSResponder.insertTab(_:)):
-            window?.makeFirstResponder(messageView)
+            _ = FocusRoute(.person, "Tab from the feedback email to the message").moveKeyboard(in: window, to: messageView)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             closePressed()

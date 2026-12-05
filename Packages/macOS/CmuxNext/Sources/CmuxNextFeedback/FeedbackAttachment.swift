@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 import UniformTypeIdentifiers
 
@@ -17,7 +18,7 @@ public nonisolated struct FeedbackAttachment: Identifiable, Sendable, Equatable 
 
     /// Reads the file's name, size and type; a folder or a file that cannot be read throws.
     public init(url: URL) throws {
-        let values = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .isRegularFileKey, .nameKey])
+        let values = try url.blockingResourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .isRegularFileKey, .nameKey])
         guard values.isRegularFile != false else { throw CocoaError(.fileReadUnknown) }
         self.init(
             url: url,
@@ -25,6 +26,12 @@ public nonisolated struct FeedbackAttachment: Identifiable, Sendable, Equatable 
             fileSize: Int64(values.fileSize ?? 0),
             mimeType: values.contentType?.preferredMIMEType ?? "application/octet-stream"
         )
+    }
+
+    /// Reads each file's attachment off the main thread (nil for a file that cannot be attached), in order.
+    @concurrent
+    public static func read(_ urls: [URL]) async -> [(url: URL, attachment: FeedbackAttachment?)] {
+        urls.map { ($0, try? FeedbackAttachment(url: $0)) }
     }
 
     /// An attachment from known values (tests).

@@ -78,17 +78,19 @@ import Testing
         #expect(await log.requests.isEmpty)
     }
 
-    @Test func imagesAttachOnceEachUpToTen() throws {
+    @Test func imagesAttachOnceEachUpToTen() async throws {
         defer { defaults.removePersistentDomain(forName: suite) }
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let urls = try (0..<11).map { try writePNG(named: "\($0).png", in: folder, width: 4, height: 4) }
         let view = makeView()
         view.addImages([urls[0], urls[0], urls[1]])
+        await view.adding?.value
         #expect(view.draft.attachments.map(\.fileName) == ["0.png", "1.png"])
         #expect(view.attachmentList.arrangedSubviews.count == 2)
         #expect(view.problemText == nil)
         view.addImages(urls)
+        await view.adding?.value
         #expect(view.draft.attachments.count == 10)
         #expect(view.problemText == "You can attach up to 10 images.")
         let first = try #require(view.draft.attachments.first)
@@ -98,12 +100,13 @@ import Testing
         #expect(view.problemText == nil)
     }
 
-    @Test func aFolderIsNotAnImage() throws {
+    @Test func aFolderIsNotAnImage() async throws {
         defer { defaults.removePersistentDomain(forName: suite) }
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let view = makeView()
         view.addImages([folder])
+        await view.adding?.value
         #expect(view.draft.attachments.isEmpty)
         #expect(view.problemText == "One of the selected files could not be attached.")
     }

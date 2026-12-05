@@ -5,6 +5,7 @@ import CmuxNextAppCore
 import CmuxNextAppTry
 import CmuxNextCompat
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextSettings
 import CmuxNextSettingsWindow
 import CmuxNextTerminal
@@ -40,10 +41,8 @@ enum SettingsHandlers {
         registry.bind("browser.defaultEngine.chromium", run: { _ in try setDefaultEngine(.chromium, context) })
         registry.bind("browser.defaultEngine.webkit", run: { _ in try setDefaultEngine(.webkit, context) })
         // Help > Send Feedback: cmux Classic's composer (email, message, images), posted to cmux.com's feedback route.
-        registry.bindEffect("sendFeedback", effect: { [weak services = context.services] _ in
-            if let services { SendFeedbackPresenter.present(services) }
-            return .done
-        })
+        let feedback = SendFeedbackPresenter(window: { context.activeWindow?.window })
+        registry.bindEffect("sendFeedback", effect: { feedback.present(allowsViewChange: $0.allowsViewChange); return .done })
         registry.bind("help.showCrashLogs", run: { _ in context.services.crashRecovery.showCrashLogs() })
         // The menu bar menu's and the Help menu's community and support links (user 2026-10-27).
         let links: [(ActionID, StaticURL)] = [("help.troubleshooting", .support), ("help.discord", .discord), ("help.followOnX", .x), ("help.github", .github)]

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -38,7 +39,7 @@ nonisolated struct FeedbackImagePreparer: Sendable {
                         maximumByteCount: Int) throws(FeedbackSubmissionError) -> PreparedFeedbackAttachment {
         if attachment.fileSize > 0, attachment.fileSize <= Int64(maximumByteCount),
            passthroughMIMETypes.contains(attachment.mimeType),
-           let data = try? Data(contentsOf: attachment.url, options: .mappedIfSafe) {
+           let data = try? Data(blockingContentsOf: attachment.url, options: .mappedIfSafe) {
             return PreparedFeedbackAttachment(fileName: attachment.fileName, mimeType: attachment.mimeType, data: data)
         }
         guard let source = CGImageSourceCreateWithURL(attachment.url as CFURL, nil) else { throw .attachmentReadFailed }

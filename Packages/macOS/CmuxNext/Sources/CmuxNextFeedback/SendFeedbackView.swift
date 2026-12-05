@@ -25,6 +25,8 @@ public final class SendFeedbackView: NSView {
     private(set) var problemText: String?
     /// The send in flight (tests await it).
     private(set) var sending: Task<Void, Never>?
+    /// The picked images being read (tests await it).
+    private(set) var adding: Task<Void, Never>?
 
     let titleLabel = ChromeLabel(wrappingLabelWithString: FeedbackStrings.title)
     let noteLabel = ChromeLabel(wrappingLabelWithString: FeedbackStrings.note)
@@ -59,7 +61,8 @@ public final class SendFeedbackView: NSView {
         self.defaults = defaults
         self.metadata = metadata
         self.chooseImages = chooseImages ?? Self.openPanelChooser
-        surface = Glass.makeOverlayPanel(interactive: true, tone: .neutralGlass(.transient))
+        surface = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius,
+                                         interactive: true, tone: .neutralGlass(.transient))
         cancelButton = CmuxDialogButtonView(CmuxDialogButton(id: "cancel", title: FeedbackStrings.cancel, role: .cancel),
                                             hint: .escape, target: nil, action: #selector(SendFeedbackView.closePressed))
         sendButton = CmuxDialogButtonView(CmuxDialogButton(id: "send", title: FeedbackStrings.send, role: .default),
@@ -88,7 +91,7 @@ public final class SendFeedbackView: NSView {
 
     /// Gives the keyboard to the email field when it is empty, else to the message (the presenter, once shown).
     public func focusFirstField() {
-        window?.makeFirstResponder(draft.trimmedEmail.isEmpty ? emailField : messageView)
+        _ = FocusRoute(.system, "the Send Feedback composer opened").moveKeyboard(in: window, to: draft.trimmedEmail.isEmpty ? emailField : messageView)
     }
 
     /// Sets the email as if typed (tests).
@@ -113,19 +116,27 @@ public final class SendFeedbackView: NSView {
         refresh()
     }
 
-    /// Adds the picked images Classic's way: one already attached is skipped, past the limit stops with
-    /// "You can attach up to 10 images.", and one that cannot be read says so and the rest still attach.
+    /// Reads the picked files off the main thread, then adds them (``addReadImages(_:)``).
     func addImages(_ urls: [URL]) {
+        adding = Task { [weak self] in
+            let read = await FeedbackAttachment.read(urls)
+            self?.addReadImages(read)
+        }
+    }
+
+    /// Adds read images Classic's way: one already attached is skipped, past the limit stops with
+    /// "You can attach up to 10 images.", and one that could not be read says so and the rest still attach.
+    func addReadImages(_ read: [(url: URL, attachment: FeedbackAttachment?)]) {
         var known = Set(draft.attachments.map(\.standardizedPath))
         var issue: String?
-        for url in urls {
+        for (url, attachment) in read {
             let path = url.standardizedFileURL.path
             if known.contains(path) { continue }
             if draft.attachments.count >= settings.maxAttachmentCount {
                 issue = FeedbackStrings.tooManyImages
                 break
             }
-            guard let attachment = try? FeedbackAttachment(url: url) else {
+            guard let attachment else {
                 issue = FeedbackStrings.invalidImageSelection
                 continue
             }
@@ -183,7 +194,7 @@ public final class SendFeedbackView: NSView {
             draft.attachments = []
         }
         refresh()
-        if didSend { window?.makeFirstResponder(doneButton) }
+        if didSend { _ = FocusRoute(.person, "feedback sent: Done takes Return").moveKeyboard(in: window, to: doneButton) }
     }
 
     @objc func closePressed() { onClose?() }
