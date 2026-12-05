@@ -20,6 +20,11 @@ if [[ "${HELPER_CACHE_HIT:-false}" != true && "${CMUX_ZIG_SEED:-1}" != 0 ]]; the
     bash scripts/ci/seed-zig-package-archives.sh "$zig_cache" ghostty || echo "::warning title=Ghostty CLI helper::seeding Zig's package cache from the mirror failed; Zig fetches what is missing"
   fi
 fi
+# Ghostty's build runs Apple's `metal` compiler, and an Xcode update leaves the separately downloaded Metal
+# Toolchain missing: nightly-next run 46701953462 (2026-12-01 17:28Z) failed here with "cannot execute tool 'metal'
+# due to missing Metal Toolchain" and published nothing. Download (or import) it for the selected Xcode first; a
+# no-op when it is present.
+./scripts/ensure-metal-toolchain.sh
 if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then
   ./scripts/build-ghostty-cli-helper.sh --target aarch64-macos --output nightly-helper/ghostty
   lipo nightly-helper/ghostty -verify_arch arm64
