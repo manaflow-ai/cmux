@@ -14,6 +14,7 @@ import CmuxMobileNotifications
 import CmuxMobileTransport
 import CmuxMobileOnboarding
 import CmuxMobileScreenSharing
+import CmuxMobileSentry
 import CmuxMobileSettings
 import CmuxMobileVoice
 import CmuxMobileWorkspaces
@@ -275,6 +276,9 @@ public struct RootView: View {
             PhoneSurfaceLatency.start()
             ConnectivityTelemetry.shared.setAccount(email: email)
             PhoneTelemetryUplinkStart.run(auth: auth)
+            // Sentry follows the audience too: the team's accounts always report, an App Store build's
+            // others only when they share diagnostics (IOSSentryPolicy). Starts or stops it now.
+            IOSSentry.shared.evaluate()
         }
         // The uplink also follows signed in or out itself (an account may have no email).
         .onChange(of: auth.isResolved && auth.isSignedIn && !auth.isMock, initial: true) { _, _ in

@@ -137,10 +137,35 @@ sign-out, and otherwise every 15 minutes of foreground time.
 ## Sentry
 
 Crashes, app hangs, watchdog and out-of-memory terminations, release health. Off: screenshots, view hierarchy, replay,
-UI and network auto-tracing, request breadcrumbs, `sendDefaultPii`, free text. The terminal and chat are end-to-end
-encrypted, so nothing that can capture the screen or the wire is on. Breadcrumbs are the connectivity records
-(`ConnectivityTelemetry` sink), fixed vocabulary for everyone. Scrubbing: `CmuxSentryScrubbing`. Same audience gate
-and Share switch as the uplink. dSYMs upload from the fleet archive.
+UI and network auto-tracing, request breadcrumbs, `sendDefaultPii`, user context, free text. The terminal and chat are
+end-to-end encrypted, so nothing that can capture the screen or the wire is on. Breadcrumbs are the connectivity records
+(`ConnectivityTelemetry` sink, `ConnectivityRecord.breadcrumb`): fixed vocabulary for everyone; the team's carry the detail the
+record has. Scrubbing: `CmuxSentryScrubbing` first (the Mac's scrubber), then `MobileSentryEventGate`, which keeps only an
+allowlist and drops the rest (message, `extra`, user, request, other contexts and tags, free-text exception values, source
+lines and variables, any breadcrumb that is not the app's). Same audience gate and Share switch as the uplink.
+
+- **Code:** `MobileSentryOptions` / `MobileSentryEventGate` / `MobileSentryRuntime` (`CmuxSentryReporting`, static
+  sentry-cocoa on iOS); the start policy and controller `IOSSentry` (`CmuxMobileSentry`); the app calls
+  `IOSSentry.shared.launch` first in `CmuxMobileApp.init`. `release` is `cmux-ios@<version>+<build>`, `dist` the build,
+  `environment` `dev` (Debug, Demo, Production), `nightly` (TestFlight, cmux INTERNAL) or `production` (App Store); the
+  tags `cmux.config` and `cmux.audience` tell builds and audiences apart.
+- **DSN:** Info.plist `CmuxSentryDSN`, from the build setting `CMUX_SENTRY_DSN` (project.yml; empty by default). No DSN,
+  no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store archive
+  workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
+- **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
+  only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
+  (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
+  (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
+  Leaving the team forgets the team's breadcrumbs.
+- **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` right after the archive
+  (in `ios-internal-nightly.yml` and `ios-cmux-testflight.yml`'s archive step), when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
+  `SENTRY_PROJECT` are set and `sentry-cli` is on the PATH; otherwise it logs "skipped". A failed upload warns and does not
+  fail the build. By hand: `sentry-cli debug-files upload --org ORG --project PROJECT <archive>/dSYMs`. The token lives in
+  1Password and the workflow secret, never in the repository.
+- **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
+  no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
+  the same three types before `appStoreDefaultOn` is turned on (App Store reports are off until the person shares).
 
 ## Adding a field
 

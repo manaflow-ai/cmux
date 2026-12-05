@@ -7,6 +7,7 @@ import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileResources
+import CmuxMobileSentry
 import CmuxMobileShell
 import CmuxMobileVoice
 #if DEBUG
@@ -27,6 +28,10 @@ struct CmuxMobileApp: App {
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
         LaunchMarks.shared.mark("app_init")
+        // Crashes, app hangs and out-of-memory terminations to Sentry: first, so the crash handler covers the
+        // rest of launch. Starts only with a DSN in the build and the policy's say-so (IOSSentryPolicy); the
+        // account and the Share diagnostics choice move it later without a relaunch.
+        IOSSentry.shared.launch(IOSSentryBuild(config: .current))
         // First, so a launch that dies early still leaves its sentinel for the next one. Free disk space is not
         // sampled in App Store builds: the manifest's disk-space reason covers checks before a write, not telemetry.
         #if CMUX_MOBILE_APPSTORE

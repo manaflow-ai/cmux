@@ -32,6 +32,7 @@ let package = Package(
         .library(name: "CmuxMobileNotifications", targets: ["CmuxMobileNotifications"]),
         .library(name: "CmuxMobileScreenSharing", targets: ["CmuxMobileScreenSharing"]),
         .library(name: "CmuxMobileResources", targets: ["CmuxMobileResources"]),
+        .library(name: "CmuxMobileSentry", targets: ["CmuxMobileSentry"]),
     ],
     dependencies: [
         .package(path: "../../Packages/Shared/CmuxEgress"),
@@ -43,6 +44,8 @@ let package = Package(
         .package(path: "../../Packages/Shared/CmuxAuthRuntime"),
         // Connectivity observability: verbose for the cmux team, sampled for everyone.
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
+        // Crashes, app hangs and out-of-memory terminations to Sentry (static on iOS; docs/OBSERVABILITY.md).
+        .package(path: "../../Packages/Shared/CmuxSentryTelemetry"),
         // The record shape, LatencyRecorder and FeatureUsage every observability lane writes through
         // (docs/OBSERVABILITY.md).
         .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
@@ -229,6 +232,13 @@ let package = Package(
             // The RFB handshake's rules (ScreenSharingVNCRules): cmux-vnc's `vnc_json`.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ]),
+        // Sentry for the phone: the start policy (who, which build), the options and the connectivity
+        // breadcrumbs. Apple only: the Linux projection leaves it out with every other target it does not list.
+        .target(name: "CmuxMobileSentry", dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+            .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+            .product(name: "CmuxSentryReporting", package: "CmuxSentryTelemetry"),
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
+        ]),
         // Chief calls: the Action Button voice note (recorder, on-device transcriber, delivery to Chief)
         // and the live call (WebRTC link to the Realtime API, call screen, Chief's tools).
         .target(
@@ -264,6 +274,7 @@ let package = Package(
                 "CmuxMobileOnboarding",
                 "CmuxMobileRealtime",
                 "CmuxMobileScreenSharing",
+                "CmuxMobileSentry",
                 "CmuxMobileSettings",
                 "CmuxMobileTerminal",
                 "CmuxMobileTransport",
@@ -288,6 +299,12 @@ let package = Package(
         .target(name: "CmuxMobileResources", dependencies: [.product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
         .testTarget(name: "CmuxMobileResourcesTests", dependencies: [
             "CmuxMobileResources",
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
+        ]),
+        .testTarget(name: "CmuxMobileSentryTests", dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+            "CmuxMobileSentry",
+            .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+            .product(name: "CmuxSentryReporting", package: "CmuxSentryTelemetry"),
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ]),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
