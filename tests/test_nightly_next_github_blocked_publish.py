@@ -423,10 +423,14 @@ class GitHubBlockedPublishTests(unittest.TestCase):
 
     def test_known_bad_list_from_mirror_holds_build_with_github_blocked(self) -> None:
         self.r2.put(f"{PREFIX}config/switches.json", json.dumps({"writer": "mac", "dev_ring": "off"}).encode())
-        # Add head_sha as known-bad without its fix in the mirror's feat-cmux-next branch.
-        unreached_fix = "f" * 40
+        # Commit a real fix after head_sha, then list (head_sha, fix_sha) in the mirror's feat-cmux-next branch.
+        (self.seed / "Sources" / "App.swift").write_text("let v = 3
+", encoding="utf-8")
+        _git(self.seed, "add", "Sources/App.swift")
+        _git(self.seed, "commit", "-q", "-m", "fix: repair regression after head_sha")
+        fix_sha = _git(self.seed, "rev-parse", "HEAD")
         (self.seed / ".github" / "nightly-known-bad.json").write_text(
-            json.dumps({"pairs": [{"bad": self.head_sha, "fix": unreached_fix, "note": "mirror-test"}]}),
+            json.dumps({"pairs": [{"bad": self.head_sha, "fix": fix_sha, "note": "mirror-test"}]}),
             encoding="utf-8",
         )
         _git(self.seed, "add", ".github/nightly-known-bad.json")
