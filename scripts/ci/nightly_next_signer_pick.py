@@ -77,9 +77,8 @@ from signing_runner import SIGNER_LABEL, member  # noqa: E402
 # third Mac glaeda gives the signer label is picked with no cmux change (Leo, 2026-11-29: "and why is there a
 # cmux15-glaeda called as such anyways"; one named Mac signed or hedged every nightly). A host name is checked
 # against HOST_NAME before it names a group.
-# ultra1 first (FASTEST_FIRST, 2026-12-05): among free signers the one that builds fastest. The Release step of
-# nightly-next-one over the 16 published nightlies 12-03..12-05 took a median 6.2 min on ultra1 (6 builds) against
-# 11.4 on cmux15 (3), 9.8 on cmux30 (5) and 8.8 on cmux32 (2); ultra1 took only 6 of the 16, cmux15 being first.
+# FASTEST_FIRST (2026-12-05): among free signers, the Mac whose Release build is fastest goes first. Its build
+# step took about half as long as the other signer's over the recent published nightlies (measurements kept privately).
 HOSTS = ("ultra1", "cmux15")
 HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 FALLBACK_HOST = "cmux15"
