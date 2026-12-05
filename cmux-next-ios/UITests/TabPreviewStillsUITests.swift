@@ -114,6 +114,7 @@ final class TabPreviewStillsUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
+    @MainActor
     private func keep(_ shot: XCUIScreenshot, _ name: String) {
         print("CMUX_STILLS_SHOT \(name) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
         let a = XCTAttachment(screenshot: shot)
@@ -128,7 +129,7 @@ final class TabPreviewStillsUITests: XCTestCase {
         let height: Int
         let bytes: [UInt8]
 
-        init(_ shot: XCUIScreenshot) {
+        @MainActor init(_ shot: XCUIScreenshot) {
             guard let cg = shot.image.cgImage else {
                 width = 0; height = 0; bytes = []
                 return
@@ -166,8 +167,8 @@ final class TabPreviewStillsUITests: XCTestCase {
         }
 
         /// The placeholder `ImageRenderer` drew for a view UIKit draws: a yellow square (255, 204, 0).
-        static let placeholderYellow: (Int, Int, Int) -> Bool = { r, g, b in r > 230 && (180 ... 225).contains(g) && b < 60 }
+        static func placeholderYellow(_ r: Int, _ g: Int, _ b: Int) -> Bool { r > 230 && (180 ... 225).contains(g) && b < 60 }
         /// The system blue's glyphs (light 0,136,255; dark 0,145,255; dimmed on a dark page).
-        static let blue: (Int, Int, Int) -> Bool = { r, g, b in b > 60 && b - r > 50 && b - g > 25 }
+        static func blue(_ r: Int, _ g: Int, _ b: Int) -> Bool { b > 60 && b - r > 50 && b - g > 25 }
     }
 }
