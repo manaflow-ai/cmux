@@ -201,7 +201,7 @@ impl Mux {
         expected_revision: Option<u64>,
         mutation: &WorkspaceMutation,
     ) -> anyhow::Result<WorkspaceMutationResult> {
-        Self::validate_workspace_name(&name)?;
+        Self::validate_workspace_rename(&name)?;
         let mut fingerprint = serde_json::json!({
             "op": "rename-workspace",
             "workspace": target,
