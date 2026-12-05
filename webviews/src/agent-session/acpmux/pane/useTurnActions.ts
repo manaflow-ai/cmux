@@ -581,14 +581,16 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             openURL: (url) => void postNative("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined),
           });
           if (v2) return;
-          noteGitHubConnectStarted();
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),
             // An agent's ask for an org (settings_ask `connection:github:ORG`): the Mac connects another account even if one is connected (GitHubConnections.swift `connect`).
             ...(org && !repo && { org }),
             ...(returnTo && { returnTo }),
-          }).then(() => undefined);
+          }).then(() => {
+            // The app ran the connect: this chat's folder menu opens on the repositories once GitHub hands back.
+            noteGitHubConnectStarted(owner);
+          });
         },
         continue: () =>
           restartReaches(owner, sessionIdRef.current, directClient.current?.selectedSession)

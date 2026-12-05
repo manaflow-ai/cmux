@@ -1231,6 +1231,7 @@ export function ComposerContext({
           {!folderShown ? null : folderOpens.kind === "localFolders" || folderOpens.kind === "cloudSources" ? (
             <FolderPopover
               key={folderOpens.kind}
+              {...(summary?.sessionId ? { chat: summary.sessionId } : {})}
               label={t(CONTEXT_LABELS.folder)}
               menu="Location"
               face={

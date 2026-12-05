@@ -40,6 +40,7 @@ const {
   githubStatusFromReply,
   noteGitHubConnectStarted,
   reopenAfterConnect,
+  CHAT_CONNECT_WINDOW_MS,
 } = await import("../src/agent-session/acpmux/githubRepos");
 const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
 const { setNativeHost } = await import("../src/agent-session/acpmux/native");
@@ -1951,16 +1952,47 @@ test("Connect to GitHub in the app's own sheet opens Add project again on the re
 test("a Connect GitHub from the chat opens Add project on the repositories once connected", async () => {
   const uninstall = installPageKey(doc());
   const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
-  const { root } = await renderTray({}, gh.store);
+  const { root } = await renderTray({ summary: { sessionId: "chat-1", cwd: FOLDER } }, gh.store);
   try {
     await settle();
     expect(palette()).toBeNull();
-    await act(async () => noteGitHubConnectStarted());
+    // Another chat's connect is not this menu's.
+    await act(async () => noteGitHubConnectStarted("chat-2"));
+    await sheetSteps(gh);
+    expect(palette()).toBeNull();
+    gh.answers["github.status"] = status("not_connected");
+    await act(async () => noteGitHubConnectStarted("chat-1"));
+    await settle();
+    // A change that is not yet connected (GitHub's page closed before finishing a step) keeps it waiting.
+    await act(async () => dom.window.dispatchEvent(new dom.window.Event("cmux-github-changed")));
+    await settle();
+    expect(palette()).toBeNull();
     await sheetSteps(gh);
     expect(palette()).not.toBeNull();
     expect(option("acme/api")).toBeDefined();
     expect(option("acme/web")).toBeDefined();
   } finally {
+    await act(async () => root.unmount());
+    uninstall();
+  }
+});
+
+test("a chat's Connect GitHub left unfinished never opens Add project on a later change", async () => {
+  const uninstall = installPageKey(doc());
+  const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
+  const { root } = await renderTray({ summary: { sessionId: "chat-1", cwd: FOLDER } }, gh.store);
+  const realNow = Date.now;
+  try {
+    await settle();
+    await act(async () => noteGitHubConnectStarted("chat-1"));
+    await settle();
+    // The person closed Settings: no change comes until well after the window.
+    const later = realNow() + CHAT_CONNECT_WINDOW_MS + 1000;
+    Date.now = () => later;
+    await sheetSteps(gh);
+    expect(palette()).toBeNull();
+  } finally {
+    Date.now = realNow;
     await act(async () => root.unmount());
     uninstall();
   }
