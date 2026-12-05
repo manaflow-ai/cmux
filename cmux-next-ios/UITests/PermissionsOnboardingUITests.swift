@@ -337,7 +337,8 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
             Scene(group: g, id: "recommended-result", args: Self.demo("recommended", ["-cmux-mobile-permissions-answer", "allow"]),
                   signedIn: false) { app in
                 C.steps([{ C.tap(app.buttons["permissions.recommended.use"], "Use Recommended") },
-                         { C.wait(C.any(app, "permissions.demo.result"), "result", timeout: 20) }])
+                         { C.wait(C.any(app, "permissions.demo.result"), "result", timeout: 20) },
+                         { self.alertGone(app) }])
             },
         ])
     }
@@ -366,6 +367,20 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
     }
 
     // MARK: - Helpers
+
+    /// The last stand-in alert has finished leaving (the result screen shows while it animates out).
+    @MainActor
+    private func alertGone(_ app: XCUIApplication) -> String? {
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            if !app.alerts.firstMatch.exists {
+                Self.pause(0.5)
+                return nil
+            }
+            Self.pause(0.2)
+        }
+        return "an alert stays up over the result"
+    }
 
     /// Scrolls the page a little at a time until `element` sits wholly above `bar` (the bottom buttons).
     @MainActor
