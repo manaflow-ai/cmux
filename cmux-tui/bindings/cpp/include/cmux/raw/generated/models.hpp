@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129";
+inline constexpr std::string_view kProtocolIrSha256 = "ea094730e6651836f2af243a1ec8df6b894257892694488e5a01c75c4c7b3d6b";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -4576,6 +4576,7 @@ struct NewRemoteTerminalTabRequest {
     Field<std::uint16_t> rows{};
     std::string session_id{};
     std::string session_name{};
+    Field<ConversationTabSplit> split{};
     std::string terminal_id{};
     Field<std::string> title{};
     friend bool operator==(const NewRemoteTerminalTabRequest&, const NewRemoteTerminalTabRequest&) = default;

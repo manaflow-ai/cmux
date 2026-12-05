@@ -127,12 +127,26 @@ public struct ConversationTabSplit: Encodable, Sendable, Hashable {
     public var splitID: String?
     /// The split the new pane wraps whole (`split-around-v1`, Insert New at a divider); nil splits `pane` alone.
     public var around: SplitID?
+    /// The new pane goes before `pane` on `direction`'s axis (Split Left, Split Up): sent as `left` or `up`,
+    /// the sides every `split` object of the daemon takes.
+    public var before: Bool
 
-    public init(direction: SplitDirection, paneID: String, splitID: String?, around: SplitID? = nil) {
+    public init(direction: SplitDirection, paneID: String, splitID: String?, around: SplitID? = nil, before: Bool = false) {
         self.direction = direction
         self.paneID = paneID
         self.splitID = splitID
         self.around = around
+        self.before = before
+    }
+
+    /// The side the daemon reads: `right`, `down`, or `left` / `up` for a split ``before`` the pane.
+    public var wireDirection: String {
+        switch (direction, before) {
+        case (.right, false): "right"
+        case (.down, false): "down"
+        case (.right, true): "left"
+        case (.down, true): "up"
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -140,6 +154,14 @@ public struct ConversationTabSplit: Encodable, Sendable, Hashable {
         case paneID = "pane_id"
         case splitID = "split_id"
         case around
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(wireDirection, forKey: .direction)
+        try container.encode(paneID, forKey: .paneID)
+        try container.encodeIfPresent(splitID, forKey: .splitID)
+        try container.encodeIfPresent(around, forKey: .around)
     }
 }
 

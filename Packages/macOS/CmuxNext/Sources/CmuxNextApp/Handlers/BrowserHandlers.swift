@@ -126,11 +126,33 @@ enum BrowserHandlers {
     private static func bindSplits(into registry: ActionRegistry, context: AppActionContext) {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
-                // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
-                if let pane = context.daemonPane(invocation), CloudFrontedChats.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
+                // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249), placed as below.
+                if let pane = context.daemonPane(invocation), let cloud = CloudTool.of(.browser, pane: pane, invocation: invocation, services: context.services) {
+                    try splitBrowser(cloud, from: pane, direction: direction, byPerson: invocation.origin == .user, context: context)
+                    return .done
+                }
                 return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })
+        }
+    }
+
+    /// Split Browser Right/Down from a Cloud tab: where the one tool-split rule puts a local browser (``splitBrowser(from:direction:url:profile:byPerson:context:)``),
+    /// its page made for the machine first, then moved into its split (an adopted page has no one-commit split yet).
+    static func splitBrowser(_ cloud: CloudTool, from model: PaneModel, direction: SplitDirection, byPerson: Bool, context: AppActionContext) throws {
+        let services = context.services, source = services.paneController(for: model)
+        let target: PaneController?, split: SplitDirection?
+        switch services.toolSplit(from: model, edge: direction == .right ? .right : .bottom, byPerson: byPerson) {
+        case .refused(let reason): throw ActionFailure(message: reason)
+        case .tab(let strip): (target, split) = (strip, nil)
+        case .besideDock(let dock): (target, split) = (dock, nil)
+        case .split: (target, split) = (source, direction)
+        }
+        cloud.openBrowser(url: nil, in: target?.pane ?? model, from: source, split: split, services: services) { adopt in
+            guard let target else { return false }
+            return CloudFrontedChats.placeBrowser(in: target, besideChat: false, split: split, focusing: .addressBar, services: services) { at, placed in
+                adopt(at, placed != nil, placed != nil, placed, nil)
+            }
         }
     }
 
