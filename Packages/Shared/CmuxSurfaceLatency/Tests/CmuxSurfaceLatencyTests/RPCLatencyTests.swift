@@ -36,7 +36,8 @@ struct RPCLatencyTests {
         rig.clock.advance(ms: 42)
         ledger.end("m1", outcome: .ok, reporter: rig.reporter)
         #expect(rig.sink.samples == [.init(surface: .rpc, op: "daemon_list_workspaces", ms: 42, outcome: .ok,
-                                           context: LatencyContext(transport: "webrtc", path: "turn", network: "wifi"))])
+                                           context: LatencyContext(transport: .webrtc, path: .turn, network: .wifi),
+                                           appForeground: true)])
         #expect(ledger.count == 0)
     }
 
@@ -50,8 +51,9 @@ struct RPCLatencyTests {
         ledger.end(1, outcome: .timeout, reporter: rig.reporter)
         ledger.end(2, outcome: .fail, reporter: rig.reporter)
         ledger.end(2, outcome: .fail, reporter: rig.reporter)
-        #expect(rig.sink.samples.map(\.outcome) == [.timeout, .fail])
-        #expect(rig.sink.samples.map(\.op) == ["acpmux_info", "acpmux_events"])
+        // Ordered by op: events failed, info timed out. A duration is kept only for an ok sample.
+        #expect(rig.sink.samples.map(\.outcome) == [.fail, .timeout])
+        #expect(rig.sink.samples.map(\.op) == ["acpmux_events", "acpmux_info"])
     }
 
     @Test("a cancelled request records nothing")
@@ -73,7 +75,7 @@ struct RPCLatencyTests {
         rig.clock.advance(ms: 10)
         ledger.endAll(outcome: .fail, reporter: rig.reporter)
         #expect(rig.sink.samples.count == 2)
-        #expect(rig.sink.samples.allSatisfy { $0.outcome == .fail && $0.ms == 10 })
+        #expect(rig.sink.samples.allSatisfy { $0.outcome == .fail })
     }
 
     @Test("a method that is not timed starts nothing")

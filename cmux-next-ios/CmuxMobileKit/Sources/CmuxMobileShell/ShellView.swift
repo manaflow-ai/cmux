@@ -332,8 +332,6 @@ private struct LinkSettingsObserver: ViewModifier {
                 shell.live?.setBlockUDP(DeveloperOptions.blockUDP)
             }
             .onChange(of: scenePhase) { _, phase in
-                // Feature-surface latency samples stop in the background and never span it (OBSERVABILITY.md).
-                PhoneSurfaceLatency.sceneChanged(isBackground: phase == .background)
                 if phase == .active {
                     shell.live?.foreground()
                     // The content extension's replies, and those waiting for the app.

@@ -240,8 +240,14 @@ LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", since: start
   that began before the app last came to the front (or ended after it left) is dropped, never recorded. One measured
   wholly in the background is kept under `app_foreground = false`, never mixed into the foreground histogram.
   `ForegroundClock` knows which; `TelemetryLifecycle.start()` feeds it from UIKit.
-- **Stream fields** (`bytes`, `freeze_*`, `dropped_frames`, `decoded_fps_p50`, `bitrate_kbps_p50`) are not part of
-  this API; the surfaces lane adds them to the same type when it needs them.
+- **Counters** (`LatencyRecorder.Counters`: `bytes`, `freeze_*`, `dropped_frames`, `decoded_fps_p50`,
+  `bitrate_kbps_p50`, `input_count`, `output_count`, `dropped_bytes`, `max_queue_bytes`) ride in the same window as a
+  key's samples, through `record(surface:op:context:counters:)`: counts add, the p50s keep the newest, the maximum keeps
+  the largest. `timeoutCount` adds operations that timed out with no duration (a key that never got output) to
+  `timeout_count`. A key with only counters (`stream_quality`) sends no `latency_ms` or counts. Counters are dropped while
+  the app is in the background.
+- **Wall-clock durations:** `recordAcrossSuspension` keeps a duration that is meaningful over a suspension (a push's
+  delivery to its opening: the app is usually suspended when the person taps), tagged with the state the app is in now.
 
 What the link lane feeds it:
 
@@ -257,7 +263,7 @@ at launch; on a foreground it is also the live tree arriving or the link answeri
 
 `launch` has one record per attempt: when it reaches usable (`reached_usable`, `ttu_ms`), or when it ends without (the
 next attempt begins, or the app leaves the front). `paired_macs` is the Macs the account's team lists; `prev_exit` is
-omitted until the resources lane's `app_exit` lands.
+omitted: the previous launch's exit is the resources section's `app_exit` record, and the launch record does not copy it yet.
 
 `usage_window` comes from `FeatureUsage`: surfaces call `begin`/`end` (or `.tracksFeatureUsage(.files)` on a view),
 calls nest and overlap, seconds accrue on foreground time only, and a session is one appearance. Terminal, chat,
@@ -265,3 +271,25 @@ browser and gui follow the workspace screen's tab in front (a terminal tab showi
 Sharing and a phone tab are gui); the Chief and Mac conversation screens are chat too; files are the artifacts browser and previews; voice is the Chief call, its pill and
 the agent voice bar. A window closes after 15 minutes of foreground time (at the next `begin` or `end`) and when the
 app enters the background, and one with under a second and no session sends nothing.
+
+## Feature surfaces
+
+`CmuxSurfaceLatency` (`Packages/Shared/CmuxSurfaceLatency`) times what a person waits for in the app and hands every
+sample to `LatencyRecorder.shared`; it keeps no window, histogram, clock or suspension rule of its own. What is specific
+to a surface lives there: which requests are timed, sampling, correlation and freeze detection.
+
+| Surface | Op | What is measured |
+|---|---|---|
+| `rpc` | `daemon_*`, `acpmux_*`, `other` | a request to the Mac to its reply, by method from a fixed table (`RPCCatalog`): a method not in it is `other`, `session/prompt` (a whole agent turn) is not timed, and `daemon_send` is timed one call in eight |
+| `terminal_echo` | `keystroke` | a key typed to the next output within 1 s (a burst is one sample, the oldest key); counters `input_count`, `output_count`, `dropped_bytes`, `max_queue_bytes`, and a key that got no output counts as a timeout |
+| `terminal_visible` | `keystroke` | the same key to the frame presented after the engine parsed a batch that began after the echo arrived |
+| `terminal_render` | `keystroke` | one output batch handed to the engine to parsed, one batch in four |
+| `stream_start`, `stream_frame_age` | the stream kind | a stream asked for to its first decoded frame; host capture to decoded where the host stamps frames |
+| `stream_quality` | the stream kind | counters only: `decoded_fps_p50`, `freeze_count` and `freeze_ms` (a gap over 300 ms between frames, or an answer to input slower than the page's), `dropped_frames`, `bitrate_kbps_p50` |
+| `upload`, `download` | `attachment`, `file_preview` | a real transfer's duration and `bytes` |
+| `push_open` | `notification` | a push's delivery (`UNNotification.date`) to its opening: wall clock, kept in any app state (`recordAcrossSuspension`), 0 to one hour, and it includes the time the person took to tap |
+
+A request that ends because the person left (a cancellation) records nothing. The link's transport and path tag each
+sample (`PhoneSurfaceLatency`, read from the link at most every 5 s); the network is the recorder's. The pure parts
+(`RPCLedger`, `TerminalLatencyMeter`, `StreamQualityTracker`) take an injected clock and a reporter over a recorder the
+test scripts.

@@ -13,7 +13,7 @@ import os
 ///   completion, one batch in ``renderSampleEvery``.
 ///
 /// Hot path: a key is a clock read, one lock and a few stores; nothing is allocated, logged or
-/// dispatched. The sink is called only when an echo, a frame or a sampled batch completes, and
+/// dispatched. The recorder is called only when an echo, a frame or a sampled batch completes, and
 /// counters (keys, outputs, dropped bytes, queue depth) go out with ``flush()``: when the page
 /// goes away, and lazily once per ``flushInterval`` from an output.
 public final class TerminalLatencyMeter: Sendable {
@@ -31,10 +31,8 @@ public final class TerminalLatencyMeter: Sendable {
     private struct State {
         /// Clock reading of the oldest key still waiting for output; 0: none.
         var pendingInputAt: UInt64 = 0
-        var pendingEpoch: UInt32 = 0
         /// The key whose echo arrived and whose frame is awaited (its key time); 0: none.
         var echoedInputAt: UInt64 = 0
-        var echoedEpoch: UInt32 = 0
         /// When that echo's output arrived: a batch that began before it is not the echo's.
         var echoArrivedAt: UInt64 = 0
         var parsedSinceEcho = false
@@ -59,16 +57,14 @@ public final class TerminalLatencyMeter: Sendable {
     /// The person typed (or pressed or pasted) something and the session took it.
     public func keyTyped() {
         let now = reporter.now()
-        let epoch = reporter.epoch
         state.withLockUnchecked { state in
             state.inputs &+= 1
             if state.pendingInputAt != 0 {
-                if now &- state.pendingInputAt <= Self.correlationBound, state.pendingEpoch == epoch { return }
+                if now &- state.pendingInputAt <= Self.correlationBound { return }
                 // The waiting key never got an output in time.
                 state.noEcho &+= 1
             }
             state.pendingInputAt = now
-            state.pendingEpoch = epoch
         }
     }
 
@@ -76,17 +72,16 @@ public final class TerminalLatencyMeter: Sendable {
     public func outputArrived(bytes: Int) {
         guard bytes > 0 else { return }
         let now = reporter.now()
-        var echo: (nanos: UInt64, epoch: UInt32)?
+        var echo: UInt64?
         var due = false
         state.withLockUnchecked { state in
             state.outputs &+= 1
             if state.pendingInputAt != 0 {
                 let waited = now &- state.pendingInputAt
                 if waited <= Self.correlationBound {
-                    echo = (waited, state.pendingEpoch)
+                    echo = waited
                     if state.echoedInputAt == 0 || now &- state.echoedInputAt > Self.visibleBound {
                         state.echoedInputAt = state.pendingInputAt
-                        state.echoedEpoch = state.pendingEpoch
                         state.echoArrivedAt = now
                         state.parsedSinceEcho = false
                     }
@@ -102,7 +97,7 @@ public final class TerminalLatencyMeter: Sendable {
             }
         }
         if let echo {
-            reporter.emit(surface: .terminalEcho, op: Self.op, nanos: echo.nanos, outcome: .ok, epoch: echo.epoch)
+            reporter.emit(surface: .terminalEcho, op: Self.op, nanos: echo, outcome: .ok)
         }
         if due { flush() }
     }
@@ -128,16 +123,16 @@ public final class TerminalLatencyMeter: Sendable {
     /// A frame was presented.
     public func framePresented() {
         let now = reporter.now()
-        var visible: (nanos: UInt64, epoch: UInt32)?
+        var visible: UInt64?
         state.withLockUnchecked { state in
             guard state.echoedInputAt != 0, state.parsedSinceEcho else { return }
             let waited = now &- state.echoedInputAt
-            if waited <= Self.visibleBound { visible = (waited, state.echoedEpoch) }
+            if waited <= Self.visibleBound { visible = waited }
             state.echoedInputAt = 0
             state.parsedSinceEcho = false
         }
         if let visible {
-            reporter.emit(surface: .terminalVisible, op: Self.op, nanos: visible.nanos, outcome: .ok, epoch: visible.epoch)
+            reporter.emit(surface: .terminalVisible, op: Self.op, nanos: visible, outcome: .ok)
         }
     }
 
@@ -175,7 +170,9 @@ public final class TerminalLatencyMeter: Sendable {
         guard counters.inputs > 0 || counters.outputs > 0 || counters.dropped > 0 else { return }
         // A key with no output in time is a timeout of the echo: counted, with no duration.
         reporter.emitSummary(SurfaceSummary(
-            surface: .terminalEcho, op: Self.op, timeoutCount: Double(counters.noEcho), inputCount: Double(counters.inputs),
-            outputCount: Double(counters.outputs), droppedBytes: Double(counters.dropped), maxQueueBytes: Double(counters.queue)))
+            surface: .terminalEcho, op: Self.op,
+            counters: .init(timeoutCount: Double(counters.noEcho), inputCount: Double(counters.inputs),
+                            outputCount: Double(counters.outputs), droppedBytes: Double(counters.dropped),
+                            maxQueueBytes: Double(counters.queue))))
     }
 }

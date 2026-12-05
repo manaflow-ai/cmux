@@ -124,7 +124,7 @@ import Testing
         #expect(sink.samples.map(\.surface) == [.upload])
         #expect(sink.samples.map(\.op) == ["attachment"])
         #expect(sink.samples.map(\.outcome) == [.ok])
-        #expect(sink.summaryList.first?.bytes == 4_096)
+        #expect(sink.summaryList.first?.latencyNumber("bytes") == 4_096)
     }
 
     @Test func aRefusedUploadIsAFailureWithNoBytes() async throws {

@@ -89,6 +89,9 @@
          location = "group:CmuxSpinner">
       </FileRef>
       <FileRef
+         location = "group:CmuxSurfaceLatency">
+      </FileRef>
+      <FileRef
          location = "group:CmuxTelemetryUplink">
       </FileRef>
       <FileRef

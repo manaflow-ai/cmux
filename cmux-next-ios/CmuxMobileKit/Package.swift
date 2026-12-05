@@ -198,7 +198,6 @@ let package = Package(
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
-            .product(name: "CmuxSurfaceLatencyUplink", package: "CmuxSurfaceLatency"),
         ]),
         .target(
             name: "CmuxMobileTerminal",
@@ -325,8 +324,8 @@ let package = Package(
             "CmuxMobileAuth", .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
         ]),
         .testTarget(name: "CmuxMobileNotificationsTests", dependencies: ["CmuxMobileNotifications"]),
-        .testTarget(name: "CmuxMobileTransportTests", dependencies: ["CmuxMobileTransport", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency")]),
-        .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency")]),
+        .testTarget(name: "CmuxMobileTransportTests", dependencies: ["CmuxMobileTransport", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
+        .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
         .testTarget(name: "CmuxMobileTerminalTests", dependencies: [
             "CmuxMobileTerminal", "CmuxMobileDesign",
             .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),

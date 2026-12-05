@@ -32,6 +32,7 @@ public final class LatencyRecorder: Sendable {
         case terminalRender = "terminal_render"
         case streamStart = "stream_start"
         case streamFrameAge = "stream_frame_age"
+        case streamQuality = "stream_quality"
         case upload
         case download
         case pushOpen = "push_open"
@@ -86,6 +87,59 @@ public final class LatencyRecorder: Sendable {
         public static let none = Context()
     }
 
+    /// What a surface adds to its window beside the histogram: bytes moved, a stream's quality, the
+    /// terminal's input and output counts (the catalog's `bytes`, `freeze_*`, `dropped_frames`,
+    /// `decoded_fps_p50`, `bitrate_kbps_p50`, `input_count`, `output_count`, `dropped_bytes` and
+    /// `max_queue_bytes`). Windows add the counts, keep the newest p50 and the largest maximum.
+    public struct Counters: Sendable, Equatable {
+        public var bytes: Double?
+        /// Operations that timed out with no duration to record (a key that never got output); added to `timeout_count`.
+        public var timeoutCount: Double?
+        public var freezeCount: Double?
+        public var freezeMs: Double?
+        public var droppedFrames: Double?
+        public var decodedFpsP50: Double?
+        public var bitrateKbpsP50: Double?
+        public var inputCount: Double?
+        public var outputCount: Double?
+        public var droppedBytes: Double?
+        public var maxQueueBytes: Double?
+
+        public init(bytes: Double? = nil, timeoutCount: Double? = nil, freezeCount: Double? = nil, freezeMs: Double? = nil,
+                    droppedFrames: Double? = nil, decodedFpsP50: Double? = nil, bitrateKbpsP50: Double? = nil,
+                    inputCount: Double? = nil, outputCount: Double? = nil, droppedBytes: Double? = nil,
+                    maxQueueBytes: Double? = nil) {
+            self.bytes = bytes
+            self.timeoutCount = timeoutCount
+            self.freezeCount = freezeCount
+            self.freezeMs = freezeMs
+            self.droppedFrames = droppedFrames
+            self.decodedFpsP50 = decodedFpsP50
+            self.bitrateKbpsP50 = bitrateKbpsP50
+            self.inputCount = inputCount
+            self.outputCount = outputCount
+            self.droppedBytes = droppedBytes
+            self.maxQueueBytes = maxQueueBytes
+        }
+
+        /// Whether any counter is set (a timeout count of 0 is not).
+        var isEmpty: Bool { self == Counters() }
+
+        mutating func merge(_ other: Counters) {
+            func add(_ value: Double?, _ target: inout Double?) { if let value { target = (target ?? 0) + value } }
+            add(other.bytes, &bytes)
+            add(other.freezeCount, &freezeCount)
+            add(other.freezeMs, &freezeMs)
+            add(other.droppedFrames, &droppedFrames)
+            add(other.inputCount, &inputCount)
+            add(other.outputCount, &outputCount)
+            add(other.droppedBytes, &droppedBytes)
+            if let value = other.decodedFpsP50 { decodedFpsP50 = value }
+            if let value = other.bitrateKbpsP50 { bitrateKbpsP50 = value }
+            if let value = other.maxQueueBytes { maxQueueBytes = max(maxQueueBytes ?? 0, value) }
+        }
+    }
+
     struct Key: Hashable, Sendable {
         var surface: Surface
         var op: String
@@ -98,6 +152,7 @@ public final class LatencyRecorder: Sendable {
         var ok: UInt32 = 0
         var fail: UInt32 = 0
         var timeout: UInt32 = 0
+        var counters = Counters()
         var total: Int { Int(ok) + Int(fail) + Int(timeout) }
     }
 
@@ -148,16 +203,44 @@ public final class LatencyRecorder: Sendable {
     ///   - ms: how long it took, measured on a monotonic clock (not wall time).
     ///   - outcome: only `ok` durations enter the histogram; `fail` and `timeout` are counted.
     public func record(surface: Surface, op: String, ms: Double, outcome: Outcome = .ok, context: Context = .none) {
+        record(surface: surface, op: op, ms: ms, outcome: outcome, context: context, keepsAcrossSuspension: false)
+    }
+
+    /// Records a duration measured on the wall clock, which is meaningful whatever the app did in
+    /// between (a push's delivery to its opening: the app is usually suspended when the person taps).
+    /// It is kept under the app's state now (`app_foreground`), never dropped for spanning a suspension.
+    public func recordAcrossSuspension(surface: Surface, op: String, ms: Double, outcome: Outcome = .ok, context: Context = .none) {
+        record(surface: surface, op: op, ms: ms, outcome: outcome, context: context, keepsAcrossSuspension: true)
+    }
+
+    private func record(surface: Surface, op: String, ms: Double, outcome: Outcome, context: Context, keepsAcrossSuspension: Bool) {
         guard ms.isFinite, ms >= 0 else { return }
         let (scope, elapsed) = clock.sample(durationMs: ms)
+        let appForeground = keepsAcrossSuspension && scope == .spansSuspension ? clock.isForeground : scope == .foreground
         let due: Bool = state.withLock { state in
-            guard scope != .spansSuspension else {
+            guard scope != .spansSuspension || keepsAcrossSuspension else {
                 state.droppedSuspended &+= 1
                 return false
             }
-            var key = Key(surface: surface, op: op, context: context, appForeground: scope == .foreground)
+            var key = Key(surface: surface, op: op, context: context, appForeground: appForeground)
             if key.context.network == nil { key.context.network = state.network }
             state.buckets[key, default: Bucket()].add(ms, outcome)
+            if state.windowStart == nil { state.windowStart = elapsed }
+            return elapsed - (state.windowStart ?? elapsed) >= Self.windowSeconds
+        }
+        if due { flush() }
+    }
+
+    /// Adds `counters` to the window of this surface, op and context, beside its histogram (bytes
+    /// of a transfer, a stream's freezes). Dropped while the app is in the background: nothing a
+    /// person watches runs there.
+    public func record(surface: Surface, op: String, context: Context = .none, counters: Counters) {
+        let (foreground, elapsed) = (clock.isForeground, clock.foregroundElapsed())
+        guard foreground else { return }
+        let due: Bool = state.withLock { state in
+            var key = Key(surface: surface, op: op, context: context, appForeground: true)
+            if key.context.network == nil { key.context.network = state.network }
+            state.buckets[key, default: Bucket()].add(counters)
             if state.windowStart == nil { state.windowStart = elapsed }
             return elapsed - (state.windowStart ?? elapsed) >= Self.windowSeconds
         }
@@ -181,7 +264,7 @@ public final class LatencyRecorder: Sendable {
             return (state.buckets, windowMs)
         }
         let at = Date()
-        for (key, bucket) in buckets where bucket.total > 0 {
+        for (key, bucket) in buckets where bucket.total > 0 || !bucket.counters.isEmpty {
             submit(Self.record(key, bucket, at: at, windowMs: windowMs))
         }
     }
@@ -190,13 +273,29 @@ public final class LatencyRecorder: Sendable {
         var fields: [String: TelemetryRecord.Field] = [
             "surface": .code(key.surface.rawValue),
             "op": .safeCode(key.op),
-            "latency_ms": .histogram(bucket.histogram),
-            "count": .number(Double(bucket.total)),
-            "ok_count": .number(Double(bucket.ok)),
-            "fail_count": .number(Double(bucket.fail)),
-            "timeout_count": .number(Double(bucket.timeout)),
             "app_foreground": .flag(key.appForeground),
         ]
+        // A key that only carries counters (a stream's quality) has no samples to count.
+        let timeouts = Double(bucket.timeout)
+        let total = Double(bucket.total)
+        if total > 0 || !bucket.histogram.isEmpty {
+            fields["latency_ms"] = .histogram(bucket.histogram)
+            fields["count"] = .number(total)
+            fields["ok_count"] = .number(Double(bucket.ok))
+            fields["fail_count"] = .number(Double(bucket.fail))
+            fields["timeout_count"] = .number(timeouts)
+        }
+        func put(_ key: String, _ value: Double?) { if let value { fields[key] = .number(value) } }
+        put("bytes", bucket.counters.bytes)
+        put("freeze_count", bucket.counters.freezeCount)
+        put("freeze_ms", bucket.counters.freezeMs)
+        put("dropped_frames", bucket.counters.droppedFrames)
+        put("decoded_fps_p50", bucket.counters.decodedFpsP50.map { min($0, 240) })
+        put("bitrate_kbps_p50", bucket.counters.bitrateKbpsP50)
+        put("input_count", bucket.counters.inputCount)
+        put("output_count", bucket.counters.outputCount)
+        put("dropped_bytes", bucket.counters.droppedBytes)
+        put("max_queue_bytes", bucket.counters.maxQueueBytes)
         if let value = key.context.transport { fields["transport"] = .code(value.rawValue) }
         if let value = key.context.path { fields["path"] = .code(value.rawValue) }
         if let value = key.context.network { fields["network"] = .code(value.rawValue) }
@@ -207,6 +306,16 @@ public final class LatencyRecorder: Sendable {
 }
 
 extension LatencyRecorder.Bucket {
+    mutating func add(_ counters: LatencyRecorder.Counters) {
+        var counters = counters
+        // Timeouts with no duration to record count as timeouts, beside the ones that had one.
+        if let timeouts = counters.timeoutCount {
+            timeout &+= UInt32(clamping: Int(max(0, timeouts)))
+            counters.timeoutCount = nil
+        }
+        self.counters.merge(counters)
+    }
+
     mutating func add(_ ms: Double, _ outcome: LatencyRecorder.Outcome) {
         switch outcome {
         case .ok:

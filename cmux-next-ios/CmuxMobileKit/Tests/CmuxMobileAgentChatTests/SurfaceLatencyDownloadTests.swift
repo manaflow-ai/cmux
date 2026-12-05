@@ -19,7 +19,7 @@ import Testing
         #expect(sink.samples.map(\.surface) == [.download])
         #expect(sink.samples.map(\.op) == ["file_preview"])
         #expect(sink.samples.map(\.outcome) == [.ok])
-        #expect(sink.summaryList.first?.bytes == 3)
+        #expect(sink.summaryList.first?.latencyNumber("bytes") == 3)
     }
 
     @Test func aRefusedReadIsAFailureWithNoBytes() async throws {

@@ -190,9 +190,9 @@ public struct StreamQualityTracker: Sendable {
         }
         guard frames > 0 || fpsWindows > 0 || !bitrates.isEmpty else { return nil }
         return SurfaceSummary(
-            surface: .streamQuality, op: kind.rawValue, freezeCount: Double(freezeCount),
-            freezeMs: Double(freezeNanos) / 1_000_000, droppedFrames: dropped,
-            decodedFpsP50: fpsP50(), bitrateKbpsP50: bitratesP50())
+            surface: .streamQuality, op: kind.rawValue,
+            counters: .init(freezeCount: Double(freezeCount), freezeMs: Double(freezeNanos) / 1_000_000,
+                            droppedFrames: dropped, decodedFpsP50: fpsP50(), bitrateKbpsP50: bitratesP50()))
     }
 
     private func fpsP50() -> Double? {

@@ -1,4 +1,5 @@
 import CmuxSurfaceLatency
+import CmuxTelemetryUplink
 import Foundation
 import Testing
 
@@ -6,6 +7,11 @@ import Testing
 struct TerminalLatencyMeterTests {
     private func samples(_ rig: Rig, _ surface: LatencySurface) -> [FakeSink.Sample] {
         rig.sink.samples.filter { $0.surface == surface }
+    }
+
+    /// The windows that carry the terminal's counters (the meter's flush), not its durations.
+    private func counters(_ rig: Rig) -> [TelemetryRecord] {
+        rig.sink.windows(.terminalEcho).filter { $0.number("input_count") != nil }
     }
 
     @Test("a key and the output after it give the echo")
@@ -20,7 +26,7 @@ struct TerminalLatencyMeterTests {
         #expect(echo.first?.ms == 37)
         #expect(echo.first?.op == "keystroke")
         #expect(echo.first?.outcome == .ok)
-        #expect(echo.first?.context.transport == "webrtc")
+        #expect(echo.first?.context.transport == .webrtc)
     }
 
     @Test("output with no key typed is not an echo")
@@ -39,10 +45,10 @@ struct TerminalLatencyMeterTests {
         meter.keyTyped()
         rig.clock.advance(ms: 5_000)
         meter.flush()
-        #expect(rig.sink.samples.isEmpty)
-        #expect(rig.sink.summaryList.count == 1)
-        #expect(rig.sink.summaryList.first?.timeoutCount == 1)
-        #expect(rig.sink.summaryList.first?.inputCount == 1)
+        #expect(rig.sink.samples.filter { $0.outcome == .ok }.isEmpty)
+        #expect(counters(rig).count == 1)
+        #expect(counters(rig).first?.number("timeout_count") == 1)
+        #expect(counters(rig).first?.number("input_count") == 1)
     }
 
     @Test("output later than the bound is not matched to the key")
@@ -54,7 +60,7 @@ struct TerminalLatencyMeterTests {
         meter.outputArrived(bytes: 10)
         #expect(rig.sink.samples.isEmpty)
         meter.flush()
-        #expect(rig.sink.summaryList.first?.timeoutCount == 1)
+        #expect(counters(rig).first?.number("timeout_count") == 1)
     }
 
     @Test("output exactly at the bound still matches")
@@ -83,9 +89,9 @@ struct TerminalLatencyMeterTests {
         #expect(echo.count == 1)
         #expect(echo.first?.ms == 50)
         meter.flush()
-        #expect(rig.sink.summaryList.first?.inputCount == 3)
-        #expect(rig.sink.summaryList.first?.outputCount == 2)
-        #expect(rig.sink.summaryList.first?.timeoutCount == 0)
+        #expect(counters(rig).first?.number("input_count") == 3)
+        #expect(counters(rig).first?.number("output_count") == 2)
+        #expect((counters(rig).first?.number("timeout_count") ?? 0) == 0)
     }
 
     @Test("a key typed after the bound passed starts a new wait and counts the old one as lost")
@@ -99,7 +105,7 @@ struct TerminalLatencyMeterTests {
         meter.outputArrived(bytes: 1)
         #expect(samples(rig, .terminalEcho).first?.ms == 15)
         meter.flush()
-        #expect(rig.sink.summaryList.first?.timeoutCount == 1)
+        #expect(counters(rig).first?.number("timeout_count") == 1)
     }
 
     @Test("visible is the key to the frame presented after the echo's batch was parsed")
@@ -173,11 +179,11 @@ struct TerminalLatencyMeterTests {
         meter.dropped(bytes: 200)
         meter.outputArrived(bytes: 10)
         meter.flush()
-        let summary = rig.sink.summaryList.first
-        #expect(summary?.maxQueueBytes == 9_000)
-        #expect(summary?.droppedBytes == 500)
+        let summary = counters(rig).first
+        #expect(summary?.number("max_queue_bytes") == 9_000)
+        #expect(summary?.number("dropped_bytes") == 500)
         meter.flush()
-        #expect(rig.sink.summaryList.count == 1)
+        #expect(counters(rig).count == 1)
     }
 
     @Test("counters go out by themselves once a minute, from an output")
@@ -187,8 +193,8 @@ struct TerminalLatencyMeterTests {
         meter.outputArrived(bytes: 1)
         rig.clock.advance(ms: 61_000)
         meter.outputArrived(bytes: 1)
-        #expect(rig.sink.summaryList.count == 1)
-        #expect(rig.sink.summaryList.first?.outputCount == 2)
+        #expect(counters(rig).count == 1)
+        #expect(counters(rig).first?.number("output_count") == 2)
     }
 
     @Test("a key typed in the foreground and answered after a suspension is dropped")
@@ -196,17 +202,20 @@ struct TerminalLatencyMeterTests {
         let rig = Rig()
         let meter = TerminalLatencyMeter(reporter: rig.reporter)
         meter.keyTyped()
-        rig.reporter.setForeground(false)
-        rig.reporter.setForeground(true)
+        rig.clock.advance(ms: 300)
+        rig.goBackground()
+        rig.clock.advance(ms: 400)
+        rig.comeToFront()
         rig.clock.advance(ms: 100)
         meter.outputArrived(bytes: 1)
         #expect(rig.sink.samples.isEmpty)
+        #expect(rig.sink.recorder.droppedSuspendedCount == 1)
     }
 
     @Test("a key is a counter bump: it never calls the sink and costs well under a microsecond or two")
     func hotPathIsCheap() {
         let rig = Rig()
-        let meter = TerminalLatencyMeter(reporter: SurfaceLatencyReporter(sink: rig.sink, clock: SurfaceLatencyReporter.systemClock))
+        let meter = TerminalLatencyMeter(reporter: SurfaceLatencyReporter(recorder: rig.sink.recorder))
         let keys = 200_000
         let start = DispatchTime.now().uptimeNanoseconds
         for _ in 0..<keys { meter.keyTyped() }

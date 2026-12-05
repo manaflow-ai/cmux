@@ -188,6 +188,11 @@ import Testing
         for population in LatencyRecorder.Population.allCases {
             recorder.record(surface: .ttu, op: "usable", ms: 5, context: .init(population: population))
         }
+        let everyCounter = LatencyRecorder.Counters(bytes: 1, timeoutCount: 1, freezeCount: 1, freezeMs: 1, droppedFrames: 1,
+                                                    decodedFpsP50: 30, bitrateKbpsP50: 1_000, inputCount: 1, outputCount: 1,
+                                                    droppedBytes: 1, maxQueueBytes: 1)
+        recorder.record(surface: .streamQuality, op: "gui", context: .init(streamKind: .gui), counters: everyCounter)
+        recorder.record(surface: .terminalEcho, op: "keystroke", ms: 20, counters: everyCounter)
         recorder.flush()
         #expect(sink.records.count > 20)
         for record in sink.records {
@@ -201,6 +206,87 @@ import Testing
         #expect(Set(LatencyRecorder.Network.allCases.map(\.rawValue)) == Set(try #require(catalog.fields["network"]?.values)))
         #expect(Set(LatencyRecorder.Population.allCases.map(\.rawValue)) == Set(try #require(catalog.fields["population"]?.values)))
         #expect(Set(LatencyRecorder.StreamKind.allCases.map(\.rawValue)) == Set(try #require(catalog.fields["stream_kind"]?.values)))
+    }
+
+    // MARK: Counters beside the histogram
+
+    @Test func countersAddUpKeepTheNewestP50AndTheLargestMaximum() throws {
+        let context = LatencyRecorder.Context(streamKind: .browser)
+        recorder.record(surface: .streamQuality, op: "browser", context: context,
+                        counters: .init(freezeCount: 1, freezeMs: 400, droppedFrames: 2, decodedFpsP50: 30, bitrateKbpsP50: 900, maxQueueBytes: 10))
+        recorder.record(surface: .streamQuality, op: "browser", context: context,
+                        counters: .init(freezeCount: 2, freezeMs: 100, droppedFrames: 3, decodedFpsP50: 60, bitrateKbpsP50: 1_200, maxQueueBytes: 4))
+        recorder.flush()
+        let record = try #require(sink.records.first)
+        #expect(sink.records.count == 1)
+        #expect(record.code("surface") == "stream_quality")
+        #expect(record.code("stream_kind") == "browser")
+        #expect(record.number("freeze_count") == 3)
+        #expect(record.number("freeze_ms") == 500)
+        #expect(record.number("dropped_frames") == 5)
+        #expect(record.number("decoded_fps_p50") == 60)
+        #expect(record.number("bitrate_kbps_p50") == 1_200)
+        #expect(record.number("max_queue_bytes") == 10)
+        // Counters alone are not samples: no histogram, no counts.
+        #expect(record.histogram("latency_ms") == nil)
+        #expect(record.number("count") == nil)
+    }
+
+    @Test func countersShareTheWindowOfTheSamplesAndTimeoutsWithoutDurationsCount() throws {
+        recorder.record(surface: .terminalEcho, op: "keystroke", ms: 30)
+        recorder.record(surface: .terminalEcho, op: "keystroke", ms: 50)
+        recorder.record(surface: .terminalEcho, op: "keystroke", counters: .init(timeoutCount: 2, inputCount: 5, outputCount: 4))
+        recorder.record(surface: .upload, op: "attachment", ms: 800)
+        recorder.record(surface: .upload, op: "attachment", counters: .init(bytes: 2_000))
+        recorder.flush()
+        let echo = try #require(sink.records.first { $0.code("surface") == "terminal_echo" })
+        #expect(echo.number("count") == 4)
+        #expect(echo.number("ok_count") == 2)
+        #expect(echo.number("timeout_count") == 2)
+        #expect(echo.number("input_count") == 5)
+        #expect(echo.histogram("latency_ms")?.count == 2)
+        let upload = try #require(sink.records.first { $0.code("surface") == "upload" })
+        #expect(upload.number("bytes") == 2_000)
+        #expect(upload.number("count") == 1)
+    }
+
+    @Test func decodedFpsIsCappedAtTheCatalogsMaximum() throws {
+        recorder.record(surface: .streamQuality, op: "gui", counters: .init(decodedFpsP50: 500))
+        recorder.flush()
+        #expect(sink.records.first?.number("decoded_fps_p50") == 240)
+    }
+
+    @Test func countersAreNotRecordedWhileInTheBackground() {
+        clock.enterBackground()
+        recorder.record(surface: .upload, op: "attachment", counters: .init(bytes: 10))
+        recorder.flush()
+        #expect(sink.records.isEmpty)
+    }
+
+    // MARK: A duration that is meaningful across a suspension
+
+    @Test func aWallClockDurationAcrossASuspensionIsKeptAndTaggedWithTheStateNow() throws {
+        time.advance(10)
+        clock.enterBackground()
+        time.advance(60)
+        clock.enterForeground()
+        // The ordinary path drops it: it began before the app last came to the front.
+        recorder.record(surface: .pushOpen, op: "notification", ms: 45_000)
+        #expect(recorder.droppedSuspendedCount == 1)
+        recorder.recordAcrossSuspension(surface: .pushOpen, op: "notification", ms: 45_000)
+        #expect(recorder.droppedSuspendedCount == 1)
+        recorder.flush()
+        let record = try #require(sink.records.first)
+        #expect(record.flag("app_foreground") == true)
+        #expect(record.histogram("latency_ms")?.max == 45_000)
+    }
+
+    @Test func aWallClockDurationEndingInTheBackgroundIsTaggedNotForeground() throws {
+        time.advance(10)
+        clock.enterBackground()
+        recorder.recordAcrossSuspension(surface: .pushOpen, op: "notification", ms: 30_000)
+        recorder.flush()
+        #expect(sink.records.first?.flag("app_foreground") == false)
     }
 
     /// Recording must not allocate once a key exists: the malloc zone's live block count after

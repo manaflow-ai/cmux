@@ -1,4 +1,5 @@
 public import CmuxSurfaceLatency
+import CmuxTelemetryUplink
 import Foundation
 
 /// The link's side of surface latency (cmux-next-ios/docs/OBSERVABILITY.md): how an error reads
@@ -16,29 +17,30 @@ extension LatencyOutcome {
     }
 }
 
-extension LatencyContext {
+extension LatencyRecorder.Context {
     /// The catalog's `transport` and `path` codes for the link's report. Anything the catalog does
-    /// not list is `unknown`; the report's candidate addresses are never read.
-    public init(reading: LinkReading?, network: String? = nil) {
+    /// not list is `unknown`; the report's candidate addresses are never read. The network is the
+    /// recorder's to fill.
+    public init(reading: LinkReading?) {
         guard let reading else {
-            self.init(transport: "unknown", path: "unknown", network: network)
+            self.init(transport: .unknown, path: .unknown)
             return
         }
-        let transport: String = switch reading.transport {
-        case "webrtc": "webrtc"
-        case "wireguard": "wireguard"
-        case "tailnet": "tailscale"
-        default: "unknown"
+        let transport: LatencyRecorder.Transport = switch reading.transport {
+        case "webrtc": .webrtc
+        case "wireguard": .wireguard
+        case "tailnet": .tailscale
+        default: .unknown
         }
-        let path: String = switch reading.path {
-        case "direct-lan": "lan"
-        case "direct-internet": "direct"
-        case "direct-tailnet": "tailnet"
-        case "turn": "turn"
-        case "turn-tls": "turn_tls"
-        case "https-relay": "relay"
-        default: "unknown"
+        let path: LatencyRecorder.Path = switch reading.path {
+        case "direct-lan": .lan
+        case "direct-internet": .direct
+        case "direct-tailnet": .tailnet
+        case "turn": .turn
+        case "turn-tls": .turnTLS
+        case "https-relay": .relay
+        default: .unknown
         }
-        self.init(transport: transport, path: path, network: network)
+        self.init(transport: transport, path: path)
     }
 }
