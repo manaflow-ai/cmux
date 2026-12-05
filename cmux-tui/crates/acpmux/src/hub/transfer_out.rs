@@ -180,7 +180,7 @@ pub(in crate::hub) enum TurnCut {
     /// started is under way. Else `transfer.tool_in_flight`, and the client asks again. Every tool
     /// result so far is in the agent's transcript, which the bundle carries, and the turn's
     /// continuation (`restart_resume.rs` `Cut::Move`) goes on from it on the target. Leo,
-    /// 2026-11-21: "you're supposed to be able to move shit while it's running. that's teh whole
+    /// 2026-11-21: "you're supposed to be able to move stuff while it's running. that's teh whole
     /// point."
     AtToolBoundary,
 }

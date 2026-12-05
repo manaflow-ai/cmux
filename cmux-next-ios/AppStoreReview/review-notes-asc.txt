@@ -19,7 +19,7 @@ First launch:
 - A short tour of four pages: tap "Skip" (or "Continue" on each page).
 - On "Choose a space", tap "Personal".
 - On "Connect your Mac", the demo Mac already shows "MacBook Pro is ready": tap "Continue".
-- If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now". Either works.
+- If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now".
 
 ## REVIEW DEMO STEPS: START. The review path: the demo account's demo Mac (its workspaces,
 ## terminals and browser tabs) and its Chief, with no Mac and no setup.
@@ -27,19 +27,19 @@ Review path (no Mac needed):
 1. Open "Workspaces". It lists the MacBook Pro's three workspaces: website, api-server and notes.
 2. Tap website. Its terminal shows recent commands. Type a command in the message box (ls -la, git status or echo hi) and tap send; the terminal answers.
 3. Tap "Tabs" (top right), then the web page tab next to zsh. The page opens in the app. A browser tab is a web browser: its address bar opens any website.
-4. Go back, open "Home" and tap Chief, the agent on the Mac that runs the other agents. Send it a message, such as "How do I open a browser tab?". It answers.
+4. Go back, open "Home" and tap Chief. Send it a message, such as "How do I open a browser tab?". It answers.
 ## REVIEW DEMO STEPS: END
 
-Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration. It answers with written replies on the iPhone and sends nothing to any server or AI model, so it does not ask for consent. For every other account, the first message to Chief shows "Chief Uses AI": it names the third-party AI models (Anthropic and OpenAI) and nothing is sent until the user taps "Agree and Send". Chief's info page (tap its name at the top of the chat) has "Share Messages with AI", to turn sharing off, and "Report a Response…".
+Chief and AI (5.1.2(i), 1.2): the demo account's Chief is a demonstration. It answers with written replies on the iPhone and sends nothing to any server or AI model, so it does not ask for consent. For every other account, the first message to Chief shows "Chief Uses AI": it names the third-party AI models (Anthropic and OpenAI) and nothing is sent until the user taps "Agree and Send". Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key. Chief's info page (tap its name at the top of the chat) has "Share Messages with AI", to turn sharing off, and "Report a Response…".
 
 Settings and account deletion (please try it last; it deletes the demo account):
-- Delete the account: in "Settings", tap the account row at the top to open "Account", then "Delete Account", then "Delete Account" again on "Delete your cmux account?" ("Cancel" keeps it). The account and its data are deleted and the app signs out.
+- Delete the account: in "Settings", tap the account row at the top to open "Account", then "Delete Account", then "Delete Account" again on "Delete your cmux account?". The app deletes the account and its data, then signs out.
 
-Permissions, each optional and asked only when first used:
+Permissions (optional, asked on first use):
 - Notifications: during setup.
 - Camera: a photo for a message, or a Mac's invite code ("Scan QR on your Mac" in "Devices").
-- Photos: attaching images to a message, and saving an image.
-- Face ID: only when "Require Face ID" is on in Settings.
-- Local Network: a direct link to the user's own Mac on the same network.
+- Photos: attaching or saving images.
+- Face ID: only with "Require Face ID" on in Settings.
+- Local Network: a direct link to a Mac on the same network.
 
 Contact during review: {{REVIEW_CONTACT_EMAIL}}, {{REVIEW_CONTACT_PHONE}}

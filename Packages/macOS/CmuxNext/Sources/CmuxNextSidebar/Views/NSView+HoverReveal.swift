@@ -147,7 +147,7 @@ extension SidebarRowView {
 }
 
 extension NSView {
-    /// No two icons in a row (this view) share a box, at any width, hovered or not (Leo 2026-11-22: "this too. fucking overlapping
+    /// No two icons in a row (this view) share a box, at any width, hovered or not (Leo 2026-11-22: "this too. overlapping
     /// icons. over 24 hours ago."). The row's last layout pass: `keep` (the controls a person points at: the ✕, the ⋮,
     /// the pin, a tree chevron, the speaker), then `marks` (the dots, spinners, counts and chips), in priority order.
     /// Every drawn mark whose box meets an icon drawn before it clears (alpha 0) until the next layout, which shows
