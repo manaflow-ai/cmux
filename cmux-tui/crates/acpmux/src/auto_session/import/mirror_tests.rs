@@ -160,3 +160,82 @@ fn a_snapshot_into_a_new_folder_gets_its_base_from_the_mirror() {
     assert_eq!(git(&chat, &["rev-parse", super::folder::BASE_REF]), base);
     git(&chat, &["fsck", "--no-progress"]);
 }
+
+#[test]
+fn a_snapshot_whose_base_is_already_in_the_mirror_makes_zero_remote_fetches() {
+    let rig = rig(true);
+    let base = git(&rig.work, &["rev-parse", "main~1"]);
+    let cwd = Cwd::Git {
+        remote: rig.remote.clone(),
+        branch: "main".to_owned(),
+        base: base.clone(),
+        bundle: vec![],
+        patch: vec![],
+    };
+    // First snapshot warms the mirror with `base` and its blobs.
+    place(&rig.chat("c1"), true, &cwd, &[], &[], "chat-1").unwrap();
+    // Make the origin remote completely unreachable: a second snapshot at `base` must still
+    // succeed with zero remote fetches.
+    let mirror = rig.base.join("chats/.cmux-git-mirrors").join(&rig.mirrors()[0]);
+    git(&mirror, &["remote", "set-url", "origin", "file:///nonexistent/unreachable-origin.git"]);
+    let chat2 = rig.chat("c2");
+    place(&chat2, true, &cwd, &[], &[], "chat-2").unwrap();
+    assert!(borrows(&chat2));
+    assert_eq!(git(&chat2, &["rev-parse", "HEAD"]), base);
+    assert_eq!(std::fs::read_to_string(chat2.join("a.txt")).unwrap(), "one\n");
+}
+
+#[test]
+fn a_host_mirror_is_borrowed_without_cloning_from_github() {
+    let rig = rig(true);
+    let base = git(&rig.work, &["rev-parse", "main"]);
+    let host_mirrors = rig.base.join("host-mirrors");
+    let host_repo = host_mirrors.join("acme/widgets.git");
+    std::fs::create_dir_all(host_repo.parent().unwrap()).unwrap();
+    git(&rig.base, &["clone", "-q", "--bare", &rig.remote, host_repo.to_str().unwrap()]);
+    let gh_remote = "https://github.com/acme/widgets.git";
+    git(&host_repo, &["remote", "set-url", "origin", gh_remote]);
+    let sources = super::mirror::Sources {
+        host_roots: vec![host_mirrors],
+        git_cache_root: None,
+        fleet_url: None,
+    };
+    let chat = rig.chat("c-host");
+    std::fs::create_dir_all(&chat).unwrap();
+    let (commit, _) =
+        super::mirror::attach_with(&chat, gh_remote, super::mirror::Want::Commit(&base), &sources)
+            .unwrap();
+    assert_eq!(commit, base);
+    assert!(borrows(&chat));
+    git(&chat, &["checkout", "-q", "-B", "main", &commit]);
+    assert_eq!(std::fs::read_to_string(chat.join("a.txt")).unwrap(), "two\n");
+    assert_eq!(git(&chat, &["config", "--local", "--get", "remote.origin.url"]), gh_remote);
+}
+
+#[test]
+fn a_regional_fleet_git_mirror_serves_missing_commits_before_origin() {
+    let rig = rig(true);
+    let base = git(&rig.work, &["rev-parse", "main"]);
+    let fleet_root = rig.base.join("fleet-git");
+    let fleet_repo = fleet_root.join("acme/widgets.git");
+    std::fs::create_dir_all(fleet_repo.parent().unwrap()).unwrap();
+    git(&rig.base, &["clone", "-q", "--bare", &rig.remote, fleet_repo.to_str().unwrap()]);
+    git(&fleet_repo, &["config", "uploadpack.allowFilter", "true"]);
+    git(&fleet_repo, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let gh_remote = "https://github.com/acme/widgets.git";
+    let sources = super::mirror::Sources {
+        host_roots: vec![],
+        git_cache_root: None,
+        fleet_url: Some(format!("file://{}", fleet_root.display())),
+    };
+    let chat = rig.chat("c-fleet");
+    std::fs::create_dir_all(&chat).unwrap();
+    let (commit, _) =
+        super::mirror::attach_with(&chat, gh_remote, super::mirror::Want::Commit(&base), &sources)
+            .unwrap();
+    assert_eq!(commit, base);
+    assert!(borrows(&chat));
+    git(&chat, &["checkout", "-q", "-B", "main", &commit]);
+    assert_eq!(std::fs::read_to_string(chat.join("a.txt")).unwrap(), "two\n");
+    assert_eq!(git(&chat, &["config", "--local", "--get", "remote.origin.url"]), gh_remote);
+}
