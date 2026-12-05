@@ -91,6 +91,43 @@ impl Hub {
             return Ok(TurnWindow { page, before: next, turns: opened.min(turns) });
         }
     }
+
+    /// The prompt that opened the turn active right before `before`
+    /// (`server/requests/turn_opener.rs`): the newest non-steer `mux` `user_message` with
+    /// `seq < before`, with [`Hub::display_logged`] applied.
+    ///
+    /// Uses [`Store::turn_offsets_before`] (`store/turn_index.rs`) to locate the exact opener via
+    /// the per-segment turn index and reads only that one record via a direct forward
+    /// seek. Never gives up after 16 intermediate steers and never scans the turn body or builds a
+    /// `kind_index` copy.
+    pub fn turn_opener_before(&self, id: &str, before: u64) -> Result<Option<EventRecord>> {
+        let Some(entry) = self.store.turn_offsets_before(id, before, 1)?.pop() else {
+            return Ok(None);
+        };
+        let session = self.session_get(id);
+        let mut found = None;
+        let after = entry.seq.saturating_sub(1);
+        let may_match = |line: &[u8]| {
+            crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
+                seq > entry.seq || (seq == entry.seq && dir == b"mux" && kind == b"user_message")
+            })
+        };
+        self.store.scan_matching(id, after, &may_match, &mut |mut rec| {
+            if rec.seq < entry.seq {
+                return true;
+            }
+            if rec.seq == entry.seq
+                && rec.dir == "mux"
+                && rec.kind == "user_message"
+                && rec.msg.get("steer") != Some(&Value::Bool(true))
+            {
+                self.display_logged(session.as_deref(), &mut rec);
+                found = Some(rec);
+            }
+            false
+        })?;
+        Ok(found)
+    }
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
