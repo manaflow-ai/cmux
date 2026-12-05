@@ -285,7 +285,7 @@ extension PaneCommitMotionTests {
         for host in shown {
             guard let clip = host.clipView.layer, let under = host.layer else { continue }
             for mask in holeMasks(of: clip).masks {
-                guard let cutter = shown.first(where: { ObjectIdentifier($0) == mask.cutter }), let over = cutter.layer else { continue }
+                guard let cutter = shown.first(where: { ObjectIdentifier($0) == mask.cutterID }), let over = cutter.layer else { continue }
                 for part in mask.sublayers ?? [] {
                     for key in part.animationKeys() ?? [] {
                         guard let move = part.animation(forKey: key) as? CASpringAnimation, let act = act(of: key) else { continue }

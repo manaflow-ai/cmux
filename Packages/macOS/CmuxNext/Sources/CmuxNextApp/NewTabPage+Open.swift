@@ -82,6 +82,7 @@ extension NewTabPage {
             ? BenchSpans.measure("newTab.take", { services.newTabSpares.take(for: pane.view.window, size: NewTabSparePool.newTabContentSize(in: pane), still: { [weak strip = pane.view.stripView] in strip?.whenStill($0) }) })
             : nil
         // The tab shows at once (a store intent); the store's tab replaces it when it answers.
+        let beforeKey = pane.currentTabKey
         guard BenchSpans.measure("newTab.open", { pane.openAgentTab(seed: seed, newTab: (page, handler), spare: spare?.view, then: { [weak services] key in if let services { Self.recordCloudOrigin(key, cloud: cloud, services: services) }; then?(key) }) }) else {
             openingPanes.remove(openingKey)
             services.keyRouter.newTabInputCoordinator.cancel(in: pane.view.window)
@@ -92,13 +93,19 @@ extension NewTabPage {
         services.keyRouter.newTabInputCoordinator.didShow(in: pane.view.window)
         // The adopted page (a spare, or an idle page that the tab took at its show) is alive: show it this frame and give it
         // the keyboard now, so the first key typed after the open reaches its field (fleet test: it went to the old responder).
-        // `showNow` syncs the strip with the page in one transaction. A cold page gets no strip sync here: its view is
-        // made by the scheduler at the next frame (the frame rule, decision 2026-11-16), and the strip holds its new cell
-        // until that show (`presentSelection`), so the cell and the page appear in the same frame.
-        let showedSpare = pane.selectedContentIsAlive && services.presentation.showNow(pane)
+        // `showNow` already syncs the strip as it presents the adopted spare: a second sync in this turn adds to the Cmd-T p95 (cx-98s).
+        // A cold page gets the strip sync now: the scheduler makes its view at the next frame (`PaneController.apply`, the frame rule,
+        // decision 2026-11-16). No second `showNow` when `openAgentTab`'s `apply` already presented this tab.
+        let selectedKey = pane.stripModel.selectedID?.rawValue
+        let alreadyShown = selectedKey != nil && selectedKey != beforeKey && pane.currentTabKey == selectedKey && pane.view.hostsContent
+        let showedSpare = alreadyShown || (pane.selectedContentIsAlive && services.presentation.showNow(pane))
         if showedSpare {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             if let focus = services.windowController(showing: pane)?.focus { focus.send(.focusPane(pane.paneKey, source: focus.intent)) }
+        } else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
+            CATransaction.commit()
         }
         services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
                                            milliseconds: NewTabSparePool.milliseconds(since: start), refit: spare?.refit == true))
@@ -279,8 +286,8 @@ extension NewTabPage {
         let spare = services.newTabSpares.takeNative(for: opened)
         pane.apply(pane.snapshot())
         services.pages.reveal(opened, in: pane)
-        // Shown in this turn, as the web page's spare is, not on the next presentation frame.
-        _ = services.presentation.showNow(pane)
+        // Shown in this turn, as the web page's spare is, not on the next presentation frame (skip if `reveal` already showed it).
+        if pane.currentTabKey != opened || !pane.view.hostsContent { _ = services.presentation.showNow(pane) }
         if spare != nil {
             // Its field exists already: the keys held since Cmd-T go there now.
             input.didShow(in: pane.view.window)

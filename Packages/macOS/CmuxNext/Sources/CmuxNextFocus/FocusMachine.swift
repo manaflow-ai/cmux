@@ -65,10 +65,8 @@ public nonisolated final class FocusMachine {
 
     private func set(_ topology: FocusTopology, into state: inout FocusState) -> Reduction? {
         var wire = FocusWire()
-        var panes: [CmuxFocusPane] = []
-        var tabs: [CmuxFocusTab] = []
-        var columns: [CmuxFocusColumn] = []
-        var columnPanes: [CmuxFocusStr] = [], siblings: [CmuxFocusStr] = [] // parallel: each pane's close sibling, empty for none
+        var panes: [CmuxFocusPane] = [], tabs: [CmuxFocusTab] = []
+        var columns: [CmuxFocusColumn] = [], columnPanes: [CmuxFocusStr] = [], columnSiblings: [CmuxFocusStr] = []
         panes.reserveCapacity(topology.panes.count)
         for pane in topology.panes {
             let start = UInt32(tabs.count)
@@ -78,36 +76,38 @@ public nonisolated final class FocusMachine {
             panes.append(CmuxFocusPane(id: wire.put(pane.id), selected: wire.put(pane.selected), tab_start: start,
                                        tab_count: UInt32(tabs.count) - start))
         }
+        let hasSiblings = topology.screens.contains { screen in screen.contains { !$0.siblings.isEmpty } }
+        if hasSiblings { columnSiblings.reserveCapacity(topology.panes.count) }
         for (index, screen) in topology.screens.enumerated() {
             for column in screen {
                 let start = UInt32(columnPanes.count)
-                for pane in column.panes { columnPanes.append(wire.put(pane)); siblings.append(wire.put(column.siblings[pane])) }
+                for pane in column.panes {
+                    columnPanes.append(wire.put(pane))
+                    if hasSiblings { columnSiblings.append(wire.put(column.siblings[pane])) }
+                }
                 columns.append(CmuxFocusColumn(id: wire.put(column.id), screen: UInt32(index), pane_start: start,
                                                pane_count: UInt32(columnPanes.count) - start, reserved: 0))
             }
         }
+        let sendSiblings = hasSiblings && !columnSiblings.isEmpty
         let workspace = wire.put(topology.workspace)
         let screenCount = UInt32(topology.screens.count)
         let reply = panes.withUnsafeBufferPointer { panes in
             tabs.withUnsafeBufferPointer { tabs in
                 columns.withUnsafeBufferPointer { columns in
-                    columnPanes.withUnsafeBufferPointer { columnPanes in siblings.withUnsafeBufferPointer { siblings in
-                        wire.bytes.withUnsafeBufferPointer { bytes in
-                            // Field by field over a zeroed value: a field the header adds later goes out as none until this code sets it.
-                            var encoded = CmuxFocusTopology()
-                            encoded.workspace = workspace
-                            encoded.panes = panes.baseAddress
-                            encoded.tabs = tabs.baseAddress
-                            encoded.columns = columns.baseAddress
-                            encoded.column_panes = columnPanes.baseAddress; encoded.column_siblings = siblings.baseAddress
-                            encoded.pane_count = UInt32(panes.count)
-                            encoded.tab_count = UInt32(tabs.count)
-                            encoded.column_count = UInt32(columns.count)
-                            encoded.column_pane_count = UInt32(columnPanes.count)
-                            encoded.screen_count = screenCount
-                            return call { cmux_input_focus_set_topology($0, $1, $2, &encoded, bytes.baseAddress, bytes.count) }
+                    columnPanes.withUnsafeBufferPointer { columnPanes in
+                        columnSiblings.withUnsafeBufferPointer { columnSiblings in
+                            wire.bytes.withUnsafeBufferPointer { bytes in
+                                var encoded = CmuxFocusTopology()
+                                encoded.workspace = workspace; encoded.panes = panes.baseAddress; encoded.tabs = tabs.baseAddress
+                                encoded.columns = columns.baseAddress; encoded.column_panes = columnPanes.baseAddress
+                                encoded.pane_count = UInt32(panes.count); encoded.tab_count = UInt32(tabs.count)
+                                encoded.column_count = UInt32(columns.count); encoded.column_pane_count = UInt32(columnPanes.count)
+                                encoded.screen_count = screenCount; encoded.column_siblings = sendSiblings ? columnSiblings.baseAddress : nil
+                                return call { cmux_input_focus_set_topology($0, $1, $2, &encoded, bytes.baseAddress, bytes.count) }
+                            }
                         }
-                    } }
+                    }
                 }
             }
         }

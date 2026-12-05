@@ -43,7 +43,7 @@ final class NewTabSparePool {
     /// The app's level (``MemoryPressureEvents``, no copy here) is not normal: no spare until a normal reading (`debug.new_tab memory_pressure`).
     var pressured: Bool { memoryPressure.isPressured }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
-    private var held = false
+    private(set) var held = false
     let parking = PageOffscreenParking()
     /// The main window the spare parks in (the key one, or the last key one).
     private(set) weak var target: NSWindow?

@@ -10,12 +10,14 @@ import Observation
 /// open tab on every connected machine, in every window, workspace, screen
 /// and pane; recency from the location trail; closed tabs from the
 /// closed-items log. The rows come from the same mapping `tabs.search`
-/// uses (`TabSearchEntries`), over the control snapshot built now for what changed since its last build (its
-/// caches: not every workspace again on each open). Reads only; every
+/// uses (`TabSearchEntries`), over a topology built now. Reads only; every
 /// change goes through the owner's existing path (Close Tab, Reopen, the
 /// closed-items log).
 final class AppTabSearchSource: TabSearchSource {
     private unowned let services: AppServices
+    /// Reused while Search Tabs is visible (and across unchanged opens); reset on staleness or
+    /// stream termination while hidden so closed `WorkspaceModel` trees are never retained.
+    private(set) var cache = ControlWorkspaceInfoCache()
 
     private struct Revision: Equatable {
         var tabs: UInt64
@@ -24,15 +26,22 @@ final class AppTabSearchSource: TabSearchSource {
 
     init(services: AppServices) {
         self.services = services
+        cache.onStale = { [weak self] in self?.resetCacheIfHidden() }
+    }
+
+    func resetCache() {
+        cache = ControlWorkspaceInfoCache()
+        cache.onStale = { [weak self] in self?.resetCacheIfHidden() }
+    }
+
+    private func resetCacheIfHidden() {
+        guard !(services.palette.isVisible && services.palette.model.currentPageID == PalettePageSpec.tabSearchID) else { return }
+        resetCache()
     }
 
     func tabSearchEntries() -> [TabSearchEntry] {
-        guard let snapshot = services.apps.controlRouter?.snapshots.freshOnMain() else {
-            return TabSearchEntries.entries(ControlSnapshotPublisher.topology(services), TabSearchFactsBuilder.facts(services))
-        }
-        var facts = snapshot.tabSearch // recency and closing tabs read now: the trail is no Observation source
-        (facts.lastActive, facts.closing) = (TabSearchFactsBuilder.lastActive(services), TabSearchFactsBuilder.closing(services))
-        return TabSearchEntries.entries(snapshot.topology, facts)
+        TabSearchEntries.entries(ControlSnapshotPublisher.topology(services, cache: cache),
+                                 TabSearchFactsBuilder.facts(services, cache: cache))
     }
 
     /// The topology as of now: the control snapshot's, built first when stale; without a started publisher, built whole.
@@ -82,7 +91,8 @@ final class AppTabSearchSource: TabSearchSource {
         let subscribed = Revision(tabs: changes.revision, favicons: favicons.revision)
         // A change is a signal, not data: the newest one is enough.
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let task = Task { @MainActor in
+            let task = Task { @MainActor [weak self] in // task-owner: cancelled by continuation.onTermination
+                defer { self?.resetCacheIfHidden() }
                 var last = subscribed
                 for await revision in ObservationStream({ Revision(tabs: changes.revision, favicons: favicons.revision) })
                 where revision != last {

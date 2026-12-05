@@ -133,13 +133,13 @@ enum TabLifecycle {
         let user = invocation.origin == .user
         // Agent tabs and pages count as a kind for the user only: a script's
         // `tab new` always gets a terminal or browser it can drive.
-        let onAgentTab = user && controller != nil && selectedID.map { ctx.services.agentTabs.isAgentTab($0) } == true
+        let onAgentTab = user && controller != nil && (selectedID.map { ctx.services.agentTabs.isAgentTab($0, machine: controller?.daemon.machineID) } == true || tab?.agentSession != nil)
         // Cmd-T opens a tab in the current workspace, like a browser, also in a pane that hides its
         // tab bar (an agent chat alone): Lawrence decided 2026-10-11 (cx-04fy), replacing the
         // "follows the tab bar" rule of cx-xt5k. New Workspace (Cmd-N) opens one in a new workspace.
         // The kind is Rust's (cmux-window-rules `tabs::new_tab_kind`); agent tabs and the page live in a
         // shown pane whose daemon holds agent tabs.
-        let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0) } == true,
+        let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0, machine: controller?.daemon.machineID) } == true,
                                      user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false,
                                      terminalFirst: ctx.services.settings?.snapshot.newTabTemplate == .terminal)
         // The position action's slot, else a person's setting (the +: `tabs.newTabButtonPosition`, else `tabs.newTabPosition`), else the end (NewTabSlot).
@@ -439,11 +439,11 @@ enum TabLifecycle {
                 if empties { pane.workspace?.focus.noteEmptied(pane.paneKey, by: press) }
                 trace.closed(tabs: [id.rawValue], emptiesPane: empties, input: input)
             }
-            // A link's tab outside the pane it was clicked in gives the focus back there (LinkOpener), only once its pane left in
-            // this turn: a close that still waits (a page deciding) keeps the focus, and its landing takes the one close rule.
+            // A link's tab outside the pane it was clicked in gives the focus back there, only as its pane closes with it; while the
+            // pane has tabs, the focus stays (LinkOpener).
             let back = ctx.services.linkOpener.returnPane(closing: id, in: pane, emptiesPane: empties)
             CloseUndoToasts.close(in: pane, [id]) // a user's Cmd-W gets an undo toast (REOPEN-CLOSED); automation does not
-            if let back, let content = back.workspace, content.layoutModel.isClosing(pane.layoutPaneID), content.focus.state.pane != back.paneKey { PaneHandlers.focus(back.layoutPaneID, in: content) }
+            if let back, let content = back.workspace { PaneHandlers.focus(back.layoutPaneID, in: content) }
             return
         }
         guard let (tab, pane) = ctx.daemonTab(invocation) else { return }

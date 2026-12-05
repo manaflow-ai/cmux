@@ -109,7 +109,11 @@ extension PaneCommitMotionTests {
         let last = try #require(Self.lastFrames(on: screen).first, "the frame that begins the unzoom's move shows no last frame")
         #expect(Self.lastFrames(on: screen).count == 1 && last.superview === host.clipView,
                 "the last frame is not one view in its pane's clip: the clip's inset and corners do not cut it")
-        #expect(last.layer?.contents != nil && (last.layer?.animationKeys() ?? []).isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        let lastLayer = try #require(last.layer)
+        let lastMove = Self.move(of: lastLayer)
+        #expect(lastLayer.contents != nil && !lastMove.moves && lastMove.issues.isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        #expect(Set(lastLayer.animationKeys() ?? []) == [PaneCommitMotion.endOpacityKey],
+                "the last frame should carry only the render-server end opacity step: \(lastLayer.animationKeys() ?? [])")
         // One picture at each point: the content under the last frame has its new size, and in a see-through window the
         // last frame's ground is clear, so that content's new text showed through its old text.
         #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) != nil,
@@ -189,4 +193,11 @@ extension PaneCommitMotionTests {
         #expect((unzoom.host.layer?.zPosition ?? 0) == 0, "the pane's layer is above the others with no move")
         #expect(Dim.dim(harness) != nil, "the frame that shows the unzoom shows no dim over the other panes")
     }
+}
+
+extension PaneLastFrameView {
+    /// The key of the step that hid the content under an unzoom's last frame in an earlier design of the motion. The
+    /// motion now hides that content with its layer's opacity and an end step (`PaneCommitMotion.closeOver`), so no
+    /// animation has this key: the expectations that read it say what that design asked of the frame.
+    static let coverKey = "pane.commit.lastFrame.cover"
 }

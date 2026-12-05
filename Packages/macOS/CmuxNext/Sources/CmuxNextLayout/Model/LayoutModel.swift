@@ -218,6 +218,8 @@ public final class LayoutModel {
     @ObservationIgnored var paneCloses: [PaneID: PaneCloseHold] = [:]
     /// The last pending close's order (`PaneCloseHold.sequence`).
     @ObservationIgnored var paneCloseSequence = 0
+    /// Stand-in close focus deferral so `FocusCoordinator` remains the sole owner of entry side effects.
+    @ObservationIgnored public var closeFocus = CloseFocusDeferral()
     /// Even ratios and fit-screen widths of shown closes that landed while another close on their
     /// screen was pending, not sent yet (`flushLandedCloseSizes`).
     @ObservationIgnored var landedCloseSizes = LandedCloseSizes()
@@ -245,9 +247,8 @@ public final class LayoutModel {
     // MARK: Daemon input
 
     /// Replaces the tree with a daemon snapshot. Keeps client-local focus and
-    /// active screen when they still exist. A closed focused pane stays named
-    /// until the focus owner names its successor; a layout with no focus yet
-    /// starts on its active screen's first pane.
+    /// active screen when they still exist. A closed focused pane falls back to
+    /// its nearest surviving neighbor before it (else after it, else the first).
     public func apply(screens newScreens: [LayoutScreen]) {
         let previous = daemonScreens
         // Shown closes whose pane leaves the daemon's tree now: their column widths are reconciled
@@ -259,7 +260,7 @@ public final class LayoutModel {
             flushLandedCloseSizes()
         }
         daemonScreens = newScreens
-        resolvePaneCloses(in: newScreens)
+        resolvePaneCloses(in: newScreens); closeFocus.prune(paneCloses)
         splitOverrides = splitOverrides.filter { !$0.value.settled }
         widthOverrides = widthOverrides.filter { !$0.value.settled }
         // Equal screens (the echo of this client's own gesture, a snapshot
@@ -273,13 +274,24 @@ public final class LayoutModel {
         if let focusedPane, screens.contains(where: { $0.contains(focusedPane) }) {
             return
         }
-        // The focused pane closed (a close this window did not show: a zoomed screen, the CLI, a
-        // program that exited). The app's focus coordinator picks the successor in this same turn by
-        // the one close rule (close-focus.md) and the layout mirrors it. No pane stands in
-        // meanwhile: the view syncs before that pick, and a stand-in sent the camera and the ring
-        // toward a pane the keyboard then did not take (Cmd-W after a visit to another column).
-        guard focusedPane == nil else { return dismissFocusRing() }
-        focusedPane = activeScreen?.layout.panes.first
+        // The focused pane closed. The app's focus coordinator picks the successor right after
+        // (close-focus.md); until then the nearest surviving pane before it (after it at the
+        // start) stands in, not the screen's first: the close's first frame already moves the
+        // camera toward it (Lawrence 2026-10-20, closing the last column).
+        let fallback = focusedPane.flatMap { Self.neighbor(of: $0, in: previous, on: activeScreen) } ?? activeScreen?.layout.panes.first
+        if focusedPane != fallback {
+            dismissFocusRing() // nobody keyed the stand-in
+            focusedPane = fallback; closeFocus.noteApplyFallback(fallback)
+        } else { closeFocus.resetPending() }
+    }
+
+    /// The pane of `screen` nearest before `closed` in its old order (`old`), else the nearest
+    /// after it; nil when the old screen did not hold it.
+    private static func neighbor(of closed: PaneID, in old: [LayoutScreen], on screen: LayoutScreen?) -> PaneID? {
+        guard let screen, let order = old.first(where: { $0.id == screen.id })?.layout.panes,
+              let index = order.firstIndex(of: closed) else { return nil }
+        let live = Set(screen.layout.panes)
+        return order[..<index].last(where: live.contains) ?? order[(index + 1)...].first(where: live.contains)
     }
 
     /// The daemon accepted the command carrying `transaction`. An ended
@@ -310,6 +322,7 @@ public final class LayoutModel {
     func showOverlaid() {
         let shown = overlaid(daemonScreens)
         if shown != screens { screens = shown }
+        closeFocus.noteOverlaid(focused: focusedPane, paneCloses: paneCloses, screens: screens)
         reconcileCanvases() // a canvas draws its own frames: a pane a close hid leaves it now
     }
 
@@ -344,13 +357,9 @@ public final class LayoutModel {
 
     // MARK: Queries
 
-    public var activeScreen: LayoutScreen? {
-        screens.first { $0.id == activeScreenID }
-    }
+    public var activeScreen: LayoutScreen? { screens.first { $0.id == activeScreenID } }
 
-    public func screen(containing pane: PaneID) -> LayoutScreen? {
-        screens.first { $0.contains(pane) }
-    }
+    public func screen(containing pane: PaneID) -> LayoutScreen? { screens.first { $0.contains(pane) } }
 
     /// Shows `screens` as `body` changes them, ahead of the daemon's next snapshot (a floating pane's released frame).
     func showLocally(_ body: (inout [LayoutScreen]) -> Void) {
@@ -362,33 +371,29 @@ public final class LayoutModel {
     // MARK: Focus and screens
 
     /// Focuses `pane` (client-local) and reports `.focus`.
-    public func focus(_ pane: PaneID) {
-        focus(pane, notify: true)
-    }
+    public func focus(_ pane: PaneID) { focus(pane, notify: true) }
 
     /// Focuses `pane` from `source` (a click, a scroll) and emits the intent.
-    public func focus(_ pane: PaneID, source: ColumnFocusSource) {
-        focus(pane, notify: true, source: source)
-    }
+    public func focus(_ pane: PaneID, source: ColumnFocusSource) { focus(pane, notify: true, source: source) }
 
     /// Focuses `pane`. `notify: false` mirrors a focus decided elsewhere
     /// (the app's focus coordinator) without emitting an intent.
     public func focus(_ pane: PaneID, notify: Bool, source: ColumnFocusSource = .programmatic) {
         guard let screen = screen(containing: pane) else { return }
         if activeScreenID != screen.id { activeScreenID = screen.id }
-        if focusedPane == pane {
+        if closeFocus.consumeStandIn(notify: notify, focused: focusedPane, target: pane) {
+            lastFocusSource = source; if focusRingEarned != (source == .keyboard) { focusRingEarned = source == .keyboard }; focusedPane = pane; return
+        }
+        if !closeFocus.consumeProvisional(pane), focusedPane == pane {
             // A pointer or scroll can re-focus the already active pane. Keep the source current
             // so a keyboard ring is dismissed immediately, without letting passive programmatic
             // reveals overwrite that pointer state.
-            if source == .pointer || source == .scroll {
-                lastFocusSource = source
-                dismissFocusRing()
-            }
+            if source == .pointer || source == .scroll { lastFocusSource = source; dismissFocusRing() }
             return
         }
         lastFocusSource = source
         if focusRingEarned != (source == .keyboard) { focusRingEarned = source == .keyboard }
-        focusedPane = pane
+        if focusedPane != pane { focusedPane = pane }
         enterAttention(pane)
         // A keyboard or programmatic focus on a canvas pans to it; a click or a scroll never does.
         if source != .pointer, source != .scroll { revealOnCanvas(pane, screen: screen.id) }
@@ -398,9 +403,7 @@ public final class LayoutModel {
     }
 
     /// Escape, or a click on the focused pane: its ring goes, and focus stays where it is.
-    public func dismissFocusRing() {
-        if focusRingEarned { focusRingEarned = false }
-    }
+    public func dismissFocusRing() { if focusRingEarned { focusRingEarned = false } }
 
     /// Moves focus to the neighboring pane in `direction` on the active screen.
     /// `frames` are content-space pane frames; the view supplies them via
@@ -416,7 +419,7 @@ public final class LayoutModel {
         guard activeScreenID != id, let screen = screens.first(where: { $0.id == id }) else { return }
         activeScreenID = id
         if focusedPane.map({ !screen.contains($0) }) ?? true {
-            dismissFocusRing()
+            dismissFocusRing(); closeFocus.resetPending()
             focusedPane = screen.layout.panes.first
         }
         emit(.selectScreen(id))

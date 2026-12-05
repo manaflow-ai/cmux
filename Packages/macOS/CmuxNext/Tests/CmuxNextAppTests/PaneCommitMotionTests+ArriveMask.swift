@@ -116,3 +116,10 @@ extension PaneCommitMotionTests {
         return parts[0...2].joined(separator: ".")
     }
 }
+
+extension PaneCommitMotion {
+    /// The name of the mask that rounded a moving clip in an earlier design of the motion. The motion now rounds a
+    /// moving clip with its own corner radius and no mask (`PaneCommitMotion.roundMovingClip`), so no layer has a mask
+    /// of this name: the expectation that reads it says what that design asked of the clip.
+    static let clipMaskName = "pane.commit.clipMask"
+}

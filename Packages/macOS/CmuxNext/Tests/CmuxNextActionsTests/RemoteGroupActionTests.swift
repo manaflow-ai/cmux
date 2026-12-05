@@ -2,7 +2,8 @@
 import Testing
 
 /// New Remote Group (remote-groups-DESIGN.md slice 4): one action makes a host a remote group, from
-/// the palette, the sidebar's + and background menu, the CLI (`cmux remote new-group <host>`) and MCP.
+/// the palette, the CLI (`cmux remote new-group <host>`) and MCP. The sidebar's menus left it with #50116
+/// (Leo 2026-11-22: one way to do each thing; the background menu drops its create rows).
 @MainActor @Suite struct RemoteGroupActionTests {
     @Test func newRemoteGroupIsOneActionOnEverySurface() throws {
         let action = try #require(ActionCatalog.all.first { $0.id == "remote.newGroup" })
@@ -23,7 +24,7 @@ import Testing
         #expect(!name.isRequired)
     }
 
-    @Test func theSidebarBackgroundMenuOffersIt() {
+    @Test func theSidebarBackgroundMenuLeavesItToThePalette() {
         func ids(_ entries: [ContextMenuEntry]) -> [ActionID] {
             entries.flatMap { entry -> [ActionID] in
                 switch entry {
@@ -33,6 +34,7 @@ import Testing
                 }
             }
         }
-        #expect(ids(ContextMenuCatalog.shared.entries(for: .sidebarBackground)).contains("remote.newGroup"))
+        #expect(!ids(ContextMenuCatalog.shared.entries(for: .sidebarBackground)).contains("remote.newGroup"),
+                "the background menu drops its create rows (#50116)")
     }
 }

@@ -21,26 +21,54 @@ enum TabSearchFactsBuilder {
     /// are named again, and the workspace list is read again only after it changed (ask-bdd706af47).
     static func titles(_ services: AppServices, cache: ControlWorkspaceInfoCache?) -> [String: String] {
         let resolver = TabTitleResolver(services: services)
-        guard let cache else { return titles(services.machines.daemons.flatMap(\.store.workspaces), resolver) }
-        return cache.tabTitles.titles({ services.machines.daemons.flatMap(\.store.workspaces) }) { titles([$0], resolver) }
+        guard let cache else { return titles(workspaceModels(in: services.machines), resolver) }
+        return cache.tabTitles.titles({ workspaceModels(in: services.machines) }) { titles([$0], resolver) }
+    }
+
+    /// Every workspace model across local and remote daemons in `MachineRegistry.daemons` order,
+    /// returning `local.store.workspaces` directly when no remote machine is registered (zero copy).
+    private static func workspaceModels(in machines: MachineRegistry) -> [WorkspaceModel] {
+        guard machines.firstRemote(where: { _ in true }) != nil else { return machines.local.store.workspaces }
+        var models = machines.local.store.workspaces
+        for daemon in machines.cloud.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
+        for daemon in machines.ssh.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
+        for daemon in machines.servers.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
+        return models
     }
 
     /// The strip's names (`TabTitleResolver`) of the agent chats in `workspaces`, by tab id: their
-    /// records are titled with the `about:blank` of the page that draws them. Only agent tabs are resolved, in one walk.
-    static func titles(_ workspaces: [WorkspaceModel], _ resolver: TabTitleResolver) -> [String: String] {
+    /// records are titled with the `about:blank` of the page that draws them. Only agent tabs are
+    /// resolved, in one walk; with `cache`, only the workspaces whose names changed (ask-bdd706af47).
+    static func titles(_ workspaces: [WorkspaceModel], _ resolver: TabTitleResolver, cache: ControlWorkspaceInfoCache? = nil) -> [String: String] {
+        if let cache {
+            return cache.tabTitles.titles(workspaces) { workspace in
+                var resolver = resolver
+                return workspaceTitles(workspace, resolver: &resolver)
+            }
+        }
         var resolver = resolver
         var result: [String: String] = [:]
         for workspace in workspaces {
-            resolver.workspaceName = AgentChatTabTitle.workspaceName(workspace)
-            for screen in workspace.screens {
-                for pane in screen.panes {
-                    for tab in pane.tabs where tab.agentSession != nil {
-                        result[tab.id] = resolver.title(tab)
-                    }
+            collectWorkspaceTitles(workspace, resolver: &resolver, into: &result)
+        }
+        return result
+    }
+
+    private static func workspaceTitles(_ workspace: WorkspaceModel, resolver: inout TabTitleResolver) -> [String: String] {
+        var result: [String: String] = [:]
+        collectWorkspaceTitles(workspace, resolver: &resolver, into: &result)
+        return result
+    }
+
+    private static func collectWorkspaceTitles(_ workspace: WorkspaceModel, resolver: inout TabTitleResolver, into result: inout [String: String]) {
+        resolver.workspaceName = AgentChatTabTitle.workspaceName(workspace)
+        for screen in workspace.screens {
+            for pane in screen.panes {
+                for tab in pane.tabs where tab.agentSession != nil {
+                    result[tab.id] = resolver.title(tab)
                 }
             }
         }
-        return result
     }
 
     /// When the user last settled on each tab (the location trail), by tab id.
@@ -67,8 +95,7 @@ enum TabSearchFactsBuilder {
         _ = services.closedTabs?.changes.revision
         return listed(DaemonClosedHistory.entries([.tab], in: services)) { ($0.item, $0.daemon.machineID) }.map { entry in
             let item = entry.item, tab = DaemonClosedItem.shownTab(item), daemon = entry.daemon
-            // The store's index (O(1)): a walk of every workspace's resource id put one tracked read per workspace in
-            // each rebuild of this list, and a tab made or closed anywhere rebuilds it.
+            // O(1) via StoreIndex.workspacesByResource without reading untouched workspaces.
             let workspaceTitle = item.workspaceID.flatMap { daemon.store.workspace(resourceID: $0)?.displayName }
             let local = daemon.machineID == MachineRegistry.localID
             // One close gesture of several tabs is one item: its row reopens all of them.

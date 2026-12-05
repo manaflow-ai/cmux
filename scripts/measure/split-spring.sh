@@ -90,7 +90,7 @@ fi
 # follow_log FILE: prints FILE's lines as they come, each prefixed "reload-log: ", from a `tail` this script starts
 # (its PID in follow_pid). FILE starts empty, so only this run's lines show.
 follow_log() {
-  : > "$1" 2>/dev/null || true
+  { : > "$1"; } 2>/dev/null || true
   tail -n +1 -F "$1" 2>/dev/null > >(awk '{ print "reload-log: " $0; fflush() }') &
   follow_pid=$!
 }
