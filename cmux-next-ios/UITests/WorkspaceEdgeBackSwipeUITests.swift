@@ -214,8 +214,12 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         let row = app.buttons["workspace.row.ws-cmux"].exists
         let keyboardGone = waitForKeyboard(app, up: false, timeout: 3)
         let probeAfterCommit = probe(app)
-        var commitDetail = "list=\(onList) row=\(row) keyboard-gone=\(keyboardGone)"
-        var commitOK = onList && row && keyboardGone
+        // The list's own bar came back whole (NavigationBarOwner): its height, Teams and New Workspace.
+        let barHeight = list.exists ? list.frame.height : 0
+        let teams = list.buttons["Teams"], newWorkspace = app.buttons["workspaces.new"].firstMatch
+        let barWhole = barHeight > 30 && teams.exists && teams.isHittable && newWorkspace.exists && newWorkspace.isHittable
+        var commitDetail = "list=\(onList) row=\(row) keyboard-gone=\(keyboardGone) bar=\(Int(barHeight)) bar-whole=\(barWhole)"
+        var commitOK = onList && row && keyboardGone && barWhole
         if kind == .streamed {
             let a = count(probeBeforeCommit, "wheelX"), b = count(probeAfterCommit, "wheelX")
             commitDetail += " wheelX \(a)->\(b)"
