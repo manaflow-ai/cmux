@@ -775,6 +775,7 @@ def main():
             os.unlink(sock)  # this run's own tag
         plist = plistlib.load(open(os.path.join(a.mac_app, "Contents/Info.plist"), "rb"))
         exe = os.path.join(a.mac_app, "Contents/MacOS", plist["CFBundleExecutable"])
+        quiet_phone(simctl, a.udid, a.bundle_id)
         if "refresh_token" in account:
             store = mac_token_store(a.mac_app, mac_bundle, exe, env, account["project"],
                                     pwd.getpwuid(os.getuid()).pw_dir)
@@ -874,7 +875,7 @@ def main():
                  f"{last.get('connectedPhones', 0)} connected phone(s){'' if connected else ' (none in 60 s)'}; "
                  f"phone {phone_shot('phone-paired')}; Mac {mac_shot('mac-pairing-paired')}")
             if not paired:
-                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), url)}")
+                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), mac_id)}")
             phone_launch()
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
@@ -1571,21 +1572,36 @@ TAB_ID = re.compile(r"^tab_[0-9a-f]{32}$")
 OPEN_LIVE_CHAT = re.compile(r"open-live chat (\S+) running (true|false)")
 
 
-def phone_dial_evidence(path, url):
-    """Why a phone that took the code never asked the Mac: the phone dials a code's Mac only once its
-    team's Macs list it (LiveCoordinator+PairInvite.swift, steerToInvite), so its `macs_loaded`
-    count and team lines say whether the Mac was ever in reach."""
+def quiet_phone(simctl, udid, bundle_id, run=subprocess.run):
+    """Stop the phone's app before the Mac app starts. A pair's hold (--hold) starts again with the phone
+    still running from the hold before (this run's teardown never stops it, and the not-paired branch below
+    launches it and leaves it up; the ios-live supervisor relaunches a pair's phone only while pair.json is
+    there, and the hold moves that aside first), and that phone reconnects to the new Mac app, whose machine id is the same, while this run waits for the
+    Mac's device id: it pairs before this run launches it and before `asked_from`, so the PAIRED line is
+    never seen, the run says NOT paired and launchd starts the hold again, over and over (cmux13s-mac-mini
+    pair 1, base 43b33970, 2026-12-05; terminating the phone by hand between holds let it pair). A run with
+    no phone app running loses nothing: the phone is terminated, reinstalled and launched below anyway."""
+    run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+
+
+def phone_dial_evidence(path, mac_id):
+    """Why a phone told to focus MAC_ID (CMUX_MOBILE_FOCUS_MAC) never asked it: the phone dials a Mac
+    only once its team's Macs list it (LiveCoordinator+PairInvite.swift, steerToInvite), so its
+    `macs_loaded` count and team lines say whether the Mac was ever in reach. The not-paired branch
+    passed `url`, a name from the pairing-code flow this run no longer has, so a run that did not pair
+    died here with NameError instead of saying why (cmux13s-mac-mini/1 hold, 2026-12-05)."""
     try:
-        text = open(path, errors="replace").read()
+        with open(path, errors="replace") as f:
+            text = f.read()
     except OSError:
         return "no phone log"
     loaded = re.findall(r"timing \w+ macs_loaded \+\d+ms \(\d+ms\) (\d+)", text)
     teams = len(re.findall(r"team \S+ registered, (\d+) Macs", text))
     other = "pairing code for a space this account is not in" in text
-    mac = re.search(r"[?&]mac=([0-9a-f-]+)", url or "")
+    mac = str(mac_id or "")[:8] or "?"
     return (f"phone macs_loaded counts {loaded or 'none logged'}; {teams} team registration line(s); "
             f"{'the code names a space this account is not in; ' if other else ''}"
-            f"the code's Mac {mac.group(1)[:8] if mac else '?'}... is dialed only once that list holds it "
+            f"the Mac {mac}... is dialed only once that list holds it "
             f"(0 Macs: the phone never dials, so hostd never gets a request and no Allow can answer it)")
 
 

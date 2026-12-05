@@ -151,7 +151,7 @@ pub enum Prewarm {
 /// platform. Only a machine going or gone, one the loaded list does not have, one within
 /// [`PREWARM_RETRY_AFTER_MS`] of a failed start, or one asked within [`PREWARM_REPEAT_AFTER_MS`]
 /// is skipped. Before, only a machine the app saw `paused` was started, and the production census
-/// showed almost no prewarm reaching the platform (2026-12-04). Leo, 2026-12-03: "use the fucking tech".
+/// showed almost no prewarm reaching the platform (2026-12-04). Leo, 2026-12-03: "use the tech".
 pub fn prewarm(facts: &PrewarmFacts) -> Prewarm {
     if !facts.allowed {
         return Prewarm::Skip("notAllowed");

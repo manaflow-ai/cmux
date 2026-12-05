@@ -1,0 +1,9 @@
+/* A viewer page's annotations (the markdown viewer, the diff viewer). The shared layer
+   (annotations.css) reads the chat's ink tokens, and these pages set none: the Comment button had no
+   fill and the placeholder no muted ink. The layer gets the chat's own values
+   (agent-session/shared/styles.css). The toolbar, editor and markers are app glass, so they take the
+   app's ink, never the page's own (markdown.theme's paper, the diff's colors). */
+:root:is([data-cmux-page="markdown"], [data-cmux-page="diff"]) .cv-annotation-layer {
+  --agent-text: var(--cmux-text, #ececec);
+  --agent-muted: var(--cmux-text-secondary, color-mix(in srgb, var(--agent-text) 58%, transparent));
+}

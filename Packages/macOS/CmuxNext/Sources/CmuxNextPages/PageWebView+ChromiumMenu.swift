@@ -56,8 +56,8 @@ extension PageWebView {
         // menu was open), and on the agent chat inside a main-actor job after `chromiumMenuWait`
         // (the main queue does not drain inside its own job, so every main-actor reply, transcript
         // update and Chromium event waited behind the open menu). The click that closed the menu
-        // then waited for that backlog: "clicking out of a fucking context menu is sometimes slow
-        // as fucking balls" (Leo, 2026-10-29). From a callout the menu's tracking loop keeps the
+        // then waited for that backlog: "clicking out of a context menu is sometimes slow
+        // as balls" (Leo, 2026-10-29). From a callout the menu's tracking loop keeps the
         // main queue and the pump running, as WebContextMenu and BrowserContextMenuBuilder do.
         let point = NSPoint(x: request.location.x, y: request.location.y)
         MainRunLoopBlock.perform { [weak self] in

@@ -885,8 +885,8 @@ fn ensure_pinned_section(tx: &mut Tx) {
 /// Pin (plans/cmux-next/pinning-DESIGN.md): the item goes to the end of the
 /// Pinned band, a group member too, and [`place`] remembers where it sat (its
 /// group and neighbor) for Unpin. Leo 2026-11-23 (ask-b5d3e0efb6): "you pin and
-/// it sends it to the fucking top. ok." and "these aren't pinned. they're in a
-/// fucking group": a pinned member that stayed in its group read as a grouped
+/// it sends it to the top. ok." and "these aren't pinned. they're in a
+/// group": a pinned member that stayed in its group read as a grouped
 /// row with an Unpin on it. A member of a pinned group also moves out of its
 /// group into the band's top-level rows.
 fn pin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {

@@ -8608,6 +8608,16 @@
       "it": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale."
     }
   },
+  "sidebar.help.feedback.emailPlaceholder": {
+    "class": "syntax",
+    "source": "you@example.com"
+  },
+  "sidebar.help.feedback.message": {
+    "source": "Message",
+    "identityLocales": {
+      "fr": "Message is the standard French word for a written message; a translated entry is still required."
+    }
+  },
   "settingsPage.cloudEnvironments.scopeTeam": {
     "source": "Team",
     "identityLocales": {
