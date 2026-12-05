@@ -8,15 +8,19 @@ extension SidebarLayout {
     /// The list's extent as `ListViewport` sees it in a viewport `height` tall, with no row: `clamp`, `reveal` and
     /// `isFullyVisible` read the viewport and the content only. The rules that read rows take them from the layout
     /// itself (`viewportChange`), the rows in view, never a copy of every row.
-    func viewportFrame(height: CGFloat) -> ListViewport<SidebarRowKey> {
-        ListViewport(items: [], viewport: height, content: max(totalHeight, height))
+    /// `scrollsPast`: how far the clip scrolls past the last row (the scroll view's bottom content inset, the Needs You
+    /// tray's room), so the list's end can come up out from under what covers the clip's bottom.
+    func viewportFrame(height: CGFloat, scrollsPast: CGFloat = 0) -> ListViewport<SidebarRowKey> {
+        ListViewport(items: [], viewport: height, content: max(totalHeight + scrollsPast, height))
     }
 
     /// The scroll rules for the list's change from this layout to `next` in a viewport `height` tall
     /// (`ListViewportChange`): the anchor, the settle and a row's own move, read from the rows in view.
-    func viewportChange(to next: SidebarLayout, height: CGFloat) -> ListViewportChange<SidebarLayoutViewportRows, SidebarLayoutViewportRows> {
-        ListViewportChange(from: SidebarLayoutViewportRows(layout: self), content: max(totalHeight, height), viewport: height,
-                           to: SidebarLayoutViewportRows(layout: next), content: max(next.totalHeight, height), viewport: height)
+    /// `scrollsPast` as `viewportFrame(height:scrollsPast:)`.
+    func viewportChange(to next: SidebarLayout, height: CGFloat,
+                        scrollsPast: CGFloat = 0) -> ListViewportChange<SidebarLayoutViewportRows, SidebarLayoutViewportRows> {
+        ListViewportChange(from: SidebarLayoutViewportRows(layout: self), content: max(totalHeight + scrollsPast, height), viewport: height,
+                           to: SidebarLayoutViewportRows(layout: next), content: max(next.totalHeight + scrollsPast, height), viewport: height)
     }
 
     /// The extent a reveal of the selection shows (u2605: "Command-1 doesn't scroll all the way up"):
