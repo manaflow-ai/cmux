@@ -115,7 +115,6 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
 # applied; feat-cmux-next: cmux-tui-spec's clippy, React Doctor).
 WORKFLOWS: tuple[str, ...] = (
     ".github/workflows/ci.yml",
-    ".github/workflows/cmux-next-guards.yml",
     ".github/workflows/cmux-next-pr-autofix.yml",
     ".github/workflows/pr-checks.yml",
     ".github/workflows/rust-workspaces.yml",

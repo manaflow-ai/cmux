@@ -3,13 +3,15 @@ import Testing
 
 /// The current chip's tab menu: one menu per tap, native or the strip's own, never both
 /// (`ChipMenuRace`; the two stacked on a loaded iPhone 17 Pro Max simulator, 2026-12-04).
+/// Each mutating call runs on its own line before its `#expect`: Swift Testing 27.2 refuses a mutating
+/// member inside the macro ("cannot use mutating member on immutable value").
 struct ChipMenuRaceTests {
     @Test func aMenuUIKitAsksForInTimeIsTheNativeOne() {
         var race = ChipMenuRace()
         let tap = race.begin()
-        #expect(race.configurationRequested())
-        #expect(race.willDisplay() == .shown)
-        #expect(!race.deadline(tap))
+        do { let asked = race.configurationRequested(); #expect(asked) }
+        do { let display = race.willDisplay(); #expect(display == .shown) }
+        do { let fellBack = race.deadline(tap); #expect(!fellBack) }
         #expect(race.phase == .shown)
     }
 
@@ -18,10 +20,10 @@ struct ChipMenuRaceTests {
     @Test func aLateAskAfterTheFallbackGetsNoMenu() {
         var race = ChipMenuRace()
         let tap = race.begin()
-        #expect(race.deadline(tap))
+        do { let fellBack = race.deadline(tap); #expect(fellBack) }
         #expect(race.phase == .fellBack)
-        #expect(!race.configurationRequested())
-        #expect(race.willDisplay() == .close)
+        do { let asked = race.configurationRequested(); #expect(!asked) }
+        do { let display = race.willDisplay(); #expect(display == .close) }
     }
 
     /// Once UIKit has asked, its menu is on its way, however busy the main thread: the strip's own
@@ -29,9 +31,9 @@ struct ChipMenuRaceTests {
     @Test func aMenuUIKitAskedForNeverFallsBack() {
         var race = ChipMenuRace()
         let tap = race.begin()
-        #expect(race.configurationRequested())
-        #expect(!race.deadline(tap))
-        #expect(race.willDisplay() == .shown)
+        do { let asked = race.configurationRequested(); #expect(asked) }
+        do { let fellBack = race.deadline(tap); #expect(!fellBack) }
+        do { let display = race.willDisplay(); #expect(display == .shown) }
     }
 
     /// A deadline from an earlier tap does nothing to the newest one.
@@ -39,27 +41,27 @@ struct ChipMenuRaceTests {
         var race = ChipMenuRace()
         let first = race.begin()
         let second = race.begin()
-        #expect(!race.deadline(first))
+        do { let fellBack = race.deadline(first); #expect(!fellBack) }
         #expect(race.phase == .waiting)
-        #expect(race.deadline(second))
+        do { let fellBack = race.deadline(second); #expect(fellBack) }
     }
 
     /// A new tap after a fallback asks UIKit again, and its menu may come up natively.
     @Test func aNewTapAfterAFallbackCanBeNative() {
         var race = ChipMenuRace()
         let first = race.begin()
-        #expect(race.deadline(first))
+        do { let fellBack = race.deadline(first); #expect(fellBack) }
         _ = race.begin()
-        #expect(race.configurationRequested())
-        #expect(race.willDisplay() == .shown)
+        do { let asked = race.configurationRequested(); #expect(asked) }
+        do { let display = race.willDisplay(); #expect(display == .shown) }
     }
 
     /// The menu's own later display callbacks (and none before a tap) change nothing.
     @Test func displaysWithNoWaitingTapAreIgnored() {
         var race = ChipMenuRace()
-        #expect(race.willDisplay() == .ignore)
+        do { let display = race.willDisplay(); #expect(display == .ignore) }
         _ = race.begin()
-        #expect(race.willDisplay() == .shown)
-        #expect(race.willDisplay() == .ignore)
+        do { let display = race.willDisplay(); #expect(display == .shown) }
+        do { let display = race.willDisplay(); #expect(display == .ignore) }
     }
 }

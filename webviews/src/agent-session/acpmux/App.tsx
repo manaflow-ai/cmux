@@ -908,6 +908,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
 import { replyElsewhere } from "./homeInboxModel";
@@ -1815,6 +1816,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       .then((value) => {
         const repository = typeof value?.repository === "string" && value.repository ? value.repository : undefined;
         knownGithubRepositories.set(cwd, repository);
+        rememberRepositories([repository]);
         if (current) setGithubRepository(repository);
       })
       .catch(() => {});
@@ -10325,6 +10327,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () =>
       callNative<{ projects?: string[]; repos?: unknown; machine?: boolean }>("project.list").then(async (result) => {
         const projects = listedProjects(result);
+        // Their repositories name themselves in replies (`hq #12`, githubReferences.ts).
+        rememberRepositories(projects.map((project) => project.repo?.github));
         const machine = result?.machine === true;
         // The host lists only its newest folders (AgentPaneOmnibar.maximumEntries), and the page drops a
         // default the list omits (a removed worktree, cmux#51272). A page of this Mac with no folder asks

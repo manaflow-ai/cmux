@@ -10,6 +10,7 @@ import {
   viewerAnnotationChange,
   viewerAnnotations,
   annotationsBlock,
+  annotationHeading,
   clearAnnotations,
   flushAnnotationDrafts,
   openAnnotationEditor,
@@ -214,4 +215,70 @@ test("the block names a file annotation's file and lines, and its parse keeps wh
   const parsed = parseAnnotatedPrompt(withAnnotations("fix it", [fileAnnotation]));
   expect(parsed?.annotations).toEqual([fileAnnotation]);
   expect(parsed?.request).toBe("fix it");
+});
+
+const diffAnnotation: ResponseAnnotation = {
+  id: "diff-1",
+  text: "let retries = 3",
+  annotation: "from config",
+  source: { messageId: "diff:/repo/src/a.ts", startOffset: 0, endOffset: 15 },
+  where: { kind: "diff", root: "/repo", path: "/repo/src/a.ts", side: "deletions", startLine: 7, endLine: 8 },
+};
+
+test("a diff annotation names its file, lines and side, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([diffAnnotation]);
+  expect(block).toContain('"file":"/repo/src/a.ts","lines":"7-8","side":"old"');
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([diffAnnotation]);
+  // A diff place with no side or no root is no viewer's annotation.
+  const { side: _, ...noSide } = diffAnnotation.where as Record<string, unknown>;
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noSide } })).toBeUndefined();
+  const noRoot = { ...diffAnnotation.where, root: "" };
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noRoot } })).toBeUndefined();
+});
+
+const browserPick: ResponseAnnotation = {
+  id: "design-1",
+  text: "Sign in",
+  annotation: "make it primary",
+  source: { messageId: "browser:tab-a", startOffset: 0, endOffset: 0 },
+  where: {
+    kind: "browser",
+    tab: "tab-a",
+    url: "https://example.com/",
+    selector: "#login",
+    details: "Element: <button>",
+  },
+};
+
+test("a browser pick names its page and element, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([browserPick]);
+  expect(block).toContain('"page":"https://example.com/"');
+  expect(block).toContain('"details":"Element: <button>"');
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([browserPick]);
+  expect(viewerAnnotationChange({ op: "put", annotation: browserPick })).toEqual({
+    op: "put",
+    annotation: browserPick,
+  });
+  // A pick with no tab or no selector is no viewer's annotation.
+  const noTab = { ...browserPick.where, tab: "" };
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...browserPick, where: noTab } })).toBeUndefined();
+});
+
+test("a pick's crop stays in the chat: kept by the parse, left out of the block and of the viewers' list", () => {
+  const withShot: ResponseAnnotation = { ...browserPick, image: { mimeType: "image/png", data: "iVBORw0KGgo=" } };
+  expect(viewerAnnotationChange({ op: "put", annotation: withShot })).toEqual({ op: "put", annotation: withShot });
+  expect(annotationsBlock([withShot])).not.toContain("iVBORw0KGgo=");
+  applyViewerAnnotation("chat-shot", { op: "put", annotation: withShot });
+  expect(viewerAnnotations(annotationDraft("chat-shot"))[0]).not.toHaveProperty("image");
+  clearAnnotations("chat-shot");
+  // Another type, or a crop past the limit, is dropped; the annotation stays.
+  const gif = { ...browserPick, image: { mimeType: "image/gif", data: "R0lG" } };
+  expect(viewerAnnotationChange({ op: "put", annotation: gif })).toEqual({ op: "put", annotation: browserPick });
+});
+
+test("the list heads a browser pick as a page element and other annotations as selected text", () => {
+  const browser = { kind: "browser", tab: "t", url: "https://example.com/", selector: "h1" } as const;
+  expect(annotationHeading({ where: browser })).toBe("annotation.pageElement");
+  expect(annotationHeading({ where: { kind: "file", path: "/a.md" } })).toBe("annotation.selectedText");
+  expect(annotationHeading({})).toBe("annotation.selectedText");
 });
