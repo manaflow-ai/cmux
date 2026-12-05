@@ -501,7 +501,7 @@ extension PageWebView {
     /// says nothing of its drop, so the relay's native confirmation never comes. Before, such a drop
     /// reported nothing, the chat never learned the files' paths, and the composer streamed every
     /// byte of them through the page (a 188 MB Finder recording took 128 s; Leo, 2026-11-22: "IT
-    /// IS LITERALLY COMING FROM FUCKING DISK ... WHAT THE FUCK ARE WE LOADING IT TO!?"). It is
+    /// is literally coming from disk ... What are we loading it to!?"). It is
     /// taken as that drag's drop when the drag is over natively (``chromiumDragFinished``: the
     /// mouse is up and the drag pasteboard, which page script cannot write, still holds those
     /// files) within ``chromiumDropWindow`` of its entry. It carries no event, so the host records
