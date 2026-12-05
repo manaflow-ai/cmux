@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
-LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
+LINUX = re.compile(r"linux|ubuntu|cmux-owned|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 # fromJSON('[...]') is a literal label list and fromJSON(needs.J.outputs.X) a job's output: neither is a variable.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)

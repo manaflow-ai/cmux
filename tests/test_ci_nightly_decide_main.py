@@ -27,7 +27,7 @@ class DecideMain(unittest.TestCase):
         # It holds the route App key, so no variable may move it off the one-job secret JIT VM; the only
         # branch is the fork's (actionlint reads a bare custom label as unknown).
         self.assertEqual(jobs()["decide-main"]["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-secret-jit-x64' }}")
 
     def test_decide_holds_no_secret(self) -> None:
         body = yaml.safe_dump(jobs()["decide"], width=100000)

@@ -316,7 +316,7 @@ class Declared(unittest.TestCase):
         self.assertNotIn("CI_SIDE_LANE_RUNNER", rescue["runs-on"])
         # The reserved queue one-job JIT label its switches resolved to, written out (2026-11-24).
         self.assertEqual(rescue["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-queue-jit-x64' }}")
         self.assertIn("ephemeral-required", path.read_text())
         self.assertEqual(rescue["steps"][0]["with"]["ref"], "refs/heads/main")
         self.assertTrue((ROOT / "scripts/ci/hosted_light_rescue.py").is_file())
@@ -1089,7 +1089,7 @@ class HostedOverrideRetired(unittest.TestCase):
         value = {"linux": "blacksmith-4vcpu-ubuntu-2404"}
         self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "ubuntu-24.04"}, record=None),
                          [("LINUX_RUNNER", "blacksmith-4vcpu-ubuntu-2404")])
-        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-gcp-lane-x64"}, record=None), [])
+        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-owned-lane-x64"}, record=None), [])
 
     def test_the_watch_and_the_check_pass_the_variable(self) -> None:
         # Passed so a stale value is reported, never to route on it.

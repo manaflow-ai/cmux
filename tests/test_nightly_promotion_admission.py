@@ -1048,17 +1048,17 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
     ):
         runner = str(jobs[name]["runs-on"])
         # Owned labels since Blacksmith retired (Leo, 2026-11-29): the secret JIT VM or the Linux fleet.
-        assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, name
+        assert "cmux-owned-secret-jit-x64" in runner or "cmux-linux" in runner, name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
     # The probe holds a write token, so it runs on the secret JIT label.
-    assert "cmux-gcp-secret-jit-x64" in str(probe["jobs"]["probe"]["runs-on"])
+    assert "cmux-owned-secret-jit-x64" in str(probe["jobs"]["probe"]["runs-on"])
     for workflow in ("nightly-next-tick.yml", "nightly-next-feed-watch.yml"):
         document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
+                assert "cmux-owned-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:

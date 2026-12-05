@@ -19,7 +19,7 @@ name: cmux-tui artifacts retry
 #
 # A cancelled feat-cmux-next run is retried too when no runner ever took its
 # cancelled jobs: the CI queue janitor cancels a job queued 2 h with no
-# runner, and attempt 1 queues the tree jobs on the owned GCP lane label.
+# runner, and attempt 1 queues the tree jobs on the owned lane label.
 # On 2026-11-19 the feat-cmux-next pushes from 01:20Z were cancelled that way;
 # none was retried, so `cmux app try` found no mac-live.json for any of them.
 # The rerun is attempt 2, which takes the Blacksmith route. A run someone
