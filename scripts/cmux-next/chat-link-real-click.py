@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Real-click proof that a person's click on a chat link opens it (https://github.com/manaflow-ai/cmux/issues/74662).
+
+Lawrence, 2026-12-04: "clicking open dev build does not work". His recording: a click on a reply's heading link
+`## [▶ Open dev build](http://127.0.0.1:17320/<tag>)` selected the heading and opened nothing; a click on Open in the
+link's hover card opened nothing either. chat-link-click-live.py checks every link kind with clicks the debug socket
+posts; this script makes the same clicks with real pointer events at the HID tap (CGEventPost, the window server's
+own path; the job owns the GUI session, `--needs input`), and records the window while it clicks:
+
+  heading   a click on the heading link (a loopback page) opens it in a cmux browser tab
+  card      the pointer rests on a plain link, its hover card shows, a click on the card's Open opens the link
+  plain     a click on a plain github.com link opens it
+
+Each link's screen point is its page point (debug.page hover) plus the chat page's place in the window
+(debug.pane_chrome) plus the window's place on screen (cua-driver list_windows). A real pointer move there must
+put the link under the pointer (`:hover`) before the click, so a wrong point fails as such, never as a dead link.
+
+Usage (nx-remote --needs input --app-from-fleet cmux --tag T --ref SHA):
+  chat-link-real-click.py --app "$NX_APP" --tag "$NX_APP_TAG" --out "$NX_ARTIFACTS/proof"
+Exit 0 only when every check passes. OUT gets clip.mov (the window, clicks shown), stills and results.json.
+"""
+import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--app", required=True)
+parser.add_argument("--tag", required=True)
+parser.add_argument("--out", required=True)
+parser.add_argument("--record-seconds", type=int, default=40)
+opts = parser.parse_args()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_launch import require_no_person_mac  # noqa: E402
+require_no_person_mac("chat-link-real-click")  # it posts real input (CGEventPost): never on a person's Mac
+os.makedirs(opts.out, exist_ok=True)
+SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
+SCRATCH = os.path.realpath(tempfile.mkdtemp(prefix=f"chat-link-real-{opts.tag}-"))
+CONFIG = os.path.join(SCRATCH, "cmux.json")
+CLI = os.path.join(opts.app, "Contents/Resources/bin/cmux")
+CUA = os.path.expanduser("~/.local/bin/cua-driver")
+# webviews/src/agent-session/acpmux/linkFixture.ts LINK_KINDS (`seed_rows {fixture: "link-kinds"}`).
+HEADING = "http://127.0.0.1:17399/open-dev-build"
+GITHUB = "https://github.com/manaflow-ai/cmux/pull/37660"
+WEB = "https://example.com/docs/links"
+CARD_OPEN = ".cv-link-preview__open:not(.cv-link-preview__review)"
+results = []
+
+
+def check(ok, what, detail=None):
+    print(("ok   " if ok else "FAIL ") + what + ("" if detail is None else "  " + json.dumps(detail)[:600]), flush=True)
+    results.append({"check": what, "ok": bool(ok), "detail": detail})
+    return ok
+
+
+def rpc(method, params=None, timeout=30):
+    try:
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.settimeout(timeout)
+        conn.connect(SOCKET)
+        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = conn.recv(1 << 20)
+            if not chunk:
+                break
+            buf += chunk
+        conn.close()
+        reply = json.loads(buf)
+        result = reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+        return result if isinstance(result, dict) else {"value": result}
+    except (OSError, ValueError) as e:
+        return {"error": str(e)}
+
+
+def wait(predicate, seconds, step=0.2):
+    """Test harness wait: polls a socket read until it holds or the bound ends."""
+    end = time.time() + seconds
+    while time.time() < end:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(step)
+    return predicate()
+
+
+def cua(tool, args):
+    p = subprocess.run([CUA, "call", tool, json.dumps(args)], capture_output=True, text=True, timeout=90)
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        return {"error": (p.stdout + p.stderr)[-600:]}
+
+
+def find(obj, pred, out=None):
+    out = [] if out is None else out
+    if pred(obj):
+        out.append(obj)
+    if isinstance(obj, dict):
+        for v in obj.values():
+            find(v, pred, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            find(v, pred, out)
+    return out
+
+
+def main_window():
+    rows = find(cua("list_windows", {"pid": app.pid}), lambda o: isinstance(o, dict) and "window_id" in o and o.get("pid") == app.pid)
+    return next((w for w in rows if w.get("title") == "cmux"), None) or next((w for w in rows if w.get("is_on_screen")), None)
+
+
+def post_mouse(x, y, kinds):
+    """Real pointer events at screen point (x, y) (top-left origin), at the HID tap."""
+    import ctypes, ctypes.util
+    cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+
+    class P(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+    cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+    cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, P, ctypes.c_uint32]
+    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    cg.CFRelease.argtypes = [ctypes.c_void_p]
+    for kind, hold in kinds:
+        e = cg.CGEventCreateMouseEvent(None, kind, P(x, y), 0)
+        cg.CGEventPost(0, e)
+        cg.CFRelease(e)
+        time.sleep(hold)  # human-like press interval for the window server, not app synchronization
+
+
+def move(x, y):
+    post_mouse(x, y, [(5, 0.05)])  # mouseMoved
+
+
+def click(x, y):
+    post_mouse(x, y, [(5, 0.08), (1, 0.12), (2, 0.08)])  # mouseMoved, leftMouseDown, leftMouseUp
+
+
+def agent_pane():
+    state = rpc("debug.agent_pane", {"action": "engine"})
+    return state.get("pane") if "error" not in state else None
+
+
+def page_origins(pane):
+    """Candidate top-left window points of the chat page: the pane's content view, then each view its host holds."""
+    report = rpc("debug.pane_chrome")
+    for window in report.get("value") or report.get("windows") or []:
+        for row in window.get("panes") or []:
+            if row.get("pane") != pane:
+                continue
+            shows = row.get("shows") or {}
+            frames = [(shows.get("content") or {}).get("frame")] + [v.get("frame") for v in shows.get("host_subviews") or []]
+            return [f for f in frames if f] + [row.get("border")]
+    return []
+
+
+def hovered(selector):
+    return bool((rpc("debug.page", {"action": "query", "page": PAGE_ID, "selector": selector + ":hover"}).get("elements") or []))
+
+
+def screen_point(selector, pane, reset=True):
+    """The screen point of `selector`'s center that a real pointer move puts it under, else None. `reset`: the
+    pointer leaves first, so only the real move can hover it (not for a hover card, which goes when it leaves)."""
+    where = rpc("debug.page", {"action": "hover", "page": PAGE_ID, "selector": selector})
+    if not where.get("hovered"):
+        check(False, f"{selector} is on the page", where)
+        return None
+    win = main_window()
+    if not win:
+        check(False, "the main window is on screen")
+        return None
+    b = win["bounds"]
+    for origin in page_origins(pane):
+        x, y = b["x"] + origin[0] + where["x"], b["y"] + origin[1] + where["y"]
+        if reset:
+            move(b["x"] + 8, b["y"] + b["height"] - 8)
+            wait(lambda: not hovered(selector), 2)
+        move(x, y)
+        if wait(lambda: hovered(selector), 2):
+            return (x, y)
+    check(False, f"a real pointer move hovers {selector}", {"page_point": where, "origins": page_origins(pane), "window": b})
+    return None
+
+
+def opened():
+    return rpc("debug.terminal.links").get("opened") or []
+
+
+def topology():
+    return json.dumps(rpc("snapshot.get").get("topology") or {})
+
+
+def shot(name):
+    win = main_window()
+    if not win:
+        return
+    state = cua("get_window_state", {"pid": app.pid, "window_id": win["window_id"], "include_screenshot": True, "max_elements": 1})
+    if state.get("screenshot_png_b64"):
+        open(os.path.join(opts.out, f"{name}.png"), "wb").write(base64.b64decode(state["screenshot_png_b64"]))
+
+
+def opens(url):
+    """The link opened: the router recorded it for a cmux browser tab, or a tab shows its page."""
+    return any(o.endswith(url) for o in opened()) or url in topology()
+
+
+app = recorder = None
+try:
+    open(CONFIG, "w").write("{}\n")
+    if os.path.exists(SOCKET):
+        os.unlink(SOCKET)
+    env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+           "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": CONFIG,
+           "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(SCRATCH, "chief"),
+           "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,800", "CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS": "1"}
+    log = open(os.path.join(opts.out, "app.log"), "a")
+    app = subprocess.Popen([os.path.join(opts.app, "Contents/MacOS/cmux DEV")], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+    print("launched pid", app.pid, flush=True)
+    if not check(wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 400, 0.5), "the app is up"):
+        sys.exit(1)
+    cli_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}
+    made = subprocess.run([CLI, "--app-socket", SOCKET, "agent", "new-chat", "--cwd", "/tmp"], env=cli_env,
+                          capture_output=True, text=True, timeout=60)
+    print("new-chat:", made.returncode, made.stdout[-300:], made.stderr[-300:], flush=True)
+    pane = wait(agent_pane, 60, 0.5)
+    if not check(pane, "an agent chat shows", pane):
+        sys.exit(1)
+    check(wait(lambda: "error" not in rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}), 60, 0.5), "the chat page is ready")
+    engine = rpc("debug.agent_pane", {"action": "engine", "pane": pane}).get("engine")
+    check(engine == "cef", "the chat shows in Chromium (the person's default)", engine)
+    pages = [p for p in rpc("debug.page", {"action": "list"}).get("pages") or [] if p.get("page") == "cmux.agent"]
+    PAGE_ID = pages[0]["page"] if pages else "cmux.agent"
+    seeded = rpc("debug.agent_pane", {"action": "seed_rows", "pane": pane, "fixture": "link-kinds"})
+    check("error" not in seeded, "a reply with a heading link, a plain link and a github link", seeded)
+    check(wait(lambda: rpc("debug.page", {"action": "wait", "page": PAGE_ID, "selector": f'a[href="{HEADING}"]',
+                                          "timeout_ms": 1000}).get("error") is None, 15), "the heading link is drawn")
+    win = main_window()
+    if win:
+        cua("bring_to_front", {"pid": app.pid, "window_id": win["window_id"]})
+        b = win["bounds"]
+        clip = os.path.join(opts.out, "clip.mov")
+        # screencapture -v: the window's region, clicks shown (-k), no sound (-x), a fixed length (-V).
+        recorder = subprocess.Popen(["screencapture", "-v", "-k", "-x", "-V", str(opts.record_seconds),
+                                     "-R%d,%d,%d,%d" % (b["x"], b["y"], b["width"], b["height"]), clip],
+                                    stdout=subprocess.DEVNULL, stderr=open(os.path.join(opts.out, "screencapture.log"), "w"))
+    rpc("debug.terminal.links", {"clear": True})
+    shot("0-chat")
+
+    # heading: the exact click in the report.
+    point = screen_point(f'a[href="{HEADING}"]', pane)
+    if point:
+        click(*point)
+        check(wait(lambda: opens(HEADING), 10), "a click on the heading link opens it", opened())
+    shot("1-heading")
+
+    # card: rest on the plain link, then Open in its hover card.
+    point = screen_point(f'a[href="{WEB}"]', pane)
+    if point:
+        shown = wait(lambda: rpc("debug.page", {"action": "query", "page": PAGE_ID, "selector": CARD_OPEN}).get("elements"), 8)
+        check(shown, "resting on the link shows its card with Open")
+        shot("2-card")
+        card = screen_point(CARD_OPEN, pane, reset=False) if shown else None
+        if card:
+            click(*card)
+            check(wait(lambda: opens(WEB), 10), "a click on the card's Open opens the link", opened())
+    shot("3-card-open")
+
+    # plain: a github.com pull request link.
+    point = screen_point(f'a[href="{GITHUB}"]', pane)
+    if point:
+        click(*point)
+        check(wait(lambda: opens(GITHUB), 10), "a click on a plain github link opens it", opened())
+    shot("4-plain")
+    json.dump({"tag": opts.tag, "results": results, "opened": opened()}, open(os.path.join(opts.out, "results.json"), "w"), indent=1)
+finally:
+    if recorder:
+        try:
+            recorder.wait(timeout=opts.record_seconds + 30)
+        except subprocess.TimeoutExpired:
+            recorder.terminate()
+    print("quit:", json.dumps(rpc("action.run", {"action": "quit", "args": {"endSessions": True}}, timeout=10))[:200], flush=True)
+    if app:
+        try:
+            app.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            print("the app did not quit in 60 s; NX_APP_STOP ends it", flush=True)
+failed = [r["check"] for r in results if not r["ok"]]
+print("RESULT pass=%d fail=%d %s" % (len(results) - len(failed), len(failed), "; ".join(failed)), flush=True)
+sys.exit(1 if failed else 0)
