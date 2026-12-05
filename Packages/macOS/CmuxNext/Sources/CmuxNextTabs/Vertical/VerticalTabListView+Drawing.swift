@@ -90,13 +90,15 @@ extension VerticalTabListView {
             NSBezierPath(roundedRect: frame, xRadius: metrics.cornerRadius, yRadius: metrics.cornerRadius).fill()
         }
         let selected = item.id == model.selectedID
-        let text = selected ? Palette.textPrimary : Palette.textSecondary
+        drawColorMark(item, in: frame, selected: selected, hovered: isHovered, alpha: alpha)
+        let text = titleInk(item, selected: selected)
         let tile: Bool = if case .pinned = row.kind { true } else { false }
         let iconOnly = tile || !showsTitles
         let size = metrics.iconSize
         let iconX = iconOnly ? frame.midX - size / 2 : frame.minX + metrics.padding
         let iconFrame = CGRect(x: pixel(iconX), y: pixel(frame.midY - size / 2), width: size, height: size)
-        drawIcon(item, in: iconFrame, tint: item.tint?.markColor ?? text, alpha: alpha)
+        drawIcon(item, in: iconFrame, tint: iconTint(item, iconOnly: iconOnly) ?? text, alpha: alpha)
+        drawColorBadge(item, iconFrame: iconFrame, selected: selected, hovered: isHovered, alpha: alpha)
         let close = closeFrame(row).map(viewRect)
         // The hovered close replaces the status. Rows without a close keep their mark in place.
         if !(isHovered && close != nil), let badge = badgeColor(item) {

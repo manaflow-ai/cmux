@@ -266,6 +266,7 @@ public nonisolated enum SidebarTunables {
         [
             agentMark.descriptor,
             collapseMotion.descriptor,
+            ColorStyle.tunable.descriptor,
             dragThreshold.descriptor,
             driveIndicator.descriptor,
             groupByStatus.descriptor,
