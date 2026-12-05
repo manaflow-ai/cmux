@@ -62,7 +62,8 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
     const folders: string[] = [];
     for (const t of [...threads].sort((a, b) => b.createdAt - a.createdAt)) {
       const cwd = t.cwd;
-      if (t.machineId !== m.id || !cwd || !cwd.startsWith("/") || folders.includes(cwd)) continue;
+      // A chat's own fresh folder (no folder was picked) is no folder to start another chat in.
+      if (t.machineId !== m.id || !cwd || t.cwdOwn || !cwd.startsWith("/") || folders.includes(cwd)) continue;
       if (folders.push(cwd) >= MAX_FOLDERS) break;
     }
     rows.push({

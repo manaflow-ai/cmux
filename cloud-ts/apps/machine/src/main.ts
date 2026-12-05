@@ -5,7 +5,7 @@
 import { installGithubWiring } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
 import type { AgentKind, FromMachine, ToMachine, ChatEvent, HarnessInfo, SessionResume } from "@cloud-ts/protocol";
 import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
@@ -18,6 +18,7 @@ import type { MachineApi } from "./ext/types.ts";
 import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
 import { setControlIdentity } from "./identity.ts";
 import { startModelProxy } from "./model-proxy.ts";
+import { termCwd } from "./term-cwd.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -85,6 +86,19 @@ try {
   index = JSON.parse(readFileSync(indexPath, "utf8")) as Record<string, SessionResume | null>;
 } catch {
   // first boot
+}
+// A warm session's folder a start never took (made before a snapshot of this disk, or before a restart) is no
+// chat's: beside the one chat's folder it reads as a second chat on this machine. An empty `chat_...` folder no
+// session here names goes; rmdir leaves anything with a file in it.
+{
+  const kept = new Set(Object.values(index).map((r) => r?.cwd).filter(Boolean));
+  for (const name of readdirSync(chatsDir)) {
+    const path = join(chatsDir, name);
+    if (!name.startsWith("chat_") || kept.has(path)) continue;
+    try {
+      rmdirSync(path);
+    } catch {}
+  }
 }
 function remember(sessionId: string) {
   const info = sessions.get(sessionId)?.resumeInfo?.();
@@ -357,7 +371,7 @@ function sessionError(sessionId: string, message: string) {
 function announce(sessionId: string, warmHit: boolean, ms: number, resumed: boolean) {
   const session = sessions.get(sessionId);
   if (!session) return;
-  send({ op: "session.ready", sessionId, warmHit, ms, acpSessionId: session.resumeInfo?.()?.acpSessionId, options: session.options?.(), resumed });
+  send({ op: "session.ready", sessionId, warmHit, ms, acpSessionId: session.resumeInfo?.()?.acpSessionId, cwd: session.cwd || undefined, options: session.options?.(), resumed });
   remember(sessionId);
 }
 
@@ -483,9 +497,11 @@ async function handle(m: ToMachine) {
       hosts[m.agent]?.probe?.();
       return sendWarm();
     case "term.open": {
+      // Asked twice (the control plane asks again when the link dropped before the first bytes): one shell.
+      if (terms.has(m.termId)) return;
       const shell = process.env.SHELL ?? "/bin/sh";
       const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
-        cwd: m.cwd ?? home,
+        cwd: termCwd(home, [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd]),
         env: { ...process.env, TERM: "xterm-256color" },
         terminal: {
           cols: m.cols,

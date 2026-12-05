@@ -113,7 +113,9 @@ export class Control {
   private globalSubs = new Set<Subscriber>();
   private clients = new Map<string, Subscriber>(); // LiveClient.id -> the connected socket (runtimes that name sockets)
   private t0= new Map<string, number>(); // threadId -> start time (performance.now)
-  private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
+  // `open`: the terminal's open as sent, kept until the machine answers with the terminal's first bytes. A link that
+  // drops before then (a machine just woken may dial twice) took the open with it, so the next link is sent it again.
+  private termOwners = new Map<string, { machineId: string; sub: Subscriber; open?: ToMachine }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
   private pingTimer: (() => void) | null = null;
@@ -505,6 +507,8 @@ export class Control {
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
+        // A terminal asked for on a link that went before the machine answered: asked for again on this one.
+        for (const o of this.termOwners.values()) if (o.machineId === machineId && o.open) link.send(o.open);
         return;
       }
       case "warm":
@@ -517,6 +521,9 @@ export class Control {
         const t = this.threads.get(tid)!;
         // The harness's own session id: what a machine that lost the session loads it by.
         if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
+        // Where the session works on the machine. A chat with no folder learns it here (the machine made one), so
+        // its terminal opens there and a machine that lost the session loads it in the same place.
+        if (msg.cwd && msg.cwd !== t.cwd) this.setThread(t, { cwd: msg.cwd, ...(t.cwd ? {} : { cwdOwn: true }) });
         if (msg.options) t.options = msg.options;
         if (msg.resumed) this.setThread(t, {});
         else this.mark(tid, "session_ready");
@@ -540,6 +547,7 @@ export class Control {
       case "term.data":
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
+        if (owner?.open) owner.open = undefined;
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
@@ -637,6 +645,11 @@ export class Control {
     if (!t || t0 === undefined) return;
     t.marks[k] = Math.round((performance.now() - t0) * 10) / 10;
     this.setThread(t, {});
+  }
+
+  /** Whether this deployment's machines can show a folder of the person's computer as it is read. */
+  linksFolders(): boolean {
+    return this.o.driver.capabilities.linksFolders === true;
   }
 
   private setThread(t: ThreadInfo, patch: Partial<ThreadInfo>) {
@@ -777,6 +790,8 @@ export class Control {
       if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
     }
     const context: string[] = [];
+    // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
+    if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
     if (t.repo) stage("clone");
     for (const f of this.features) {
       const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
@@ -974,10 +989,19 @@ export class Control {
   termOwner(termId: string): Subscriber | undefined {
     return this.termOwners.get(termId)?.sub;
   }
-  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber) {
+  /**
+   * Opens a terminal on a machine. With `threadId`, a chat on that machine, it opens where the chat's agent works:
+   * the folder brought for it, its clone, or its own folder. Without, or for a chat of another machine, at home.
+   */
+  async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string) {
+    // A machine asleep wakes for its terminal, as it does for a prompt: waiting for its link alone never ends.
+    if (this.machines.get(machineId)?.state === "paused") await this.resumeMachine(machineId);
     const link = await this.waitLink(machineId);
-    this.termOwners.set(termId, { machineId, sub });
-    link.send({ op: "term.open", termId, cols, rows });
+    const t = threadId ? this.threads.get(threadId) : undefined;
+    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+    const open: ToMachine = { op: "term.open", termId, cols, rows, ...place };
+    this.termOwners.set(termId, { machineId, sub, open });
+    link.send(open);
   }
   termInput(termId: string, data: string) {
     const o = this.termOwners.get(termId);

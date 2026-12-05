@@ -121,7 +121,8 @@ async function term(f: Record<string, string | true>) {
       done(1);
     }
   });
-  live.send({ op: "term.open", machineId, termId, ...size() });
+  // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
+  live.send({ op: "term.open", machineId, termId, ...size(), ...(threadId ? { threadId } : {}) });
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdout.on("resize", () => live.send({ op: "term.resize", termId, ...size() }));
   process.stdin.on("data", (d: Buffer) => live.send({ op: "term.input", termId, data: d.toString("base64") }));
