@@ -177,7 +177,18 @@ pub(super) fn set_session_icon(mux: &Mux, params: SetSessionIconParams) -> anyho
 pub(super) fn forget_session(mux: &Mux, session: &str, force: bool) -> anyhow::Result<Value> {
     let ((), changed) =
         mux.personal_mutation(|registry| Ok(((), registry.forget_session(session, force)?)))?;
-    Ok(json!({"changed": changed}))
+    // The machine's sidebar section and placements go with its record, also
+    // when the record was already gone (a section outlived it before).
+    let sidebar_changed = match mux.state_sidebar_forget_machine(session) {
+        Ok(commit) => commit.is_some_and(|commit| {
+            commit.result.get("inverse").and_then(Value::as_array).is_some_and(|ops| !ops.is_empty())
+        }),
+        Err(error) => {
+            eprintln!("cmux-tui: forget-session {session}: sidebar rows kept: {error:#}");
+            false
+        }
+    };
+    Ok(json!({"changed": changed || sidebar_changed}))
 }
 
 pub(super) fn import_session_organization(

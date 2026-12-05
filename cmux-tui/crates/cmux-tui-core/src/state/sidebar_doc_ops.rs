@@ -247,6 +247,39 @@ fn op_kind(op: &Op) -> String {
 }
 
 impl Mux {
+    /// Take a forgotten machine's rows out of the sidebar document
+    /// ([`Op::MachineForget`]): its machine section with everything in it,
+    /// and every placement of its workspaces in Pinned and custom sections.
+    /// `forget-session` runs it, so a machine that is gone for good (a
+    /// deleted Cloud machine, a forgotten SSH computer or server) leaves no
+    /// section behind (issue 74711: 55 sections of deleted Cloud machines).
+    /// This machine's own session is never forgotten here. `None` when the
+    /// store has no document.
+    pub(crate) fn state_sidebar_forget_machine(
+        &self,
+        session: &str,
+    ) -> anyhow::Result<Option<StateCommit>> {
+        if !self.read_registry_state(store::is_migrated)? {
+            return Ok(None);
+        }
+        let operation = "sidebar.machine.forget";
+        let fingerprint = json!({"operation": operation, "session_id": session});
+        let session = session.to_string();
+        self.commit_sidebar_ops(
+            &WorkspaceMutation::daemon_local(operation),
+            operation,
+            &fingerprint,
+            move |transaction, _| {
+                let local = crate::state::values::local_registry_id(transaction)?;
+                if session == local {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![Op::MachineForget { session_id: session }])
+            },
+        )
+        .map(Some)
+    }
+
     /// Commit `ops` of `operation` under `mutation`'s idempotency key.
     pub(crate) fn state_sidebar_apply(
         &self,

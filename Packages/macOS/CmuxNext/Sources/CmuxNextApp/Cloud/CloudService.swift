@@ -476,6 +476,7 @@ final class CloudService {
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
     @ObservationIgnored private(set) lazy var confirm = CloudMachineConfirm(self) // a machine the app doesn't hold, asked of its own record
+    @ObservationIgnored private(set) lazy var goneSessions = GoneMachineSessions(records: { [weak self] in self?.machines.local.store.personal.sessions ?? [] }, forget: { [weak self] in try await self?.machines.local.connection?.forgetSession($0, force: true) }) // a gone machine's home record and sidebar section (issue 74711)
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -517,7 +518,7 @@ final class CloudService {
             hasLoadedMachines = true
             loadedAccount = account
             listedMachineIDs = CloudMachineConfirm.listed(list, previous: listedMachineIDs) { machines.session($0) != nil }
-            listLoadedAt = .now
+            listLoadedAt = .now; goneSessions.sweep(held: Set(machines.cloud.map(\.machineID))) { [weak self] in _ = await self?.confirm.record($0) } // once: recorded machines the list left out, each by its own record
             return true
         } catch {
             guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
@@ -635,10 +636,9 @@ final class CloudService {
         }
     }
 
-    /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
-    /// filtered retired-provider row while the VM survives.
-    func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
-        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID)
+    /// Remove the app session after an authoritative omission (maybe a retired-provider row of a live VM) or destroyed detail; only destruction (its record destroyed or not found) forgets its home record and sidebar section.
+    func removeConfirmedMachine(_ machineID: String, destructionConfirmed: Bool) {
+        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID); if destructionConfirmed { goneSessions.machineGone(machineID) }
         guard machines.session(machineID) != nil else { return }
         changes.removed(machineID)
         creations.machineRemoved(machineID)
