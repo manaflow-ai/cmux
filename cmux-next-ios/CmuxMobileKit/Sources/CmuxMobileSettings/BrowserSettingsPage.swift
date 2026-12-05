@@ -205,7 +205,7 @@ struct BrowserSignInsMacPage: View {
                         }
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityAddTraits(signIns.choice(for: macID) == choice ? .isSelected : [])
                     .accessibilityIdentifier("settings.browser.signIns.choice.\(choice.rawValue)")
                 }
