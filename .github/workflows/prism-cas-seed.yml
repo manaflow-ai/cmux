@@ -1,0 +1,53 @@
+name: Prism CAS seed
+
+# Stores the nightly's pinned source inputs in Prism's content-addressed store (scripts/ci/prism-cas.sh), so the
+# nightly reads them by hash before it tries github.com: the remote browser host source the third-party notices
+# read (scripts/cmux-next/remote-browser-host.pin.json source_commit, lib/rbh-source.sh RBH_CAS_PATHS).
+#
+# Why: nightly run 47442234064 (2026-12-04) published nothing because the signing runner's proxy to github.com died
+# while the notices step fetched that commit, whose bytes never change (cmuxterm-hq
+# docs/findings/2026-12-05-nightly-pareto.md, stage 1 of the Prism path). Leo, 2026-12-05: "we can prob
+# incrementally adopt/improve it as we go".
+#
+# Cost: one small job per pin change (a pack of one crate tree, under 1 MB); a key already stored is left alone.
+# The R2 write credentials live in next-cache-writer, which admits only feat-cmux-next.
+
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - "scripts/cmux-next/remote-browser-host.pin.json"
+      - "scripts/cmux-next/lib/rbh-source.sh"
+      - "scripts/ci/prism-cas.sh"
+      - ".github/workflows/prism-cas-seed.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: prism-cas-seed
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    name: Store the nightly's pinned sources by hash
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    runs-on: cmux-linux
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 0
+
+      - name: Store the remote browser host source
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+        run: bash scripts/ci/prism-cas-seed.sh
