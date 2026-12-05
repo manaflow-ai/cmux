@@ -160,14 +160,16 @@ impl Guard {
     }
 
     pub(super) fn to_value(&self) -> Value {
-        let mut v = json!({"control": self.control.as_str(), "roots": self.roots});
+        let mut v = serde_json::Map::new();
+        v.insert("control".into(), json!(self.control.as_str()));
+        v.insert("roots".into(), json!(self.roots));
         if self.owner {
-            v["owner"] = json!(true);
+            v.insert("owner".into(), json!(true));
         }
         if self.vm_boundary {
-            v["vmBoundary"] = json!(true);
+            v.insert("vmBoundary".into(), json!(true));
         }
-        v
+        Value::Object(v)
     }
 
     pub(super) fn store(&self, dir: &Path) -> std::io::Result<()> {
@@ -182,13 +184,14 @@ impl Guard {
             Err(e) => return Err(guard_error("guard", e)),
         };
         let v: Value = serde_json::from_slice(&raw).map_err(|e| guard_error("guard", e))?;
-        let control = match v["control"].as_str() {
+        let control = match v.get("control").and_then(Value::as_str) {
             Some("peer") => Control::Peer,
             Some("web") => Control::Web,
             _ => return Err(guard_error("guard", "the stored guard is unreadable")),
         };
-        let roots: Vec<PathBuf> = v["roots"]
-            .as_array()
+        let roots: Vec<PathBuf> = v
+            .get("roots")
+            .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|r| r.as_str().map(PathBuf::from))
@@ -196,8 +199,9 @@ impl Guard {
         if roots.is_empty() {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
-        let owner = control == Control::Peer && v["owner"] == true;
-        let vm_boundary = control == Control::Peer && v["vmBoundary"] == true;
+        let flag = |key: &str| v.get(key).and_then(Value::as_bool) == Some(true);
+        let owner = control == Control::Peer && flag("owner");
+        let vm_boundary = control == Control::Peer && flag("vmBoundary");
         Ok(Some(Guard { control, roots, owner, vm_boundary }))
     }
 

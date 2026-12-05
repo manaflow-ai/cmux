@@ -348,7 +348,7 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     let gate = Arc::new(tokio::sync::Semaphore::new(12));
     let mut tasks = tokio::task::JoinSet::new();
     for i in todo {
-        let seat = state.seats[i].clone();
+        let Some(seat) = state.seats.get(i).cloned() else { continue };
         let (client, target, gate) = (client.clone(), target.clone(), gate.clone());
         tasks.spawn(async move {
             let _permit = gate.acquire_owned().await;
@@ -359,7 +359,9 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
         let Ok((i, result)) = joined else { continue };
         match result {
             Ok(session) => {
-                state.seats[i].session = Some(session);
+                if let Some(seat) = state.seats.get_mut(i) {
+                    seat.session = Some(session);
+                }
                 let n = made.fetch_add(1, Ordering::SeqCst) + 1;
                 if n.is_multiple_of(50) {
                     eprintln!(
@@ -382,13 +384,15 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     }
     let mut extras_made = 0;
     for i in 0..state.extras.len() {
-        if state.extras[i].key.is_some() {
+        let Some(extra) = state.extras.get(i).filter(|e| e.key.is_none()).cloned() else {
             continue;
-        }
-        let (t, extra) = (target.clone(), state.extras[i].clone());
+        };
+        let t = target.clone();
         match tokio::task::spawn_blocking(move || open_extra(&t, &extra)).await {
             Ok(Ok(key)) => {
-                state.extras[i].key = Some(key);
+                if let Some(extra) = state.extras.get_mut(i) {
+                    extra.key = Some(key);
+                }
                 extras_made += 1;
             }
             Ok(Err(e)) => failures.push(e),
@@ -407,8 +411,10 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
         profile.display(),
         target.tag,
     );
-    if live == 0 && !failures.is_empty() {
-        return Err(format!("no chat was made: {}", failures[0]));
+    if live == 0
+        && let Some(first) = failures.first()
+    {
+        return Err(format!("no chat was made: {first}"));
     }
     Ok(json!({"ok": true, "say": say, "chats": live, "terminals": terminals, "pages": pages,
               "made": made.load(Ordering::SeqCst) + extras_made,
@@ -433,13 +439,13 @@ async fn open_seat(
         .request(acpmux::rpc::method::SESSION_NEW, params)
         .await
         .map_err(|e| format!("{}: session/new: {e:#}", seat.name))?;
-    let session = created["sessionId"].as_str().unwrap_or_default().to_owned();
+    let session = created.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
     if session.is_empty() {
         return Err(format!("{}: acpmux answered no session: {created}", seat.name));
     }
     let mut args = json!({"session": session, "key": seat.key, "name": seat.name});
-    if let Some(group) = &seat.group {
-        args["group"] = json!(group);
+    if let (Some(group), Some(fields)) = (&seat.group, args.as_object_mut()) {
+        fields.insert("group".into(), json!(group));
     }
     let global =
         GlobalArgs { app_socket: Some(target.app_socket.clone()), ..GlobalArgs::default() };
@@ -617,13 +623,12 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
             let running = b.iter().filter(|x| **x).count();
             let open = plan::closed_or_busy(&b, &listed);
             let pick = if running < o.active { plan::pick_idle(&mut rng, &open) } else { None };
-            if let Some(i) = pick {
-                b[i] = true;
+            if let Some(slot) = pick.and_then(|i| b.get_mut(i)) {
+                *slot = true;
             }
             pick
         };
-        if let Some(i) = pick {
-            let session = sessions[i].clone();
+        if let Some((i, session)) = pick.and_then(|i| Some((i, sessions.get(i)?.clone()))) {
             let text = plan::prompt(&mut rng);
             let (busy, started, ended, failed, lost) =
                 (busy.clone(), started.clone(), ended.clone(), failed.clone(), lost.clone());
@@ -635,7 +640,10 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
                     Turn::Refused => failed.fetch_add(1, Ordering::SeqCst),
                     Turn::Cut => lost.fetch_add(1, Ordering::SeqCst),
                 };
-                busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = false;
+                let mut b = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(slot) = b.get_mut(i) {
+                    *slot = false;
+                }
             });
         }
         if last_say.elapsed() >= Duration::from_secs(10) {

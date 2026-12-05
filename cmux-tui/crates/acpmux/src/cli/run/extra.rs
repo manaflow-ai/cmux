@@ -792,36 +792,39 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Place { session, on, reason, wait } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let mut p = json!({"sessionId": id, "on": on});
+            let mut p = serde_json::Map::new();
+            p.insert("sessionId".into(), json!(id));
+            p.insert("on".into(), json!(on));
             if let Some(r) = reason {
-                p["reason"] = json!(r);
+                p.insert("reason".into(), json!(r));
             }
             if wait {
-                p["wait"] = json!(true);
+                p.insert("wait".into(), json!(true));
             }
-            let v = client.request(method::MUX_CHAT_MOVE, p).await?;
+            let v = client.request(method::MUX_CHAT_MOVE, Value::Object(p)).await?;
             if json_out {
                 print_json(&v);
             } else {
-                let to = v["to"].as_str().unwrap_or("?");
-                match v["status"].as_str() {
+                let text = |key: &str| v.get(key).and_then(Value::as_str);
+                let to = text("to").unwrap_or("?");
+                match text("status") {
                     Some("moved") => println!("moved {id} to {to}"),
                     Some("moving") => println!("moving {id} to {to}"),
                     Some("already") => println!("{id} already runs {to}"),
                     Some("asked") => {
-                        println!("{}", v["message"].as_str().unwrap_or("asked; approve in cmux"))
+                        println!("{}", text("message").unwrap_or("asked; approve in cmux"))
                     }
                     Some("declined") => println!(
                         "not moved: the person chose Not now (ask {})",
-                        v["askId"].as_str().unwrap_or("?")
+                        text("askId").unwrap_or("?")
                     ),
                     Some("failed") => {
-                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
+                        println!("not moved: {}", text("error").unwrap_or_default())
                     }
                     _ => println!(
                         "not moved: {}\nthe person runs: {}",
-                        v["why"].as_str().unwrap_or_default(),
-                        v["command"].as_str().unwrap_or_default()
+                        text("why").unwrap_or_default(),
+                        text("command").unwrap_or_default()
                     ),
                 }
             }
