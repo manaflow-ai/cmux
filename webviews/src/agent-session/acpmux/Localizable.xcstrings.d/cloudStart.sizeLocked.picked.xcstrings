@@ -56,7 +56,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このフォルダは Cloud には大きすぎます。{size} が必要です。"
+            "value" : "ご利用のプランには {size} のマシンは含まれていません。"
           }
         },
         "km" : {

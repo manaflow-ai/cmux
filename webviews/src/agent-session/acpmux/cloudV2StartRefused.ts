@@ -1,5 +1,7 @@
 import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta } from "./cloudV2";
+import { cloudSetupName } from "./cloudSetup";
+import { translate } from "./i18n";
 import { isAgentHome } from "./sessionList";
 
 /// A Cloud v2 start refused after Cloud let it in. The plan gates answer before any machine (cloudV2.ts
@@ -122,11 +124,17 @@ export function cloudV2LocalHarness(
 
 /// The late card once the model it asked for is connected: the refused chat cannot start again (its machine is
 /// gone), so the card offers Retry, which opens a new Cloud chat with the prompt on the person's click, and Run on
-/// This Mac. Any other card is returned as it is.
+/// This Mac. Its words say what changed ("Claude is connected. Retry…"), never the plain failed start's "The Cloud
+/// machine didn't start": nothing failed, the chat only waits for the click. Any other card is returned as it is.
 export function cloudV2RefusedConnected(start: CloudStartProgress | undefined): CloudStartProgress | undefined {
   if (!cloudV2RefusedCard(start) || !start.cloudSetup) return start;
   const begun = cloudStartBegun(start.key, start.task, undefined);
-  return cloudStartEnded(begun, start.key, { ok: false, code: "cloud_start_failed", details: { retryable: true } });
+  return cloudStartEnded(begun, start.key, {
+    ok: false,
+    code: "cloud_start_failed",
+    message: translate("cloudStart.connectedRetry", { name: cloudSetupName(start.cloudSetup.family) }),
+    details: { retryable: true },
+  });
 }
 
 /// A Set up Cloud card over a Cloud v2 chat whose model got connected without the card's own Connect click (in
