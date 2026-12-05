@@ -114,5 +114,36 @@ public enum MainStallWatchdog {
         log.notice("CMUX_PING_LOG started threshold=\(Int(threshold), privacy: .public)")
     }
     nonisolated(unsafe) private static var pingLogStarted = false
+
+    /// The defaults change count (`CMUX_MOBILE_DEFAULTS_CHANGE_LOG=PATH`): every half second, PATH holds
+    /// how many `UserDefaults.didChangeNotification`s this process has posted so far. Each one re-runs
+    /// every view reading a dotted `@AppStorage` key, so a screen at rest that keeps writing defaults
+    /// (#74505, the onboarding hang) shows as a count that keeps climbing; a UI test reads it twice.
+    @MainActor
+    public static func startDefaultsChangeLogIfRequested() {
+        guard !defaultsLogStarted, let path = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEFAULTS_CHANGE_LOG"] else { return }
+        defaultsLogStarted = true
+        FileManager.default.createFile(atPath: path, contents: Data("0".utf8))
+        defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                                  queue: nil) { _ in
+            defaultsChanges.withLock { $0 += 1 }
+        }
+        let thread = Thread {
+            var written = -1
+            while true {
+                let count = defaultsChanges.withLock { $0 }
+                if count != written {
+                    try? Data(String(count).utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+                    written = count
+                }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        thread.name = "cmux.defaults-change-log"
+        thread.start()
+    }
+    nonisolated(unsafe) private static var defaultsLogStarted = false
+    nonisolated(unsafe) private static var defaultsObserver: (any NSObjectProtocol)?
+    private static let defaultsChanges = OSAllocatedUnfairLock(initialState: 0)
 }
 #endif
