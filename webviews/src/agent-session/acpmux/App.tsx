@@ -139,6 +139,7 @@ import { goalHatPlace } from "./goalHat.experiment";
 import { jumpLatestPlace } from "./jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
+import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
@@ -5096,6 +5097,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ),
     );
     return () => routeGitHubPicker(undefined);
+  }, []);
+  /// Cloud v2 behind the Cloud options' snapshot list and the Cloud Environment editor (cloudV2Catalog.ts).
+  useEffect(() => {
+    routeCloudCatalog(
+      cloudV2CatalogCall(
+        {
+          on: () => cloudV2On(catalogRef.current),
+          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+          ask: (value) =>
+            directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.catalog, value) ??
+            Promise.reject(new Error("")), // l10n-allow: never shown.
+          // A new environment is built from the repository the new chat has picked.
+          repo: () => githubFolderRepo(continuationProject.current),
+        },
+        postNative,
+      ),
+    );
+    return () => routeCloudCatalog(undefined);
   }, []);
   /// Cloud v2 (cloudV2.ts), on only while acpmux lists the `cloud-v2` harness: the start then opens a chat on that
   /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.

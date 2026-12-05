@@ -21,6 +21,8 @@ export const CLOUD_V2_OPTION = {
   repo: "cloud_repo",
   env: "cloud_env",
   folder: "cloud_folder",
+  envRefs: "cloud_env_refs",
+  catalog: "cloud_catalog",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -28,6 +30,7 @@ const START_OPTIONS: readonly string[] = [
   CLOUD_V2_OPTION.snapshot,
   CLOUD_V2_OPTION.repo,
   CLOUD_V2_OPTION.env,
+  CLOUD_V2_OPTION.envRefs,
   CLOUD_V2_OPTION.folder,
 ];
 
@@ -53,9 +56,12 @@ export function cloudV2Meta(answer: unknown): CloudV2Meta | undefined {
   return meta && typeof meta === "object" ? (meta as CloudV2Meta) : undefined;
 }
 
-/// The Cloud options of a start as the bridge's options: the environment, the snapshot, the variables that carry
-/// a value (a vault secret by name has no Cloud v2 counterpart yet and is left out), and a repository picked with
-/// no folder on this computer.
+/// The Cloud options of a start as the bridge's options: the environment, the snapshot, the variables, and a
+/// repository picked with no folder on this computer. A variable with a value goes as that value. One picked
+/// from the chat's folder goes by reference (`folder:<file>#<NAME>`, no value leaves the page): the bridge reads
+/// it on this Mac when the chat starts (cloud-ts catalog.ts `resolveRefs`), and withholds a credential-shaped
+/// name, which the current Cloud sends through its vault and Cloud v2 cannot yet. A saved environment's
+/// variables (`env:<id>`) are that environment's own on Cloud v2: naming the environment brings them.
 export function cloudV2StartOptions(request: CloudStart): Record<string, string> {
   const options: Record<string, string> = {};
   if (request.environment) options[CLOUD_V2_OPTION.environment] = request.environment;
@@ -63,9 +69,14 @@ export function cloudV2StartOptions(request: CloudStart): Record<string, string>
   const repo = githubFolderRepo(request.cwd) ?? githubURLRepo(request.cwd);
   if (repo) options[CLOUD_V2_OPTION.repo] = repo;
   const variables: Record<string, string> = {};
-  for (const variable of request.envVars ?? [])
-    if (variable.value !== undefined && variable.name) variables[variable.name] = variable.value;
+  const references: Record<string, string> = {};
+  for (const variable of request.envVars ?? []) {
+    if (!variable.name) continue;
+    if (variable.value !== undefined) variables[variable.name] = variable.value;
+    else if (variable.secretRef?.startsWith("folder:")) references[variable.name] = variable.secretRef;
+  }
   if (Object.keys(variables).length) options[CLOUD_V2_OPTION.env] = JSON.stringify(variables);
+  if (Object.keys(references).length) options[CLOUD_V2_OPTION.envRefs] = JSON.stringify(references);
   return options;
 }
 

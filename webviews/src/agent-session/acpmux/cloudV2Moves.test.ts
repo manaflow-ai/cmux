@@ -121,14 +121,18 @@ test("the Cloud options of a start become the bridge's options, set on the opene
     snapshot: "snap_1",
     envVars: [
       { name: "API_URL", value: "https://example.test" },
-      // A vault secret by name carries no value: Cloud v2 has no counterpart yet.
-      { name: "TOKEN", secret: "vault-name" },
+      // Picked from the chat's folder: named by reference, the value never leaves the page (the bridge reads it).
+      { name: "MODE", scope: "folder", secretRef: "folder:.env#MODE" },
+      // A saved environment's variables are that environment's own on Cloud v2: no option of the start.
+      { name: "", scope: "dependency", secretRef: "env:env_1" },
+      { name: "DEP", scope: "dependency", secretRef: "env:env_1" },
     ],
   } as Parameters<typeof cloudV2StartOptions>[0]);
   expect(options).toEqual({
     [CLOUD_V2_OPTION.environment]: "env_1",
     [CLOUD_V2_OPTION.snapshot]: "snap_1",
     [CLOUD_V2_OPTION.env]: JSON.stringify({ API_URL: "https://example.test" }),
+    [CLOUD_V2_OPTION.envRefs]: JSON.stringify({ MODE: "folder:.env#MODE" }),
   });
   expect(cloudV2StartOptions({ task: "fix it" } as Parameters<typeof cloudV2StartOptions>[0])).toEqual({});
   expect(splitCloudV2Options({ ...options, effort: "high" })).toEqual({
@@ -137,6 +141,7 @@ test("the Cloud options of a start become the bridge's options, set on the opene
       [CLOUD_V2_OPTION.environment, "env_1"],
       [CLOUD_V2_OPTION.snapshot, "snap_1"],
       [CLOUD_V2_OPTION.env, JSON.stringify({ API_URL: "https://example.test" })],
+      [CLOUD_V2_OPTION.envRefs, JSON.stringify({ MODE: "folder:.env#MODE" })],
     ],
   });
 });

@@ -3,8 +3,12 @@ import { EnvironmentSheet } from "../../pages/cloud/EnvironmentSheet";
 import { EnvironmentStore } from "../../pages/cloud/environmentStore";
 import { createStrings } from "../../pages/shared/i18n";
 import table from "../../pages/cloud/generated/strings.json";
-import { postNative } from "./native";
 import { cloudEnvironmentRequest, closeCloudEnvironmentRequest, subscribeCloudEnvironment } from "./cloudEnvironment";
+import { cloudCatalogHost } from "./cloudV2Catalog";
+
+type Client = ConstructorParameters<typeof EnvironmentStore>[0];
+/// The app's host, or Cloud v2's while it is on (cloudV2Catalog.ts).
+const host = <T,>(method: string, params: Record<string, unknown> = {}) => cloudCatalogHost(method, params) as Promise<T>;
 
 export default function CloudEnvironmentEditorContent() {
   const request = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
@@ -12,12 +16,12 @@ export default function CloudEnvironmentEditorContent() {
   const [store] = useState(
     () =>
       new EnvironmentStore({
-        list: () => postNative("cloud.environment.list"),
-        get: (id) => postNative("cloud.environment.get", { id }),
-        update: (id, patch) => postNative("cloud.environment.update", { id, patch }),
-        derive: (options) => postNative("cloud.environment.derive", options),
-        create: (environment) => postNative("cloud.environment.create", { environment }),
-      }),
+        list: () => host("cloud.environment.list"),
+        get: (id) => host("cloud.environment.get", { id }),
+        update: (id, patch) => host("cloud.environment.update", { id, patch }),
+        derive: (options) => host("cloud.environment.derive", options),
+        create: (environment) => host("cloud.environment.create", { environment }),
+      } satisfies Client),
   );
   useEffect(() => {
     if (!request) return;
