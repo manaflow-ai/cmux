@@ -1,4 +1,5 @@
 import { type Env, stringEnv } from "./cf.ts";
+import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "../../../packages/client/src/mcp.ts";
 import { PRINCIPAL_HEADER, ROUTE_TAG, TEAM_HEADER, type TeamConfig, teamControlClass } from "./team.ts";
 import { singleTeam, TEAM_NAME, type TeamResolver } from "./teams.ts";
 
@@ -57,7 +58,7 @@ export function createWorker(cfg: WorkerConfig = {}) {
         team = tagged;
       } else if (path === "/v1/mcp" && req.method === "GET") {
         // What the MCP endpoint is: the same for every team, so no object is woken for it.
-        return Response.json({ name: "cloud-ts", endpoint: "/mcp", transport: "streamable-http" });
+        return Response.json({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION, endpoint: "/mcp", transport: "streamable-http" });
       } else {
         const route = await teams.resolve(req, vars);
         if (!route || !TEAM_NAME.test(route.team)) return Response.json({ error: "unauthorized" }, { status: 401 });

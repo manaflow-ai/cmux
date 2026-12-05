@@ -27,6 +27,7 @@ import {
 } from "@cloud-ts/protocol/ext/github";
 import { visibleTo } from "../control.ts";
 import { snapshotHooks } from "./snapshot-hooks.ts";
+import { sealed, type Sealed } from "../seal.ts";
 import { perControl } from "./per-control.ts";
 import { type GitCredentialProvider, gitCredentialProviders } from "./repos.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
@@ -158,7 +159,24 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   const logins = new Map<string, Login>(); // sessionId -> the person's own token (memory only)
   const loginNotes = new Map<string, { state: "none" | "not_carried"; rejected?: boolean }>();
   const devices = new Map<string, Device>(); // pollId -> a device sign-in in progress (memory only)
-  const syncedMachines = new Set<string>(); // machines that were sent gh accounts since their last seal
+  // Where the deployment sets a sealing key, the two maps above are also kept encrypted (seal.ts): a runtime
+  // that drops memory when idle (edge) would otherwise lose a login seconds after it was sent.
+  let loginStore: Sealed<Omit<Login, "reach">> | null = null;
+  let deviceStore: Sealed<Device> | null = null;
+  const keepLogin = (sessionId: string, l: Login) => {
+    logins.set(sessionId, l);
+    loginStore?.put(sessionId, { token: l.token, user: l.user, accounts: l.accounts, synced: l.synced });
+  };
+  const dropLogin = (sessionId: string) => {
+    logins.delete(sessionId);
+    loginStore?.del(sessionId);
+  };
+  /** Machines that were sent gh accounts since their last seal. Written down: a snapshot must not forget it. */
+  const syncedMachines = {
+    add: (id: string) => ctx.sql.run("INSERT OR IGNORE INTO github_synced_machines (machine_id) VALUES (?)", id),
+    delete: (id: string) => ctx.sql.run("DELETE FROM github_synced_machines WHERE machine_id = ?", id),
+    has: (id: string) => !!ctx.sql.get("SELECT 1 AS x FROM github_synced_machines WHERE machine_id = ?", id),
+  };
 
   // ---------- GitHub HTTP ----------
 
@@ -361,7 +379,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     if (token) {
       const r = await gh<{ login?: string }>("GET", "/user", token).catch(() => null);
       if (r && r.status === 401) {
-        logins.delete(sessionId);
+        dropLogin(sessionId);
         loginNotes.set(sessionId, { state: "not_carried", rejected: true });
         return { user: null, rejected: true };
       }
@@ -371,7 +389,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     if (token && !accounts.some((a) => a.token === token)) accounts = [{ host: "github.com", user: user ?? "", token, active: true }, ...accounts.map((a) => (a.host === "github.com" ? { ...a, active: false } : a))];
     // gh needs a user name per account: the active one's comes from GitHub when the client had none.
     accounts = accounts.map((a) => (a.token === token && !a.user && user ? { ...a, user } : a)).filter((a) => a.user);
-    logins.set(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length });
+    keepLogin(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length });
     loginNotes.delete(sessionId);
     return { user, rejected: false };
   }
@@ -385,7 +403,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   }
 
   function forgetLogin(sessionId: string, machineId?: string | null) {
-    logins.delete(sessionId);
+    dropLogin(sessionId);
     loginNotes.set(sessionId, { state: "not_carried" });
     if (machineId) ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId } });
   }
@@ -645,7 +663,8 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       const returnTo = typeof b.returnTo === "string" && /^\/(?![/\\])/.test(b.returnTo) ? b.returnTo : null;
       try {
         const s = await appSlug();
-        const state = newId("ghs");
+        // GitHub's redirect back names no team: the state says which control plane issued it (routing only).
+        const state = `${newId("ghs")}${ctx.routeTag()}`;
         ctx.sql.run("DELETE FROM github_connect_states WHERE created_at < ?", now() - STATE_TTL_MS);
         ctx.sql.run(
           "INSERT INTO github_connect_states (state, team_id, user_id, return_to, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -736,15 +755,24 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (!r?.device_code || !r.user_code) return json({ error: `GitHub refused a device code${r?.error ? `: ${r.error}` : ""}`, code: "github_error" }, 502);
       const pollId = newId("ghd");
       const interval = Math.max(5, r.interval ?? 5);
-      for (const [k, d] of devices) if (d.expiresAt < now()) devices.delete(k);
-      devices.set(pollId, { deviceCode: r.device_code, interval, expiresAt: now() + (r.expires_in ?? 900) * 1000, nextAt: 0, teamId: rc.principal!.teamId, threadId: t?.id ?? null, state: "pending" });
+      for (const [k, d] of devices)
+        if (d.expiresAt < now()) {
+          devices.delete(k);
+          deviceStore?.del(k);
+        }
+      const device: Device = { deviceCode: r.device_code, interval, expiresAt: now() + (r.expires_in ?? 900) * 1000, nextAt: 0, teamId: rc.principal!.teamId, threadId: t?.id ?? null, state: "pending" };
+      devices.set(pollId, device);
+      deviceStore?.put(pollId, device);
       const res: GithubDeviceStart = { userCode: r.user_code, verificationUri: r.verification_uri ?? `${cfg.web}/login/device`, expiresIn: r.expires_in ?? 900, interval, pollId };
       return json(res);
     },
     "GET /v1/github/device/:pollId": async (req, rc) => {
       const d = devices.get(req.params.pollId!);
       if (!d || d.teamId !== rc.principal!.teamId) return json({ error: "not found" }, 404);
-      return json(await pollDevice(d));
+      const was = `${d.state} ${d.interval}`;
+      const res = await pollDevice(d);
+      if (was !== `${d.state} ${d.interval}`) deviceStore?.put(req.params.pollId!, d);
+      return json(res);
     },
     "GET /v1/github/threads/:id": async (req, rc) => {
       const t = threadFor(req.params.id!, rc.principal);
@@ -775,10 +803,9 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   return {
     name: "github",
     // Bun only: installation -> team is global data, and the callback and webhook arrive without a team.
-    runtimes: ["bun"],
-
     init(c) {
       ctx = c;
+      c.sql.exec("CREATE TABLE IF NOT EXISTS github_synced_machines (machine_id TEXT PRIMARY KEY) WITHOUT ROWID");
       c.sql.exec(`
         CREATE TABLE IF NOT EXISTS github_installations (
           installation_id INTEGER NOT NULL, team_id TEXT NOT NULL, user_id TEXT, account_login TEXT NOT NULL,
@@ -807,6 +834,14 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
           : null;
       if (!gitCredentialProviders.includes(provider)) gitCredentialProviders.push(provider);
       if (!snapshotHooks.includes(sealForSnapshot)) snapshotHooks.push(sealForSnapshot);
+      const ls = (loginStore = sealed(c, "github.logins"));
+      const ds = (deviceStore = sealed(c, "github.devices"));
+      // Nothing to wait for without a sealing key: init stays synchronous then.
+      if (!ls.on) return;
+      return (async () => {
+        for (const [k, l] of await ls.load()) if (!logins.has(k)) logins.set(k, { ...l, reach: new Map() });
+        for (const [k, d] of await ds.load()) if (!devices.has(k)) devices.set(k, d);
+      })();
     },
 
     shutdown() {

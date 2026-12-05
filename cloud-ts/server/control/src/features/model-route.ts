@@ -27,6 +27,7 @@ import {
   upstreamHeaders,
   upstreamUrl,
 } from "./model-route/upstream.ts";
+import { sealed, type Sealed } from "../seal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 
@@ -92,6 +93,9 @@ export function modelRoute(): ModelRouteFeature {
   let ttlMs = DEFAULT_TTL_MS;
   let sweeper: (() => void) | null = null;
   const own = new Map<string, OwnCreds>(); // threadId -> the person's own credential, memory only
+  // Where the deployment sets a sealing key, also kept encrypted (seal.ts): a runtime that drops memory when
+  // idle (edge) would otherwise lose a login seconds after it was sent.
+  let ownStore: Sealed<OwnCreds> | null = null;
   const pinned = new Set<string>(); // `${threadId}:${family}` that must use an own credential (mirrors the table)
   const active = new Map<string, string>(); // machineId -> thread that prompted last
   const renewedAt = new Map<string, number>(); // machineId -> last lease renewal
@@ -103,6 +107,7 @@ export function modelRoute(): ModelRouteFeature {
     const e = ctx.env;
     if (e.CLOUD_TS_MODEL_ROUTE_URL) return e.CLOUD_TS_MODEL_ROUTE_URL.replace(/\/+$/, "");
     if (e.CLOUD_TS_PUBLIC_WS) return new URL(e.CLOUD_TS_PUBLIC_WS.replace(/^ws/, "http")).origin;
+    if (e.CLOUD_TS_PUBLIC_URL) return e.CLOUD_TS_PUBLIC_URL.replace(/\/+$/, "");
     return `http://127.0.0.1:${e.PORT ?? 4780}`;
   };
   const routeEnv = (token: string, families: ModelFamily[]) => {
@@ -115,7 +120,8 @@ export function modelRoute(): ModelRouteFeature {
   // ---------- route tokens: stored only as hashes, leased, bound to one machine ----------
 
   const mint = (machineId: string) => {
-    const token = `cmr_${randomBytes(32).toString("base64url")}`;
+    // The harness presents this with no team named: the suffix says which control plane issued it (routing only).
+    const token = `cmr_${randomBytes(32).toString("base64url")}${ctx.routeTag()}`;
     const now = Date.now();
     ctx.sql.run("DELETE FROM model_route_tokens WHERE machine_id = ? AND expires_at < ?", machineId, now);
     ctx.sql.run("INSERT INTO model_route_tokens (hash, machine_id, created_at, expires_at) VALUES (?, ?, ?, ?)", hashOf(token), machineId, now, now + ttlMs);
@@ -169,7 +175,11 @@ export function modelRoute(): ModelRouteFeature {
       if (!m || m.state === "deleted") revoke(r.machine_id);
     }
     ctx.sql.run("DELETE FROM model_route_tokens WHERE expires_at < ?", now - 24 * 3600_000);
-    for (const [id, c] of own) if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) own.delete(id);
+    for (const [id, c] of own)
+      if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) {
+        own.delete(id);
+        ownStore?.del(id);
+      }
   };
 
   // ---------- credentials ----------
@@ -178,7 +188,9 @@ export function modelRoute(): ModelRouteFeature {
     const creds = ownCredentials(c?.env);
     const families = Object.keys(creds) as ModelFamily[];
     if (!families.length) throw new Error("no usable credential in credentials.env");
-    own.set(threadId, { creds: { ...own.get(threadId)?.creds, ...creds }, expiresAt: typeof c.expiresAt === "number" ? c.expiresAt : null, usedAt: Date.now() });
+    const kept: OwnCreds = { creds: { ...own.get(threadId)?.creds, ...creds }, expiresAt: typeof c.expiresAt === "number" ? c.expiresAt : null, usedAt: Date.now() };
+    own.set(threadId, kept);
+    ownStore?.put(threadId, kept);
     for (const f of families) {
       pinned.add(`${threadId}:${f}`);
       ctx.sql.run("INSERT OR IGNORE INTO model_route_own (thread_id, family) VALUES (?, ?)", threadId, f);
@@ -187,6 +199,7 @@ export function modelRoute(): ModelRouteFeature {
   };
   const clearCredentials = (threadId: string) => {
     own.delete(threadId);
+    ownStore?.del(threadId);
     for (const f of FAMILIES) pinned.delete(`${threadId}:${f}`);
     ctx.sql.run("DELETE FROM model_route_own WHERE thread_id = ?", threadId);
   };
@@ -411,8 +424,6 @@ export function modelRoute(): ModelRouteFeature {
 
   return {
     name: "model-route",
-    // Bun only: a streaming proxy; on the edge it belongs in the stateless Worker, not in a team object.
-    runtimes: ["bun"],
     mint,
     rotate,
     revoke,
@@ -437,7 +448,16 @@ export function modelRoute(): ModelRouteFeature {
       `);
       for (const r of c.sql.all<{ thread_id: string; family: string }>("SELECT thread_id, family FROM model_route_own")) pinned.add(`${r.thread_id}:${r.family}`);
       sweeper?.();
-      sweeper = c.timers.every(60_000, sweep);
+      const store = (ownStore = sealed(c, "model-route.own"));
+      // Only while there is something to clear: an idle team arms no wake-up for this.
+      sweeper = c.timers.every(60_000, sweep, {
+        when: () => own.size > 0 || !!c.sql.get("SELECT 1 AS x FROM model_route_tokens WHERE expires_at < ? LIMIT 1", Date.now() - 24 * 3600_000),
+      });
+      // Nothing to wait for without a sealing key: init stays synchronous then.
+      if (!store.on) return;
+      return store.load().then((m) => {
+        for (const [k, v] of m) if (!own.has(k)) own.set(k, v);
+      });
     },
 
     shutdown() {

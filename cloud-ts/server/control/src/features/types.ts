@@ -67,6 +67,12 @@ export interface FeatureCtx {
   /** The connected live client with this `LiveClient.id`. Absent where sockets have no such id. */
   clientById?(id: string): LiveClient | undefined;
   /**
+   * Answer a request to this control plane's own HTTP API in process, as the caller the request's headers
+   * name. Present where the control plane cannot reach itself over the network (edge: an object behind a
+   * front that it must not call back through). Absent: fetch the public origin.
+   */
+  localFetch?(req: Request): Promise<Response>;
+  /**
    * A suffix for a token or state this control plane hands out and later receives on a request that names no
    * team (a machine's HTTP call, a model route call, an OAuth callback). A stateless front reads it to find
    * this control plane again (edge: "~<team object>"). Empty on a single process. It is routing, never proof:

@@ -132,6 +132,9 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         runtime: this.rt,
         // Read when a token is made, by which time the first request has named the team.
         routeTag: () => (this.team ? `${ROUTE_TAG}${this.team}` : ""),
+        socketNames: true,
+        // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
+        localFetch: (req) => this.fetch(req),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);

@@ -64,6 +64,10 @@ export type ControlOpts = {
   log?: (line: string) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
+  /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
+  socketNames?: boolean;
+  /** `FeatureCtx.localFetch`. */
+  localFetch?: (req: Request) => Promise<Response>;
 };
 
 export type CreateMachineOpts = {
@@ -135,7 +139,8 @@ export class Control {
       env: o.env ?? process.env,
       timers: this.rt.timers,
       waitUntil: (p) => this.rt.waitUntil(p),
-      clientById: (id) => self.clients.get(id),
+      ...(o.socketNames ? { clientById: (id: string) => self.clients.get(id) } : {}),
+      ...(o.localFetch ? { localFetch: o.localFetch } : {}),
       routeTag: () => o.routeTag?.() ?? "",
       sendToMachine: (id, m) => {
         const l = self.links.get(id);

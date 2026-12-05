@@ -100,11 +100,29 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
     return given === machineId && !!tok && tok === rc.url.searchParams.get("token");
   }
 
+  /**
+   * A folder that came before its start is also written down: the upload and the start are two requests,
+   * and a runtime that drops memory in between (edge) must still find what came.
+   */
+  const stored = (id: string): Pending | undefined => {
+    const p = pending.get(id);
+    if (p) return p;
+    const row = ctx.sql.get<{ owner: string | null; at: number; arrival: string }>("SELECT owner, at, arrival FROM folder_arrivals WHERE id = ?", id);
+    if (!row) return undefined;
+    const back: Pending = { owner: row.owner, at: row.at, arrived: JSON.parse(row.arrival) as Arrival };
+    pending.set(id, back);
+    return back;
+  };
+  const forget = (id: string) => {
+    pending.delete(id);
+    ctx.sql.run("DELETE FROM folder_arrivals WHERE id = ?", id);
+  };
   const entry = (id: string, owner: string | null): Pending => {
-    let p = pending.get(id);
+    let p = stored(id);
     if (!p) {
       // Folders whose start never came (or never finished) are forgotten after the wait.
       for (const [k, x] of pending) if (!x.wait && Date.now() - x.at > waitMs) pending.delete(k);
+      ctx.sql.run("DELETE FROM folder_arrivals WHERE at < ?", Date.now() - waitMs);
       pending.set(id, (p = { owner, at: Date.now() }));
     }
     return p;
@@ -125,6 +143,7 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   /** Drop a folder's chunks, unless a move's stored copy or another folder still waiting holds them. */
   function release(m: FolderManifest) {
     const held = new Set<string>();
+    for (const r of ctx.sql.all<{ id: string }>("SELECT id FROM folder_arrivals")) stored(r.id);
     for (const p of pending.values()) if (p.arrived && "manifest" in p.arrived) for (const s of shas(p.arrived.manifest)) held.add(s);
     for (const sha of new Set(shas(m))) {
       if (held.has(sha)) continue;
@@ -135,16 +154,19 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   function arrive(id: string, a: Arrival) {
     const p = pending.get(id)!;
     p.arrived = a;
-    p.wait?.(a);
+    // A start that is already waiting takes it from memory; one that has not come yet reads it back.
+    if (p.wait) p.wait(a);
+    else ctx.sql.run("INSERT OR REPLACE INTO folder_arrivals (id, owner, at, arrival) VALUES (?, ?, ?, ?)", id, p.owner, p.at, JSON.stringify(a));
   }
 
   return {
     name: "folders",
-    // Bun only, as the move feature whose chunk store it uses.
-    runtimes: ["bun"],
+    // Which folders a socket serves is its standing state: kept with the socket where memory is dropped.
+    stickyExt: { ns: FOLDER_NS, keep: ["serve"] },
     init(c) {
       ctx = c;
       c.sql.exec("CREATE TABLE IF NOT EXISTS folder_projections (id TEXT PRIMARY KEY, owner TEXT, machine_id TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL)");
+      c.sql.exec("CREATE TABLE IF NOT EXISTS folder_arrivals (id TEXT PRIMARY KEY, owner TEXT, at INTEGER NOT NULL, arrival TEXT NOT NULL)");
     },
     onClientExt(client, msg: Ext) {
       if (msg.ns !== FOLDER_NS || msg.type !== "serve") return;
@@ -162,7 +184,7 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           continue;
         }
         // Not started yet: only the socket of whoever asked for the folder's start may wait for it.
-        const w = pending.get(id);
+        const w = stored(id);
         if (!w || w.owner !== owner) continue;
         let set = early.get(id);
         if (!set) early.set(id, (set = new Set()));
@@ -270,11 +292,11 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         }
         const body: MachineFolderRestoreRequest = { sessionId: thread.sessionId, manifest: a.manifest };
         const r = await ctx.requestMachine<MachineFolderRestoreResponse>(machine.id, FOLDER_NS, "restore", body, restoreMs);
-        pending.delete(f.id);
+        forget(f.id);
         release(a.manifest);
         return { cwd: r.cwd };
       } finally {
-        pending.delete(f.id);
+        forget(f.id);
       }
     },
   };
