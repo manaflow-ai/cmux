@@ -205,7 +205,7 @@ cmux-tui/crates/acpmux/src/hub/repo_sync.rs	1
 cmux-tui/crates/acpmux/src/hub/subagent_retry_manual.rs	2
 cmux-tui/crates/acpmux/src/hub/subsession_resume.rs	1
 cmux-tui/crates/acpmux/src/hub/transfer_out.rs	2
-cmux-tui/crates/acpmux/src/hub/web_control.rs	2
+cmux-tui/crates/acpmux/src/hub/web_control.rs	1
 cmux-tui/crates/acpmux/src/hub_carrier_kept_saved.rs	1
 cmux-tui/crates/acpmux/src/link_v2_gates.rs	1
 cmux-tui/crates/acpmux/src/prompt_coach.rs	1

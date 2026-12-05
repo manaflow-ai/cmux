@@ -12,7 +12,14 @@ import { errorMessage } from "./transportErrors";
 import { peerLinkFailure, peerLinkLine } from "./hostLine";
 
 /// The causes the failure card names in its own words, with their own way out.
-export type SendCause = "trust-pending" | "trust-untrusted" | "pane" | "too-large" | "host-away" | "other";
+export type SendCause =
+  | "trust-pending"
+  | "trust-untrusted"
+  | "pane"
+  | "too-large"
+  | "local-claude"
+  | "host-away"
+  | "other";
 
 type CauseFields = { code?: unknown; reason?: unknown } | null | undefined;
 
@@ -26,6 +33,10 @@ export function sendCause(fields: CauseFields): SendCause {
   if (reason === "trust.untrusted") return "trust-untrusted";
   // More than one message carries (`rpc::MAX_MESSAGE_BYTES`): the same prompt is refused again.
   if (reason === "message.too_large") return "too-large";
+  // A Claude chat another Mac started with its own Claude settings (acpmux D13,
+  // `Hub::local_claude_refusal`, data `action: "new_chat"`): refused the same way again, so its
+  // way out is a new chat here, one click.
+  if (reason === "remote.local_claude_session") return "local-claude";
   // A request the pane's host would not take is the pane's bug, not something the person did.
   if (text(fields?.code) === "transport.intent_invalid") return "pane";
   // acpmux was still starting or reconnecting when the send's wait for it ran out
@@ -40,7 +51,7 @@ export const isTrustCause = (cause: SendCause) => cause === "trust-pending" || c
 
 /// Whether Retry can help: a prompt too large to send is refused the same way again, so its way
 /// out is Edit (Leo, 2026-10-31: "this is completely hardlocked bc of message size").
-export const retryHelps = (cause: SendCause) => cause !== "too-large";
+export const retryHelps = (cause: SendCause) => cause !== "too-large" && cause !== "local-claude";
 
 /// Whether a send that did not get there goes again by itself, its row keeping the pending look
 /// (PendingSteer.tsx) with no Not sent line, until it does (Leo, 2026-11-24: "i dont ever want to see these, it should

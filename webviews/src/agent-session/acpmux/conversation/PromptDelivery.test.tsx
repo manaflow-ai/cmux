@@ -171,6 +171,32 @@ test("a trust refusal says one plain sentence with Trust folder, and never its r
   for (const name of linkNames) expect(button(card, name)).toBeUndefined();
 });
 
+/// A Claude chat another Mac runs with its own Claude settings refuses a prompt from anywhere but
+/// that Mac's own devices (acpmux D13). Leo, 2026-12-05, on that refusal with no way out (paraphrased):
+/// what is this message. Its card offers New chat, one click, and never Retry or the raw reason.
+test("a refusal of another Mac's own Claude chat offers New chat in one click", async () => {
+  let started = 0;
+  const refusal = {
+    code: "-32000",
+    reason: "remote.local_claude_session",
+    error: "This Claude chat runs with this Mac's own Claude settings",
+  };
+  const container = await render(transcript([failed("a", "WE GO", refusal)], { newChat: () => (started += 1) }));
+  const card = container.querySelector<HTMLElement>(".cv-user__status--failed")!;
+  expect(card.dataset.failureCause).toBe("local-claude");
+  expect(card.textContent).not.toContain("remote.local_claude_session");
+  await act(async () => button(card, translate("sidebar.newChat"))!.click());
+  expect(started).toBe(1);
+  for (const name of linkNames) expect(button(card, name)).toBeUndefined();
+  // Another refusal's card offers no New chat.
+  const other = await render(
+    transcript([failed("b", "lint", { code: "-32000", reason: "message.too_large", error: "too large" })], {
+      newChat: () => (started += 1),
+    }),
+  );
+  expect(button(other, translate("sidebar.newChat"))).toBeUndefined();
+});
+
 /// A prompt past one message (`message.too_large`, acpmux's `rpc::MAX_MESSAGE_BYTES`) is refused the
 /// same way at every Retry (Leo, 2026-10-31: "this is completely hardlocked bc of message size"): its
 /// line names the attachment to take out, and its message menu offers no Retry.

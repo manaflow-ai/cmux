@@ -1608,6 +1608,11 @@ pub struct WsAuth {
     pub peer: Option<Arc<peer_auth::PeerAuth>>,
 }
 
+/// How long a pane connection answered "reconnect" (`LocalAppAuth::heal_file`) may take to get
+/// that answer out before it closes.
+// timeout: bounds the flush of one small frame to a loopback client.
+const LOCAL_APP_RECONNECT_FLUSH: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// How long a connection may wait before its first frame decides whether it
 /// is the local app (`local_app.rs`); after it, it is remote-origin.
 const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1979,11 +1984,48 @@ pub async fn serve_ws_gated(
                 if auth.is_local_app(&hello) {
                     origin = Origin::LocalApp;
                     proof = ConnAuth::LocalApp;
-                } else if auth.from_page(&hello) {
-                    // The pane read no token or another launch's: every Claude chat of this
-                    // machine refuses it (D13). Said here, so the log explains the refusal.
+                } else if auth.from_page(&hello) && frame.is_none() {
+                    // The pane's own hello whose first frame did not arrive within FIRST_FRAME
+                    // (the app busy right after a daemon restart, its open racing its own
+                    // deadline). Served as a remote client, the frame that came late would have
+                    // kept this connection remote for its whole life, and every Claude chat this
+                    // Mac started would refuse its own app (D13): Leo's pane at 04:02Z on
+                    // 2026-12-05, two such warnings exactly FIRST_FRAME apart, with the token
+                    // file intact. Closed instead, never served: the pane reconnects and its new
+                    // connection presents the token in time. Nothing is granted to anyone.
                     tracing::warn!(
-                        "a pane connection from {peer} without this launch's LocalApp token: served as remote-origin"
+                        "a pane connection from {peer} sent no first frame within {}s: closed, not served as remote-origin; the pane reconnects",
+                        FIRST_FRAME.as_secs()
+                    );
+                    drop(out_tx);
+                    let _ = tokio::time::timeout(LOCAL_APP_RECONNECT_FLUSH, writer).await;
+                    return;
+                } else if auth.from_page(&hello) {
+                    // The pane read no token or another launch's. When the file no longer holds
+                    // this launch's token, the pane read it after some process removed or
+                    // replaced it: the file gets this launch's token back and the connection is
+                    // answered "reconnect" and closed, so the app's reconnect reads the token and
+                    // its pane is local again. Served as a remote client instead, every Claude
+                    // chat of this Mac would refuse its own app (D13) until the daemon's next
+                    // launch (Leo, 2026-12-05). A file that already holds this launch's token
+                    // means the client read it elsewhere: it stays remote-origin, as before, and
+                    // it cannot loop here.
+                    if auth.heal_file() {
+                        tracing::warn!(
+                            "a pane connection from {peer} read a LocalApp token file another process removed or replaced: the file holds this launch's token again; the pane reconnects"
+                        );
+                        if let Some(reply) = frame.as_deref().and_then(local_app::reconnect_reply) {
+                            let _ = out_tx.send(reply).await;
+                        }
+                        drop(out_tx);
+                        let _ = tokio::time::timeout(LOCAL_APP_RECONNECT_FLUSH, writer).await;
+                        return;
+                    }
+                    // Every Claude chat of this machine refuses it (D13). Said here, so the log
+                    // explains the refusal.
+                    let presented = frame.as_deref().map_or("no frame", local_app::token_case);
+                    tracing::warn!(
+                        "a pane connection from {peer} without this launch's LocalApp token ({presented}): served as remote-origin"
                     );
                 }
                 first = frame.map(|f| local_app::strip_token(&f));

@@ -12,6 +12,9 @@ export type FailedSends = {
   trustBlock?: StringKey;
   /// Trust the chat's folder, when the folder is not trusted and this pane may answer for it.
   trustFolder?: () => void;
+  /// Start a new chat in this pane: the way out of a refusal that would come back the same for this
+  /// chat (acpmux D13, a Claude chat another Mac runs with its own Claude settings).
+  newChat?: () => void;
 };
 export const FailedSendsContext = createContext<FailedSends | undefined>(undefined);
 
