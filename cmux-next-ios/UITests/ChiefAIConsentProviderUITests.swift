@@ -121,6 +121,33 @@ final class ChiefAIConsentProviderUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The three questions (Claude, Codex, an endpoint) and Chief's info footer in dark appearance,
+    /// for the run on the narrow iPhone 16e. Each launch is unasked; nothing is agreed.
+    @MainActor
+    func testTheQuestionsInDark() throws {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        let cases: [(harness: String, names: [String], not: [String])] = [
+            ("claude", ["Anthropic (Claude)"], ["OpenAI", "Google"]),
+            ("codex", ["OpenAI (Codex)", "Anthropic (Claude)"], ["Google"]),
+            ("cmux-models", ["the AI service of the coding agent Chief uses on your Mac"], ["Anthropic", "OpenAI", "Google"]),
+        ]
+        for (index, item) in cases.enumerated() {
+            let app = launchChief(harness: item.harness,
+                                  extra: ["-cmuxMobile.chief.aiSharingConsent", "NO", "-cmuxMobile.settings.appearance", "dark"])
+            let alert = send("Hello Chief", in: app)
+            expect(alert, names: item.names, not: item.not)
+            shot(app, "dark-\(index + 1)-\(item.harness)-asks")
+            alert.buttons["Not Now"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+            if item.harness == "codex" {
+                openInfo(app)
+                shot(app, "dark-2-codex-info-footer")
+            }
+            app.terminate()
+        }
+    }
+
     private let english = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
 
     /// The mock Chief, open, on an engine of `harness`.
