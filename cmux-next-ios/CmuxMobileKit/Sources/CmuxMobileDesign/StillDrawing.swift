@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxSpinner
 import SwiftUI
 
 /// A view drawn as a picture rather than live: `ImageRenderer` draws it once, with no window,
@@ -13,6 +14,8 @@ import SwiftUI
 ///   a prohibited sign): `StillMenu` draws only its label in a still.
 /// - `ImageRenderer` draws a scroll view's content as nothing (a code card's body and a table drew
 ///   blank): `HorizontalScroll` draws its content at the scroll's start in a still.
+/// - A spinner is a UIKit view: in a still it draws its rest frame in SwiftUI
+///   (`cmuxSpinnerDrawsStill`; a running turn's Working row drew the placeholder).
 public struct StillDrawing: Equatable, Sendable {
     public var containerWidth: CGFloat
 
@@ -30,11 +33,12 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Draws this view as a still (`StillDrawing`), in the app's tint (`CmuxMobileTheme.tint`):
-    /// the app sets it at its root, and a picture drawn outside the app drew its buttons in the
-    /// system's blue.
+    /// Draws this view as a still (`StillDrawing`), its spinners at rest, in the app's tint
+    /// (`CmuxMobileTheme.tint`): the app sets it at its root, and a picture drawn outside the app
+    /// drew its buttons in the system's blue.
     public func stillDrawing(containerWidth: CGFloat) -> some View {
         environment(\.stillDrawing, StillDrawing(containerWidth: containerWidth))
+            .environment(\.cmuxSpinnerDrawsStill, true)
             .tint(CmuxMobileTheme.standard.tint)
     }
 

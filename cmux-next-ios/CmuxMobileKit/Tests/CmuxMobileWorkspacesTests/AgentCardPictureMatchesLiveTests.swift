@@ -232,7 +232,8 @@ import UIKit
         }
     }
 
-    /// Rows that move on their own: the working row's spinner and clock.
+    /// Rows that move on their own (the working row's spinner and clock): drawn without the
+    /// placeholder, at rest where the live row moves.
     static func moves(_ kind: String) -> Bool { kind == "working" }
 
     static func kind(_ row: ChatRow) -> String {
@@ -341,8 +342,9 @@ import UIKit
                                         $0.fraction, $0.changed, $0.total, $0.placeholder) }
         print("CARDPICTURE \(name) origin=\(origin) scale=\(scale)\n  " + report.joined(separator: "\n  "))
         Attachment.record(report.joined(separator: "\n"), named: "\(name)-rows.txt")
-        for diff in diffs where !Self.moves(diff.kind) {
+        for diff in diffs {
             #expect(diff.placeholder == 0, "\(name): the picture draws ImageRenderer's placeholder in \(diff.kind) \(diff.id): \(diff.placeholder) px")
+            if Self.moves(diff.kind) { continue }
             #expect(diff.fraction <= 0.002, "\(name): \(diff.kind) \(diff.id) draws differently in the picture: \(diff.changed) of \(diff.total) px")
         }
     }
