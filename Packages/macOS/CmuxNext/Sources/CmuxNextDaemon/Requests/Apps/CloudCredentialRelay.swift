@@ -61,7 +61,20 @@ public nonisolated struct CloudCredentialRelay: Sendable {
 
     /// POSTs `body` to `path` on the API Worker with `bearer`; returns the
     /// status and the body. Never logs the bearer.
-    public typealias Post = @Sendable (_ path: String, _ body: Data, _ bearer: String) async throws -> (status: Int, body: Data)
+    public typealias Post = @Sendable (_ path: String, _ body: Data, _ bearer: Bearer) async throws -> (status: Int, body: Data)
+
+    /// An install token, and the account generation read in the same step as
+    /// it was captured (the app's Cloud pre-approval passes it to Rust, which
+    /// refuses a bearer captured before the last drop). `nil`: none read.
+    public struct Bearer: Sendable, Equatable {
+        public var token: String
+        public var generation: Double?
+
+        public init(token: String, generation: Double? = nil) {
+            self.token = token
+            self.generation = generation
+        }
+    }
 
     public struct Session: Sendable, Equatable {
         public var signedIn: Bool
@@ -81,7 +94,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
 
     let post: Post
     /// A valid install token; throws when no user is signed in or the mint fails.
-    let token: @Sendable () async throws -> String
+    let token: @Sendable () async throws -> Bearer
     /// The Worker refused the token (401): the next ``token`` mints again.
     let invalidate: @Sendable () async -> Void
     let session: @Sendable () async -> Session
@@ -134,7 +147,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
         .failure(CarrierRefusal(code: "unavailable", message: "this cmux has no Cloud carrier"))
     }
 
-    public init(post: @escaping Post, token: @escaping @Sendable () async throws -> String,
+    public init(post: @escaping Post, token: @escaping @Sendable () async throws -> Bearer,
                 invalidate: @escaping @Sendable () async -> Void, session: @escaping @Sendable () async -> Session,
                 signedIn: (@Sendable () async -> Bool)? = nil,
                 allowedOps: @escaping @Sendable () async -> Set<String>,
@@ -238,7 +251,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
     private func send(_ op: String, _ path: String, _ body: Data, _ fence: ScopeFence, _ step: Step) async -> Answer {
         do {
             let firstToken = try await mint(op, step)
-            if let refusal = Self.scopeRefusal(fence, backendOrigin: backendOrigin, tokenTeam: tokenTeam, bearer: firstToken) {
+            if let refusal = Self.scopeRefusal(fence, backendOrigin: backendOrigin, tokenTeam: tokenTeam, bearer: firstToken.token) {
                 return refusal
             }
             var reply = try await post(path, body, firstToken)
@@ -246,7 +259,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
                 // A stale token: mint once more, then the Worker's answer stands.
                 await invalidate()
                 let retryToken = try await mint(op, step)
-                if let refusal = Self.scopeRefusal(fence, backendOrigin: backendOrigin, tokenTeam: tokenTeam, bearer: retryToken) {
+                if let refusal = Self.scopeRefusal(fence, backendOrigin: backendOrigin, tokenTeam: tokenTeam, bearer: retryToken.token) {
                     return refusal
                 }
                 reply = try await post(path, body, retryToken)
@@ -269,7 +282,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
     }
 
     /// The install token, or the answer that names why none could be minted.
-    private func mint(_ op: String, _ step: Step) async throws -> String {
+    private func mint(_ op: String, _ step: Step) async throws -> Bearer {
         step.set("minting the install token")
         defer { step.set("waiting for the cmux API") }
         do {

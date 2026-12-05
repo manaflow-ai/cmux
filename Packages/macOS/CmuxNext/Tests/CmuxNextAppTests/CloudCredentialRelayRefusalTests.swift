@@ -51,7 +51,7 @@ struct CloudCredentialRelayRefusalTests {
                 guard let data = try? JSONEncoder().encode(value) else { return (500, Data()) }
                 return (200, data)
             },
-            token: { "install-token-for-test" },
+            token: { .init(token: "install-token-for-test") },
             invalidate: {},
             session: { CloudCredentialRelay.Session(signedIn: true, team: "team_test") },
             allowedOps: { if let allowed { allowed } else { await CloudCredentialRelay.bundledServedOps() } },
@@ -155,7 +155,7 @@ struct CloudCredentialRelayRefusalTests {
                 await sent.add(path, body)
                 return (200, Data("{}".utf8))
             },
-            token: { "install-token-for-test" },
+            token: { .init(token: "install-token-for-test") },
             invalidate: {},
             session: { CloudCredentialRelay.Session(signedIn: signedIn, team: "team_test") },
             allowedOps: { [] },
@@ -241,7 +241,7 @@ struct CloudCredentialRelayRefusalTests {
                 if let postError { throw postError }
                 return (200, Data(#"{"op":"cloud.machine.list","value":{"machines":[]},"revision":"1","stream":"s"}"#.utf8))
             },
-            token: { await mints.add(); return try await mint() },
+            token: { await mints.add(); return .init(token: try await mint()) },
             invalidate: {},
             session: {
                 await mints.add()
@@ -355,7 +355,7 @@ struct CloudCredentialRelayRefusalTests {
                     ? (401, Data(#"{"code":"auth.unauthenticated","message":"stale"}"#.utf8))
                     : (200, Data(#"{"op":"cloud.machine.start","idempotency_key":"k-28","value":{},"revision":"2"}"#.utf8))
             },
-            token: { await tokens.next() },
+            token: { .init(token: await tokens.next()) },
             invalidate: {},
             session: { CloudCredentialRelay.Session(signedIn: true, team: "team_old") },
             allowedOps: { ["cloud.machine.start"] },
