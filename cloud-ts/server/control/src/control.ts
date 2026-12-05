@@ -647,6 +647,11 @@ export class Control {
     this.setThread(t, {});
   }
 
+  /** Whether this deployment's machines can show a folder of the person's computer as it is read. */
+  linksFolders(): boolean {
+    return this.o.driver.capabilities.linksFolders === true;
+  }
+
   private setThread(t: ThreadInfo, patch: Partial<ThreadInfo>) {
     Object.assign(t, patch);
     this.o.store.putThread(t);

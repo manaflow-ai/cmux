@@ -516,6 +516,31 @@ test("through the bridge: CMUX_CLOUD_V2_PROJECTION=always links a folder small e
   void turn;
 }, 60_000);
 
+test("through the bridge: where the backend's machines link folders, a small folder is linked with nothing asked; where they do not, it is copied", async () => {
+  const caps = (app.control as unknown as { o: { driver: { capabilities: { linksFolders?: boolean } } } }).o.driver.capabilities;
+  const start = async (name: string) => {
+    const f = join(dir, name);
+    mkdirSync(f, { recursive: true });
+    writeFileSync(join(f, "only.txt"), "small\n");
+    const b = bridge();
+    await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
+    void b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Reply with exactly: here" }] }).catch((e) => e);
+    return b;
+  };
+  caps.linksFolders = true;
+  try {
+    const linked = await start("linked-by-default");
+    await until(() => app.sql.get<{ id: string }>("SELECT id FROM folder_projections WHERE name = 'linked-by-default'"));
+    await until(() => linked.logs.find((l) => l.includes("linked-by-default") && l.includes("projected")));
+  } finally {
+    delete caps.linksFolders;
+  }
+  const copied = await start("copied-by-default");
+  await until(() => copied.logs.find((l) => l.includes("copied-by-default") && !l.includes("projected")));
+  expect(app.sql.get<{ id: string }>("SELECT id FROM folder_projections WHERE name = 'copied-by-default'")).toBeFalsy();
+}, 60_000);
+
 test("a walk of everything is a few questions: what is below a dependency folder comes with it, and a walk into several brings the rest unasked", async () => {
   const f = join(dir, "heavy");
   for (const app of ["one", "two", "three", "four", "five"]) {

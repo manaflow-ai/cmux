@@ -14,8 +14,10 @@ import { type ProjectionServer, serveProjections } from "../../../packages/clien
 // A folder over the copy's caps is not refused: it is projected (packages/client/src/projection.ts).
 // Nothing of it is sent up front; the machine shows it and this bridge answers for each
 // directory and file as the agent reads them, for as long as a bridge of this computer runs.
-// `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words instead, as before; `always` projects
-// every folder, small ones too (nothing is copied: the folder is linked, and stays the computer's).
+// Every folder is projected by default where the backend's machines can link one (its `folderLink` capability;
+// `CMUX_CLOUD_V2_PROJECTION=always` forces it), small ones too: nothing is copied, the folder is linked and stays
+// the computer's, as Cloud v1 did. `copy` copies a folder under the caps and projects
+// only a bigger one; `off` copies and refuses a bigger one in words.
 //
 // A projected folder is live: this computer watches it and tells the machine which directories changed,
 // so a file made, edited, renamed or deleted here shows there within a few seconds. A copied folder is
@@ -83,6 +85,22 @@ export function projectsInstead(e: unknown): boolean {
   return e instanceof MoveError && (e.code === "unmerged" || e.code === "missing_objects" || e.code === "git_failed" || e.code === "no_commits");
 }
 
+/** Whether the backend's machines link folders, asked once per client; an old backend or a failed ask says no. */
+const linkAnswers = new WeakMap<CloudClient, Promise<boolean>>();
+function linksFolders(client: CloudClient): Promise<boolean> {
+  let answer = linkAnswers.get(client);
+  if (!answer) {
+    answer = client
+      .call<{ features?: Record<string, unknown> }>("GET", "/v1/capabilities")
+      .then((c) => c.features?.folderLink === true)
+      .catch(() => false);
+    linkAnswers.set(client, answer);
+    // A failed ask is asked again at the next start.
+    void answer.then((yes) => { if (!yes) linkAnswers.delete(client); });
+  }
+  return answer;
+}
+
 /** Prepare `cwd`; the field for the start, and `send` to call once the thread exists. */
 export async function folderStart(
   client: CloudClient,
@@ -92,8 +110,12 @@ export async function folderStart(
 ): Promise<{ field: FolderStart; send(): Promise<void> }> {
   const t0 = performance.now();
   // `always`: every folder is linked, never copied: the machine reads it from here as it goes, and what changes here shows there.
-  if ((o.env ?? process.env).CMUX_CLOUD_V2_PROJECTION === "always") {
-    log(`folder ${cwd}: projected (CMUX_CLOUD_V2_PROJECTION=always)`);
+  // That is the default, as Cloud v1 linked every folder: a copy is the folder as it was at the start and goes stale.
+  // `copy` copies a folder small enough and links only one over the copy's caps; `off` copies and refuses a big one.
+  // Only where the machines can mount one (the backend's `folderLink` capability); elsewhere a small folder is copied.
+  const mode = (o.env ?? process.env).CMUX_CLOUD_V2_PROJECTION || ((await linksFolders(client)) ? "always" : "copy");
+  if (mode !== "copy" && mode !== "off") {
+    log(`folder ${cwd}: projected (linked; ${mode})`);
     return projectedStart(client, cwd, log, o.statePath, 0, "asked for");
   }
   let prepared: Awaited<ReturnType<typeof prepareFolder>>;
