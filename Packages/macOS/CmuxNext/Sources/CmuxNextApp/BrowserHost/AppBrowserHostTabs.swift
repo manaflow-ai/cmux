@@ -67,7 +67,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         windows.isIncognito(workspace: workspace) && windows.agentIncognito.session(ofWorkspace: workspace.id) == nil
     }
     func isDrivable(_ targetID: String) -> Bool { announceable(targetID) != nil }
-    func prompts(ofTab targetID: String) -> [BrowserPrompt] { services?.cache.existingBrowser(targetID)?.tab.pendingPrompts ?? [] }
+    func prompts(ofTab targetID: String) -> [BrowserPrompt] { services.map { _ = $0.cache.pageInstalls.generation(of: targetID); return $0.cache.existingBrowser(targetID)?.tab.pendingPrompts ?? [] } ?? [] }
     /// The workspace that holds an announced tab (agent input routing).
     func workspaceID(ofTab targetID: String) -> String? { announceable(targetID)?.workspace }
 
