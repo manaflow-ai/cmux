@@ -249,10 +249,10 @@ struct CloudMove {
         let moved: CloudMoveCLI.Answer
         do {
             let sync = CloudMoveCLI.FrozenSync(pull: false, socket: machineSocket, local: folder.root, remote: remote.folder)
-            moved = try await cli.agentMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, cwd: remote.chat, sync: sync,
-                                            vmKind: owner.vmKind, toPID: owner.toPID, login: credential,
-                                            loginConnection: credential.flatMap { $0.kind == "claude-token" || $0.kind == "api-key" ? credentials?.credentialBinding($0) : nil },
-                                            loginSocket: credential == nil ? nil : QuitAgents.environment(services)?.socketPath)
+            let connection = credential.flatMap { $0.kind == "claude-token" || $0.kind == "api-key" ? credentials?.credentialBinding($0) : nil }
+            moved = try await SeedProgress.feed({ [surface = tab.surface.rawValue, cwd = remote.chat, vmKind = owner.vmKind, toPID = owner.toPID, loginSocket = credential == nil ? nil : QuitAgents.environment(services)?.socketPath] line in
+                try await cli.agentMove(from: localSocket, surface: surface, to: machineSocket, cwd: cwd, sync: sync, vmKind: vmKind, toPID: toPID,
+                                        login: credential, loginConnection: connection, loginSocket: loginSocket, stderrLine: line) }, each: { progress.copied($0) }) // the last changes' copy: step 4's line
         } catch {
             // Timed out or didn't run to its answer: the move may have committed, and a rerun resolves it.
             services.cloud.logger.error("cloud move: link agent move: \(String(describing: error), privacy: .public)")

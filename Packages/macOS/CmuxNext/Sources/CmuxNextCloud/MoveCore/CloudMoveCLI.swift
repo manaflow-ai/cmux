@@ -301,10 +301,10 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// leaves, then a seed of the one it goes to); `askFirst` narrows it to an asking policy first; `vmKind` is the
     /// Cloud API's answer for this app on the link in use. `login`: the owner's agent login, on stdin only
     /// (`--login-stdin`), which the machine starts the moved chat's agent with. The Mac's acpmux
-    /// socket lets the CLI recheck Cloud consent for the saved connection after the frozen copy.
+    /// socket lets the CLI recheck Cloud consent after the frozen copy, whose progress lines go to `stderrLine`.
     public func agentMove(from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync? = nil, thenSync: FrozenSync? = nil,
                           askFirst: Bool = false, vmKind: String? = nil, toPID: Int32? = nil, login: CloudAgentCredential? = nil,
-                          loginConnection: String? = nil, loginSocket: String? = nil) async throws -> Answer {
+                          loginConnection: String? = nil, loginSocket: String? = nil, stderrLine: (@Sendable (String) -> Void)? = nil) async throws -> Answer {
         struct Call: Encodable {
             var verb = "agent-move"
             var from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync?, thenSync: FrozenSync?, askFirst: Bool, vmKind: String?
@@ -323,7 +323,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
             stdin = nil
         }
         return try await run(Call(from: from, surface: surface, to: to, cwd: cwd, sync: sync, thenSync: thenSync, askFirst: askFirst,
-                                  vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
+                                  vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin, stderrLine: stderrLine).answer
     }
 
     /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's

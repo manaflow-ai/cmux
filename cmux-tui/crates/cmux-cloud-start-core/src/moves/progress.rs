@@ -78,7 +78,8 @@ pub struct Facts {
     pub name: Option<String>,
     /// How long the current step has run.
     pub stage_ms: u64,
-    /// The folder copy's newest progress line, during [`Stage::Copy`].
+    /// The folder copy's newest progress line: the copy during [`Stage::Copy`], or the copy of the
+    /// folder's last changes once the chat froze, during [`Stage::Agent`].
     pub copy: Option<seed::Progress>,
     /// How long the current step had run when that line came; none: just now (`stage_ms`).
     pub copy_ms: Option<u64>,
@@ -158,6 +159,24 @@ fn copy_left_ms(copy: &seed::Progress, stage_ms: u64) -> Option<u64> {
     })
 }
 
+/// The copy progress this step shows. The agent step's copies the folder's last changes once the
+/// chat froze (the bridge between the folder copy and the agent landing; Leo, 2026-12-01: "we
+/// ought to do that as the bridging steps"): it shows while that copy runs, then the step reads as
+/// the hand-over again, at what that usually takes.
+fn shown_copy(facts: &Facts) -> Option<&seed::Progress> {
+    let copy = facts.copy.as_ref()?;
+    (facts.stage != Stage::Agent || copying(copy)).then_some(copy)
+}
+
+/// Whether a copy has work left: by files, else by bytes; one that counted nothing has none.
+fn copying(copy: &seed::Progress) -> bool {
+    let pairs = [(copy.files_done, copy.files_total), (copy.bytes_done, copy.bytes_total)];
+    pairs
+        .into_iter()
+        .find_map(|(done, total)| Some(count(done).unwrap_or(0) < count(total)?))
+        .unwrap_or(false)
+}
+
 /// The toast's second line for `facts`.
 pub fn line(facts: &Facts) -> Line {
     let stages = stages(facts.direction);
@@ -171,7 +190,7 @@ pub fn line(facts: &Facts) -> Line {
     // A measured copy counts down from what its newest progress line said, while that line is fresh:
     // a few seconds past its estimate with no new line (one large file after many small ones), it
     // is stale and has no estimate.
-    let measured = facts.copy.as_ref().and_then(|copy| {
+    let measured = shown_copy(facts).and_then(|copy| {
         let at = facts.copy_ms.unwrap_or(facts.stage_ms).min(facts.stage_ms);
         let left = copy_left_ms(copy, at)?;
         let since = facts.stage_ms.saturating_sub(at);
@@ -240,6 +259,10 @@ pub fn clock(ms: u64) -> String {
 fn doing(facts: &Facts) -> String {
     let name = facts.name.as_deref().filter(|name| !name.is_empty());
     let back = facts.direction == Direction::BringBack;
+    // The agent step's copy of the last changes, while it runs: its file count when it counted.
+    let last_changes = shown_copy(facts)
+        .filter(|_| facts.stage == Stage::Agent)
+        .map(|copy| count(copy.files_total));
     match facts.stage {
         Stage::Folder => "Checking the folder".to_owned(),
         Stage::Machine => match (facts.machine, name) {
@@ -257,6 +280,11 @@ fn doing(facts: &Facts) -> String {
                 None => verb.to_owned(),
             }
         }
+        Stage::Agent if last_changes.is_some() => match last_changes.flatten() {
+            Some(1) => "Copying the last changes (1 file)".to_owned(),
+            Some(files) => format!("Copying the last changes ({} files)", grouped(files)),
+            None => "Copying the last changes".to_owned(),
+        },
         Stage::Agent if back => "Bringing the agent to this Mac".to_owned(),
         Stage::Agent => match name {
             Some(name) => format!("Handing the agent to {name}"),
@@ -375,7 +403,7 @@ mod tests {
         back.direction = Direction::BringBack;
         back.copy = Some(copy(0, 1));
         assert_eq!(line(&back).text, "2 of 4 · Copying the folder back (1 file) · 4s");
-        back.stage = Stage::Agent;
+        (back.stage, back.copy) = (Stage::Agent, None); // the app clears the copy at each step
         assert_eq!(line(&back).text, "3 of 4 · Bringing the agent to this Mac · 4s");
         back.stage = Stage::Tab;
         assert_eq!(line(&back).text, "4 of 4 · Opening its tab here · 4s");
@@ -459,6 +487,32 @@ mod tests {
         assert_eq!(line(&copying).eta_ms, Some(17_000));
         copying.copy = Some(copy(-1, -5));
         assert_eq!(line(&copying).text, "3 of 5 · Copying the folder · 4s");
+    }
+
+    #[test]
+    fn the_agent_step_shows_the_last_changes_copy_while_it_runs() {
+        let mut handing = facts(Stage::Agent, 2_000);
+        handing.copy = Some(copy(3, 12));
+        handing.copy_ms = Some(2_000);
+        let copying = line(&handing);
+        assert_eq!(copying.text, "4 of 5 · Copying the last changes (12 files) · 2s");
+        // A quarter done in 2 s: 6 s more, then the tab's 3 s, measured instead of guessed.
+        assert_eq!(copying.eta_ms, Some(9_000));
+        handing.copy = Some(copy(1, 1));
+        assert_eq!(line(&handing).text, "4 of 5 · Handing the agent to dev · 2s");
+        assert_eq!(line(&handing).eta_ms, Some(11_000), "done copying: the hand-over's usual time");
+        handing.copy = Some(copy(0, 0));
+        assert_eq!(line(&handing).text, "4 of 5 · Handing the agent to dev · 2s");
+        handing.copy = Some(seed::Progress {
+            phase: "upload".to_owned(),
+            bytes_done: Some(10),
+            bytes_total: Some(40),
+            ..seed::Progress::default()
+        });
+        assert_eq!(line(&handing).text, "4 of 5 · Copying the last changes · 2s");
+        handing.direction = Direction::BringBack;
+        handing.copy = Some(copy(0, 1));
+        assert_eq!(line(&handing).text, "3 of 4 · Copying the last changes (1 file) · 2s");
     }
 
     #[test]
