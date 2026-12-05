@@ -18,6 +18,11 @@ import UIKit
 ///   impact counts once, however many of UIKit's impact methods it passes through.
 /// - `lastShownMs`, `shortestShownMs`: how long the last refresh, and the shortest one, ran, from its
 ///   start to its end (the wheel shown turning; -1 before the first).
+/// - `lastTurnMs`: how long the app's own wheel (`ListPullToRefresh`) last turned, from the pull arming
+///   it to the moment it starts to shrink away (its pacing plus the rows' rest in the slot; -1 before).
+/// - `wheelFrames`, `overlapFrames`, `minClearance`: frames drawn while that wheel turned or shrank away,
+///   how many of them had the wheel over the first row or header on screen, and the least gap seen from
+///   the wheel's bottom down to that row, in points (negative: over it; 999 before the first frame).
 @MainActor
 public struct RefreshLedger {
     public init() {}
@@ -41,6 +46,34 @@ public struct RefreshLedger {
         guard isOn else { return }
         state.armed += 1
         install()
+        #endif
+    }
+
+    /// Whether a wheel should report its frames (``wheelFrame(clearance:)``): the readout is on.
+    public static var isWatching: Bool {
+        #if DEBUG
+        isOn
+        #else
+        false
+        #endif
+    }
+
+    /// One frame of the app's own wheel turning or shrinking away: `clearance` is the gap from its
+    /// bottom down to the first row or header on screen (negative: drawn over it).
+    public static func wheelFrame(clearance: CGFloat) {
+        #if DEBUG
+        guard isOn else { return }
+        state.wheelFrames += 1
+        if clearance < -0.5 { state.overlapFrames += 1 }
+        state.minClearance = min(state.minClearance, clearance)
+        #endif
+    }
+
+    /// The app's own wheel stopped turning after `seconds`.
+    public static func turned(seconds: Double) {
+        #if DEBUG
+        guard isOn else { return }
+        state.lastTurnMs = Int((seconds * 1_000).rounded())
         #endif
     }
 
@@ -78,6 +111,10 @@ public struct RefreshLedger {
         var armed = 0
         var lastShownMs = -1
         var shortestShownMs = -1
+        var lastTurnMs = -1
+        var wheelFrames = 0
+        var overlapFrames = 0
+        var minClearance: CGFloat = 999
     }
 
     static let isOn = ProcessInfo.processInfo.environment["CMUX_MOBILE_REFRESH_LEDGER"] == "1"
@@ -86,7 +123,9 @@ public struct RefreshLedger {
 
     static var readout: String {
         "began=\(state.began) ended=\(state.ended) coalesced=\(state.coalesced) armed=\(state.armed) "
-            + "impacts=\(ImpactCounter.count) lastShownMs=\(state.lastShownMs) shortestShownMs=\(state.shortestShownMs)"
+            + "impacts=\(ImpactCounter.count) lastShownMs=\(state.lastShownMs) shortestShownMs=\(state.shortestShownMs) "
+            + "lastTurnMs=\(state.lastTurnMs) wheelFrames=\(state.wheelFrames) overlapFrames=\(state.overlapFrames) "
+            + "minClearance=\(Int(state.minClearance.rounded(.down)))"
     }
 
     /// Puts the readout on the key window (again, if the window changed).
@@ -199,6 +238,9 @@ public struct RefreshLedger {
     public init() {}
     public static func activate() {}
     public static func armed() {}
+    public static var isWatching: Bool { false }
+    public static func wheelFrame(clearance: Double) {}
+    public static func turned(seconds: Double) {}
     static func began() {}
     static func ended(shown: Duration) {}
     static func coalesced() {}

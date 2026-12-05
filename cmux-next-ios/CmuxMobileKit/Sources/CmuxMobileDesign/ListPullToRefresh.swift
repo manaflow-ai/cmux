@@ -14,40 +14,55 @@ import UIKit
 /// jump back up (measured per frame on iOS 26.5 and 27 simulators,
 /// cmux-next-ios/verify/pull-to-refresh.md). Neither assigning the control as a
 /// plain subview nor switching the drawer's collapsing at the top keeps it in
-/// the list. This control stays in the list: the bar never moves. Its pull uses
-/// the numbers UIKit's control uses when it does stay in a list (a search drawer
-/// that is always shown): 8 ticks that fill in clockwise as the list is pulled,
-/// and a refresh at 186 pt of pull.
+/// the list. Mail gets the native control's graceful pull because its title is
+/// large and its search sits in the bottom toolbar; these lists have an inline
+/// title over a pull-down search.
 ///
-/// The refresh never moves the rows: it opens no slot above them. Once it starts,
-/// the wheel turns `overlayCenter` points under the search field, over the rows,
-/// as they spring back to their top (and while they are scrolled), then shrinks
-/// away. A slot held open while the refresh ran moved every row down 60 pt and
-/// back up again (Aziz, 2026-12-03: "there's always a weird loading spinner at the
-/// top", with the rows shifting under it).
+/// So this control does in the list what `UIRefreshControl` does in one, number
+/// for number: 8 ticks that fill in clockwise as the list is pulled, a refresh at
+/// 186 pt of pull, and a 60 pt slot above the rows while it runs. When the finger
+/// lifts, the rows spring back to rest under the turning wheel (never under it:
+/// the wheel sits in the slot, half its height above the first row), and when the
+/// refresh ends the slot closes with the rows and the wheel moving up together
+/// while the wheel shrinks away (Aziz, 2026-12-05, comparing it with Mail: "the
+/// duration over their refresh is graceful even without new content", and "our
+/// pull to refresh spinner overlays over the first list row"). The control's
+/// 2026-12-03 version opened no slot, so the rows sprang back to their top under
+/// the wheel and it turned over the first row.
 ///
-/// The wheel is all it draws, as the system's: nothing behind it. A glass circle
-/// under the turning wheel showed for the first 0.25 s of every refresh, then
-/// dropped out in one frame (Aziz's recording, 2026-12-03: "a weird glass circle
-/// background somewhere behind the spinner"). One pull starts one refresh: a
-/// refresh that ends while the finger still holds the list shows nothing more
-/// until the finger lifts.
+/// Its timing is Mail's (iOS 27, Aziz's recording of 2026-12-05, both pulls): the
+/// refresh ends no sooner than ``holdAfterLift`` after the finger lifts (the rows
+/// spring into the slot in about 0.35 s and rest there under the wheel for about
+/// 0.3 s), and the slot closes in about a third of a second, easing in and out. A
+/// refresh that has more to do holds as long as its work; one that ends while
+/// the finger still holds the list shows nothing more, and the list springs back
+/// to its top when the finger lifts, as UIKit's does.
 ///
 /// The pull arms with a light impact, as `UIRefreshControl`'s does, and the wheel turns
 /// for at least ``RefreshPacer/minimumVisible`` even when the reload answers at once
-/// (Aziz, 2026-12-04: "all swipe to refreshes should have some debouncing so that
-/// there's some haptic involved. so that the user gets the feeling that something was
-/// attempted"). VoiceOver's three-finger scroll refreshes with no haptic, as the
-/// system's control does (its haptic belongs to the pull).
+/// (Aziz, 2026-12-04). VoiceOver's three-finger scroll refreshes with no haptic, as the
+/// system's control does (its haptic belongs to the pull); the rows move down to show
+/// the wheel, as they do for `UIRefreshControl.beginRefreshing()`.
+///
+/// The wheel is all it draws, as the system's: nothing behind it (Aziz's recording,
+/// 2026-12-03: "a weird glass circle background somewhere behind the spinner"). One
+/// pull starts one refresh.
 @MainActor
 public final class ListPullToRefresh {
     /// Pull past the list's top that starts a refresh.
     public nonisolated static let triggerDistance: CGFloat = 186
-    /// How far under the search field the turning wheel's centre stays while a refresh runs.
-    public nonisolated static let overlayCenter: CGFloat = 30
-    /// The gap a pulled wheel is centred in; pulled further, it rides `overlayCenter` under the
-    /// field, where it turns once the refresh starts (no jump between the two).
-    nonisolated static let pullRoom: CGFloat = overlayCenter * 2
+    /// The room above the rows while a refresh runs, as `UIRefreshControl`'s: the wheel turns
+    /// in its middle, so its 30 pt of ticks keep 15 pt clear of the first row.
+    public nonisolated static let slotHeight: CGFloat = 60
+    /// The least a refresh runs after the finger lifts: Mail's, measured on Aziz's recording of
+    /// 2026-12-05 (0.65 s from the lift to the slot starting to close, in both pulls).
+    public nonisolated static let holdAfterLift: Duration = .milliseconds(650)
+    /// How long the slot takes to close (Mail's, the same recording: the title rides back up in
+    /// about 0.32 s, slow at both ends).
+    nonisolated static let closeDuration: CFTimeInterval = 0.32
+    /// The spring that brings the rows to rest in the slot when the finger lifts: critically damped,
+    /// as UIScrollView's bounce, at Mail's pace (most of the way in 0.1 s, at rest by about 0.35 s).
+    nonisolated static let settleOmega: Double = 20
 
     /// What a pull shows, from how far the list is pulled past its top.
     public struct Pull: Equatable, Sendable {
@@ -69,36 +84,67 @@ public final class ListPullToRefresh {
     private weak var scrollView: UIScrollView?
     private let action: () async -> Void
     private let pacer: RefreshPacer
+    private let hold: Duration
     /// Tests: called where the arm haptic plays, instead of playing it.
     private let armed: (@MainActor () -> Void)?
     /// Readied as a pull starts, so the arm haptic plays on the frame the pull arms.
     private var armHaptic: UIImpactFeedbackGenerator?
     private let indicator = ListRefreshIndicator()
+    private let panTarget = PanTarget()
     public private(set) var isRefreshing = false
     /// This pull already started its refresh: no ticks and no second refresh until the finger
     /// lifts or the list is back at its top (a refresh that ended under a held finger started
     /// another one at once, the wheel restarting in place).
     private var awaitsRelease = false
+    /// The inset this control adds above the rows: the slot, 0 to `slotHeight`.
+    private(set) var held: CGFloat = 0
+    /// The refresh's work (and the pacer's minimum) is done; it ends once the rows have rested.
+    private var workDone = false
+    /// When the finger let go of the list during this refresh (or VoiceOver started it).
+    private var liftedAt: CFTimeInterval?
+    private var endWait: Task<Void, Never>?
+    private var motion: Motion?
+    private var link: CADisplayLink?
+    #if DEBUG
+    private var watch: CADisplayLink?
+    private var turnStarted: CFTimeInterval = 0
+    #endif
 
     public convenience init(scrollView: UIScrollView, action: @escaping () async -> Void) {
         self.init(scrollView: scrollView, pacer: RefreshPacer(), armed: nil, action: action)
     }
 
-    /// `pacer` paces each refresh; `armed`, when given, is called instead of the arm haptic (tests).
+    /// `pacer` paces each refresh; `armed`, when given, is called instead of the arm haptic (tests);
+    /// `hold` is ``holdAfterLift`` (tests shorten it).
     init(scrollView: UIScrollView, pacer: RefreshPacer, armed: (@MainActor () -> Void)?,
-         action: @escaping () async -> Void) {
+         hold: Duration = ListPullToRefresh.holdAfterLift, action: @escaping () async -> Void) {
         self.scrollView = scrollView
         self.pacer = pacer
         self.action = action
         self.armed = armed
+        self.hold = hold
         indicator.isHidden = true
         scrollView.insertSubview(indicator, at: 0)
+        panTarget.owner = self
+        // After UIScrollView's own target (added first): the finger's lift has started its bounce.
+        scrollView.panGestureRecognizer.addTarget(panTarget, action: #selector(PanTarget.panned(_:)))
     }
 
-    /// Removes the indicator (the list lost its refresh).
+    /// Removes the indicator and the slot (the list lost its refresh).
     public func detach() {
+        stopMotion()
+        endWait?.cancel()
+        endWait = nil
+        if let scrollView {
+            scrollView.panGestureRecognizer.removeTarget(panTarget, action: #selector(PanTarget.panned(_:)))
+            if held != 0 { setHeld(0, in: scrollView, pinToTop: false) }
+        }
+        held = 0
         indicator.removeFromSuperview()
         armHaptic = nil
+        #if DEBUG
+        stopWatching()
+        #endif
     }
 
     /// The arm haptic: a light impact, the style `UIRefreshControl` plays as its pull arms (its
@@ -111,10 +157,10 @@ public final class ListPullToRefresh {
         RefreshLedger.armed()
     }
 
-    /// How far the list is pulled past its top, under the bars and the search field
-    /// (negative: scrolled into the rows).
+    /// How far the rows' top is under the search field (negative: scrolled into the rows). The
+    /// slot counts: resting in it, the rows are `slotHeight` under the field.
     private func distance(_ scrollView: UIScrollView) -> CGFloat {
-        -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top - held)
     }
 
     /// Call from `scrollViewDidScroll` and `scrollViewDidChangeAdjustedContentInset`
@@ -148,49 +194,327 @@ public final class ListPullToRefresh {
         return true
     }
 
+    /// The finger took the list (it stops a slide where it is) or let go of it (from the scroll
+    /// view's pan, after UIScrollView's own handling of it).
+    fileprivate func panned(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began: stopMotion()
+        case .ended, .cancelled, .failed:
+            lifted(velocity: scrollView.map { -pan.velocity(in: $0).y } ?? 0)
+        default: break
+        }
+    }
+
+    /// The finger let go. `velocity`: the list's, in points per second (positive: the rows moving up).
+    func lifted(velocity: CGFloat = 0) {
+        guard let scrollView else { return }
+        if isRefreshing {
+            if liftedAt == nil { liftedAt = now }
+            openSlot(scrollView, velocity: velocity)
+            waitToEnd()
+        } else if held != 0 {
+            closeSlot(scrollView)
+        }
+    }
+
     /// `pulled`: a finger's pull armed it (the arm haptic plays), not VoiceOver.
     private func begin(pulled: Bool) {
         guard let scrollView else { return }
         isRefreshing = true
+        workDone = false
+        liftedAt = nil
         awaitsRelease = scrollView.isDragging
         if pulled { playArmHaptic(scrollView) }
         armHaptic = nil
         indicator.startSpinning()
         layout(scrollView, distance: distance(scrollView))
+        #if DEBUG
+        turnStarted = now
+        startWatching()
+        #endif
+        if !scrollView.isDragging {
+            // VoiceOver: no finger holds the list, so the rows move down to show the wheel now.
+            liftedAt = now
+            openSlot(scrollView, velocity: 0)
+        }
         let pacer = pacer
         Task { @MainActor [weak self] in
             // At least `RefreshPacer.minimumVisible` from here, however soon the reload answers.
             await pacer.run { await self?.action() }
-            self?.end()
+            guard let self else { return }
+            self.workDone = true
+            self.waitToEnd()
         }
+    }
+
+    /// Ends the refresh once its work is done and the rows have rested in the slot for
+    /// ``holdAfterLift`` since the finger lifted. Under a finger that never lifted it ends now,
+    /// as UIKit's: the wheel shrinks away and the list springs to its top when the finger lifts.
+    private func waitToEnd() {
+        guard isRefreshing, workDone, let scrollView else { return }
+        endWait?.cancel()
+        endWait = nil
+        guard let liftedAt else { return end() }
+        // Lifted, then held again: it ends after the next lift.
+        if scrollView.isDragging { return }
+        let rest = hold - .seconds(now - liftedAt)
+        if rest > .zero {
+            endWait = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: rest)
+                guard !Task.isCancelled else { return }
+                self?.endWait = nil
+                self?.waitToEnd()
+            }
+            return
+        }
+        // Still springing into the slot: the spring ends it when the rows are at rest.
+        if case .settle = motion?.kind { return }
+        end()
     }
 
     private func end() {
         guard isRefreshing else { return }
         isRefreshing = false
-        // It shrinks away where it is, over the rows: nothing under it moves.
+        workDone = false
+        liftedAt = nil
+        endWait?.cancel()
+        endWait = nil
+        #if DEBUG
+        RefreshLedger.turned(seconds: now - turnStarted)
+        #endif
         indicator.stopSpinning { [weak self] in
             guard let self, let scrollView = self.scrollView else { return }
             self.layout(scrollView, distance: self.distance(scrollView))
+            #if DEBUG
+            if !self.isRefreshing { self.stopWatching() }
+            #endif
+        }
+        // Under a finger the slot closes when it lifts (`lifted`).
+        guard let scrollView, !scrollView.isDragging else { return }
+        closeSlot(scrollView)
+    }
+
+    // MARK: The slot
+
+    /// The rows go to rest `slotHeight` under the field. The gap the finger left becomes the list's
+    /// top inset, so the list is at its top with the rows where they were (UIScrollView's bounce,
+    /// which aims at the top it read before the slot, stops there), and the inset then springs to the
+    /// slot's height, from the list's velocity at the lift. Resting at its top (VoiceOver), the rows
+    /// move down to show the wheel. Scrolled into the rows, the slot is above them, out of sight, and
+    /// the list's own scroll goes on.
+    private func openSlot(_ scrollView: UIScrollView, velocity: CGFloat) {
+        stopMotion()
+        let gap = distance(scrollView)
+        guard gap > -1 else {
+            if held != Self.slotHeight { setHeld(Self.slotHeight, in: scrollView, pinToTop: false) }
+            return
+        }
+        let from = max(gap, 0)
+        setHeld(from, in: scrollView, pinToTop: true)
+        scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+        guard abs(from - Self.slotHeight) > 0.5 || abs(velocity) > 1 else {
+            return setHeld(Self.slotHeight, in: scrollView, pinToTop: true)
+        }
+        run(Motion(kind: .settle(velocity: velocity), start: now, top: scrollView.adjustedContentInset.top - held,
+                   fromHeld: from, toHeld: Self.slotHeight, written: scrollView.contentOffset.y))
+    }
+
+    /// The slot closes: the rows and the wheel above them ride back up together to the list's top.
+    /// The list stays at its top every frame, so the search drawer never reads it as a scroll into
+    /// the rows and collapses. Scrolled into the rows, the slot is out of sight and just goes.
+    private func closeSlot(_ scrollView: UIScrollView) {
+        stopMotion()
+        guard held != 0 else { return }
+        let top = scrollView.adjustedContentInset.top - held
+        let resting = scrollView.contentOffset.y <= -top + 1
+        guard resting, scrollView.window != nil else { return setHeld(0, in: scrollView, pinToTop: resting) }
+        // Resting a little into the slot (a nudge under the wheel): from where the rows are.
+        let from = min(held, max(distance(scrollView), 0))
+        setHeld(from, in: scrollView, pinToTop: true)
+        run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y))
+    }
+
+    private func setHeld(_ value: CGFloat, in scrollView: UIScrollView, pinToTop: Bool) {
+        let change = value - held
+        held = value
+        if change != 0 { scrollView.contentInset.top += change }
+        if pinToTop { scrollView.contentOffset.y = -scrollView.adjustedContentInset.top }
+    }
+
+    /// A slide of the list's top inset, drawn frame by frame with the list pinned to its top: the
+    /// settle into the slot (the rows' bounce, which Reduce Motion keeps as it keeps UIScrollView's)
+    /// or the slot closing.
+    struct Motion {
+        enum Kind: Equatable {
+            /// Into the slot, from the finger's lift, at the list's velocity then (points per second;
+            /// positive: the rows moving up).
+            case settle(velocity: CGFloat)
+            case close
+        }
+
+        var kind: Kind
+        var start: CFTimeInterval
+        /// The list's top inset without this control's: the list rests at `-(top + held)`.
+        var top: CGFloat
+        var fromHeld: CGFloat
+        var toHeld: CGFloat
+        /// Where this slide last put the list: anything else that moves it stops the slide.
+        var written: CGFloat
+
+        /// How far along at `elapsed` seconds (0 to 1; the settle is critically damped, so it never
+        /// passes the slot), and whether it is done.
+        func progress(_ elapsed: CFTimeInterval) -> (CGFloat, done: Bool) {
+            switch kind {
+            case let .settle(velocity):
+                let x0 = Double(fromHeld - toHeld)
+                guard abs(x0) > 0.01 else { return (1, true) }
+                // x(t) = (x0 + (v0 + w x0) t) e^(-w t), x the inset past the slot. The rows moving up
+                // at the lift shrink the inset: v0 = -velocity.
+                let omega = ListPullToRefresh.settleOmega
+                let v0 = Double(-velocity)
+                let x = (x0 + (v0 + omega * x0) * elapsed) * exp(-omega * elapsed)
+                let done = elapsed > 1 || (abs(x) < 0.25 && elapsed > 0.05)
+                return (done ? 1 : CGFloat(1 - x / x0), done)
+            case .close:
+                let t = min(max(elapsed / ListPullToRefresh.closeDuration, 0), 1)
+                // Ease in and out (smoothstep), as Mail's: slow to leave, slow to land.
+                return (CGFloat(t * t * (3 - 2 * t)), t >= 1)
+            }
         }
     }
 
-    /// Pulling, the wheel sits in the gap above the rows: centred in it while the
-    /// gap is smaller than `pullRoom`, then right under the search field. Turning
-    /// (and shrinking away), it stays `overlayCenter` under the field, over the rows.
+    /// Tests: the clock slides and the hold read, with a slide's frames drawn by `stepMotion()`
+    /// instead of the display link.
+    var steppedClock: (() -> CFTimeInterval)?
+    /// The list is sliding (tests).
+    var isSliding: Bool { motion != nil }
+    var slideKind: Motion.Kind? { motion?.kind }
+    /// Draws the slide's next frame at `steppedClock`'s time (tests).
+    func stepMotion() { motionFrame() }
+    private var now: CFTimeInterval { steppedClock?() ?? CACurrentMediaTime() }
+
+    private func run(_ motion: Motion) {
+        self.motion = motion
+        guard steppedClock == nil, link == nil else { return }
+        let link = CADisplayLink(target: LinkTarget(self) { $0.motionFrame() }, selector: #selector(LinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    fileprivate func motionFrame() {
+        guard var motion, let scrollView else { return stopMotion() }
+        // A finger took the list, or something else moved it (a reveal, a scroll to an item):
+        // stop following the slide; the slot keeps what it has, and the next lift settles it.
+        guard !scrollView.isTracking else { return stopMotion() }
+        guard abs(scrollView.contentOffset.y - motion.written) < 0.5 else {
+            stopMotion()
+            // The rest of it goes with the list left where it is (an inset moves no row).
+            setHeld(motion.toHeld, in: scrollView, pinToTop: false)
+            if case .settle = motion.kind { waitToEnd() }
+            return
+        }
+        let (progress, done) = motion.progress(now - motion.start)
+        setHeld(motion.fromHeld + (motion.toHeld - motion.fromHeld) * progress, in: scrollView, pinToTop: false)
+        scrollView.contentOffset.y = -(motion.top + held)
+        motion.written = scrollView.contentOffset.y
+        self.motion = motion
+        layout(scrollView, distance: distance(scrollView))
+        guard done else { return }
+        stopMotion()
+        // The rows came to rest in the slot: a refresh whose time is up ends now.
+        if case .settle = motion.kind { waitToEnd() }
+    }
+
+    private func stopMotion() {
+        link?.invalidate()
+        link = nil
+        motion = nil
+    }
+
+    // MARK: The wheel
+
+    /// Pulling, the wheel sits in the gap above the rows: centred in it while the gap is smaller
+    /// than the slot, then right under the search field. Turning (and shrinking away), it is in
+    /// the slot's middle, or right under the field while the list is pulled further: never less
+    /// than half the slot above the first row, and it moves with the rows when the slot closes.
     private func layout(_ scrollView: UIScrollView, distance: CGFloat) {
         let gap = max(distance, 0)
-        let overlays = isRefreshing || indicator.isCollapsing
-        let visible = overlays || (gap > 0 && indicator.shownTicks > 0)
+        let turning = isRefreshing || indicator.isCollapsing
+        let visible = turning || (gap > 0 && indicator.shownTicks > 0)
         indicator.isHidden = !visible
         guard visible else { return }
         let size = ListRefreshIndicator.side
+        let slot = Self.slotHeight
         // Content coordinates: the rows start at y = 0 and the search field's bottom is at -distance.
-        let centerY = overlays ? -distance + Self.overlayCenter : -gap + min(gap, Self.pullRoom) / 2
-        // Over the rows (and their headers) while it turns; behind them while pulled, as the native wheel.
-        indicator.layer.zPosition = overlays ? ListRefreshIndicator.overRows : 0
+        let centerY = turning ? min(-gap + slot / 2, -slot / 2) : -gap + min(gap, slot) / 2
         indicator.bounds = CGRect(x: 0, y: 0, width: size, height: size)
         indicator.center = CGPoint(x: scrollView.bounds.midX, y: centerY)
+    }
+
+    // MARK: DEBUG readout
+
+    #if DEBUG
+    /// UI tests (`CMUX_MOBILE_REFRESH_LEDGER=1`): each frame while the wheel turns or shrinks away,
+    /// how far the first row or header on screen is under the wheel, as drawn (presentation layers).
+    /// A negative gap is the wheel over a row: the 2026-12-03 control's overlap.
+    private func startWatching() {
+        guard RefreshLedger.isWatching, watch == nil else { return }
+        let link = CADisplayLink(target: LinkTarget(self) { $0.watchFrame() }, selector: #selector(LinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        watch = link
+    }
+
+    private func stopWatching() {
+        watch?.invalidate()
+        watch = nil
+    }
+
+    fileprivate func watchFrame() {
+        guard let scrollView, isRefreshing || indicator.isCollapsing else { return stopWatching() }
+        guard !indicator.isHidden else { return }
+        let wheel = indicator.layer.presentation() ?? indicator.layer
+        guard wheel.opacity > 0.05 else { return }
+        RefreshLedger.wheelFrame(clearance: Self.clearance(below: wheel.frame, in: scrollView))
+    }
+
+    /// The gap from `wheel` (in the list's content coordinates) down to the first row or header on
+    /// screen, as drawn; `.greatestFiniteMagnitude` with none.
+    static func clearance(below wheel: CGRect, in scrollView: UIScrollView) -> CGFloat {
+        var top = CGFloat.greatestFiniteMagnitude
+        for view in scrollView.subviews where view is UICollectionReusableView && !view.isHidden && view.alpha > 0.01 {
+            let frame = (view.layer.presentation() ?? view.layer).frame
+            guard frame.height > 1, frame.maxY > wheel.minY else { continue }
+            top = min(top, frame.minY)
+        }
+        return top == .greatestFiniteMagnitude ? top : top - wheel.maxY
+    }
+    #endif
+}
+
+/// The scroll view's pan, for the control (which is not an `NSObject`).
+@MainActor
+private final class PanTarget: NSObject {
+    weak var owner: ListPullToRefresh?
+
+    @objc func panned(_ pan: UIPanGestureRecognizer) {
+        owner?.panned(pan)
+    }
+}
+
+/// A display link's target that does not keep the control alive.
+@MainActor
+private final class LinkTarget: NSObject {
+    weak var owner: ListPullToRefresh?
+    let frame: @MainActor (ListPullToRefresh) -> Void
+
+    init(_ owner: ListPullToRefresh, _ frame: @escaping @MainActor (ListPullToRefresh) -> Void) {
+        self.owner = owner
+        self.frame = frame
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        frame(owner)
     }
 }
 
@@ -201,8 +525,6 @@ public final class ListPullToRefresh {
 final class ListRefreshIndicator: UIView {
     /// The wheel's frame (its ticks reach 15 pt from the centre).
     static let side: CGFloat = 40
-    /// Above every row and header of the list (their layers' `zPosition` is their layout `zIndex`).
-    static let overRows: CGFloat = 1_000
     private static let count = 8
     private var ticks: [CAShapeLayer] = []
     private let wheel = CALayer()

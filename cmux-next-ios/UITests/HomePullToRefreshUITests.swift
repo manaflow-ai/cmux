@@ -26,8 +26,8 @@ final class HomePullToRefreshUITests: XCTestCase {
     private let modes = ["light", "dark"]
 
     /// Workspaces' pull to refresh on the Chiefs list: idle, a short pull that springs back,
-    /// a full pull that refreshes (the wheel turns over the rows under the search field, and the
-    /// rows spring back to where they were: no slot opens above them), then done.
+    /// a full pull that refreshes (the rows rest a 60 pt slot lower, under the turning wheel, as
+    /// Mail's do: Aziz, 2026-12-05), then done, the rows back where they were.
     @MainActor
     func testPullToRefresh() throws {
         for mode in modes {
@@ -63,12 +63,14 @@ final class HomePullToRefreshUITests: XCTestCase {
             XCTAssertTrue(during.contains("began=1"), "the full pull did not refresh; \(during)")
             XCTAssertTrue(during.contains("refreshing=true"), "the wheel stopped before the toast was looked for; \(during)")
             XCTAssertFalse(toastShowed, "a pull to refresh showed a Reconnecting toast beside its own wheel")
-            // The refresh runs (8 s) with the rows where they were: under the search field, or at
-            // the list's top with the search drawer tucked away again. A slot held them 60 pt down.
-            XCTAssertTrue(abs(refreshingAt - rest) < 2 || abs(refreshingAt - top) < 2,
-                          "the rows moved down for the refresh (\(refreshingAt), rest \(rest)); \(readout(app))")
+            // The refresh runs (8 s) with the rows in the slot under the wheel, never back up under it
+            // (Aziz, 2026-12-05: "our pull to refresh spinner overlays over the first list row").
+            XCTAssertGreaterThan(refreshingAt - rest, 45,
+                                 "the rows sprang back under the wheel (\(refreshingAt), rest \(rest)); \(readout(app))")
+            XCTAssertLessThan(abs(first.frame.minY - rest - ListSlot.height), 2,
+                              "the rows did not rest a slot lower (\(first.frame.minY), rest \(rest)); \(readout(app))")
             sleep(10)
-            // Done: the rows are still under the search field, or at the list's top.
+            // Done: the slot closed, the rows back under the search field, or at the list's top.
             XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2,
                           "the rows moved when the refresh ended (\(first.frame.minY)); \(readout(app))")
             attach(app, "ptr-3-done-\(mode)")
@@ -100,4 +102,9 @@ final class HomePullToRefreshUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+}
+
+/// `ListPullToRefresh.slotHeight`: the room above the rows while a refresh runs.
+enum ListSlot {
+    static let height: CGFloat = 60
 }

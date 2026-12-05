@@ -487,8 +487,8 @@ public final class MacHomeFeed {
 
     #if DEBUG
     /// The list scroll rig (verify/listperf/): `count` rows shaped like a busy Mac's Home
-    /// (four pinned, some Chiefs working, long Markdown previews), with no link.
-    public func seedStressRows(count: Int, macID: String) {
+    /// (the first `pinned` pinned, some Chiefs working, long Markdown previews), with no link.
+    public func seedStressRows(count: Int, macID: String, pinned: Int = 4) {
         let stamp = ISO8601DateFormatter()
         let kinds = ["chief", "direct", "channel", "group"]
         setRows((0..<count).compactMap { (index: Int) -> MacHomeRow? in
@@ -504,7 +504,7 @@ public final class MacHomeFeed {
                 wire["chief"] = "chief-\(index)"
                 wire["chief_state"] = index % 12 == 0 ? "working" : "idle"
             }
-            wire["pinned"] = index < 4
+            wire["pinned"] = index < pinned
             wire["pin_position"] = index
             return MacHomeRow.pooled(wire: wire)
         }, complete: true)
