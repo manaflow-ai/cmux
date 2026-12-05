@@ -10,8 +10,9 @@ extension WebKitTab {
     func endsHungPageFirst(_ action: @escaping @MainActor () -> Void) -> Bool {
         // A suspended page is not ended here: hibernation replaces it when its process ends, and the action would be lost.
         guard !isClosed, state.isUnresponsive, state.processExit == nil, !webView.cmuxIsSuspended else { return false }
-        // The end is already asked for: the later way out replaces the earlier one.
-        if hungExit.isWaiting { hungExit.keep(action); return true }
+        // The end is already asked for (Exit page, an earlier way out): the action waits for it; a later way out
+        // replaces an earlier one.
+        if hungExit.endAsked || endedByPerson { hungExit.keep(action); return true }
         guard case .pids(let pids) = contentProcesses, !pids.isEmpty else { return false }
         hangRecheck.cancel()
         hungExit.keep(action)

@@ -41,6 +41,8 @@ public enum AgentTabGroups {
     private static var pending: [Slot: Task<Void, Never>] = [:]
     /// How long a new tab is waited for in its pane before it is left as it is.
     public static let listLimit: Duration = .seconds(10)
+    /// How long a tab bound for a new column is waited for there before it is grouped where it is.
+    static let moveLimit: Duration = .seconds(2)
     /// The symbol a group the agent made wears (`tab-group-icon-v1`), so the chip reads as the agent's at a glance.
     static let groupIcon = "sparkles"
     /// The color of an agent's group: gray, never an accent.
@@ -70,17 +72,23 @@ public enum AgentTabGroups {
                              daemon: DaemonService, after earlier: ActionWork?,
                              name: @escaping @MainActor () -> String?, track: @escaping @MainActor (ActionWork) -> Void) async {
         let store = daemon.store
-        let settled = { @MainActor @Sendable () -> Bool in
-            guard let tab = store.tab(surface: surface), let pane = store.pane(holding: tab) else { return false }
-            return !leavesPane || pane !== origin
-        }
-        if !settled() { await ObservationDeadline(owner: "AgentTabGroups.listed").until(settled, limit: listLimit) }
+        let listed = { @MainActor @Sendable () -> Bool in store.tab(surface: surface).flatMap { store.pane(holding: $0) } != nil }
+        if !listed() { await ObservationDeadline(owner: "AgentTabGroups.listed").until(listed, limit: listLimit) }
         _ = await earlier?.value
+        // A tab bound for a new column is grouped there once it moved; one that stays (a lone chat docked) is grouped
+        // where it is after `moveLimit`.
+        let moved = { @MainActor @Sendable () -> Bool in store.tab(surface: surface).flatMap { store.pane(holding: $0) } !== origin }
+        if leavesPane, !moved() { await ObservationDeadline(owner: "AgentTabGroups.moved").until(moved, limit: moveLimit) }
         guard let tab = store.tab(surface: surface), let pane = store.pane(holding: tab), !tab.pinned, tab.tabGroup == nil else { return }
         let slot = Slot(daemon: ObjectIdentifier(daemon), owner: owner.key, pane: pane.id)
         // One join or creation at a time per agent and pane: each waiter looks again after the one it waited for, so
         // two tabs that waited on the same one do not both run.
-        while let running = pending[slot] { await running.value }
+        // A finished one still listed is taken off here: its own caller clears it only when it resumes, and waiting on a
+        // finished task again would not let that caller run.
+        while let running = pending[slot] {
+            await running.value
+            if pending[slot] == running { pending[slot] = nil }
+        }
         let work = Task { @MainActor in await join(tab, pane: pane, slot: slot, daemon: daemon, name: name, track: track) }
         pending[slot] = work
         await work.value

@@ -20,7 +20,7 @@ extension AgentTabGroups {
             let origin = pane, registry = services.registry
             let work: ActionWork = Task { @MainActor in
                 await place(surface, of: owner, from: origin, leavesPane: leaves, daemon: daemon, after: turn?.earlier,
-                            name: { groupName(for: owner, services: services) }, track: { registry.track($0) })
+                            name: { groupName(for: owner, on: daemon, services: services) }, track: { registry.track($0) })
                 return nil
             }
             turn?.fill(work)
@@ -28,10 +28,11 @@ extension AgentTabGroups {
         }
     }
 
-    /// The agent's chat title (its acpmux lane), else the title of the terminal it runs in.
-    static func groupName(for owner: Owner, services: AppServices) -> String? {
+    /// The agent's chat title (its acpmux lane), else the title of the terminal it runs in, on the tab's own machine
+    /// first: terminal ids are unique per machine only.
+    static func groupName(for owner: Owner, on daemon: DaemonService, services: AppServices) -> String? {
         let terminal = owner.terminal.flatMap { id in
-            services.machines.daemons.lazy.compactMap { daemon in
+            ([daemon] + services.machines.daemons.filter { $0 !== daemon }).lazy.compactMap { daemon in
                 daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
                     .first { [$0.terminalID?.rawValue, $0.terminalResourceID?.rawValue].contains(id) }
             }.first?.titleText
