@@ -1598,17 +1598,8 @@ pub(crate) async fn handle(
                 }
             };
             if m == method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN {
-                // TODO(cmux): ChatGPT's device code sign-in is off for now; Sign in with ChatGPT
-                // runs in the browser (`chatgpt.begin`). `CMUX_CODEX_DEVICE_AUTH=1` in this
-                // daemon's environment brings it back.
-                if !chatgpt::codex_login::device_auth_enabled() {
-                    return Err(failure(chatgpt::Failure::new(
-                        "device_auth_disabled",
-                        "ChatGPT device code sign-in is off: sign in with ChatGPT in the browser",
-                    )));
-                }
-                let begun =
-                    hub.chatgpt.begin_device(places, reauth, finished).await.map_err(failure)?;
+                let begun = hub.chatgpt.begin_device_while_on(places, reauth, finished);
+                let begun = begun.await.map_err(failure)?;
                 Ok(json!({
                     "attempt": begun.attempt, "user_code": begun.user_code,
                     "verification_url": begun.verification_url,

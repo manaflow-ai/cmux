@@ -59,6 +59,46 @@ pub fn device_auth_enabled_by(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "1")
 }
 
+/// Whether `agent_login` signs `agent` in with this browser login: Codex, unless the CLI's
+/// environment turns the device code back on ([`DEVICE_AUTH_ENV`]).
+pub(crate) fn runs_for(agent: crate::agent_login::Agent, cli: &crate::agent_login::Cli) -> bool {
+    agent == crate::agent_login::Agent::Codex
+        && !device_auth_enabled_by(cli.var(DEVICE_AUTH_ENV).as_deref())
+}
+
+/// What `agent_login` runs with [`ARG`]: this binary (tests: the stand-in `cli.env` names), with
+/// `CODEX_HOME` at `store`, where its `finish` reads the login.
+pub(crate) fn cli(
+    cli: &crate::agent_login::Cli,
+    store: &Path,
+) -> Result<crate::agent_login::Cli, String> {
+    #[cfg(test)]
+    let stand_in = cli.env.get(TEST_PROGRAM_ENV).cloned();
+    #[cfg(not(test))]
+    let stand_in: Option<String> = None;
+    let program = match stand_in {
+        Some(program) => program,
+        None => std::env::current_exe()
+            .map_err(|e| format!("find acpmux for the ChatGPT sign-in: {e}"))?
+            .display()
+            .to_string(),
+    };
+    let mut env = cli.env.clone();
+    env.insert("CODEX_HOME".into(), store.display().to_string());
+    Ok(crate::agent_login::Cli { program, globals: Vec::new(), env })
+}
+
+/// `chatgpt.device.begin`'s answer while the device code is off (TODO(cmux): it comes back with
+/// [`DEVICE_AUTH_ENV`]); None when it is on.
+pub(crate) fn device_refusal() -> Option<Failure> {
+    (!device_auth_enabled()).then(|| {
+        Failure::new(
+            "device_auth_disabled",
+            "ChatGPT device code sign-in is off: sign in with ChatGPT in the browser",
+        )
+    })
+}
+
 /// Where Codex keeps its login: `$CODEX_HOME`, else `~/.codex`.
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME")
@@ -72,9 +112,7 @@ fn codex_home() -> Option<PathBuf> {
 pub fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let Some(home) = codex_home() else {
-        eprintln!("ChatGPT sign-in failed: no home folder for Codex's login");
-        // crash-allow: agent_login reads this exit status; no daemon runs in this process
-        std::process::exit(1);
+        anyhow::bail!("ChatGPT sign-in failed: no home folder for Codex's login");
     };
     let outcome = runtime.block_on(async {
         let flow = Flow::bind(super::Endpoints::openai()).await?;
@@ -92,11 +130,8 @@ pub fn main() -> anyhow::Result<()> {
             println!("Signed in with ChatGPT.");
             Ok(())
         }
-        Err(failure) => {
-            eprintln!("ChatGPT sign-in failed: {}", failure.code);
-            // crash-allow: agent_login reads this exit status; no daemon runs in this process
-            std::process::exit(1);
-        }
+        // agent_login reads the exit status (1) and this line.
+        Err(failure) => anyhow::bail!("ChatGPT sign-in failed: {}", failure.code),
     }
 }
 

@@ -45,6 +45,20 @@ struct Authorization {
 }
 
 impl Service {
+    /// [`Service::begin_device`] while the device code is on. TODO(cmux): it is off for now (Sign
+    /// in with ChatGPT runs in the browser) and comes back with `CMUX_CODEX_DEVICE_AUTH=1`.
+    pub async fn begin_device_while_on(
+        self: &Arc<Self>,
+        places: Places,
+        reauth: Option<String>,
+        on_finish: impl FnOnce(&Status) + Send + 'static,
+    ) -> Result<DeviceBegun, Failure> {
+        match super::codex_login::device_refusal() {
+            Some(off) => Err(off),
+            None => self.begin_device(places, reauth, on_finish).await,
+        }
+    }
+
     /// Requests one challenge and starts the daemon-owned wait for the person's approval.
     pub async fn begin_device(
         self: &Arc<Self>,
