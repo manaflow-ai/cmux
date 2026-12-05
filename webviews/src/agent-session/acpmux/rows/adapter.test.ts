@@ -103,7 +103,8 @@ test("a decided ask adapted before the chat's harness is known names its mode on
     },
   });
   const mode = () => (adapter.adapt(snapshot()).rows[0] as { decision?: { mode?: string } }).decision?.mode;
-  expect(mode()).toBe("Full access");
+  // Before the harness is known: the mode's own id, never a cmux-level "Full access".
+  expect(mode()).toBe("acceptEdits");
   harness = "claude";
   expect(mode()).toBe("Accept edits");
 });

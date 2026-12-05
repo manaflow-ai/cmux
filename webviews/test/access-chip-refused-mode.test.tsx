@@ -485,24 +485,49 @@ test("a new connection forgets the managed mark, and a late answer from the old 
   });
 });
 
-// cmux#27847: a chat Chief or its subagents started ran in Claude Code's Manual (`default`) while
-// acpmux's policy for it (approve-all) answered every prompt, so it acted without asking yet the
-// chip read Manual. The chip says what the chat does; the menu still marks the agent's own mode.
+// cmux#27847: a chat Chief or its subagents started runs in a Claude Code mode that asks (Manual,
+// Auto) while acpmux's policy for it (approve-all) answers every prompt. The chip names the
+// harness's own mode, the one the menu checks and the agent runs, never a cmux-level "Full access"
+// (2026-12-04, perm-full-access.png: "Full access" with Auto checked); the warning ink and the
+// tooltip say cmux approves every request.
 const approveAll = { policy: "approve-all", label: "native_policy", isolation: "unverified", detail: null };
 
-test("a chat whose policy approves every request reads as full access, not Manual", async () => {
-  const picked: string[] = [];
-  await render({ ...reported("s1", "default"), enforcement: approveAll }, (modeId) => void picked.push(modeId));
-  expect(chipText()).toBe("Full access");
-  expect(host.querySelector(".acpmux-mode")!.classList.contains("acpmux-unrestricted")).toBe(true);
-  expect(trigger()?.getAttribute("title") ?? "").toContain("Runs in Manual, and cmux approves every request");
-  const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
-  await act(async () => void openPicker("Mode"));
-  expect(item("Manual")?.getAttribute("aria-checked")).toBe("true");
-  await act(async () => item("Bypass permissions")!.click());
-  await flush();
-  expect(picked).toEqual(["bypassPermissions"]);
-});
+for (const [modeId, name] of [
+  ["default", "Manual"],
+  ["auto", "Auto"],
+] as const) {
+  test(`a chat in ${name} whose policy approves every request names ${name}, never Full access`, async () => {
+    const picked: string[] = [];
+    // The screenshot's chat: a claude-sr2 profile reporting Claude Code's five modes.
+    const summary = {
+      ...reported("s1", modeId),
+      harness: "claude-sr2",
+      family: "claude-sr2",
+      modes: {
+        currentModeId: modeId,
+        availableModes: [
+          { id: "auto", name: "Auto" },
+          { id: "default", name: "Default" },
+          { id: "acceptEdits", name: "Accept Edits" },
+          { id: "plan", name: "Plan Mode" },
+          { id: "bypassPermissions", name: "Bypass Permissions" },
+        ],
+      },
+    };
+    await render({ ...summary, enforcement: approveAll }, (id) => void picked.push(id));
+    expect(chipText()).toBe(name);
+    expect(chipText()).not.toContain("Full access");
+    expect(host.querySelector(".acpmux-mode")!.classList.contains("acpmux-unrestricted")).toBe(true);
+    expect(trigger()?.getAttribute("title") ?? "").toContain(`Runs in ${name}, and cmux approves every request`);
+    const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
+    await act(async () => void openPicker("Mode"));
+    expect(item(name)?.getAttribute("aria-checked")).toBe("true");
+    expect(item("Full access")).toBeUndefined();
+    await act(async () => item("Bypass permissions")!.click());
+    await flush();
+    expect(picked).toEqual(["bypassPermissions"]);
+  });
+}
 
 test("a full-access mode and an asking policy keep the agent's own name", async () => {
   await render({ ...reported("s1", "bypassPermissions"), enforcement: approveAll }, () => undefined);
