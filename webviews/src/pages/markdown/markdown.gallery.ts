@@ -65,8 +65,8 @@ tags: [release, notes]
 - **Fixed** a crash when a tab closed during a drag.
 `;
 
-// A skill file (Lawrence, 2026-12-04): the name as the header's title, a long description under it,
-// a boolean as a chip (frontmatter.ts).
+// A skill file (Lawrence, 2026-12-04): the name row first in bold, a long description that wraps, a
+// boolean in mono (frontmatter.ts).
 const SKILL = `---
 name: agent-harnesses
 description: Choose the model, effort and approval mode for each coding agent (Claude Code, Codex, Antigravity, OpenCode, Cursor's CLI, pi and others) the way the person chose them, without hard-coded model ids or stale flags. Use before starting an agent chat or terminal agent, when the person names a model or a permission mode, and when an agent refuses a flag or a model.
@@ -446,12 +446,12 @@ export default markdownPageEntry({
       text: FRONTMATTER,
     },
     "frontmatter-skill": {
-      note: "A skill file's front matter as a header: the name as the title, the description under it, a boolean as a chip.",
+      note: "A skill file's front matter as a key and value table: the name row first in bold, the long description wrapping, the boolean in mono.",
       path: "/Users/you/.claude/skills/agent-harnesses/SKILL.md",
       text: SKILL,
     },
     "frontmatter-outline": {
-      note: "Front matter as a header (title, chips, long values as rows), and the outline rail at the left: a dash per heading, the current section darker.",
+      note: "Front matter as a key and value table (title row first, lists as chips), and the outline rail at the left: a dash per heading, the current section darker.",
       path: PLAN_PATH,
       text: PLAN,
     },

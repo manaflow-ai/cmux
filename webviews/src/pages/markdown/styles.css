@@ -1026,24 +1026,24 @@ body {
   display: inline-block;
 }
 
-/* Front matter reads as a header (frontmatter.ts) until it opens for editing: the label's chevron
-   or a click on the header shows the source, which is what a save writes. */
+/* Front matter reads as a key and value table (frontmatter.ts) until it opens for editing: the
+   label's chevron or a click on the table shows the source, which is what a save writes. */
 .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-preview {
   display: block;
   cursor: text;
   container-type: inline-size;
 }
 
-/* Folded, the header is the whole block: the "Front matter" label waits at its top right and shows on
-   hover or focus (a click on the header also opens the source). */
+/* Folded, the table is the whole block: the "Front matter" label waits in its top right corner and
+   shows on hover or focus (a click on the table also opens the source). */
 .md-raw-frontmatter.md-raw-has-preview {
   position: relative;
 }
 
 .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-label {
   position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
+  inset-block-start: 5px;
+  inset-inline-end: 12px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease-out;
@@ -1054,8 +1054,8 @@ body {
   pointer-events: auto;
 }
 
-/* The title row keeps the label's corner free, so the label never covers a chip. */
-.md-raw-frontmatter .md-frontmatter-head {
+/* The lead row keeps the label's corner free, so the label never covers a value. */
+.md-raw-frontmatter .md-frontmatter-row:first-child {
   padding-inline-end: 8em;
 }
 
@@ -1063,115 +1063,73 @@ body {
   display: none;
 }
 
-/* The header: the name or title, chips for short values beside it, the description under it in the
-   muted ink, longer values as key and value rows; no box, a hairline ends it above the body. */
+/* The table: a rounded box that clips, a line between rows, mono keys, and mono values for numbers,
+   dates, booleans and links (Vercel's key and value tables). A grid of rows, not a <table>: a
+   collapsed-border table does not clip its corners. The key column fits the longest key up to 14em. */
 .md-frontmatter {
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--cmux-md-border-color);
+  display: grid;
+  grid-template-columns: fit-content(14em) minmax(0, 1fr);
+  column-gap: 20px;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--cmux-md-border-color);
+  border-radius: 8px;
   font-size: calc(var(--cmux-md-ui-font-size) * var(--cmux-md-zoom, 1));
-  line-height: 1.5;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.md-frontmatter-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-}
-
-.md-frontmatter-title {
-  font-weight: 600;
-  font-size: 1.077em;
-  color: var(--cmux-md-text-color);
-}
-
-.md-frontmatter-description {
-  margin: 0;
-  color: var(--cmux-md-muted-color);
-  text-wrap: pretty;
-}
-
-.md-frontmatter-head + .md-frontmatter-description {
-  margin-top: 2px;
-}
-
-.md-frontmatter-chips {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-/* A chip holds only short values (frontmatter.ts, CHIP_TEXT) and never truncates; in a pane too
-   narrow for one it wraps inside its own box. */
-.md-frontmatter-chip {
-  display: inline-flex;
-  flex-wrap: wrap;
-  column-gap: 5px;
-  max-width: 100%;
-  padding: 0 7px;
-  border-radius: var(--ds-radius-control);
-  background: var(--cmux-md-accent-background);
-  font-size: 0.846em;
-  line-height: 1.6;
-}
-
-.md-frontmatter-chip-key {
-  color: var(--cmux-md-muted-color);
-}
-
-.md-frontmatter-chip-value {
-  color: var(--cmux-md-text-color);
-}
-
-/* `true` is the key alone in the body ink; `false` is the key struck through. */
-.md-frontmatter-on .md-frontmatter-chip-key {
-  color: var(--cmux-md-text-color);
-}
-
-.md-frontmatter-off .md-frontmatter-chip-key {
-  text-decoration: line-through;
-}
-
-.md-frontmatter-rows {
-  display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  gap: 2px 16px;
-  margin: 8px 0 0;
-}
-
 .md-frontmatter-row {
-  display: contents;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 5px 12px;
+}
+
+.md-frontmatter-row + .md-frontmatter-row {
+  border-top: 1px solid var(--cmux-md-border-color);
 }
 
 .md-frontmatter-key {
-  color: var(--cmux-md-faint-color);
-  white-space: nowrap;
+  min-width: 0;
+  margin: 0;
+  color: var(--cmux-md-muted-color);
+  font-family: var(--cmux-md-code-font-family);
+  font-size: 0.923em;
 }
 
 .md-frontmatter-value {
+  min-width: 0;
   margin: 0;
   color: var(--cmux-md-text-color);
+}
+
+.md-frontmatter-row[data-lead] .md-frontmatter-value {
+  font-weight: 600;
+}
+
+.md-frontmatter-row:is([data-kind="number"], [data-kind="date"], [data-kind="bool"], [data-kind="url"])
+  .md-frontmatter-value {
+  font-family: var(--cmux-md-code-font-family);
+  font-size: 0.923em;
+  font-variant-numeric: tabular-nums;
 }
 
 .md-frontmatter-item {
   display: inline-block;
-  margin: 0 4px 2px 0;
-  padding: 0 7px;
+  margin: 1px 4px 1px 0;
+  padding: 0 6px;
   border-radius: var(--ds-radius-control);
   background: var(--cmux-md-accent-background);
+  font-size: 0.923em;
+  line-height: 1.55;
 }
 
 /* A narrow pane stacks each key over its value. */
-@container (max-width: 420px) {
-  .md-frontmatter-rows {
+@container (max-width: 380px) {
+  .md-frontmatter {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .md-frontmatter-value + .md-frontmatter-row .md-frontmatter-key,
-  .md-frontmatter-row + .md-frontmatter-row .md-frontmatter-key {
-    margin-top: 4px;
   }
 }
 
