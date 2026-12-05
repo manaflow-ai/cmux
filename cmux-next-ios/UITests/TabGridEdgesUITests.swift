@@ -69,38 +69,43 @@ final class TabGridEdgesUITests: XCTestCase {
         app.terminate()
     }
 
-    /// The grid jumps to the active card before the page shrinks into it (Safari): with the
-    /// bars' bands as the scroll view's insets, the jump still lands the card between the bars.
-    /// The last tab opened from the end, the grid scrolled back to the top, Done, then Tabs: the
-    /// grid jumps to the end and the last card sits above the bottom bar.
+    /// The grid jumps to the active card before the page shrinks into it (Safari): a card not
+    /// fully on screen is scrolled to where the first row rests. With the bars' bands as the
+    /// scroll view's insets the jump must still land it there, not a band's height off: a
+    /// mid-grid card opened, the grid scrolled back to the top, Done, then Tabs.
     @MainActor
-    func testRevealsTheActiveCardBetweenTheBars() {
+    func testRevealsTheActiveCardWhereTheFirstRowRests() {
         let app = openGrid(appearance: "dark")
         let screen = app.windows.firstMatch.frame
         let (topRow, bar) = bands(app, screen: screen)
-        for _ in 0 ..< 40 { app.swipeUp(velocity: .fast) }
+        let restingTop = visibleCards(app, screen: screen).map(\.minY).min() ?? -1
+        for _ in 0 ..< 6 { app.swipeUp(velocity: .fast) }
         pause(1.5)
-        let last = app.buttons["Last tab, tab"].firstMatch
-        XCTAssertTrue(last.waitForExistence(timeout: 5), "the last card\n\(app.debugDescription)")
-        last.tap()
+        let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
+        guard let pick = cards.allElementsBoundByIndex.first(where: {
+            $0.exists && $0.frame.minY > screen.height * 0.3 && $0.frame.maxY < screen.height * 0.75
+        }) else { return XCTFail("a card mid-screen\n\(app.debugDescription)") }
+        let label = pick.label
+        pick.tap()
         pause(1.6)
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
-        XCTAssertTrue(tabs.waitForExistence(timeout: 10), "Tabs on the last tab's page")
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10), "Tabs on \(label)'s page")
         tabs.tap()
         pause(1.6)
-        for _ in 0 ..< 40 { app.swipeDown(velocity: .fast) }
+        for _ in 0 ..< 12 { app.swipeDown(velocity: .fast) }
         pause(1.5)
         app.buttons["tabs.overview.done"].firstMatch.tap()
         pause(1.6)
-        XCTAssertTrue(tabs.waitForExistence(timeout: 10), "Tabs on the last tab's page, again")
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10), "Tabs on \(label)'s page, again")
         tabs.tap()
         pause(1.6)
-        shot(app, "reveal-last")
-        let frame = last.exists ? last.frame : .zero
-        print("CMUX_GRID_EDGES reveal last=\(frame) topRow=\(topRow) bar=\(bar)")
-        XCTAssertTrue(last.exists && frame.height > 0, "the last card is on the grid after the jump\n\(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(frame.minY, topRow - 1, "the last card starts below the top row (\(frame))")
-        XCTAssertLessThanOrEqual(frame.maxY, bar + 1, "the last card ends above the bottom bar (\(frame), bar starts \(bar))")
+        shot(app, "reveal")
+        let card = app.buttons[label].firstMatch
+        let frame = card.exists ? card.frame : .zero
+        print("CMUX_GRID_EDGES reveal \(label) frame=\(frame) restingTop=\(restingTop) topRow=\(topRow) bar=\(bar)")
+        XCTAssertTrue(card.exists && frame.height > 0, "\(label) is on the grid after the jump\n\(app.debugDescription)")
+        XCTAssertEqual(frame.minY, restingTop, accuracy: 4, "\(label) sits where the first row rests (\(frame), first row \(restingTop))")
+        XCTAssertLessThanOrEqual(frame.maxY, bar + 1, "\(label) ends above the bottom bar (\(frame), bar starts \(bar))")
         app.terminate()
     }
 
