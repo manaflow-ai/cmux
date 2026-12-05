@@ -114,6 +114,8 @@ mod persistent_ids_tests;
 pub(crate) mod personal;
 pub(crate) mod personal_order;
 pub(crate) mod personal_state_store;
+#[cfg(test)]
+mod pin_flag_unpin_tests;
 pub(crate) mod placement_shift;
 mod prelude;
 pub(crate) mod project_sources;
@@ -144,6 +146,7 @@ pub(crate) mod sidebar_doc_ops;
 pub(crate) mod sidebar_doc_order;
 pub(crate) mod sidebar_doc_store;
 pub(crate) mod sidebar_doc_sync;
+mod sidebar_doc_sync_flag;
 pub(crate) mod sidebar_doc_workspace_move;
 #[cfg(test)]
 mod sidebar_doc_workspace_move_tests;

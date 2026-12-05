@@ -4,7 +4,7 @@
 //! Old -> document, incremental: SQLite triggers record each changed old
 //! row in `sidebar_doc_dirty` (a personal row inserted, regrouped or
 //! renamed; a group created, changed, reslotted or deleted; a pin flag
-//! changed: only a set flag is followed, see `sync_flag`), and a row move
+//! changed, set or cleared, see `sidebar_doc_sync_flag`), and a row move
 //! records its row ([`mark_moved`]). Every old write
 //! path then calls [`sync_from_legacy`] in its transaction, which reads only
 //! the dirty rows (and, per row, its neighbor by an indexed query), applies
@@ -626,44 +626,6 @@ fn sync_group(
     Ok(())
 }
 
-fn sync_flag(
-    connection: &Connection,
-    batch: &mut Batch<'_>,
-    local: &str,
-    key: &str,
-) -> anyhow::Result<()> {
-    let Some(id) = super::values::workspace_public_id_for_key(connection, key)? else {
-        return Ok(());
-    };
-    let pinned = connection
-        .query_row(
-            "SELECT pinned FROM workspace_presentation WHERE workspace_key = ?1",
-            [key],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()?
-        .unwrap_or(0)
-        != 0;
-    // Only a set flag is followed. The current app clears the flag as its
-    // "moved into a pinned tile" mark (after it shows the tile), so a
-    // cleared flag is not an unpin: following it would undo every pin the
-    // TUI or iOS makes. Unpin goes through `sidebar.unpin` or the tiles.
-    if !pinned {
-        return Ok(());
-    }
-    let reference = WorkspaceRef::new(local, &id);
-    if batch.doc().workspace_item(&reference).is_none() {
-        try_apply(batch, Op::Adopt { refs: vec![reference.clone()], to: None });
-    }
-    if let Some(item) = batch.doc().workspace_item(&reference)
-        && item.section != PINNED_SECTION_ID
-    {
-        let id = item.id.clone();
-        try_apply(batch, Op::Pin { items: vec![id] });
-    }
-    Ok(())
-}
-
 /// Follow the old writes marked since the last sync (see the module doc).
 pub(crate) fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     if !super::store::state_tables_ready(transaction)?
@@ -709,7 +671,7 @@ pub(crate) fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<
             }
         }
         for (_, key, _) in dirty.iter().filter(|(kind, ..)| kind == "flag") {
-            sync_flag(transaction, &mut batch, &local, key)?;
+            super::sidebar_doc_sync_flag::sync_flag(transaction, &mut batch, &local, key)?;
         }
         let applied = batch.finish();
         commit_applied(transaction, previous_revision, doc.revision, &applied)
