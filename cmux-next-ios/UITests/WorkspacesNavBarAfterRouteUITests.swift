@@ -71,9 +71,9 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         XCTAssertTrue(page(app, "ws-cmux").waitForExistence(timeout: 40), "the restore opens ws-cmux\n\(app.debugDescription)")
         let opened = Date().timeIntervalSince1970
         let holds = readHolds(pingLog, after: started)
-        let worst = holds.map(\.ms).max() ?? 0
+        let worst = holds.map { $0.ms }.max() ?? 0
         let summary = "launch-to-page=\(String(format: "%.1f", opened - started))s holds>=100ms=\(holds.count) "
-            + "holds>=250ms=\(holds.filter { $0.ms >= 250 }.count) worstMs=\(Int(worst)) heldMs=\(Int(holds.map(\.ms).reduce(0, +)))"
+            + "holds>=250ms=\(holds.filter { $0.ms >= 250 }.count) worstMs=\(Int(worst)) heldMs=\(Int(holds.map { $0.ms }.reduce(0, +)))"
         print("NAVHANG restore-busy \(summary)")
         let note = XCTAttachment(string: summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"))
         note.name = "restore-busy-main-thread"
@@ -196,7 +196,9 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (key, value) in env { app.launchEnvironment[key] = value }
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.settings.appearance", look]
+        // Setup done, so nothing stands between the launch and its restore or demo.
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.settings.appearance", look,
+                                "-cmuxMobile.setupComplete", "YES"]
         if let tab {
             app.launchArguments += ["-cmux-mobile-tab", tab]
             if !extra.contains("-cmux-mobile-demo") { app.launchArguments += ["-cmux-mobile-no-restore"] }
@@ -228,7 +230,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
             guard let data = line.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
                   let t = object["t"], let ms = object["ms"], t >= start else { return nil }
-            return (t, ms)
+            return (t: t, ms: ms)
         }
     }
 
