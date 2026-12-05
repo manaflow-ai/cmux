@@ -580,6 +580,8 @@ enum ConversationRowBuilder {
             return .none
         case .notDelivered:
             return .notDelivered
+        case let .waiting(text):
+            return .status(text)
         case .delivered:
             return .status(String(localized: "conversation.status.delivered", defaultValue: "Delivered", bundle: .module))
         case .deliveredQuietly:
