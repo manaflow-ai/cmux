@@ -94,6 +94,10 @@ public final class CloudComposePrepLedger<Agent: Equatable & Sendable> {
         self.newKey = newKey
     }
 
+    // A generic main-actor class's isolated deinit crashes swift-frontend 6.3.3 in -O (guardrails generic-class-deinit);
+    // its tasks end with their prep (``release(_:)``) or run out against a released ledger (`[weak self]`).
+    nonisolated deinit {}
+
     /// The chat tab key a start uses for `copyKey`: cmux-tui's `Keys.tab` shape (`link/start_chat_cli.rs`), so the
     /// chat workspace (``CloudMachineWorkspace/chatKey(tabKey:)``) is named the way every start names one.
     public nonisolated static func tabKey(copyKey: String) -> String { "cloud-start-chat-\(copyKey)" }
