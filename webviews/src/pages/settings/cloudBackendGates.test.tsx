@@ -11,9 +11,16 @@ const { cloudV1Only } = await import("./cloudBackendGates");
 const { filterRows } = await import("./search");
 
 test("the rows only the first Cloud read are named; the ones Cloud honours are not", () => {
-  for (const key of ["cloud.defaultImage", "cloud.turnCheckpoints", "cloud.addFolderLive", "cloud.autoCloud"])
+  for (const key of [
+    "cloud.defaultImage",
+    "cloud.turnCheckpoints",
+    "cloud.addFolderLive",
+    "cloud.autoCloud",
+    "cloud.newWorkspacesInCloud",
+    "cloud.newWorkspaceFolder",
+  ])
     expect(cloudV1Only(key)).toBe(true);
-  for (const key of ["cloud.useMyGitHubLogin", "cloud.defaultMachineSize", "cloud.newWorkspacesInCloud"])
+  for (const key of ["cloud.useMyGitHubLogin", "cloud.defaultMachineSize", "cloud.agentsStartWithoutAsking"])
     expect(cloudV1Only(key)).toBe(false);
   // The setting that once chose the Cloud is retired: no host row names it.
   expect(hostRowsByKey.has("cloud.backend")).toBe(false);
@@ -39,6 +46,7 @@ test("search never offers a row only the first Cloud read", () => {
   expect(found("checkpoints")).not.toContain("cloud.turnCheckpoints");
   expect(found("auto-place")).not.toContain("cloud.autoCloud");
   for (const key of found("cloud")) expect(cloudV1Only(key)).toBe(false);
+  expect(found("new workspaces")).not.toContain("cloud.newWorkspacesInCloud");
   // A row Cloud honours is still found.
   expect(found("github login")).toContain("cloud.useMyGitHubLogin");
 });

@@ -30,7 +30,7 @@ test("the Auto-place-chats-in-Cloud row is hidden with the flag off and shown wi
     on.unmount();
   }
   // An ungated row draws with the flag off.
-  const other = await renderCard(<SettingRow row={rowsByKey.get("cloud.newWorkspacesInCloud")!} />);
+  const other = await renderCard(<SettingRow row={rowsByKey.get("cloud.useMyGitHubLogin")!} />);
   expect(other.container.textContent).not.toBe("");
   other.unmount();
 });
