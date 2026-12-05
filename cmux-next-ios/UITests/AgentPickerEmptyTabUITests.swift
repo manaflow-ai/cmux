@@ -56,22 +56,38 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
 
     // MARK: Tests
 
+    // One test per harness and appearance, so each shows (and, before the fix, fails) on its own.
+
     @MainActor
-    func testClaudeEmptyTabShowsTheMacsPickerAndTheFirstSendRunsThePicks() throws {
-        let mac = try Self.reported("claude")
-        for dark in [false, true] {
-            try run(tab: "t-claude", harness: "Claude", mac: mac, pickModel: "Sonnet 5.5", pickEffort: "high",
-                    message: "Fix the failing build", dark: dark)
-        }
+    func testClaudeLight() throws {
+        try claude(dark: false)
     }
 
     @MainActor
-    func testCodexEmptyTabShowsTheMacsPickerAndTheFirstSendRunsThePicks() throws {
-        let mac = try Self.reported("codex")
-        for dark in [false, true] {
-            try run(tab: "t-codex", harness: "Codex", mac: mac, pickModel: "GPT-6 Luna", pickEffort: "high",
-                    message: "Fix the pricing page", dark: dark)
-        }
+    func testClaudeDark() throws {
+        try claude(dark: true)
+    }
+
+    @MainActor
+    func testCodexLight() throws {
+        try codex(dark: false)
+    }
+
+    @MainActor
+    func testCodexDark() throws {
+        try codex(dark: true)
+    }
+
+    @MainActor
+    private func claude(dark: Bool) throws {
+        try run(tab: "t-claude", harness: "Claude", mac: try Self.reported("claude"), pickModel: "Sonnet 5.5",
+                pickEffort: "high", message: "Fix the failing build", dark: dark)
+    }
+
+    @MainActor
+    private func codex(dark: Bool) throws {
+        try run(tab: "t-codex", harness: "Codex", mac: try Self.reported("codex"), pickModel: "GPT-6 Luna",
+                pickEffort: "high", message: "Fix the pricing page", dark: dark)
     }
 
     // MARK: The walk
