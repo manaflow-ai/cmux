@@ -49,7 +49,7 @@ public final class TerminalModel {
     public internal(set) var connectionState: TerminalConnectionState
     /// Says when a dropped connection may show its line (after 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// The one quiet status line by the composer: nil while attached and for
+    /// The one quiet status line, in the page's top toast (``pageNotice``): nil while attached and for
     /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
     /// showing its last frame meanwhile), then what is going on. Retry sits
     /// beside it (``reconnect``).
@@ -126,10 +126,10 @@ public final class TerminalModel {
     public internal(set) var chromeHidden = false
     /// Attachments are being sent; the composer waits.
     public internal(set) var isUploading = false
-    /// Why the last send with attachments failed (shown over the composer).
+    /// Why the last send with attachments failed (said in the page's top toast, ``pageNotice``).
     public internal(set) var attachmentError: String?
     /// The composer's text was not sent (the Mac is unreachable), or keys
-    /// typed meanwhile were dropped: shown over the composer until the
+    /// typed meanwhile were dropped: said in the page's top toast (``pageNotice``) until the
     /// person sends again or edits (termfix-r13 D5, T-INPUT-17).
     public internal(set) var composerNotice: String?
     @ObservationIgnored private var uploadTask: Task<Void, Never>?

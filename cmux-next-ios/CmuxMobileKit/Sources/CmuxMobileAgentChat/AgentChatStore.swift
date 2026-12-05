@@ -325,7 +325,7 @@ public final class AgentChatStore {
     }
     /// Every subagent seen, nested ones included, in start order.
     public private(set) var subagents: [AgentSubagent] = []
-    /// The newest refused intent, shown over the composer until the next send.
+    /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
     /// What the chat says when the Mac refused a send for this phone's Full-access setting
     /// (acpmux `remote.full_access_required`): the mobile host asks for it only for what makes a
@@ -414,7 +414,7 @@ public final class AgentChatStore {
     /// its rows stay on screen the whole time.
     @ObservationIgnored public let quietStatus: QuietStatusGate
 
-    /// The chat's one quiet status line by the composer: nil while live and for the first
+    /// The chat's one quiet status line, in its top toast (``pageNotice``): nil while live and for the first
     /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
     /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
     /// instead (``AgentChatLoadingState``).

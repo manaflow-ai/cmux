@@ -737,7 +737,7 @@ enum AgentChatGalleryFixtures {
                   events: prompt("t1", "Fix the flaky upload test") + [.retrying(attempt: 2, maxAttempts: 10, status: 529)], runningTurn: "t1"),
             .init(id: "retrying-unavailable", group: g, title: "Retrying an unreachable model: Model API unavailable, retrying…", status: .running,
                   events: prompt("t1", "Fix the flaky upload test") + [.retrying(attempt: 3, maxAttempts: 14, status: nil, busy: false)], runningTurn: "t1"),
-            .init(id: "client-error", group: g, title: "Client error over the composer",
+            .init(id: "client-error", group: g, title: "Client error in the top toast",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
                   draft: "Turn the relay off for this Mac.",
                   after: { store in store.clientError = "Couldn't reach Studio Mac. Your message is still in the composer." }),

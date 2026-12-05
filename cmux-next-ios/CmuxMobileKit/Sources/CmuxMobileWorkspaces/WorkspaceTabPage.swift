@@ -34,6 +34,12 @@ struct WorkspaceTabPage: View {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
                 }
+                // The chrome's insets settle after the first appearance (the top bar's inset follows
+                // the safe area, zero on a cold launch's first pass): the page notice sits under the
+                // bar's settled edge, never over it.
+                .onChange(of: context.safeAreaInsets) { _, insets in
+                    source.remember(insets, pageSize: context.pageSize)
+                }
         }
     }
 
@@ -107,7 +113,7 @@ struct WorkspaceTabPage: View {
     }
 
     /// A terminal tab's terminal face. Nothing is ever drawn over it: a shell the Mac says ended
-    /// shows its last screen, and the line by the composer says "Process exited" with Restart
+    /// shows its last screen, and the page's top toast says "Process exited" with Restart
     /// Shell Here, as the Mac's status line does (Aziz, 2026-12-03: "get rid of this shell
     /// completed completely, I should never see this").
     private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {

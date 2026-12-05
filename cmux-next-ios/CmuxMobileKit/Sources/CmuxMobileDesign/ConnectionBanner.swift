@@ -16,8 +16,17 @@ public struct ConnectionBannerState: Sendable, Hashable {
     public var actionTitle: String? = nil
     /// Stable identity so two Macs with the same state still refresh the banner.
     public var identity: String? = nil
+    /// The toast's accessibility identifier, for a page's own line (``page(_:symbol:spinner:id:action:)``).
+    public var elementID: String? = nil
+    /// Its button's accessibility identifier (nil: `connection.retry` or `connection.action`).
+    public var actionID: String? = nil
+    /// A reconnect the link keeps trying on its own: shown only once the link has been down for
+    /// ``LinkNoticeGrace/delay``. A hard failure (offline, signed out, a refusal) never waits.
+    public var waitsOutGrace = false
 
-    public static func reconnecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac) }
+    public static func reconnecting(to mac: String, identity: String? = nil) -> Self {
+        Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, waitsOutGrace: true)
+    }
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
     /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
     /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.
@@ -26,7 +35,9 @@ public struct ConnectionBannerState: Sendable, Hashable {
     }
     public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
     /// The first dial since launch: it never connected, so not "Reconnecting".
-    public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac) }
+    public static func connecting(to mac: String, identity: String? = nil) -> Self {
+        Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac, waitsOutGrace: true)
+    }
     /// The account's session was revoked: nothing reconnects until the person
     /// signs in again, which the banner's one button starts.
     public static let signedOut = Self(symbol: "person.crop.circle.badge.exclamationmark", showsSpinner: false,
@@ -41,6 +52,15 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// An application failure distinct from connection state.
     public static func failed(_ text: String, identity: String? = nil) -> Self {
         Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: text, identity: identity)
+    }
+
+    /// A page's own line in its screen's top toast (``PageNotice``): a terminal's connection, a send
+    /// that did not go, an attachment that failed. `id` keeps the line's accessibility identifier;
+    /// `action` is its one button (a nil title reads "Retry").
+    public static func page(_ text: String, symbol: String? = nil, spinner: Bool = false, id: String,
+                            action: (title: String?, id: String)? = nil) -> Self {
+        Self(symbol: spinner ? nil : symbol, showsSpinner: spinner, text: text, offersRetry: action != nil,
+             actionTitle: action?.title, identity: id, elementID: id, actionID: action?.id)
     }
 
     /// Gives a banner a stable owner without changing its copy. The owner keeps
@@ -94,6 +114,7 @@ public struct ConnectionBanner: View {
         .padding(.horizontal, 16)
         .accessibilityElement(children: action != nil ? .contain : .combine)
         .accessibilityAddTraits(.updatesFrequently)
+        .modifier(BannerIdentifier(id: state.elementID))
     }
 
     private var action: (() -> Void)? { state.offersRetry ? retry : nil }
@@ -153,7 +174,33 @@ public struct ConnectionBanner: View {
     private func actionButton(_ action: @escaping () -> Void) -> some View {
         Button(state.actionTitle ?? String(localized: "Retry"), action: action)
             .buttonStyle(.cmuxPressFill)
-            .accessibilityIdentifier(state.actionTitle == nil ? "connection.retry" : "connection.action")
+            .accessibilityIdentifier(state.actionID ?? (state.actionTitle == nil ? "connection.retry" : "connection.action"))
+    }
+}
+
+/// A page's line keeps its own accessibility identifier; a connection banner has none.
+private struct BannerIdentifier: ViewModifier {
+    let id: String?
+
+    func body(content: Content) -> some View {
+        if let id { content.accessibilityIdentifier(id) } else { content }
+    }
+}
+
+/// A page's own status for its screen's top toast (Aziz, 2026-12-04: "no reconnecting or
+/// mini-notifications should appear here in the composer bar, move everything to the top
+/// overlaying toast"): what it says (``ConnectionBannerState/page(_:symbol:spinner:id:action:)``),
+/// its one button's action, and what a dismissal clears (nil: it only hides until it changes).
+/// Shown by ``ConnectionToast``; never in a dock, so the composer and key row keep their height.
+public struct PageNotice {
+    public var state: ConnectionBannerState
+    public var action: (() -> Void)?
+    public var dismiss: (() -> Void)?
+
+    public init(_ state: ConnectionBannerState, action: (() -> Void)? = nil, dismiss: (() -> Void)? = nil) {
+        self.state = state
+        self.action = action
+        self.dismiss = dismiss
     }
 }
 #endif
