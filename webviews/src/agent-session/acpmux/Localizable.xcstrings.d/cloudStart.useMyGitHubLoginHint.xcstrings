@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStart.useMyGitHubLoginHint" : {
+      "comment" : "Agent pane: the tooltip of a Cloud start's Use my GitHub login button: what it shares, and where to turn it off",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud chats will use the GitHub login on this Mac. You can turn this off in Settings."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستستخدم محادثات السحابة تسجيل الدخول إلى GitHub على هذا الـ Mac. يمكنك إيقاف ذلك في الإعدادات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud razgovori će koristiti GitHub prijavu s ovog Maca. Možete to isključiti u Postavkama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-chats bruger GitHub-loginet på denne Mac. Du kan slå det fra i Indstillinger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-Chats verwenden das GitHub-Login dieses Macs. Du kannst das in den Einstellungen ausschalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los chats en la nube usarán el inicio de sesión de GitHub de este Mac. Puedes desactivarlo en Ajustes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les discussions Cloud utiliseront la connexion GitHub de ce Mac. Vous pouvez la désactiver dans les Réglages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chat Cloud useranno l'accesso GitHub di questo Mac. Puoi disattivarlo nelle Impostazioni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud チャットはこの Mac の GitHub ログインを使います。設定でオフにできます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែក Cloud នឹងប្រើការចូល GitHub នៅលើ Mac នេះ។ អ្នកអាចបិទវានៅក្នុងការកំណត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 채팅이 이 Mac의 GitHub 로그인을 사용합니다. 설정에서 끌 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-chatter bruker GitHub-påloggingen på denne Macen. Du kan slå det av i Innstillinger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czaty w chmurze będą używać logowania GitHub z tego Maca. Możesz to wyłączyć w Ustawieniach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os chats na nuvem usarão o login do GitHub deste Mac. Você pode desativar isso em Ajustes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облачные чаты будут использовать вход в GitHub с этого Mac. Это можно отключить в Настройках."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชท Cloud จะใช้การเข้าสู่ระบบ GitHub บน Mac เครื่องนี้ คุณปิดได้ในการตั้งค่า"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud sohbetleri bu Mac'teki GitHub girişini kullanır. Bunu Ayarlar'dan kapatabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хмарні чати використовуватимуть вхід у GitHub з цього Mac. Це можна вимкнути в Параметрах."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các cuộc trò chuyện Cloud sẽ dùng thông tin đăng nhập GitHub trên máy Mac này. Bạn có thể tắt trong Cài đặt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 聊天将使用这台 Mac 上的 GitHub 登录。你可以在设置中关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 聊天將使用這台 Mac 上的 GitHub 登入。你可以在設定中關閉。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -521,6 +521,38 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         githubStore: galleryGitHub,
       },
     },
+    "needs-github-use-my-login": {
+      note: "The start did not carry the person's own gh login (the opt-in is off): Use my GitHub login turns it on on this click and runs the same start again (RFD 0241).",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "seed.needs_github",
+          retryable: true,
+          githubLogin: "not_carried",
+          message: "Connect GitHub so the machine can clone manaflow-ai/cmux.",
+        },
+        onRetry: () => undefined,
+        githubStore: galleryGitHub,
+        onUseMyGitHubLogin: async () => true,
+      },
+    },
+    "needs-github-login-policy-off": {
+      note: "Use my GitHub login clicked, but a team or device policy keeps it off: the card says so and does not retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "seed.needs_github",
+          retryable: true,
+          githubLogin: "not_carried",
+          message: "Connect GitHub so the machine can clone manaflow-ai/cmux.",
+        },
+        onRetry: () => undefined,
+        githubStore: galleryGitHub,
+        onUseMyGitHubLogin: async () => false,
+      },
+    },
     "chat-starting-here": {
       note: "A chat is already starting in this tab (unavailable_now): Open a new Cloud chat carries the same prompt and folder there.",
       props: {

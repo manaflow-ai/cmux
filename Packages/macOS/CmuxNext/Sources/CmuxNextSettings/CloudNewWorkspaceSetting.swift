@@ -43,6 +43,13 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
+    /// A Cloud start card's Use my GitHub login, on the person's own click: turns the opt-in on in their
+    /// settings file, then answers whether it counts now (a team or device policy that turns it off still wins).
+    @MainActor public static func turnOnUseMyGitHubLogin(_ settings: SettingsController) async -> Bool {
+        do { try await settings.set(.bool(true), at: useMyGitHubLoginPath) } catch { return false }
+        return useMyGitHubLogin(settings)
+    }
+
     /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file leaves it
     /// on and `effective` says off. RFD 0241 tells the two apart (`policy_off` versus `off`): both remove a carried
     /// login, and Settings names which one did.
