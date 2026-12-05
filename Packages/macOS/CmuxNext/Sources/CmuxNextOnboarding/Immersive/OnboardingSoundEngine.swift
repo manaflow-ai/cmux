@@ -593,9 +593,12 @@ private nonisolated final class AudioEngineBox: Sendable {
     }
 
     func install(_ next: sending AVAudioEngine, generation: UInt64) {
+        // Strict region checking cannot see that a captured `sending` value stays disconnected inside `withLock`.
+        // crash-allow: `next` is sent in with no other owner and is only used under the lock after this move.
+        nonisolated(unsafe) let incoming = next
         slot.withLock { state in
             state.engine?.stop()
-            state.engine = next
+            state.engine = incoming
             state.generation = generation
         }
     }

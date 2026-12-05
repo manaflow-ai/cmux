@@ -58,7 +58,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("needs.", runs_on)
         # The archive must land on an Xcode 27 Mac: plain cmux-mac took 26.6-only Macs.
         self.assertTrue(runs_on.rstrip("} ").endswith(
-            "|| vars.CI_OVERFLOW_MAC || fromJSON('[\"cmux-mac\",\"xcode-27.2\"]')"), runs_on)
+            "|| fromJSON('[\"cmux-mac\",\"xcode-27.2\"]')"), runs_on)
         self.assertIn("!cancelled()", archive["if"])
 
 

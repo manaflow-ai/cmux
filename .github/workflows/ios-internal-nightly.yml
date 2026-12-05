@@ -111,11 +111,13 @@ jobs:
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
     # The archive states what it needs, cmux-mac and xcode-27.2, and the fleet scheduler (cmuxterm-hq build-fleet
     # internal/sched grant.go: GrantMac, Mac.canRun) places it on a Mac that has that Xcode, at the job's own size.
+    # It asks for xcode-27.2, not plain cmux-mac: plain cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s),
+    # where "Pin Xcode 27" fails (no INTERNAL build shipped after 08:16Z 11-25).
     # A picker job used to read the runner list first (scripts/ci/ios_internal_runner.py) to prefer the dedicated
     # minis, else a Blacksmith Mac when no runner carried Xcode 27; every archive on 2026-12-05 ran on this label
     # set anyway (runs 47540729803, 47538464473, 47536600225), so the pick cost a Linux job and its queue for no
-    # change (CI v2 R2, RFD 0106 steps 8-9). vars.CI_OVERFLOW_MAC stays the operator's switch.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || fromJSON('["cmux-mac","xcode-27.2"]') }}
+    # change (CI v2 R2, RFD 0106 steps 8-9).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
