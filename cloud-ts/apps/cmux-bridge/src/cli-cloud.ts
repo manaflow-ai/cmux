@@ -2,6 +2,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
 import { newId } from "@cloud-ts/protocol";
+import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
@@ -204,6 +205,21 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
   } catch (e) {
     if (!(e instanceof CloudError && e.noRoute)) out.plan = "unknown";
     else out.plan = "no plans on this backend";
+  }
+  // What the backend offers this person, as the backend says it: nothing here carries a table of sizes or limits.
+  try {
+    const caps = await c.client.call<Capabilities>("GET", "/v1/capabilities");
+    out.capabilities = {
+      sizes: caps.sizes.filter((x) => x.allowed).map((x) => x.id),
+      default_size: caps.defaultSize,
+      largest_size: caps.largestSize,
+      agents: caps.harnesses.map((h) => h.id),
+      caps: caps.caps,
+      features: caps.features,
+    };
+    if (caps.plan.enforced) out.plan = caps.plan.planId ?? (caps.plan.cloud ? "cloud" : "no cloud machines");
+  } catch {
+    // A backend without the route: the plan and admission lines below say what is known.
   }
   try {
     await admit(c, { size });
