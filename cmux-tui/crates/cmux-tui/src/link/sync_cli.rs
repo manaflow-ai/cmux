@@ -1370,6 +1370,11 @@ const SOURCE_FOLDER_MISSING: &str = "source_folder_missing";
 #[derive(Debug)]
 struct SourceFolderMissing(PathBuf);
 
+/// The [`SOURCE_FOLDER_MISSING`] refusal for `local`, as a push of a deleted folder answers it.
+pub(super) fn source_folder_missing(local: &Path) -> anyhow::Error {
+    SourceFolderMissing(local.to_owned()).into()
+}
+
 impl std::fmt::Display for SourceFolderMissing {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
