@@ -108,9 +108,9 @@ const readerScrolls: Play = async (ctx) => {
   const box = ctx.document.querySelector(tick(4))?.getBoundingClientRect();
   const at = { clientX: (box?.left ?? 0) + 2, clientY: (box?.top ?? 0) + 2 };
   // The wheel comes from where the pointer rests; a later jiggle at that same spot must not bring the card back.
-  ctx.find({ selector: ".acpmux-scroll" }).dispatchEvent(
-    new view.WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true, ...at }),
-  );
+  ctx
+    .find({ selector: ".acpmux-scroll" })
+    .dispatchEvent(new view.WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true, ...at }));
   await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-minimap__card"), { capMs: 1500 });
   ctx.document.querySelector(tick(4))?.dispatchEvent(new view.PointerEvent("pointermove", { bubbles: true, ...at }));
   await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-minimap__card"), { capMs: 300 });

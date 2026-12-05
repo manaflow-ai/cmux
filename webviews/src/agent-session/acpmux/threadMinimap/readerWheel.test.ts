@@ -37,7 +37,11 @@ test("a pinch or a sideways wheel leaves the card", () => {
 test("the rail's own wheel (its list or strip) keeps the card following the pointer", () => {
   const scroller = new EventTarget();
   let hidden = 0;
-  hideOnReaderWheel(scroller, () => (hidden += 1), () => true);
+  hideOnReaderWheel(
+    scroller,
+    () => (hidden += 1),
+    () => true,
+  );
   scroller.dispatchEvent(wheel({ deltaY: 40 }));
   expect(hidden).toBe(0);
 });
