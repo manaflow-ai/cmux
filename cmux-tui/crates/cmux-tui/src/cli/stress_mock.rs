@@ -800,7 +800,7 @@ impl Link {
     }
 
     /// A connection that is still open, made again after the app went away; None once `done`.
-    async fn live(&self, done: &dyn Fn() -> bool) -> Option<Arc<acpmux::client::Client>> {
+    async fn live(&self, done: &(dyn Fn() -> bool + Sync)) -> Option<Arc<acpmux::client::Client>> {
         let mut held = self.client.lock().await;
         if let Some(client) = held.as_ref().filter(|c| !c.is_closed()) {
             return Some(client.clone());

@@ -126,13 +126,15 @@ pub(super) async fn clear(target: &Target) -> Result<Value, String> {
     // stayed live on the build's `codex` harness.
     let mut chats: std::collections::BTreeSet<String> =
         seated_sessions(&state).into_iter().collect();
-    chats.extend(rig_sessions(&link.within(CLEAR_WAIT).await?, target).await?);
+    let client = link.within(CLEAR_WAIT).await?;
+    chats.extend(rig_sessions(&client, target).await?);
     for session in &chats {
         if end_chat_on(&link, session).await {
             ended += 1;
         }
     }
-    let left = rig_sessions(&link.within(CLEAR_WAIT).await?, target).await?;
+    let client = link.within(CLEAR_WAIT).await?;
+    let left = rig_sessions(&client, target).await?;
     if stuck.is_empty() && left.is_empty() {
         let _ = std::fs::remove_file(target.state_file());
         let _ = std::fs::remove_dir_all(target.projects());
