@@ -4,7 +4,7 @@ import UIKit
 /// One row of a `TGListView`. The list asks for the row's exact height before it places it
 /// (never an estimate), and for a content view only while the row is near the viewport.
 @MainActor
-protocol TGListItem: AnyObject {
+protocol TGListItem: AnyObject, Sendable {
     var id: String { get }
     /// Changes when what the row draws changes.
     var revision: Int { get }
@@ -292,7 +292,8 @@ final class TGListView: UIView, UIScrollViewDelegate {
         var jump = false
         // The reader is on the newest row (or the rows do not fill the screen yet): it stays on the near inset.
         var followsNewest = false
-        func surviving(_ node: Node) -> Int? { orderChanged ? indexByID[node.item.id] : (node.index < newItems.count ? node.index : nil) }
+        let newCount = newItems.count
+        func surviving(_ node: Node) -> Int? { orderChanged ? indexByID[node.item.id] : (node.index < newCount ? node.index : nil) }
         func hold(_ node: Node, index: Int, far: Bool) {
             anchorIndex = index
             if far {
