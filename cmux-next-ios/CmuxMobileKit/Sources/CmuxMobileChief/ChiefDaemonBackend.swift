@@ -160,10 +160,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var attachmentBytes: [String: Data] = [:]
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
-        /// The newest page read when the session connects, the size of the store's first page.
+        /// The newest page read when the session connects: a Mac page, the most either newest-page
+        /// read after `.connected` asks for (the store's first page, 50, and ChiefHistorySync's, 100).
         static let firstPage = ConversationStore.macPageSize
-        /// That page's messages and the `rev` it was read at: the store's first page, once, while no
-        /// change came after it (a page older than an event the store applied would undo the event).
+        /// That page's messages and the `rev` it was read at. It answers each newest-page read of up to
+        /// `firstPage` messages while no change came after it: the conversation is then exactly that
+        /// page's state, and an older page would undo an event the store already applied.
         private var openingPage: (rev: UInt64, messages: [[String: Any]])?
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
@@ -378,16 +380,15 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
 
         func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
             let id = try await resolve()
-            // The opening page serves one first page at most, and only while it is current.
-            let opening = openingPage
-            openingPage = nil
+            // A change came after the opening page: it is old.
+            if let opening = openingPage, opening.rev != rev { openingPage = nil }
             let objects: [[String: Any]]
             if let beforeSeq {
                 let page = try await call("conversation-history", ["conversation": id, "before_seq": beforeSeq, "limit": min(500, max(1, limit))])
                 objects = page["messages"] as? [[String: Any]] ?? []
-            } else if let opening, opening.rev == rev, limit == Self.firstPage {
+            } else if let opening = openingPage, limit <= Self.firstPage {
                 // The page read with `subscribe` as the session connected, and no change came after it.
-                objects = opening.messages
+                objects = Array(opening.messages.suffix(max(1, limit)))
             } else {
                 let snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": min(500, max(1, limit))])
                 // Not the event cursor: this page goes to whoever asked (a
