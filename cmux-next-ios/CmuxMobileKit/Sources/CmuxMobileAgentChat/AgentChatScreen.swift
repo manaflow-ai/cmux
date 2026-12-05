@@ -158,6 +158,29 @@ public final class AgentChatSurface {
         editingEarlier = EarlierPromptEdit(turnID: turn.id, throughSeq: seq, original: turn.prompt)
     }
 
+    /// The picker's other agents and what a pick of one does: before the first message it becomes
+    /// the chat's agent (the first message starts it); in a started chat it opens a new chat on it
+    /// beside this one, when the tab can (a pushed chat outside a workspace lists only its own).
+    func agentSwitch(_ store: AgentChatStore) -> ChatAgentSwitch? {
+        if store.newChatHarness != nil, !store.hasTurns {
+            return ChatAgentSwitch(agents: store.harnessChoices, opensNewChat: false) { [store] harness, model in
+                store.setHarness(harness, model: model)
+            }
+        }
+        guard let newChat = tabActions?.newChat else { return nil }
+        return ChatAgentSwitch(agents: store.harnessChoices, opensNewChat: true) { harness, model in
+            newChat(AgentChatStart(harness: harness, model: model == "default" ? nil : model))
+        }
+    }
+
+    /// Reads the Mac's agents into `store` while the chat shows (``AgentChatTabActions/agents``).
+    func readAgents(into store: AgentChatStore) async {
+        guard let agents = tabActions?.agents else { return }
+        for await list in agents() where !list.isEmpty {
+            if store.harnessChoices != list { store.harnessChoices = list }
+        }
+    }
+
     /// A cmux command typed in the composer (`/status`, `/fork`, `/continue [harness]`): run
     /// here; nil when it ran (or opened its screen), else the refusal to show (the draft stays).
     func run(_ command: CmuxSlashCommand, args: String, store: AgentChatStore) async -> String? {
@@ -556,6 +579,9 @@ public struct AgentChatTranscript: View {
     let store: AgentChatStore
     @Bindable var surface: AgentChatSurface
     var topInset: CGFloat?
+    /// The bottom edge of the chrome over the transcript when `topInset` adds spacing under it:
+    /// where the scroll indicator starts (`ScrollIndicatorEdges`).
+    var chromeBottom: CGFloat?
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
@@ -571,11 +597,13 @@ public struct AgentChatTranscript: View {
     /// `topInset` for the status bar. The tab's accessory draws the bottom
     /// stack; the transcript places itself above it from the keyboard
     /// layout guide and the stack's reported size. `bottomInset` is unused
-    /// (kept for source compatibility). `onUserScroll` receives finger travel
-    /// while the user drags (positive = finger down).
+    /// (kept for source compatibility). `chromeBottom`: the tab chrome's bottom edge, where the
+    /// scroll indicator starts, when `topInset` adds spacing under it. `onUserScroll` receives
+    /// finger travel while the user drags (positive = finger down).
     public init(store: AgentChatStore, surface: AgentChatSurface, topInset: CGFloat? = nil, bottomInset: CGFloat? = nil,
-                onUserScroll: ((CGFloat) -> Void)? = nil) {
+                chromeBottom: CGFloat? = nil, onUserScroll: ((CGFloat) -> Void)? = nil) {
         self.init(store: store, surface: surface, placement: .external, topInset: topInset, onUserScroll: onUserScroll)
+        self.chromeBottom = chromeBottom
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, placement: ChatDockPlacement, topInset: CGFloat? = nil,
@@ -616,7 +644,7 @@ public struct AgentChatTranscript: View {
                 isEmpty: !store.hasTurns, store: store, configureRows: configureRows, empty: empty, dock: dock, jump: jump)
         } else {
             ChatTranscriptRepresentable(
-                placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
+                placement: placement, surface: surface, topInset: topInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
                 isEmpty: !store.hasTurns, store: store, configureRows: configureRows, empty: empty, dock: dock, jump: jump)
         }
     }
@@ -667,6 +695,8 @@ public struct AgentChatTranscript: View {
         }
         // The chat's bookmarks and pins, read once it shows; a chat that closes stops reading aloud.
         .task { store.showBookmarks() }
+        // The Mac's agents for the picker of a started chat (an empty tab's picker reports them).
+        .task { await surface.readAgents(into: store) }
         // The chat left the screen (not a page pushed over it, such as Session Info): what it
         // was reading stops.
         .onDisappear { if surface.parityRoute == nil { ChatReadAloud.shared.stopIfReading(chat: store.summary.id) } }
@@ -886,7 +916,9 @@ public struct AgentChatBottomStack: View {
                                  cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
-                                 })
+                                 },
+                                 agentSwitch: surface.agentSwitch(store),
+                                 fork: store.hasTurns ? surface.tabActions?.forkTo : nil)
                         .layoutValue(key: TakesStackRoom.self, value: true)
                         .transition(.opacity)
                 }
@@ -962,6 +994,12 @@ public struct AgentChatBottomStack: View {
 /// Hands its animated height to `report` on every frame it is drawn (an
 /// animatable modifier's body runs once per animation frame with the
 /// interpolated value).
+///
+/// `report` runs inside SwiftUI's graph update. It may set values and mark views for layout;
+/// it must never lay a view out or commit or flush a `CATransaction`: on a display-link frame
+/// no transaction is open there, so a commit is the outermost one, lays the window out at once,
+/// and a hosting view rendered mid-update aborts (`AG::precondition_failure`,
+/// `DrawnStackHeightCommitTests`).
 nonisolated struct DrawnHeightReporter: ViewModifier, Animatable {
     var height: CGFloat
     let report: @MainActor (CGFloat) -> Void

@@ -34,6 +34,9 @@ public struct TabsView<Source: TabsDataSource>: View {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
+                        // The window controls' corner on iPad (an iPhone app in a window): the top
+                        // row starts past it, as a navigation bar's leading items do.
+                        .environment(\.tabsKitLeadingCorner, full.containerCornerInsets.topLeading)
                 }
                 .ignoresSafeArea()
             }
@@ -72,6 +75,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.tabsKitLeadingCorner) private var leadingCorner
     /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
     /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
@@ -147,7 +151,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var gridBottom: CGFloat = 0
     private var gridSafeTop: CGFloat { max(safeTop, gridTop) }
     private var gridSafeBottom: CGFloat { max(safeBottom, gridBottom) }
-    @State private var overviewPosition = ScrollPosition(y: 0)
+    /// The grid's scroll position. A point is the layout's offset (0 at the top): the scroll view
+    /// measures it from below its insets, the bars' bands (`OverviewLayout.topEdgeBand`), not as
+    /// its raw content offset.
+    @State private var overviewPosition = ScrollPosition(edge: .top)
     @State private var menuExpanded = false
     @State private var menuContent = false
     /// The page menu's rows, built when the menu opens (CMUX-15). Built in `body`, every
@@ -188,7 +195,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var toolbarLayout: ToolbarLayout {
         ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
-                           noBack: activeTab?.features.contains(.history) != true)
+                           noBack: activeTab?.features.contains(.history) != true, leadingCorner: leadingCorner)
     }
 
     var body: some View {
@@ -214,10 +221,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             pageLayer
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
-                // The grid's bottom bar stays on top of it: a page zooming into
-                // a card that reaches the bar covered (+) and the count
-                // (cmux-next re-audit 3 #11).
-                .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
+                // Into the grid's bars it fades as the scroll edge softens the grid's own cards:
+                // the active card scrolled under the top row or the bottom bar goes soft like its
+                // neighbours, and a page zooming into a card that reaches the bar leaves (+) and
+                // the count on top (cmux-next re-audit 3 #11). A cut-out band here drew a hard
+                // line through the active card at the bar (Aziz, 2026-12-05).
+                .mask { PageEdgeFade(layout: overviewLayout, shown: overviewShown) }
 
             if chrome.editing {
                 source.editingBackground(addressEditing)
@@ -237,6 +246,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         source.accessory(for: tab, context: contentContext(for: tab.id))
+                            // On the row's own views, not on the full-screen frame below: there,
+                            // `accessibilityHidden(false)` made the frame an unlabeled full-screen
+                            // element whenever the row is empty (a terminal tab, whose key row and
+                            // composer are its page's), drawn over the page, and it answered every
+                            // accessibility hit test: VoiceOver could not reach the terminal's dock.
+                            .accessibilityHidden(!isActive)
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
@@ -244,7 +259,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .frame(width: size.width, height: size.height)
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
-                    .accessibilityHidden(!isActive)
                 }
             }
 
@@ -367,6 +381,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // closed) is offered as a static card too, so it rides the reflow
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
+            // A tab the New Tab menu just made (its own field may already hold the keyboard).
+            let madeByNewTab = old != nil && old == newTabPickedFrom
             if let new {
                 let viewID = tabs.first { $0.id == new }?.viewID ?? new
                 StripProbe.note { log, now in
@@ -384,7 +400,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if parkedOnNewTab { leaveNewTabPage() }
             // A new browser tab opens with its address field up, as Safari's does.
-            if let new, zoomState.phase == .page, source.takeAddressEditingRequest(for: new) { beginEditing() }
+            let opensAddress = new.map { zoomState.phase == .page && source.takeAddressEditingRequest(for: $0) } ?? false
+            // Another tab is the page now: the keyboard of the one that left goes with it, by
+            // every route (a swipe, a chip, the quick slide, a link or notification that opens a
+            // tab), as Safari's does (`TabSwitchKeyboard`). A tab the New Tab menu made keeps the
+            // keyboard its own field raises (I24); the page left then lets its own go (a streamed
+            // page that is no longer the active one).
+            if TabSwitchKeyboard.leavingPageLetsGo(hadActive: old != nil, onPage: zoomState.phase == .page,
+                                                   editingAddress: chrome.editing, opensAddress: opensAddress,
+                                                   madeByNewTab: madeByNewTab) {
+                endPageEditing()
+            }
+            if opensAddress { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
@@ -1104,22 +1131,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private func syncQuickPreviews(_ plan: QuickPreviewPlan) {
-        let page = plan.layout.page, card = plan.layout.card
+        let page = plan.layout.page
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
-            // The page at its full size scaled into the card, as the swipe's neighbours draw it. The
-            // scale is fixed here, not read from a `GeometryReader` (`ScaledContent`): drawn off
-            // screen that way, agent and terminal stills came out one flat colour (fleet run
-            // dc5753fe, 2026-12-03).
-            let scale = page.width > 0 ? card.width / page.width : 1
-            return AnyView(source.card(for: tab)
+            // The page at its full size, as the swipe's neighbours draw it; the still scales it into
+            // the card (`TabsKitStill`), so nothing in it is laid out at the card's size.
+            AnyView(source.card(for: tab)
                 .environment(\.tabsKitCardPageSize, page)
                 .environment(\.tabsKitFrozenPreview, true)
                 .frame(width: page.width, height: page.height, alignment: .top)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: card.width, height: card.height, alignment: .topLeading)
                 .clipped()
             .background(Color(uiColor: .systemBackground))
             .environment(\.colorScheme, scheme)
@@ -1440,22 +1462,15 @@ struct DormantGate<Content: View>: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.dormant && rhs.dormant }
 }
 
-/// A mask showing everything but the grid's bottom bar, as far as the
-/// bar's controls have faded in (`shown`, 0 on the page, 1 on the grid).
-struct BarCutout: View {
-    var bar: CGRect
+/// The live page's mask: all of it on the page; toward the grid (`shown`, 0 on the page, 1 on
+/// the grid) it fades into the top row and the bottom bar (`OverviewLayout.pageAlpha`).
+struct PageEdgeFade: View {
+    var layout: OverviewLayout
     var shown: Double
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-            Rectangle()
-                .frame(width: bar.width, height: bar.height + 16)
-                .offset(x: bar.minX, y: bar.minY - 8)
-                .opacity(min(1, max(0, shown)))
-                .blendMode(.destinationOut)
-        }
-        .compositingGroup()
+        LinearGradient(stops: layout.pageFadeStops(shown: shown).map { Gradient.Stop(color: .black.opacity($0.alpha), location: $0.location) },
+                       startPoint: .top, endPoint: .bottom)
     }
 }
 #endif
