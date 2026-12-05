@@ -1,13 +1,13 @@
 import Foundation
 
 /// What the person set that hostd hears on its stdin: iPhones browsing this Mac's folders (hostd's `folders`
-/// link service) and whether the person is at this Mac (hostd's `presence`, CMUX-2252). The app only carries
+/// link service) and when an agent's ask rings the phone (hostd's `presence`, CMUX-2252). The app only carries
 /// them; which folders a phone may list and open, and how an ask's push reads, stay in hostd.
 struct MobileHostSwitches {
     /// `mobile.phoneFolderAccess` (on by default).
     var phoneFolderAccess = true
-    /// The last `presence` line; none until the app knows (hostd then rings every ask, as before).
-    var presenceLine: Data?
+    /// `mobile.phoneAlerts` is `always` (off by default: the phone rings only while the person is away).
+    var ringsAlways = false
 }
 
 extension MobileHostSupervisor {
@@ -20,19 +20,17 @@ extension MobileHostSupervisor {
         process?.send(MobileHostLaunch.phoneFolderAccessLine(enabled: enabled))
     }
 
-    /// Whether the person is at this Mac and whether their `mobile.phoneAlerts` is `always`: kept for each new hostd
-    /// and sent to the running one when it changes. Away, or always, an agent's ask rings the phone; at the Mac it
-    /// goes quiet.
-    public func setPresence(away: Bool, ringsAlways: Bool) {
-        let line = MobileHostLaunch.presenceLine(away: away, ringsAlways: ringsAlways)
-        guard line != switches.presenceLine else { return }
-        switches.presenceLine = line
-        process?.send(line)
+    /// Whether the person's `mobile.phoneAlerts` is `always`: kept for each new hostd and sent to the running one
+    /// when it changes. Always, every agent's ask rings the phone; else it goes quiet while the person is at the Mac.
+    public func setPhoneAlerts(ringsAlways: Bool) {
+        guard ringsAlways != switches.ringsAlways else { return }
+        switches.ringsAlways = ringsAlways
+        process?.send(MobileHostLaunch.phoneAlertsLine(ringsAlways: ringsAlways))
     }
 
     /// The switches for a new hostd, sent right after the site-data switch, before its token.
     func sendSwitches(to child: MobileHostProcess) {
-        if let line = switches.presenceLine { child.send(line) }
+        child.send(MobileHostLaunch.phoneAlertsLine(ringsAlways: switches.ringsAlways))
         child.send(MobileHostLaunch.phoneFolderAccessLine(enabled: switches.phoneFolderAccess))
     }
 }

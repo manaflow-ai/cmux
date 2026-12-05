@@ -25,11 +25,11 @@ import Foundation
 final class BrowserDesignModeController {
     private weak var services: AppServices?
     private let script = BrowserDesignModeScript()
-    let strings = BrowserDesignModeStrings()
+    private let strings = BrowserDesignModeStrings()
     /// What each tab (by tab key) already sent, so a scroll or a repaint sends nothing.
-    private(set) var cards: [String: BrowserDesignModeCards] = [:]
-    /// The guides Measure keeps per page (BrowserDesignModeController+Measure.swift).
-    var measureGuides = BrowserMeasureGuides()
+    private var cards: [String: BrowserDesignModeCards] = [:]
+    /// Measure over design mode (CMUX-2253): its Copy for Agent cards go where picks go (``deliver(_:from:key:)``).
+    private let measure = BrowserMeasure()
     private lazy var picks = BrowserPickAnnotations(relay: services?.agentTabs.paneShared.viewerAnnotations)
     /// The comment threads sent from picks, keyed by card id; each change is drawn on its pick's page.
     private lazy var threads: BrowserCommentThreads = {
@@ -68,7 +68,8 @@ final class BrowserDesignModeController {
     /// A design mode message from `page` (`BrowserTabIntent.designMode`).
     func receive(_ message: Data, from page: any BrowserTab) {
         guard let services, let key = services.cache.key(of: page) else { return }
-        if measure(message, from: page, key: key) { return }
+        if measure.handle(message, from: page, overDesignMode: cards[key] != nil, give: { [weak self] in self?.deliver([$0], from: page, key: key) },
+                          failed: { [weak self] in self?.notice(self?.strings.couldNotStart ?? "", key) }) { return }
         if BrowserDesignModeCards.isExitRequest(message) {
             if let entry = services.cache.existingBrowser(key), entry.state.modes.designMode { toggle(entry, key: key) }
             return
@@ -97,7 +98,7 @@ final class BrowserDesignModeController {
     /// window first (Home on the left, the page on the right), else to the workspace's last-used agent
     /// chat, with its element's crop. A variation pick is sent to Home at once through a304's
     /// `home.sendMessage`; other highlights wait in the composer.
-    func deliver(_ made: [BrowserDesignModeCard], from page: any BrowserTab, key: String) {
+    private func deliver(_ made: [BrowserDesignModeCard], from page: any BrowserTab, key: String) {
         guard let services else { return }
         let home = HomeNativeTranscriptView.shown(in: page.contentView.window).flatMap { $0.canAttach ? $0 : nil }
         let near = home == nil ? self.chat(near: key) : nil, chat = near?.view
@@ -258,7 +259,7 @@ extension BrowserDesignModeController {
         }
     }
 
-    func notice(_ text: String, _ key: String) {
+    private func notice(_ text: String, _ key: String) {
         services?.cache.existingBrowser(key)?.state.showNotice(text)
     }
 

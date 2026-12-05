@@ -1,3 +1,4 @@
+import AppKit
 public import CmuxNextBrowserCore
 public import CoreGraphics
 public import Foundation
@@ -149,5 +150,40 @@ public nonisolated struct BrowserMeasureGuides: Sendable, Equatable {
         guard let url, let host = url.host()?.lowercased() else { return nil }
         let path = url.path().isEmpty ? "/" : url.path()
         return host + (url.port.map { ":\($0)" } ?? "") + path
+    }
+}
+
+/// The app's side of Measure over design mode: starts it when design mode's dock asks, ends it on
+/// Escape, keeps each page's guides while the app runs, and hands Copy for Agent's card on.
+@MainActor
+public final class BrowserMeasure {
+    private var guides = BrowserMeasureGuides()
+
+    public init() {}
+
+    /// Handles `message` from `page` when it is Measure's or asks for Measure; false for design mode's own.
+    /// - Parameters:
+    ///   - overDesignMode: Whether design mode is on in the page; Measure starts only over it.
+    ///   - give: Takes Copy for Agent's card where design mode's picks go.
+    ///   - failed: Runs when the page refused Measure.
+    public func handle(_ message: Data, from page: any BrowserTab, overDesignMode: Bool,
+                       give: (BrowserDesignModeCard) -> Void, failed: @escaping @MainActor () -> Void) -> Bool {
+        if BrowserMeasureScript.isRequest(message) {
+            guard overDesignMode else { return true }
+            let kept = guides.guides(for: page.state.url)
+            Task { [weak page] in
+                do { try await page?.startMeasure(guides: kept) } catch { failed() }
+            }
+            return true
+        }
+        guard let said = BrowserMeasureScript.message(message, pageURL: page.state.url) else { return false }
+        switch said {
+        case .off: Task { [weak page] in await page?.stopMeasure() }
+        case .copy(let card): give(card)
+        case .snap: NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        case .guides(let kept): guides.keep(kept, for: page.state.url)
+        case .dock: break
+        }
+        return true
     }
 }

@@ -7,11 +7,10 @@ extension MobileHostLaunch {
         Data("{\"type\":\"folder_access\",\"enabled\":\(enabled)}\n".utf8)
     }
 
-    /// Where the person is, for an agent's ask on the phone (CMUX-2252), exactly
-    /// `{"type":"presence","away":true,"phone_alerts":"when_away"}` (or `false`; `"always"` with `ringsAlways`, the
-    /// person's `mobile.phoneAlerts` `always`) and a newline.
-    static func presenceLine(away: Bool, ringsAlways: Bool) -> Data {
-        let alerts = ringsAlways ? "always" : "when_away"
-        return Data("{\"type\":\"presence\",\"away\":\(away),\"phone_alerts\":\"\(alerts)\"}\n".utf8)
+    /// The person's `mobile.phoneAlerts` for an agent's ask on the phone (CMUX-2252), exactly
+    /// `{"type":"phone_alerts","phone_alerts":"when_away"}` (`"always"` with `ringsAlways`) and a newline. hostd
+    /// itself reads whether the person is at this Mac (cmux-mobile-host `presence.rs`).
+    static func phoneAlertsLine(ringsAlways: Bool) -> Data {
+        Data("{\"type\":\"phone_alerts\",\"phone_alerts\":\"\(ringsAlways ? "always" : "when_away")\"}\n".utf8)
     }
 }

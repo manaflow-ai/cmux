@@ -81,7 +81,7 @@ pub struct Classifier {
     places: Option<Arc<Places>>,
     /// Each session's asks still open, as pushed (`presence.rs`): they ring when the person leaves the Mac.
     open_asks: HashMap<String, Vec<NotifyEvent>>,
-    /// Where the person is (`presence::current` when unset; a test's own).
+    /// Where the person is (`presence::sense` when unset; a test's own).
     presence: Option<fn() -> crate::presence::Presence>,
 }
 
@@ -291,7 +291,7 @@ impl Classifier {
                     .filter(|t| !t.is_empty());
                 event.state = Some("waiting".into());
                 // Quiet while the person is at the Mac; kept to ring when they leave with it still open.
-                let alert = self.presence.map_or_else(crate::presence::current, |now| now()).alert();
+                let alert = self.presence.map_or_else(crate::presence::sense, |now| now()).alert();
                 event.alert = Some(alert.into());
                 if alert == crate::presence::QUIET {
                     self.keep_open(session_id, &event);
@@ -393,6 +393,11 @@ impl Classifier {
         if asks.len() > OPEN_ASKS_PER_SESSION {
             asks.remove(0);
         }
+    }
+
+    /// Whether an ask that went out quiet is still open (the push watch then keeps the deadline of `presence::until_away`).
+    pub fn has_open_asks(&self) -> bool {
+        !self.open_asks.is_empty()
     }
 
     /// The asks still open, to ring once now that the person left the Mac: each under its own event id
@@ -556,7 +561,11 @@ impl Reporter {
 
     /// Sends one event in the background.
     pub fn send(&self, event: NotifyEvent) {
-        let event = stamped(event, crate::presence::current());
+        let event = if crate::presence::is_ask(&event.kind) && event.alert.is_none() {
+            stamped(event, crate::presence::sense())
+        } else {
+            event
+        };
         if !self.wants(&event.kind) {
             return tracing::debug!(kind = event.kind, "push skipped: no phone wants it");
         }
@@ -728,6 +737,10 @@ async fn watch_once(
     loop {
         let due = classifier.next_due();
         let deadline = waiting.next_deadline();
+        // An ask went out quiet and is still open: read again when the person would count as away (one deadline).
+        let away_check = classifier
+            .has_open_asks()
+            .then(|| crate::presence::until_away().unwrap_or(std::time::Duration::ZERO));
         let message = tokio::select! {
             message = source.next() => message,
             changed = async {
@@ -748,6 +761,16 @@ async fn watch_once(
                     }
                     was = now;
                 }
+                continue;
+            }
+            () = async {
+                match away_check {
+                    Some(after) => tokio::time::sleep(after).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                // A change reaches the presence branch above, which rings the open asks.
+                crate::presence::sense();
                 continue;
             }
             () = async {

@@ -1,24 +1,32 @@
-//! Asks find the person where they are (CMUX-2252, PROTOCOL.md "Push notifications (API 0.14.0)").
+//! Asks find the person where they are (CMUX-2252, PROTOCOL.md "Quiet asks while the person is at the Mac").
 //!
 //! With many agents at work the phone rang for every question and permission even while the person sat at
-//! the Mac, where the same ask already showed. The app tells hostd whether the person is at this Mac
-//! (`{"type":"presence","away":bool,"phone_alerts":"when_away"|"always"}` on stdin; `AskPresence` in the
-//! app: away when the screen is locked or asleep, the Mac sleeps, or no input came for two minutes), and
-//! each ask's push says how the phone shows it:
+//! the Mac, where the same ask already showed. hostd reads whether the person is at this Mac itself, in
+//! process and only when an ask needs it: away while the screen is locked or no input came for
+//! [`IDLE_LIMIT`] (the window server's `CGSSessionScreenIsLocked` and seconds since the last input event,
+//! the same reads as acpmux's `mac_lock.rs` and computer use's idle clock), and as the Mac goes to sleep
+//! (the app's `going_offline` `sleep`). The app sends only the person's `mobile.phoneAlerts`
+//! (`{"type":"phone_alerts","phone_alerts":"when_away"|"always"}` on stdin). Each ask's push says how the
+//! phone shows it:
 //!
 //! - `alert: "quiet"` while the person is at the Mac: the phone keeps the ask in Notification Center and its
 //!   Needs-you list, with no sound and no banner (`interruption-level: passive`);
 //! - `alert: "ring"` while away, or with `phone_alerts: "always"`: today's time-sensitive alert.
 //!
-//! When the person goes away, every ask still open that went out quiet rings once (`Classifier::ring_open`),
-//! so a question asked while they sat at the Mac and left unanswered reaches them. An app that never sends
-//! the line (an older app, a hostd started by hand) is away: every ask rings, as before. A Worker from
-//! before 0.14 ignores the field and rings.
+//! While an ask that went out quiet is still open, the push watch keeps one deadline at the moment the last
+//! input would be [`IDLE_LIMIT`] old ([`until_away`]), never a poll: when the person has left by then, every
+//! open quiet ask rings once (`Classifier::ring_open`), so a question asked while they sat at the Mac and left
+//! unanswered reaches them. Off macOS nothing says the person is here: every ask rings, as before. A Worker
+//! from before 0.21 ignores the field and rings.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::sync::watch;
+
+/// No input for this long and the person is away.
+pub const IDLE_LIMIT: Duration = Duration::from_secs(120);
 
 /// The person's `mobile.phoneAlerts` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -27,11 +35,11 @@ pub enum PhoneAlerts {
     /// The phone rings for an ask only while the person is away from this Mac (the default).
     #[default]
     WhenAway,
-    /// The phone rings for every ask, as before 0.14.
+    /// The phone rings for every ask, as before 0.21.
     Always,
 }
 
-/// Where the person is, as the app last said.
+/// Where the person is, as hostd last read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presence {
     pub away: bool,
@@ -39,7 +47,7 @@ pub struct Presence {
 }
 
 impl Default for Presence {
-    /// No word from the app: away, so every ask rings as before.
+    /// Nothing read yet: away, so every ask rings as before.
     fn default() -> Self {
         Self { away: true, phone_alerts: PhoneAlerts::WhenAway }
     }
@@ -68,18 +76,36 @@ fn sender() -> &'static watch::Sender<Presence> {
     PRESENCE.get_or_init(|| watch::channel(Presence::default()).0)
 }
 
-/// The app's latest `presence` line.
-pub fn set(presence: Presence) {
+fn update(change: impl FnOnce(&mut Presence)) -> Presence {
+    let mut now = Presence::default();
     sender().send_if_modified(|current| {
-        let changed = *current != presence;
-        *current = presence;
-        changed
+        let before = *current;
+        change(current);
+        now = *current;
+        before != *current
     });
+    now
 }
 
-/// Where the person is now.
-pub fn current() -> Presence {
-    *sender().borrow()
+/// The app's `phone_alerts` line.
+pub fn set_phone_alerts(phone_alerts: PhoneAlerts) {
+    update(|presence| presence.phone_alerts = phone_alerts);
+}
+
+/// The Mac is going to sleep (the app's `going_offline` `sleep`): the person is away from it.
+pub fn went_to_sleep() {
+    update(|presence| presence.away = true);
+}
+
+/// Where the person is now, read afresh; a change reaches [`subscribe`].
+pub fn sense() -> Presence {
+    let away = mac::away();
+    update(|presence| presence.away = away)
+}
+
+/// How long until the person counts as away if no input comes: none when they are away already, or off macOS.
+pub fn until_away() -> Option<Duration> {
+    mac::idle().filter(|idle| *idle < IDLE_LIMIT).filter(|_| !mac::locked()).map(|idle| IDLE_LIMIT - idle)
 }
 
 /// Each change of where the person is.
@@ -90,6 +116,92 @@ pub fn subscribe() -> watch::Receiver<Presence> {
 /// Whether a push of `kind` is an ask the person answers (a question or a permission).
 pub fn is_ask(kind: &str) -> bool {
     matches!(kind, "question" | "permission")
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::{CString, c_char, c_void};
+    use std::time::Duration;
+
+    type CFTypeRef = *const c_void;
+    const UTF8: u32 = 0x0800_0100;
+    /// `kCGEventSourceStateHIDSystemState`: input from every app and the login window.
+    const HID_SYSTEM_STATE: i32 = 1;
+    /// `kCGAnyInputEventType`.
+    const ANY_INPUT: u32 = u32::MAX;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithCString(alloc: CFTypeRef, text: *const c_char, encoding: u32) -> CFTypeRef;
+        fn CFDictionaryGetValue(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFGetTypeID(value: CFTypeRef) -> usize;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFBooleanGetValue(value: CFTypeRef) -> u8;
+        fn CFRelease(value: CFTypeRef);
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> CFTypeRef;
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+
+    /// Whether the person is away now: the screen locked, or no input for [`super::IDLE_LIMIT`].
+    pub(super) fn away() -> bool {
+        locked() || idle().is_none_or(|idle| idle >= super::IDLE_LIMIT)
+    }
+
+    /// How long since the last input event of any kind; none when the reading is not a time.
+    pub(super) fn idle() -> Option<Duration> {
+        // SAFETY: plain values in, a double out; no pointers.
+        let seconds = unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT) };
+        (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds))
+    }
+
+    /// Whether this login's screen is locked; false when the window server does not say.
+    pub(super) fn locked() -> bool {
+        let Ok(text) = CString::new("CGSSessionScreenIsLocked") else { return false };
+        // SAFETY: `text` is a valid NUL-terminated UTF-8 string; a null allocator is the default one.
+        let key = unsafe { CFStringCreateWithCString(std::ptr::null(), text.as_ptr(), UTF8) };
+        if key.is_null() {
+            return false;
+        }
+        // SAFETY: no arguments; the result is owned (Copy rule) or null.
+        let session = unsafe { CGSessionCopyCurrentDictionary() };
+        // SAFETY: `session` (when not null) is a valid CFDictionary and `key` a valid CFString; the value is
+        // borrowed from the dictionary and read before it is released; both owned objects are released once.
+        unsafe {
+            let locked = !session.is_null() && {
+                let value = CFDictionaryGetValue(session, key);
+                !value.is_null()
+                    && CFGetTypeID(value) == CFBooleanGetTypeID()
+                    && CFBooleanGetValue(value) != 0
+            };
+            if !session.is_null() {
+                CFRelease(session);
+            }
+            CFRelease(key);
+            locked
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod mac {
+    use std::time::Duration;
+
+    /// No Mac to be at: away, so every ask rings.
+    pub(super) fn away() -> bool {
+        true
+    }
+
+    pub(super) fn idle() -> Option<Duration> {
+        None
+    }
+
+    pub(super) fn locked() -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -121,20 +233,27 @@ mod tests {
     }
 
     #[test]
-    fn the_apps_line_reads_with_or_without_the_setting() {
-        let line = r#"{"type":"presence","away":false,"phone_alerts":"always"}"#;
-        match crate::control::Inbound::parse(line) {
-            Some(crate::control::Inbound::Presence { away, phone_alerts }) => {
-                assert!(!away);
-                assert_eq!(phone_alerts, PhoneAlerts::Always);
+    fn the_apps_line_carries_the_setting_only() {
+        match crate::control::Inbound::parse(r#"{"type":"phone_alerts","phone_alerts":"always"}"#) {
+            Some(crate::control::Inbound::PhoneAlerts { phone_alerts }) => {
+                assert_eq!(phone_alerts, PhoneAlerts::Always)
             }
-            other => panic!("not a presence line: {other:?}"),
+            other => panic!("not a phone_alerts line: {other:?}"),
         }
-        match crate::control::Inbound::parse(r#"{"type":"presence","away":true}"#) {
-            Some(crate::control::Inbound::Presence { phone_alerts, .. }) => {
-                assert_eq!(phone_alerts, PhoneAlerts::WhenAway);
+        match crate::control::Inbound::parse(r#"{"type":"phone_alerts"}"#) {
+            Some(crate::control::Inbound::PhoneAlerts { phone_alerts }) => {
+                assert_eq!(phone_alerts, PhoneAlerts::WhenAway)
             }
-            other => panic!("not a presence line: {other:?}"),
+            other => panic!("not a phone_alerts line: {other:?}"),
         }
+    }
+
+    #[test]
+    fn off_a_mac_the_person_is_never_here_and_no_deadline_is_kept() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        assert!(sense().away, "every ask rings, as before");
+        assert_eq!(until_away(), None);
     }
 }

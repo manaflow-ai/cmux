@@ -2776,10 +2776,14 @@ very question is pending on its tab; any other push is answered from the Feed ca
 With many agents at work, the phone rang for every question and permission even while the person sat at the
 Mac, where the same ask already showed. The Mac now says how each ask's push shows.
 
-**App → hostd (stdin).** `{"type":"presence","away":bool,"phone_alerts":"when_away"|"always"}`: whether the person
-is at this Mac (away: the screen is locked, the displays or the Mac sleep, or no input came for 2 minutes; the app's
-`AskPresence`, from events only) and the person's `mobile.phoneAlerts` setting. Until the first line, hostd treats
-the person as away: every ask rings, as before.
+**Where the person is: hostd reads it.** Away while this login's screen is locked or no input came for 2 minutes
+(the window server's `CGSSessionScreenIsLocked` and seconds since the last input event, read in process when an ask
+goes out), and from the app's `going_offline` `sleep` on. No observer and no poll: while a quiet ask is open, hostd
+keeps one deadline at the moment the last input would be 2 minutes old, and reads again then. Off macOS nothing says
+the person is here: every ask rings, as before.
+
+**App → hostd (stdin).** `{"type":"phone_alerts","phone_alerts":"when_away"|"always"}`: the person's
+`mobile.phoneAlerts` setting, `when_away` until the line.
 
 **Mac → Worker: `alert` on `POST /v1/devices/:macId/notify`.** Only on `question` and `permission`:
 
@@ -2789,7 +2793,7 @@ the person as away: every ask rings, as before.
 | `ring` | the person is away, or `phone_alerts` is `always` | `interruption-level: time-sensitive` with sound, as before |
 | absent | a host before 0.21.0 | as `ring` |
 
-When the person leaves the Mac (or turns `always` on), hostd sends each ask that went out `quiet` and is still open
+When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep), hostd sends each ask that went out `quiet` and is still open
 (its session still waits on the person) once more, as `ring`, with the event id `<id>:ring` (cut to 64 characters).
 The Worker gives it the quiet push's collapse id, so the ring replaces the quiet banner instead of adding a second
 one. An answer anywhere ends the session's wait, so that ask is not rung. A Worker before 0.21.0 ignores `alert`
