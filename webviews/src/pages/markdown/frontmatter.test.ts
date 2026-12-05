@@ -1,9 +1,9 @@
-// Front matter reads as a quiet header in the rich view (frontmatter.ts): the name or title, the
-// description under it, short values as chips, the rest as key and value rows. The raw block keeps
-// the text verbatim, so the header is a view only and a save never rewrites it (sourceMap.ts).
+// Front matter reads as a compact key and value table in the rich view (frontmatter.ts): one row per
+// key, in file order. The raw block keeps the text verbatim, so the table is a view only and a save
+// never rewrites it (sourceMap.ts).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { frontmatterHeader, frontmatterParts, frontmatterRows } from "./frontmatter";
+import { frontmatterRows, frontmatterTable, frontmatterValueKind } from "./frontmatter";
 import { frontMatterLength, splitFrontMatter } from "./sourceMap";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
@@ -48,72 +48,78 @@ test("top-level keys become rows; lists, nested maps and block scalars show comp
   ]);
 });
 
-test("front matter with no key: value line has no header", () => {
+test("front matter with no key: value line has no table", () => {
   expect(frontmatterRows("")).toBeNull();
   expect(frontmatterRows("just some words\n- a list")).toBeNull();
 });
 
-test("the name or title heads the view, the description sits under it, short values become chips", () => {
-  const parts = frontmatterParts(frontmatterRows(SKILL)!);
-  expect(parts.title?.value).toBe("agent-harnesses");
-  expect(parts.description?.value).toStartWith("Choose the model");
-  expect(parts.chips).toEqual([{ key: "cmux-managed", value: "true" }]);
-  expect(parts.rows).toEqual([]);
+const tableRows = (table: HTMLElement) =>
+  [...table.querySelectorAll(".md-frontmatter-row")].map((row) => [
+    row.querySelector(".md-frontmatter-key")?.textContent,
+    row.querySelector(".md-frontmatter-value")?.textContent,
+  ]);
 
-  const plan = frontmatterParts(frontmatterRows(YAML)!);
-  expect(plan.title?.value).toBe("Search rollout: phase 2");
-  expect(plan.description?.value).toBe("Ships behind a flag, one region at a time.");
-  expect(plan.chips.map((row) => row.key)).toEqual(["status", "owners", "tags"]);
-  // Key and value past what a chip shows in full: a row.
-  expect(plan.rows.map((row) => row.key)).toEqual(["review"]);
-  // An empty value shows nothing.
-  expect([...plan.chips, ...plan.rows].some((row) => row.key === "empty")).toBe(false);
-});
-
-test("long values, long lists and long keys stay rows; no title or description key leaves them out", () => {
-  const long = "x".repeat(80);
-  const parts = frontmatterParts(
-    frontmatterRows(
-      `id: 7\nnote: ${long}\nreviewers: [alice-longname, bob-longname, carol-longname]\n` +
-        "enable-experimental-feature-flag-for-rollout: true",
-    )!,
-  );
-  expect(parts.title).toBeUndefined();
-  expect(parts.description).toBeUndefined();
-  expect(parts.chips.map((row) => row.key)).toEqual(["id"]);
-  expect(parts.rows.map((row) => row.key)).toEqual([
-    "note",
-    "reviewers",
-    "enable-experimental-feature-flag-for-rollout",
+test("every key is one row, in file order, key then value; empty values are left out", () => {
+  const table = frontmatterTable(frontmatterRows(YAML)!)!;
+  expect(table.classList.contains("md-frontmatter")).toBe(true);
+  expect(tableRows(table)).toEqual([
+    ["title", "Search rollout: phase 2"],
+    ["status", "in review"],
+    ["owners", "adagrace, hlinus"],
+    ["tags", "searchrollout"],
+    ["review", "due: 2026-12-01; reviewer: linus"],
+    ["summary", "Ships behind a flag, one region at a time."],
+  ]);
+  // A list's items are separate chips, so "grace, h" stays one item.
+  expect([...table.querySelectorAll('[data-key="owners"] .md-frontmatter-item')].map((item) => item.textContent)).toEqual([
+    "ada",
+    "grace, h",
+    "linus",
   ]);
 });
 
-test("title wins over name, whatever their order in the file", () => {
-  const parts = frontmatterParts(frontmatterRows("name: Jane Doe\ntitle: Quarterly plan")!);
-  expect(parts.title?.value).toBe("Quarterly plan");
-  expect(parts.chips).toEqual([{ key: "name", value: "Jane Doe" }]);
+test("the skill file of the report: its name, its long description and its boolean, each a row", () => {
+  const table = frontmatterTable(frontmatterRows(SKILL)!)!;
+  expect(tableRows(table).map(([key]) => key)).toEqual(["name", "description", "cmux-managed"]);
+  expect(table.querySelector('[data-key="description"] .md-frontmatter-value')?.textContent).toStartWith("Choose the model");
+  // The name or title row is the table's lead row.
+  expect(table.querySelector("[data-lead]")?.getAttribute("data-key")).toBe("name");
+  // A <table> with border-collapse cannot clip its rounded corners (the bug of the report): no table element.
+  expect(table.querySelector("table")).toBeNull();
 });
 
-test("front matter whose values are all empty has no header, so its folded source stays", () => {
+test("title leads over name, whatever their order in the file", () => {
+  const table = frontmatterTable(frontmatterRows("name: Jane Doe\ntitle: Quarterly plan")!)!;
+  expect(table.querySelector("[data-lead]")?.getAttribute("data-key")).toBe("title");
+  expect(tableRows(table).map(([key]) => key)).toEqual(["name", "title"]);
+});
+
+test("a value's kind sets how it reads: booleans in any YAML spelling, numbers, dates, links, lists", () => {
+  expect(["true", "False", "yes", "off"].map(frontmatterValueKind)).toEqual(["bool", "bool", "bool", "bool"]);
+  expect(frontmatterValueKind("0.42.0")).toBe("number");
+  expect(frontmatterValueKind("-3")).toBe("number");
+  expect(frontmatterValueKind("2026-12-01")).toBe("date");
+  expect(frontmatterValueKind("https://example.com/a")).toBe("url");
+  expect(frontmatterValueKind(["a"])).toBe("list");
+  expect(frontmatterValueKind("in review")).toBe("text");
+  const table = frontmatterTable(frontmatterRows("draft: False\nversion: 0.42.0")!)!;
+  // A boolean shows as written in lower case; the cell's kind lets the style set it in mono.
+  expect(tableRows(table)).toEqual([["draft", "false"], ["version", "0.42.0"]]);
+  expect(table.querySelector('[data-key="draft"]')?.getAttribute("data-kind")).toBe("bool");
+});
+
+test("front matter whose values are all empty has no table, so its folded source stays", () => {
   expect(frontmatterRows("tags: []\ndraft:")).not.toBeNull();
-  expect(frontmatterHeader(frontmatterRows("tags: []\ndraft:")!)).toBeNull();
+  expect(frontmatterTable(frontmatterRows("tags: []\ndraft:")!)).toBeNull();
 });
 
-test("the header shows a boolean (any YAML spelling) as its key alone, struck through when false", () => {
-  const header = frontmatterHeader(frontmatterRows(`${SKILL}\ndraft: False\nversion: 0.42.0\nlisted: yes`)!)!;
-  expect(header.querySelector("table")).toBeNull();
-  expect(header.querySelector(".md-frontmatter-title")?.textContent).toBe("agent-harnesses");
-  expect(header.querySelector(".md-frontmatter-description")?.textContent).toStartWith("Choose the model");
-  const chips = [...header.querySelectorAll(".md-frontmatter-chip")];
-  expect(chips.map((chip) => chip.textContent)).toEqual(["cmux-managed", "draft", "version0.42.0", "listed"]);
-  expect(chips[0]!.classList.contains("md-frontmatter-on")).toBe(true);
-  expect(chips[1]!.classList.contains("md-frontmatter-off")).toBe(true);
-  expect(chips[3]!.classList.contains("md-frontmatter-on")).toBe(true);
-  // The chip's tooltip keeps the exact key and value.
-  expect(chips[2]!.getAttribute("title")).toBe("version: 0.42.0");
+test("a key's full text stays in its tooltip, however narrow its column", () => {
+  const key = "enable-experimental-feature-flag-for-rollout";
+  const table = frontmatterTable(frontmatterRows(`${key}: true`)!)!;
+  expect(table.querySelector(".md-frontmatter-key")?.getAttribute("title")).toBe(key);
 });
 
-test("the header reads the raw block's own text, which stays as written", () => {
+test("the table reads the raw block's own text, which stays as written", () => {
   const text = `---\n${YAML}\n---\n\n# Plan\n`;
   const { body } = splitFrontMatter(text.slice(0, frontMatterLength(text)));
   expect(body).toBe(YAML);
