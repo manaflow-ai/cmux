@@ -810,6 +810,18 @@
     ".github/workflows/cloud-ops-served-by-platform.yml"
    ],
    "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
+  },
+  "cmux-next-guards.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review",
+    "labeled"
+   ],
+   "draft": true,
+   "draft_why": "It started on every pull request event, drafts included, on its own pull_request trigger; its jobs keep their own tier rules (fast-check-route, the full-ci and ready-to-land labels).",
+   "skip_docs_only": true
   }
  }
 }
