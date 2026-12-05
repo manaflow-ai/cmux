@@ -88,3 +88,28 @@ fn the_common_queries_keep_their_first_row() {
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
 }
+
+/// Restart cmux UI (Lawrence, 2026-12-03: "add cmd shift p restart cmux UI (which just restarts swift portion, but
+/// ensures acpmux and cmux-tui dont die)"): Cmd-Shift-P finds the relaunch that keeps every session first, under its
+/// own title, for the words a person types for it. The relaunch itself is proven live (scripts/cmux-next/restart-ui-live.py).
+#[test]
+fn restart_cmux_ui_is_first_for_its_words() {
+    for query in [
+        "restart cmux ui",
+        "restart ui",
+        "restart cmux",
+        "restart app",
+        "relaunch and keep sessions",
+    ] {
+        for with_alias_table in [true, false] {
+            let order = ranked_rows(query, with_alias_table);
+            let first = order.first().map(|row| (row.id.as_str(), row.title.as_str()));
+            assert_eq!(
+                first,
+                Some(("action:relaunchKeepSessions", "Restart cmux UI")),
+                "{query:?} (alias table {with_alias_table}): {:?}",
+                order.iter().take(5).map(|row| &row.id).collect::<Vec<_>>()
+            );
+        }
+    }
+}

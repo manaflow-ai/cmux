@@ -20,7 +20,7 @@ import Testing
     @Test func aNewerInstalledBuildAnswersThenRelaunches() async throws {
         var relaunches = 0
         let updater = Self.updater(running: "100", installed: InstalledBuild(build: "101", shortVersion: "1.0.1"))
-        updater.relaunchInstalledBuild = { relaunches += 1 }
+        updater.relaunchInstalledBuild = { relaunches += 1; return nil }
         let answer = await updater.relaunchAnswer(ifNewer: true).value
         #expect(answer == .answered(["relaunching": .bool(true), "running_build": .string("100"),
                                      "installed_build": .string("101"), "newer": .bool(true)]))
@@ -32,7 +32,7 @@ import Testing
     @Test func theSameBuildRelaunchesUnlessIfNewer() async {
         var relaunches = 0
         let updater = Self.updater(running: "100", installed: InstalledBuild(build: "100", shortVersion: "1.0.0"))
-        updater.relaunchInstalledBuild = { relaunches += 1 }
+        updater.relaunchInstalledBuild = { relaunches += 1; return nil }
         let refused = await updater.relaunchAnswer(ifNewer: true).value
         #expect(refused == .refused("the installed build 100 is not newer than the running build 100"))
         let answer = await updater.relaunchAnswer(ifNewer: false).value
@@ -42,7 +42,7 @@ import Testing
 
     @Test func anUnreadableBundleOrNoRelaunchHookRefuses() async {
         let unreadable = Self.updater(running: "100", installed: nil)
-        unreadable.relaunchInstalledBuild = {}
+        unreadable.relaunchInstalledBuild = { nil }
         #expect(await unreadable.relaunchAnswer(ifNewer: false).value == .refused("the app bundle on disk could not be read"))
         let noHook = Self.updater(running: "100", installed: InstalledBuild(build: "101", shortVersion: nil))
         noHook.relaunchInstalledBuild = nil
