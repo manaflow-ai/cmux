@@ -46,7 +46,7 @@ final class FakeSink: Sendable {
 
     /// One entry per counted sample, ordered by op then outcome: ok ones with the window's slowest duration.
     var samples: [Sample] {
-        let all = windows.flatMap { record -> [Sample] in
+        let all: [Sample] = windows.flatMap { record -> [Sample] in
             guard let surface = record.code("surface").flatMap(LatencySurface.init(rawValue:)), let op = record.code("op") else { return [] }
             let context = LatencyContext(transport: record.code("transport").flatMap(LatencyRecorder.Transport.init(rawValue:)),
                                          path: record.code("path").flatMap(LatencyRecorder.Path.init(rawValue:)),
@@ -58,7 +58,7 @@ final class FakeSink: Sendable {
                       count: Int(record.number(key) ?? 0))
             }
         }
-        return all.sorted { ($0.op, $0.outcome.rawValue) < ($1.op, $1.outcome.rawValue) }
+        return all.sorted(by: { (lhs: Sample, rhs: Sample) -> Bool in (lhs.op, lhs.outcome.rawValue) < (rhs.op, rhs.outcome.rawValue) })
     }
 
     /// The windows that carry the counters of a surface beside (or without) its durations.
