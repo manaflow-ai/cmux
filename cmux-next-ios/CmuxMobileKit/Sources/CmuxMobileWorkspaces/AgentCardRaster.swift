@@ -257,12 +257,15 @@ final class AgentCardRasterizer: NSObject {
     /// its page draws (`TabsKitStill`), with the app's tint: `ImageRenderer` drew
     /// the answer's More button as a yellow prohibited sign, a prompt's bubble as
     /// a gray bar down the right edge and the share glyph blue (Aziz, 2026-12-04).
+    /// Its moving views (a running subagent's dots, the Working row's spinner and
+    /// shimmer) at rest (`cmuxMobileStill`), as every tab preview draws them.
     static func render(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> UIImage? {
         let content = AgentChatPreview(store: feed.store, turns: key.turns, topInset: key.topInset, bottomInset: key.bottomInset)
             .frame(width: key.page.width, height: key.page.height)
             .frame(width: key.page.width, height: key.visibleHeight, alignment: .top)
             .clipped()
             .cmuxMobileTint()
+            .cmuxMobileStill()
             .environment(\.colorScheme, key.colorScheme)
             .environment(\.dynamicTypeSize, key.textSize)
         return TabsKitStill.image(content, layout: CGSize(width: key.page.width, height: key.visibleHeight), scale: key.scale,
