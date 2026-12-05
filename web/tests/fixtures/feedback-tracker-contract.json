@@ -1,0 +1,52 @@
+{
+  "about": "The feedback tracker's HTTP contract that /api/feedback calls directly with fetch (no vendor client package). Recorded 2026-12-04 from the tracker's public API docs and the request its own reference client (0.3.0) builds. No real key: the test uses a placeholder.",
+  "request": {
+    "method": "POST",
+    "path": "/api/feedback",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer <server key>"
+    },
+    "bodyKeys": ["body", "domain", "maskSecrets", "meta", "title", "type"],
+    "metaKeys": ["agent", "cliVersion", "os"],
+    "types": ["bug", "feature_request", "feedback"],
+    "limits": { "titleMin": 8, "titleMax": 200, "bodyMax": 20000 }
+  },
+  "responses": [
+    {
+      "status": 201,
+      "body": { "id": "22455351-9662-4bf9-b5bb-169695503eed", "similarCount": 0 },
+      "expect": { "kind": "sent", "id": "22455351-9662-4bf9-b5bb-169695503eed", "similarCount": 0 }
+    },
+    {
+      "status": 400,
+      "body": { "error": "possible_secret", "message": "report appears to contain a secret", "detected": ["api_key"] },
+      "expect": { "kind": "rejected", "error": "possible_secret" }
+    },
+    {
+      "status": 400,
+      "body": { "error": "invalid_request", "message": "title: title must be 8-200 characters" },
+      "expect": { "kind": "rejected", "error": "invalid_request" }
+    },
+    {
+      "status": 401,
+      "body": { "error": "invalid_api_key", "message": "invalid API key" },
+      "expect": { "kind": "unavailable" }
+    },
+    {
+      "status": 403,
+      "body": { "error": "forbidden", "message": "domain does not belong to this org" },
+      "expect": { "kind": "unavailable" }
+    },
+    {
+      "status": 429,
+      "body": { "error": "rate_limited", "message": "too many reports", "retryAfterSeconds": 30 },
+      "expect": { "kind": "rate_limited", "retryAfterSeconds": 30 }
+    },
+    {
+      "status": 502,
+      "body": "<html>bad gateway</html>",
+      "expect": { "kind": "unavailable" }
+    }
+  ]
+}
