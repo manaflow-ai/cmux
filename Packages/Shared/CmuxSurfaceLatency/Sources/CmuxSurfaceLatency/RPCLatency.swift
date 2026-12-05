@@ -3,7 +3,8 @@ import Foundation
 /// The requests to the Mac that get an `op` of their own in the `rpc` surface. Everything else is
 /// `other`, so the number of ops is bounded whatever a future Mac or a new call site sends: a
 /// method name is never copied into a record, only looked up here.
-public enum RPCCatalog {
+public struct RPCCatalog {
+    public init() {}
     public enum Channel: Sendable {
         /// The daemon's JSON lines (`cmux-tui` protocol, `cmux.protocol/2` resource requests).
         case daemon
