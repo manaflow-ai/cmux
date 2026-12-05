@@ -21,6 +21,20 @@ public struct AuthConfig: Equatable, Sendable {
     /// The production auth project (cmux.com's sign-in).
     static let productionProjectId = "9790718f-14cd-4f7e-824d-eaf527a82b82"
 
+    /// The account Worker that deletes the account (`DELETE /api/account`) and answers the
+    /// pre-delete check (`GET /api/account/deletion-check`). Chosen by the Stack project, because
+    /// the Worker accepts only its own project's tokens: production for the production project,
+    /// staging for any other (the development project). Every other cmux web API call keeps
+    /// ``apiBaseURL``.
+    public var accountDeletionBaseURL: String {
+        stack.projectId == Self.productionProjectId
+            ? Self.productionAccountDeletionBaseURL
+            : Self.stagingAccountDeletionBaseURL
+    }
+
+    static let productionAccountDeletionBaseURL = "https://account-api.cmux.dev"
+    static let stagingAccountDeletionBaseURL = "https://account-api-staging.cmux.dev"
+
     /// The backend a sign-in error names: `cmux.com` for the production auth
     /// project, else the development backend.
     public var backendName: String {

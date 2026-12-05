@@ -73,7 +73,7 @@ public final class CmuxMobileAuthModel {
     public let buildSpace: CMUXBuildSpaceState
     /// Where Create Team goes (``TeamCreationRoute``): the cmux team API for production accounts.
     @ObservationIgnored let teamCreationRoute: TeamCreationRoute
-    /// The cmux web origin account deletion goes to (`AuthConfig.apiBaseURL`):
+    /// The account Worker account deletion goes to (`AuthConfig.accountDeletionBaseURL`):
     /// `DELETE /api/account` and its pre-delete `GET /api/account/deletion-check`.
     @ObservationIgnored let accountAPIBase: URL?
     /// DEBUG `CMUX_MOBILE_BILLING_ORIGIN`: the cmux web origin for App Store plans in a
@@ -224,7 +224,7 @@ public final class CmuxMobileAuthModel {
             mobileServiceBase: apiBase
         )
         let model = CmuxMobileAuthModel(coordinator: coordinator, stack: stack, apiBase: apiBase,
-                                        teamCreationRoute: teamCreationRoute, accountAPIBase: URL(string: config.apiBaseURL),
+                                        teamCreationRoute: teamCreationRoute, accountAPIBase: URL(string: config.accountDeletionBaseURL),
                                         isMock: false, stackProjectID: config.stack.projectId,
                                         billingOriginOverride: isDebug ? environment["CMUX_MOBILE_BILLING_ORIGIN"] : nil,
                                         buildSpace: buildSpace)

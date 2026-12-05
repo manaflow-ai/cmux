@@ -6,30 +6,38 @@ import Testing
 @testable import CmuxAuthRuntime
 
 struct AccountDeletionClientTests {
+    /// Production-project builds delete through the production account Worker, development-project
+    /// builds through the staging one (`AuthConfig.accountDeletionBaseURL`); a base with a path keeps it.
     @Test func deleteAccountSendsNativeAuthHeaders() async throws {
-        let recorder = RecordedAccountDeletionRequest()
-        let client = AccountDeletionClient(apiBaseURL: "https://cmux.test/base", requestTimeout: 12) { request in
-            await recorder.record(request)
-            return (
-                Data(),
-                HTTPURLResponse(
-                    url: request.url!,
-                    statusCode: 204,
-                    httpVersion: nil,
-                    headerFields: nil
-                )!
-            )
+        for (baseURL, expected) in [
+            (AuthConfig(environment: .production).accountDeletionBaseURL, "https://account-api.cmux.dev/api/account"),
+            (AuthConfig(environment: .development).accountDeletionBaseURL, "https://account-api-staging.cmux.dev/api/account"),
+            ("https://cmux.test/base", "https://cmux.test/base/api/account"),
+        ] {
+            let recorder = RecordedAccountDeletionRequest()
+            let client = AccountDeletionClient(apiBaseURL: baseURL, requestTimeout: 12) { request in
+                await recorder.record(request)
+                return (
+                    Data(),
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 204,
+                        httpVersion: nil,
+                        headerFields: nil
+                    )!
+                )
+            }
+
+            let result = try await client.deleteAccount(accessToken: "access-token", refreshToken: "refresh-token")
+
+            let request = await recorder.request
+            #expect(result == .completed)
+            #expect(request?.url?.absoluteString == expected)
+            #expect(request?.httpMethod == "DELETE")
+            #expect(request?.timeoutInterval == 12)
+            #expect(request?.value(forHTTPHeaderField: "Authorization") == "Bearer access-token")
+            #expect(request?.value(forHTTPHeaderField: "X-Stack-Refresh-Token") == "refresh-token")
         }
-
-        let result = try await client.deleteAccount(accessToken: "access-token", refreshToken: "refresh-token")
-
-        let request = await recorder.request
-        #expect(result == .completed)
-        #expect(request?.url?.absoluteString == "https://cmux.test/base/api/account")
-        #expect(request?.httpMethod == "DELETE")
-        #expect(request?.timeoutInterval == 12)
-        #expect(request?.value(forHTTPHeaderField: "Authorization") == "Bearer access-token")
-        #expect(request?.value(forHTTPHeaderField: "X-Stack-Refresh-Token") == "refresh-token")
     }
 
     @Test func deleteAccountMapsCleanupIncompleteAcceptedResponse() async throws {
