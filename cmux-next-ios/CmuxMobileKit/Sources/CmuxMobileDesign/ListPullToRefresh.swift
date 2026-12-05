@@ -295,7 +295,7 @@ public final class ListPullToRefresh {
         #if DEBUG
         RefreshLedger.turned(seconds: now - turnStarted)
         #endif
-        trace("E", scrollView)
+        if let scrollView { trace("E", scrollView) }
         indicator.stopSpinning { [weak self] in
             guard let self, let scrollView = self.scrollView else { return }
             self.layout(scrollView, distance: self.distance(scrollView))
