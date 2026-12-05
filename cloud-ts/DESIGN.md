@@ -269,6 +269,7 @@ Rows with no tag are covered by `bun test` and the smoke.
 | | resize | 🟡 | L: the record changes. On a provider a machine only grows; checked against a fake provider API. |
 | | warm pool, paused spares | ✅ | L. |
 | | environments (repo + setup → snapshot) | ✅ | L, F (fake GitHub). Build with a live log; a thread starts from the snapshot without running setup again. |
+| | environment values sealed at rest, write-only, edited per name, kept out of build logs | ✅ | L. AES-256-GCM per value under `CLOUD_TS_ENV_KEK` (AAD: team, environment, name); a local control plane keeps a 0600 keyring beside its database. |
 | | rename, keep, TTL, caps | ✅ | L. |
 | | real provider driver | 🟡 | Driver, HTTP driver and a conformance suite exist and pass against a fake provider API. A run on real machines is opt-in and was not part of this pass. |
 | | machine image build | 🟡 | The build exists; not run in tests. |

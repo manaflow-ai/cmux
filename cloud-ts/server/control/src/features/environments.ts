@@ -14,6 +14,7 @@ import {
 import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
 import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
+import { Redactor, Sealer } from "./env-sealing.ts";
 import { snapshotMachine } from "./snapshot-hooks.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
 
@@ -26,6 +27,10 @@ import type { Feature, FeatureCtx, Routes } from "./types.ts";
 // changes, or the snapshot is older than its max age, threads still boot from it (and fetch the
 // repo first) while a rebuild runs in the background. A snapshot that will not boot is dropped
 // and rebuilt; until a snapshot exists, a thread sets the environment up on its own machine.
+//
+// Values: every variable and the git token are sealed at rest (env-sealing.ts) and never answered;
+// a client sees names only (`envKeys`) and edits one name at a time (`setEnv`, `removeEnv`). They are
+// opened in memory for a build's setup and a session's start, and kept out of build logs.
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
 
@@ -56,6 +61,9 @@ type Env = {
   updatedAt: number;
 };
 type Build = Omit<EnvironmentBuild, "logBytes"> & { specHash: string };
+/** An environment as stored: `env` values and `gitToken` sealed (`sealed: 1`). A record from before has no `sealed`. */
+type Stored = Omit<Env, "env" | "gitToken"> & { env: Record<string, string>; gitToken: string | null; sealed?: 1 };
+const GIT_TOKEN = "gitToken";
 
 class BadRequest extends Error {}
 
@@ -93,6 +101,9 @@ class Envs {
   private logChars = new Map<string, number>();
   private refills = new Map<string, Promise<void>>();
   private setups = new Map<string, Promise<void>>();
+  /** buildId -> what keeps that build's values out of its log. */
+  private redactors = new Map<string, Redactor>();
+  private sealerCache: Sealer | null = null;
 
   constructor(private readonly ctx: FeatureCtx) {
     ctx.sql.exec(`
@@ -115,13 +126,44 @@ class Envs {
     }
     for (const r of sql.all<{ machine_id: string }>("SELECT machine_id FROM env_spares"))
       if (!control.getMachine(r.machine_id)) sql.run("DELETE FROM env_spares WHERE machine_id = ?", r.machine_id);
+    // A record stored before values were sealed is sealed now, not on its next edit.
+    for (const r of sql.all<{ json: string }>("SELECT json FROM env_environments")) {
+      const stored = JSON.parse(r.json) as Stored;
+      if (!stored.sealed) this.save(this.opened(stored));
+    }
+  }
+
+  /** The deployment's sealer (`CLOUD_TS_ENV_KEK`); read when first needed, so a control plane without one still starts. */
+  private sealer(): Sealer {
+    return (this.sealerCache ??= Sealer.fromEnv(this.ctx.env));
+  }
+
+  private opened(stored: Stored): Env {
+    if (!stored.sealed) return stored as Env;
+    const { sealed: _s, ...e } = stored;
+    const open = (name: string, v: string) => this.sealer().open(e.teamId, e.id, name, v);
+    return {
+      ...e,
+      env: Object.fromEntries(Object.entries(e.env).map(([k, v]) => [k, open(k, v)])),
+      gitToken: e.gitToken === null ? null : open(GIT_TOKEN, e.gitToken),
+    };
+  }
+
+  private stored(e: Env): Stored {
+    const seal = (name: string, v: string) => this.sealer().seal(e.teamId, e.id, name, v);
+    return {
+      ...e,
+      env: Object.fromEntries(Object.entries(e.env).map(([k, v]) => [k, seal(k, v)])),
+      gitToken: e.gitToken === null ? null : seal(GIT_TOKEN, e.gitToken),
+      sealed: 1,
+    };
   }
 
   // ---------- records ----------
 
   get(id: string): Env | undefined {
     const r = this.ctx.sql.get<{ json: string }>("SELECT json FROM env_environments WHERE id = ?", id);
-    return r && (JSON.parse(r.json) as Env);
+    return r && this.opened(JSON.parse(r.json) as Stored);
   }
 
   /** By id or by name, among the environments the principal may see. */
@@ -134,13 +176,14 @@ class Envs {
   list(p: Principal | null): Env[] {
     return this.ctx.sql
       .all<{ json: string }>("SELECT json FROM env_environments")
-      .map((r) => JSON.parse(r.json) as Env)
+      .map((r) => JSON.parse(r.json) as Stored)
       .filter((e) => visibleTo(p, e.teamId))
+      .map((e) => this.opened(e))
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
   save(e: Env) {
-    this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(e));
+    this.ctx.sql.run("INSERT OR REPLACE INTO env_environments (id, team_id, name, json) VALUES (?, ?, ?, ?)", e.id, e.teamId, e.name, JSON.stringify(this.stored(e)));
   }
 
   private saveBuild(b: Build) {
@@ -154,7 +197,9 @@ class Envs {
     );
   }
 
-  private log(b: Build, data: string) {
+  private log(b: Build, raw: string) {
+    const data = this.redactors.get(b.id)?.push(raw) ?? raw;
+    if (!data) return;
     const n = this.logChars.get(b.id) ?? 0;
     if (n >= MAX_LOG_CHARS) return;
     const s = n + data.length > MAX_LOG_CHARS ? `${data.slice(0, MAX_LOG_CHARS - n)}\n[log truncated]\n` : data;
@@ -339,6 +384,7 @@ class Envs {
     const { ctx } = this;
     const { control } = ctx;
     let machineId: string | null = null;
+    this.redactors.set(b.id, new Redactor([...Object.values(e.env), ...(e.gitToken ? [e.gitToken] : [])]));
     try {
       await Promise.resolve(); // let startBuild's caller see the queued build first
       this.step(b, "booting", `booting a ${e.size} machine`);
@@ -378,6 +424,9 @@ class Envs {
       b.error = (err as Error).message;
       this.step(b, "failed", `failed: ${b.error}`);
     } finally {
+      const rest = this.redactors.get(b.id)?.flush();
+      this.redactors.delete(b.id);
+      if (rest) this.log(b, rest);
       this.active.delete(e.id);
       this.logChars.delete(b.id);
       if (machineId) await control.deleteMachine(machineId).catch(() => {});
@@ -532,10 +581,13 @@ class Envs {
         if (done?.spec_hash === hash) return;
         if (e.setup.trim()) {
           let tail = "";
+          // The failure's last lines go into the thread's note: without the environment's values.
+          const redactor = new Redactor(Object.values(env));
           const timeoutMs = Number(ctx.env.CLOUD_TS_ENV_SETUP_TIMEOUT_MS ?? DEFAULT_SETUP_TIMEOUT_MS);
           const r = await runOnMachine(ctx, machineId, { script: e.setup, cwd, env, timeoutMs }, (d) => {
-            tail = (tail + d).slice(-2000);
+            tail = (tail + redactor.push(d)).slice(-2000);
           });
+          tail += redactor.flush();
           if (r.code !== 0) {
             const last = tail.trim().split("\n").slice(-5).join("\n");
             throw new Error(`environment setup ${r.timedOut ? "timed out" : `exited with code ${r.code}`}${last ? `: ${last}` : ""}`);

@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { KEK_ENV, localKeyring } from "./features/env-sealing.ts";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import type { MachineSize } from "@cloud-ts/protocol";
@@ -55,17 +56,22 @@ function publicWsFromFile(env: Record<string, string | undefined>): string | und
 
 /** Starts the control plane on Bun: store, driver, features, HTTP/WS server, warm pool. */
 export async function start(o: StartOptions = {}) {
-  const env = o.env ?? process.env;
-  const dataDir = o.dataDir ?? env.CLOUD_TS_DATA ?? join(homedir(), ".cloud-ts");
+  const given = o.env ?? process.env;
+  const dataDir = o.dataDir ?? given.CLOUD_TS_DATA ?? join(homedir(), ".cloud-ts");
   mkdirSync(dataDir, { recursive: true });
+  // Environment values are sealed under CLOUD_TS_ENV_KEK (features/env-sealing.ts). With none set, this
+  // computer's control plane uses a keyring kept beside its database. It is added to a view of the
+  // environment, never to the process's own, so no machine or harness this process starts inherits it;
+  // the view reads everything else from `given` live (CLOUD_TS_PUBLIC_WS changes while running).
+  const env: Record<string, string | undefined> = given[KEK_ENV] ? given : Object.assign(Object.create(given), { [KEK_ENV]: localKeyring(dataDir) });
   const sql = new BunSql(join(dataDir, "control.sqlite"));
   const store = new Store(sql);
-  const driver = o.driver ? o.driver(dataDir) : driverFromEnv(env, dataDir);
+  const driver = o.driver ? o.driver(dataDir) : driverFromEnv(given, dataDir);
   let url = "";
   const control = new Control({
     store,
     driver,
-    controlUrl: () => publicWsFromFile(env) ?? url,
+    controlUrl: () => publicWsFromFile(given) ?? url,
     pool: o.pool ?? parsePool(env.CLOUD_TS_POOL ?? "sm:1"),
     warmAgents: o.warmAgents ?? env.CLOUD_TS_WARM ?? "claude:1",
     idlePauseMs: o.idlePauseMs ?? Number(env.CLOUD_TS_IDLE_PAUSE_MS ?? 5 * 60_000),
@@ -80,7 +86,7 @@ export async function start(o: StartOptions = {}) {
     development: o.development ?? env.NODE_ENV !== "production",
     apiToken: o.apiToken ?? env.CLOUD_TS_API_TOKEN,
   });
-  url = publicWsFromFile(env) ?? env.CLOUD_TS_PUBLIC_WS ?? `ws://127.0.0.1:${server.port}/v1/machine`;
+  url = publicWsFromFile(given) ?? given.CLOUD_TS_PUBLIC_WS ?? `ws://127.0.0.1:${server.port}/v1/machine`;
   control.refillPool();
   const stop = () => {
     control.shutdown();

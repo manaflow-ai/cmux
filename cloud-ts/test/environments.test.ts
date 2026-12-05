@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
 import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from "@cloud-ts/protocol/ext/env";
@@ -91,7 +92,9 @@ test("creating an environment builds it: clone, setup with its env, snapshot; th
 
   const b = (await api<EnvironmentBuildResponse>(app, "GET", `/v1/environments/${envId}/builds/${firstBuild}`)).body;
   expect(b.log).toContain("[build] cloning acme/service");
-  expect(b.log).toContain("installing for vanilla\n");
+  // The setup printed a variable's value: the log keeps it out.
+  expect(b.log).toContain("installing for [redacted]\n");
+  expect(b.log).not.toContain("vanilla");
   expect(b.log).toContain("a warning\n");
   expect(b.log).toContain("[build] ready");
   expect(b.logOffset).toBe(b.log.length);
@@ -359,4 +362,36 @@ test("environments survive a control plane restart; a build that was running is 
     app.stop();
     app = main;
   }
+});
+
+test("values are sealed at rest: the stored record holds neither a variable's value nor the git token", async () => {
+  const made = (await api<EnvBody>(app, "POST", "/v1/environments", { name: "at-rest", repo: { url: src.url }, env: { FLAVOR: "vanilla" }, gitToken: "tok-not-returned", build: false })).body;
+  const db = new Database(join(dataDir, "control.sqlite"), { readonly: true });
+  const rows = db.query("SELECT json FROM env_environments").all() as { json: string }[];
+  db.close();
+  expect(rows.length).toBeGreaterThan(0);
+  for (const { json } of rows) {
+    expect(json).not.toContain("tok-not-returned");
+    expect(json).not.toContain("vanilla");
+    const stored = JSON.parse(json) as { env: Record<string, string>; gitToken: string | null; sealed?: number };
+    expect(stored.sealed).toBe(1);
+    for (const v of [...Object.values(stored.env), ...(stored.gitToken ? [stored.gitToken] : [])]) expect(v.startsWith("sealed:v1:")).toBe(true);
+  }
+  expect(rows.some((r) => r.json.includes("sealed:v1:"))).toBe(true);
+  await api(app, "DELETE", `/v1/environments/${made.environment.id}`);
+  // The keyring this control plane made for itself is its owner's only.
+  expect(statSync(join(dataDir, "env-kek.json")).mode & 0o777).toBe(0o600);
+});
+
+test("setEnv and removeEnv change one name and keep the others; values still never come back", async () => {
+  const body = (await api<EnvBody>(app, "POST", "/v1/environments", { name: "per-key", repo: { url: src.url }, env: { A_ONE: "first-value", B_TWO: "second-value" }, build: false })).body;
+  const id = body.environment.id;
+  let r = await api<EnvBody>(app, "PATCH", `/v1/environments/${id}`, { setEnv: { C_THREE: "third-value" }, build: false });
+  expect(r.body.environment.envKeys).toEqual(["A_ONE", "B_TWO", "C_THREE"]);
+  r = await api<EnvBody>(app, "PATCH", `/v1/environments/${id}`, { removeEnv: ["A_ONE"], setEnv: { B_TWO: "replaced-value" }, build: false });
+  expect(r.body.environment.envKeys).toEqual(["B_TWO", "C_THREE"]);
+  expect(JSON.stringify(r.body)).not.toContain("value");
+  const bad = await api<{ error: string }>(app, "PATCH", `/v1/environments/${id}`, { setEnv: { "NOT-A-NAME": "x" } });
+  expect(bad.status).toBe(400);
+  await api(app, "DELETE", `/v1/environments/${id}`);
 });

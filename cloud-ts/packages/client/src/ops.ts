@@ -1049,6 +1049,8 @@ export class Ops {
     ref?: string;
     setup?: string;
     env?: Record<string, string>;
+    set_env?: Record<string, string>;
+    remove_env?: string[];
     git_token?: string | null;
     size?: string;
     spares?: number;
@@ -1063,6 +1065,8 @@ export class Ops {
       repo,
       setup: a.setup,
       env: a.env,
+      setEnv: a.set_env,
+      removeEnv: a.remove_env,
       gitToken: a.git_token,
       size: size(a.size),
       spares: a.spares,
