@@ -151,7 +151,7 @@ resolve() {
   if [ -n "$offline" ]; then
     mkdir -p "$source_packages" "$derived_data"
     if FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
-      xcodebuild -project cmux.xcodeproj -scheme cmux -configuration Debug \
+      xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Debug \
       -derivedDataPath "$derived_data" \
       -clonedSourcePackagesDirPath "$source_packages" \
       -packageCachePath "$source_packages/.package-cache" \
@@ -166,7 +166,7 @@ resolve() {
   for attempt in 1 2 3; do
     mkdir -p "$source_packages" "$derived_data"
     if FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
-      xcodebuild -project cmux.xcodeproj -scheme cmux -configuration Debug \
+      xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Debug \
       -derivedDataPath "$derived_data" \
       -clonedSourcePackagesDirPath "$source_packages" \
       -packageCachePath "$source_packages/.package-cache" \
@@ -216,8 +216,8 @@ build() {
   # selects it; see PRODUCT_PROFILES in product_input_identity.py, which also
   # documents the ordering.
   local -a schemes=() actions=()
-  read -r -a schemes <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)"
-  read -r -a actions <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)"
+  read -r -a schemes < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)")
+  read -r -a actions < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)")
   [ "${#schemes[@]}" -gt 0 ] || { echo "empty product profile scheme list" >&2; exit 1; }
   [ "${#schemes[@]}" -eq "${#actions[@]}" ] || { echo "product profile schemes and actions disagree" >&2; exit 1; }
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
@@ -275,7 +275,7 @@ build() {
   for index in "${!schemes[@]}"; do
     scheme="${schemes[$index]}"
     FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
-      xcodebuild -project cmux.xcodeproj -scheme "$scheme" -configuration Debug \
+      xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme "$scheme" -configuration Debug \
       -derivedDataPath "$derived_data" \
       -clonedSourcePackagesDirPath "$source_packages" \
       -disableAutomaticPackageResolution \

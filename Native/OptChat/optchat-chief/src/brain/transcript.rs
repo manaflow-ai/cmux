@@ -96,6 +96,7 @@ fn part_visible(part: &Part) -> bool {
         | Part::LinkPreview { .. }
         | Part::Question(_)
         | Part::Card(_)
+        | Part::Widget(_)
         | Part::Unknown(_) => true,
     }
 }
@@ -201,6 +202,9 @@ fn part_lines(part: &Part, out: &mut Vec<String>) {
             for line in card.text().lines() {
                 out.push(format!("  [card {line}]"));
             }
+        }
+        Part::Widget(w) => {
+            out.push(format!("  [widget {} {}: {}]", w.app, w.props, w.fallback));
         }
         Part::Unknown(value) => {
             let kind = value.get("type").and_then(|t| t.as_str()).unwrap_or("?");

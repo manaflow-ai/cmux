@@ -10,7 +10,10 @@ import Testing
 struct ChiefCardMappingTests {
     static func part(_ json: String) throws -> MessagePart {
         let wire = try JSONDecoder().decode(ConversationPart.self, from: Data(json.utf8))
-        return HomeCoreMapping.part(wire, messageID: "msg_1", index: 0)
+        // `mapping.part` of the shared Home rules (cmux-home-rules mapping/core.rs).
+        struct Request: Encodable { let part: ConversationPart }
+        struct Reply: Decodable { let part: MessagePart }
+        return HomeCoreMapping.mappingRule("part", Request(part: wire), fallback: Reply(part: .text("unmapped"))).part
     }
 
     @Test func eachKindMapsToACard() throws {

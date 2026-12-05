@@ -271,6 +271,7 @@ pub fn apply(head: &ConversationHead, request: &OpRequest<'_>) -> Result<Commit,
                 }
                 // Only an agent shows cards (card.rs).
                 Part::Card(_) => !is_agent,
+                Part::Widget(_) => !is_agent,
                 _ => false,
             };
             if parts.iter().any(bad_question) {
@@ -699,6 +700,11 @@ pub fn validate_parts(parts: &[Part]) -> Result<(), Reject> {
             Part::Question(question) => crate::question::validate(question)?,
             Part::Card(card) => {
                 if !crate::card::valid_card(card) {
+                    return Err(Reject::InvalidParts);
+                }
+            }
+            Part::Widget(widget) => {
+                if !crate::widget::valid_widget(widget) {
                     return Err(Reject::InvalidParts);
                 }
             }

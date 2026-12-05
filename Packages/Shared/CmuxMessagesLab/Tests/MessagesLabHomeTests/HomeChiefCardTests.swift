@@ -238,7 +238,7 @@ import Testing
         let state = HomeChiefCardState()
         rig.view.chiefCardState = state
         var asked: [String] = []
-        rig.view.onChiefSignIn = { site, _, done in
+        rig.view.onChiefSecureStoreSignIn = { site, _, done in
             asked.append(site)
             state.addStoredSite(site)
             done(true)
@@ -260,7 +260,7 @@ import Testing
         defer { rig.stop() }
         #expect(await rig.post([.card(Self.signIn)], key: IdempotencyKey("signin")))
         rig.frame()
-        rig.view.onChiefSignIn = { _, _, done in done(false) }
+        rig.view.onChiefSecureStoreSignIn = { _, _, done in done(false) }
         let before = rig.store.transcript(for: HomeChatRig.conversation).count
         rig.view.projection.chiefCardAction(.addSignIn(site: "linkedin.com", url: nil), at: MessagesLabHome.PartRef(messageId: "signin", partIndex: 0))
         rig.frame()

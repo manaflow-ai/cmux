@@ -10,7 +10,8 @@ use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
 use cmux_mobile_host::control::Event;
 use cmux_mobile_host::host::{AnswerContext, IceSource, serve_signaling};
 use cmux_mobile_host::pairing::{
-    DeniedDevice, DeviceTrust, MacIdentity, Pairing, TrustedDevice, challenge_message, mac_proof_message,
+    DeniedDevice, DeviceTrust, MacIdentity, Pairing, TrustedDevice, TunnelKeys, challenge_message,
+    challenge_message_v2, mac_proof_message, mac_proof_message_v2,
 };
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling};
 use cmux_mobile_link::{
@@ -462,6 +463,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "cloud-directory-v1",
             "cloud-acpmux-v1",
             "needs-you-v1",
+            "appearance-v1",
             "browser-stream-v1",
             "browser-video-track-v1",
             "surface-stream-v1",
@@ -1066,7 +1068,8 @@ async fn auth(
     auth_presenting(link, fixture, keys, signer, action, None).await
 }
 
-/// `auth`, with the pairing code's pre-approval sent beside the signature when `pair_token` is set.
+/// `auth`, with an older phone's `pairToken` (the retired Mac pairing code's pre-approval) sent
+/// beside the signature when `pair_token` is set.
 async fn auth_presenting(
     link: &cmux_mobile_link::Link,
     fixture: &Fixture,
@@ -1089,7 +1092,8 @@ async fn auth_as(
     kind: &str,
 ) -> Channel {
     let mut args = serde_json::json!({"identityKey": keys.identity_hex, "approvalKey": keys.approval_hex,
-                                      "name": "Test iPhone", "action": action});
+                                      "name": "Test iPhone", "action": action,
+                                      "bundleId": "dev.cmux.mobile.test-tag"});
     if !kind.is_empty() {
         args["kind"] = serde_json::json!(kind);
         args["name"] = serde_json::json!("Studio");
@@ -1114,22 +1118,17 @@ async fn auth_as(
     channel
 }
 
-/// A pairing code's pre-approval rides with the signature to the app, which decides; hostd only
-/// checks its shape, and a phone without one is asked exactly as before.
+/// The Mac's pairing code is retired: an older phone that still sends a `pairToken` (well formed
+/// or not) beside its signature is asked as every phone is, and the token never reaches the app.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_scanned_pairing_code_reaches_the_app_with_the_request() {
+async fn an_older_phones_pairing_code_token_is_ignored() {
     let fixture = fixture_with(FakeOptions::default(), true).await;
     let keys = phone_keys();
     let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
-    let token = "Zm9vYmFyLWJhel9xdXV4";
-
-    let mut bad =
-        auth_presenting(&connected.link, &fixture, &keys, &keys.identity, "pair", Some("no spaces allowed"))
-            .await;
-    assert_eq!(drain(&mut bad).await.1, "bad_request");
 
     let mut channel =
-        auth_presenting(&connected.link, &fixture, &keys, &keys.identity, "pair", Some(token)).await;
+        auth_presenting(&connected.link, &fixture, &keys, &keys.identity, "pair", Some("no spaces allowed"))
+            .await;
     assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
@@ -1140,11 +1139,11 @@ async fn a_scanned_pairing_code_reaches_the_app_with_the_request() {
             identity_key: keys.identity_hex.clone(),
             approval_key: keys.approval_hex.clone(),
             registered_at_ms: None,
-            pair_token: Some(token.into()),
+            bundle_id: Some("dev.cmux.mobile.test-tag".into()),
             kind: cmux_mobile_host::peer::PeerKind::Phone,
         }
     );
-    // The app allowed it (as it does for a live token): the phone is served.
+    // The person allowed it on the Mac: the phone is served.
     fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
     assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
 }
@@ -1178,7 +1177,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
             identity_key: keys.identity_hex.clone(),
             approval_key: keys.approval_hex.clone(),
             registered_at_ms: None,
-            pair_token: None,
+            bundle_id: Some("dev.cmux.mobile.test-tag".into()),
             kind: cmux_mobile_host::peer::PeerKind::Phone,
         }
     );
@@ -1269,8 +1268,8 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
             identity_key: keys.identity_hex.clone(),
             approval_key: String::new(),
             registered_at_ms: None,
-            // A pairing code never pre-approves a machine.
-            pair_token: None,
+            // A machine's bundle id is dropped.
+            bundle_id: None,
             kind: PeerKind::Mac,
         }
     );
@@ -1586,6 +1585,122 @@ async fn the_mac_proves_its_key_and_a_chief_answer_needs_the_phones_signature() 
 /// by the Mac before the daemon socket closes, so the daemon never takes the
 /// close for a dropped link and holds the grid (PROTOCOL.md "Terminal size
 /// claims").
+/// A v2 `auth` (`proofVersion` 2) on a WireGuard link: the challenge says v2, and the Mac's
+/// proof covers the tunnel's two static keys as both ends of the real tunnel see them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_identity_proofs_cover_the_wireguard_keys() {
+    let fixture = fixture_with(FakeOptions::default(), true).await;
+    let keys = phone_keys();
+    fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let tunnel = connected.tunnel_keys.clone().expect("a WireGuard link has tunnel keys");
+    assert_ne!(tunnel.dialer, tunnel.answerer);
+    let phone_nonce = "pinnonce0123456789abcdef";
+    let (mut channel, challenge) = open_v2(&connected.link, &keys, phone_nonce).await;
+    assert_eq!(challenge["proofVersion"], "2");
+    let nonce = challenge["challenge"].as_str().unwrap().to_owned();
+    let mac_key = fixture.mac_key.as_deref().unwrap();
+    let mac_signature = challenge["macSignature"].as_str().unwrap();
+    // The proof holds over this phone's own tunnel keys (so the Mac's tunnel has the same ones),
+    // and neither over v1's message nor over other keys.
+    let proof = mac_proof_message_v2(&fixture.mac_id, &fixture.phone_id, phone_nonce, &nonce, &tunnel);
+    assert!(cmux_mobile_host::pairing::verify(mac_key, &proof, mac_signature));
+    let v1 = mac_proof_message(&fixture.mac_id, &fixture.phone_id, phone_nonce, &nonce);
+    assert!(!cmux_mobile_host::pairing::verify(mac_key, &v1, mac_signature));
+    let swapped = TunnelKeys { dialer: tunnel.answerer.clone(), answerer: tunnel.dialer.clone() };
+    let other = mac_proof_message_v2(&fixture.mac_id, &fixture.phone_id, phone_nonce, &nonce, &swapped);
+    assert!(!cmux_mobile_host::pairing::verify(mac_key, &other, mac_signature));
+    sign_v2(&mut channel, &fixture, &keys, &nonce, &tunnel).await;
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
+}
+
+/// A hub in the signaling path that ran its own tunnel to each side and relayed `auth` between
+/// them: the phone's tunnel then has the hub's key as its answerer, the Mac's the hub's as its
+/// dialer. The phone signs the keys it handshook with; the Mac, checking the keys it handshook
+/// with, refuses, and its proof does not hold for the phone's keys either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_auth_with_other_wireguard_keys_is_refused() {
+    let fixture = fixture_with(FakeOptions::default(), true).await;
+    let keys = phone_keys();
+    fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
+    // The hub's tunnel to the Mac: the real link, whose dialer key is the hub's.
+    let hub_to_mac = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let mac_side = hub_to_mac.tunnel_keys.clone().unwrap();
+    // The phone's tunnel to the hub: the phone's own key, and the hub's other key as answerer.
+    let hub_key = |seed: u8| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode([seed; 32])
+    };
+    let phone_side = TunnelKeys { dialer: hub_key(1), answerer: hub_key(2) };
+    assert_ne!(phone_side, mac_side);
+    let phone_nonce = "pinnonce0123456789abcdef";
+    let (mut channel, challenge) = open_v2(&hub_to_mac.link, &keys, phone_nonce).await;
+    let nonce = challenge["challenge"].as_str().unwrap().to_owned();
+    // The phone checks the Mac's proof over its own tunnel's keys: it does not hold.
+    let proof = mac_proof_message_v2(&fixture.mac_id, &fixture.phone_id, phone_nonce, &nonce, &phone_side);
+    let mac_key = fixture.mac_key.as_deref().unwrap();
+    assert!(!cmux_mobile_host::pairing::verify(mac_key, &proof, challenge["macSignature"].as_str().unwrap()));
+    // Relayed anyway, the phone's signature over its keys is refused by the Mac.
+    sign_v2(&mut channel, &fixture, &keys, &nonce, &phone_side).await;
+    let (code, _) = close_reason(&mut channel).await;
+    assert_eq!(code, "unpaired");
+    // A v1 signature on a link that asked for v2 is refused too (no downgrade inside the Mac).
+    let (mut channel, challenge) = open_v2(&hub_to_mac.link, &keys, phone_nonce).await;
+    let nonce = challenge["challenge"].as_str().unwrap();
+    let message = challenge_message(
+        &fixture.mac_id,
+        &fixture.phone_id,
+        nonce,
+        &keys.identity_hex,
+        &keys.approval_hex,
+        "pair",
+    );
+    let signature = hex(keys.identity.sign(&ring::rand::SystemRandom::new(), &message).unwrap().as_ref());
+    channel.send(Bytes::from(serde_json::json!({"signature": signature}).to_string())).await.unwrap();
+    let (code, _) = close_reason(&mut channel).await;
+    assert_eq!(code, "unpaired");
+}
+
+/// Opens a v2 `auth` with the phone's nonce and returns the channel and its challenge.
+async fn open_v2(
+    link: &cmux_mobile_link::Link,
+    keys: &PhoneKeys,
+    phone_nonce: &str,
+) -> (Channel, serde_json::Value) {
+    let mut channel = link
+        .open(
+            "auth",
+            serde_json::json!({"identityKey": keys.identity_hex, "approvalKey": keys.approval_hex,
+                               "name": "Test iPhone", "action": "pair", "macNonce": phone_nonce,
+                               "proofVersion": "2"}),
+        )
+        .await
+        .unwrap();
+    let challenge = json_frame(channel.recv().await);
+    (channel, challenge)
+}
+
+/// Signs a v2 challenge over `tunnel` and sends the signature.
+async fn sign_v2(
+    channel: &mut Channel,
+    fixture: &Fixture,
+    keys: &PhoneKeys,
+    nonce: &str,
+    tunnel: &TunnelKeys,
+) {
+    let message = challenge_message_v2(
+        &fixture.mac_id,
+        &fixture.phone_id,
+        nonce,
+        &keys.identity_hex,
+        &keys.approval_hex,
+        "pair",
+        tunnel,
+    );
+    let signature = hex(keys.identity.sign(&ring::rand::SystemRandom::new(), &message).unwrap().as_ref());
+    channel.send(Bytes::from(serde_json::json!({"signature": signature}).to_string())).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_terminal_channel_the_phone_closes_releases_its_sizes() {
     let fixture = fixture(FakeOptions::default()).await;
@@ -1713,4 +1828,112 @@ async fn a_file_past_the_old_64_mib_cap_streams_whole_in_bounded_chunks() {
             cmux_mobile_link::link::DATA_CHUNK
         );
     }
+}
+
+/// One `{"op":"traffic"}` request on the link socket and its answer line.
+async fn traffic_over(path: &std::path::Path) -> serde_json::Value {
+    let stream = tokio::net::UnixStream::connect(path).await.expect("link socket");
+    let (read, mut write) = stream.into_split();
+    write.write_all(b"{\"op\":\"traffic\"}\n").await.unwrap();
+    let mut line = String::new();
+    BufReader::new(read).read_line(&mut line).await.unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+/// `(in_bytes, out_bytes)` of one service row of a traffic answer.
+fn traffic_row(answer: &serde_json::Value, service: &str) -> (u64, u64) {
+    let row = answer["services"].as_array().unwrap().iter().find(|row| row["service"] == service).unwrap();
+    (row["in_bytes"].as_u64().unwrap(), row["out_bytes"].as_u64().unwrap())
+}
+
+/// `cmux device traffic` end to end: a phone dials this host over WireGuard
+/// through the fake signaling server and moves known bytes through `echo`;
+/// the host's real link socket (`<session>.link.sock`, link_socket.rs) then
+/// answers `{"op":"traffic"}` with them under `control`, both ways. With
+/// CMUX_TRAFFIC_CLI naming a cmux-tui binary, the CLI's own
+/// `device traffic --json` and table read the same socket. Other tests of
+/// this binary share the process's counters, so the checks are lower bounds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn device_traffic_reads_back_a_phones_bytes_over_the_link_socket() {
+    use cmux_mobile_host::auth::{TokenSource, Tokens};
+    use cmux_mobile_host::link_socket::{Dialer, serve, socket_path};
+    let fixture = fixture(FakeOptions::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let daemon_socket = dir.path().join("traffic.sock");
+    let path = socket_path(&daemon_socket);
+    let dialer = Arc::new(Dialer {
+        device_id: "this-mac".into(),
+        device_name: "This Mac".into(),
+        base_url: "http://127.0.0.1:9".into(),
+        tokens: Arc::new(Tokens::new(TokenSource::Access("unused".into()))),
+        ice: IceSource::Fixed(Vec::new()),
+        signaling: tokio::sync::watch::channel(None).1,
+        identity: tokio::sync::watch::channel(None).1,
+        activity: Arc::new(cmux_mobile_host::activity::Activity::memory()),
+        links: Default::default(),
+        build_space: None,
+    });
+    let server = tokio::spawn(serve(path.clone(), dialer));
+    for _ in 0..200 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let before = traffic_over(&path).await;
+    assert_eq!(before["ok"], true, "{before}");
+    assert_eq!(before["pid"], std::process::id(), "{before}");
+
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let mut echo = connected.link.open("echo", serde_json::json!({})).await.unwrap();
+    const BYTES: usize = 300_000;
+    echo.send(Bytes::from(vec![7u8; BYTES])).await.unwrap();
+    let mut got = 0;
+    while got < BYTES {
+        match echo.recv().await {
+            Some(ChannelEvent::Data(data)) => got += data.len(),
+            other => panic!("echo ended early: {other:?}"),
+        }
+    }
+
+    let after = traffic_over(&path).await;
+    eprintln!("link socket {{\"op\":\"traffic\"}}: {after}");
+    let (in_before, out_before) = traffic_row(&before, "control");
+    let (in_after, out_after) = traffic_row(&after, "control");
+    assert!(in_after - in_before >= BYTES as u64, "control IN grew {} < {BYTES}", in_after - in_before);
+    assert!(out_after - out_before >= BYTES as u64, "control OUT grew {} < {BYTES}", out_after - out_before);
+    let total_in = |a: &serde_json::Value| a["total"]["in_bytes"].as_u64().unwrap();
+    assert!(total_in(&after) - total_in(&before) >= BYTES as u64, "{after}");
+
+    if let Some(cli) = std::env::var_os("CMUX_TRAFFIC_CLI") {
+        // As typed in a cmux terminal (the session socket from the environment),
+        // and with --socket for the table.
+        let json = tokio::process::Command::new(&cli)
+            .args(["device", "traffic", "--json"])
+            .env("CMUX_TUI_SOCKET", &daemon_socket)
+            .output()
+            .await
+            .expect("cmux device traffic --json");
+        let stdout = String::from_utf8_lossy(&json.stdout);
+        eprintln!("cmux device traffic --json (rc {:?}): {stdout}", json.status.code());
+        eprintln!("stderr: {}", String::from_utf8_lossy(&json.stderr));
+        assert!(json.status.success());
+        let answer: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(answer["pid"], std::process::id());
+        let (cli_in, cli_out) = traffic_row(&answer, "control");
+        assert!(cli_in >= in_after && cli_out >= out_after, "{answer}");
+        let table = tokio::process::Command::new(&cli)
+            .arg("--socket")
+            .arg(&daemon_socket)
+            .args(["device", "traffic"])
+            .output()
+            .await
+            .expect("cmux device traffic");
+        let text = String::from_utf8_lossy(&table.stdout);
+        eprintln!("cmux device traffic (rc {:?}):\n{text}", table.status.code());
+        assert!(table.status.success());
+        assert!(text.lines().any(|line| line.starts_with("control")), "{text}");
+        assert!(text.lines().any(|line| line.starts_with("total")), "{text}");
+    }
+    server.abort();
 }

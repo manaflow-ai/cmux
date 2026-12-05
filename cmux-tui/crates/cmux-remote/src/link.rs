@@ -13,8 +13,8 @@ use tokio::task::JoinHandle;
 
 use crate::per_lane::PerLane;
 
-const INGRESS_BYTES_PER_LANE: usize = 8 * 1_024 * 1_024;
-const INGRESS_ACCOUNTING_FLOOR_BYTES: usize = 1_024;
+pub(crate) const INGRESS_BYTES_PER_LANE: usize = 8 * 1_024 * 1_024;
+pub(crate) const INGRESS_ACCOUNTING_FLOOR_BYTES: usize = 1_024;
 const INGRESS_FRAMES_PER_LANE: usize = INGRESS_BYTES_PER_LANE / INGRESS_ACCOUNTING_FLOOR_BYTES;
 const PRIORITY_BURST_FRAMES: usize = 32;
 const PRIORITY_LANES: [Lane; 4] = [Lane::Interactive, Lane::Control, Lane::Tunnel, Lane::Bulk];
@@ -37,6 +37,17 @@ pub trait FrameLink: Send + Sync {
     fn terminal_control_drain_active(&self) -> bool {
         false
     }
+    /// The CMXR version this link's frames are encoded at: what its handshake negotiated
+    /// (hq RFD 0224). A link with no handshake of its own speaks this build's newest.
+    fn frame_version(&self) -> u8 {
+        cmux_remote_protocol::REMOTE_PROTOCOL_VERSION
+    }
+    /// Who ended the link and why, once `receive` answered `None` for it, when the transport
+    /// says (a relay's Close frame: its code and reason). A handshake that ends on it names it
+    /// (`CryptoError::UnexpectedEof`) instead of a bare "link closed during handshake".
+    fn closed_by(&self) -> Option<String> {
+        None
+    }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError>;
     async fn receive(&self) -> Result<Option<Bytes>, LinkError>;
     async fn close(&self) -> Result<(), LinkError>;
@@ -45,9 +56,32 @@ pub trait FrameLink: Send + Sync {
 #[derive(Clone, Debug)]
 pub enum LinkError {
     Closed,
-    FrameTooLarge { actual: usize, maximum: usize },
+    FrameTooLarge {
+        actual: usize,
+        maximum: usize,
+    },
     Transport(String),
     Protocol(String),
+    /// The far side refused the route for a reason no redial changes (its owner has not
+    /// granted the use, it serves no such thing): the dial ends here, with the reason.
+    Refused(Refusal),
+}
+
+/// A refusal a redial cannot cure: a `reason` code a caller acts on and the far side's line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub reason: String,
+    pub message: String,
+}
+
+impl LinkError {
+    /// The refusal this error is, when the far side refused for good.
+    pub fn refusal(&self) -> Option<&Refusal> {
+        match self {
+            Self::Refused(refusal) => Some(refusal),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for LinkError {
@@ -59,6 +93,9 @@ impl fmt::Display for LinkError {
             }
             Self::Transport(message) => write!(formatter, "link transport failed: {message}"),
             Self::Protocol(message) => write!(formatter, "link protocol failed: {message}"),
+            Self::Refused(Refusal { reason, message }) => {
+                write!(formatter, "refused: {message} ({reason})")
+            }
         }
     }
 }
@@ -866,6 +903,15 @@ impl FrameLink for LaneMuxLink {
         self.lifecycle.terminal_control_drain_active()
     }
 
+    /// Every physical link of one mux runs the same handshake config; the oldest is the safe one.
+    fn frame_version(&self) -> u8 {
+        self.links
+            .iter()
+            .map(|link| link.frame_version())
+            .min()
+            .unwrap_or(cmux_remote_protocol::REMOTE_PROTOCOL_VERSION)
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         if let Some(error) = self.lifecycle.error() {
             return Err(error);
@@ -944,5 +990,59 @@ impl Drop for LaneMuxLink {
         for task in tasks.drain(..) {
             task.abort();
         }
+    }
+}
+
+/// A link whose first frames received are a reconnect's early data, read from its IK hello
+/// (`cmux_braid_session::may_send_early`), and then whatever the link itself carries. The
+/// session above reads them as it reads any frame, so its inbound dedupe drops the copies the
+/// client's replay sends again after the commit.
+pub(crate) struct EarlyFrames {
+    link: Arc<dyn FrameLink>,
+    early: StdMutex<std::collections::VecDeque<Bytes>>,
+}
+
+impl EarlyFrames {
+    pub(crate) fn new(link: Arc<dyn FrameLink>, early: Vec<Bytes>) -> Self {
+        Self { link, early: StdMutex::new(early.into()) }
+    }
+}
+
+#[async_trait]
+impl FrameLink for EarlyFrames {
+    fn description(&self) -> &str {
+        self.link.description()
+    }
+
+    fn maximum_frame_bytes(&self) -> usize {
+        self.link.maximum_frame_bytes()
+    }
+
+    fn closed_by(&self) -> Option<String> {
+        self.link.closed_by()
+    }
+
+    fn terminal_control_drain_active(&self) -> bool {
+        self.link.terminal_control_drain_active()
+    }
+
+    fn frame_version(&self) -> u8 {
+        self.link.frame_version()
+    }
+
+    async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
+        self.link.send(frame).await
+    }
+
+    async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
+        let early = self.early.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).pop_front();
+        match early {
+            Some(frame) => Ok(Some(frame)),
+            None => self.link.receive().await,
+        }
+    }
+
+    async fn close(&self) -> Result<(), LinkError> {
+        self.link.close().await
     }
 }

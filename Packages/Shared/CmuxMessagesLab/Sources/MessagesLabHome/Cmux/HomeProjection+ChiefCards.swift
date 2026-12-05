@@ -45,7 +45,7 @@ extension HomeProjection: HomeChiefCardStateObserver {
         case .choose(let text):
             sendCardMessage(text)
         case .addSignIn(let site, let url):
-            onChiefSignIn?(site, url) { [weak self] saved in
+            onChiefSecureStoreSignIn?(site, url) { [weak self] saved in
                 guard saved else { return }
                 self?.sendCardMessage(HomeChiefCards.signInAddedMessage(site))
             }

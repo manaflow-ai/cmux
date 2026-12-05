@@ -13,6 +13,8 @@ const DEFAULT_LEASE_SECONDS: u64 = 30;
 const DEFAULT_JOIN_TIMEOUT_SECONDS: u64 = 15;
 const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 300;
 const DEFAULT_HANDSHAKE_TIMEOUT_SECONDS: u64 = 10;
+/// Off: a socket's first control message must attach it (register, connect, join).
+const DEFAULT_PREATTACH_HOLD_SECONDS: u64 = 0;
 const DEFAULT_CONTROL_IDLE_TIMEOUT_SECONDS: u64 = 120;
 const DEFAULT_HTTP_HEADER_TIMEOUT_SECONDS: u64 = 5;
 const DEFAULT_HTTP_KEEPALIVE_TIMEOUT_SECONDS: u64 = 600;
@@ -33,6 +35,9 @@ const DEFAULT_MAX_ACTIVE_CIRCUITS_PER_SLOT: usize = 256;
 const DEFAULT_MAX_ALLOCATIONS_PER_SECOND_PER_SLOT: usize = 64;
 const DEFAULT_TICKET_TTL_SECONDS: u64 = RelayTicketClaims::MAX_LIFETIME_SECONDS;
 const DEFAULT_TICKET_ISSUER: &str = "cmux-relay";
+/// How long a Connect that asked for a wake waits for the slot's machine to register again:
+/// RFD 0063 measured a resume through the platform at p90 18.4 s.
+const DEFAULT_WAKE_WAIT_SECONDS: u64 = 20;
 
 #[derive(Clone)]
 pub struct RelayConfig {
@@ -41,6 +46,10 @@ pub struct RelayConfig {
     pub join_timeout: Duration,
     pub idle_timeout: Duration,
     pub handshake_timeout: Duration,
+    /// How long a socket may wait unattached, answering `Ping` controls, before its first
+    /// register, connect or join: a dialer's standby socket. Each wait between messages is
+    /// still bounded by `handshake_timeout`. Zero (the default) turns the hold off.
+    pub preattach_hold: Duration,
     pub control_idle_timeout: Duration,
     pub http_header_timeout: Duration,
     pub http_keepalive_timeout: Duration,
@@ -61,6 +70,12 @@ pub struct RelayConfig {
     pub ticket_secret: Option<Vec<u8>>,
     pub ticket_issuer: String,
     pub allow_open: bool,
+    /// Where the relay asks the platform to resume a paused machine (`CMUX_RELAY_WAKE_URL`,
+    /// hq docs/design/autocloud-hub.md "Freestyle wake"). None, the default: the relay never
+    /// asks, and a Connect to an offline slot is refused at once, as before.
+    pub wake_url: Option<String>,
+    /// How long a Connect that asked for a wake waits for the slot to register again.
+    pub wake_wait: Duration,
 }
 
 impl Default for RelayConfig {
@@ -71,6 +86,7 @@ impl Default for RelayConfig {
             join_timeout: Duration::from_secs(DEFAULT_JOIN_TIMEOUT_SECONDS),
             idle_timeout: Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECONDS),
             handshake_timeout: Duration::from_secs(DEFAULT_HANDSHAKE_TIMEOUT_SECONDS),
+            preattach_hold: Duration::from_secs(DEFAULT_PREATTACH_HOLD_SECONDS),
             control_idle_timeout: Duration::from_secs(DEFAULT_CONTROL_IDLE_TIMEOUT_SECONDS),
             http_header_timeout: Duration::from_secs(DEFAULT_HTTP_HEADER_TIMEOUT_SECONDS),
             http_keepalive_timeout: Duration::from_secs(DEFAULT_HTTP_KEEPALIVE_TIMEOUT_SECONDS),
@@ -91,6 +107,8 @@ impl Default for RelayConfig {
             ticket_secret: None,
             ticket_issuer: DEFAULT_TICKET_ISSUER.into(),
             allow_open: false,
+            wake_url: None,
+            wake_wait: Duration::from_secs(DEFAULT_WAKE_WAIT_SECONDS),
         }
     }
 }
@@ -121,6 +139,9 @@ impl RelayConfig {
         if let Some(value) = lookup("CMUX_RELAY_HANDSHAKE_TIMEOUT_SECONDS") {
             self.handshake_timeout =
                 parse_duration("CMUX_RELAY_HANDSHAKE_TIMEOUT_SECONDS", &value)?;
+        }
+        if let Some(value) = lookup("CMUX_RELAY_PREATTACH_HOLD_SECONDS") {
+            self.preattach_hold = parse_duration("CMUX_RELAY_PREATTACH_HOLD_SECONDS", &value)?;
         }
         if let Some(value) = lookup("CMUX_RELAY_CONTROL_IDLE_TIMEOUT_SECONDS") {
             self.control_idle_timeout =
@@ -188,6 +209,12 @@ impl RelayConfig {
         }
         if let Some(value) = lookup("CMUX_RELAY_ALLOW_OPEN") {
             self.allow_open = parse_bool("CMUX_RELAY_ALLOW_OPEN", &value)?;
+        }
+        if let Some(value) = lookup("CMUX_RELAY_WAKE_URL") {
+            self.wake_url = (!value.trim().is_empty()).then(|| value.trim().to_owned());
+        }
+        if let Some(value) = lookup("CMUX_RELAY_WAKE_WAIT_SECONDS") {
+            self.wake_wait = parse_duration("CMUX_RELAY_WAKE_WAIT_SECONDS", &value)?;
         }
         Ok(())
     }
@@ -267,13 +294,30 @@ impl RelayConfig {
                 "refusing an open relay; configure CMUX_RELAY_HMAC_SECRET or pass --allow-open (development only)",
             ));
         }
+        // The wake request is signed with the relay's own ticket key, so the platform knows which
+        // placed relay asks; an open relay has no key to sign with.
+        if let Some(url) = &self.wake_url {
+            if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") {
+                return Err(ConfigError::new(
+                    "CMUX_RELAY_WAKE_URL must be an https:// URL (or http://127.0.0.1 in tests)",
+                ));
+            }
+            if self.ticket_secret.is_none() {
+                return Err(ConfigError::new(
+                    "CMUX_RELAY_WAKE_URL needs CMUX_RELAY_HMAC_SECRET: the wake request is signed with it",
+                ));
+            }
+            if self.wake_wait.is_zero() || self.wake_wait > Duration::from_secs(120) {
+                return Err(ConfigError::new("CMUX_RELAY_WAKE_WAIT_SECONDS must be 1 to 120"));
+            }
+        }
         Ok(())
     }
 }
 
 #[derive(Clone)]
 pub enum RelayCommand {
-    Serve(RelayConfig),
+    Serve(Box<RelayConfig>),
     Ticket {
         secret: Vec<u8>,
         issuer: String,
@@ -418,7 +462,7 @@ impl RelayCommand {
             }
         }
         config.validate()?;
-        Ok(Self::Serve(config))
+        Ok(Self::Serve(Box::new(config)))
     }
 
     fn parse_ticket(

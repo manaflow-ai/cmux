@@ -118,6 +118,11 @@ fn part(part: &Part) -> Option<RemotePart> {
         // Cards reach a paired install as their text (no relay read of a
         // screenshot yet).
         Part::Card(card) => Some(RemotePart::Text { text: card.text(), runs: None }),
+        // A paired install has no extension runtime: a widget reaches it
+        // as its fallback text.
+        Part::Widget(widget) => {
+            Some(RemotePart::Text { text: widget.fallback.clone(), runs: None })
+        }
         // Paired installs cannot fetch attachment bytes yet (no relay read).
         // Questions are not projected to paired installs yet.
         Part::Work { .. } | Part::Attachment { .. } | Part::Question(_) | Part::Unknown(_) => None,

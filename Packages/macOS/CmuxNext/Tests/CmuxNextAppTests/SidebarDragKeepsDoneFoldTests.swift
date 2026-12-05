@@ -35,6 +35,7 @@ import Testing
     static func list() -> (SidebarListView, NSWindow) {
         _ = NSApplication.shared
         let model = SidebarModel(sections: sections(), activeWorkspaceID: WorkspaceID("e"))
+        model.foldsDone = true
         let list = SidebarListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 240, height: 700), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -251,6 +252,7 @@ import Testing
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(Self.machine), nodes: [
             .workspace(Self.ws("a")), .workspace(Self.ws("d", done: true)), .workspace(Self.ws("b")), .workspace(Self.ws("e", done: true)),
         ])], activeWorkspaceID: WorkspaceID("a"))
+        model.foldsDone = true
         let list = SidebarListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 240, height: 500), styleMask: [.borderless],
                               backing: .buffered, defer: false)

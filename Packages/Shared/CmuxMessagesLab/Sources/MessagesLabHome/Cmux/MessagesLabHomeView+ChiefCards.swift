@@ -14,9 +14,9 @@ extension MessagesLabHomeView {
     /// A sign-in card's Add for `site`: the host asks for the sign-in (a sheet on the window) and saves
     /// it in the Secure Store, then calls `done(true)`; the chat then sends "I added my sign-in for
     /// <site> to the Secure Store." as the person. `done(false)`: cancelled or not saved, nothing is sent.
-    public var onChiefSignIn: ((_ site: String, _ url: String?, _ done: @escaping @MainActor (Bool) -> Void) -> Void)? {
-        get { projection.onChiefSignIn }
-        set { projection.onChiefSignIn = newValue }
+    public var onChiefSecureStoreSignIn: ((_ site: String, _ url: String?, _ done: @escaping @MainActor (Bool) -> Void) -> Void)? {
+        get { projection.onChiefSecureStoreSignIn }
+        set { projection.onChiefSecureStoreSignIn = newValue }
     }
 
     /// The host's Secure Store sites (one ``HomeChiefCardState`` for all its transcripts): a sign-in

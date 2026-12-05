@@ -27,6 +27,7 @@ fn the_lane_options_parse_into_one_request() {
     assert_eq!(request.name.as_deref(), Some("lane-vm-1"));
     assert_eq!(request.size.as_deref(), Some("medium"));
     assert_eq!(request.memory_mb, Some(8192), "medium is 4 vCPU / 8 GiB, the lane VM size");
+    assert_eq!(request.cpu, Some(4), "the create sends the vCPUs too, not only the memory");
     assert!(request.persistent);
     assert_eq!(request.bootstrap_kind, BootstrapKind::Lane);
     assert_eq!(request.bootstrap_path.as_deref(), Some("/tmp/lane-vm-bootstrap"));
@@ -48,7 +49,8 @@ fn persistent_as_text_and_xlarge_memory() {
 #[test]
 fn an_unknown_size_is_refused_with_the_choices() {
     let refused = new_machine(&args(json!({"size": "huge"})), HOME).unwrap_err();
-    assert_eq!(refused, Said::with("sizeMustBeOneOf", ["large, medium, small, xlarge"]));
+    assert_eq!(refused, Said::with("sizeMustBeOneOf", [size_words()]));
+    assert!(size_words().starts_with("large, medium, small, xlarge, or any VCPUxGIB"));
 }
 
 #[test]
@@ -207,12 +209,12 @@ fn a_machine_workspace_flag_needs_its_id() {
 #[test]
 fn an_id_argument_names_what_is_missing() {
     assert_eq!(
-        id_argument(&args(json!({"path": " net-1 "})), "networkIDRequired"),
-        Ok("net-1".into())
+        id_argument(&args(json!({"path": " pub-1 "})), "publicationRequired"),
+        Ok("pub-1".into())
     );
     assert_eq!(
-        id_argument(&args(json!({"path": ""})), "ruleIDRequired"),
-        Err(Said::key("ruleIDRequired"))
+        id_argument(&args(json!({"path": ""})), "publicationRequired"),
+        Err(Said::key("publicationRequired"))
     );
 }
 
@@ -234,25 +236,41 @@ fn a_browser_path_is_slash_when_absent_and_never_has_spaces() {
 #[test]
 fn the_needed_text_arguments() {
     assert_eq!(
-        needed(&args(json!({"publicKey": " ssh-ed25519 AAA "})), "publicKey"),
+        needed(
+            &args(json!({"publicKey": " ssh-ed25519 AAA "})),
+            "publicKey",
+            &PortNames::default()
+        ),
         Ok(" ssh-ed25519 AAA ".into())
     );
     assert_eq!(
-        needed(&args(json!({"publicKey": " "})), "publicKey"),
+        needed(&args(json!({"publicKey": " "})), "publicKey", &PortNames::default()),
         Err(Said::key("publicKeyRequired"))
     );
-    assert_eq!(needed(&args(json!({"contents": ""})), "contents"), Ok(String::new()));
-    assert_eq!(needed(&args(json!({})), "contents"), Err(Said::key("fileContentsRequired")));
     assert_eq!(
-        needed(&args(json!({"snapshot": ""})), "snapshot"),
+        needed(&args(json!({"contents": ""})), "contents", &PortNames::default()),
+        Ok(String::new())
+    );
+    assert_eq!(
+        needed(&args(json!({})), "contents", &PortNames::default()),
+        Err(Said::key("fileContentsRequired"))
+    );
+    assert_eq!(
+        needed(&args(json!({"snapshot": ""})), "snapshot", &PortNames::default()),
         Err(Said::key("snapshotRequired"))
     );
-    assert_eq!(needed(&args(json!({"key": " k1 "})), "key"), Ok("k1".into()));
     assert_eq!(
-        needed(&args(json!({})), "linkId"),
-        Err(Said::with("portFailed", ["linkId is required"]))
+        needed(&args(json!({"key": " k1 "})), "key", &PortNames::default()),
+        Ok("k1".into())
     );
-    assert_eq!(needed(&args(json!({})), "tunnelKey"), Err(Said::key("tunnelKeyRequired")));
+    assert_eq!(
+        needed(
+            &args(json!({})),
+            "linkId",
+            &PortNames { name: "box".into(), id: "vm-1".into(), port: Some(3000) }
+        ),
+        Err(Said::with("portFailed", ["box", "vm-1", "3000", "linkId is required"]))
+    );
 }
 
 #[test]
@@ -266,26 +284,6 @@ fn provision_api_takes_a_port_and_an_optional_key_name() {
         Ok(ProvisionAPI { port: 8080, name: Some("ci".into()) })
     );
     assert_eq!(provision_api(&args(json!({}))), Err(Said::key("invalidPort")));
-}
-
-#[test]
-fn a_firewall_rule_is_a_json_object() {
-    let rule = firewall_rule(&args(
-        json!({"path": r#"{"source":{"cidr":"10.0.0.0/8"},"description":"lan"}"#}),
-    ))
-    .unwrap();
-    assert_eq!(rule.source, json!({"cidr": "10.0.0.0/8"}));
-    assert_eq!(rule.destination, json!({}));
-    assert_eq!(rule.description.as_deref(), Some("lan"));
-    for bad in [
-        json!("[1]"),
-        json!("not json"),
-        json!(true),
-        json!(r#"{"source":"bad"}"#),
-        json!(r#"{"destination":[1]}"#),
-    ] {
-        assert_eq!(firewall_rule(&args(json!({"path": bad}))), Err(Said::key("ruleJSONRequired")));
-    }
 }
 
 #[test]
@@ -319,4 +317,59 @@ fn a_resize_takes_a_size_or_a_disk_in_four_gib_steps() {
         );
     }
     assert_eq!(resize(&args(json!({}))), Err(Said::with("resizeNeedsSizeOrDisk", [names])));
+}
+
+#[test]
+fn new_machine_preserves_an_explicit_provider_and_refuses_invalid_values() {
+    for provider in ["gcp", "own-host", "freestyle"] {
+        let request = new_machine(&args(json!({"provider": provider})), HOME).unwrap();
+        assert_eq!(request.provider.as_deref(), Some(provider));
+        assert_eq!(serde_json::to_value(request).unwrap()["provider"], provider);
+    }
+    assert!(
+        serde_json::to_value(new_machine(&args(json!({})), HOME).unwrap())
+            .unwrap()
+            .get("provider")
+            .is_none()
+    );
+    for provider in [json!(null), json!(true), json!(""), json!("gce"), json!(" gcp "), json!(42)] {
+        assert_eq!(
+            new_machine(&args(json!({"provider": provider})), HOME).unwrap_err().key,
+            "providerInvalid"
+        );
+    }
+}
+
+#[test]
+fn any_shape_is_a_size_made_as_asked() {
+    // Leo, 2026-11-29: "a user woudl literally want an arbitarry vm at any size from 1 to 64".
+    for (size, cpu, gib) in [
+        ("6x12", 6, 12),
+        ("3x6", 3, 6),
+        ("32x64", 32, 64),
+        ("24X48", 24, 48),
+        (" 64x256 ", 64, 256),
+    ] {
+        let request = new_machine(&args(json!({"size": size})), HOME).unwrap();
+        assert_eq!((request.cpu, request.memory_mb), (Some(cpu), Some(gib * 1024)), "{size}");
+        assert_eq!(request.size_note, None, "{size} is made as asked");
+    }
+}
+
+#[test]
+fn a_shape_below_the_floor_is_raised_and_says_so() {
+    let request = new_machine(&args(json!({"size": "1x2"})), HOME).unwrap();
+    assert_eq!((request.cpu, request.memory_mb), (Some(2), Some(4096)));
+    let note = request.size_note.unwrap();
+    assert!(note.starts_with("made 2 vCPU, 4 GiB"), "{note}");
+    assert!(note.contains("asked 1x2"), "{note}");
+    assert_eq!(new_machine(&args(json!({"size": "1x8"})), HOME).unwrap().memory_mb, Some(8192));
+}
+
+#[test]
+fn a_shape_that_is_no_size_is_refused() {
+    for size in ["0x4", "65x64", "8x0", "8x257", "8x", "x8", "8x1.5", "-2x4", "8x8x8"] {
+        let refused = new_machine(&args(json!({"size": size})), HOME).unwrap_err();
+        assert_eq!(refused.key, "sizeMustBeOneOf", "{size}");
+    }
 }

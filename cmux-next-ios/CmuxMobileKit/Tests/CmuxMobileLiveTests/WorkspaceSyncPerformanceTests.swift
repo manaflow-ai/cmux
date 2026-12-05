@@ -46,7 +46,7 @@ import Testing
             inspect()
         }
         #endif
-        await sync.bind(daemon, macID: "benchmark")
+        await sync.bind(daemon, macID: "benchmark", owner: MockMacLink())
         try await setup.wait()
         let initialFetches = await daemon.fullFetches
         let initialPublications = snapshots
@@ -78,11 +78,11 @@ import Testing
             #endif
         } catch {
             await sync.daemon?.close()
-            await sync.bind(nil, macID: "benchmark")
+            await sync.unbind()
             throw error
         }
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "benchmark")
+        await sync.unbind()
     }
 
     private static func threadCPU() throws -> Double {

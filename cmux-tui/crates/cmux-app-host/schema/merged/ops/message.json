@@ -1,0 +1,26 @@
+{
+  "family": "message",
+  "ops": {
+    "message.edit": {
+      "source": "cloud",
+      "owner": "cloud:ConversationDO",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "digest": "83087b7586c1e2fe"
+    },
+    "message.retract": {
+      "source": "cloud",
+      "owner": "cloud:ConversationDO",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "digest": "ec3467476bf488ba"
+    },
+    "message.send": {
+      "source": "cloud",
+      "owner": "cloud:ConversationDO",
+      "class": "mutation",
+      "risk": "mutate-shared",
+      "digest": "b54b29913dce1cb1"
+    }
+  }
+}

@@ -19,12 +19,20 @@ Nothing reads the page through the socket, since any automated read marks
 the tab agent-driven and turns filling off: the page reports its own form
 (:autofill on both fields) to the test's local server.
 
+The typed sign-in (4) goes to the page's child window (`debug.key` target page), which exists only with
+in-tree pages off (on by default): the app launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py) and the run
+stops when it reports another mode.
+
 Quits the app through the socket (by PID if it hangs) and stops the tag's daemons at the end.
 """
 import argparse, glob, http.server, json, os, plistlib, subprocess, sys, tempfile, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
+from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -154,9 +162,17 @@ def dialog(identifier):
     return found[-1] if found else None
 
 
+def settle_palette(timeout=5):
+    """The palette's report once it stops changing, read with a no-op key (forward delete at the end of the query)."""
+    return wait_stable(lambda: rpc("debug.key", {"key": "forwarddelete", "modifiers": [], "target": "palette"}) or {},
+                       "the palette's listing", timeout=timeout, interval=0.05, raise_on_timeout=False)
+
+
 def key(name, modifiers=None, target="palette"):
     reply = rpc("debug.key", {"key": name, "modifiers": modifiers or [], "target": target})
-    time.sleep(0.15)  # the palette's search and listing land
+    if target == "palette" and reply.get("palette_open"):
+        # The palette's search and listing land: its report stops changing.
+        reply = {**reply, **(settle_palette() or {})}
     return reply
 
 
@@ -197,7 +213,7 @@ def import_through(browser, filename, attempts=2):
         rpc("debug.dialog", {"press": "choose"})
         # The picker is the palette; at first launch it can take seconds to open.
         wait_for(lambda: rpc("debug.focus").get("context", {}).get("palette_open"), "the file picker opens", 20)
-        time.sleep(0.8)  # the picker's first listing
+        settle_palette()  # the picker's first listing
         type_text(EXPORTS + "/")
         report = key("return")
         if "palette_page" not in report:
@@ -220,7 +236,12 @@ def to_workspace():
     """Leaves a top page (Home shows at first launch; a page has no tabs) for a workspace with a pane."""
     rpc("action.run", {"action": "workspace.selectFirst"})
     rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
-    time.sleep(1)  # the workspace's pane comes up
+    # The workspace's pane comes up: a focused pane is listed, and the panes stop changing.
+    def panes():
+        return [[(p.get("id"), bool(p.get("focused"))) for p in w.get("panes") or []]
+                for w in rpc("debug.surfaces").get("windows") or []]
+    wait_for(lambda: any(focused for w in panes() for _, focused in w), "the new workspace's focused pane", 20)
+    wait_stable(panes, "the new workspace's panes", timeout=10, interval=0.1, raise_on_timeout=False)
 
 
 def filled(tab):
@@ -236,15 +257,22 @@ EMPTY_GHOSTTY = os.path.join(SCRATCH, "ghostty-config")
 write(EMPTY_GHOSTTY, "")
 teardown = TagTeardown(APP)
 teardown.install()
-app = subprocess.Popen([BINARY], env={**BASE_ENV, "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
+# The typed sign-in goes to the page's child window (debug.key target page), which exists only with in-tree pages off,
+# and they are on by default.
+app = subprocess.Popen([BINARY], env=in_tree_mode.apply("off", {
+                                      **BASE_ENV, "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
                                       "CMUX_NEXT_CONFIG_FILE": CONFIG, "CMUX_NEXT_GHOSTTY_CONFIG": EMPTY_GHOSTTY,
                                       # A DEV bundle stores passwords under Chromium's mock Keychain key, so the
                                       # import is off unless the data is throwaway (DEBUG builds only): it is.
-                                      "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY": "throwaway"},
+                                      "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY": "throwaway"}),
                        stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT)
-print(f"app pid {app.pid}, scratch {SCRATCH}, origin {ORIGIN}, out {opts.out}", flush=True)
+safe_print(f"app pid {app.pid}, scratch {SCRATCH}, origin {ORIGIN}, out {opts.out}", flush=True)
 try:
     wait_for(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket", 120)
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    check(in_tree_problem is None, in_tree_problem or "in-tree pages are off (the typed sign-in's page window)")
+    if in_tree_problem:
+        raise SystemExit(1)
     to_workspace()  # the picker's keys go to a window's palette, not the first-launch Home page
     import_through("chrome", "passwords.csv")
     summary = wait_for(lambda: next((t for t in toasts() if "Imported:" in t), None), "the passwords toast", 60)
@@ -259,9 +287,10 @@ try:
     check(report is not None, f"Chromium fills the saved sign-in in a person's tab ({reports.get('person')})")
 
     reply = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": f"{ORIGIN}/login?tab=agent"}, "focus": True})
-    print("note: agent open", reply, flush=True)
+    safe_print("note: agent open", reply, flush=True)
     wait_for(lambda: "agent" in reports, "the agent's tab reports", 30)
-    time.sleep(max(3, 2 * fill_time))  # twice as long as the person's tab took to fill
+    # sleep-ok: the observation window of a negative check (the agent's tab is never filled), twice the person's fill time.
+    time.sleep(max(3, 2 * fill_time))
     agent = reports.get("agent") or {}
     check("agent" in reports and not agent.get("passwordFilled") and not agent.get("usernameFilled"),
           f"an agent's Chromium tab is never filled ({agent})")
@@ -293,6 +322,8 @@ try:
     check(reply.get("performed") is True, f"a person opens the login page to sign in ({reply.get('performed')})")
     wait_for(lambda: "typed" in reports, "the sign-in page reports", 30)
     type_text(TYPED_USER, target="page")
+    # The keys landed in the page: its own report shows the typed username.
+    wait_for(lambda: (reports.get("typed") or {}).get("username") == TYPED_USER, "the typed username in the page", 20)
     key("tab", target="page")
     type_text(TYPED_PASSWORD, target="page")
     key("return", target="page")
@@ -301,7 +332,9 @@ try:
           f"the prompt bar asks to save the typed sign-in ({prompt})")
     reply = rpc("debug.browser.prompts", {"respond": "accept"})
     check(reply.get("responded") is True, f"a person presses Save ({reply.get('responded')})")
-    time.sleep(1)  # the store writes after the answer
+    # The answer is applied: the save prompt is gone. (The store's write itself has no signal; the import of the
+    # same sign-in below is what checks it.)
+    wait_for(lambda: save_prompt() is None, "the save prompt closes after Save", 20)
 
     # The earlier import's toast goes first, so the next one read is this import's.
     wait_for(lambda: not any("Imported:" in t or "Replaced:" in t for t in toasts()), "the earlier import toast goes", 40)

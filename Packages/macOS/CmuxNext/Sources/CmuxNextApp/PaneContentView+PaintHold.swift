@@ -5,19 +5,9 @@ import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
-/// One that painted and is shown again waits for its frame at the size it
-/// shows at (`AgentPageRedraw`).
-extension AgentPaneView: PaneFirstPaintGated {
-    public var awaitsFirstPaint: Bool { !model.hasPainted || redraw.awaits(self) }
-
-    public func whenFirstPainted(_ body: @escaping () -> Void) {
-        guard model.hasPainted else { return model.whenPainted(body) }
-        // It may answer from this view's own layout(): the hold ends once the window's pass is done.
-        redraw.when(self) { [weak self] in
-            if let window = self?.window as? ShellWindow { window.afterLayoutPass(body) } else { body() }
-        }
-    }
-}
+/// AgentPaneView's gate is in its own module (AgentPaneView+FirstPaintGated.swift); the shell window runs its blocks
+/// after the layout pass.
+extension ShellWindow: AfterLayoutPassScheduling {}
 
 /// A page tab: transparent until its document paints, like an agent page
 /// (no-flicker audit). Content that is not a page has nothing to wait for.
@@ -41,11 +31,6 @@ extension PaneContentView {
         PageWebView.syncChromiumVisibility(in: content)
     }
 
-    /// Whether `view` replacing `hosted` waits for its first frame.
-    func holdsForFirstPaint(_ view: NSView?, replacing hosted: NSView?) -> Bool {
-        PanePaintHold.holds(view, replacing: hosted)
-    }
-
     /// `incoming` stays invisible until it paints; `outgoing` stays shown until then.
     /// A strip that hides with this swap stays, and `outgoing` keeps its place under it: the pane changes in
     /// one frame, when the swap shows (cx-f6i7).
@@ -55,7 +40,7 @@ extension PaneContentView {
             // The host is not flipped: a fixed height on the strip's far side.
             outgoing.autoresizingMask = barPosition == .top ? [.width, .maxYMargin] : [.width, .minYMargin]
         }
-        paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, release: { [weak self] outgoing in
+        paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, release: { [weak self] outgoing in
             guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
             retire(outgoing)
             (outgoing as? PaneContentChrome)?.onPaneHeaderHeightChange = nil

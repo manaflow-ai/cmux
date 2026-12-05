@@ -4,10 +4,10 @@
 //!
 //! A terminal's output reader applies the host's (or the PTY's) output to the
 //! daemon's terminal and hands it to the attached views. The same output can
-//! change durable facts: the shell's directory (OSC 7), the progress and
-//! program status (OSC 9;4, OSC 7501), the command and prompt facts, and
-//! "last output", pushed at most every 5 s while the terminal prints
-//! (`terminal_activity.rs`). Each is a resource commit under the workspace
+//! change durable facts: the shell's directory (OSC 7), a program status
+//! record's state (OSC 7501) and the command and prompt facts. (The OSC 9;4
+//! progress and "last output", pushed at most every 5 s while the terminal
+//! prints, are live facts with no commit: `terminal_live.rs`.) Each is a resource commit under the workspace
 //! registry lock, and so is a notification the output posts (OSC 9, 777, 99)
 //! or a bell's attention mark. The reader made them itself, between two
 //! output frames. Under load the registry lock waits up to 1.5 s, and the next
@@ -22,7 +22,9 @@
 //! publication commits. The reader still takes and rate-limits the
 //! notifications itself (OSC 9, 777 and 99, OSC 7501 alerts, bell marks), at
 //! the output that asked for them; they queue one by one, in output order,
-//! each after the publication of the records it names. Adoption, the first
+//! each after the publication of the records it names. A terminal's OSC 7577
+//! reports and shell marks (docs/program-resume.md) queue the same way, one
+//! job per output chunk that had any. Adoption, the first
 //! view of an app terminal, a terminal read (`terminal.get`) and the topology
 //! commits still publish directly on their own threads. When a terminal's
 //! output ends (an exit, a lost host, a closed PTY), its reader or the exit
@@ -83,6 +85,9 @@ enum PublisherJob {
     Notify(SurfaceId, Vec<TerminalNotification>),
     /// The attention mark of a bell.
     Bell(SurfaceId),
+    /// The OSC 7577 reports and shell marks of its output
+    /// (`Mux::apply_program_resume`).
+    ProgramResume(Arc<Surface>, crate::program_resume::PendingReports),
 }
 
 impl PublisherJob {
@@ -96,7 +101,9 @@ impl PublisherJob {
     /// terminal's notifications and bell marks under its runtime's surface id.
     fn runtime(&self) -> Option<SurfaceId> {
         match self {
-            Self::Publish(surface) => surface.terminal_runtime_id(),
+            Self::Publish(surface) | Self::ProgramResume(surface, _) => {
+                surface.terminal_runtime_id()
+            }
             Self::Notify(surface, _) | Self::Bell(surface) => Some(*surface),
         }
     }
@@ -123,6 +130,7 @@ impl PublisherJob {
                 mux.post_terminal_notifications(surface, notifications);
             }
             Self::Bell(surface) => mux.post_bell_notification(surface),
+            Self::ProgramResume(surface, pending) => mux.apply_program_resume(&surface, pending),
         }
     }
 }
@@ -285,6 +293,16 @@ impl Mux {
         }
     }
 
+    /// Queue what `surface`'s output brought for OSC 7577, after the jobs its
+    /// earlier output queued.
+    pub(crate) fn queue_program_resume(
+        self: &Arc<Self>,
+        surface: &Arc<Surface>,
+        pending: crate::program_resume::PendingReports,
+    ) {
+        self.terminal_publisher.push(self, PublisherJob::ProgramResume(surface.clone(), pending));
+    }
+
     /// Queue the attention mark of a bell in `surface`'s terminal.
     pub(crate) fn queue_bell_notification(self: &Arc<Self>, surface: SurfaceId) {
         self.terminal_publisher.push(self, PublisherJob::Bell(surface));
@@ -303,6 +321,10 @@ impl Mux {
     /// frame waits behind it: the stream has ended.
     pub(crate) fn settle_terminal_publications(&self, surface: &Arc<Surface>) {
         let jobs = self.terminal_publisher.settle(surface);
+        self.forget_terminal_tail(surface);
+        if let Some(runtime) = surface.terminal_runtime_id() {
+            self.forget_terminal_ports(runtime);
+        }
         surface.publish_pending_directory();
         surface.publish_pending_state();
         // The latest state is published above: a queued publication of the

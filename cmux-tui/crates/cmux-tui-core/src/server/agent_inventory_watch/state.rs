@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, Weak};
 
-const MAX_WATCHES: usize = 8;
+// Watches are not capped by count: a client holds at most one, and each holds one acpmux link
+// (a unix socket) and, while it starts, one inventory read slot (`agent_inventory::reserve`).
 
 #[derive(Default)]
 pub(in crate::server) struct Watches(Mutex<HashMap<u64, Arc<Watch>>>);
@@ -43,7 +44,7 @@ impl Watches {
     }
     pub(super) fn insert(&self, watch: Arc<Watch>) -> Result<(), Failure> {
         let mut live = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if live.len() >= MAX_WATCHES || live.contains_key(&watch.client) {
+        if live.contains_key(&watch.client) {
             return Err(Failure::Busy);
         }
         live.insert(watch.client, watch);
@@ -147,7 +148,7 @@ impl Watch {
     }
     pub(super) fn current_socket(&self) -> bool {
         self.mux.upgrade().is_some_and(|mux| {
-            mux.control_clients
+            mux.control_clients()
                 .agent_sessions
                 .with_inventory_socket(&self.socket, self.generation, || ())
                 .is_some()
@@ -155,7 +156,7 @@ impl Watch {
     }
     pub(super) fn respond(&self, id: Option<Value>) -> Result<bool, Failure> {
         let mux = self.mux.upgrade().ok_or(Failure::Unavailable)?;
-        mux.control_clients
+        mux.control_clients()
             .agent_sessions
             .with_inventory_socket(&self.socket, self.generation, || {
                 let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -194,7 +195,7 @@ impl Watch {
     pub(super) fn activate(&self, id: Option<Value>, initial: &Value) -> Result<bool, Failure> {
         let revision = revision(initial)?;
         let mux = self.mux.upgrade().ok_or(Failure::Unavailable)?;
-        mux.control_clients
+        mux.control_clients()
             .agent_sessions
             .with_inventory_socket(&self.socket, self.generation, || {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -218,7 +219,7 @@ impl Watch {
                     .mux
                     .upgrade()
                     .and_then(|mux| {
-                        mux.control_clients.agent_sessions.with_inventory_socket(
+                        mux.control_clients().agent_sessions.with_inventory_socket(
                             &self.socket,
                             self.generation,
                             || self.observe(&value),
@@ -269,7 +270,7 @@ impl Watch {
             link.close();
         }
         if let Some(mux) = self.mux.upgrade() {
-            mux.control_clients.agent_sessions.inventory_watches.remove(self);
+            mux.control_clients().agent_sessions.inventory_watches.remove(self);
         }
     }
 }
@@ -281,3 +282,7 @@ impl Drop for Watch {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;

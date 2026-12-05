@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""scripts/ci/cmux_tui_select_targets.py: plan-build's target selection, and a caller's targets_matrix.
+
+cmux-machine-channel.yml computes each leg's matrix with the script and passes it as targets_matrix, so
+cmux-tui-build-package.yml's plan-build is skipped. The two must pick the same matrix: the script's DEFAULTS stay the
+workflow's input defaults, and linux_runners() stays plan-build's LINUX_RUNNER and LINUX_FAT_RUNNER expressions.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/ci/cmux_tui_select_targets.py"
+BUILD = ROOT / ".github/workflows/cmux-tui-build-package.yml"
+CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
+sys.path.insert(0, str(SCRIPT.parent))
+import cmux_tui_select_targets as sel  # noqa: E402
+
+# plan-build's expressions, as linux_runners() reproduces them. Edit one, edit the other and this.
+LINUX_RUNNER_EXPR = (
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
+)
+LINUX_FAT_RUNNER_EXPR = (
+    "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
+    "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+)
+INPUT_ENV = {
+    "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
+    "build_agent_plugin": "BUILD_AGENT_PLUGIN", "darwin_builder": "DARWIN_BUILDER",
+    "verify_linux_arm64": "VERIFY_LINUX_ARM64", "lto": "LTO", "artifact_prefix": "ARTIFACT_PREFIX",
+    "nightly_runner": "NIGHTLY_RUNNER", "macos_runner": "MACOS_RUNNER", "linux_arm64_runner": "LINUX_ARM64_RUNNER",
+    "linux_fat_runner": "LINUX_FAT_RUNNER_LABEL",
+}
+
+
+def matrix(**env: str) -> list[dict]:
+    line = next(l for l in sel.plan(env) if l.startswith("matrix="))
+    return json.loads(line.removeprefix("matrix="))["include"]
+
+
+CHANNEL_ENV = dict(TARGET_SET="linux-x86_64", LTO="thin", ARTIFACT_PREFIX="machine-channel-", PACKAGE_NPM="false",
+                   PACKAGE_PYPI="false", REPO_OWNER="manaflow-ai", EVENT_NAME="push", GIT_REF="refs/heads/feat-cmux-next")
+
+
+class SelectTargets(unittest.TestCase):
+    def test_defaults_are_the_workflow_input_defaults(self):
+        text = BUILD.read_text()
+        block = text[text.index("  workflow_call:"):text.index("\njobs:")]
+        for name, env in INPUT_ENV.items():
+            m = re.search(rf"\n      {name}:\n((?:        .*\n)+)", block)
+            self.assertIsNotNone(m, name)
+            d = re.search(r"default: (.*)", m.group(1))
+            want = d.group(1).strip().strip('"').strip("'") if d else ""
+            self.assertEqual(sel.DEFAULTS[env], want.lower() if want in ("true", "false") else want, name)
+
+    def test_linux_runners_match_plan_builds_expressions(self):
+        text = BUILD.read_text()
+        self.assertIn(f"          LINUX_RUNNER: {LINUX_RUNNER_EXPR}\n", text)
+        self.assertIn(f"          LINUX_FAT_RUNNER: {LINUX_FAT_RUNNER_EXPR}\n", text)
+        for owner in ("manaflow-ai", "someone"):
+            for event, fork in (("push", "false"), ("pull_request", "false"), ("pull_request", "true")):
+                for ref in ("refs/heads/feat-cmux-next", "refs/heads/other"):
+                    for nightly in ("true", "false"):
+                        for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-gcp-highmem-jit-x64"), ("fat", "x")):
+                            linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
+                            fat = (label or "cmux-owned-build-x64") if owner == "manaflow-ai" and (
+                                nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
+                            got = sel.linux_runners(dict(REPO_OWNER=owner, EVENT_NAME=event, FORK_PR=fork, GIT_REF=ref, NIGHTLY_RUNNER=nightly, LTO=lto,
+                                                         LINUX_FAT_RUNNER_LABEL=label))
+                            self.assertEqual(got, (linux, fat), (owner, event, fork, ref, nightly, lto, label))
+
+    def test_the_channel_legs_take_the_owned_build_slot(self):
+        # #71130: the tree legs take cmux-owned-build-x64 (a 24G+ slot on our own boxes), not the build JIT VMs.
+        for arch in ("x86_64", "aarch64"):
+            legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
+            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
+
+    def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
+        # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
+        # runner plan-build would have (the highmem VM), not the owned build slot default.
+        text = CHANNEL.read_text()
+        given = re.search(r"\n      linux_fat_runner: (.*)\n", text).group(1)
+        self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
+        self.assertIn('LINUX_FAT_RUNNER_LABEL="$fat_label"', text)
+        legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-gcp-highmem-jit-x64")
+        self.assertEqual(legs[0]["runner"], "cmux-gcp-highmem-jit-x64")
+
+    def test_given_runner_env_wins(self):
+        legs = matrix(**CHANNEL_ENV, LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="")
+        self.assertEqual(legs[0]["runner"], "cmux-linux")
+
+    def test_thin_outside_the_channel_shape_is_refused(self):
+        with self.assertRaises(SystemExit):
+            sel.plan({**CHANNEL_ENV, "PACKAGE_NPM": "true"})
+        out = subprocess.run([sys.executable, "-I", str(SCRIPT)], env={**CHANNEL_ENV, "ARTIFACT_PREFIX": ""},
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("lto=thin needs", out.stderr)
+
+    def test_plan_build_runs_the_script_and_skips_on_targets_matrix(self):
+        text = BUILD.read_text()
+        self.assertIn('python3 -I scripts/ci/cmux_tui_select_targets.py >> "$GITHUB_OUTPUT"', text)
+        self.assertIn("    if: inputs.targets_matrix == ''\n", text)
+        self.assertIn("fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix)", text)
+        self.assertIn("inputs.targets_matrix != '' && needs.plan-build.result == 'skipped'", text)
+
+    def test_the_channel_passes_each_legs_matrix(self):
+        text = CHANNEL.read_text()
+        for arch in ("x86_64", "aarch64"):
+            self.assertIn(f"      targets_matrix: ${{{{ needs.plan.outputs.{arch}_matrix }}}}\n", text)
+        self.assertIn("python3 -I scripts/ci/cmux_tui_select_targets.py", text)
+        # No other caller passes it: their plan-build is unchanged.
+        others = [p.name for p in (ROOT / ".github/workflows").glob("*.yml") if p != CHANNEL and p != BUILD
+                  and "targets_matrix:" in p.read_text()]
+        self.assertEqual(others, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

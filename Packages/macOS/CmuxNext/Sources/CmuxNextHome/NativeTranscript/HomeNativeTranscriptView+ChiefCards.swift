@@ -27,7 +27,7 @@ extension HomeNativeTranscriptView {
     /// Turns on a sign-in card's Add: the sheet, then `save(site, username, password)` (the app's
     /// Secure Store, off the main thread); a true answer sends the Added message.
     public func enableChiefSignIn(save: @escaping @MainActor (_ site: String, _ username: String, _ password: String) async -> Bool) {
-        transcript.onChiefSignIn = { [weak self] site, _, done in
+        transcript.onChiefSecureStoreSignIn = { [weak self] site, _, done in
             guard let self else { return done(false) }
             self.askChiefSignIn(site: site, save: save, done: done)
         }

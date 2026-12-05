@@ -2,13 +2,15 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextHostPressure
+import CmuxNextHostPressureTunables
 import CmuxNextSettingsWindow
 import CmuxNextTestSupport
 import Testing
 
 /// Show / Hide Host Pressure Warning (Lawrence 2026-11-02: "get rid of host-pressure warning by default, can be
 /// enabled in cmd shift p tho"): the palette pair sets the Debug toggle `hostPressure.enabled`, and a window's
-/// indicator follows the store with no other call: Show subscribes it (the monitor and its 15 s timer start) and
+/// indicator follows the store with no other call: Show subscribes it (the monitor starts) and
 /// shows the gauge; Hide unsubscribes it (the monitor stops) and hides the gauge.
 @MainActor @Suite(.closesItsWindows) struct HostPressureWarningActionsTests {
     @Test func showAndHideSetTheToggleAndTheIndicatorFollows() async {
@@ -18,6 +20,8 @@ import Testing
         // A forced level, so the gauge shows once it samples (a forced level counts as seen in a window).
         _ = store.set(HostPressureTunables.force.key, HostPressureForce.warning.tunableValue)
         let registry = ActionRegistry(catalog: ActionCatalog.all)
+        // Debug-only rows: offered to the person only with Internal Developer Mode on.
+        registry.debugActions = DebugActionGate(devTools: true, isOn: { true })
         DebugTunableSwitchActions(show: "hostPressure.showWarning", hide: "hostPressure.hideWarning",
                                   tunable: HostPressureTunables.enabled, store: store).bind(into: registry)
         var service: HostPressureService?

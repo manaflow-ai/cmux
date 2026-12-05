@@ -160,6 +160,8 @@ extension WebKitDriver {
         if validateSyntax, !(await frameScriptSyntax.isValid(body, arguments: arguments.keys.sorted())) {
             throw DriverError(.evaluation, "frame.evaluate: invalid function body", errorName: "SyntaxError")
         }
+        // The call thawed the page, but an await before this one may outlast the planner's agent grace.
+        guard tab.resumeIfSuspended() else { throw DriverError(.closed, "the page's web process ended while it was frozen") }
         do {
             let value = try await tab.webView.callAsyncJavaScript(body, arguments: arguments, in: frame, contentWorld: world)
             return DriverJSON(foundation: value)

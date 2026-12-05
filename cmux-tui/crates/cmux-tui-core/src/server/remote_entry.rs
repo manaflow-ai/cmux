@@ -34,6 +34,8 @@ use std::time::Instant;
 use super::admission::LineAdmission;
 use super::*;
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 pub use cmux_link::stamp::LinkPeer as RemotePeer;
 
 /// How long the link has to send the whole stamp after it connects.
@@ -198,7 +200,10 @@ fn accept_loop(
         if shutdown.load(Ordering::Acquire) {
             return;
         }
-        let Some(permit) = claim_connection(&connections) else { continue };
+        let Some(permit) = claim_connection(&connections) else {
+            connections.commands().connection_refused(crate::diagnostics::ClientKind::Remote);
+            continue;
+        };
         let (mux, verifier, gate, render_service) =
             (mux.clone(), verifier.clone(), gate.clone(), render_service.clone());
         let _ = std::thread::Builder::new().name("mux-remote-conn".into()).spawn(move || {
@@ -324,7 +329,7 @@ impl LineAdmission for RemoteAdmission {
         }
         // No peer-controlled frame has run yet. This field is never set by
         // set-client-info or any other request and dies with the connection.
-        let Ok(mut state) = mux.control_clients.state.lock() else { return false };
+        let Ok(mut state) = mux.control_clients().state.lock() else { return false };
         let Some(record) = state.clients.get_mut(&client) else { return false };
         record.native_vm_kind = self.native_vm_kind;
         true
@@ -332,11 +337,16 @@ impl LineAdmission for RemoteAdmission {
 
     fn refusal(&self, line: &str) -> Option<Value> {
         // A Native dial that is not the owner's never sends a file, seed or repo frame
-        // (`fs_wire::native_dial_admits`), whatever the entry's gate admits.
+        // (`fs_wire::native_dial_admits`), whatever the entry's gate admits; on a machine of the
+        // person's own, neither does a classic dial (`fs_wire::remote_dial_admits`).
         if (self.gate.admit(&self.peer, line)
-            && fs_wire::native_dial_admits(self.native_vm_kind, line))
+            && fs_wire::remote_dial_admits(self.native_vm_kind, line))
             || (self.native_vm_kind == Some(Some(cmux_link::token::VmKind::Owner))
                 && self.gate.admit_native_owner(line))
+            // A Cloud team member's signed dial: its chat verbs only (agent_session_member.rs).
+            || (self.native_vm_kind == Some(Some(cmux_link::token::VmKind::Team))
+                && self.gate.admit_native_owner(line)
+                && agent_session_attach::member::admits(&self.peer, line))
         {
             return None;
         }

@@ -1,12 +1,10 @@
 //! Every subagent shows what it opens in one column right of its chat
 //! (Lawrence 2026-10-18: "always default to a split column to the right (so
 //! it's left and right and easier to manage)"); the Chief opens it in a
-//! workspace and links it (2026-10-31), never makes or
-//! fills sidebar groups on its own (#27712: no topic groups; a subagent joins
-//! only the user's own "Chief agents" group) and pushes straight to
-//! the feature branch ("we don't want to really use [PRs] at all"), and work counts only once
-//! it is on that branch (2026-10-19: every subagent's work must really land
-//! on feat-cmux-next).
+//! workspace and links it (2026-10-31), puts the user's workspaces in their
+//! topic (project) group while subagents make no groups (2026-12-03), and
+//! lands work only the way the user's landing rule for the repository says;
+//! until there is one, nothing is pushed (2026-12-03).
 
 use optchat_chief::prompt::{Tools, chief_system_text, subagent_system_text};
 
@@ -37,7 +35,7 @@ fn every_subagent_prompt_keeps_one_column_right_of_the_chat() {
             "{name}: no right-column rule"
         );
         assert!(
-            flat.contains("split --right --viewport-width 0.5"),
+            flat.contains("split --right --fit"),
             "{name}: no way to make the column"
         );
         assert!(
@@ -102,13 +100,23 @@ fn every_chief_prompt_opens_things_in_workspaces_and_links_them() {
 }
 
 #[test]
-fn every_agent_prompt_makes_no_groups_and_pushes_without_pull_requests() {
+fn every_agent_prompt_groups_by_topic_only_and_lands_by_the_users_rule() {
+    // Lawrence 2026-12-03: the Chief puts the user's workspaces in their topic
+    // (project) group; subagents make no groups. Landing is the user's choice,
+    // learned once per repository; until then nothing is pushed.
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            flat.contains("never make a sidebar group"),
-            "{name}: no group rule"
-        );
+        if name.starts_with("chief") {
+            assert!(
+                flat.contains("into its topic group"),
+                "{name}: no group rule"
+            );
+        } else {
+            assert!(
+                flat.contains("never make a sidebar group"),
+                "{name}: no group rule"
+            );
+        }
         for topic in [
             "by its topic",
             "sorted by topic",
@@ -124,16 +132,22 @@ fn every_agent_prompt_makes_no_groups_and_pushes_without_pull_requests() {
             flat.contains("Never close or rename the user's workspaces"),
             "{name}"
         );
+        assert!(flat.contains("landing rule"), "{name}: no landing rule");
         assert!(
-            flat.contains("no pull requests unless the user asks"),
-            "{name}: no push rule"
+            flat.contains("commit on a work branch and push nothing"),
+            "{name}: pushes before the user chose how work lands"
+        );
+        assert!(
+            !flat.contains("no pull requests unless the user asks"),
+            "{name}: still pushes straight to the branch"
         );
         assert!(flat.contains("never force"), "{name}");
     }
 }
 
 /// #27712: the Chief may ask only for the user's own "Chief agents" group, and the spawn tool
-/// says the host ignores any other `Group:` value and never makes a group.
+/// says the host ignores any other `Group:` value; the only group the host makes is the collapsed
+/// "Chief's workspaces" one (Aziz, relayed 2026-11-11: two kinds of workspace, none hidden).
 #[test]
 fn the_chief_asks_only_for_chief_agents() {
     for (name, text) in prompts()
@@ -149,7 +163,10 @@ fn the_chief_asks_only_for_chief_agents() {
         spawn.contains("any other `Group:` value is ignored"),
         "{spawn}"
     );
-    assert!(spawn.contains("none is made"), "{spawn}");
+    assert!(
+        spawn.contains("joins \"Chief's workspaces\", the one group the host makes"),
+        "{spawn}"
+    );
 }
 
 #[test]
@@ -157,8 +174,8 @@ fn every_agent_prompt_counts_work_as_done_only_when_it_landed() {
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("a scratch or work branch is not landed")
-                || flat.contains("a scratch, work or red branch is not landed"),
+            flat.contains("a scratch branch is not landed")
+                || flat.contains("a red branch is not landed"),
             "{name}: no landing rule"
         );
         assert!(

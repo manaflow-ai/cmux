@@ -64,6 +64,9 @@ struct HomeWireMapping: Sendable {
             if let card = try? JSONDecoder().decode(ChiefCard.self, from: json.data) { return .card(card) }
             if let url = json["url"].string, !url.isEmpty { return .text(url) }
             return .text(json["step"].string ?? json["site"].string ?? "card")
+        case "widget":
+            // Chat widgets are gone; a message an older build stored with one shows its fallback text.
+            return .text(json["fallback"].string ?? json["url"].string ?? "")
         default:
             // A part type this build does not know: its link when it has one, else its type.
             if let url = json["url"].string, !url.isEmpty { return .text(url) }

@@ -5,8 +5,9 @@
 //! steps go; the turn's end edits it once more with `live: false`.
 //!
 //! It is read from the run steps the brain already appends
-//! (drafts.rs `turn_run`): a shell call of `cmux browser`, `cua-driver` or
-//! the Cloud `cua.sh` helper, or an MCP browser or computer tool. A
+//! (drafts.rs `turn_run`): a shell call of `cmux browser`, `cmux cloud
+//! computer`, `cua-driver` or the Cloud `cua.sh` helper, the
+//! `cloud_computer` tool, or an MCP browser or computer tool. A
 //! screenshot is the newest picture of the turn since the card began: a tool
 //! call's image, or the file a `cmux browser … screenshot --out FILE` wrote.
 
@@ -79,6 +80,35 @@ pub(crate) fn browser_step(step: &Value) -> Option<BrowserStep> {
                 url,
                 screenshot,
             )
+        } else if let Some(at) = command.find("cloud computer ") {
+            // `cmux [--json] cloud computer <op> --target machine:<id> …`.
+            let words: Vec<&str> = command[at..].split_whitespace().collect();
+            let op = words.get(2).copied().unwrap_or_default();
+            let screenshot = (op == "screenshot" && done)
+                .then(|| out_path(&words))
+                .flatten();
+            (
+                CardSurface::Computer,
+                machine_target(&command),
+                computer_op_line(op),
+                None,
+                screenshot,
+            )
+        } else if lower_name.ends_with("cloud_computer") {
+            // The `cloud_computer` tool: one op per call, on `machine` (else
+            // the Chief's own computer, which no card target names).
+            let op = input
+                .and_then(|i| i.get("op"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let target = input
+                .and_then(|i| i.get("machine"))
+                .and_then(Value::as_str)
+                .and_then(machine_target);
+            (CardSurface::Computer, target, computer_op_line(op), None, None)
+        } else if lower_name.ends_with("cloud_computer_control") {
+            // Who holds the desktop is no step on it.
+            return None;
         } else if command.contains("cua-driver") || command.contains("cua.sh") {
             (
                 CardSurface::Computer,
@@ -140,6 +170,20 @@ fn browser_verb_line(verb: &str, url: Option<&str>) -> String {
         "back" => "Going back".to_owned(),
         _ => "Using the browser".to_owned(),
     }
+}
+
+/// The step line of a Cloud computer op (`cloud_computer`, `cmux cloud computer`).
+fn computer_op_line(op: &str) -> String {
+    match op {
+        "screenshot" => "Taking a screenshot",
+        "list_windows" => "Looking at the windows",
+        "open_url" => "Opening a page",
+        "click" | "move" | "drag" => "Clicking on the screen",
+        "scroll" => "Scrolling",
+        "type" | "key" => "Typing",
+        _ => "Using the computer",
+    }
+    .to_owned()
 }
 
 /// Queues `state`'s card as it is now: its first post (or a change to the
@@ -589,6 +633,30 @@ mod tests {
         assert_eq!(step.surface, CardSurface::Computer);
         assert_eq!(step.target.as_deref(), Some("machine:m_42"));
         assert_eq!(step.step, "Opening Settings on the machine");
+    }
+
+    #[test]
+    fn a_cloud_computer_op_is_a_computer_step_on_its_machine() {
+        let tool = json!({"status": "running", "tool": {"name": "mcp__cmux__cloud_computer",
+                          "input": {"op": "click", "machine": "machine:m_42", "x": 10, "y": 20}}});
+        let step = browser_step(&tool).unwrap();
+        assert_eq!(step.surface, CardSurface::Computer);
+        assert_eq!(step.target.as_deref(), Some("machine:m_42"));
+        assert_eq!(step.step, "Clicking on the screen");
+        let own = json!({"tool": {"name": "cloud_computer", "input": {"op": "screenshot"}}});
+        let step = browser_step(&own).unwrap();
+        assert_eq!((step.target, step.step.as_str()), (None, "Taking a screenshot"));
+        let control = json!({"tool": {"name": "cloud_computer_control", "input": {"action": "status"}}});
+        assert!(browser_step(&control).is_none());
+        let shot = browser_step(&bash(
+            "cmux --json cloud computer screenshot --target machine:m_42 --out /tmp/m.png",
+            None,
+            "done",
+        ))
+        .unwrap();
+        assert_eq!(shot.surface, CardSurface::Computer);
+        assert_eq!(shot.target.as_deref(), Some("machine:m_42"));
+        assert_eq!(shot.screenshot.as_deref(), Some("/tmp/m.png"));
     }
 
     #[test]

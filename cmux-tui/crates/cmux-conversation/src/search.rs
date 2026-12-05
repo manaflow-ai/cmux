@@ -86,6 +86,7 @@ pub fn message_text(message: &Message) -> String {
                 question.items.first().map(|item| item.prompt.as_str()).into_iter().collect()
             }
             Part::Card(card) => card.search_words(),
+            Part::Widget(widget) => vec![widget.fallback.as_str()],
             Part::Work { .. } | Part::Attachment { .. } | Part::Unknown(_) => Vec::new(),
         })
         .collect::<Vec<_>>()

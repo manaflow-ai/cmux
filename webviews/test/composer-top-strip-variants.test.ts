@@ -74,6 +74,7 @@ await requireBrowserLane("composer-top-strip-variants.test.ts", async () => {
       gap: cardBox.top - top.getBoundingClientRect().bottom,
       filled: style.backgroundColor !== "rgba(0, 0, 0, 0)",
       shadows,
+      bottomBorderWidth: parseFloat(style.borderBottomWidth),
       cardMasked: getComputedStyle(box, "::before").content !== "none",
       cardTopRadius:
         parseFloat(getComputedStyle(box).borderTopLeftRadius) + parseFloat(getComputedStyle(box).borderTopRightRadius),
@@ -99,10 +100,9 @@ await requireBrowserLane("composer-top-strip-variants.test.ts", async () => {
       card: ".acpmux-composer-box",
       kind: "queue",
     },
-    // The strip over the New Tab card is the Default template's with Claude's quiet row: Cards
-    // draws it in a row under its pill field, and since #24519 (2026-10-27, one quiet row) every
-    // other template with Claude's plain footer draws it in the quiet row under the box
-    // (NewTabScreen.tsx locationInFooter; new-tab-cards-template, composer-one-row-layout).
+    // The strip over the New Tab card is Minimal's with Claude's quiet row: since #24519 (2026-10-27,
+    // one quiet row) it draws in the quiet row under the box (NewTabScreen.tsx locationInFooter;
+    // composer-one-row-layout).
     {
       name: "New Tab strip",
       entry: "agent-pane.new-tab",
@@ -140,16 +140,18 @@ await requireBrowserLane("composer-top-strip-variants.test.ts", async () => {
           if (style === "default") {
             // A started chat's queue is the card's head (#20391): flush, filled, the card's top
             // corners square under it, and the card's rim layer drawn. The queue draws its own
-            // hairline on its top and sides.
+            // hairline on its top and sides, plus a bottom hairline separating it from the input.
             expect(Math.abs(drawn.gap)).toBeLessThanOrEqual(0.5);
             expect(drawn.filled).toBe(true);
             expect(drawn.shadows.length).toBe(3);
+            expect(drawn.bottomBorderWidth).toBeGreaterThan(0);
             expect(drawn.cardMasked).toBe(true);
             expect(drawn.cardTopRadius).toBe(0);
             return;
           }
           expect(drawn.gap).toBeGreaterThanOrEqual(2);
           expect(drawn.gap).toBeLessThanOrEqual(6);
+          expect(drawn.bottomBorderWidth).toBe(0);
           expect(drawn.cardMasked).toBe(false);
           if (style === "bump") {
             expect(drawn.filled).toBe(true);
