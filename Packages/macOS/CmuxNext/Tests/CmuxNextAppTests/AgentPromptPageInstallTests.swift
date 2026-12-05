@@ -123,4 +123,27 @@ import Testing
         #expect(tabs.prompts(ofTab: agentTab).popups.map(\.origin) == ["https://accounts.example.com"])
         #expect(tabs.prompts(ofTab: agentTab).page.isEmpty, "a popup's prompt was read as the tab's own")
     }
+
+    /// An extension's own window (a password manager's popout) names the tab as its opener, but the extension made
+    /// it, not the agent's page: its prompts stay the person's (#74452 review).
+    @Test func anExtensionWindowsPromptStaysThePersons() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.popups.ordersWindowsIn = false
+        services.daemon.store.apply(snapshot: Self.tree([SurfaceID(rawValue: 96)]))
+        let agentTab = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 96))).id
+        let tabs = AppBrowserHostTabs(services: services)
+        let opener = NSWindow(contentRect: CGRect(x: 200, y: 100, width: 900, height: 700), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        opener.isReleasedWhenClosed = false
+        defer {
+            services.popups.closeAll()
+            opener.close()
+        }
+        let popout = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "chrome-extension://vault/popout.html")))
+        popout.isExtensionWindow = true
+        services.popups.open(popout, request: BrowserPopupRequest(size: CGSize(width: 400, height: 600)), from: opener, openerKey: agentTab)
+        popout.enqueuePrompt(.textInput(message: "Master password", defaultText: nil), origin: "chrome-extension://vault") { _ in }
+        #expect(tabs.prompts(ofTab: agentTab).popups.isEmpty, "an extension window's prompt went to the agent that drives the tab")
+    }
 }
