@@ -46,6 +46,7 @@ final class PerfMonitor: NSObject {
     private var shownFrames = 0
     private var movingFrames = 0
     private var eventsThisSecond = 0
+    private var lastMemMB: Double?
     private var observers: [NSObjectProtocol] = []
 
     init(store: AppStore) {
@@ -96,6 +97,9 @@ final class PerfMonitor: NSObject {
             applyMaxMs = max(applyMaxMs, ms)
         }
 
+        // What the main thread was running each time it was held (`PerfStallSampler`).
+        PerfStallSampler.shared.start { [weak self] ms, stack in self?.event("stack", value: ms, detail: stack) }
+
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }
         }
@@ -122,6 +126,8 @@ final class PerfMonitor: NSObject {
         link = nil
         timer?.invalidate()
         timer = nil
+        PerfStallSampler.shared.stop()
+        lastMemMB = nil
         watch?.stop()
         watch = nil
         ListApplyProbe.shared.tallying = false
@@ -176,6 +182,7 @@ final class PerfMonitor: NSObject {
         guard wall < 5 else {
             _ = reader.cpu(now: now)
             _ = frames.take()
+            lastMemMB = nil
             resetSecond()
             return
         }
@@ -190,6 +197,11 @@ final class PerfMonitor: NSObject {
         sample.cpuMain = Self.round1(cpu.main)
         sample.memMB = Self.round1(PerfReader.footprintMB())
         sample.availMB = Self.round1(PerfReader.availableMB())
+        // A jump in one second is an event of its own: the stacks beside it say what was running.
+        if let before = lastMemMB, sample.memMB - before >= Self.memoryJumpMB {
+            event("memory", value: sample.memMB, detail: "+\(Int((sample.memMB - before).rounded())) MB in one second")
+        }
+        lastMemMB = sample.memMB
         sample.fps = Self.round1(Double(drawn.frames) / wall)
         sample.hitchMs = Self.round1(drawn.hitchMs / wall)
         sample.worstFrameMs = Self.round1(drawn.worstMs)
@@ -238,6 +250,9 @@ final class PerfMonitor: NSObject {
         movingFrames = 0
         eventsThisSecond = 0
     }
+
+    /// A rise in the app's memory within one second that is kept as an event.
+    static let memoryJumpMB: Double = 40
 
     private static func round1(_ value: Double) -> Double { (value * 10).rounded() / 10 }
 

@@ -118,7 +118,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
-<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, layout shifts, bench starts and stops, memory warnings; newest first</span></h2>
+<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, memory jumps and warnings, bench starts and stops; newest first</span></h2>
 <div class="scroll" id="events"></div>
 </main>
 
@@ -325,7 +325,7 @@ function drawRuns() {
 function drawEvents() {
   const events = S.events.slice(-200).reverse();
   if (!events.length) { $("events").innerHTML = `<div class="empty">Nothing yet.</div>`; return; }
-  const unit = { stall: "ms", shift: "pt", memory: "MB" };
+  const unit = { stall: "ms", stack: "ms", shift: "pt", memory: "MB" };
   $("events").innerHTML = `<table><thead><tr><th>Time</th><th>Event</th><th class="n">Size</th><th>Detail</th></tr></thead><tbody>`
     + events.map((e) => `<tr><td class="num">${clock(e.t)}</td><td><span class="kind ${e.kind === "shift" ? "bad" : ""}">${esc(e.kind)}</span></td>
       <td class="n">${e.value ? fmt(e.value, 1) + " " + (unit[e.kind] || "") : ""}</td><td>${esc(e.detail)}</td></tr>`).join("") + "</tbody></table>";
@@ -435,6 +435,7 @@ function simulate() {
       shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20) });
     if (shift) events.push({ seq: events.length + 1, t, kind: "shift", value: shift, detail: "at rest: row rig-ws-41 moved without the finger" });
     if (busy && i % 11 === 0) events.push({ seq: events.length + 1, t, kind: "stall", value: 46, detail: "at rest [ot 41 ms, apply 5 ms]" });
+    if (busy && i % 44 === 0) events.push({ seq: events.length + 1, t, kind: "stack", value: 118, detail: "swift_retain (libswiftCore.dylib) ← Array.append (libswiftCore.dylib) ← WorkspaceInbox.patch(_:) ← WorkspacesListController.apply(_:)" });
   }
   const presets = [{ id: "light", title: "Light", rows: 120, agents: 8 }, { id: "aziz", title: "Aziz's Mac", rows: 545, agents: 40 }, { id: "worst", title: "Worst case", rows: 10000, agents: 500 }];
   const verdict = (name, pass, text) => ({ name, pass, text });

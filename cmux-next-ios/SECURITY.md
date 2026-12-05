@@ -1688,8 +1688,10 @@ bound to loopback, so its bounds are written here.
   site and is refused, so a page of another site can neither read the numbers nor start the bench.
 - **What it answers.** GET: the monitor's numbers (CPU, memory, frames, stalls, the Workspaces
   list's counts and layout shifts), the phone's model, iOS version and the build's bundle id and
-  version, and the stress bench's runs. No workspace, title, chat, path, account or token: an event's
-  detail names a row only when it is one of the bench's own fake rows.
+  version, the stress bench's runs, and, for a main thread held over 60 ms, the names of the
+  functions it was running (the app's and the system's code symbols, never an argument or a
+  value). No workspace, title, chat, path, account or token: an event's detail names a row only
+  when it is one of the bench's own fake rows.
 - **What it does.** POST starts or stops the Workspaces stress bench, which lists a fake Mac's rows
   in the app and sends nothing to a real Mac. A POST needs the `X-Cmux-Perf` header: a page of
   another site cannot send it without a CORS preflight, and the server answers no preflight. A POST
