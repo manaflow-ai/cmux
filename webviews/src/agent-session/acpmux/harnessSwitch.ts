@@ -87,7 +87,10 @@ export type SwitchPort = {
   /// Sends a prompt to the shown session, its optimistic row keyed by `promptId`. `ticket`: the
   /// gesture ticket taken while the switch held the send (`transport.gesture`).
   send(text: string, attachments: ComposerAttachment[], promptId: string, ticket?: string): Promise<unknown>;
-  setModel(modelId: string): Promise<void>;
+  /// `sessionId`: the chat the pick was made in. Without it the shown chat takes it, and a pick
+  /// still in flight when the pane moved to a fork landed on the fork (a Fable fork of an Opus
+  /// chat switched back to Opus as its agent started, 2026-12-03).
+  setModel(modelId: string, sessionId?: string): Promise<void>;
   /// `ticket`: the single-use gesture ticket the pick took (transport.gesture).
   setMode(modeId: string, ticket?: string): Promise<void>;
   setConfig(configId: string, value: string, ticket?: string): Promise<void>;
@@ -625,7 +628,7 @@ export class HarnessSwitch {
     // The person's pick now is what the chip draws; no earlier held pick draws over it.
     this.settling = undefined;
     this.changed();
-    return port.setModel(model).then(
+    return port.setModel(model, live.sessionId).then(
       () => {
         if (this.modelPick === pick) {
           this.modelPick = { ...pick, answered: true };
@@ -974,7 +977,7 @@ export class HarnessSwitch {
       options: [],
     };
     if (model && switchesModel)
-      await port.setModel(model).then(
+      await port.setModel(model, opened).then(
         () => {
           settled.model = { ...(live?.model !== undefined && { from: live.model }), value: model };
         },
