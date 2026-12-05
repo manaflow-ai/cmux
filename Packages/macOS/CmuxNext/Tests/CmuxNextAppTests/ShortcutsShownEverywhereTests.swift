@@ -43,7 +43,7 @@ import Testing
 
     /// The guard: every row of the menu bar and of every right-click menu draws its action's key. A chord (`⌘J I`) and a
     /// numbered family (`⌘1…9`) drew nothing before: NSMenuItem holds one key, so they show as the row's badge.
-    @Test func everyMenuRowWithABindingShowsItsKey() {
+    @Test func everyMenuRowWithABindingShowsItsKey() throws {
         _ = NSApplication.shared
         let registry = ActionRegistry.standard()
         var missing = Self.missingKeys(in: MainMenu.make(registry: registry), registry, where: "menu bar")
@@ -51,10 +51,11 @@ import Testing
             missing += Self.missingKeys(in: registry.makeContextMenu(for: context), registry, where: context.rawValue)
         }
         #expect(missing.isEmpty, "\(missing.count) menu rows without their key:\n\(missing.joined(separator: "\n"))")
-        // The two shapes a key equivalent cannot hold are in the menu bar.
-        let bar = Self.rows(MainMenu.make(registry: registry))
-        let family = bar.first { ActionRegistry.menuRun(of: $0)?.id == "selectWorkspaceByNumber" }
-        #expect(family.map { registry.shortcutBadge(on: $0) } == "⌘1…9")
+        // A numbered family (`⌘1…9`) is a key a key equivalent cannot hold: its row shows the badge and holds no key,
+        // which would run the action with no digit.
+        let family = try #require(registry.makeMenuItem(for: "selectWorkspaceByNumber"))
+        #expect(registry.shortcutBadge(on: family) == "⌘1…9")
+        #expect(family.keyEquivalent.isEmpty)
     }
 
     // MARK: Tooltips
@@ -64,7 +65,7 @@ import Testing
 
     /// The guard: in a real window, every control whose tooltip names an action with a key shows that key, and every
     /// control that names its action (`themedToolTipAction`) shows that action's key as bound now.
-    @Test func everyWindowTooltipThatNamesABoundActionShowsItsKey() throws {
+    @Test func everyWindowTooltipThatNamesABoundActionShowsItsKey() async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let registry = services.registry
@@ -83,10 +84,13 @@ import Testing
             let title = descriptor.title.hasSuffix("…") ? String(descriptor.title.dropLast()) : descriptor.title
             bound[title, default: []].insert(keys)
         }
+        // The sidebar toggle's title comes one main-actor hop after the window (its observation): wait for the
+        // tooltips of the controls that name an action. A control with no text shows no tooltip, so no key to check.
+        await Self.until { Self.views(content).allSatisfy { $0.themedToolTipAction == nil || $0.themedToolTip?.isEmpty == false } }
         var problems: [String] = []
         var named = 0
         for view in Self.views(content) {
-            if let action = view.themedToolTipAction {
+            if let action = view.themedToolTipAction, view.themedToolTip?.isEmpty == false {
                 named += 1
                 let expected = registry.shortcutDisplay(for: ActionID(rawValue: action))
                 if view.themedToolTipShortcut != expected {
