@@ -28,6 +28,10 @@ VERSION = pkg.marketing_version()
 LISTING = pkg.version_listing(VERSION)
 SUPPORT = "https://cmux.com/support"
 LIVE_ENV: dict[str, str] = {}
+# Quoted text in the notes that is no source literal: what the app shows through
+# interpolation (ConnectMac.swift "\(approval.name) is ready" for the demo Mac), and a
+# message the reviewer types to Chief.
+QUOTED_NOT_LABELS = {"MacBook Pro is ready", "How do I open a browser tab?"}
 # Info.plist usage keys in project.yml, by the name the notes give each permission.
 PERMISSION_NAMES = {
     "NSCameraUsageDescription": "Camera",
@@ -155,21 +159,21 @@ class NotesTests(FakeAscCase):
         quoted = re.findall(r'"([^"\n]+)"', pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE))
         self.assertTrue(quoted)
         for label in quoted:
-            if "{{" in label:
+            if "{{" in label or label in QUOTED_NOT_LABELS:
                 continue
             with self.subTest(label=label):
                 self.assertIn(label, strings, f"the notes quote {label!r}, which the app does not show")
 
     def test_template_walks_sign_in_chief_and_account_deletion(self):
-        for label in ('"Continue with email"', '"Check your email"', '"Chief Is Off"', '"Turn On"', '"Delete Account"',
-                      '"Delete your cmux account?"', "Settings", '"Account"', '"Not now"'):
+        for label in ('"Continue with email"', '"Check your email"', '"Delete Account"',
+                      '"Delete your cmux account?"', '"Settings"', '"Account"', '"Not now"', "Chief"):
             self.assertIn(label, self.TEMPLATE)
 
     def test_template_promises_no_purchase_while_billing_is_off(self):
         # Billing is off in v1 (BillingGate.billingEnabled = false, app_review_gate.py
         # iap.review-notes): the notes send the reviewer to no plan, purchase or restore.
         notes = self.rendered()
-        self.assertIn("This version sells nothing: it offers no purchase, no subscription and no external purchase link.", notes)
+        self.assertIn("this version sells nothing. The in-app purchases are removed from the app and from the submission", notes)
         for phrase in ('"Plan"', '"Plans"', '"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox",
                        "cmux Go", "cmux Pro", "cmux Max", "In-app purchases"):
             with self.subTest(phrase=phrase):
@@ -242,17 +246,22 @@ class NotesTests(FakeAscCase):
                              {"CMUX_IOS_REVIEW_CHIEF_NAME": "Chief"})
         self.assertIn("REVIEW_CHIEF_NAME", str(raised.exception))
 
-    def test_the_demo_steps_run_a_terminal_on_the_simulated_mac(self):
-        # The review path needs no Mac and no Cloud credits: the demo account's simulated Mac,
-        # whose terminal answers typed commands and whose browser tab opens a page.
+    def test_the_demo_steps_run_a_terminal_on_the_demo_mac(self):
+        # The review path needs no Mac: the demo account is already paired with a demo Mac
+        # (Aziz, 2026-12-04), whose terminal answers typed commands and whose browser tab opens a page.
         start = self.TEMPLATE.index("## REVIEW DEMO STEPS: START")
         block = self.TEMPLATE[start:self.TEMPLATE.index("## REVIEW DEMO STEPS: END")]
-        for text in ("simulated Mac", "not a real computer", "Workspaces", "website", "terminal", "git status", "Tabs"):
+        # The opening paragraph says the account is paired; the steps walk the demo Mac's screens.
+        self.assertIn("already paired with a demo Mac named MacBook Pro", pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE))
+        for text in ("Workspaces", "website", "terminal", "git status", "Tabs"):
             self.assertIn(text, block)
-        # Chief is still described, outside the required path, with its Turn On step.
-        rest = self.TEMPLATE[self.TEMPLATE.index("## REVIEW DEMO STEPS: END"):]
-        for text in ("Main · Cloud", '"Chief Is Off"', '"Turn On"'):
-            self.assertIn(text, rest)
+        # Never a real, remote or hosted computer, nor one that runs on the iPhone.
+        for text in ("real computer", "remote", "simulated", "run on the iPhone", "hosted"):
+            self.assertNotIn(text, self.TEMPLATE)
+        # Hidden in v1: no Cloud Chief, voice, calls or background audio (I56).
+        # "no StoreKit call" (the 2.1(b) line) is an API call, not a phone call.
+        for text in ("Cloud", "Microphone", "Speech", "voice", "audio", "call"):
+            self.assertNotIn(text, pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE).replace("no StoreKit call", ""))
         self.assertNotIn("Chief named", block)
         self.assertNotIn("replaces the earlier", self.TEMPLATE)
 
@@ -402,15 +411,38 @@ class InternalNotesTests(FakeAscCase):
         self.assertLessEqual(len(notes), pkg.NOTES_LIMIT)
 
     def test_everything_else_matches_the_app_store_notes(self):
+        # Only the App Store record carries the account-deletion screen recording (an App Review
+        # attachment on cmux 1.0.0, 2026-12-05), so only its notes say one is attached.
         def body(text: str) -> str:
             text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
-            return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+", "\n", text)
+            text = text.replace(" A screen recording of the whole flow is attached.", "")
+            # Only the App Store notes say which agent Chief runs (Aziz, 2026-12-05). To fit that under App Store
+            # Connect's 4,000 characters they word a few steps shorter; INTERNAL (3,998 characters) keeps its text.
+            text = text.replace(" Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key.", "")
+            for internal, app_store in (
+            ('open "Home" and tap Chief, the agent on the Mac that runs the other agents. Send',
+             'open "Home" and tap Chief. Send'),
+            ('If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now". Either works.',
+             'If "See what needs you, as it happens" appears, tap "Turn on notifications" or "Not now".'),
+            ('then "Delete Account" again on "Delete your cmux account?" ("Cancel" keeps it). The account and its data are deleted and the app signs out.',
+             'then "Delete Account" again on "Delete your cmux account?". The app deletes the account and its data, then signs out.'),
+            ('Permissions, each optional and asked only when first used:',
+             'Permissions (optional, asked on first use):'),
+            ('- Photos: attaching images to a message, and saving an image.',
+             '- Photos: attaching or saving images.'),
+            ('- Face ID: only when "Require Face ID" is on in Settings.',
+             '- Face ID: only with "Require Face ID" on in Settings.'),
+            ("- Local Network: a direct link to the user's own Mac on the same network.",
+             '- Local Network: a direct link to a Mac on the same network.'),
+            ):
+                text = text.replace(internal, app_store)
+            return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
         self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
 
     def test_every_quoted_label_is_a_string_the_app_shows(self):
         strings = listing_text.app_strings()
         for label in re.findall(r'"([^"\n]+)"', pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE)):
-            if "{{" not in label:
+            if "{{" not in label and label not in QUOTED_NOT_LABELS:
                 with self.subTest(label=label):
                     self.assertIn(label, strings)
 

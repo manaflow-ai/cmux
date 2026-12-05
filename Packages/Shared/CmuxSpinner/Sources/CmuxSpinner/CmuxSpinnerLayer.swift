@@ -14,7 +14,7 @@ public final class CmuxSpinnerLayer: CALayer {
     public static let arcLength: CGFloat = 0.72
     /// The prefix of every spinner animation's key.
     public static let keyPrefix = "cmux.spinner."
-    /// The key of the turn (the classic and arc styles' rotation).
+    /// The key of the turn (the classic style's rotation).
     public static let turnKey = "cmux.spinner.turn"
     /// The key of the Reduce Motion breathing (opacity only).
     public static let breatheKey = "cmux.spinner.breathe"
@@ -53,15 +53,15 @@ public final class CmuxSpinnerLayer: CALayer {
 
     /// Whether the host asked it to move (``animate(_:)``).
     private var wantsMotion = false
-    /// Turns (arc, classic) or holds the parts.
+    /// Turns (classic, the spokes' steps) or holds the parts.
     private let spin = CALayer()
     /// The current style's parts.
     private var parts = Parts()
 
     private struct Parts {
-        /// The stroked shape that moves (arc, classic, chevron's runner).
+        /// The stroked shape that moves (classic, chevron's runner).
         var stroke: CAShapeLayer?
-        /// The faint full shape under it (arc's ring, chevron's outline).
+        /// The faint full shape under it (chevron's outline).
         var track: CAShapeLayer?
         /// Dots and spokes: one drawn instance, repeated.
         var replicator: CAReplicatorLayer?
@@ -98,14 +98,6 @@ public final class CmuxSpinnerLayer: CALayer {
             let arc = Self.strokeLayer()
             arc.strokeEnd = Self.arcLength
             spin.addSublayer(arc)
-            parts.stroke = arc
-        case .arc:
-            let track = Self.strokeLayer()
-            track.opacity = Float(Self.trackOpacity)
-            let arc = Self.strokeLayer()
-            spin.addSublayer(track)
-            spin.addSublayer(arc)
-            parts.track = track
             parts.stroke = arc
         case .chevron:
             let track = Self.strokeLayer()
@@ -165,9 +157,6 @@ public final class CmuxSpinnerLayer: CALayer {
         switch spinnerStyle {
         case .classic:
             parts.stroke?.path = CGPath(ellipseIn: local.insetBy(dx: geometry.line / 2, dy: geometry.line / 2), transform: nil)
-        case .arc:
-            parts.track?.path = CGPath(ellipseIn: local.insetBy(dx: geometry.line / 2, dy: geometry.line / 2), transform: nil)
-            parts.stroke?.path = Self.circleLaps(in: local, inset: geometry.line / 2, laps: 2)
         case .chevron:
             let outline = Self.chevron(in: local, inset: geometry.line / 2)
             parts.track?.path = outline
@@ -220,7 +209,7 @@ public final class CmuxSpinnerLayer: CALayer {
     static let spokeLength: CGFloat = 0.36
 
     struct Geometry: Equatable {
-        /// Stroke width (classic, arc, chevron) or spoke width.
+        /// Stroke width (classic, chevron) or spoke width.
         var line: CGFloat
         /// A dot's diameter.
         var dot: CGFloat
@@ -229,8 +218,6 @@ public final class CmuxSpinnerLayer: CALayer {
     static func geometry(style: CmuxSpinnerStyle, side: CGFloat) -> Geometry {
         switch style {
         case .classic: Geometry(line: lineWidth(side: side), dot: 0)
-        // Thinner than the classic: SF Symbols' regular weight at the same size, never a hairline.
-        case .arc: Geometry(line: max(1.25, side / 11), dot: 0)
         case .chevron: Geometry(line: max(1.2, side / 13), dot: 0)
         case .dots: Geometry(line: 0, dot: max(2.5, side * 0.2))
         case .spokes: Geometry(line: max(1.5, side * 0.123), dot: 0)
@@ -239,21 +226,6 @@ public final class CmuxSpinnerLayer: CALayer {
 
     /// The classic stroke width at a side: CmuxNextDesign's 1.5 pt at its 12 pt marks, thicker as it grows.
     static func lineWidth(side: CGFloat) -> CGFloat { max(1.5, side / 8) }
-
-    /// A circle drawn `laps` times from the top, clockwise on screen, so a stroke can run past the
-    /// first lap's end and keep going (iOS layers run y-down, macOS layers y-up).
-    static func circleLaps(in rect: CGRect, inset: CGFloat, laps: Int) -> CGPath {
-        let path = CGMutablePath()
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let radius = max(0, min(rect.width, rect.height) / 2 - inset)
-        let full = 2 * CGFloat.pi * CGFloat(laps)
-        #if os(macOS)
-        path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - full, clockwise: true)
-        #else
-        path.addArc(center: center, radius: radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + full, clockwise: false)
-        #endif
-        return path
-    }
 
     /// The cmux chevron (`web/public/cmux-icon.svg`: M91 65 L179 128 L91 191 L91 151 L139 128 L91 105 Z),
     /// its bounds 88 by 126, centered in `rect` at 86% of its height, starting at the tip.
@@ -332,26 +304,6 @@ public final class CmuxSpinnerLayer: CALayer {
         switch style {
         case .classic:
             return [(.spin, turnKey, turnAnimation(period: period))]
-        case .arc:
-            // The head runs ahead and the tail catches up, each one lap per cycle on a two-lap path,
-            // so the arc grows from 8% to 68% of the ring and back with no jump at the seam; the
-            // ring itself turns once per period under it.
-            let cycle = seconds * 0.75
-            let ease = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
-            let head = CAKeyframeAnimation(keyPath: "strokeEnd")
-            head.values = [0.08 / 2, 0.76 / 2, 1.08 / 2]
-            head.keyTimes = [0, 0.5, 1]
-            head.timingFunctions = [ease, ease]
-            let tail = CAKeyframeAnimation(keyPath: "strokeStart")
-            tail.values = [0.0, 0.08 / 2, 1.0 / 2]
-            tail.keyTimes = [0, 0.5, 1]
-            tail.timingFunctions = [ease, ease]
-            let group = CAAnimationGroup()
-            group.animations = [head, tail]
-            group.duration = cycle
-            group.repeatCount = .infinity
-            group.isRemovedOnCompletion = false
-            return [(.spin, turnKey, turnAnimation(period: period)), (.stroke, "cmux.spinner.arc", group)]
         case .chevron:
             // A third of the outline runs round it once per period, on a two-lap path.
             let runner = CAAnimationGroup()
@@ -461,7 +413,6 @@ public final class CmuxSpinnerLayer: CALayer {
     static func rest(style: CmuxSpinnerStyle) -> Rest {
         switch style {
         case .classic: Rest(start: 0, end: arcLength)
-        case .arc: Rest(start: 0, end: 0.3 / 2)
         case .chevron: Rest(start: 0, end: 0.32 / 2)
         // A replicator's alpha offset adds to each later instance's alpha, clamped to 0...1: the
         // first instance is full ink and the rest fall from it.

@@ -1126,7 +1126,10 @@ channel its own SCTP stream:
   refusals) first, then input-lane frames, then bulk data round robin
   across channels, one 16 KiB frame per turn. A channel may queue 256 KiB
   before its sender waits, so a flood cannot build a long backlog in front
-  of the link.
+  of the link. The peer's `close` of a channel drops what that channel still
+  has queued on this side: the peer discards it anyway, and a terminal the
+  phone gave up on a slow link to attach again otherwise shared the link with
+  its old backlog until it drained (2026-12-04, T12).
 - **Use.** The app sends terminal keystrokes (`send`) on a `daemon` channel
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
@@ -1759,33 +1762,45 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `unknown_service`, and the phone keeps that tab mirrored. The phone never
   names a host.
 - `site-data` (2026-11-24, `site-data-handoff-v1`; hq RFD 0089 "Shared
-  sessions", RFD 0125 D7 and D8): `{"surface", "url", "trigger":
-  "open_on_iphone"}` (`surface`: the tab key `s<surface>`, or the number) hands the phone the Mac browser tab's cookies and local
-  storage for the tab's own site (registrable domain) only, so Open on iPhone
-  loads signed in. The phone opens it only from the person's Open on iPhone,
-  only when `version` lists `site-data-handoff-v1` (the Mac's switch is on;
-  off by default). hostd checks the tab is a browser tab `list-workspaces`
-  lists now (as a remote client, so incognito workspaces are hidden) on that
-  site, asks the app to read the store (`need_site_data`, below), refuses an
-  incognito tab or the Agents profile, keeps cookies whose Domain is the site
-  or below it and storage of origins on it, drops expired cookies and caps
-  every expiry at 24 hours from the hand-off (session cookies stay session
-  cookies). One data frame, then `eof`: `{"v":1, "site", "url",
-  "handed_at_ms", "cookies":[{"name", "value", "domain", "path",
-  "expires_ms"?, "secure", "http_only", "same_site"?}], "local_storage":
-  [{"origin", "items":[[key, value]]}]}`; the phone sets them in the tab's
-  data store before the first load. Nothing comes back to the Mac (v1).
-  Refusals: another trigger `no_person_action`; switch off `off`; not such a
-  tab, or it left the site, the store is incognito or the Agents profile:
-  `forbidden`; not an http(s) address: `bad_request`; over 300 cookies, 1,000
-  storage items or 2 MiB: `too_large`; the app did not answer in 5 s:
-  `unavailable`; a machine peer: `not_offered` (never a Mac or Cloud VM);
-  an older Mac: `unknown_service`, and the phone loads the tab without it.
+  sessions", RFD 0125 D7 and D8; consent on the phone 2026-12-04):
+  `{"surface", "url", "trigger"}` (`surface`: the tab key `s<surface>`, or
+  the number) hands the phone the Mac browser tab's cookies and local storage
+  for the tab's own site (registrable domain) only, so the page loads signed
+  in on the iPhone. `trigger` is the person's action on the phone:
+  `open_on_iphone` (their Open on iPhone) or, with `site-data-switch-v1`,
+  `allowed_on_iphone` (a page the Open New Pages rule put on the phone, after
+  the person allowed this Mac's sign-in: Allow in the page's "Use your sign-in
+  from <Mac>?" alert, or Always Allow for that Mac in Settings > Browser >
+  Sign-ins from Macs). The phone opens it only after that consent, never for
+  a Mac whose choice is Never Allow, and only when `version` lists
+  `site-data-handoff-v1` (the Mac's switch is on; off by default). hostd
+  checks the tab is a browser tab `list-workspaces` lists now (as a remote
+  client, so incognito workspaces are hidden) on that site, asks the app to
+  read the store (`need_site_data`, below), refuses an incognito tab or the
+  Agents profile, keeps cookies whose Domain is the site or below it and
+  storage of origins on it, drops expired cookies and caps every expiry at 24
+  hours from the hand-off (session cookies stay session cookies). One data
+  frame, then `eof`: `{"v":1, "site", "url", "handed_at_ms",
+  "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
+  "http_only", "same_site"?}], "local_storage": [{"origin",
+  "items":[[key, value]]}]}`. The phone checks the same bounds again (the
+  page on the site, the site's cookies and origins only, 24 hours, the caps)
+  and sets them, HttpOnly, Secure and SameSite as sent, in that Mac's own web
+  data store (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the
+  page's first load. Nothing comes back to the Mac (v1).
+  Refusals: no trigger, or another one, `no_person_action`; switch off `off`;
+  not such a tab, or it left the site, the store is incognito or the Agents
+  profile: `forbidden`; not an http(s) address: `bad_request`; over 300
+  cookies, 1,000 storage items or 2 MiB: `too_large`; the app did not answer
+  in 5 s: `unavailable`; a machine peer: `not_offered` (never a Mac or Cloud
+  VM); an older Mac: `unknown_service`. After any refusal the page loads
+  signed out on the phone and stays there (no fall back to the stream).
   App control lines: the app says `{"type":"site_data_handoff","enabled"}`
-  (the person's switch); hostd asks `{"type":"need_site_data","request",
-  "surface","site","url"}` and the app answers `{"type":"site_data",
-  "request","data":{"profile_id","agents_profile","incognito","cookies",
-  "local_storage"}}` or `{"type":"site_data_failed","request","reason"}`.
+  (the person's switch, on or off, at start and on each change); hostd asks
+  `{"type":"need_site_data","request", "surface","site","url"}` and the app
+  answers `{"type":"site_data", "request","data":{"profile_id",
+  "agents_profile","incognito","cookies", "local_storage"}}` or
+  `{"type":"site_data_failed","request","reason"}`.
 - `surface`: `{"tab", "video"?, "video_tag"?}` a Mac phone tab showing a
   booted iOS simulator, streamed like a browser tab
   (verify/simulator-surface.md). With `cloud-desktop-v1`, `tab` may instead be
@@ -1874,7 +1889,8 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
 | `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
-| `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: on Open on iPhone, the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
+| `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
+| `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
 | `page-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: page tabs read as `conversation` with their `page` (a phone tab is a simulator tab). |
@@ -2005,6 +2021,32 @@ Nothing here changes the wire; it is how a phone keeps a dial short.
   failure only after the second consecutive failure.
 - `cmux-mobile-host` reconnects a socket that was up for 20 s or more 150 ms after
   it drops (a Worker deploy resets every socket), instead of 1 s.
+
+## A Mac that is still starting (`mac-starting`; added 2026-12-04, backward compatible)
+
+The cold Mac app: cmux NEXT launched at login with no window, or the first launch after a reboot. Its
+cmux-tui daemon restores the Mac's workspaces before it answers (seconds, minutes for a large session).
+
+- The Mac app starts `cmux-mobile-host` at once, on the daemon socket the last launch used
+  (`DaemonSocketMemory`), instead of after its daemon connects. Phones see the Mac online and link to it
+  while the daemon still starts. No window opens and nothing takes focus: hostd is a child process the
+  app already runs.
+- The app tells hostd its daemon's state on stdin, first before any other line and again on each change:
+  `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}` (the app's restore progress
+  arrives every 5 s while the daemon restores). hostd that never hears it (an older app) is `ready`.
+- A phone's `daemon` channel for the app's own session waits in hostd until `ready`, and gets each state
+  meanwhile as a daemon event line before anything else on the channel:
+  `{"event":"mac-starting","state":"starting"|"restoring","waited_ms":N}`. Then the channel splices to the
+  daemon as usual and the phone's setup batch (written into the channel meanwhile) is answered in order.
+  With no new word from the app for 120 s hostd refuses the channel `unavailable` ("cmux on this Mac did
+  not finish starting"); the phone's list retries by itself.
+- The phone's list deadline becomes 135 s from each event (hostd's bound and a margin). Once the wait has
+  lasted the shared quiet bound (10 s, `QuietStatusGate`) the phone says "Starting cmux on <Mac>…" or
+  "Restoring workspaces on <Mac>…" over its placeholder or last-known rows; a Mac that answers sooner
+  changes nothing on screen. A phone that does not know the event reads it as an unknown event and
+  ignores it; its 10 s deadline then applies as before.
+- hostd's terminal push watch and its machine link socket wait for `ready` too (the socket's folder is the
+  daemon's). When the daemon answers on another socket than the last launch's, the app restarts hostd on it.
 
 ## One link per Mac (phone)
 
@@ -2198,7 +2240,13 @@ reads the same three variables; `cmux-mobile-dial` takes `--proxy-only` and
 
 ## Terminal size claims
 
-**Projection (2026-11-12, the default).** The phone keeps a VT model of the
+**Not in the shipped app (2026-12-04).** The iPhone app was reset to its
+2026-11-22 state (#73277), which has no projecting session: the phone claims
+its grid for every terminal it shows, as described from "When the phone shows
+a Mac terminal" below. The projection paragraphs that follow describe #49901
+and are kept for when it returns.
+
+**Projection (2026-11-12).** The phone keeps a VT model of the
 Mac terminal at the Mac's grid, fed the attach stream's bytes
 (`cmux-terminal-projection`, `TerminalProjectingSession`), and re-wraps its
 primary screen (a shell, an inline TUI such as Claude Code) at the phone's
@@ -2245,10 +2293,24 @@ Mechanisms, phone first, then the Mac:
 - **Release / claim (phone).** A terminal page claims its size while it is on
   screen, settled and taking input (TabsKit `isInteractive`: not zoomed out to
   the grid, not mid-swipe, no page menu open), the app is in the foreground
-  and none of its own sheets covers it (Files and Links, the photo picker, the
-  file importer). Losing that sends `release-surface-size {surface}` on the
+  and nothing covers it: none of its own sheets (Files and Links, the photo
+  picker, the file importer, the camera), not its own chat face (Show Chat
+  keeps the terminal built behind it), no sheet of its workspace that takes
+  the screen (Command Palette, New Agent Chat With…, Screen Sharing, Move Tab
+  to Workspace…, Add Tab to Group…, the saved groups), and no system UI over
+  the app while it stays in the foreground (the app switcher, Control Center,
+  Notification Center, a system alert, Face ID: `willResignActive` until
+  `didBecomeActive`) or the app lock. The page menu, the Rename and Close
+  questions, Share and Connected Devices leave the terminal in view and keep
+  it (2026-12-05, Aziz: every path where the terminal is no longer in front
+  of the person gives the Mac its size back). Losing that sends
+  `release-surface-size {surface}` on the
   attach channel after a 1 s debounce (`TerminalSizeClaimDebounce`), so a
   quick switch away and back sends nothing and never resizes the Mac twice.
+  A live page beside the active one (a warm neighbour of the horizontal tabs,
+  TabsKit `isActivePage` false) that was never shown releases the claim every
+  new session starts with at once, so a tab nobody opened never resizes the
+  Mac's pane.
   The app entering the background (or the lock screen) releases at once,
   with no debounce, before iOS suspends it (2026-11-12, Leo: "if I do
   completely switch away, I want to be gone. I want to leave it. And if I
@@ -2297,7 +2359,26 @@ Mechanisms, phone first, then the Mac:
   `size-lease-v1`, every 15 s and 45 s. A same-size `resize-surface` renews
   the lease and never resizes the PTY, and a refresh goes out at once, never
   behind an unanswered request, so a slow link does not let the lease run
-  out while the phone is on screen. With the short lease, a phone that went
+  out while the phone is on screen. hostd forwards a terminal view's requests
+  (`attach-surface`, `resize-surface`, `release-surface-size`,
+  `note-size-activity`, `ping`) in order without waiting for the answer to the
+  one before (their answers come back behind the terminal's output), and they
+  leave its workspace cache alone (2026-12-04, T12: renewals that waited for
+  those answers reached the daemon tens of seconds apart under an agent CLI's
+  output on a slow link, the lease lapsed while the phone showed the terminal,
+  and the Mac pane flipped between the two grids). When the daemon retired the
+  attach (`overflow`: its stream fell behind, or a refresh answered
+  `outcome: superseded`, which renews nothing), the phone attaches again at
+  once with its size. A refresh still unanswered after 2 s starts the attach
+  channel's liveness check as an unanswered key does (a `ping`, and a reattach
+  when that goes unanswered for 2 s more): its answer rides behind the
+  terminal's output, so the screen is at least that far behind. Without it, on
+  a link slower than an agent CLI's output the phone drew a backlog tens of
+  seconds old, hostd's queues filled until it stopped reading the daemon, the
+  daemon dropped that connection (its slow request log reads `client_gone`),
+  and the Mac pane went back to its own grid 8 s after the last renewal the
+  daemon took (measured with a real daemon: `terminal_view_requests.rs`,
+  `e2e_real_daemon_agy_replay_timeline`). With the short lease, a phone that went
   away without a release (suspended before it left, a dead link, a crash)
   gives the Mac its grid back within 8 s; a connection that
   ended without releasing ends the departed-view hold its own departure set
@@ -2307,13 +2388,25 @@ Mechanisms, phone first, then the Mac:
   blip that reattaches finds the grid it left (termqa V2-5); capped by the
   lease as above (8 s under `size-lease-v2`), and ended at once by a phone
   back with a size.
+- **The Mac's person reclaims (daemon, 2026-12-03).** Input or a focus click
+  (or Take over) in one of the Mac's own views of the terminal ends every
+  claim of a phone that lists `host-grid-view-v1` at once, and any
+  departed-view hold. The phone stays attached and stops counting; its
+  same-size lease refreshes do not count again, its own input or focus, a new
+  size or a claim after a release does (docs/shared-terminal-sizing.md,
+  "Phone viewers"). A phone that kept claiming a terminal its person left no
+  longer pins the Mac's grid past the person's next key (I17).
 - **Release on purpose (cmux-mobile-host).** The Mac releases a phone's sizes
   itself, sending `release-surface-size` for every terminal the channel
   attached to or sized and waiting up to 500 ms for the answers before it
   closes the daemon socket, when: the phone closed the `daemon` channel (a
   `close` frame); the owner removed the phone (link closed `removed`); hostd
   exits (stdin ends or SIGTERM: iPhone connections turned off, the app
-  quitting). A link that timed out or failed keeps the hold.
+  quitting). A link that timed out or failed keeps the hold, and so does a
+  channel the phone closes to attach again (close code `reattach`: its
+  liveness check gave up, an attach failed or is retried, a resync) or whose
+  write timed out (`timeout`): the next attach carries the same size into the
+  hold, so a reconnect never resizes the Mac pane (2026-12-04, T12).
 - **Link keepalive.** A dead link closes 15-35 s after its last frame
   ("Link"); the daemon socket closes with it.
 
@@ -2335,6 +2428,7 @@ release and the daemon's size lease (8 s under `size-lease-v2`).
 | Force quit, killed by iOS while foreground | no release; lease ends (or keepalive + hold, capped by the lease) | 8 s (45 s under `size-lease-v1`) |
 | Killed by iOS in the background | already released on entering it | one round trip |
 | Link drop: network loss, roaming | keepalive closes the socket; hold capped by the lease | 8 s (45 s under `size-lease-v1`); a reattach inside it keeps the phone's grid, and a later one never draws the Mac's grid first |
+| The phone gives up a silent or failed attach channel and attaches again | close code `reattach`: hostd keeps the hold; the new attach carries the same size | no change |
 | Transport switch | link redialled; hold; reattach finds the grid | no change if it reattaches within 8 s (30 s under `size-lease-v1`); else the Mac's grid until it does |
 | Mac host (hostd) restarts: SIGTERM | hostd releases before exit | 0.7 s |
 | hostd crashes or is killed (SIGKILL) | socket closes; hold capped by the lease | 8 s (45 s under `size-lease-v1`) |
@@ -2387,7 +2481,7 @@ it; a phone that does not declare the capability keeps getting whole
 
 ## Hidden terminals stream nothing (phone; added 2026-11-14)
 
-Leo, 2026-11-14: "surely we don't need to stream the f***ing thing". A
+Leo, 2026-11-14: "surely we don't need to stream the thing". A
 terminal page nobody looks at receives no output. The phone keeps up to 4
 warm pages (their Ghostty grids and last frames) as a cache, not as live
 streams. No wire change: the phone closes and reopens its own attach channel.

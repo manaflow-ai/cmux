@@ -141,11 +141,12 @@ final class QuickSlideUITests: XCTestCase {
         let app = open(mode: "dock", appearance: a, tabs: 0, large: large)
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15))
-        // Every tab of the pane visited once (fresh tabs too: the last ones never were).
+        // Every tab of the first pane visited once (fresh tabs too: the last ones never were).
         pause(2.0)
         let s = strip.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let entries: CGFloat = 7  // six tabs and New Tab
+        // Every pane's tabs (six, one, two) and New Tab: the strip lists the whole workspace.
+        let entries: CGFloat = 10
         let cell = (app.frame.width - 32) / entries
         let kinds = ["agent-wellbeing", "agent-ho", "agent-greeting", "terminal-zsh", "browser-docs", "terminal-long"]
         for (i, kind) in kinds.enumerated() {

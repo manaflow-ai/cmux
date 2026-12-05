@@ -72,7 +72,13 @@ let package = Package(
         // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
         // and read-ahead sizing. Foundation only; it draws nothing.
         .target(name: "CmuxMobileListKit"),
-        .target(name: "CmuxMobileDesign", dependencies: ["CmuxMobileListKit", .product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxTheme", package: "CmuxTheme")], resources: [.process("Resources")]),
+        // CmuxMobileSupport: RefreshPacer, the minimum turn every pull to refresh shares.
+        .target(name: "CmuxMobileDesign", dependencies: [
+            "CmuxMobileListKit",
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            .product(name: "CmuxTheme", package: "CmuxTheme"),
+        ], resources: [.process("Resources")]),
         // Push payloads, notification buttons, the App Group outbox and chat
         // snapshots: Foundation and UserNotifications only, so the notification
         // extensions link it without the app's modules (verify/rich-push.md).

@@ -117,6 +117,8 @@ import Testing
     /// below them, and the omnibar sits on their center line.
     @Test(arguments: ChromeStyle.allCases)
     func theToolbarButtonsAreHeliumsSizeAndKeepTheRowsEvenGap(style: ChromeStyle) throws {
+        HeliumChromeParityTests.showNavigation(true) // Reload shows behind a debug switch, off by default
+        defer { HeliumChromeParityTests.showNavigation(nil) }
         defer { load(nil) }
         load(style)
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
@@ -134,8 +136,7 @@ import Testing
         let reload = topLeft(chrome.reloadButton.bounds, in: chrome.reloadButton, window: window)
         let bar = topLeft(chrome.addressBar.bounds, in: chrome.addressBar, window: window)
         let page = topLeft(chrome.contentContainer.bounds, in: chrome.contentContainer, window: window)
-        // The toolbar buttons are the location bar's height (Helium's `kToolbarButtonHeight`), Compact's 28 at Default on
-        // its 34 pt bar (#44875: Compact's padding), centered in the row.
+        // The toolbar buttons are the location bar's height (Helium's `kToolbarButtonHeight`), a tab's, centered in the row.
         let row = OmnibarStyle.buttonSize(scale: window.backingScaleFactor)
         #expect(reload.width == row && reload.height == row, "\(style): the reload button is \(reload.size), want \(row)")
         let centering = (OmnibarStyle.rowContentHeight(scale: window.backingScaleFactor) - row) / 2

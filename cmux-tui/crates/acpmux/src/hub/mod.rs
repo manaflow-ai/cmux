@@ -226,10 +226,12 @@ mod live_ages;
 mod live_ages_tests;
 mod live_models;
 mod live_name;
+mod load_history;
 mod locate;
 pub(crate) mod lock_bridge;
 mod log_deferral;
 mod log_load;
+mod login_hosts;
 #[cfg(test)]
 mod long_chat_tests;
 mod loop_detector;
@@ -486,6 +488,7 @@ mod team_information;
 mod team_sent;
 mod team_settings;
 mod terminal_input;
+pub(crate) mod terminal_owner;
 #[cfg(test)]
 mod time_breakdown_restore_tests;
 mod title_log;
@@ -1254,11 +1257,8 @@ pub struct Hub {
     pub(crate) hub_health: Arc<StdMutex<hub_health::HubHealth>>,
     /// Read answers larger than one hub message, held for their asker (`mesh_read_parts.rs`).
     pub(crate) mesh_read_parts: crate::server::mesh_relay::read::parts::ReadParts,
-    /// Hub-routed session reads shared by callers while the same network read is in flight.
-    pub(crate) mesh_read_flights: crate::single_flight::SingleFlight<
-        crate::server::mesh_relay::read::ReadKey,
-        Result<Value, crate::rpc::RpcError>,
-    >,
+    /// Hub-routed reads: shared while in flight, older pages kept once read (`mesh_read.rs`).
+    pub(crate) mesh_read_flights: crate::server::mesh_relay::read::Reads,
     /// Each parent's children by tag, for an approval card's label (`permissions/display.rs`).
     pub(super) child_tags: permissions::ChildTags,
     /// Leased peers by name, with the generation of the peer each lease
@@ -1339,13 +1339,12 @@ pub struct Hub {
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
     pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
+    /// Serializes the snapshot and write so an older ACP list cannot land on disk last.
+    pub(super) acp_cache_write: StdMutex<()>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
     pub(super) probed_choices: StdMutex<HashMap<String, (Option<Value>, Option<Value>)>>,
-    /// Each agent's reasoning levels per model, from the level variants its model list names
-    /// (`model_catalog::variant_efforts`): the `efforts` of its rows in `_acpmux/models`.
-    pub(super) known_efforts: StdMutex<HashMap<String, HashMap<String, Vec<String>>>>,
     /// The model ids Codex chats reported that each live list lacked, by profile name, each
     /// already probed again for once (`recheck_live_models`).
     pub(super) live_rechecks: StdMutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1966,8 +1965,8 @@ impl Hub {
             cache_test_save_every_ms: AtomicU64::new(peer_cache::SAVE_EVERY_MS),
             model_lists: model_lists::ModelLists::default(),
             acp_cached: StdMutex::new(HashMap::new()),
+            acp_cache_write: StdMutex::new(()),
             probed_choices: StdMutex::new(HashMap::new()),
-            known_efforts: StdMutex::new(HashMap::new()),
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
@@ -2722,6 +2721,8 @@ impl Hub {
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
             unclosed_tools: StdMutex::new(Default::default()),
+            loaded_replay: StdMutex::new(None),
+            terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),
             harness_sandbox_calls: StdMutex::new(Default::default()),
             stalled_counted: StdMutex::new(None),

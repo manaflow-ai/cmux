@@ -440,7 +440,7 @@ pair_take() {
   pair_list
   err="$(mktemp)"  # the last refusal, shown when the wait runs out
   if [[ -s "$pair_held_file" ]]; then order+=("$(cat "$pair_held_file")"); fi
-  for p in "${pairs[@]}"; do [[ " ${order[*]} " == *" $p "* ]] || order+=("$p"); done
+  for p in "${pairs[@]}"; do [[ " ${order[*]-} " == *" $p "* ]] || order+=("$p"); done
   deadline=$(( $(date +%s) + ${IOS_LIVE_PAIR_WAIT:-900} ))
   while :; do
     for p in "${order[@]}"; do

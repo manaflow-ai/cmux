@@ -45,6 +45,18 @@ public final class ListApplyProbe {
 
     /// Set by the volatility bench: each apply pass's main-thread time, in ms.
     public var onApplyTime: (@MainActor (_ list: String, _ ms: Double) -> Void)?
+
+    /// Set by the stress watch (`ListReaderWatchProbe`): the main-thread ms of a named step of a list
+    /// update (`ws.inbox`, `ws.model`, `ws.cell`), so a long frame says what it spent its time on.
+    public var onPhase: (@MainActor (_ name: String, _ ms: Double) -> Void)?
+
+    /// Runs `body`, and tells `onPhase` how long it took (nothing but the check when unset).
+    public func phase<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        guard let onPhase else { return try body() }
+        let started = DispatchTime.now().uptimeNanoseconds
+        defer { onPhase(name, Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000) }
+        return try body()
+    }
     /// Set by the volatility bench: a structure change (rows came, went or moved) the list showed,
     /// whether it animated, and whether rows came or went (`membership`) or only moved.
     public var onStructure: (@MainActor (_ list: String, _ animated: Bool, _ membership: Bool) -> Void)?

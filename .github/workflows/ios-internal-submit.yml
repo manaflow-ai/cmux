@@ -3,7 +3,7 @@ run-name: ${{ github.event_name == 'push' && 'cmux INTERNAL submit workflow regi
 
 # Submits one cmux INTERNAL build (App Store Connect app "cmux INTERNAL",
 # dev.cmux.app.internal, vars.IOS_INTERNAL_APP_ID) for App Review. Leo,
-# 2026-11-22: "esp cuz i NEED this shit on THE FUCKING APP STORE".
+# 2026-11-22: "esp cuz i NEED this stuff on the app store".
 #
 # A person's step, never automatic: only a workflow_dispatch with the confirm
 # input runs a job. No schedule, no workflow_call, and the push trigger below
