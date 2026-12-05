@@ -14,21 +14,13 @@ struct ApprovalCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                // The Mac panel's glyph ink: the label color, not a hue.
-                Image(systemName: ApprovalBanner.glyph).font(.title3).foregroundStyle(.primary)
-                Text(banner.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
-            Text(banner.scope).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let detail = banner.detail {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(banner.detailLabel).font(.caption).foregroundStyle(.secondary)
-                    // Wraps in full, as the plain view showed it: what is approved is never cut.
-                    // The Mac caps the title (PROTOCOL.md), so the card stays inside the long look.
-                    Text(detail).font(.system(.callout, design: .monospaced))
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                }
+            if let context = banner.context, let payload = model.payload {
+                // The Mac's sealed context (I63): the same calm layout as the other long looks.
+                ContextHeader(payload: payload, context: context)
+                ContextDetail(payload: payload, context: context)
+                ContextFooter(payload: payload, context: context)
+            } else {
+                plainRequest
             }
             if model.sent {
                 Label("Opening cmux to send…", systemImage: "paperplane").font(.footnote).foregroundStyle(.secondary)
@@ -40,6 +32,27 @@ struct ApprovalCardView: View {
         // On the long look's own platter, as the plain view: no card drawn inside it.
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("cmux.push.approval")
+    }
+
+    /// The Mac's approval prompt as before, for a push without the sealed context.
+    @ViewBuilder
+    private var plainRequest: some View {
+        HStack(alignment: .center, spacing: 10) {
+            // The Mac panel's glyph ink: the label color, not a hue.
+            Image(systemName: ApprovalBanner.glyph).font(.title3).foregroundStyle(.primary)
+            Text(banner.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        Text(banner.scope).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if let detail = banner.detail {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(banner.detailLabel).font(.caption).foregroundStyle(.secondary)
+                // Wraps in full, as the plain view showed it: what is approved is never cut.
+                // The Mac caps the title (PROTOCOL.md), so the card stays inside the long look.
+                Text(detail).font(.system(.callout, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+        }
     }
 
     @ViewBuilder

@@ -274,6 +274,12 @@ impl Classifier {
                 if kind == "permission" {
                     event.options = crate::notify_content::permission_options(request);
                 }
+                let context = if kind == "question" {
+                    crate::notify_context::question(&event.questions)
+                } else {
+                    crate::notify_context::permission(request)
+                };
+                crate::notify_context::add(&mut event, context);
                 let tool_title =
                     request.pointer("/toolCall/title").and_then(Value::as_str).map(|t| text_label(t, 200));
                 event.title = event
@@ -339,13 +345,20 @@ impl Classifier {
                 match kind {
                     "failed" => {
                         event.state = Some("failed".into());
-                        event.body = session
-                            .pointer("/lastTurn/errorText")
-                            .and_then(Value::as_str)
-                            .map(|t| text_label(t, 400))
-                            .filter(|t| !t.is_empty());
+                        let error = session.pointer("/lastTurn/errorText").and_then(Value::as_str);
+                        event.body = error.map(|t| text_label(t, 400)).filter(|t| !t.is_empty());
+                        crate::notify_context::add(&mut event, crate::notify_context::error(error));
                     }
                     _ => event.state = Some("finished".into()),
+                }
+                match kind {
+                    // A Chief's reply is a message: its body is the text, no context.
+                    "chief" => event.context = None,
+                    "completed" => {
+                        let message = self.previews.get(session_id).map(String::as_str);
+                        crate::notify_context::add(&mut event, crate::notify_context::finished(message));
+                    }
+                    _ => {}
                 }
                 if kind == "chief" {
                     event.conversation_id = known.chief_home.as_deref().map(label_id_text);
@@ -421,6 +434,8 @@ impl Classifier {
         let label = self.sessions.get(session_id).cloned().unwrap_or_default();
         let place = self.places.as_ref().and_then(|p| p.session(session_id));
         let tail = self.previews.get(session_id).map(|p| crate::notify_content::tail(p)).unwrap_or_default();
+        // The tab's folder and branch; what happened is added by the caller.
+        let context = crate::notify_context::located(Default::default(), place.as_ref());
         NotifyEvent {
             workspace: place.as_ref().map(|p| p.workspace.clone()),
             workspace_id: place.as_ref().and_then(|p| valid_id(&p.workspace_id, 128)),
@@ -431,6 +446,7 @@ impl Classifier {
             agent: Some(label.agent).filter(|a| !a.is_empty()),
             place: Some(label.place).filter(|p| !p.is_empty()),
             session_id: Some(label_id(session_id)).filter(|s| !s.is_empty()),
+            context,
             ..NotifyEvent::default()
         }
     }
@@ -520,11 +536,7 @@ impl Reporter {
             // Sealed to each paired phone's push key when it gave one (sealed_notify.rs).
             // More phones than one request's boxes: the lead, then one batch per further 20.
             let body = serde_json::to_value(&event).unwrap_or_default();
-            let mut bodies = match &this.sealer {
-                Some(sealer) => sealer.bodies(body).await,
-                None => vec![body],
-            }
-            .into_iter();
+            let mut bodies = clear_bodies(this.sealer.as_deref(), body).await.into_iter();
             let Some(body) = bodies.next() else { return };
             // Re-read after all fallible awaits.  Remote Control can be turned
             // off while a token or push-key lookup is pending.
@@ -554,6 +566,16 @@ impl Reporter {
                 }
             }
         });
+    }
+}
+
+/// The bodies to post for `body` (an event's JSON): sealed by `sealer` when there is one
+/// (`Sealer::bodies`), else the event as it may leave in clear, without its sealed-only
+/// context (`sealed_notify::clear_body`).
+async fn clear_bodies(sealer: Option<&crate::sealed_notify::Sealer>, body: Value) -> Vec<Value> {
+    match sealer {
+        Some(sealer) => sealer.bodies(body).await,
+        None => vec![crate::sealed_notify::clear_body(&body)],
     }
 }
 
@@ -745,7 +767,7 @@ mod tests {
     use crate::auth::{TokenSource, Tokens};
     use crate::control::SessionExposure;
     use crate::notify_content::PlaceMap;
-    use cmux_mobile_link::api::{NotifyChoice, NotifyQuestion};
+    use cmux_mobile_link::api::{NotifyChoice, NotifyContext, NotifyQuestion};
     use tokio::net::TcpListener;
     use tokio::sync::watch;
     use tokio::time::{Duration, timeout};
@@ -828,6 +850,7 @@ mod tests {
                 workspace: "Project".into(),
                 tab_id: "s7".into(),
                 terminal: true,
+                ..Place::default()
             },
         );
         places.set(map);
@@ -1076,6 +1099,11 @@ mod tests {
                     ],
                 }],
                 state: Some("waiting".into()),
+                context: Some(NotifyContext {
+                    action: Some("question".into()),
+                    detail: Some("Deploy to staging?".into()),
+                    ..NotifyContext::default()
+                }),
                 ..NotifyEvent::default()
             }
         );
@@ -1097,8 +1125,14 @@ mod tests {
             [("a1", Some("allow_once")), ("a2", Some("allow_always")), ("r1", Some("reject_once")),]
         );
         assert!(permission.questions.is_empty());
-        // Tool arguments beyond the title never leave.
+        // Tool arguments beyond the title and the command never leave.
         assert!(!serde_json::to_string(&permission).unwrap().contains("sk-123"));
+        // The command travels in the sealed-only context.
+        let context = permission.context.unwrap();
+        assert_eq!(
+            (context.action.as_deref(), context.detail.as_deref()),
+            (Some("command"), Some("rm -rf build"))
+        );
         let done = c
             .handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","seq":9,"session":{"sessionId":"s1","harness":"claude-code","cwd":"/x/repo","lastTurn":{"turnId":"t9","status":"completed"},"preview":"Fixed the flaky test.\nAll 31 pass."}}}))
             .unwrap();
@@ -1108,6 +1142,12 @@ mod tests {
         );
         assert_eq!(done.tail, ["Fixed the flaky test.", "All 31 pass."]);
         assert_eq!(done.state.as_deref(), Some("finished"));
+        // The last message, in words, as the sealed context's detail.
+        let context = done.context.unwrap();
+        assert_eq!(
+            (context.action.as_deref(), context.detail.as_deref()),
+            (Some("finished"), Some("Fixed the flaky test.\nAll 31 pass."))
+        );
         let failed = c
             .handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","session":{"sessionId":"s1","lastTurn":{"turnId":"t10","status":"failed","errorText":"Rate limited\n(429)"}}}}))
             .unwrap();
@@ -1116,6 +1156,11 @@ mod tests {
             (failed.state.as_deref(), failed.body.as_deref()),
             (Some("failed"), Some("Rate limited (429)"))
         );
+        let context = failed.context.unwrap();
+        assert_eq!(
+            (context.action.as_deref(), context.detail.as_deref()),
+            (Some("error"), Some("Rate limited\n(429)"))
+        );
         assert!(c
             .handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","session":{"sessionId":"s1","lastTurn":{"turnId":"t11","status":"cancelled"}}}}))
             .is_none());
@@ -1123,6 +1168,8 @@ mod tests {
             .handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","session":{"sessionId":"c1","harness":"chief","lastTurn":{"turnId":"x","status":"completed"}}}}))
             .unwrap();
         assert_eq!((chief.kind.as_str(), chief.agent.as_deref()), ("chief", Some("Chief")));
+        // A Chief's reply is its message: no context.
+        assert!(chief.context.is_none());
         // Other record kinds are not pushed.
         assert!(c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"message","session":{"sessionId":"s1"}}})).is_none());
     }

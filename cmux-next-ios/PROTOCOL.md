@@ -2693,6 +2693,23 @@ key, fills in the v2 content, category and thread, and keeps the v3 object
 button acts. If it can't open it, the generic banner and no buttons stay. A
 push older than 15 minutes (`postedAt`) shows its text with no buttons.
 
+#### Sealed push context
+
+The v2 content may carry `context`, what the event is about, for the phone's
+banner and long look: `{"action", "detail", "tool", "reason", "folder",
+"branch"}`, each optional. `action` is `command`, `edit`, `read`, `fetch`,
+`search`, `tool`, `plan`, `question`, `finished` or `error`; `detail` is the
+command, the file (at most its last three path parts), the URL, the question,
+the agent's last message in words or the error (redacted, at most 6 lines and
+600 characters); `tool` the tool the agent named; `reason` the agent's own
+words for an approval; `folder` the tab's folder name (never its path) and
+`branch` its git branch. A Chief reply has none. `context` travels only inside
+a box: hostd removes it from every body it sends in clear (no push key on any
+phone, a phone without a push key beside `sealed`, no identity key yet, the
+batches), so the Worker and APNs never read it and an older phone never gets
+it. Over the box budget, hostd cuts `detail` first and drops `context` before
+`body`.
+
 #### More than 20 phones: a lead and batches (API 0.16.0)
 
 There is no cap on how many phones get a push. The Worker sends a notify to

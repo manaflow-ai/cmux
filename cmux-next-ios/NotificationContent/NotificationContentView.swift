@@ -287,9 +287,25 @@ struct NotificationContentView: View {
                 // does not act on (route only, no buttons) keeps the plain view.
                 ApprovalCardView(banner: approval, model: model)
             } else if let payload = model.payload {
-                header(payload)
+                let context = model.showsContent ? payload.shownContext : nil
+                if let context {
+                    // The Mac's sealed context (I63): who and where, what happened, the detail.
+                    ContextHeader(payload: payload, context: context)
+                } else {
+                    header(payload)
+                }
                 if model.showsContent {
-                    preview(payload)
+                    if let context {
+                        // An agent chat's transcript already ends with its last message.
+                        if let history = model.history, !history.messages.isEmpty, context.known == .finished {
+                            transcript(history, maxHeight: model.isCompact ? Self.compactHistoryHeight : Self.maxHistoryHeight)
+                        } else {
+                            ContextDetail(payload: payload, context: context)
+                        }
+                        ContextFooter(payload: payload, context: context)
+                    } else {
+                        preview(payload)
+                    }
                     if model.actionable, let form = model.form { options(form) }
                     if model.showsAttach, !model.sent { AttachTray(model: model) }
                     if model.sent {
