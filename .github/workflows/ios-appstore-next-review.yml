@@ -39,14 +39,14 @@ jobs:
       ipad: ${{ steps.archive.outputs.ipad }}
     env:
       INPUT_REF: ${{ github.event.inputs.ref }}
-      INPUT_BUILD_NUMBER: ${{ github.event.inputs.build_number }}
+      INPUT_BUILD_NUMBER: "20261205004200"
       INPUT_MARKETING_VERSION: ${{ github.event.inputs.marketing_version }}
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
     steps:
       - name: Checkout the app source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: 10abad813fc0f9ca79444d0b438c29ab2e687fea
+          ref: 9bd6a6a5776da5d91b9385b21ea4b84bfd747a0d
           persist-credentials: false
           # testflight-build.sh archives the commit with `git archive`, and
           # check-tabskit-sync.sh compares packages with their upstream branches.
