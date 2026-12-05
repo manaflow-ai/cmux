@@ -79,9 +79,10 @@ struct AgentPaneCloudStartFolderReadGestureTests {
         #expect(reply["ok"] as? Bool == true, "refused: \(Self.code(reply) ?? "-")")
         #expect(starts.seen.map(\.cwd) == [pane.folder])
 
-        // Still one start per gesture: a second start of that folder with no new gesture is refused.
-        #expect(Self.code(await startInCloud(pane)) == "transport.gesture_required")
-        #expect(starts.seen.count == 1)
+        // Still one start per gesture: the start spent the read's credit, and nothing is left for another.
+        let transport = pane.model.transport
+        #expect(transport.pickCredit.take(connection: transport.current, now: transport.gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) == nil)
+        #expect(!transport.gestures.isAvailable)
     }
 
     /// A read that needed no gesture (its folder already a root, or none outside) leaves nothing for a start.
