@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -67,10 +68,62 @@ class TipSwiftSuite(unittest.TestCase):
         self.assertNotIn("tip_swift_suite", condition)
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'", condition)
 
-    def test_a_tip_run_is_never_cancelled_by_another_dispatch(self):
-        group = re.search(r"^concurrency:\n(?:  #.*\n)*  group: (.*)$", WORKFLOW, re.MULTILINE).group(1)
-        # Dispatches on feat-cmux-next get a group of their own run id.
-        self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", group)
+    def test_swift_tip_dispatches_serialize_by_head_without_cancelling_the_active_run(self):
+        concurrency = yaml.safe_load(WORKFLOW)["concurrency"]
+        self.assertIn("inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha)",
+                      concurrency["group"])
+        self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", concurrency["cancel-in-progress"])
+
+    def test_only_first_attempts_read_prior_verdicts_before_placement(self):
+        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        admit, head = jobs["push-head-preflight"]["steps"]
+        self.assertIn("github.run_attempt == 1", admit["if"])
+        self.assertEqual(head["env"]["SWIFT_TIP_COVERED"], "${{ steps.tip-swift-admission.outputs.covered }}")
+        self.assertIn('if [[ "$SWIFT_TIP_COVERED" == true ]]; then\n  current=false', head["run"])
+        for name in ("macos-placement", "swift-test", "swift-test-fleet"):
+            self.assertIn("needs.push-head-preflight.outputs.current == 'true'", jobs[name]["if"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_admission_requires_an_exact_head_swift_verdict(self):
+        steps = yaml.safe_load(WORKFLOW)["jobs"]["push-head-preflight"]["steps"]
+        body = steps[0]["with"]["script"]
+        harness = r"""
+const [body, name, status, conclusion, step, matching] = process.argv.slice(1);
+const context = {repo: {owner: 'manaflow-ai', repo: 'cmux'}, sha: 'a'.repeat(40), runId: 2};
+const core = {setOutput: (key, value) => console.log(key, value), notice: () => {}, warning: () => {}};
+const actions = {
+  listWorkflowRuns: async ({head_sha}) => {
+    if (head_sha !== context.sha) throw Error('wrong head');
+    return {data: {workflow_runs: [{
+      id: matching === 'self' ? 2 : 1,
+      head_sha: matching === 'other' ? 'b'.repeat(40) : context.sha,
+      display_title: 'cmux-next tip Swift suite · ' + context.sha,
+    }]}};
+  },
+  listJobsForWorkflowRun: async () => ({
+    data: {jobs: [{name, status, conclusion, steps: [{name: step, conclusion}]}]},
+  }),
+};
+const fn = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'core', body);
+fn({rest: {actions}}, context, core).catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        direct = "cmux-next swift test"
+        fleet = "cmux-next swift test (build fleet)"
+        for name, status, conclusion, step, matching, covered in (
+            (direct, "completed", "success", "", "same", True),
+            (direct, "completed", "failure", "Run package tests", "same", True),
+            (direct, "completed", "failure", "Checkout", "same", False),
+            (direct, "completed", "cancelled", "Run package tests", "same", False),
+            (direct, "in_progress", "success", "", "same", False),
+            (direct, "completed", "success", "", "other", False),
+            (direct, "completed", "success", "", "self", False),
+            (fleet, "completed", "success", "Record Swift fleet verdict", "same", True),
+            (fleet, "completed", "success", "Checkout", "same", False),
+        ):
+            with self.subTest(name=name, conclusion=conclusion, step=step, matching=matching):
+                got = subprocess.run(["node", "-e", harness, body, name, status, conclusion, step, matching],
+                                     capture_output=True, text=True, check=True, timeout=10)
+                self.assertEqual(got.stdout.strip(), "covered true" if covered else "")
 
 
 CLASSIFY = ROOT / "scripts/ci/cmux-next-steps/classify-pull-request-paths.sh"
