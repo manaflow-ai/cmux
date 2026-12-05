@@ -12,7 +12,8 @@ private let theme = CmuxMobileTheme.standard
 struct PerfPage: View {
     @State private var tools = PerfTools.shared
     @State private var seconds: Double = 60
-    @State private var autoScroll = false
+    /// "": the finger scrolls; `skim` or `hard`: the bench does (`PerfTools.Load.scrollStyle`).
+    @State private var scroll = ""
     @State private var wholeList = false
     @AppStorage(DevSwitches.key(PerfTools.switchName)) private var monitor = "off"
 
@@ -71,9 +72,14 @@ struct PerfPage: View {
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.perf.seconds")
-                    Toggle(isOn: $autoScroll) {
+                    Picker(selection: $scroll) {
+                        Text(verbatim: "No").tag("")
+                        Text(verbatim: "Skim").tag("skim")
+                        Text(verbatim: "Hard: flings, turns, crawls").tag("hard")
+                    } label: {
                         SettingsLabel(verbatim: "Scroll the list for me", symbol: "arrow.up.and.down")
                     }
+                    .pickerStyle(.menu)
                     .accessibilityIdentifier("settings.perf.scroll")
                     Toggle(isOn: $wholeList) {
                         SettingsLabel(verbatim: "Every workspace at once (no pages)", symbol: "list.bullet")
@@ -83,7 +89,8 @@ struct PerfPage: View {
                         Button {
                             var load = preset
                             load.seconds = seconds
-                            load.autoScroll = autoScroll
+                            load.autoScroll = !scroll.isEmpty
+                            load.scrollStyle = scroll.isEmpty ? "skim" : scroll
                             load.wholeList = wholeList
                             tools.start(load)
                         } label: {

@@ -194,7 +194,10 @@ final class PerfHub {
         if let agents = query["agents"].flatMap(Int.init), agents > 0 { load.agents = min(agents, load.rows) }
         if let hz = query["hz"].flatMap(Double.init), hz > 0 { load.titleHz = min(hz, 20) }
         if let seconds = query["seconds"].flatMap(Double.init), seconds >= 0 { load.seconds = min(seconds, 3600) }
-        if let scroll = query["scroll"] { load.autoScroll = scroll != "0" }
+        if let scroll = query["scroll"] {
+            load.autoScroll = scroll != "0"
+            load.scrollStyle = scroll == "hard" ? "hard" : "skim"
+        }
         if let whole = query["whole"] { load.wholeList = whole != "0" }
         load.agents = min(load.agents, load.rows)
         return load

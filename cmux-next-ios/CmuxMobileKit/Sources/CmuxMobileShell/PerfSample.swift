@@ -74,6 +74,10 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// Frames in which the row being read moved without the finger (over 0.5 pt), and the most.
     var shifts = 0
     var maxShift: Double = 0
+    /// Times a scroll reached the end of the rows the list held before the next page came, and
+    /// times the list changed its pages.
+    var walls = 0
+    var pages = 0
     /// Whether the list was on screen, and the share of the second it moved (dragged or coasting).
     var listShown = false
     var moving: Double = 0

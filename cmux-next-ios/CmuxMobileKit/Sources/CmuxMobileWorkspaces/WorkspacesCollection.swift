@@ -640,6 +640,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         heights.textSize = collectionView?.traitCollection.preferredContentSizeCategory ?? .large
         guard let next = pending, let dataSource else { return }
         pending = nil
+        // The layout passes inside the apply see the new rows at the old offset (`applyingRows`):
+        // the list asks for pages once the row being read is back in place.
+        applyingRows = true
+        defer {
+            applyingRows = false
+            askForPages()
+        }
         // Other pages (`askForPages`): the rows on screen stay where they are, with no animation,
         // as rows leave or come far above and below them.
         let pagesMoved = pageWindow != next.pageWindow
@@ -675,7 +682,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             animated = false
             unanimatedWhileScrollingCount += 1
         }
-        if pagesMoved, !live { animated = false }
+        // Rows a page brings or takes are off screen: nothing to animate, live structure or not
+        // (its animated apply copies and slides the rows on screen, a frame or two of work a
+        // page change does not need).
+        if pagesMoved { animated = false }
         if animated { animatedApplyCount += 1 }
         #if DEBUG
         ListApplyProbe.shared.applied("workspaces")
@@ -732,7 +742,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         // Other pages: where the rows on screen were, to check after the apply that they stayed.
         let pageAnchor = pagesMoved && !topAfterPages ? readingAnchor() : nil
+        pagesChanging = pagesMoved
         applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
+        pagesChanging = false
         if pagesMoved { notePageApply(pageAnchor) }
         if pagesMoved, topAfterPages, let collectionView {
             topAfterPages = false
@@ -892,7 +904,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                     return snapshot
                 }
             }
-            if live, !firstList {
+            if live, !firstList, !pagesChanging {
                 if animated {
                     liveAnimatedCount += 1
                 } else if UIAccessibility.isReduceMotionEnabled {
@@ -1222,7 +1234,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #if DEBUG
         collectionView?.accessibilityValue = "held=\(deferredReorderCount) rested=\(restedApplyCount) movedWhileScrolling=\(movedWhileScrollingCount)"
             + " pages=\(pageApplyCount) pageShifts=\(pageShiftCount) pageShiftMax=\(Int(pageShiftMax.rounded())) pageLost=\(pageLostCount)"
-            + " topJumps=\(topJumpCount) topAnimated=\(animatedTopJumpCount)"
+            + " topJumps=\(topJumpCount) topAnimated=\(animatedTopJumpCount) pageAsks=\(pageAskCount) pageRecovers=\(pageRecoverCount) pageWalls=\(pageWallCount)"
         #endif
     }
 
@@ -1245,7 +1257,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         guard plan.orderChanged else { return }
         let animated = isAtRestAtTop() && !UIAccessibility.isReduceMotionEnabled
         restedApplyCount += 1
+        applyingRows = true
         applyOrder(target, plan: plan, moved: nil, animated: animated, resting: true)
+        applyingRows = false
+        askForPages()
     }
 
     // MARK: Pages
@@ -1262,6 +1277,22 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// A tap on the status bar asked for the list's top from a window further down: the first
     /// page shows, at its top.
     private var topAfterPages = false
+    /// An apply is changing the rows. Its own layout passes run before the row being read is put
+    /// back (`restore`), so they see the new rows at the old offset: a page that just came in above
+    /// looks like the top of the window, and one that just went above like its end. An ask made
+    /// there took the next page too, then the reader's own (a recording of 2026-12-04: scrolling
+    /// up across a page's start, the list went blank and came to rest at its last rows; on a
+    /// simulator the window gave up and took back each page it had just asked for).
+    private var applyingRows = false
+    /// The apply in progress changes the pages (it is not a structure change to count).
+    private var pagesChanging = false
+    /// Asks made (tests, the rig): one a page the list really turned.
+    private(set) var pageAskCount = 0
+    /// Times the list was found past the end of its rows with none on screen, and brought back.
+    private(set) var pageRecoverCount = 0
+    /// Times a scroll reached the end (or the start) of the rows held before the page beyond it came.
+    private(set) var pageWallCount = 0
+    private var atPageWall = false
     /// Screens of rows kept past the visible area, each way: nearer an end of the window than
     /// this, the page beyond it comes in.
     static let pageAhead: CGFloat = 2
@@ -1295,10 +1326,36 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// as it slows, where a frame spent on a page showed (a recording of 2026-12-04). A page on
     /// the fling's way is not given up.
     func askForPages() {
-        guard let collectionView, let dataSource, collectionView.window != nil, pending == nil,
-              let pages = pageWindow, pagesAskedAt != pages, actions?.page != nil else { return }
+        guard let collectionView, let dataSource, collectionView.window != nil, pending == nil, !applyingRows,
+              let pages = pageWindow, actions?.page != nil else { return }
         let screen = collectionView.bounds.height
         guard screen > 0 else { return }
+        // Past the end of the rows with none on screen (the rows went from under the list): there
+        // is no row to keep in place, and from there the end of the window looks nearer with every
+        // page, all the way to the list's last. The list comes back to its last rows first.
+        let lowest = -collectionView.adjustedContentInset.top
+        let highest = max(lowest, collectionView.contentSize.height - screen + collectionView.adjustedContentInset.bottom)
+        if collectionView.contentOffset.y > highest + screen, !fingerMoves(collectionView) {
+            pageRecoverCount += 1
+            noteReorderCounts()
+            collectionView.contentOffset.y = highest
+            return
+        }
+        // At the end of the rows it holds with more left out (or at their start, with rows before
+        // them): the page did not come before the scroll reached it. Counted once a stop.
+        let atEnd = hasMore && collectionView.contentSize.height > screen && collectionView.contentOffset.y >= highest - 0.5
+        let atStart = pages.lowerBound > 0 && collectionView.contentOffset.y <= lowest + 0.5
+        if (atEnd || atStart) != atPageWall {
+            atPageWall = atEnd || atStart
+            if atPageWall {
+                pageWallCount += 1
+                noteReorderCounts()
+                #if DEBUG
+                ListApplyProbe.shared.onPageWall?("workspaces", "\(atEnd ? "end" : "start")|\(pageNote(collectionView))")
+                #endif
+            }
+        }
+        guard pagesAskedAt != pages else { return }
         let travel = coastTravel()
         // The screen now and where the coast leaves it: the nearest and the furthest it reaches.
         let top = collectionView.contentOffset.y + min(0, travel)
@@ -1318,9 +1375,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         } else if pages.count > 1, let second = starts(pageBreaks.first), top - second > screen * Self.pageBehind {
             start = 1
         }
+        // Rubber-banding past an end, the far side is further than it is at rest: nothing is given up there.
+        if collectionView.contentOffset.y < lowest - 0.5 || collectionView.contentOffset.y > highest + 0.5 {
+            start = min(start, 0)
+            end = max(end, 0)
+        }
         let wanted = WorkspacesListPages.moved(pages, start: start, end: end)
         guard wanted != pages else { return }
         pagesAskedAt = pages
+        pageAskCount += 1
         // On the next turn: this runs inside a layout pass, and the ask changes the owner's state.
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
             MainActor.assumeIsolated { self?.actions?.page?(wanted) }

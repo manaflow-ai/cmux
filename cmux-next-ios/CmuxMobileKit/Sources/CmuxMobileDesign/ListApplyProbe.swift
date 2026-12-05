@@ -17,6 +17,9 @@ public final class ListApplyProbe {
     /// A change of pages moved the rows on screen by `points` (infinite: none of them is still
     /// listed), with the list's state then.
     public var onPageShift: (@MainActor (_ list: String, _ points: CGFloat, _ detail: String) -> Void)?
+    /// A list reached the end of the rows it holds while more are left out after them (or the
+    /// start, with rows before them): the scroll stopped at a page that had not come yet.
+    public var onPageWall: (@MainActor (_ list: String, _ detail: String) -> Void)?
     /// The places of the workspaces each list's pages show now (nil: every row it has).
     public var pageWindow: [String: Range<Int>?] = [:]
 

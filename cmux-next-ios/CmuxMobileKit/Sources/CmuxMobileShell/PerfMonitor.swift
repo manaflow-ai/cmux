@@ -41,6 +41,8 @@ final class PerfMonitor: NSObject {
     private var stallMs: Double = 0
     private var shifts = 0
     private var maxShift: Double = 0
+    private var walls = 0
+    private var pageChanges = 0
     private var applies = 0
     private var applyMs: Double = 0
     private var applyMaxMs: Double = 0
@@ -106,6 +108,7 @@ final class PerfMonitor: NSObject {
             let before = listPlaces
             listPlaces = places
             guard before != places else { return }
+            if before != nil { pageChanges += 1 }
             let rows = store?.workspaces.count ?? 0
             let how = before.map { places.upperBound > $0.upperBound ? "next page" : places.lowerBound < $0.lowerBound ? "page before" : "page given up" } ?? "first"
             event("page", value: Double(places.count), detail: "\(how): the list holds workspaces \(places.lowerBound + 1) to \(places.upperBound) of \(rows)"
@@ -116,6 +119,13 @@ final class PerfMonitor: NSObject {
         ListApplyProbe.shared.onPageShift = { [weak self] list, points, detail in
             guard list == "workspaces", let self else { return }
             noteShift(points.isFinite ? abs(points) : 99_999, detail: "page " + detail)
+        }
+
+        // The scroll reached the end of the rows the list held: the next page was late.
+        ListApplyProbe.shared.onPageWall = { [weak self] list, detail in
+            guard list == "workspaces", let self else { return }
+            walls += 1
+            event("wall", detail: "the scroll reached the " + detail.replacingOccurrences(of: "|", with: " of the rows held before the page beyond came: "))
         }
 
         // What the main thread was running each time it was held (`PerfStallSampler`).
@@ -150,6 +160,7 @@ final class PerfMonitor: NSObject {
         PerfStallSampler.shared.stop()
         ListApplyProbe.shared.onPage = nil
         ListApplyProbe.shared.onPageShift = nil
+        ListApplyProbe.shared.onPageWall = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil
@@ -276,6 +287,8 @@ final class PerfMonitor: NSObject {
         sample.rowBodies = counts["ws.row.body"] ?? 0
         sample.shifts = shifts
         sample.maxShift = Self.round1(maxShift)
+        sample.walls = walls
+        sample.pages = pageChanges
         sample.listShown = shownFrames > 0
         sample.moving = shownFrames > 0 ? Self.round1(Double(movingFrames) / Double(shownFrames)) : 0
         if let bench = bench?() {
@@ -294,6 +307,8 @@ final class PerfMonitor: NSObject {
         stallMs = 0
         shifts = 0
         maxShift = 0
+        walls = 0
+        pageChanges = 0
         applies = 0
         applyMs = 0
         applyMaxMs = 0

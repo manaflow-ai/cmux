@@ -442,6 +442,58 @@ import UIKit
         #expect(host.list.pageLostCount == 0)
     }
 
+    /// A page that came in above is laid out before the row being read is put back: the list
+    /// then stood at the old offset, at the top of the new window, and asked for the page before
+    /// that one and gave up the page it was reading (a recording of 2026-12-04: the list went
+    /// blank and came to rest at its last rows). It asks from where the reader is.
+    @Test func aPageThatCameInAboveIsNotReadFromTheOldOffset() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 200..<300, pages: 2..<3, more: true)
+        #expect(host.asked.pages == [1..<3])
+        let before = try #require(onScreen(host, 200))
+        show(host, places: 100..<300, pages: 1..<3, more: true)
+        // A page below the window's start, with a page under the screen: nothing to ask for.
+        #expect(host.asked.pages == [1..<3])
+        let after = try #require(onScreen(host, 200))
+        #expect(abs(after - before) <= 0.5)
+        #expect(host.list.pageLostCount == 0)
+        #expect(host.list.pageRecoverCount == 0)
+    }
+
+    /// The same going down: the first page went, and at the old offset the new rows ended under
+    /// the screen, so the list asked for the next page at once and gave it back a moment later
+    /// (two applies more for each page scrolled, on a simulator).
+    @Test func aPageThatWentAboveIsNotReadFromTheOldOffset() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: true)
+        scroll(host, toLeaveBelow: 1)
+        show(host, places: 0..<200, pages: 0..<2, more: true)
+        scroll(host, toLeaveBelow: 1)
+        #expect(host.asked.pages == [0..<2, 1..<3])
+        show(host, places: 100..<300, pages: 1..<3, more: true)
+        #expect(host.asked.pages == [0..<2, 1..<3])
+        #expect(host.list.pageAskCount == 2)
+    }
+
+    /// Past the end of its rows with none on screen, the list has no row to keep in place, and
+    /// every page from there looked like the window's end: it comes back to its last rows and
+    /// asks from there.
+    @Test func aListPastItsLastRowComesBackToThem() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 100..<300, pages: 1..<3, more: true)
+        let asked = host.asked.pages
+        host.view.contentOffset.y = host.view.contentSize.height + host.view.bounds.height * 3
+        host.view.layoutIfNeeded()
+        turn()
+        #expect(host.list.pageRecoverCount == 1)
+        #expect(host.view.contentOffset.y <= host.view.contentSize.height - host.view.bounds.height + host.view.adjustedContentInset.bottom + 0.5)
+        #expect(host.asked.pages.count <= asked.count + 1)
+        #expect(!host.view.indexPathsForVisibleItems.isEmpty)
+    }
+
     @Test func aListWithNoPagesNeverAsks() {
         let host = host()
         defer { host.window.isHidden = true }

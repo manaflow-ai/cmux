@@ -20,6 +20,8 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
     var title: String
     var load: String
     var autoScroll: Bool
+    /// The bench scrolled hard (flings, turns, crawls) instead of skimming (nil in an older run).
+    var hardScroll: Bool?
     /// The list showed every workspace at once (nil in a run saved before the list had pages).
     var wholeList: Bool?
     var startedAt: Double
@@ -42,6 +44,10 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
     var stallMs: Double = 0
     var shifts = 0
     var maxShift: Double = 0
+    /// Changes of the list's pages, and scrolls that reached the end of the rows held before the
+    /// next page came.
+    var pageChanges: Int? = nil
+    var pageWalls: Int? = nil
     var appliesPerSecond: Double = 0
     var applyAvgMs: Double = 0
     var applyMaxMs: Double = 0
@@ -78,6 +84,7 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
         title = load.title
         self.load = load.summary
         autoScroll = load.autoScroll
+        hardScroll = load.autoScroll && load.scrollStyle == "hard"
         wholeList = load.wholeList
         self.startedAt = startedAt
         self.seconds = (seconds * 10).rounded() / 10
@@ -108,6 +115,10 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
         stallMs = (samples.reduce(0) { $0 + $1.stallMs } * 10).rounded() / 10
         shifts = shown.reduce(0) { $0 + $1.shifts }
         maxShift = shown.map(\.maxShift).max() ?? 0
+        let walls = shown.reduce(0) { $0 + $1.walls }
+        let turned = shown.reduce(0) { $0 + $1.pages }
+        pageWalls = walls
+        pageChanges = turned
         let applies = shown.reduce(0) { $0 + $1.applies }
         appliesPerSecond = shown.isEmpty ? 0 : (Double(applies) / Double(shown.count) * 10).rounded() / 10
         applyAvgMs = applies == 0 ? 0 : (shown.reduce(0) { $0 + $1.applyMs } / Double(applies) * 100).rounded() / 100
@@ -133,6 +144,11 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
                         : "First rows after \(Int(self.firstRowsMs)) ms (bar \(Bar.firstRowsMs.formatted())); "
                         + (self.wholeListMs < 0 ? "the whole list was still being read at the end."
                             : "all \(load.rows) rows after \(Int(self.wholeListMs)) ms, in pages of \(load.pageRows).")),
+            Verdict(name: "Pages ahead of the scroll", pass: listSeen && walls == 0,
+                    text: !listSeen ? "The Workspaces list was never on screen."
+                        : load.wholeList ? "Every workspace was in the list at once: no pages to wait for."
+                        : walls == 0 ? "\(turned) changes of pages; the scroll never reached the end of the rows held."
+                        : "\(walls) times the scroll reached the end of the rows held before the next page came (\(turned) changes of pages)."),
             Verdict(name: "List keeps up", pass: listSeen && writeToApplyP95 <= Bar.writeToApplyMs,
                     text: "A change waited at most \(writeToApplyP95) ms (p95) for the list (bar \(Bar.writeToApplyMs.formatted())); \(appliesPerSecond) applies a second, \(applyAvgMs) ms each."),
         ]
@@ -140,7 +156,7 @@ struct PerfRun: Codable, Equatable, Sendable, Identifiable {
 
     /// The run as lines, for Settings.
     var lines: [String] {
-        ["\(title): \(load), \(seconds.formatted()) s" + (autoScroll ? ", scrolled by the bench" : "")
+        ["\(title): \(load), \(seconds.formatted()) s" + (autoScroll ? hardScroll == true ? ", scrolled hard by the bench" : ", scrolled by the bench" : "")
             + (wholeList == true ? ", every workspace in the list at once" : "")]
             + verdicts.map { "\($0.pass ? "PASS" : "FAIL")  \($0.name): \($0.text)" }
     }
@@ -247,7 +263,7 @@ final class WorkspacesStressBench {
         monitor.event("bench", detail: "start \(load.title): \(load.summary)" + (load.seconds > 0 ? ", \(load.seconds.formatted()) s" : ""))
         if load.autoScroll {
             monitor.codeScrolls = true
-            let scroller = PerfAutoScroller()
+            let scroller = PerfAutoScroller(hard: load.scrollStyle == "hard")
             scroller.start()
             self.scroller = scroller
         }
@@ -329,20 +345,53 @@ final class WorkspacesStressBench {
     }
 }
 
-/// Scrolls the Workspaces list as a reader skimming it does: three seconds of travel, two seconds
-/// parked (where a layout shift shows), turning at the ends. A finger on the list takes over; the
-/// scroller goes on when it lets go.
+/// Scrolls the Workspaces list. `skim`: as a reader skimming it does, three seconds of travel,
+/// two seconds parked (where a layout shift shows), turning at the ends. `hard`: what a list of
+/// pages has to survive, in legs (`hardLegs`): flings at a finger's fastest across several pages,
+/// turns mid-flight with no rest, and slow crawls back across a page's start. A finger on the
+/// list takes over; the scroller goes on when it lets go.
 @MainActor
 final class PerfAutoScroller: NSObject {
     static let speed: CGFloat = 2400
     static let travel: CFTimeInterval = 3
     static let park: CFTimeInterval = 2
 
+    /// One leg of the hard scroll: points a second (down the list positive), for how long, and
+    /// the rest after it.
+    struct Leg {
+        var speed: CGFloat
+        var seconds: CFTimeInterval
+        var rest: CFTimeInterval
+    }
+
+    /// Down further than up each round, so the rounds work their way through the whole list (and
+    /// back, mirrored, once they reach its end). A hard fling leaves the finger at about 8,000
+    /// to 20,000 pt/s.
+    static let hardLegs: [Leg] = [
+        Leg(speed: 3000, seconds: 2, rest: 0.6),
+        Leg(speed: 12000, seconds: 3, rest: 0.6),
+        Leg(speed: -8000, seconds: 1.5, rest: 0),
+        Leg(speed: 8000, seconds: 1, rest: 0),
+        Leg(speed: -16000, seconds: 3, rest: 1),
+        Leg(speed: -1200, seconds: 4, rest: 1.5),
+        Leg(speed: 20000, seconds: 2, rest: 0.5),
+        Leg(speed: -600, seconds: 3, rest: 2),
+    ]
+
+    private let hard: Bool
     private var link: CADisplayLink?
     private var direction: CGFloat = 1
     private var last: CFTimeInterval?
     private var parkedUntil: CFTimeInterval = 0
     private var travelUntil: CFTimeInterval = 0
+    private var leg = 0
+    private var legEnds: CFTimeInterval = 0
+    /// Since when the hard scroll has stood at an end of the rows (nothing more came: the list's own end).
+    private var stoodSince: CFTimeInterval?
+
+    init(hard: Bool = false) {
+        self.hard = hard
+    }
 
     func start() {
         guard link == nil else { return }
@@ -365,10 +414,15 @@ final class PerfAutoScroller: NSObject {
         }
         defer { last = now }
         guard let last, now >= parkedUntil else { return }
-        if travelUntil <= parkedUntil { travelUntil = now + Self.travel }
         let top = -list.adjustedContentInset.top
         let bottom = max(top, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
-        var y = list.contentOffset.y + direction * Self.speed * CGFloat(min(now - last, 0.05))
+        let step = CGFloat(min(now - last, 0.05))
+        if hard {
+            hardTick(list, now: now, step: step, top: top, bottom: bottom)
+            return
+        }
+        if travelUntil <= parkedUntil { travelUntil = now + Self.travel }
+        var y = list.contentOffset.y + direction * Self.speed * step
         var parks = now >= travelUntil
         if y >= bottom {
             y = bottom
@@ -381,6 +435,31 @@ final class PerfAutoScroller: NSObject {
         }
         if abs(y - list.contentOffset.y) > 0.01 { list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: false) }
         if parks { parkedUntil = now + Self.park }
+    }
+
+    private func hardTick(_ list: UIScrollView, now: CFTimeInterval, step: CGFloat, top: CGFloat, bottom: CGFloat) {
+        if legEnds == 0 { legEnds = now + Self.hardLegs[leg].seconds }
+        let current = Self.hardLegs[leg]
+        let y = min(bottom, max(top, list.contentOffset.y + direction * current.speed * step))
+        if abs(y - list.contentOffset.y) > 0.01 {
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: false)
+            stoodSince = nil
+        } else if direction * current.speed > 0 ? y >= bottom : y <= top {
+            // At an end of the rows held: a page on its way moves it; half a second with none is
+            // the list's own end, and the rounds turn to work their way back.
+            if let stoodSince {
+                if now - stoodSince > 0.5 {
+                    direction = -direction
+                    self.stoodSince = nil
+                }
+            } else {
+                stoodSince = now
+            }
+        }
+        guard now >= legEnds else { return }
+        leg = (leg + 1) % Self.hardLegs.count
+        parkedUntil = now + current.rest
+        legEnds = parkedUntil + Self.hardLegs[leg].seconds
     }
 }
 #endif

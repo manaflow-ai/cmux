@@ -101,7 +101,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
     <option value="30">30 s</option><option value="60" selected>60 s</option><option value="180">3 min</option>
     <option value="600">10 min</option><option value="0">Until stopped</option>
   </select>
-  <label><input type="checkbox" id="scroll"> Scroll the list for me</label>
+  <label>Scroll for me <select id="scroll"><option value="0">No</option><option value="1">Skim</option><option value="hard">Hard (flings, turns, crawls)</option></select></label>
   <label><input type="checkbox" id="whole"> Every workspace at once (no pages)</label>
   <button class="primary" id="start">Start</button>
   <button class="stop" id="stop" hidden>Stop</button>
@@ -119,7 +119,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
-<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages, memory jumps and warnings, bench starts and stops; newest first</span></h2>
+<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came), memory jumps and warnings, bench starts and stops; newest first</span></h2>
 <div class="scroll" id="events"></div>
 </main>
 
@@ -329,7 +329,7 @@ function drawRuns() {
   for (const run of runs) for (const v of run.verdicts) if (!names.includes(v.name)) names.push(v.name);
   $("runs").innerHTML = `<table><thead><tr><th>Started</th><th>Load</th><th class="n">Seconds</th><th class="n">Rows</th>${names.map((n) => `<th>${esc(n)}</th>`).join("")}</tr></thead><tbody>`
     + runs.map((run) => `<tr><td class="num">${new Date(run.startedAt * 1000).toLocaleString("en-GB")}</td>
-      <td><strong>${esc(run.title)}</strong>${run.autoScroll ? " · scrolled by the bench" : ""}${run.wholeList ? " · no pages" : ""}<div class="sub">${esc(run.load)}</div></td>
+      <td><strong>${esc(run.title)}</strong>${run.autoScroll ? run.hardScroll ? " · scrolled hard by the bench" : " · scrolled by the bench" : ""}${run.wholeList ? " · no pages" : ""}<div class="sub">${esc(run.load)}</div></td>
       <td class="n">${fmt(run.seconds)}</td><td class="n">${fmt(run.rowsStart)} → ${fmt(run.rowsEnd)}</td>
       ${names.map((name) => { const v = run.verdicts.find((v) => v.name === name); return v ? `<td><span class="${v.pass ? "ok" : "bad"}">${v.pass ? "✓ Pass" : "✕ Fail"}</span><div class="sub">${esc(v.text)}</div></td>` : "<td>–</td>"; }).join("")}</tr>`).join("")
     + "</tbody></table>";
@@ -340,7 +340,7 @@ function drawEvents() {
   if (!events.length) { $("events").innerHTML = `<div class="empty">Nothing yet.</div>`; return; }
   const unit = { stall: "ms", stack: "ms", shift: "pt", memory: "MB", page: "workspaces" };
   $("events").innerHTML = `<table><thead><tr><th>Time</th><th>Event</th><th class="n">Size</th><th>Detail</th></tr></thead><tbody>`
-    + events.map((e) => `<tr><td class="num">${clock(e.t)}</td><td><span class="kind ${e.kind === "shift" ? "bad" : ""}">${esc(e.kind)}</span></td>
+    + events.map((e) => `<tr><td class="num">${clock(e.t)}</td><td><span class="kind ${e.kind === "shift" || e.kind === "wall" ? "bad" : ""}">${esc(e.kind)}</span></td>
       <td class="n">${e.value ? fmt(e.value, 1) + " " + (unit[e.kind] || "") : ""}</td><td>${esc(e.detail)}</td></tr>`).join("") + "</tbody></table>";
 }
 
@@ -419,7 +419,7 @@ async function post(path) {
   } catch (error) { $("running").textContent = "The phone did not answer."; }
 }
 
-$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").checked ? 1 : 0}&whole=${$("whole").checked ? 1 : 0}`));
+$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").value}&whole=${$("whole").checked ? 1 : 0}`));
 $("stop").addEventListener("click", () => demo ? null : post("/api/bench/stop"));
 $("range").addEventListener("change", () => { S.range = Number($("range").value); draw(); });
 $("download").addEventListener("click", () => {
