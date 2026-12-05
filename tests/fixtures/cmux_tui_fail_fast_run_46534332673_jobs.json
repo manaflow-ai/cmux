@@ -1,0 +1,47 @@
+{
+ "jobs": [
+  {
+   "name": "Rust MSRV (1.91)",
+   "conclusion": "cancelled",
+   "url": "https://github.com/manaflow-ai/cmux/actions/runs/46534332673/job/142256298882",
+   "steps": [
+    {
+     "name": "cargo check with MSRV",
+     "conclusion": "failure"
+    },
+    {
+     "name": "Fail fast (cancel the run)",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "name": "lint (linux)",
+   "conclusion": "cancelled",
+   "url": "https://github.com/manaflow-ai/cmux/actions/runs/46534332673/job/142256298890",
+   "steps": [
+    {
+     "name": "Fail fast (cancel the run)",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "name": "Go pane SDK",
+   "conclusion": "success",
+   "url": "https://github.com/manaflow-ai/cmux/actions/runs/46534332673/job/142256299199",
+   "steps": [
+    {
+     "name": "Fail fast (cancel the run)",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "name": "test (windows)",
+   "conclusion": "skipped",
+   "url": "https://github.com/manaflow-ai/cmux/actions/runs/46534332673/job/142256301996",
+   "steps": []
+  }
+ ]
+}
