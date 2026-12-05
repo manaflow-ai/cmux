@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Who and what a cmux-next crash or hang report comes from, as Sentry tags
 /// (``CrashEventLabels``): this Mac's anonymous install id, the build's commit,
@@ -22,7 +23,7 @@ public nonisolated struct CrashReportIdentity: Sendable, Equatable {
     /// The `UserDefaults` key that says this Mac's signed-in account was, at its last change, a
     /// member of the cmux team. The next NIGHTLY launch then sends crash reports unless the person
     /// turned them off (``CrashReportingPolicy/crashReportsOptIn(in:bundleID:isDebugBuild:)``).
-    public static let cmuxTeamMemberKey = "cmux.next.crashReporting.cmuxTeamMember"
+    public static let cmuxTeamMemberKey = TeamNightlyCrashReports.memberKey
 
     /// This Mac's anonymous install id (a UUID string); nil sends no `install` tag.
     public var installID: String?

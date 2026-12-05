@@ -1,5 +1,7 @@
+import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextSettings
+import Foundation
 
 extension SettingsBuildDefaults {
     /// This build's settings defaults: the app's settings (`SettingsController.readAtLaunch`) and, through
@@ -8,6 +10,8 @@ extension SettingsBuildDefaults {
     public static var thisBuild: SettingsBuildDefaults {
         let track = UpdateBuildIdentity.main().track
         return .channel(downloadsAutomatically: track.downloadsAutomaticallyByDefault,
-                        devBuild: BuildStatePaths.current.isolatesSharedState, installsWhenIdle: track.installsWhenIdleByDefault)
+                        devBuild: BuildStatePaths.current.isolatesSharedState, installsWhenIdle: track.installsWhenIdleByDefault,
+                        teamCrashReports: TeamNightlyCrashReports.applies(in: .standard, bundleID: Bundle.main.bundleIdentifier,
+                                                                          isDebugBuild: DevTools.isDebugBuild))
     }
 }

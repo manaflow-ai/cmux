@@ -107,8 +107,7 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
     ///   - isDebugBuild: Whether this is a Debug compile (always the DEV channel).
     public static func crashReportsOptIn(in defaults: UserDefaults, bundleID: String?, isDebugBuild: Bool) -> Bool {
         if let choice = defaults.object(forKey: telemetryKey) as? Bool { return choice }
-        guard identity(bundleID: bundleID, isDebugBuild: isDebugBuild)?.channel == .nightly else { return false }
-        return defaults.bool(forKey: CrashReportIdentity.cmuxTeamMemberKey)
+        return TeamNightlyCrashReports.applies(in: defaults, bundleID: bundleID, isDebugBuild: isDebugBuild)
     }
 
     /// The channel and tag of a cmux bundle, or nil for a foreign build.

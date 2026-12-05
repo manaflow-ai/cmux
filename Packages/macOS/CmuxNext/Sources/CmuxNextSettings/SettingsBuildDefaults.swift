@@ -27,8 +27,14 @@ public nonisolated struct SettingsBuildDefaults: Sendable, Equatable {
     /// `updates.automatic` is Install When Idle in cmux NEXT's NIGHTLY (`UpdateTrack.installsWhenIdleByDefault`;
     /// Leo 2026-11-22: "cosmic-gray was supposed to auto-update when i was away from the keyboard. like, auto be
     /// de facto able to click the restart button") and off (the schema's default) in release.
-    public static func channel(downloadsAutomatically: Bool, devBuild: Bool = false, installsWhenIdle: Bool = false) -> SettingsBuildDefaults {
+    ///
+    /// `app.sendAnonymousTelemetry` is on for a cmux team member's NIGHTLY with no choice made
+    /// (``TeamNightlyCrashReports``): it sends crash reports, so the row shows on, and turning it off
+    /// stops them. Analytics still wait for the person's own on.
+    public static func channel(downloadsAutomatically: Bool, devBuild: Bool = false, installsWhenIdle: Bool = false,
+                               teamCrashReports: Bool = false) -> SettingsBuildDefaults {
         var values: [[String]: JSONValue] = [:]
+        if teamCrashReports { values[HangReportsSettingsSchema.sendAnonymousTelemetryPath] = .bool(true) }
         if installsWhenIdle {
             values[UpdatesSettings.automaticPath] = .string(UpdatesAutomaticSetting.idle.rawValue)
         } else if downloadsAutomatically {
