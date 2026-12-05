@@ -601,6 +601,9 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
             let dy = translation.y - lastPan.y
             lastPan = translation
             model.input(model.wire.wheel(x: at.x, y: at.y, dx: dx, dy: dy, phase: "changed", momentum: "none"), mustDeliver: false)
+            #if DEBUG
+            if dx != 0 { EdgeSwipeProbe.count("wheelX") }
+            #endif
             reportScroll?(dy)
         case .ended, .cancelled, .failed:
             model.input(model.wire.wheel(x: at.x, y: at.y, dx: 0, dy: 0, phase: "ended", momentum: "none"))

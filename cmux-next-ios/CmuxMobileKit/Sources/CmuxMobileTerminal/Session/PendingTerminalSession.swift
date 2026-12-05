@@ -157,6 +157,9 @@ public enum TerminalSessionChoice {
         if reviewDemo { return MockTerminalSession(instantIntro: true) }
         if mockDataEnabled {
             #if DEBUG
+            // `-CmuxMobileHostGridDemo 120x24,tui` without the terminal demo's own root: every mock
+            // tab is a Mac grid wider than the phone (WorkspaceEdgeBackSwipeUITests' wide TUI).
+            if let wide = TerminalHostGridDemoSession.requestedSpec.flatMap(TerminalHostGridDemoSession.init(spec:)) { return wide }
             // A Codex-like inline TUI streaming history (reproduction harness).
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex") { return FakeCodexSession() }
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex-idle") { return FakeCodexSession(idleRedraw: true) }
