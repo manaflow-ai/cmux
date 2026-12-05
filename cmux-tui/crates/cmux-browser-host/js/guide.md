@@ -199,6 +199,18 @@ cannot hold the clipboard command; listeners still get it, and the next
 snapshot prints `dialog dismissed: ...` once.
 
     page.dialog()        // { type, message, defaultValue, accept(text?), dismiss() } or null
+
+Every question the browser asks in a cmux tab you drive comes to you this
+way, not to the person: besides `alert`, `confirm`, `prompt` and
+`beforeunload`, the types `externalApp` ("... wants to open Zoom"),
+`permission`, `noAppForScheme`, `credentials`, `savePassword`,
+`verification`, `screenShare`, `systemCapture`, `helperCapture` and
+`helperLocation`. These leave the page running and add `needsPerson`,
+`onAccept` and `onDismiss`. `accept()` is always "this time only" (Open,
+Allow this time); `dismiss()` changes no site setting. With `needsPerson`
+(a password, the camera, microphone, screen or location, an email's code, a
+macOS setting) only `dismiss()` works: else hand the tab back so the person
+sees it. Never switch the person's window to answer a prompt.
     page.fileChooser()   // { multiple, setFiles(paths), cancel() } or null
 
 ## Hibernated and crashed tabs
