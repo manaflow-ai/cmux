@@ -125,6 +125,9 @@ extension LiveCoordinator {
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
         }
+        session.workspaces.movesFast = { [weak self] in
+            self?.store.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false
+        }
         session.workspaces.onRows = { [weak self, weak session] tree, ids, agentChanged in
             guard let self, let session, self.sessions[session.macID] === session else { return }
             session.tree = tree

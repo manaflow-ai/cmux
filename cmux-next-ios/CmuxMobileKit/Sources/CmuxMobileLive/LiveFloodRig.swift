@@ -133,6 +133,7 @@ public final class LiveFloodRig {
             if firstRowsAfter == nil, let startedAt { firstRowsAfter = ProcessInfo.processInfo.systemUptime - startedAt }
             onList?(part.workspaces.count)
         }
+        sync.movesFast = { [weak store] in store?.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false }
         sync.onRows = { [weak self] tree, ids, agentChanged in
             guard let self else { return }
             rowPublications += 1

@@ -78,6 +78,8 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// times the list changed its pages.
     var walls = 0
     var pages = 0
+    /// Structure changes that waited for a fast scroll to slow (`ListMotion`).
+    var holds = 0
     /// Whether the list was on screen, and the share of the second it moved (dragged or coasting).
     var listShown = false
     var moving: Double = 0

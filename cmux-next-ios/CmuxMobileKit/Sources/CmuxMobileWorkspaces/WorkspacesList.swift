@@ -787,7 +787,8 @@ public struct WorkspacesList: View {
             swipe: { _, item in host.swipeActions(item) },
             refresh: refresh,
             scrollBegan: { host.listScrollBegan() },
-            page: { pages in host.showListPages(pages) }
+            page: { pages in host.showListPages(pages) },
+            motion: store.listMotion
         )
     }
 

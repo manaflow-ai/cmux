@@ -106,6 +106,9 @@ struct WorkspacesCollectionActions {
     /// Show these pages of workspaces (`WorkspacesListPages`): the next one near the list's end,
     /// the one before near its start, without the ones far from the screen.
     var page: ((Range<Int>) -> Void)? = nil
+    /// Whether the list moves too fast to read (the store's): the list says so as it scrolls, and
+    /// holds a change of structure while it does (`holdsForFastScroll`).
+    var motion: ListMotion? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -648,6 +651,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     private func applyPending() {
         applyScheduled = false
+        if let next = pending, holdsForFastScroll(next, now: ProcessInfo.processInfo.systemUptime) {
+            watchForSlow()
+            return
+        }
+        stopWatchingForSlow()
         applyPasses += 1
         #if DEBUG
         let started = CACurrentMediaTime()
@@ -1321,6 +1329,77 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         askForPages()
     }
 
+    // MARK: A fast scroll
+
+    /// Since when a model has waited for the list to slow.
+    private var heldForFastSince: TimeInterval?
+    /// Models that waited for a fast list to slow, and the ones that waited the longest hold out
+    /// and applied under it (tests, the bench).
+    private(set) var fastScrollHolds = 0
+    private(set) var fastScrollHoldsTimedOut = 0
+    /// Where and when the list last stepped (`scrollViewDidScroll`).
+    private var lastStep: (y: CGFloat, at: TimeInterval)?
+
+    /// Whether `next` waits for the list to slow (`ListMotion`): a model that changes the list's
+    /// structure (rows that came, went or moved; a section's rows) while the list moves too fast
+    /// to read, for at most `ListMotion.longestHold`. Nothing waits when only rows' contents
+    /// changed (they redraw in place, O(changed)), and a change of pages never does: the scroll
+    /// needs its next page's rows, and that model brings the newest structure with it.
+    private func holdsForFastScroll(_ next: WorkspacesListModel, now: TimeInterval) -> Bool {
+        guard let motion = actions?.motion, pendingItems == nil, !shownSections.isEmpty, collectionView?.window != nil,
+              next.pageWindow == pageWindow, next.hasMore == hasMore, motion.isFast(now: now) else {
+            heldForFastSince = nil
+            return false
+        }
+        guard let since = heldForFastSince else {
+            heldForFastSince = now
+            fastScrollHolds += 1
+            #if DEBUG
+            ListApplyProbe.shared.count("ws.fastHold")
+            #endif
+            return true
+        }
+        if now - since < ListMotion.longestHold { return true }
+        heldForFastSince = nil
+        fastScrollHoldsTimedOut += 1
+        return false
+    }
+
+    /// Looks every `slowCheckInterval` for the list to slow while a model waits for it: a list
+    /// that stops moving calls nothing more, so nothing else would apply the model.
+    private var slowTimer: Timer?
+    private func watchForSlow() {
+        guard slowTimer == nil else { return }
+        let timer = Timer(timeInterval: Self.slowCheckInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.pending == nil { self.stopWatchingForSlow() } else if !self.applyScheduled { self.applyPending() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        slowTimer = timer
+    }
+
+    private func stopWatchingForSlow() {
+        slowTimer?.invalidate()
+        slowTimer = nil
+    }
+
+    static let slowCheckInterval: TimeInterval = 0.05
+
+    /// The list stepped to its offset: a step at `ListMotion.fastSpeed` or more says the list is
+    /// too fast to read. Not a step the list makes itself inside an apply (the row being read put
+    /// back in place, other pages' rows above it), and not the first step after a pause.
+    private func noteStep(_ scrollView: UIScrollView) {
+        let now = ProcessInfo.processInfo.systemUptime
+        defer {
+            if applyingRows { lastStep = nil } else { lastStep = (scrollView.contentOffset.y, now) }
+        }
+        guard !applyingRows, let last = lastStep, now > last.at, now - last.at < 0.1 else { return }
+        let speed = abs(Double(scrollView.contentOffset.y - last.y)) / (now - last.at)
+        if speed >= ListMotion.fastSpeed { actions?.motion?.movedFast(now: now) }
+    }
+
     // MARK: Pages
 
     /// The shown model's pages (`WorkspacesListPages`): which it was asked to show (nil: all of
@@ -1530,6 +1609,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     static let restCheckInterval: TimeInterval = 0.1
 
     isolated deinit {
+        slowTimer?.invalidate()
         restTimer?.invalidate()
     }
 
@@ -1706,6 +1786,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         lastScrolled = CACurrentMediaTime()
+        noteStep(scrollView)
         pullToRefresh?.scrolled()
         sweepLeavingCopies(now: lastScrolled)
     }

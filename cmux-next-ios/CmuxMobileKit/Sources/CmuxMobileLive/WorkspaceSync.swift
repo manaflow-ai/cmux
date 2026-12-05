@@ -231,6 +231,17 @@ public final class WorkspaceSync {
     @ObservationIgnored public private(set) var rowsAheadOfTree = false
     @ObservationIgnored private var lastTopologyAt: TimeInterval = -.infinity
     @ObservationIgnored private(set) var heldTopologies = 0
+    /// Whether the person moves the Workspaces list too fast to read it (`ListMotion`; the sync's
+    /// owner says): a whole tree then waits for the list to slow, at most `ListMotion.longestHold`,
+    /// as it waits for a long list's interval. The rows change in place meanwhile.
+    @ObservationIgnored public var movesFast: @MainActor () -> Bool = { false }
+    /// Since when a tree has waited for the list to slow, and whether a check for it is on its way.
+    @ObservationIgnored private var heldForMotionSince: TimeInterval?
+    @ObservationIgnored private var motionCheckArmed = false
+    /// Trees that waited for a fast list (tests, the bench).
+    @ObservationIgnored private(set) var motionHolds = 0
+    /// How often a tree that waits for the list to slow looks again.
+    nonisolated static let motionCheck: TimeInterval = 0.1
     /// The clock and the timer a held tree waits by (tests hold both).
     @ObservationIgnored var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     @ObservationIgnored var after: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = HeldTreeTimer.schedule
@@ -597,6 +608,7 @@ public final class WorkspaceSync {
         }
         // The line is gone: its frames, and anything that names it, no longer own the rows.
         topologyHeld = false
+        heldForMotionSince = nil
         connectionSerial += 1
         if asksWaiting { handOnAsks() }
         initializing = false
@@ -927,16 +939,22 @@ public final class WorkspaceSync {
         // A long list's whole tree goes out at most once an interval (`topologyInterval`). Until
         // then the rows the store holds take their changes as rows (it skips the ones it does
         // not hold, as when a line goes: `stopUpdates`), and the newest tree follows.
-        let wait = lastTopologyAt + Self.topologyInterval(rows: pending.tree.workspaces.count) - clock()
-        if wait > 0, let onRows {
+        let now = clock()
+        let wait = lastTopologyAt + Self.topologyInterval(rows: pending.tree.workspaces.count) - now
+        // Its interval is over (or it has none), and the list moves too fast to read: it waits
+        // for the list to slow (`waitsForMotion`).
+        let forMotion = wait <= 0 && onRows != nil && waitsForMotion(now)
+        if wait > 0 || forMotion, let onRows {
             if !pending.changedWorkspaceIDs.isEmpty || pending.agentChanged {
                 rowsAheadOfTree = true
                 onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
                 rowsAheadOfTree = false
             }
+            if forMotion { armMotionCheck() }
             guard !topologyHeld else { return }
             topologyHeld = true
             heldTopologies += 1
+            guard !forMotion else { return }
             let serial = connectionSerial
             after(wait) { [weak self] in
                 guard let self, owns(serial) else { return }
@@ -945,14 +963,45 @@ public final class WorkspaceSync {
             return
         }
         topologyHeld = false
+        heldForMotionSince = nil
         lastTopologyAt = clock()
         onTree?(pending.tree)
+    }
+
+    /// Whether a whole tree due now waits for the list to slow: while the person moves it too
+    /// fast to read (`movesFast`), for at most `ListMotion.longestHold` from the first wait.
+    private func waitsForMotion(_ now: TimeInterval) -> Bool {
+        guard movesFast() else { return false }
+        guard let since = heldForMotionSince else {
+            heldForMotionSince = now
+            motionHolds += 1
+            return true
+        }
+        return now - since < ListMotion.longestHold
+    }
+
+    /// One check at a time for the list having slowed (a tree that waits is flushed by it).
+    private func armMotionCheck() {
+        guard !motionCheckArmed else { return }
+        motionCheckArmed = true
+        let serial = connectionSerial
+        after(Self.motionCheck) { [weak self] in
+            guard let self else { return }
+            motionCheckArmed = false
+            guard owns(serial) else { return }
+            flushHeldTopology()
+        }
     }
 
     /// The whole tree a long list held back (`flushPublication`), with everything since.
     func flushHeldTopology() {
         guard topologyHeld, let tree else { return }
+        if waitsForMotion(clock()) {
+            armMotionCheck()
+            return
+        }
         topologyHeld = false
+        heldForMotionSince = nil
         lastTopologyAt = clock()
         publications += 1
         // What the next frame has gathered since follows at that frame, as rows or held in turn.
@@ -1035,6 +1084,7 @@ public final class WorkspaceSync {
     private func dropPendingPublication() {
         pendingPublication = nil
         topologyHeld = false
+        heldForMotionSince = nil
     }
 
     private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws

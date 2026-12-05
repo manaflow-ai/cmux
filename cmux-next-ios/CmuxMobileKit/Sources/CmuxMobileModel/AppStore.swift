@@ -5,6 +5,9 @@ import Observation
 @MainActor
 @Observable
 public final class AppStore {
+    /// Whether the person is moving the Workspaces list too fast to read it: the list says so,
+    /// and what brings it a change of structure waits for it (`ListMotion`).
+    @ObservationIgnored public let listMotion = ListMotion()
     public var teams: [Team] { didSet { refreshAttentionCount() } }
     public var activeTeamID: String { didSet { refreshAttentionCount() } }
     /// Every Mac's workspaces. Setting the same value again changes nothing
