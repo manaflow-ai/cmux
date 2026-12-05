@@ -9,6 +9,10 @@ import CmuxNextTabs
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Foundation
+import os
+
+/// Why a take over failed, with acpmux's own words (the person reads them in their language, `refusal(_:)`).
+private let takeOverLog = Logger(subsystem: "com.cmuxterm.app.next", category: "terminal-chat")
 
 /// The parts of Toggle Terminal and Chat that hand a conversation over instead of sharing it, and the two
 /// questions it asks. The rule is Rust's (cmux-window-rules `tabs::terminal_chat_toggle`: `takesOver`, `cutsTurn`,
@@ -82,14 +86,18 @@ extension TerminalChatHandler {
     ///
     /// The conversation has one tab (user 2026-12-03: "replace the chat tab with the terminal tab and vice versa").
     /// A chat whose terminal took its place has no tab: its run takes the conversation back first, then its tab opens
-    /// in the terminal's place. The terminal's tab closes when the hand-off opened it, also when its agent quit there
-    /// before and it is back at its shell (user 2026-12-03: "we also need to make sure we delete the old tab"). A
-    /// terminal the person opened stays, with its shell, and the chat opens right after it.
+    /// in the terminal's place. The terminal's tab closes, also when its agent quit there before and it is back at its
+    /// shell (user 2026-12-03: "we also need to make sure we delete the old tab"), and also a terminal the person
+    /// started the agent in (user 2026-12-04: "it should simply replace the terminal/chat with the opposite"): there
+    /// only once its agent has ended, so a refused take over leaves the terminal running it.
+    /// `watchesFirst`: the chat can follow the terminal (Claude Code, Codex), so with no chat of the conversation yet it opens
+    /// as the terminal's watch first and then takes over (acpmux ends a terminal on adopt only where one process runs it).
     /// `follows`: the chat can follow the terminal instead (Claude Code, Codex). When its agent turns out to run work
     /// of its own (a process it started: only acpmux reads that), nothing ends and nobody is asked: the chat shows
     /// beside the terminal and follows it.
     static func takeOver(_ adopt: AgentPaneAdopt, existing: String?, terminal tab: TabModel, in pane: PaneController,
-                         invocation: ActionInvocation, services: AppServices, follows: Bool = false, asker: TabModel? = nil) throws -> ActionEffect {
+                         invocation: ActionInvocation, services: AppServices, follows: Bool = false, watchesFirst: Bool = false,
+                         asker: TabModel? = nil) throws -> ActionEffect {
         guard let acpmux = QuitAgents.environment(services) else { throw ActionFailure(message: MiscHandlerStrings.terminalChatTakeOverFailed) }
         let (surface, connection, cwd) = (tab.surface, pane.daemon.connection, tab.cwd)
         let tabs = services.agentTabs, key = "\(adopt.harness):\(adopt.agentSessionId)"
@@ -97,21 +105,18 @@ extension TerminalChatHandler {
         let scripted = services.registry.isCapturingRefusal, confirmed = invocation.isConfirmed
         // A terminal whose shell is gone (it exited, or its daemon did) runs no agent: there is no process to name or end.
         let gone = tab.dead
-        // The terminal's tab goes once the chat has the conversation and its tab is there: only a terminal a hand-off
-        // opened. The conversation has one tab.
+        // The terminal's tab goes once the chat has the conversation and its tab is there. The conversation has one tab.
         let closesTerminal = { @MainActor in
             tabs.terminalChat.dropFace(surface)
-            guard own, services.locateTab(model: tab) != nil else { return }
+            guard services.locateTab(model: tab) != nil else { return }
             tabs.terminalChat.holders[key] = nil
             tabs.terminalLineBefore[tab.id] = nil
             pane.close([StripTabID(tab.id)])
         }
         // The chat's tab takes the cell of a terminal that goes: one tab that changes its content, no second tab that
-        // opens beside it and no close (user 2026-12-03: "a more seamless change of tabs"). Beside a terminal that
-        // stays (one the person opened), right after it. Asked right before the chat's tab opens.
+        // opens beside it and no close (user 2026-12-03: "a more seamless change of tabs"). Asked right before the chat's tab opens.
         let slot = { @MainActor () -> (@MainActor (String) -> Void)? in
-            own ? NewTabSlot.placing(replacing: tab.id, onMachine: pane.daemon.machineID, services: services, then: { (_: String) in closesTerminal() })
-                : NewTabSlot.placing(after: tab, services: services, then: nil as (@MainActor (String) -> Void)?)
+            NewTabSlot.placing(replacing: tab.id, onMachine: pane.daemon.machineID, services: services, then: { (_: String) in closesTerminal() })
         }
         // action-wait-allow: the terminal's own daemon names the agent's process first (a local read, 1 s at most): no chat may load a conversation its terminal still runs
         return .waiting(.externalProcess) {
@@ -139,16 +144,46 @@ extension TerminalChatHandler {
             let over = gone || TerminalProcessInfoRequest.runsNoAgent(info, reported: tab.agent?.state, reports: tab.agent != nil)
             // A process the agent started ends with it only when the person agreed (acpmux asks back: `terminal.works_below`).
             let ends = over ? nil : info?.foregroundPid.map { AgentPaneAdopt.EndsTerminal(pid: $0, stopsWork: confirmed) }
+            // No chat of this Mac has the conversation (the person started the agent in this terminal), and the chat can follow
+            // it (Claude Code, Codex): acpmux ends no terminal on such an adopt (`hub/adoption.rs`, only where one process runs
+            // a conversation). The chat opens as its watch in the terminal's place, then takes the conversation over below
+            // like any chat that follows its terminal: the terminal's agent ends, and its tab closes once the chat has it.
+            var watched: String?
+            if watchesFirst, existing == nil, chatRun(of: adopt, services: services) == nil {
+                var watch = adopt
+                watch.watch = true
+                do {
+                    let placed = NewTabSlot.placing(replacing: tab.id, onMachine: pane.daemon.machineID, services: services, then: nil as (@MainActor (String) -> Void)?)
+                    let key = try await openChat(watch, cwd: cwd, in: pane, services: services).value().key
+                    placed?(key)
+                    let lanes = services.agentLanes
+                    let watching: @MainActor @Sendable () -> Bool = { tabs.session(of: key).flatMap { lanes.lane($0) }?.watches == true }
+                    // task-owner: this switch; event-driven (Observation of the chat's lane), ended by it or by the limit
+                    await ObservationDeadline(owner: "terminal-chat.watching").until(watching, limit: takenLimit)
+                    // A chat that did not start says why itself, beside the terminal that still runs the conversation.
+                    guard watching() else { return nil }
+                    watched = key
+                } catch is CancellationError {
+                    return nil // the person closed the tab first
+                } catch let failure as ActionFailure {
+                    return "\(failure.message)"
+                } catch { return ActionWorkFailure("open terminal as chat", error) }
+            }
+            let chat = existing ?? watched
             // The run of the chat that handed the conversation over: its open tab's, else (the terminal took the tab's place) by its lane.
-            let run = existing.map { tabs.session(of: $0) } ?? chatRun(of: adopt, services: services)
-            guard existing != nil || run != nil else {
-                // No chat of this Mac has the conversation: a new one adopts it, right after the terminal.
+            let run = chat.map { tabs.session(of: $0) } ?? chatRun(of: adopt, services: services)
+            guard chat != nil || run != nil else {
+                // No chat of this Mac has the conversation, and only one process runs it (Antigravity): a new chat adopts it in
+                // the terminal's place. Its own adopt ends the terminal's agent, and says so itself when it cannot; the
+                // terminal's tab closes only once that agent is over, so a refused adopt leaves it running the conversation.
                 var adopt = adopt
                 adopt.endsTerminal = ends
                 do {
-                    let placed = NewTabSlot.placing(after: tab, services: services, then: nil as (@MainActor (String) -> Void)?)
+                    let placed = NewTabSlot.placing(replacing: tab.id, onMachine: pane.daemon.machineID, services: services, then: { (_: String) in
+                        closesWhenOver(tab, in: pane, services: services, then: closesTerminal)
+                    })
                     placed?(try await openChat(adopt, cwd: cwd, in: pane, services: services).value().key)
-                    return nil // the terminal stays: the new chat's own adopt ends its agent, and says so itself when it cannot
+                    return nil
                 } catch is CancellationError {
                     return nil // the person closed the tab first
                 } catch let failure as ActionFailure {
@@ -156,11 +191,12 @@ extension TerminalChatHandler {
                 } catch { return ActionWorkFailure("open terminal as chat", error) }
             }
             // An open chat shows at once and takes its conversation back behind it.
-            if let existing, invocation.allowsViewChange { _ = services.revealTab(existing) }
+            if let existing = chat, invocation.allowsViewChange { _ = services.revealTab(existing) }
             // A chat with no run yet has nothing to take: it still starts, or waits for the person (a folder to trust), and says
             // so itself. Nothing ends before it can load the conversation.
             guard let run else { return nil }
             guard let line = await AcpmuxPersonLine.open(acpmux, deadline: .seconds(30)) else {
+                takeOverLog.error("switch to chat: no acpmux line for the take over")
                 return "\(MiscHandlerStrings.terminalChatTakeOverFailed)"
             }
             defer { line.close() }
@@ -173,13 +209,13 @@ extension TerminalChatHandler {
                 once.done = true
                 // An open chat's tab stays and the terminal's goes. One the person closed meanwhile (the agent's end
                 // takes seconds) comes back in the terminal's place: the conversation never ends with no tab.
-                if let existing, tabs.listTabsScoped().contains(where: { $0.key == tabs.resolve(existing) }) { return closesTerminal() }
+                if let existing = chat, tabs.listTabsScoped().contains(where: { $0.key == tabs.resolve(existing) }) { return closesTerminal() }
                 // Refused, now or by the daemon: the registry says why, and the terminal stays, as it was.
                 if !tabs.openTab(in: pane, session: run, then: slot(), failed: restores) { restores() }
             }
             // A terminal that goes reads as it does now until the chat's tab takes its cell: its agent ends first, and its
             // own title is its folder from then (`TerminalChatTabs.faces`).
-            if own, existing == nil, let shown = pane.stripModel.tab(StripTabID(tab.id)) {
+            if chat == nil, let shown = pane.stripModel.tab(StripTabID(tab.id)) {
                 tabs.terminalChat.keep(TerminalChatTabs.Face(title: shown.title, icon: shown.icon, machine: pane.daemon.machineID), on: surface)
             }
             // It comes as soon as acpmux has taken the conversation from the terminal (the run is no longer held), not when
@@ -202,7 +238,7 @@ extension TerminalChatHandler {
             case .inPlace: shows()
             case .beside:
                 tabs.terminalChat.dropFace(surface) // two tabs from here: the terminal reads as itself beside its chat
-                if let existing { if invocation.allowsViewChange { _ = services.revealTab(existing) } } else {
+                if let existing = chat { if invocation.allowsViewChange { _ = services.revealTab(existing) } } else {
                     _ = tabs.openTab(in: pane, session: run, then: NewTabSlot.placing(after: tab, services: services, then: nil as (@MainActor (String) -> Void)?))
                 }
             // A refused take over changes nothing: the terminal keeps the conversation, its tab and its look.
@@ -211,6 +247,7 @@ extension TerminalChatHandler {
                 return worksBelow(invocation, scripted: scripted, on: asker ?? tab, services: services)
             case .refused:
                 restores()
+                takeOverLog.error("switch to chat: acpmux refused the take over: \(line.lastErrorReason ?? "no reason", privacy: .public): \(line.lastError ?? "no answer", privacy: .public)")
                 return "\(refusal(line.lastErrorReason))"
             }
             return nil
@@ -220,6 +257,23 @@ extension TerminalChatHandler {
     /// How long a switch watches for acpmux to take the conversation from the terminal, so the chat's tab can come
     /// before the take over's answer.
     static let takenLimit: Duration = .seconds(60)
+
+    /// Closes terminal `tab` (`close`) once its agent is over: the new chat's adopt ended it (its report is done or gone,
+    /// or the terminal's shell went). An agent that still runs at ``takenLimit`` keeps its terminal: the adopt was refused,
+    /// and the chat says why beside it.
+    static func closesWhenOver(_ tab: TabModel, in pane: PaneController, services: AppServices, then close: @escaping @MainActor () -> Void) {
+        let over: @MainActor @Sendable () -> Bool = {
+            guard let (live, _) = services.locateTab(model: tab) else { return true }
+            return TerminalChatRules.agentOver(dead: live.dead, reports: live.agent != nil, done: live.agent?.state == .done)
+        }
+        // task-owner: this switch; event-driven (Observation of the terminal's tab), ended by it or by the limit
+        // main-hop-allow: the action's effect already ran in its turn (the chat is open); this only waits for the terminal's
+        // agent to end, then closes its tab once. Each wakeup is one tab lookup, and the wait ends at `takenLimit`.
+        Task { @MainActor in
+            await ObservationDeadline(owner: "terminal-chat.over").until(over, limit: takenLimit)
+            if over() { close() }
+        }
+    }
 
     /// One switch shows its chat once: when the conversation is taken, or at the take over's answer.
     @MainActor private final class Once { var done = false }
@@ -257,9 +311,13 @@ extension TerminalChatHandler {
         let scripted = services.registry.isCapturingRefusal, confirmed = invocation.isConfirmed
         // action-wait-allow: acpmux ends the terminal's agent before the chat loads the conversation (8 s at most for the agent to exit): no chat may load a conversation its terminal still runs
         return .waiting(.externalProcess) {
-            guard let line = await AcpmuxPersonLine.open(acpmux, deadline: .seconds(30)) else { return "\(MiscHandlerStrings.terminalChatTakeOverFailed)" }
+            guard let line = await AcpmuxPersonLine.open(acpmux, deadline: .seconds(30)) else {
+                takeOverLog.error("take over: no acpmux line")
+                return "\(MiscHandlerStrings.terminalChatTakeOverFailed)"
+            }
             defer { line.close() }
             let taken = await line.call("_acpmux/watch_take_over", ["sessionId": run, "endsOwner": true, "stopsWork": confirmed]) != nil
+            if !taken { takeOverLog.error("take over: acpmux refused: \(line.lastErrorReason ?? "no reason", privacy: .public): \(line.lastError ?? "no answer", privacy: .public)") }
             if !taken, line.lastErrorReason == TerminalChatRules.worksBelow { return worksBelow(invocation, scripted: scripted, on: tab, services: services) }
             return failure(taken: taken, reason: line.lastErrorReason).map { "\($0)" }
         }
