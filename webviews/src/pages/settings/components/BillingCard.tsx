@@ -11,6 +11,7 @@ import { intl } from "../../../ui/intl";
 import { useStore } from "../context";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
+import { BillingUsageDetail } from "./BillingUsageDetail";
 import { locale, t } from "../strings";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
@@ -288,6 +289,7 @@ export function BillingCardView({
         {summary.meters.map((meter) => (
           <MeterRow key={meter.id} meter={meter} />
         ))}
+        <BillingUsageDetail summary={summary} />
         {summary.missing.length > 0 && (
           <div className="row settings-error-row" data-billing-partial="">
             <p className="row-error">{t("settingsPage.billing.partial")}</p>

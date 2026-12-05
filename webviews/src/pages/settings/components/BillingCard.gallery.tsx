@@ -31,9 +31,13 @@ export default componentEntry<Props>({
   id: "settings.billing",
   title: "Billing and Usage",
   area: "Settings",
-  height: 640,
+  height: 1100,
   widths: { narrow: 520, normal: 760 },
-  covers: ["pages/settings/components/BillingCard.tsx", "pages/settings/mockBilling.ts"],
+  covers: [
+    "pages/settings/components/BillingCard.tsx",
+    "pages/settings/components/BillingUsageDetail.tsx",
+    "pages/settings/mockBilling.ts",
+  ],
   keywords: ["billing", "plan", "usage", "meters", "payment", "cloud"],
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
@@ -44,13 +48,21 @@ export default componentEntry<Props>({
       props: { state: "planNoCard" },
     },
     "mid-usage": {
-      note: "NEXT Pro mid-period: standard hours, active machines, memory, snapshots, Upgrade and Manage Billing.",
+      note: "NEXT Pro mid-period: meters, How usage counts (time left on the standard machine), the period, and machine hours by day.",
       props: { state: "midUsage" },
     },
     "zero-usage": { note: "NEXT Plus new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },
     "at-cap": {
       note: "NEXT Max at capacity: hours and machines at their limit, spend past plan near cap, one read missing.",
       props: { state: "overLimit" },
+    },
+    "quiet-month": {
+      note: "NEXT Plus with no machine awake in 30 days: How usage counts and the period, the chart says nothing ran.",
+      props: { state: "quietMonth" },
+    },
+    "hidden-machines": {
+      note: "A member who cannot see every machine: usage by day with the may-read-low note.",
+      props: { state: "hiddenMachines" },
     },
     "signed-out": { note: "No one is signed in: one plain line, no buttons.", props: { state: "signedOut" } },
     loading: { note: "The first read in flight.", props: { state: "loading" } },

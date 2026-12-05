@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.billing.byDay.incomplete" : {
+      "comment" : "Settings > Accounts > Billing: Machine hours by day: some machines or older history are not visible to this account",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some machines or older history aren’t visible to you, so these may read low."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعض الأجهزة أو السجل الأقدم غير مرئي لك، لذا قد تظهر هذه الأرقام أقل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neke mašine ili starija historija vam nisu vidljive, pa brojevi mogu biti niži."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nogle maskiner eller ældre historik er ikke synlige for dig, så tallene kan være for lave."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einige Maschinen oder ältere Daten sind für dich nicht sichtbar, daher können die Werte zu niedrig sein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algunas máquinas o el historial anterior no son visibles para ti, así que estas cifras pueden ser bajas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certaines machines ou l’historique ancien ne vous sont pas visibles : ces chiffres peuvent être sous-estimés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alcune macchine o la cronologia meno recente non sono visibili, quindi questi valori potrebbero essere bassi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のマシンや古い履歴が表示されないため、少なく表示されることがあります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីនខ្លះ ឬប្រវត្តិចាស់ៗមិនអាចមើលឃើញសម្រាប់អ្នកទេ ដូច្នេះលេខទាំងនេះអាចទាបជាងការពិត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 머신이나 이전 기록이 보이지 않아 실제보다 적게 표시될 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noen maskiner eller eldre historikk er ikke synlige for deg, så tallene kan være for lave."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niektóre maszyny lub starsza historia są dla ciebie niewidoczne, więc wartości mogą być zaniżone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algumas máquinas ou o histórico mais antigo não estão visíveis para você, então estes números podem estar baixos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Некоторые машины или более ранняя история вам не видны, поэтому значения могут быть занижены."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บางเครื่องหรือประวัติเก่ามองไม่เห็นสำหรับคุณ ตัวเลขนี้จึงอาจต่ำกว่าจริง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bazı makineler veya eski geçmiş size görünmüyor, bu yüzden değerler düşük görünebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Деякі машини або старіша історія вам не видні, тож значення можуть бути заниженими."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một số máy hoặc lịch sử cũ hơn không hiển thị với bạn, nên số liệu có thể thấp hơn thực tế."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分机器或较早的记录对你不可见，因此数值可能偏低。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分機器或較早的紀錄對你不可見，因此數值可能偏低。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
