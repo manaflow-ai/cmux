@@ -19,54 +19,68 @@ import UIKit
 
     // MARK: What a page counts
 
+    /// The calls change the pages, so each is made outside its `#expect`.
+    private func opens(_ pages: inout WorkspacesListPages, _ count: Int) -> Bool { pages.opens(count) }
+    private func taken(_ pages: inout WorkspacesListPages, _ count: Int) -> Int { pages.take(workspaces(count)).count }
+
     @Test func aPageIsAHundredWorkspacesAndTheRestAreLeftOut() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
-        #expect(pages.opens(250))
-        #expect(pages.take(workspaces(250)).count == 100)
+        let (opened, shown) = (opens(&pages, 250), taken(&pages, 250))
+        #expect(opened)
+        #expect(shown == 100)
         #expect(pages.cut)
         // Nothing shows after the cut, not even a header with no rows: the list ends there.
-        #expect(!pages.opens(0))
-        #expect(pages.take(workspaces(3)).isEmpty)
+        let (after, rows) = (opens(&pages, 0), taken(&pages, 3))
+        #expect(!after)
+        #expect(rows == 0)
     }
 
     @Test func aCollapsedGroupCountsEveryWorkspaceInItThoughNoneDraws() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
-        #expect(pages.take(workspaces(30)).count == 30)
+        let first = taken(&pages, 30)
+        #expect(first == 30)
         // A collapsed group of 60: its header alone draws, and 60 of the page are spent.
-        #expect(pages.opens(60))
+        let group = opens(&pages, 60)
         pages.count(60)
+        #expect(group)
         #expect(pages.left == 10)
         #expect(!pages.cut)
-        #expect(pages.take(workspaces(40)).count == 10)
+        let rest = taken(&pages, 40)
+        #expect(rest == 10)
         #expect(pages.cut)
     }
 
     @Test func aCollapsedGroupLargerThanThePageEndsItWithoutACut() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
-        #expect(pages.opens(180))
+        let group = opens(&pages, 180)
         pages.count(180)
+        #expect(group)
         // Its header showed all of it; the next workspace is the one left out.
         #expect(pages.left == 0)
         #expect(!pages.cut)
         // A group with no workspace costs nothing and still shows, then a run with rows does not.
-        #expect(pages.opens(0))
-        #expect(!pages.opens(5))
+        let (empty, next) = (opens(&pages, 0), opens(&pages, 5))
+        #expect(empty)
+        #expect(!next)
         #expect(pages.cut)
     }
 
     @Test func aRunStartsOnlyWhereThereIsRoomForItsFirstRow() {
         var pages = WorkspacesListPages(limit: WorkspacesListPages.size)
-        #expect(pages.take(workspaces(100)).count == 100)
+        let shown = taken(&pages, 100)
+        #expect(shown == 100)
         // The page is full and nothing was left out yet: a header never draws over no rows.
         #expect(!pages.cut)
-        #expect(!pages.opens(12))
+        let next = opens(&pages, 12)
+        #expect(!next)
         #expect(pages.cut)
     }
 
     @Test func noLimitShowsEveryWorkspace() {
         var pages = WorkspacesListPages(limit: nil)
-        #expect(pages.opens(12_000))
-        #expect(pages.take(workspaces(12_000)).count == 12_000)
+        let (opened, shown) = (opens(&pages, 12_000), taken(&pages, 12_000))
+        #expect(opened)
+        #expect(shown == 12_000)
         #expect(!pages.cut)
     }
 

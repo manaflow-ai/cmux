@@ -54,7 +54,7 @@ label { display: inline-flex; align-items: center; gap: 6px; }
 .tile .k { color: var(--text2); font-size: 12px; }
 .tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap; }
 .tile .v small { font-size: 12px; font-weight: 400; color: var(--text2); margin-left: 3px; }
-.tile .d { color: var(--text2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .d { color: var(--text2); font-size: 12px; overflow-wrap: anywhere; }
 .ok { color: var(--goodtext); font-weight: 600; }
 .bad { color: var(--badtext); font-weight: 600; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 10px; margin-top: 10px; }
@@ -199,13 +199,16 @@ function drawChart(chart, view) {
   if (chart.limit && top >= chart.limit * 0.6) top = Math.max(top, chart.limit * 1.1);
   top = niceMax(top);
   if (chart.fit && rows.length) {
-    const low = Math.min(...rows.map((r) => r[keys[0]]));
+    // Every series fits, and a value a build does not send (0) is not the floor.
+    const seen = rows.flatMap((r) => keys.map((k) => r[k]).filter((v) => v > 0));
+    const low = seen.length ? Math.min(...seen) : 0;
     const step = niceMax((top - low) || 1) / 2;
     bottom = Math.max(0, Math.floor(low / step) * step);
     top = Math.max(top, bottom + 2 * step);
   }
   const x = (t) => g.left + (t - view.from) / (view.to - view.from) * (g.width - g.left - g.right);
-  const y = (v) => g.top + (1 - (v - bottom) / (top - bottom)) * (g.height - g.top - g.bottom);
+  // Inside the plot: a mark never draws over the chart below.
+  const y = (v) => g.top + (1 - (Math.min(top, Math.max(bottom, v)) - bottom) / (top - bottom)) * (g.height - g.top - g.bottom);
   chart.x = x; chart.y = y; chart.g = g;
 
   // The bench's runs, as bands behind the marks.
@@ -304,7 +307,7 @@ function drawTiles(view) {
     tile("Frames", fmt(last.fps), "fps", `longest frame ${fmt(last.worstFrameMs)} ms`),
     tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
     tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
-    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · pages show ${fmt(Math.min(last.listLimit, last.rows))}` : ""}`),
+    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · shows ${fmt(Math.min(last.listLimit, last.rows))}` : ""}`),
     tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
     tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
   ].join("");
@@ -438,6 +441,8 @@ function simulate() {
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,
       shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20) });
     if (shift) events.push({ seq: events.length + 1, t, kind: "shift", value: shift, detail: "at rest: row rig-ws-41 moved without the finger" });
+    if (bench && (i === 160 || i === 130)) events.push({ seq: events.length + 1, t, kind: "page", value: i === 160 ? 200 : 300, detail: `more: the list shows up to ${i === 160 ? 200 : 300} of ${rows} workspaces` });
+    if (bench && i === 100) events.push({ seq: events.length + 1, t, kind: "page", value: 100, detail: `back to the first: the list shows up to 100 of ${rows} workspaces` });
     if (busy && i % 11 === 0) events.push({ seq: events.length + 1, t, kind: "stall", value: 46, detail: "at rest [ot 41 ms, apply 5 ms]" });
     if (busy && i % 44 === 0) events.push({ seq: events.length + 1, t, kind: "stack", value: 118, detail: "swift_retain (libswiftCore.dylib) ← Array.append (libswiftCore.dylib) ← WorkspaceInbox.patch(_:) ← WorkspacesListController.apply(_:)" });
   }
