@@ -69,7 +69,7 @@ extension CloudStartChat {
             return AgentPaneReply.success(["machine": machine])
         } catch {
             let refusal = error as? CloudMove.Failure
-            let message = refusal?.message ?? (error as? ActionFailure)?.message ?? (error as? CloudMachineRoute.NeedsConnection)?.message ?? (error as? CloudMachineRoute.NeedsClaudeLogin)?.message
+            let message = refusal?.message ?? (error as? ActionFailure)?.message ?? (error as? CloudMachineRoute.NeedsConnection)?.message ?? (error as? CloudMachineRoute.NeedsMachineLogin)?.message
                 ?? CloudMoveStrings.moveFailed(CloudStrings.errorText(error))
             services.cloud.logger.error("cloud start chat repick failed: \(message, privacy: .public)")
             CloudMove.toast(services, toastID, message, duration: .seconds(12))
