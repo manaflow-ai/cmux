@@ -658,12 +658,14 @@ test("Cloud lists this Mac's folders with the repositories and a typed Mac path;
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
       "Folder on a Cloud machine",
+      "Folder on this Mac",
       "Git URL",
       "Empty project",
     ]);
     expect(source("folders")?.querySelector(".acpmux-source-status")?.textContent).toBe("None yet");
     expect(source("url")).not.toBeNull();
-    expect(source("browse")).toBeNull();
+    // A folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
+    expect(source("browse")).not.toBeNull();
     await press(source("folders")!);
     expect(message()).toBe("No Cloud folders yet");
     await key("Escape");

@@ -11,6 +11,7 @@ import type { ComposerEditCommand, ComposerHandle } from "../src/agent-session/a
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import { backspacedAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import { isPasteAsPlainTextKey } from "../src/agent-session/acpmux/composer/plainPaste";
 import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -166,11 +167,11 @@ const placed = () =>
 const showAttachments = (view: AttachmentView) => act(async () => setComposerSettings({ attachmentView: view }));
 
 /// Pastes plain text on the prompt field as WebKit delivers it: one ClipboardEvent with its data.
-async function paste(plain: string, files: File[] = []) {
+async function paste(plain: string, files: File[] = [], html = "") {
   const data = {
     files,
-    types: [...(files.length ? ["Files"] : []), ...(plain ? ["text/plain"] : [])],
-    getData: (type: string) => (type === "text/plain" ? plain : ""),
+    types: [...(files.length ? ["Files"] : []), ...(plain ? ["text/plain"] : []), ...(html ? ["text/html"] : [])],
+    getData: (type: string) => (type === "text/plain" ? plain : type === "text/html" ? html : ""),
   };
   const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: data });
@@ -653,6 +654,46 @@ test("Paste as Plain Text by the key's position (a non-Latin layout) keeps the p
   await plainPasteKey({ key: "м", code: "KeyV" });
   await paste(LOG);
   expect(chips(composer)).toEqual([]);
+});
+
+// On Dvorak the V key's position types K: ⇧⌘K there is its own shortcut, never Paste and Match Style.
+test("⇧⌘K on a layout whose V position types K is not Paste and Match Style", () => {
+  const press = (key: string) => ({ key, code: "KeyV", metaKey: true, shiftKey: true, ctrlKey: false });
+  expect(isPasteAsPlainTextKey(press("k"))).toBe(false);
+  expect(isPasteAsPlainTextKey(press("K"))).toBe(false);
+  expect(isPasteAsPlainTextKey(press("м"))).toBe(true);
+  expect(isPasteAsPlainTextKey(press("◊"))).toBe(true);
+  expect(isPasteAsPlainTextKey({ ...press("v"), code: "KeyK" })).toBe(true);
+});
+
+// Lawrence 2026-12-03: "cmd shift v and cmd option shift V should both be paste as normal text".
+// ⌥⇧⌘V is the macOS standard Paste and Match Style (the Edit menu's alternate, MainMenu.swift); with
+// Option the V key types "◊". Before, only ⇧⌘V counted: ⌥⇧⌘V's paste became a Pasted text chip.
+test("Paste and Match Style by ⌥⇧⌘V keeps a large paste as raw text too", async () => {
+  const composer = await openComposer();
+  await plainPasteKey({ key: "◊", code: "KeyV", altKey: true });
+  await paste(LOG);
+  expect(chips(composer)).toEqual([]);
+  expect(field().textContent).toContain("line 25 of the build log");
+});
+
+/// A file copied beside the words (jsdom decodes no picture; agent-pane-paste-anywhere.test.ts pastes a PNG).
+const besideFile = () => new File(["notes"], "notes.txt", { type: "text/plain" });
+
+// WebKit hands Paste and Match Style's paste event the whole pasteboard (HTML, files); the page keeps
+// only the words. Before, a copy of text with a file or picture beside it pasted that as a chip.
+test.each([
+  ["⇧⌘V", { key: "v", code: "KeyV" }],
+  ["⌥⇧⌘V", { key: "◊", code: "KeyV", altKey: true }],
+] as const)("Paste and Match Style (%s) of words with a file beside them pastes the words alone", async (_, key) => {
+  const composer = await openComposer();
+  await plainPasteKey(key);
+  await paste("see the chart", [besideFile()], "<p>see the chart</p>");
+  expect(chips(composer)).toEqual([]);
+  expect(words().trim()).toBe("see the chart");
+  // The next ordinary paste of the same copy attaches its file again.
+  await paste("see the chart", [besideFile()], "<p>see the chart</p>");
+  await until(() => chips(composer).length === 1, "the file's chip");
 });
 
 test("Paste as Plain Text of only a file leaves no raw paste armed for the next text paste", async () => {
