@@ -7,6 +7,8 @@ import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud
 import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
+import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { resolve } from "node:path";
 import { tierRefusal } from "../server/control/src/features/model-route/tiers.ts";
 import { jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
 import { start } from "../server/control/src/main.ts";
@@ -327,5 +329,51 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     expect(usage.retained).toMatchObject({ available: true, providers: ["Particle"], active: false });
   } finally {
     c.auth.close();
+  }
+});
+
+test("the page's way: the bridge reads the tiers and records the person's agreement through one option", async () => {
+  state.consentAt = null;
+  state.puts.length = 0;
+  writeFileSync(tokenFile, JSON.stringify({ access_token: await jwt("tiers-page"), expires_in: 600 }));
+  const proc = Bun.spawn(["bun", resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts")], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+    env: { ...process.env, BUN_OPTIONS: "", CMUX_CLOUD_V2_URL: app.url, CMUX_CLOUD_V2_TOKEN: "", CMUX_CLOUD_V2_AGENT: "echo", CMUX_CLOUD_V2_STATE: `${dir}/page-state`, CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]) },
+  });
+  const peer = new RpcPeer((line) => {
+    proc.stdin.write(line);
+    proc.stdin.flush();
+  });
+  void (async () => {
+    const dec = new TextDecoder();
+    const reader = proc.stdout.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      peer.feed(dec.decode(value, { stream: true }));
+    }
+  })();
+  try {
+    await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    const ask = async (value: string) => ((await peer.request<{ _meta: Record<string, any> }>("session/set_config_option", { sessionId, configId: "cloud_inference", value }))._meta["cmux.cloud"] as { inference?: InferenceStatus }).inference;
+    // The bridge's account token reaches the control plane on its own; a read changes nothing.
+    const before = await until(async () => {
+      const st = await ask("status");
+      return st && st.state !== "unavailable" ? st : null;
+    });
+    expect(before).toMatchObject({ tier: "zdr", default: { consent_needed: true }, retention: { providers: ["Particle"], retained_multiplier: 5, consented_at: null } });
+    expect(state.puts).toEqual([]);
+    // One agreement is one change, and the answer is the new state.
+    expect(await ask("agree")).toMatchObject({ tier: "retained", default: { consent_needed: false } });
+    expect(state.puts).toEqual([{ consent: true }]);
+    expect(await ask("revoke")).toMatchObject({ tier: "zdr", default: { consent_needed: true } });
+    expect(state.puts).toEqual([{ consent: true }, { consent: false }]);
+    await expect(ask("yes please")).rejects.toBeDefined();
+    expect(state.puts).toHaveLength(2);
+  } finally {
+    proc.kill();
   }
 });
