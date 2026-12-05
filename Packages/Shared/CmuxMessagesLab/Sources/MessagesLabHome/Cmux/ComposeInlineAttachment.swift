@@ -37,6 +37,12 @@ final class ComposeInlineAttachment: NSTextAttachment {
     required init?(coder: NSCoder) { nil }
 
     var isImage: Bool { ComposeAttachmentStrip.isImage(model) }
+    /// The file its picture comes from: an image's asset, a video's poster (nil: a file pill).
+    var pictureAsset: String? { ComposeAttachmentStrip.pictureAsset(model) }
+    /// A picture (an image, or a video's poster) rather than a file pill.
+    var showsPicture: Bool { pictureAsset != nil }
+    /// A video shown by its poster: it draws a play badge.
+    var isVideo: Bool { !isImage && showsPicture }
 
     /// The attachment's box below the baseline.
     static let baselineOffset: CGFloat = -4
@@ -52,7 +58,7 @@ final class ComposeInlineAttachment: NSTextAttachment {
 
     /// Images: aspect-fit in `pictureMaxWidth` x `pictureMaxHeight`; files: the 200 x 52 pt pill.
     static func size(of a: Attachment, scale: CGFloat) -> CGSize {
-        guard ComposeAttachmentStrip.isImage(a) else {
+        guard ComposeAttachmentStrip.pictureAsset(a) != nil else {
             return CGSize(width: ComposeAttachmentStrip.fileWidth, height: ComposeAttachmentStrip.fileHeight)
         }
         let s = max(1, scale)
@@ -64,13 +70,13 @@ final class ComposeInlineAttachment: NSTextAttachment {
     /// A newer copy of the same attachment (its picture arrived).
     func update(_ a: Attachment, scale: CGFloat) {
         guard a != model else { return }
-        let hadAsset = model.asset
+        let hadAsset = pictureAsset
         model = a
-        if a.asset != hadAsset { thumbnail = nil; loadThumbnail(scale: scale) }
+        if pictureAsset != hadAsset { thumbnail = nil; loadThumbnail(scale: scale) }
     }
 
     private func loadThumbnail(scale: CGFloat) {
-        guard isImage, let asset = model.asset else { return }
+        guard let asset = pictureAsset else { return }
         let px = thumbnailPixels(scale)
         // task-owner: one decode per attachment, off the main actor; ends with the image. The
         // thumbnail, the view and the field's layout change on the main actor (TextKit 2 lays out there).
@@ -78,7 +84,7 @@ final class ComposeInlineAttachment: NSTextAttachment {
             let image = await Task.detached(priority: .userInitiated) {
                 ComposeAttachmentStrip.thumbnail(asset, maxPixels: px)
             }.value
-            guard let self, self.model.asset == asset else { return }
+            guard let self, self.pictureAsset == asset else { return }
             self.thumbnailArrived(image)
         }
     }
@@ -135,7 +141,8 @@ final class ComposeInlineAttachment: NSTextAttachment {
     func drawnImage(_ size: CGSize) -> NSImage {
         let fill = Fixture.isLight ? Fixture.chipFill : NSColor(white: 1, alpha: 0.08)
         let corner = Self.corner
-        let labels = isImage ? nil : FileLabels(model, width: pictureSize.width - 60)
+        let labels = showsPicture ? nil : FileLabels(model, width: pictureSize.width - 60)
+        let video = isVideo
         // The thumbnail is read when the image draws, not when it is made: the field may keep this
         // image from before the thumbnail decoded.
         let picture = pictureSize
@@ -143,7 +150,7 @@ final class ComposeInlineAttachment: NSTextAttachment {
             // The picture at the box's top left; the rest of its line and the gap below stay clear.
             let r = CGRect(x: 0, y: box.maxY - min(picture.height, box.height),
                            width: min(picture.width, box.width), height: min(picture.height, box.height))
-            let image = self?.isImage == true ? self?.thumbnail : nil
+            let image = self?.showsPicture == true ? self?.thumbnail : nil
             NSBezierPath(roundedRect: r, xRadius: corner, yRadius: corner).addClip()
             fill.setFill()
             r.fill()
@@ -151,6 +158,7 @@ final class ComposeInlineAttachment: NSTextAttachment {
                 ctx.interpolationQuality = .high
                 ctx.draw(image, in: Self.aspectFill(CGSize(width: image.width, height: image.height), in: r))
             }
+            if video { Self.drawPlayBadge(in: r) }
             labels?.draw(in: r)
             return true
         }
@@ -192,9 +200,26 @@ final class ComposeInlineAttachment: NSTextAttachment {
         CrashGuard.int((max(pictureSize.width, pictureSize.height) * max(1, scale)).rounded(.up))
     }
 
+    /// A video's play badge: a dark disc with a white triangle, centred on the poster.
+    static func drawPlayBadge(in r: CGRect) {
+        let d = min(28, r.width * 0.5, r.height * 0.5)
+        guard d >= 8 else { return }
+        let disc = CGRect(x: r.midX - d / 2, y: r.midY - d / 2, width: d, height: d)
+        NSColor(white: 0, alpha: 0.5).setFill()
+        NSBezierPath(ovalIn: disc).fill()
+        let t = NSBezierPath()
+        let k = d * 0.22
+        t.move(to: CGPoint(x: disc.midX - k * 0.8, y: disc.midY - k))
+        t.line(to: CGPoint(x: disc.midX - k * 0.8, y: disc.midY + k))
+        t.line(to: CGPoint(x: disc.midX + k * 1.1, y: disc.midY))
+        t.close()
+        NSColor.white.setFill()
+        t.fill()
+    }
+
     /// Decodes the thumbnail now (tests).
     func loadThumbnailNow(scale: CGFloat) {
-        guard isImage, let asset = model.asset else { return }
+        guard let asset = pictureAsset else { return }
         thumbnailArrived(ComposeAttachmentStrip.thumbnail(asset, maxPixels: thumbnailPixels(scale)))
     }
 
