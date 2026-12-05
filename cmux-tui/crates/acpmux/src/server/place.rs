@@ -51,6 +51,7 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let candidates = skipped(candidates, params.get("skip"), &mut down);
     let harness = placed_harness(hub, params).await;
     let family = hub.admission_family(harness.as_deref()).await;
+    let candidates = missing_harness(candidates, harness.as_deref(), &family, &mut down);
     let candidates = crate::placement::signed_in(candidates, &family, &mut down);
     let mut candidates =
         signed_out(candidates, harness.as_deref(), crate::store::now_ms(), &mut down);
@@ -101,6 +102,34 @@ pub(super) async fn placed_harness(hub: &Hub, params: &Value) -> Option<String> 
         return cfg.presets.get(p).map(|p| p.harness.clone());
     }
     cfg.default_harness.clone()
+}
+
+/// `candidates` without the ones whose health reports its harnesses and does not list `harness`
+/// (or its `family`). Hosts on older builds that omit `harnesses` stay candidates.
+fn missing_harness(
+    candidates: Vec<Candidate>,
+    harness: Option<&str>,
+    family: &str,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    let Some(harness) = harness.filter(|h| !h.is_empty()) else { return candidates };
+    let mut kept = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        let Some(listed) = c.health.get("harnesses").and_then(Value::as_array) else {
+            kept.push(c);
+            continue;
+        };
+        let has = listed
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|h| h == harness || (!family.is_empty() && h == family));
+        if has {
+            kept.push(c);
+        } else {
+            down.push((c.name, format!("harness {harness:?} is not installed here")));
+        }
+    }
+    kept
 }
 
 /// `candidates` without the ones whose sign-in for `harness` is broken (`placement::sign_in`),
@@ -186,6 +215,7 @@ pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value 
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
     let mut down = Vec::new();
     let family = hub.admission_family(harness).await;
+    let candidates = missing_harness(candidates, harness, &family, &mut down);
     let candidates = crate::placement::signed_in(candidates, &family, &mut down);
     let candidates = signed_out(candidates, harness, crate::store::now_ms(), &mut down);
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());

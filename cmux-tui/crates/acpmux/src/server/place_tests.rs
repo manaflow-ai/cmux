@@ -431,3 +431,49 @@ fn helper_starts_on_an_interactive_machine_before_and_after() {
     );
     assert_eq!(stays, 0);
 }
+
+/// Placement skips hosts that report their installed harnesses and lack the requested one,
+/// while keeping hosts that list the harness (or its family) and older hosts that omit the list.
+#[test]
+fn missing_harness_skips_hosts_without_the_requested_harness() {
+    let mut has_agy = health(40, 0);
+    has_agy["harnesses"] = json!(["antigravity", "claude"]);
+    let mut claude_only = health(40, 0);
+    claude_only["harnesses"] = json!(["claude", "codex"]);
+    let legacy = health(40, 0);
+
+    let cands = vec![
+        Candidate {
+            name: "agy-box".into(),
+            local: false,
+            health: has_agy,
+            health_at: None,
+            via_hub: false,
+            unreachable: None,
+        },
+        Candidate {
+            name: "claude-box".into(),
+            local: false,
+            health: claude_only,
+            health_at: None,
+            via_hub: false,
+            unreachable: None,
+        },
+        Candidate {
+            name: "legacy-box".into(),
+            local: false,
+            health: legacy,
+            health_at: None,
+            via_hub: false,
+            unreachable: None,
+        },
+    ];
+    let mut down = Vec::new();
+    let kept = missing_harness(cands, Some("antigravity"), "antigravity", &mut down);
+    let kept_names: Vec<&str> = kept.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(kept_names, ["agy-box", "legacy-box"]);
+    assert_eq!(
+        down,
+        [("claude-box".to_owned(), r#"harness "antigravity" is not installed here"#.to_owned())]
+    );
+}

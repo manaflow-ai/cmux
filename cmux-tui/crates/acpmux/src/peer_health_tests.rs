@@ -49,9 +49,14 @@ fn a_pushed_reading_carries_the_daemons_dated_build() {
 /// A peer's row keeps `signIn`, which the pick reads (`placement::claude_signin_refusal`).
 #[test]
 fn a_peer_row_keeps_what_its_host_cannot_sign_in() {
-    let v =
-        trim(serde_json::json!({"cpus": 4, "signIn": {"claude": {"remote": false}}, "junk": 1}));
+    let v = trim(serde_json::json!({
+        "cpus": 4,
+        "signIn": {"claude": {"remote": false}},
+        "harnesses": ["antigravity", "claude"],
+        "junk": 1,
+    }));
     assert_eq!(v["signIn"]["claude"]["remote"], false);
+    assert_eq!(v["harnesses"], serde_json::json!(["antigravity", "claude"]));
     assert!(v.get("junk").is_none());
 }
 
