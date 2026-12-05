@@ -13,6 +13,11 @@ import XCTest
 /// Scenes: `ws-terminal-reattach` (the terminal's reconnect line with Retry) and the `page-notice-*`
 /// scenes (DemoDriver+PageNotices.swift: the terminal with its Mac offline, the agent tab losing its
 /// Mac and coming back, the agent tab's refused send). Run with the step's `video` argument.
+///
+/// The connection lines wait the link's grace, about 3-4 s (Aziz, 2026-12-04: "only after a grace
+/// period of about 3–4 s, so short blips show nothing"): each scene drops its link at an instant
+/// this test picks (`CMUX_MOBILE_DEMO_DROP_AT`), and ``assertGrace`` checks nothing shows for the
+/// first 3 s and the line shows by 5.5 s, saving a frame about every half second (`…-grace-1250ms`).
 final class ComposerNoticesToastUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -32,14 +37,16 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     // MARK: Terminal
 
-    /// "Reconnecting to Demo Mac… · Retry" after the quiet bound; Retry attaches and it goes.
+    /// "Reconnecting to Demo Mac… · Retry" after the link's grace; Retry attaches and it goes.
     @MainActor private func terminalReconnect(dark: Bool, large: Bool = false) throws {
         let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
-        let app = launch("ws-terminal-reattach", dark: dark, large: large)
+        let dropAt = Self.dropTime()
+        let app = launch("ws-terminal-reattach", dark: dark, large: large, dropAt: dropAt)
         defer { app.terminate() }
         let dock = try terminalDock(app, "terminal-reconnect-\(look)")
         let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the quiet bound\n\(app.debugDescription)")
+        assertGrace(app, line, dropAt: dropAt, "terminal-reconnect-\(look)")
+        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the link's grace\n\(app.debugDescription)")
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "terminal-reconnect-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "terminal reconnect \(look)")
@@ -57,13 +64,15 @@ final class ComposerNoticesToastUITests: XCTestCase {
         assertDockUnmoved(app, dock, "terminal reconnect \(look) after")
     }
 
-    /// "Demo Mac is offline · Retry", no spinner; Retry attaches and it goes.
+    /// "Demo Mac is offline · Retry", no spinner, after the link's grace; Retry attaches and it goes.
     @MainActor private func terminalOffline(dark: Bool) throws {
         let look = dark ? "dark" : "light"
-        let app = launch("page-notice-terminal-offline", dark: dark)
+        let dropAt = Self.dropTime()
+        let app = launch("page-notice-terminal-offline", dark: dark, dropAt: dropAt)
         defer { app.terminate() }
         let dock = try terminalDock(app, "terminal-offline-\(look)")
         let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
+        assertGrace(app, line, dropAt: dropAt, "terminal-offline-\(look)")
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the offline line shows\n\(app.debugDescription)")
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "terminal-offline-\(look)-1-showing")
@@ -80,14 +89,16 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     // MARK: Agent chat
 
-    /// The agent tab loses its Mac: "Connecting to Demo Mac…" past the quiet bound, gone once back.
+    /// The agent tab loses its Mac: "Connecting to Demo Mac…" past the link's grace, gone once back.
     @MainActor private func agentConnection(dark: Bool) throws {
         let look = dark ? "dark" : "light"
-        let app = launch("page-notice-agent", dark: dark, env: ["CMUX_MOBILE_DEMO_RECONNECT_SECONDS": "18"])
+        let dropAt = Self.dropTime()
+        let app = launch("page-notice-agent", dark: dark, env: ["CMUX_MOBILE_DEMO_RECONNECT_SECONDS": "18"], dropAt: dropAt)
         defer { app.terminate() }
         let dock = try agentDock(app, "agent-connection-\(look)")
         let line = app.descendants(matching: .any)["agentChat.connectionLine"].firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the chat's connection line shows past the quiet bound\n\(app.debugDescription)")
+        assertGrace(app, line, dropAt: dropAt, "agent-connection-\(look)")
+        XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the chat's connection line shows past the link's grace\n\(app.debugDescription)")
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "agent-connection-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "agent connection \(look)")
@@ -188,6 +199,47 @@ final class ComposerNoticesToastUITests: XCTestCase {
         XCTAssertEqual(composer.frame.height, dock.field.height, accuracy: 0.5, "\(what): the composer kept its height")
     }
 
+    /// How long after launch the scene's link drops: room for a cold launch to open the page and
+    /// read its dock first.
+    static let dropLead: TimeInterval = 25
+
+    static func dropTime() -> Date { Date().addingTimeInterval(dropLead) }
+
+    /// The link's grace (Aziz, 2026-12-04: "only after a grace period of about 3–4 s, so short blips
+    /// show nothing"): from the drop at `dropAt`, `line` does not show for the first 3 s and shows
+    /// by 5.5 s. A frame about every half second, named by its time since the drop, makes the clip.
+    @MainActor private func assertGrace(_ app: XCUIApplication, _ line: XCUIElement, dropAt: Date, _ name: String) {
+        guard Date() < dropAt.addingTimeInterval(-0.5) else {
+            XCTFail("\(name): the page and its dock came up after the link dropped; raise dropLead (\(Self.dropLead) s)")
+            return
+        }
+        XCTAssertFalse(line.exists, "\(name): nothing before the drop")
+        var lastAbsent: TimeInterval = 0
+        var shownAt: (asked: TimeInterval, answered: TimeInterval)?
+        // Planned looks, seconds after the drop; one that runs late moves the next one later.
+        for planned in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 2.9, 3.3, 3.7, 4.1, 4.5, 4.9, 5.5] where shownAt == nil {
+            let due = dropAt.addingTimeInterval(planned)
+            if due.timeIntervalSinceNow > 0 { pause(due.timeIntervalSinceNow) }
+            let asked = Date().timeIntervalSince(dropAt)
+            let shown = line.exists
+            let answered = Date().timeIntervalSince(dropAt)
+            if shown { shownAt = (asked, answered) } else { lastAbsent = asked }
+            let at = Date().timeIntervalSince(dropAt)
+            shot(app, "\(name)-grace-\(Int((at * 1000).rounded()))ms")
+        }
+        let facts = XCTAttachment(string: "\(name): last asked with nothing showing \(String(format: "%.2f", lastAbsent)) s after the drop; "
+            + (shownAt.map { "first showing when asked \(String(format: "%.2f", $0.asked)) s, answered \(String(format: "%.2f", $0.answered)) s" } ?? "not showing by 5.5 s"))
+        facts.name = "\(name)-grace-timing"
+        facts.lifetime = .keepAlways
+        add(facts)
+        guard let shownAt else {
+            XCTFail("\(name): the line shows by 5.5 s after the drop (the link's grace is about 3-4 s)")
+            return
+        }
+        XCTAssertGreaterThanOrEqual(shownAt.answered, 3.0, "\(name): nothing for the first 3 s after the drop: a blip shows nothing")
+        XCTAssertGreaterThanOrEqual(lastAbsent, 2.5, "\(name): looked late in the grace, with nothing showing")
+    }
+
     @MainActor private func gone(_ element: XCUIElement, within seconds: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         return XCTWaiter.wait(for: [expectation], timeout: seconds) == .completed
@@ -195,10 +247,12 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     // MARK: Launch and frames
 
-    @MainActor private func launch(_ demo: String, dark: Bool, large: Bool = false, env: [String: String] = [:]) -> XCUIApplication {
+    @MainActor private func launch(_ demo: String, dark: Bool, large: Bool = false, env: [String: String] = [:],
+                                   dropAt: Date? = nil) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        if let dropAt { app.launchEnvironment["CMUX_MOBILE_DEMO_DROP_AT"] = String(dropAt.timeIntervalSince1970) }
         for (key, value) in env { app.launchEnvironment[key] = value }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",

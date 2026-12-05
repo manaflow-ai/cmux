@@ -262,7 +262,7 @@ struct DemoDriver {
         case "ws-terminal-tabs": await terminalTabs()
         case "ws-terminal-reattach":
             // The zsh tab, attached, then its link drops and stays down past the
-            // quiet bound (`QuietStatusGate.threshold`): a reattach that is not a
+            // link's grace (`LinkNoticeGrace.delay`, 3.5 s): a reattach that is not a
             // blip. Its "Reconnecting to Demo Mac… · Retry" line shows in the
             // workspace's top toast; Retry ends it.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
@@ -271,6 +271,7 @@ struct DemoDriver {
             if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
             await pause(1.5)
             guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
+            await waitForDrop() // `CMUX_MOBILE_DEMO_DROP_AT` (DemoDriver+PageNotices.swift)
             model.demoConnection(.reattaching(mac: "Demo Mac"))
             model.reconnect = { [weak model] in model?.demoConnection(.attached) }
         case "ws-terminal-composer":

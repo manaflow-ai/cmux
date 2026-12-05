@@ -8,20 +8,37 @@ import Foundation
 /// workspace's top toast says, never its dock (ComposerNoticesToastUITests; Aziz, 2026-12-04: "no
 /// reconnecting or mini-notifications should appear here in the composer bar, move everything to
 /// the top overlaying toast"). Each holds its notice, then the link comes back and it goes:
-/// - `page-notice-terminal`: the zsh tab reattaching past the quiet bound ("Reconnecting to Demo
+/// - `page-notice-terminal`: the zsh tab reattaching past the link's grace ("Reconnecting to Demo
 ///   Mac… · Retry"); Retry attaches it, as does `CMUX_MOBILE_DEMO_RECONNECT_SECONDS` after the line;
 /// - `page-notice-terminal-offline`: the same tab with its Mac offline ("Demo Mac is offline ·
 ///   Retry", no spinner);
 /// - `page-notice-agent`: the Claude tab with a turn, its Mac lost 1 s in ("Connecting to Demo
-///   Mac…" past the quiet bound), back `CMUX_MOBILE_DEMO_RECONNECT_SECONDS` (default 20) after;
+///   Mac…" past the link's grace), back `CMUX_MOBILE_DEMO_RECONNECT_SECONDS` (default 20) after;
 /// - `page-notice-agent-error`: the Claude tab's send refused ("Couldn't reach Demo Mac. Your
 ///   message is still in the composer."), until it is dismissed.
 ///
+/// The connection lines wait the link's grace (``LinkNoticeGrace/delay``, 3.5 s) from the drop. With
+/// `CMUX_MOBILE_DEMO_DROP_AT` (seconds since 1970) the link drops at that instant, not as soon as the
+/// page shows, so a UI test on the same Mac times the grace from it (``dropAt``).
 /// Only what the tree before the move had, so the same test shows the bad state there.
 extension DemoDriver {
     nonisolated static let pageNoticeNames: Set<String> = [
         "page-notice-terminal", "page-notice-terminal-offline", "page-notice-agent", "page-notice-agent-error",
     ]
+
+    /// When the scene's link drops (`CMUX_MOBILE_DEMO_DROP_AT`): the wall clock the simulator shares
+    /// with the UI test runner. Nil: as soon as the page shows.
+    nonisolated static var dropAt: Date? {
+        ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_DROP_AT"].flatMap(Double.init)
+            .map { Date(timeIntervalSince1970: $0) }
+    }
+
+    /// Waits until ``dropAt`` (demo pacing on the shared wall clock, not synchronization).
+    func waitForDrop() async {
+        guard let at = Self.dropAt else { return }
+        let wait = at.timeIntervalSinceNow
+        if wait > 0 { await pause(wait) }
+    }
 
     func pageNotice(_ name: String) async {
         let terminal = name.hasPrefix("page-notice-terminal")
@@ -31,7 +48,7 @@ extension DemoDriver {
             AgentSessionDirectory.shared.makeSource = { summary in
                 var summary = summary
                 summary.macName = "Demo Mac"
-                return DroppingAgentSource(summary: summary, downAfter: 1, backAfter: back ?? 20)
+                return DroppingAgentSource(summary: summary, downAfter: 1, downAt: Self.dropAt, backAfter: back ?? 20)
             }
         }
         shell.store.requestOpen(tabID: tabID, in: "ws-cmux")
@@ -43,11 +60,13 @@ extension DemoDriver {
         switch name {
         case "page-notice-terminal", "page-notice-terminal-offline":
             guard let model = shell.terminalTabs.model(forTabID: tabID) else { return }
+            await waitForDrop()
             model.demoConnection(name.hasSuffix("offline") ? .offline(mac: "Demo Mac") : .reattaching(mac: "Demo Mac"))
             model.reconnect = { [weak model] in model?.demoConnection(.attached) }
             guard let back else { return }
-            // The line shows after the quiet bound; it stays `back` seconds, then the link is back.
-            await pause(Double(QuietStatusGate.threshold.components.seconds) + back)
+            // The line shows after the link's grace; it stays `back` seconds, then the link is back.
+            let grace = LinkNoticeGrace.delay.components
+            await pause(Double(grace.seconds) + Double(grace.attoseconds) / 1e18 + back)
             model.demoConnection(.attached)
         case "page-notice-agent-error":
             guard let store = AgentSessionDirectory.shared.existingStore(id: tabID, macID: workspace.macID) else { return }
@@ -58,18 +77,21 @@ extension DemoDriver {
     }
 }
 
-/// A chat with one finished turn whose Mac drops `downAfter` seconds in and comes back
-/// `backAfter` seconds later (demo pacing, not synchronization). Sends while away come back.
+/// A chat with one finished turn whose Mac drops `downAfter` seconds in (at `downAt` when given)
+/// and comes back `backAfter` seconds later (demo pacing, not synchronization). Sends while away
+/// come back.
 @MainActor
 final class DroppingAgentSource: AgentSessionSource {
     let summary: AgentSessionSummary
     private let downAfter: Double
+    private let downAt: Date?
     private let backAfter: Double
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
 
-    init(summary: AgentSessionSummary, downAfter: Double, backAfter: Double) {
+    init(summary: AgentSessionSummary, downAfter: Double, downAt: Date? = nil, backAfter: Double) {
         self.summary = summary
         self.downAfter = downAfter
+        self.downAt = downAt
         self.backAfter = backAfter
     }
 
@@ -82,7 +104,7 @@ final class DroppingAgentSource: AgentSessionSource {
             .turnResult(turnId: "t1", status: .completed, errorText: nil, at: now),
         ]))
         continuation.yield(.status(.idle))
-        let down = downAfter
+        let down = downAt.map { max(0, $0.timeIntervalSinceNow) } ?? downAfter
         let back = backAfter
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(down))
