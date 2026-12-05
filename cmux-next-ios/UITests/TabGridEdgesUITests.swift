@@ -271,15 +271,16 @@ final class TabGridEdgesUITests: XCTestCase {
         return true
     }
 
-    /// The grid's Done, tapped at its circle. Its element can report the bar's whole width (the
-    /// control is placed with `.position`): a run whose active tab was an agent chat tapped the
-    /// middle of the bar, the tab count, and stayed on the grid. A wide frame is tapped where the
-    /// trailing control sits, 62 pt in from its trailing edge.
+    /// The grid's Done, tapped at its circle. Its element can report the bar's three controls
+    /// together, from (+) to Done (38 to 364 on a 17 Pro): a tap at its centre hit the tab count
+    /// and the grid stayed up. Its trailing edge is Done's, so the tap goes half Done's height in
+    /// from it.
     @MainActor
     private func tapDone(_ app: XCUIApplication) -> Bool {
         guard let frame = gridButtons(app).filter({ $0.identifier == "tabs.overview.done" }).map(\.frame)
             .min(by: { $0.width < $1.width }) else { return false }
-        let x = frame.width > 80 ? frame.maxX - 62 : frame.midX
+        let x = frame.maxX - min(frame.width, frame.height) / 2
+        print("CMUX_GRID_EDGES done frame=\(frame) tap x=\(x)")
         tap(app, CGRect(x: x, y: frame.midY, width: 0, height: 0))
         return true
     }
