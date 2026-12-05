@@ -1505,6 +1505,8 @@ final class ChatRowLookup {
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
         case .worked(let line):
             hasher.combine(line.open)
+        case .prompt:
+            hasher.combine(disclosures.isOpen(PromptFold.key(rowID: row.id)))
         case .chiefContext:
             hasher.combine(disclosures.isOpen("chiefContext-\(row.id)"))
         case .whoElse(let id, _):
@@ -1681,6 +1683,7 @@ extension ChatRow {
         case .actions: "actions"
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
+        case .notice: "notice"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
         }
@@ -1723,9 +1726,11 @@ extension ChatRow {
         case .sessionStart: return 46
         case .chiefContext: return 24
         case .prompt(let text, let attachments, _, _):
-            // A reply's leading quote draws as its own block, 6 above the reply (UserBubble).
+            // A reply's leading quote draws as its own block, 6 above the reply (UserBubble). Past
+            // twenty lines it opens folded on them, with Show more (`PromptFold`).
             let drawn = NextStepAsk.replyQuote(text).map { (lines($0.quote) + lines($0.body)) * perLine + 6 } ?? lines(text) * perLine
-            return drawn + 22 + (attachments.isEmpty ? 0 : 156)
+            let folded = PromptFold.isLong(lines(text)) ? CGFloat(PromptFold.lines) * perLine + PromptFold.rowHeight : drawn
+            return folded + 22 + (attachments.isEmpty ? 0 : 156)
         case .incoming(let incoming, let attachments, _):
             return (incoming.messages.count == 1 ? 46 + lines(incoming.text) * perLine : 46 + CGFloat(incoming.messages.count) * 40)
                 + (attachments.isEmpty ? 0 : 156)
@@ -1746,6 +1751,8 @@ extension ChatRow {
             case .rule: return 9
             }
         case .thought, .tool, .toolGroup, .working: return 32
+        // One tool-row line; a long host line wraps.
+        case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
         // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
         // when the answer follows. A third of a point off per line moved every row under it as each came
         // in (40 answer-only turns, one "Worked for" each).

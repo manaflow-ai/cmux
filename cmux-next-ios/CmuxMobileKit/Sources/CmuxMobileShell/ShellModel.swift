@@ -95,7 +95,7 @@ final class ShellModel {
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
     var toast: CmuxMobileToast?
-    var editingTeam: Team?
+    var editingTeam: Team? { didSet { updateTerminalsCovered() } }
     /// Live data (signed in for real with a `cmux-mobile-api` base URL); nil in mock mode.
     /// The same load is retried from Workspaces; mock recovery reloads its fixture.
     func retryWorkspaces() async {
@@ -127,9 +127,11 @@ final class ShellModel {
     /// and pages on its demo Mac, no live link (`AppStore.loadReviewDemo`).
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
-    var invitingTeam: Team?
+    var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
     var isFetchingInvite = false
-    var shareURL: ShareItem?
+    var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
+    /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
+    var machineInviteShown = false { didSet { updateTerminalsCovered() } }
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
@@ -137,9 +139,18 @@ final class ShellModel {
             // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
             if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
             if cloudChats == nil { cloudMacID = nil }
+            updateTerminalsCovered()
         }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
+
+    /// A sheet or alert of the shell over every page gives the terminals' sizes back to their
+    /// Macs (PROTOCOL.md, "Terminal size claims"). Connected Devices is the one sheet that keeps
+    /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
+    private func updateTerminalsCovered() {
+        terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
+            || cloudChats != nil || machineInviteShown
+    }
 
     struct CloudChatsPresentation: Identifiable {
         let id = UUID()
@@ -256,6 +267,17 @@ final class ShellModel {
                 return team
             }
         }
+        // `-cmux-mobile-mock-macs-offline YES`: every Mac of every team is offline (Workspaces'
+        // "Your Macs are offline"); `-cmux-mobile-mock-no-workspaces YES`: no row is kept, so the
+        // list has nothing to show (WorkspacesOfflineOnceUITests).
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-macs-offline") {
+            store.teams = store.teams.map { team in
+                var team = team
+                team.macs = team.macs.map { mac in var mac = mac; mac.isOnline = false; return mac }
+                return team
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."
@@ -825,6 +847,8 @@ final class ShellModel {
         case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
+        // The focused Mac is offline: the moon "Offline · Retry" pill.
+        case "mac-offline"?: return .macOffline("Mac Studio")
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
         case "pairing-reset"?: return .waitingForPairingAfterNewKeys(on: "Mac Studio")
         case "signed-out"?: return .signedOut
@@ -850,7 +874,7 @@ final class ShellModel {
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" { return true }
+        if Self.bannerDemo == "signed-out" || Self.bannerDemo == "mac-offline" { return true }
         #endif
         return live != nil
     }
