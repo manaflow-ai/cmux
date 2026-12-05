@@ -189,6 +189,39 @@ fn a_target_refusing_a_bundle_file_reads_as_an_outdated_machine() {
 }
 
 #[test]
+fn an_older_target_refusing_the_chat_by_a_changed_rule_reads_as_an_outdated_machine() {
+    let refused = |message: &str| CallError::Refused {
+        code: "agent_transfer.refused".into(),
+        message: message.into(),
+        details: Value::Null,
+    };
+    // The 2026-12-03 refusal (its profile renamed), from a machine on a build before cmux#73327.
+    let raw = "acpmux refused the request: transfer.harness: agent \"claude-router\" is not \
+               configured here: this machine needs a harness profile named \"claude-router\" (a \
+               `harnesses` entry in its acpmux config) before the chat can move to it";
+    let failed = Failed::call("target", &refused(raw)).judged_by_age(|| true);
+    assert_eq!(failed.code, super::super::machine_gate::OUTDATED);
+    assert_eq!(failed.side, Some("target"));
+    assert!(failed.error.contains("claude-router") && failed.error.contains("update it"));
+    // A target of this build or newer refuses by today's rule: its own words, no update.
+    let current = Failed::call("target", &refused(raw)).judged_by_age(|| false);
+    assert_eq!(current.code, "agent_transfer.refused");
+    assert_eq!(current.side, None);
+    // A refusal of the chat's state never asks the target's age: updating would not change it.
+    let asked = std::cell::Cell::new(false);
+    let exists = refused("acpmux refused the request: transfer.exists: the chat is here already");
+    let state = Failed::call("target", &exists).judged_by_age(|| {
+        asked.set(true);
+        true
+    });
+    assert_eq!(state.code, "agent_transfer.refused");
+    assert!(!asked.get(), "a state refusal asked the machine's age");
+    // An unreachable target is not outdated.
+    let lost = Failed::call("target", &CallError::Lost("closed".into())).judged_by_age(|| true);
+    assert_eq!(lost.code, "target_unreachable");
+}
+
+#[test]
 fn tool_wait_is_off_unless_asked() {
     assert!(parsed(&[]).is_some_and(|a| a.tool_wait.is_none()));
     let asked = parsed(&["--tool-wait", "900"]).and_then(|a| a.tool_wait);

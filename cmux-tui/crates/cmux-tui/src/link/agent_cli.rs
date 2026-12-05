@@ -1259,7 +1259,7 @@ fn up_to_finish(
     }
     let received = target.call("agent-transfer-receive", params, CALL_TIMEOUT);
     clock.lap("receive");
-    let received = received.map_err(target_failed)?;
+    let received = received.map_err(|e| target_failed(e).judged_against(&args.to))?;
     let receive_id = received["receive_id"]
         .as_str()
         .filter(|id| !id.is_empty())
