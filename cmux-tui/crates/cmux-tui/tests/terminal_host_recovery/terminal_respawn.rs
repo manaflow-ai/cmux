@@ -498,6 +498,59 @@ fn a_respawned_terminal_resumes_its_agent_session() {
     assert_eq!(lines.first().map(|line| line["prefilled"].clone()), Some("harness".into()));
 }
 
+/// c-slow. After a reboot every tab's shell starts at once on a loaded Mac,
+/// and startup files that run a job hold the terminal for seconds before the
+/// first prompt (a1488, 2026-12-05: two agy tabs came back with only the
+/// marker line, `not_typed` / `shell_not_foreground`). The resume waits for
+/// the shell's own prompt instead of giving up at the first quiet moment.
+#[cfg(unix)]
+#[test]
+fn a_respawned_terminal_resumes_its_agent_after_slow_shell_startup() {
+    let _exclusive = exclusive_process_test();
+    let mut harness = respawn_harness_unstarted("respawn-agent-slow-startup");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let bin_dir = harness.dir.join("agent-bin");
+        fs::create_dir_all(&bin_dir).expect("agent bin dir");
+        let claude = bin_dir.join("claude");
+        fs::write(&claude, "#!/bin/sh\necho \"resumed:$*\"\nsleep 600\n").expect("write claude");
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let home = harness.dir.join("slow-home");
+        fs::create_dir_all(&home).expect("home");
+        // Output first, then a job that holds the terminal, then the prompt.
+        let rc = "printf 'startup-begin\\n'; sleep 3; printf 'startup-end\\n'\n";
+        for file in [".bashrc", ".zshrc"] {
+            fs::write(home.join(file), rc).expect("write startup file");
+        }
+        let path = std::env::var("PATH").unwrap_or_default();
+        harness.extra_env.extend([
+            (
+                "CMUX_NEXT_CONFIG_FILE".to_string(),
+                harness.dir.join("cmux-next.json").display().to_string(),
+            ),
+            ("PATH".to_string(), format!("{}:{path}", bin_dir.display())),
+            ("HOME".to_string(), home.display().to_string()),
+        ]);
+    }
+    harness.restart();
+    let (terminal_id, surface) = respawn_after_agent_start(&harness, "agent-slow");
+    let resumed = |text: &str| {
+        let compact = text.split_whitespace().collect::<String>();
+        compact.rsplit_once("resumed:").is_some_and(|(_, args)| args.contains("--resumeabc-123"))
+    };
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(30));
+    while !resumed(&screen(&harness, surface)) {
+        assert!(
+            Instant::now() < deadline,
+            "the resume did not run after a slow startup: {} (respawn lines: {:?})",
+            screen(&harness, surface),
+            respawn_lines(&harness, &terminal_id)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(screen(&harness, surface).contains("startup-end"), "{}", screen(&harness, surface));
+}
+
 /// c0. With "Resume Agents After Restart" off nothing runs or is typed:
 /// the marker line shows the resume command.
 #[cfg(unix)]

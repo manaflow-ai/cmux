@@ -310,3 +310,114 @@ fn a_hookless_agy_session_is_kept_after_it_ends_until_the_next_command() {
         agent.is_none()
     });
 }
+
+/// An agent that agy runs as a tool inside its own tab (`claude -p` with a
+/// different session, a1488, 2026-12-05): it inherits the tab's terminal id,
+/// so its hooks report to the same terminal. Its start and end must not
+/// replace or clear agy's conversation in the relaunch record: before, the
+/// nested run's `SessionEnd` cleared the record, and after the Mac died the
+/// tab came back as a bare shell ("previous process ended").
+#[cfg(unix)]
+#[test]
+fn a_nested_agent_run_inside_agy_keeps_agy_resumable() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const NESTED: &str = "3f2d2c03-5905-4cd1-8767-d76e08edb2ca";
+    let _exclusive = exclusive_process_test();
+    let mut harness = respawn_harness_unstarted("respawn-agy-nested");
+    let home = harness.dir.join("agy-home");
+    write_conversation(&home, "Gemini 4 Carbon (Low)", "Gemini 4 Neon (XHigh)");
+    let bin_dir = harness.dir.join("agent-bin");
+    fs::create_dir_all(&bin_dir).expect("agent bin dir");
+    let path = std::env::var("PATH").unwrap_or_default();
+    harness.extra_env.extend([
+        ("PATH".to_string(), format!("{}:{path}", bin_dir.display())),
+        ("HOME".to_string(), home.display().to_string()),
+    ]);
+    harness.restart();
+    let name = "agy-nested";
+    let (terminal_id, incarnation, surface) = start_default_shell(&harness, name);
+    let public_id = tab_named(&harness, name)["terminal_resource_id"]
+        .as_str()
+        .expect("tab has no public terminal id")
+        .to_string();
+    let hook = |harness_name: &str, event: &str, body: &str| {
+        format!(
+            "printf '%s\\n' '{body}' | CMUX_TUI_SOCKET='{socket}' \
+             CMUX_TUI_TERMINAL_ID='{public_id}' '{bin}' __agent-hook {harness_name} {event}\n",
+            socket = harness.socket.display(),
+            bin = bin(),
+        )
+    };
+    let claude = |event: &str| {
+        hook(
+            "claude",
+            event,
+            &format!(
+                "{{\"session_id\":\"{NESTED}\",\"hook_event_name\":\"{event}\",\"cwd\":\"/\"}}"
+            ),
+        )
+    };
+    // agy reports its session, then runs a non-interactive claude as a tool
+    // (its own hooks: a start, a turn and an end), and keeps running.
+    let agy = format!(
+        "#!/bin/sh\n\
+         case \" $* \" in *' --conversation '*) echo \"resumed:$*\"; exec sleep 600;; esac\n\
+         {agy_start}\
+         echo agy-running\n\
+         read step\n\
+         {nested_start}{nested_prompt}{nested_stop}{nested_end}\
+         echo nested-done\n\
+         sleep 600\n",
+        agy_start = hook(
+            "antigravity",
+            "SessionStart",
+            &format!("{{\"conversation_id\":\"{AGY_SESSION}\"}}")
+        ),
+        nested_start = claude("SessionStart"),
+        nested_prompt = claude("UserPromptSubmit"),
+        nested_stop = claude("Stop"),
+        nested_end = claude("SessionEnd"),
+    );
+    let agy_path = bin_dir.join("agy");
+    fs::write(&agy_path, agy).expect("write agy");
+    fs::set_permissions(&agy_path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    send_line(&harness.socket, surface, "agy --dangerously-skip-permissions");
+    wait_for_screen(&harness.socket, surface, "agy-running");
+    wait_for_relaunch_agent(&harness, &terminal_id, "agy's conversation", |agent| {
+        agent.is_some_and(|agent| agent.contains(AGY_SESSION) && agent.contains("antigravity"))
+    });
+
+    send_line(&harness.socket, surface, "go");
+    wait_for_screen(&harness.socket, surface, "nested-done");
+    // Every nested hook has been applied once the record has settled; it
+    // must still name agy's conversation, with agy's flags.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let agent = relaunch_agent(&harness, &terminal_id);
+        assert!(
+            agent.as_deref().is_some_and(|agent| agent.contains(AGY_SESSION)
+                && agent.contains("--dangerously-skip-permissions")
+                && !agent.contains(NESTED)),
+            "a nested claude run replaced or cleared agy's record: {agent:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    kill_current_shell_and_host(&harness, &terminal_id);
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    let after = tab_named(&harness, name)["surface"].as_u64().expect("surface");
+    let compact = |text: &str| text.split_whitespace().collect::<String>();
+    let expected = format!(
+        "resumed:--conversation{AGY_SESSION}--modelGemini4Neon(XHigh)--dangerously-skip-permissions"
+    );
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    while !compact(&screen(&harness, after)).contains(&expected) {
+        assert!(
+            Instant::now() < deadline,
+            "agy did not resume after a nested agent ran in its tab: {}",
+            screen(&harness, after)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tab_named(&harness, name)["terminal_id"], terminal_id.as_str());
+}
