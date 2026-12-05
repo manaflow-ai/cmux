@@ -313,14 +313,4 @@ extension LayoutScreen {
         if old.zoomed != zoomed { return "zoom" }
         return panes.count > old.panes.count ? "split" : panes.count < old.panes.count ? "close" : "reflow"
     }
-
-    /// The screen's columns as the focus topology carries them, by id: a screen of splits is one column with the
-    /// screen's id. Each pane's close sibling (close-focus.md, the pane rule's second step) comes from the column's
-    /// `root`: the daemon's `close_sibling` reads it, for a column with rows the compat chain, not a row's tree.
-    public var closeColumns: [(id: String, panes: [String], siblings: [String: String])] {
-        switch layout {
-        case .splits(let root): [(id: id.rawValue, panes: root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: root))]
-        case .columns: layout.visualColumns.map { (id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: $0.root)) }
-        }
-    }
 }
