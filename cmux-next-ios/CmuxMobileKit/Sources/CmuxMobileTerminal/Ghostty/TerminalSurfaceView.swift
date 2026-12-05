@@ -838,7 +838,11 @@ final class TerminalSurfaceView: UIView {
 
     // MARK: Responder
 
-    override var canBecomeFirstResponder: Bool { true }
+    /// The find bar is closing with the keyboard the person lowered (`TerminalFindController.lower`):
+    /// the system offers the keyboard back to this view, which had it before the bar.
+    var refusesFocus = false
+
+    override var canBecomeFirstResponder: Bool { !refusesFocus }
 
     @discardableResult
     override func becomeFirstResponder() -> Bool {

@@ -3367,6 +3367,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         copyMode.exit()
         selection.clear()
         tuiSelection.clear()
+        surface.refusesFocus = false
         finder.present(terminalHadFocus: surface.isFirstResponder)
     }
 
@@ -3402,12 +3403,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         finder.ended = { [weak self] restoreFocus in
             if restoreFocus { self?.focusTerminal() }
         }
+        finder.willLower = { [weak self] in self?.surface.refusesFocus = true }
         finder.keyboardLowered = { [weak self] in
-            // The system hands the keyboard back to the field that had it before the bar: the
-            // keyboard the person lowered came up again.
-            self?.hideKeyboard()
-            Task { @MainActor in self?.hideKeyboard() }
+            // After this turn of the run loop: the system's hand-back of the keyboard is over.
+            Task { @MainActor in
+                guard let self else { return }
+                surface.refusesFocus = false
+                // Another field of the page took it (the composer): down, as the person asked.
+                view.endEditing(true)
+            }
         }
+    }
     }
 
     /// Scrolls the shell so `match` shows, a third of the way down the rows, unless it
@@ -3758,6 +3764,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // shown (live neighbours) sees every keyboard: one an agent chat raised made it hide "its"
         // keyboard from inside a SwiftUI update, which ended the chat's editing and hung the app
         // (I36, 2026-12-04).
+        // Under the find bar the keyboard is the bar's: the bar goes with it, in one motion.
+        if finder.lower() { return }
         view.endEditing(true)
     }
 

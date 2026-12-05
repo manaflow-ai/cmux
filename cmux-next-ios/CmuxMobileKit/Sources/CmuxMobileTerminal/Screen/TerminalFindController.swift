@@ -49,6 +49,7 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
     func present(terminalHadFocus: Bool) {
         guard let interaction else { return }
         if !interaction.isFindNavigatorVisible {
+            lowered = false
             restoreFocus = terminalHadFocus
             presentedAt = CACurrentMediaTime()
         }
@@ -79,14 +80,28 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         if visibleHeight >= Self.softKeyboardAtLeast { return hadSoftKeyboard = true }
         // A keyboard that dips as the bar's field takes it from the terminal comes straight back.
         guard hadSoftKeyboard, CACurrentMediaTime() - presentedAt > Self.settles else { return }
+        // A keyboard dragged down (the rows' interactive dismissal): no call of ours lowered it.
+        lower()
+    }
+
+    /// The person lowers the keyboard while the bar is up (the key row's keyboard key, a drag):
+    /// the bar is closed as its own Done closes it, which takes the bar and its keyboard down in
+    /// the system's one animation, and the keyboard stays down after (`willLower`, `keyboardLowered`).
+    /// Returns false when no bar is up.
+    @discardableResult
+    func lower() -> Bool {
+        guard isActive, !lowered else { return lowered }
         hadSoftKeyboard = false
-        // The terminal does not take the keyboard back: the person just lowered it.
         restoreFocus = false
         lowered = true
-        // Now, inside the keyboard's own move: the bar leaves with the keyboard, in one motion
-        // (dismissed after the move, it slid to the bottom of the screen first, then went).
+        willLower()
         interaction?.dismissFindNavigator()
+        return true
     }
+
+    /// The bar is about to close with the keyboard: the system gives the keyboard back to the
+    /// view that had it before the bar, which must refuse it.
+    var willLower: () -> Void = {}
 
     /// When the bar was last asked for, and how long its keyboard takes to settle under it.
     private var presentedAt: CFTimeInterval = 0
