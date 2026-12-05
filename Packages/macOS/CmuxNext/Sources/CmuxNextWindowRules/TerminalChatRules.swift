@@ -3,7 +3,8 @@ import Foundation
 /// Toggle Terminal and Chat's rules of a hand-off that read only what the app passes in (the handler is the app's
 /// `TerminalChatHandler`). The route itself is Rust's (cmux-window-rules `tabs::terminal_chat_toggle`), and these go
 /// there with the next change of its wire types.
-public nonisolated enum TerminalChatRules {
+public nonisolated struct TerminalChatRules {
+    public nonisolated init() {}
     /// acpmux's reason for an agent it did not end because it still runs a process it started (`hub/terminal_owner.rs`).
     public static let worksBelow = "terminal.works_below"
     /// acpmux's reason for a take over by a chat that already runs its conversation (`hub/watch.rs`).
