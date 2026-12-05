@@ -21,6 +21,14 @@ from pathlib import Path
 from node_runtime import ensure_node_on_path
 
 
+def short_socket_path() -> str:
+    """A unix socket path under /tmp: bind() refuses a path over ~104 bytes (macOS) or 108 (Linux), and a CI
+    runner's TMPDIR plus a TemporaryDirectory name overruns that ("OSError: AF_UNIX path too long", main CI, 2026-12-04)."""
+    directory = tempfile.mkdtemp(prefix="cw-", dir="/tmp")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    return os.path.join(directory, "cmux.sock")
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_WRAPPER = ROOT / "Resources" / "bin" / "cmux-claude-wrapper"
 CLIENT_POLICY = ROOT / "skills" / "cmux-cua" / "client-policy.sh"
@@ -308,7 +316,7 @@ def run_wrapper(
         real_launch_argv_b64_log = tmp / "real-launch-argv-b64.log"
         hook_cmux_bin_log = tmp / "hook-cmux-bin.log"
         cmux_log = tmp / "cmux.log"
-        socket_path = str(tmp / "cmux.sock")
+        socket_path = short_socket_path()
 
         make_executable(
             real_dir / "claude",
@@ -565,7 +573,7 @@ def run_wrapper_terminal_env_probe(
 
         env_log = tmp / "real-env.log"
         args_log = tmp / "real-args.log"
-        socket_path = str(tmp / "cmux.sock")
+        socket_path = short_socket_path()
         fingerprint_env = {
             "CMUX_BUNDLE_ID": "com.cmuxterm.app.debug.envprobe",
             "CMUX_BUNDLED_CLI_PATH": str(wrapper_dir / "cmux"),
@@ -697,7 +705,7 @@ def run_wrapper_auth_env(
 
         auth_env_log = tmp / "auth-env.log"
         args_log = tmp / "args.log"
-        socket_path = str(tmp / "cmux.sock")
+        socket_path = short_socket_path()
 
         make_executable(
             real_dir / "claude",
