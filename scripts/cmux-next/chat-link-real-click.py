@@ -15,7 +15,7 @@ Each link's screen point is its page point (debug.page hover) plus the chat page
 (debug.pane_chrome) plus the window's place on screen (cua-driver list_windows). A real pointer move there must
 put the link under the pointer (`:hover`) before the click, so a wrong point fails as such, never as a dead link.
 
-Usage (nx-remote --needs input --app-from-fleet cmux --tag T --ref SHA):
+Usage (nx-remote --needs input --app-from-fleet cmux --tag T --ref SHA, or a job that builds the tag first):
   chat-link-real-click.py --app "$NX_APP" --tag "$NX_APP_TAG" --out "$NX_ARTIFACTS/proof"
 Exit 0 only when every check passes. OUT gets clip.mov (the window, clicks shown), stills and results.json.
 """
@@ -280,7 +280,8 @@ finally:
         try:
             app.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            print("the app did not quit in 60 s; NX_APP_STOP ends it", flush=True)
+            print("the app did not quit in 60 s; ending the process this script started", flush=True)
+            app.terminate()
 failed = [r["check"] for r in results if not r["ok"]]
 print("RESULT pass=%d fail=%d %s" % (len(results) - len(failed), len(failed), "; ".join(failed)), flush=True)
 sys.exit(1 if failed else 0)
