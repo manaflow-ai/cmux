@@ -1126,7 +1126,10 @@ channel its own SCTP stream:
   refusals) first, then input-lane frames, then bulk data round robin
   across channels, one 16 KiB frame per turn. A channel may queue 256 KiB
   before its sender waits, so a flood cannot build a long backlog in front
-  of the link.
+  of the link. The peer's `close` of a channel drops what that channel still
+  has queued on this side: the peer discards it anyway, and a terminal the
+  phone gave up on a slow link to attach again otherwise shared the link with
+  its old backlog until it drained (2026-12-04, T12).
 - **Use.** The app sends terminal keystrokes (`send`) on a `daemon` channel
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
@@ -2019,6 +2022,32 @@ Nothing here changes the wire; it is how a phone keeps a dial short.
 - `cmux-mobile-host` reconnects a socket that was up for 20 s or more 150 ms after
   it drops (a Worker deploy resets every socket), instead of 1 s.
 
+## A Mac that is still starting (`mac-starting`; added 2026-12-04, backward compatible)
+
+The cold Mac app: cmux NEXT launched at login with no window, or the first launch after a reboot. Its
+cmux-tui daemon restores the Mac's workspaces before it answers (seconds, minutes for a large session).
+
+- The Mac app starts `cmux-mobile-host` at once, on the daemon socket the last launch used
+  (`DaemonSocketMemory`), instead of after its daemon connects. Phones see the Mac online and link to it
+  while the daemon still starts. No window opens and nothing takes focus: hostd is a child process the
+  app already runs.
+- The app tells hostd its daemon's state on stdin, first before any other line and again on each change:
+  `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}` (the app's restore progress
+  arrives every 5 s while the daemon restores). hostd that never hears it (an older app) is `ready`.
+- A phone's `daemon` channel for the app's own session waits in hostd until `ready`, and gets each state
+  meanwhile as a daemon event line before anything else on the channel:
+  `{"event":"mac-starting","state":"starting"|"restoring","waited_ms":N}`. Then the channel splices to the
+  daemon as usual and the phone's setup batch (written into the channel meanwhile) is answered in order.
+  With no new word from the app for 120 s hostd refuses the channel `unavailable` ("cmux on this Mac did
+  not finish starting"); the phone's list retries by itself.
+- The phone's list deadline becomes 135 s from each event (hostd's bound and a margin). Once the wait has
+  lasted the shared quiet bound (10 s, `QuietStatusGate`) the phone says "Starting cmux on <Mac>…" or
+  "Restoring workspaces on <Mac>…" over its placeholder or last-known rows; a Mac that answers sooner
+  changes nothing on screen. A phone that does not know the event reads it as an unknown event and
+  ignores it; its 10 s deadline then applies as before.
+- hostd's terminal push watch and its machine link socket wait for `ready` too (the socket's folder is the
+  daemon's). When the daemon answers on another socket than the last launch's, the app restarts hostd on it.
+
 ## One link per Mac (phone)
 
 Nothing here changes the wire. A phone holds one link per Mac at once, so the
@@ -2211,7 +2240,13 @@ reads the same three variables; `cmux-mobile-dial` takes `--proxy-only` and
 
 ## Terminal size claims
 
-**Projection (2026-11-12, the default).** The phone keeps a VT model of the
+**Not in the shipped app (2026-12-04).** The iPhone app was reset to its
+2026-11-22 state (#73277), which has no projecting session: the phone claims
+its grid for every terminal it shows, as described from "When the phone shows
+a Mac terminal" below. The projection paragraphs that follow describe #49901
+and are kept for when it returns.
+
+**Projection (2026-11-12).** The phone keeps a VT model of the
 Mac terminal at the Mac's grid, fed the attach stream's bytes
 (`cmux-terminal-projection`, `TerminalProjectingSession`), and re-wraps its
 primary screen (a shell, an inline TUI such as Claude Code) at the phone's
@@ -2324,7 +2359,26 @@ Mechanisms, phone first, then the Mac:
   `size-lease-v1`, every 15 s and 45 s. A same-size `resize-surface` renews
   the lease and never resizes the PTY, and a refresh goes out at once, never
   behind an unanswered request, so a slow link does not let the lease run
-  out while the phone is on screen. With the short lease, a phone that went
+  out while the phone is on screen. hostd forwards a terminal view's requests
+  (`attach-surface`, `resize-surface`, `release-surface-size`,
+  `note-size-activity`, `ping`) in order without waiting for the answer to the
+  one before (their answers come back behind the terminal's output), and they
+  leave its workspace cache alone (2026-12-04, T12: renewals that waited for
+  those answers reached the daemon tens of seconds apart under an agent CLI's
+  output on a slow link, the lease lapsed while the phone showed the terminal,
+  and the Mac pane flipped between the two grids). When the daemon retired the
+  attach (`overflow`: its stream fell behind, or a refresh answered
+  `outcome: superseded`, which renews nothing), the phone attaches again at
+  once with its size. A refresh still unanswered after 2 s starts the attach
+  channel's liveness check as an unanswered key does (a `ping`, and a reattach
+  when that goes unanswered for 2 s more): its answer rides behind the
+  terminal's output, so the screen is at least that far behind. Without it, on
+  a link slower than an agent CLI's output the phone drew a backlog tens of
+  seconds old, hostd's queues filled until it stopped reading the daemon, the
+  daemon dropped that connection (its slow request log reads `client_gone`),
+  and the Mac pane went back to its own grid 8 s after the last renewal the
+  daemon took (measured with a real daemon: `terminal_view_requests.rs`,
+  `e2e_real_daemon_agy_replay_timeline`). With the short lease, a phone that went
   away without a release (suspended before it left, a dead link, a crash)
   gives the Mac its grid back within 8 s; a connection that
   ended without releasing ends the departed-view hold its own departure set
@@ -2348,7 +2402,11 @@ Mechanisms, phone first, then the Mac:
   closes the daemon socket, when: the phone closed the `daemon` channel (a
   `close` frame); the owner removed the phone (link closed `removed`); hostd
   exits (stdin ends or SIGTERM: iPhone connections turned off, the app
-  quitting). A link that timed out or failed keeps the hold.
+  quitting). A link that timed out or failed keeps the hold, and so does a
+  channel the phone closes to attach again (close code `reattach`: its
+  liveness check gave up, an attach failed or is retried, a resync) or whose
+  write timed out (`timeout`): the next attach carries the same size into the
+  hold, so a reconnect never resizes the Mac pane (2026-12-04, T12).
 - **Link keepalive.** A dead link closes 15-35 s after its last frame
   ("Link"); the daemon socket closes with it.
 
@@ -2370,6 +2428,7 @@ release and the daemon's size lease (8 s under `size-lease-v2`).
 | Force quit, killed by iOS while foreground | no release; lease ends (or keepalive + hold, capped by the lease) | 8 s (45 s under `size-lease-v1`) |
 | Killed by iOS in the background | already released on entering it | one round trip |
 | Link drop: network loss, roaming | keepalive closes the socket; hold capped by the lease | 8 s (45 s under `size-lease-v1`); a reattach inside it keeps the phone's grid, and a later one never draws the Mac's grid first |
+| The phone gives up a silent or failed attach channel and attaches again | close code `reattach`: hostd keeps the hold; the new attach carries the same size | no change |
 | Transport switch | link redialled; hold; reattach finds the grid | no change if it reattaches within 8 s (30 s under `size-lease-v1`); else the Mac's grid until it does |
 | Mac host (hostd) restarts: SIGTERM | hostd releases before exit | 0.7 s |
 | hostd crashes or is killed (SIGKILL) | socket closes; hold capped by the lease | 8 s (45 s under `size-lease-v1`) |

@@ -1200,6 +1200,9 @@ public final class AgentPaneModel {
         transport.replacements.endSandbox()
     }
 
+    /// Leaves the New Tab page in place (e.g. onboarding replay promoting the composer into a chat).
+    public func leaveNewTab() { newTab = nil }
+
     /// The page's chat became session `id` (it started, or the quick panel moved it); no longer a new tab page.
     func adoptSession(_ id: String) {
         guard id != sessionId else { return }
