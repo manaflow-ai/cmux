@@ -1752,6 +1752,29 @@ Policy: the `daemon` lane adds `notification-reply` with only `notification`,
 over-long text); hostd's mailbox applies a reply through the same policy as a
 link request.
 
+## Why a Mac is offline (`going_offline`, 2026-12-04): no trust change
+
+The Mac says on its own signaling socket why it goes offline (`quit`,
+`sleep`, `connections_off`, `signed_out`; PROTOCOL.md "Why a Mac is
+offline"), and the user's phones list it. This opens no path to the Mac and
+changes no policy:
+
+- It is service metadata, not a link service: no phone reaches anything on
+  the Mac with it, and hostd accepts nothing new from a phone.
+- Only a Mac's own socket may say it (a phone's is refused), and the hub
+  keeps it in that Mac's row of the user's own hub, the same place as
+  `online` and `lastSeenAt`. Only that user's own sockets and routes list it;
+  teammates never see each other's Macs (0.10.0), so nobody else learns when
+  this Mac sleeps or quits.
+- The hub keeps only one of four fixed words and the time; anything else is
+  kept as nothing, so no text from a Mac reaches a phone through it.
+- A Mac that does not say why (a crash, a lost network, an older build) is
+  listed as before. Nothing is inferred: phones say "asleep" only when the
+  Mac said so.
+- No power default changes: nothing over the internet wakes a sleeping Mac.
+  `KeepAwakeService` holds idle sleep off only while connections are allowed
+  and a phone is paired, as before.
+
 ## Decisions for the person
 
 - Agent chats from the phone in the person's workspaces: acpmux lets a phone
