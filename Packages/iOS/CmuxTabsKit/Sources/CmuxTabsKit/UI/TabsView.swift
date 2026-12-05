@@ -75,6 +75,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
     /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
+    /// The tab on screen when the strip parked on the New Tab chip. The strip shows the chip only
+    /// while that tab is still active: the tab a pick makes takes the strip in the same update as
+    /// its chip is inserted, so the row never jumps to the chip's new place and back (I24).
+    @State private var parkedOver: TabsKitTab.ID?
     /// The New Tab chip's menu is open.
     @State private var newTabMenuOpen = false
     /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
@@ -500,7 +504,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A live page's context: the active tab's, or for a page beside it the same, not interactive.
     private func contentContext(for id: TabsKitTab.ID) -> TabsKitContentContext {
         var context = contentContext
-        if id != activeID { context.isInteractive = false }
+        if id != activeID {
+            context.isInteractive = false
+            context.isActivePage = false
+        }
         return context
     }
 
@@ -520,6 +527,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             })
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
+        context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
         context.onBeginAddressEditing = { self.beginEditing() }
         context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
         return context
@@ -1157,6 +1165,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             }
@@ -1170,7 +1179,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     /// The entry the strip rests on: the New Tab chip while it is picked, else the active tab.
-    private var stripShownID: String? { parkedOnNewTab ? PagedTabStrip.newTabID : activeID }
+    private var stripShownID: String? { parkedOnNewTab && parkedOver == activeID ? PagedTabStrip.newTabID : activeID }
 
     /// A swipe past the last tab rolls onto the New Tab chip, which opens its menu
     /// (`TabsKitDevSwitch.newTabMenuKey`).
@@ -1262,6 +1271,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// tab became active, the grid is opening, or the menu was dismissed).
     private func leaveNewTabPage() {
         parkedOnNewTab = false
+        parkedOver = nil
         newTabMenuOpen = false
         StripProbe.shared?.keptID = nil
     }
@@ -1314,6 +1324,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // is built for the landing (the menu's rows are the source's options).
                 StripProbe.shared?.keptID = activeTab?.viewID ?? activeID
                 endStripSwipe()
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             case .newTab:

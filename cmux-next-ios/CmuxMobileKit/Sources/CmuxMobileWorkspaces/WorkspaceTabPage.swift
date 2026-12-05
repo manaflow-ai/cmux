@@ -17,8 +17,13 @@ struct WorkspaceTabPage: View {
     let source: WorkspaceTabsSource
     let tabID: String
     let context: TabsKitContentContext
+    /// The Terminal and Chat toggle: read so turning it off while a chat face shows gives the
+    /// terminal its size claim back (`coversTerminal` reads the same key, `TerminalChatPage`).
+    @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
+    private var chatToggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
 
     var body: some View {
+        let _ = chatToggleOn
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
@@ -106,7 +111,7 @@ struct WorkspaceTabPage: View {
     /// Shell Here, as the Mac's status line does (Aziz, 2026-12-03: "get rid of this shell
     /// completed completely, I should never see this").
     private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-        source.terminal.page(for: tab, in: workspace, context: terminalContext(tab))
+        source.terminal.page(for: tab, in: workspace, context: terminalContext(tab, workspace))
     }
 
     /// A card's space under its newest turn: the page's own at rest, above the composer
@@ -117,7 +122,7 @@ struct WorkspaceTabPage: View {
         surface.restingTranscriptBottomInset
     }
 
-    private func terminalContext(_ tab: WorkspaceTab) -> TerminalTabContext {
+    private func terminalContext(_ tab: WorkspaceTab, _ workspace: Workspace) -> TerminalTabContext {
         let context = context
         let tabID = tabID
         let ended = source.showsEndedShell(tab)
@@ -130,11 +135,17 @@ struct WorkspaceTabPage: View {
                 await source.restartShell(tabID)
             }
         }
-        return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
-                                  isZoomGestureActive: context.isZoomGestureActive,
-                                  reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } },
-                                  shellEnded: ended, restartShell: restart)
+        var terminal = TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
+                                          isZoomGestureActive: context.isZoomGestureActive,
+                                          reportScroll: { context.reportScroll(fingerDelta: $0) },
+                                          openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } },
+                                          shellEnded: ended, restartShell: restart)
+        // The terminal's size counts on the Mac only while the person looks at it: not under its
+        // own chat face (it stays built behind it), a sheet, an alert or a quick slide, and a page
+        // beside the active one that was never shown gives up its claim at once.
+        terminal.isCovered = source.coversTerminal(tab, in: workspace) || context.isQuickSliding
+        terminal.isNeighbour = !context.isActivePage
+        return terminal
     }
 }
 #endif

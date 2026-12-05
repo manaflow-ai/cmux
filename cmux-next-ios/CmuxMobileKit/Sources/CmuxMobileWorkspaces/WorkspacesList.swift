@@ -151,11 +151,16 @@ public struct WorkspacesList: View {
             ListApplyProbe.shared.count("ws.inbox.patch", inboxMemo.patches - patches)
         }
         #endif
-        return inboxMemo.inbox(WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
-                                                         workspacesRevision: store.workspacesRevision, query: query,
-                                                         context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
-                                                                                         phases: phases),
-                                                         changedRows: changed))
+        let input = WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,
+                                              workspacesRevision: store.workspacesRevision, query: query,
+                                              context: WorkspaceInbox.Context(pending: store.pendingWorkspaceIDs, seenAt: store.seenAt,
+                                                                              phases: phases),
+                                              changedRows: changed)
+        #if DEBUG
+        return ListApplyProbe.shared.phase("ws.inbox") { inboxMemo.inbox(input) }
+        #else
+        return inboxMemo.inbox(input)
+        #endif
     }
 
     /// The Macs with rows on screen whose list is live, for the connect timeline.
@@ -535,6 +540,15 @@ public struct WorkspacesList: View {
 
     /// Sections and items for the collection, built once per change of their input.
     private func listModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
+        #if DEBUG
+        return ListApplyProbe.shared.phase("ws.model") { memoizedListModel(inbox) }
+        #else
+        return memoizedListModel(inbox)
+        #endif
+    }
+
+    /// The list model: the last one patched in place, or built whole (`listModel`).
+    private func memoizedListModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
         var rights: [String: WorkspaceCreator.MacRights] = [:]
         for mac in macs { rights[mac.id] = creator.rights(onMac: mac.id) }
         // The Macs whose empty groups the model lists (one per Mac group run, not per row).
