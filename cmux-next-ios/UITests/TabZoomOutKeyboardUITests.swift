@@ -7,11 +7,13 @@ import XCTest
 /// a pinch). A pinch that is let go before it commits leaves the person on the page, and the
 /// keyboard a page holds itself stays up.
 ///
-/// Before the fix, a page whose own view holds the keyboard (the Mac's browser streamed into the
+/// Before cmux#74696, a page whose own view holds the keyboard (the Mac's browser streamed into the
 /// tab, a web page's field on this iPhone) kept it up over the grid: nothing on the zoom's way
-/// out took it. The terminal and the agent chat let theirs go on their own (the terminal's page
-/// hides it, the chat's composer row leaves the page), so they are the checks that the shared
-/// exit path changes nothing for them.
+/// out took it. After it, a pinch still brought the terminal's keyboard back over the grid:
+/// UIKit resigned the composer as the pinch started and handed it the keyboard back 70 ms later,
+/// when SwiftUI moved the page's view (a probe of `becomeFirstResponder`, 2026-12-05). The agent
+/// chat's composer row leaves the page as the zoom starts, so it is the check that the shared
+/// exit path changes nothing there.
 ///
 /// Each step prints a `CMUX_ZOOMOUT_KBD` line and attaches the screen.
 ///
@@ -56,13 +58,15 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         }
     }
 
-    /// The terminal (its composer is part of its page): it already let the keyboard go.
+    /// The terminal: its composer is part of its page, and a pinch's start takes its keyboard for a
+    /// moment (UIKit, as the page stops taking touches) and gives it back. On the grid it stays down;
+    /// a pinch let go short of the grid leaves it up on the page.
     @MainActor
     func testTerminal() throws {
         let app = launchWorkspace("ws-terminal-idle")
         let field = app.textViews["terminal.composer.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "the terminal's composer\n\(app.debugDescription)")
-        try zoomOutChecks(app, kind: "terminal", pinchKeepsKeyboard: false) {
+        try zoomOutChecks(app, kind: "terminal") {
             field.tap()
         }
     }
@@ -114,7 +118,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         let gone = waitForKeyboard(app, up: false, timeout: 3)
         log("back", "workspaces", gone)
         shot(app, "back-3-workspaces")
-        XCTAssertTrue(gone, "back: the keyboard stayed up over Workspaces (\(app.keyboards.firstMatch.frame))")
+        XCTAssertTrue(gone, "back: the keyboard stayed up over Workspaces (\(keyboardFrame(app).map { "\($0)" } ?? "gone"))")
     }
 
     // MARK: The checks
@@ -154,7 +158,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         raiseKeyboard(app, kind: kind, step: "cancelled-pinch", raise: raise)
         pinch(app, kind: kind, to: 0.92, duration: 0.2)
         pause(1.2)
-        let stillPage = grid(app) == nil
+        let stillPage = !gridShown(app)
         let keptKeyboard = keyboardUp(app)
         log(kind, "cancelled-pinch page=\(stillPage) keyboard=\(keptKeyboard)", stillPage && (keptKeyboard || !pinchKeepsKeyboard))
         shot(app, "\(kind)-2-cancelled-pinch")
@@ -191,21 +195,37 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         XCTAssertTrue(up, "\(kind) \(step): the keyboard did not come up\n\(app.debugDescription)")
     }
 
-    /// The grid shows, and once its zoom has settled no keyboard is left on screen.
+    /// The grid shows, and once its zoom has settled no keyboard is left on screen. A keyboard that
+    /// goes and comes back (a page taking it again) fails too: the screen is sampled for 3 s from
+    /// the zoom's start, and each sample (keyboard, grid, what holds the keyboard) is attached.
     @MainActor
     private func expectGridWithoutKeyboard(_ app: XCUIApplication, kind: String, step: String) throws {
-        let deadline = Date().addingTimeInterval(10)
-        var done = grid(app)
-        while done == nil, Date() < deadline {
-            pause(0.1)
-            done = grid(app)
+        let start = Date()
+        var samples: [String] = []
+        var opened = false, down = false
+        while Date().timeIntervalSince(start) < 3 || !opened, Date().timeIntervalSince(start) < 10 {
+            opened = gridShown(app)
+            down = !keyboardUp(app)
+            samples.append(String(format: "%.2f s  grid=%@  keyboard=%@  focus=%@", Date().timeIntervalSince(start),
+                                  opened ? "yes" : "no", down ? "down" : "UP", focusHolder(app)))
         }
-        XCTAssertNotNil(done, "\(kind) \(step): the grid did not open\n\(app.debugDescription)")
-        // The zoom (0.35-0.5 s) and the keyboard's own slide down.
-        let gone = waitForKeyboard(app, up: false, timeout: 2.5)
-        log(kind, "\(step) grid keyboard=\(gone ? "down" : "UP \(app.keyboards.firstMatch.frame)")", gone)
+        let trace = XCTAttachment(string: samples.joined(separator: "\n"))
+        trace.name = "zoomout-trace-\(kind)-\(step)"
+        trace.lifetime = .keepAlways
+        add(trace)
+        log(kind, "\(step) grid=\(opened) keyboard=\(down ? "down" : "UP \(keyboardFrame(app).map { "\($0)" } ?? "gone")")", opened && down)
         shot(app, "\(kind)-3-\(step)-grid")
-        XCTAssertTrue(gone, "\(kind) \(step): the keyboard stayed up over the grid (\(app.keyboards.firstMatch.frame))")
+        XCTAssertTrue(opened, "\(kind) \(step): the grid did not open\n\(app.debugDescription)")
+        XCTAssertTrue(down, "\(kind) \(step): the keyboard stayed up over the grid (\(keyboardFrame(app).map { "\($0)" } ?? "gone")); held by \(focusHolder(app))")
+    }
+
+    /// The element that holds the keyboard, as `type identifier` ("none" when none does).
+    @MainActor
+    private func focusHolder(_ app: XCUIApplication) -> String {
+        // A snapshot, not the element: the keyboard can go between a query and its read.
+        guard let holder = try? app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.snapshot()
+        else { return "none" }
+        return "\(holder.elementType.rawValue) \(holder.identifier.isEmpty ? holder.label : holder.identifier)"
     }
 
     /// Back to the page from the grid: Done (bottom right), the way TabZoomFrameTimeUITests taps it.
@@ -215,8 +235,8 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         let frame = done.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.maxX - 24, dy: frame.midY)).tap()
         let deadline = Date().addingTimeInterval(8)
-        while grid(app) != nil, Date() < deadline { pause(0.1) }
-        XCTAssertNil(grid(app), "\(kind): Done did not close the grid\n\(app.debugDescription)")
+        while gridShown(app), Date() < deadline { pause(0.1) }
+        XCTAssertFalse(gridShown(app), "\(kind): Done did not close the grid\n\(app.debugDescription)")
         pause(0.8)
     }
 
@@ -250,13 +270,17 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
     }
 
-    /// The grid's Done in its bottom bar, when the grid is up.
+    /// The grid's Done in its bottom bar, when the grid is up and nothing covers it.
     @MainActor
     private func grid(_ app: XCUIApplication) -> XCUIElement? {
-        let screen = app.windows.firstMatch.frame
-        return app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex.first { e in
-            e.exists && e.isHittable && e.frame.minY > screen.height * 0.8
-        }
+        let done = app.buttons["tabs.overview.done"]
+        return done.exists && done.isHittable ? done : nil
+    }
+
+    /// The grid is up (its Done exists), whether or not a keyboard covers its bottom bar.
+    @MainActor
+    private func gridShown(_ app: XCUIApplication) -> Bool {
+        app.buttons["tabs.overview.done"].exists
     }
 
     /// Two fingers on the page, between the top bar and the bars above the keyboard, closing to
@@ -267,8 +291,8 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         let top = tabsButton(app).frame.maxY + 50
         let a = CGPoint(x: screen.width * 0.2, y: top)
         let b = CGPoint(x: screen.width * 0.8, y: top + 230)
-        if keyboardUp(app) {
-            XCTAssertLessThan(b.y, app.keyboards.firstMatch.frame.minY - 60, "\(kind): the pinch reaches the keyboard's bars")
+        if keyboardUp(app), let keyboard = keyboardFrame(app) {
+            XCTAssertLessThan(b.y, keyboard.minY - 60, "\(kind): the pinch reaches the keyboard's bars")
         }
         let sent = TwoFingers.pinch(a, b, to: scale, duration: duration)
         log(kind, "pinch to \(scale) from \(a) \(b) sent", sent)
@@ -278,10 +302,15 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
 
     @MainActor
     private func keyboardUp(_ app: XCUIApplication) -> Bool {
-        let keyboard = app.keyboards.firstMatch
-        guard keyboard.exists else { return false }
-        let frame = keyboard.frame
+        guard let frame = keyboardFrame(app) else { return false }
         return frame.height > 1 && frame.minY < app.windows.firstMatch.frame.maxY - 1
+    }
+
+    /// The keyboard's frame, nil with none. Read from a snapshot: a keyboard that goes between
+    /// an `exists` and a `frame` failed the test ("No matches found ... Keyboard", fix run 7).
+    @MainActor
+    private func keyboardFrame(_ app: XCUIApplication) -> CGRect? {
+        (try? app.keyboards.firstMatch.snapshot())?.frame
     }
 
     @MainActor
