@@ -17,13 +17,17 @@ struct WorkspaceTabCard: View {
     let source: WorkspaceTabsSource
     @Environment(\.tabsKitCardPageSize) private var kitPageSize
     @Environment(\.tabsKitFrozenPreview) private var frozenPreview
+    /// Drawn into a still (`TabsKitStill`: the dock's previews, a dragged card).
+    @Environment(\.tabsKitStill) private var still
     let tabID: String
     let insets: EdgeInsets
 
     var body: some View {
         // The app's tint on the card itself: a card is also drawn outside the app's tabs (the dock's
         // stills, a dragged card, its long-press preview), where a share glyph drew in the system blue.
-        content.cmuxMobileTint()
+        // In a still, every moving view in it at rest (`cmuxMobileStill`), for every kind of tab:
+        // a running subagent's dots and the Working row's spinner drew as prohibited signs.
+        content.cmuxMobileTint().cmuxMobileStill(still)
     }
 
     @ViewBuilder

@@ -58,7 +58,11 @@ public final class MockAgentSession: AgentSessionSource {
         // History (and a waiting turn's opening) arrive as one change.
         batch = []
         replayHistory()
-        if summary.status == .waiting { startWaitingTurn() }
+        if summary.status == .waiting {
+            startWaitingTurn()
+        } else if summary.status == .running, Self.workingSubagents {
+            startWorkingSubagentsTurn()
+        }
         let replayed = batch ?? []
         batch = nil
         continuation.yield(.batch(replayed))
@@ -308,6 +312,31 @@ public final class MockAgentSession: AgentSessionSource {
     /// a turn on the tab's task that is blocked on the person. Claude asks
     /// a question; other agents ask to run a command. Opening the tab shows
     /// the card, as the Workspaces list's "is waiting" promises.
+    /// `CMUX_MOBILE_MOCK_WORKING_SUBAGENTS=1`: a working chat's last turn is still running, its three
+    /// subagents at work (their moving dots) under the turn's Working row (its spinner and shimmer), as
+    /// a tab's frozen preview must draw them at rest (`TabPreviewStillsUITests`).
+    static let workingSubagents = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_WORKING_SUBAGENTS"] == "1"
+
+    /// The working chat's open turn (`workingSubagents`): three running subagents, no answer yet.
+    private func startWorkingSubagentsTurn() {
+        turnCount += 1
+        let turnID = "turn-working"
+        let start = Date().addingTimeInterval(-4 * 60)
+        emit(.userMessage(text: summary.name, promptId: "p-working", turnId: turnID, attachments: [], at: start))
+        emit(.turnStarted(turnId: turnID, at: start))
+        let agents: [(id: String, name: String, task: String)] = [
+            ("sw-fix", "Fix silent first turn", "Wait for API push"),
+            ("sw-cli", "CLI move scenario", "Read my wt push output head"),
+            ("sw-design", "Design: move on AutoCloud path", "Wait until the cmux checkout exists"),
+        ]
+        for (index, agent) in agents.enumerated() {
+            let call = "tw-\(index)"
+            emit(.update(.toolCall(ACPToolCall(id: call, title: "Agent: \(agent.name)", kind: .other, status: .inProgress))))
+            emit(.subagent(AgentSubagentChange(id: agent.id, name: agent.name, task: agent.task, state: .running, toolCallID: call,
+                                               at: start.addingTimeInterval(Double(5 + index)))))
+        }
+    }
+
     private func startWaitingTurn() {
         turnCount += 1
         let turnID = "turn-waiting"
