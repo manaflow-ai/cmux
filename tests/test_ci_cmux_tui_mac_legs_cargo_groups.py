@@ -123,10 +123,12 @@ if [[ "$phase" == publish ]]; then
   [[ "$FAKE_CACHE_MODE" != publish-fail ]]
   exit $?
 fi
+[[ ! -e "$out" ]] || exit 19
 case "$FAKE_CACHE_MODE" in
   miss|publish-fail) exit 3 ;;
   error) exit 17 ;;
 esac
+mkdir -p "$out"
 products=(cmux-tui cmux-tui-hook cmux-tui-host cmux-holder cmux-app-host cmux-relay chatmux-relay acpmux-standalone acpmux)
 [[ "${FAKE_CACHE_PREREAD:-false}" != true ]] || products+=(cmux-launch-preread)
 [[ "$FAKE_CACHE_MODE" != partial ]] || products=(cmux-tui)
@@ -138,6 +140,7 @@ for product in "${products[@]}"; do
     printf '%s\n' "$product" > "$out/$product.dSYM/Contents/Resources/DWARF/$product"
   fi
 done
+mkdir -p "$out/acpmux.dSYM"
 """
 
 
@@ -251,6 +254,7 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
                 for product in (*BINARIES, "acpmux", "cmux-launch-preread"):
                     self.assertEqual((release / product).read_text(), f"cached {product}\n")
                 self.assertTrue((release / "cmux-tui.dSYM/Contents/Resources/DWARF/cmux-tui").is_file())
+                self.assertFalse((release / "acpmux.dSYM").exists())
                 cache_log = (release.parents[4] / "cache.log").read_text()
                 self.assertIn("--recipe client-tree", cache_log)
                 self.assertIn("--state-file", cache_log)

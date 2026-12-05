@@ -47,9 +47,10 @@ client_products_complete() {
 # Restored products still pass through the caller's binary checks, packaging and attestation.
 if [[ "$uncached" == false && -n "${CMUX_COMPILE_CACHE_HELPER:-}" && -f "$script_dir/lib/compile-output-cache.sh" ]]; then
   source "$script_dir/lib/compile-output-cache.sh"
-  cache_output="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-client-products.XXXXXX")" || \
+  cache_temp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-client-products.XXXXXX")" || \
     exec bash "$script_dir/cmux-tui-mac-cargo-builds.sh" --uncached "$t"
-  trap 'rm -rf -- "$cache_output"; rm -f -- "${cache_output}.produced"' EXIT
+  cache_output="$cache_temp/products"
+  trap 'rm -rf -- "$cache_temp"' EXIT
   export CMUX_CLIENT_CACHE_OUTPUT_DIR="$cache_output"
   cmux_compile_cache_run client-tree "$source_root" "$cache_output" cmux-tui -- \
     bash "$script_dir/cmux-tui-mac-cargo-builds.sh" --uncached "$t"
@@ -67,7 +68,7 @@ if [[ "$uncached" == false && -n "${CMUX_COMPILE_CACHE_HELPER:-}" && -f "$script
     mkdir -p "target/$t/release" || return 1
     for product in "${products[@]}"; do
       cp -p "$cache_output/$product" "target/$t/release/$product" || return 1
-      if [[ -d "$cache_output/$product.dSYM" ]]; then
+      if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed && "$product" != acpmux ]]; then
         rm -rf -- "target/$t/release/$product.dSYM" || return 1
         cp -Rp "$cache_output/$product.dSYM" "target/$t/release/" || return 1
       fi
@@ -151,11 +152,16 @@ fi
 cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
 if [[ "$uncached" == true && -n "${CMUX_CLIENT_CACHE_OUTPUT_DIR:-}" ]]; then
   touch "${CMUX_CLIENT_CACHE_OUTPUT_DIR}.produced" || true
+  rm -rf -- "$CMUX_CLIENT_CACHE_OUTPUT_DIR" || exit 0
   client_products_complete "target/$t/release" || exit 0
+  staged_products="$(mktemp -d "${CMUX_CLIENT_CACHE_OUTPUT_DIR}.stage.XXXXXX")" || exit 0
+  trap 'rm -rf -- "$staged_products"' EXIT
   for product in "${products[@]}"; do
-    cp -p "target/$t/release/$product" "$CMUX_CLIENT_CACHE_OUTPUT_DIR/" || exit 0
-    if [[ -d "target/$t/release/$product.dSYM" ]]; then
-      cp -Rp "target/$t/release/$product.dSYM" "$CMUX_CLIENT_CACHE_OUTPUT_DIR/" || exit 0
+    cp -p "target/$t/release/$product" "$staged_products/" || exit 0
+    if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed && "$product" != acpmux ]]; then
+      cp -Rp "target/$t/release/$product.dSYM" "$staged_products/" || exit 0
     fi
   done
+  client_products_complete "$staged_products" || exit 0
+  mv "$staged_products" "$CMUX_CLIENT_CACHE_OUTPUT_DIR" || exit 0
 fi
