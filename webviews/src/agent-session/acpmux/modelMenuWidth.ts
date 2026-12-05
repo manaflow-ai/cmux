@@ -112,16 +112,52 @@ export function menuNameFont(list: HTMLElement | null): string {
 /// the row's star check (QuickModelColumns markStarRooms) reads this. The box's own width without a canvas.
 export function nameLineWidth(name: HTMLElement): number {
   const style = name.ownerDocument.defaultView?.getComputedStyle(name);
-  const canvas = canvasOf(name.ownerDocument);
+  const measure = textMeasureOf(name.ownerDocument);
+  if (!measure || !style) return name.scrollWidth;
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return Math.max(name.scrollWidth, measure.width(font, name.textContent ?? ""));
+}
+
+/// Text widths by font and text, from one document's canvas: each key draws other rows, and their names
+/// were measured before (a font set and a text measured per row took a key's millisecond). A font that
+/// finishes loading changes widths, so the widths start over then.
+type TextMeasure = { width(font: string, text: string): number };
+const WIDTHS_KEPT = 5_000;
+const textMeasures = new WeakMap<Document, TextMeasure | null>();
+function textMeasureOf(doc: Document): TextMeasure | null {
+  const known = textMeasures.get(doc);
+  if (known !== undefined) return known;
   let context: CanvasRenderingContext2D | null = null;
   try {
-    context = canvas.getContext("2d");
+    context = canvasOf(doc).getContext("2d");
   } catch {
     context = null;
   }
-  if (!context || !style) return name.scrollWidth;
-  context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  return Math.max(name.scrollWidth, Math.ceil(context.measureText(name.textContent ?? "").width));
+  if (!context) {
+    textMeasures.set(doc, null);
+    return null;
+  }
+  const widths = new Map<string, number>();
+  let set = "";
+  doc.fonts?.addEventListener?.("loadingdone", () => widths.clear());
+  const measure: TextMeasure = {
+    width(font, text) {
+      const key = `${font}\u0000${text}`;
+      let width = widths.get(key);
+      if (width === undefined) {
+        if (set !== font) {
+          context.font = font;
+          set = font;
+        }
+        width = Math.ceil(context.measureText(text).width);
+        if (widths.size >= WIDTHS_KEPT) widths.clear();
+        widths.set(key, width);
+      }
+      return width;
+    },
+  };
+  textMeasures.set(doc, measure);
+  return measure;
 }
 
 /// One row the effort column can show: its label and the mark after it (a level's or provider's check,

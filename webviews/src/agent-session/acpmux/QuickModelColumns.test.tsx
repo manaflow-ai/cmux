@@ -140,6 +140,10 @@ type Calls = {
   /// The chat routes set (`ChatAccounts.set`) and the family defaults set (`setDefault`), in order.
   routes: (string | null)[];
   defaults: string[];
+  /// The harnesses whose search rows the menu read (`search.sections`, Session `sections`), and the search
+  /// rows it made, as each call made them (`find`'s, or a section's on its first read).
+  rowsRead: string[];
+  rowsMade: number[];
 };
 
 function Harness({
@@ -190,6 +194,16 @@ function Harness({
           },
         }
       : {}),
+  };
+  const find = (query: string) => {
+    const words = query.split(" ");
+    const named = ["low", "medium", "high"].includes(words.at(-1) ?? "") ? words.pop() : undefined;
+    const text = words.join(" ");
+    return list.flatMap((family) =>
+      [...family.models, ...family.more]
+        .filter((row) => row.name.toLowerCase().includes(text))
+        .map((row) => (named ? { ...row, effort: named } : row)),
+    );
   };
   return (
     <QuickModelColumns
@@ -244,15 +258,34 @@ function Harness({
         search: {
           // A trailing level word names the level a match lands with, as the real search's does ("sol high").
           find: (query) => {
-            const words = query.split(" ");
-            const named = ["low", "medium", "high"].includes(words.at(-1) ?? "") ? words.pop() : undefined;
-            const text = words.join(" ");
-            return list.flatMap((family) =>
-              [...family.models, ...family.more]
-                .filter((row) => row.name.toLowerCase().includes(text))
-                .map((row) => (named ? { ...row, effort: named } : row)),
-            );
+            const found = find(query);
+            calls.rowsMade.push(found.length);
+            return found;
           },
+          // Each harness's rows made on their first read, as ModelPicker's are: the menu says which it read.
+          ...(session.sections
+            ? {
+                sections: (query: string) =>
+                  list.map((family) => {
+                    const ids = [...family.models, ...family.more]
+                      .filter((row) => row.name.toLowerCase().includes(query))
+                      .map((row) => row.id);
+                    let made: QuickModel[] | undefined;
+                    return {
+                      family: family.id,
+                      harness: family.name,
+                      ids,
+                      rows: () => {
+                        if (made) return made;
+                        calls.rowsRead.push(family.id);
+                        made = find(query).filter((row) => row.family === family.id);
+                        calls.rowsMade.push(made.length);
+                        return made;
+                      },
+                    };
+                  }),
+              }
+            : {}),
           pick(row) {
             calls.picks.push(row);
           },
@@ -288,6 +321,8 @@ type Session = {
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
+  /// The search gives each harness's matches as a section whose rows are made when read (ModelPicker's).
+  sections?: boolean;
 };
 
 async function openMenu(
@@ -309,6 +344,8 @@ async function openMenu(
     routes: [],
     defaults: [],
     terminalLogins: [],
+    rowsRead: [],
+    rowsMade: [],
   };
   await act(async () => {
     root = createRoot(container);
@@ -1772,4 +1809,24 @@ test("harness install/setup strip sits in the models column, not above the left 
   const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
+});
+
+// cmux#74194: the first search key used to make every match's row (977 for "o" on a full rail) before
+// drawing ~20. The menu reads a harness's rows only when one of them is drawn, picked or held.
+test("a search makes only the drawn harnesses' rows", async () => {
+  const many = (id: string, count: number): QuickFamily => ({
+    id,
+    name: id,
+    accountFamily: id,
+    models: Array.from({ length: count }, (_, index) => model(id, `Opus ${id} ${index}`)),
+    more: [],
+  });
+  const far = Array.from({ length: 12 }, (_, index) => many(`far${index}`, 40));
+  const calls = await openMenu([claude, codex, ...far], "medium", undefined, { sections: true });
+  await search("o");
+  expect(rows().some((row) => row.textContent?.includes("Opus"))).toBe(true);
+  // 483 rows match "o"; the menu draws a few dozen.
+  expect(calls.rowsMade.reduce((sum, count) => sum + count, 0)).toBeLessThan(100);
+  expect(calls.rowsRead).toContain("claude");
+  expect(calls.rowsRead).not.toContain("far11");
 });
