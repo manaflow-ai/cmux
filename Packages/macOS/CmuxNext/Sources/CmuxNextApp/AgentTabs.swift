@@ -482,8 +482,8 @@ final class AgentTabStore {
         daemonForTabScoped(key) ?? (key.machine.isEmpty ? daemonForTab(key.key) : nil)
     }
 
-    /// True when `key` names an agent chat tab in a tree.
-    func isAgentTab(_ key: String, machine: String? = nil) -> Bool { record(for: tabKey(key, machine: machine)) != nil }
+    /// True when `key` names an agent chat tab in a tree (including provisional tabs mid-create or mid-rekey).
+    func isAgentTab(_ key: String, machine: String? = nil) -> Bool { let s = tabKey(key, machine: machine), r = resolvedKey(s); return record(for: r) != nil || (r != s && record(for: s) != nil) || newTabPages[r] != nil || sessions[r] != nil || seeds[r] != nil || remoteSeeds[r] != nil || remoteCreations[r] != nil || views[r] != nil }
 
     /// True when a pane of `daemon` can get a new agent chat tab: this build has the page, this
     /// Mac has an install id, and the daemon holds agent session tabs.
@@ -804,7 +804,7 @@ final class AgentTabStore {
     }
 
     /// The tab still shows the new tab page (it has not become a chat).
-    func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[tabKey(key, machine: machine)] != nil }
+    func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.
