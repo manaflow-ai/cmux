@@ -502,7 +502,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
         if presented == nil, key.map({ services.cache.pendingBrowsers.contains($0) }) == true, let chrome = view.browserChrome.chrome {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
-        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
+        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) }; AgentPaneNewTabFrame.uncover(view.contentHost, keepingPicture: true) } // a picture kept above (no page view yet): the tab before, let go now, has its alpha back
         CATransaction.commit()
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane

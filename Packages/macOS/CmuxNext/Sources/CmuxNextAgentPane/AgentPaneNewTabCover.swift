@@ -69,17 +69,25 @@ extension AgentPaneNewTabFrame {
     /// had (one that something else gave an alpha meanwhile keeps that one). Its pane shows its selection
     /// (`showSelected`, in the transaction that shows the page or the tab shown instead), lets its content go (a close, a
     /// move), or takes a second key. Inside a caller's transaction, the change commits with the caller's.
-    public static func uncover(_ host: PaneContentAreaView) {
+    ///
+    /// `keepingPicture`: the pane let the tab before go while its New Tab page has no view yet, and keeps the picture.
+    /// Only the cleared views that no longer draw in `host` (hidden, parked away or out of it) get their alpha back now,
+    /// so another pane that shows one draws it, and one whose page never comes does not stay clear for good; nothing of
+    /// them shows through the picture. Each leaves the list: the full uncover later sets no alpha again.
+    public static func uncover(_ host: PaneContentAreaView, keepingPicture: Bool = false) {
         guard let cover = host.keyCover else { return }
-        host.keyCover = nil
+        let covered = cover as? NewTabKeyCover
+        let givesBack = { (cleared: NewTabKeyCover.Cleared) in !keepingPicture || cleared.view.map { $0.superview !== host || $0.isHidden } ?? true }
+        let given = covered?.cleared.filter(givesBack) ?? []
+        if !keepingPicture { host.keyCover = nil }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for cleared in (cover as? NewTabKeyCover)?.cleared ?? [] {
+        for cleared in given {
             guard let view = cleared.view, view.alphaValue == 0 else { continue }
             view.alphaValue = cleared.alpha
             PageWebView.syncChromiumVisibility(in: view)
         }
-        cover.removeFromSuperview()
+        if keepingPicture { covered?.cleared.removeAll(where: givesBack) } else { cover.removeFromSuperview() }
         CATransaction.commit()
     }
 }

@@ -46,7 +46,7 @@ extension NewTabPage {
         if reusingShown, let key = pane.currentTabKey, services.agentTabs.isNewTabPage(key), AgentHistoryPage.title(key, services) == nil {
             openingPanes.remove(openingKey)
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
-            services.agentTabs.view(for: key)?.focusLocation()
+            services.agentTabs.existingView(key)?.focusLocation() // never a page made in the key's turn: one not made yet shows at its frame, where the pane's focus applies again
             return
         }
         guard openingPanes.insert(openingKey).inserted else { return }
