@@ -23,6 +23,7 @@ import { SECTION_LABELS, environmentStateLabel, useMachineRefresh } from "./envi
 import { machineColor } from "./machineColor";
 import {
   cloudV2MachineFolders,
+  cloudV2PickFolder,
   cloudV2MachinePick,
   isCloudV2Machine,
   setCloudV2MachinePick,
@@ -809,7 +810,8 @@ export function ComposerContext({
       keptPicks.current += 1;
       if (waitingPick) clearWaiting();
       onCloudMachinePicked?.(undefined);
-      setCloudV2MachinePick({ id: machine.id, name: machine.name, ...(folder ? { folder } : {}) });
+      const onMachine = cloudV2PickFolder(folder);
+      setCloudV2MachinePick({ id: machine.id, name: machine.name, ...(onMachine ? { folder: onMachine } : {}) });
       if (machine.stage === "paused") onCloudMachine(machine);
       // Always asked: the machine list's pick has just asked for Persistent (EnvironmentPicker `persistent`).
       runMode?.onMode("cloud");
