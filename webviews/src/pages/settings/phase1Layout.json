@@ -20,7 +20,7 @@
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": ["agents", "chief", "models", "cloud", "computerUse"]
+      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
     },
     {
       "id": "system",
@@ -1524,6 +1524,11 @@
               "key": "sessions.resumeAgents",
               "title": "Resume agents after restart",
               "summary": "Automatically reopen terminal agent sessions after a crash or restart."
+            },
+            {
+              "key": "sessions.askAgentResume",
+              "title": "Offer resume for other agents",
+              "summary": "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
             },
             {
               "key": "app.warnBeforeClosingAgentSession",

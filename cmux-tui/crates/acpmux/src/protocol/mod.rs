@@ -684,6 +684,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/place_set", Request),
         untyped("_acpmux/place_undo", Request),
         untyped("_acpmux/place_get", Request),
+        untyped("_acpmux/place_cancel", Request),
         untyped("_acpmux/chat_place", Request),
         untyped("_acpmux/chat_place_set", Request),
         untyped(method::MUX_PLACE_CHAT, Request),
@@ -722,6 +723,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_MACHINE_CANDIDATES, Request),
         untyped(method::MUX_MACHINE_LEAVE_IF_AUTO, Request),
         untyped(method::MUX_MACHINE_SIGNED_IN, Request),
+        untyped(method::MUX_MACHINE_JOIN_APPLY, Request),
         untyped(method::MUX_DEVICE_HELLO, Request),
         untyped(method::MUX_DEVICE_CHALLENGE, Request),
         untyped(method::MUX_DEVICE_ENROLL, Request),
@@ -770,6 +772,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
+        untyped(crate::hub::AdoptShown::METHOD, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
     ]
 }

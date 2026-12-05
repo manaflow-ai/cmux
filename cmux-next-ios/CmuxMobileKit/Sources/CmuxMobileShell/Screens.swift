@@ -52,18 +52,23 @@ struct HomeScreen: View {
                     shell.homePath.append(destination)
                 } else if case let .mac(conversation) = route {
                     shell.homePath.append(conversation)
-                } else if case let .cloud(conversation) = route {
+                } else if case let .cloud(conversation) = route, CloudGate.enabled {
                     shell.homePath.append(conversation)
                 }
             }) {
                 SidebarToolbarItem(sidebar: shell.sidebar)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cloud chats", systemImage: "cloud") {
-                        shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
+                // Cloud chats: none on the iPhone for now (CloudGate).
+                if CloudGate.enabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cloud chats", systemImage: "cloud") {
+                            shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
+                        }
                     }
                 }
             }
             .agentChatDestinations()
+            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
+            .navigationBarOwned(.visible)
         }
     }
 }
@@ -77,6 +82,9 @@ struct WorkspacesScreen: View {
 
     private var list: some View {
         @Bindable var shell = shell
+        // Read here, not only in the destination: a new value re-runs this body, so the page
+        // that is up gets its new identity even when the path's value stayed the same.
+        let page = shell.workspacePage
         return NavigationStack(path: $shell.workspacesPath) {
             WorkspacesList(
                 store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
@@ -90,18 +98,20 @@ struct WorkspacesScreen: View {
                 refresh: shell.live.map { live in { await live.refreshWorkspaces() } } ?? Self.rigRefresh,
                 retryLoad: { await shell.retryWorkspaces() },
                 switchTeam: { shell.switchTeam(to: $0) },
-                openAccount: {
-                    shell.tab = .settings
-                    shell.settingsPath = [.account]
-                },
+                openAccount: { shell.navigate([.tab(.settings), .settings([.account])]) },
                 terminal: shell.terminalTabs,
                 filter: shell.macFilter
             ) { shell.workspacesPath.append($0) }
                 .background(theme.colors.bg.color.ignoresSafeArea())
                 .navigationBarTitleDisplayMode(.inline)
+                // The list's own bar (title, Teams, New Workspace), back after the workspace page that
+                // hides it, however the page opened (a tap, a link, the launch restore; Aziz 2026-12-04).
+                .navigationBarOwned(.visible)
                 .navigationDestination(for: Workspace.self) { ws in
                     WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                                     openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
+                        // Built again when a link or notification shows a workspace over it (`navigate`, `.workspaces`).
+                        .id("\(ws.id)#\(page)")
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.

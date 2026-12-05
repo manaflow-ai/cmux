@@ -55,7 +55,7 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 CMUX_LINUX = 'cmux-linux'
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict')
+                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
@@ -476,7 +476,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertNotIn('CI_NIGHTLY_SIGNING_POOL', str(DOC['jobs']))
 
     def test_ghostty_helper_takes_owned_macos_26_then_the_nightly_slot(self):
-        # Leo: "bro WHAT THE FUCK IS THE POINT OF 15???????? WHY". The helper builds with
+        # Leo: "bro what is the point of 15???????? WHY". The helper builds with
         # Zig 0.16.0 against the macOS 26 SDK, so it takes build-nightly-app's owned pools
         # and falls back to the owned nightly slot: never macOS 15, never a hosted Mac, never Blacksmith.
         def helper(**changes):
@@ -780,7 +780,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                           DOC['concurrency']['group'])
         self.assertEqual(group('main'), 'nightly-build-nightly-shared-full')
         # Every nightly-next push shares one group: a waiting push run is replaced by a newer one, so only the
-        # newest head builds (Leo, 2026-11-05: "why do multiple merges even build the f***ing nightlies anyway?").
+        # newest head builds (Leo, 2026-11-05: "why do multiple merges even build the nightlies anyway?").
         self.assertEqual(group('nightly-next', '39124573091'), 'nightly-build-nightly-next-push')
         self.assertEqual(group('nightly-next', '39124573091'), group('nightly-next', '39124573100'))
         self.assertNotEqual(group('main'), group('nightly-next', '39124573091'))
@@ -1061,7 +1061,7 @@ class PrimaryPreparationOnFleetLinux(unittest.TestCase):
 class DaemonBesideTheApp(unittest.TestCase):
     """build-nightly-remote-daemon (a Go cross-compile on Linux) builds while build-nightly-app compiles,
     not after it: its queue and build sat between the app and signing (Leo, 2026-10-31, on "the daemon
-    built alongside the app": "just do whatever hurries all this shit up"). Both take the run's build
+    built alongside the app": "just do whatever hurries all this stuff up"). Both take the run's build
     number from resolve-nightly-cmux-tui-client, so a re-run of only one of them (the owned-pool rescue
     re-runs the app's picker and its dependents) still names the same daemon assets."""
 

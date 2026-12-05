@@ -3057,6 +3057,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/place_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chat_place",
       "params": true,
       "result": true
@@ -3286,6 +3292,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_signed_in",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_join_apply",
       "params": true,
       "result": true
     },
@@ -3553,6 +3565,11 @@
     {
       "kind": "notification",
       "name": "_acpmux/admission_waiting",
+      "params": true
+    },
+    {
+      "kind": "notification",
+      "name": "_acpmux/adopt_shown",
       "params": true
     },
     {

@@ -2,8 +2,8 @@
 # Fleet entry for the click-through check (scripts/cmux-next/clickthrough-live.py, #21729): builds a tagged
 # cmux-next app at this checkout, then clicks through it the way a person does. It fails when a model, reasoning
 # level or access mode does not stick (pass 1), or when a chat switch is slow, blank or shifts its layout (pass 2).
-# Leo (ask-184fd85d1e): "when you pick a model and then you start a chat, like the model doesn't fucking switch.
-# The reasoning doesn't fucking switch." A lane VM cannot reach a GUI Mac, so this is how one runs the check:
+# Leo (ask-184fd85d1e): "when you pick a model and then you start a chat, like the model doesn't switch.
+# The reasoning doesn't switch." A lane VM cannot reach a GUI Mac, so this is how one runs the check:
 #   cmux-ci run --class exclusive --label measure --display --script scripts/measure/clickthrough.sh --ref <sha> \
 #     --artifact .build/clickthrough/report.tgz --timeout 3600 [--arg=--passes=1] [--arg=--chats=12]
 # Every argument goes to clickthrough-live.py, except --config=<debug|bench> (reload.sh's build configuration;

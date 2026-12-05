@@ -441,7 +441,7 @@ pub(super) fn key_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeMap<&str, &str> {
     env.iter()
-        .filter(|(k, _)| k.as_str() != crate::sr2_priority::PERSON_ENV)
+        .filter(|(k, _)| !crate::session_env::POOL_KEY_IGNORES.contains(&k.as_str()))
         // The session manifest's markers are the session's, not its launch's (`session_manifest.rs`).
         .filter(|(k, _)| {
             k.as_str() != crate::session_manifest::RECORDED_ENV
@@ -588,6 +588,7 @@ impl Hub {
             model,
             effort,
             binding: credential.and_then(|c| c.connection()).map(str::to_owned),
+            session_rules: crate::context_inventory::new_session_rules(draft, &spawn),
         };
         Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
     }
@@ -1118,7 +1119,7 @@ impl Hub {
             // A credentialed start (cmux#45953) never ends another key's entry: only one
             // warmed with its own credential is its, and the folder's spare stays.
             // A Claude auth choice is the same: its entry is the hint's, never the plain spare.
-            let plain = credential.is_none() && meta.session_env.is_empty();
+            let plain = credential.is_none() && crate::session_env::bare(&meta.session_env);
             let (took, harness_epoch) = self.pool_take_with_epoch(&spec.key, plain);
             match took {
                 Take::Ready(mut p) => {
@@ -1377,11 +1378,11 @@ impl Hub {
             );
         } else if let Some(res) = &p.new_result {
             let sid = res.get("sessionId").and_then(Value::as_str).map(str::to_owned);
-            session
-                .meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_agent_session_id(sid, "non-claude");
+            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            // Its `session/new` carried the rules this chat captured (the key matched).
+            m.cmux_rules_session = sid.clone().filter(|_| p.key.session_rules.is_some());
+            m.set_agent_session_id(sid, "non-claude");
+            drop(m);
             self.absorb_session_response(session, res);
         }
         self.append(session, "mux", "pool_taken", json!({"rssBytes": p.rss}));

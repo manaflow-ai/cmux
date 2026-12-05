@@ -139,6 +139,8 @@ final class CEFRuntime {
     private(set) lazy var extensionStores = CEFExtensionStores(runtime: self)
     /// Extension prompts on screen (fork API 12).
     private(set) lazy var extensionPrompts = CEFExtensionPrompts(runtime: self)
+    /// Closes an open extension action popup on a press outside it (CMUX-1271).
+    lazy var extensionPopupDismissal = CEFExtensionPopupDismissal()
     /// chrome.omnibox keyword sessions (fork API 12).
     let omniboxKeywords = CEFOmniboxKeywords()
     /// Holds a cmux page's Cmd-V while a TIFF-only picture on the pasteboard gets its PNG (#41016).
@@ -203,10 +205,7 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in
-            self?.keyReturn.windowBecameKey(window)
-            self?.windowBecameKey(window)
-        }
+        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window); self?.windowBecameKey(window) }
         guard_.onOcclusionChanged = { [weak self] window in
             ChromiumPageWindowVisibility.parentOcclusionChanged(window)
             self?.windowOcclusionChanged(window)

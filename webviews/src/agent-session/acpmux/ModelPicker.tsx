@@ -759,7 +759,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const newTab = useContext(OnNewTab);
   /// The chat's agent CLI has an update (hq#2569 #12): a row in the menu and the picker and a line
   /// in the chip's tooltip, never a banner over the chat. Never a dot on the chip: drawn between the
-  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "WE FUCKING HATE THE DOT").
+  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "We hate the dot").
   const update = useUpdateOffer();
   /// Every agent CLI with an update (Leo 2026-11-12, ask-3fdf0982ec): drawn where `update` was.
   const updates = useHarnessUpdates();
@@ -1403,9 +1403,15 @@ export function ModelPicker(props: ModelPickerProps) {
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
+      // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
+      // default, start_defaults.rs), else the catalog's.
+      const startEffort = cloudServed
+        ? undefined
+        : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
       list.push({
         id: entry.id,
         name: entry.name,
+        ...(startEffort ? { startEffort } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
         ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),

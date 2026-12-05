@@ -46,6 +46,11 @@ public final class AgentSessionDirectory {
 
     @ObservationIgnored public var newChatDraft: NewChatDraft?
 
+    /// The composer's picker for a chat this phone opens before its Mac made it, with the Mac's
+    /// choices for `harness` (nil: the Mac's default agent) on Mac `macID`; nil when the app can't
+    /// read them (live data sets it).
+    @ObservationIgnored public var newChatPicker: (@MainActor (_ macID: String, _ harness: String?) -> NewChatPicker?)?
+
     /// The draft for the chat of workspace `id` (`resolve` maps a placeholder's id to the Mac's),
     /// taken once; nil when there is none for it, or it is too old.
     public func takeNewChatDraft(for id: String, now: Date = Date(), resolve: (String) -> String) -> String? {
@@ -148,6 +153,7 @@ public struct AgentChatDestinationView: View {
         }
     }
     @State private var remembered = Remembered()
+    @Environment(\.dismiss) private var dismiss
     /// The tab stayed missing on a connected Mac past the grace: it closed.
     @State private var confirmedClosed = false
 
@@ -165,7 +171,7 @@ public struct AgentChatDestinationView: View {
                 .onAppear { appStore.noteOpened(tabID: shown.tab.id, in: shown.workspace.id) }
                 .task(id: found == nil ? (linkUp(shown.workspace.macID) ? 2 : 1) : 0) {
                     // A reconnect can list the workspace without the tab for a few seconds: the chat
-                    // stays, and "Tab closed" shows only once the tab stays missing on a connected Mac.
+                    // stays, and goes back only once the tab stays missing on a connected Mac.
                     guard found == nil, linkUp(shown.workspace.macID) else { return }
                     try? await Task.sleep(for: .seconds(10))
                     if !Task.isCancelled, current == nil, linkUp(shown.workspace.macID) { confirmedClosed = true }
@@ -177,7 +183,11 @@ public struct AgentChatDestinationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChat.destination.loading")
         } else {
-            ContentUnavailableView("Tab closed", systemImage: "sparkle", description: Text("This agent tab is no longer open."))
+            // The tab closed on the Mac: its chat goes, as the Mac's tab does. No "closed" card in its
+            // place (Aziz, 2026-12-03: "I never want to see it or anything that looks similar to it").
+            Color.clear
+                .accessibilityIdentifier("agentChat.destination.closed")
+                .onAppear { dismiss() }
         }
     }
 

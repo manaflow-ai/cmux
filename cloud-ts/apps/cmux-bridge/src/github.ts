@@ -1,0 +1,436 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { CloudClient } from "@cloud-ts/client";
+import type {
+  GithubAccount,
+  GithubConnectResponse,
+  GithubDevicePoll,
+  GithubDeviceStart,
+  GithubThreadOptions,
+  GithubThreadStatus,
+} from "@cloud-ts/protocol/ext/github";
+
+// GitHub for a Cloud v2 chat, from this computer.
+//
+// "Use my GitHub login": every gh account of this computer (`gh auth status`: each host, each
+// user, which one is active) with its token rides to the thread when it starts (`github:
+// { token, accounts }` on `POST /v1/threads`) and again whenever one changed or the control
+// plane lost them (`PUT /v1/github/threads/:id/login`), so the chat's machine has the same gh
+// accounts and `git` and `gh` work there for the repositories the person can reach. It is carried only
+// while the cmux setting `cloud.useMyGitHubLogin` is on (its default); the control plane keeps
+// it in memory for that thread's session and nothing here writes it anywhere.
+//
+// The Connect GitHub card: `connect` asks the control plane for the page that installs the
+// cmux GitHub App for the team (`POST /v1/github/connect`), and `status` says what the chat's
+// repository still needs (`GET /v1/github/threads/:id`).
+
+/** The cmux setting that lets a Cloud chat use this computer's GitHub login. */
+export const GITHUB_LOGIN_SETTING = "cloud.useMyGitHubLogin";
+
+type Env = Record<string, string | undefined>;
+
+/** cmux's settings file (cmux-tui `cmux_config::location`): CMUX_NEXT_CONFIG_FILE, else under the config folder. */
+export function settingsPath(env: Env = process.env): string {
+  if (env.CMUX_NEXT_CONFIG_FILE) return env.CMUX_NEXT_CONFIG_FILE;
+  const base = env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  return join(base, process.platform === "darwin" ? "cmux-next" : "cmux", "cmux-next.json");
+}
+
+/** JSON with comments and trailing commas, as cmux's settings file allows. */
+function parseJsonc(text: string): unknown {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') {
+      const start = i;
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+      out += text.slice(start, i + 1);
+    } else if (c === "/" && text[i + 1] === "/") while (i < text.length && text[i] !== "\n") i++;
+    else if (c === "/" && text[i + 1] === "*") {
+      i = text.indexOf("*/", i + 2);
+      if (i < 0) break;
+      i++;
+    } else out += c;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
+}
+
+/** The setting that names a new Cloud chat's machine size when the chat picks none (Settings, Machines). */
+export const DEFAULT_SIZE_SETTING = "cloud.defaultMachineSize";
+
+/**
+ * The machine size the person set as their default (`cloud.defaultMachineSize`: sm, md, lg, xl, 2xl), read from
+ * the settings file at each use so a change needs no restart. None while it is `auto`, unset, not a size, or the
+ * file cannot be read: the bridge's own default applies then.
+ */
+export function defaultMachineSize(env: Env = process.env): string | undefined {
+  const path = settingsPath(env);
+  if (!existsSync(path)) return undefined;
+  try {
+    const doc = parseJsonc(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const value = doc[DEFAULT_SIZE_SETTING] ?? (doc.cloud as Record<string, unknown> | undefined)?.defaultMachineSize;
+    return typeof value === "string" && ["sm", "md", "lg", "xl", "2xl"].includes(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether this computer's GitHub login may ride to Cloud. CMUX_CLOUD_V2_GITHUB_LOGIN (`on` or
+ * `off`) decides when set: whoever starts the bridge passes the effective setting there, which
+ * is how an administrator's policy reaches it. Otherwise the person's settings file is read
+ * at each use, and the login is carried unless the file turns the setting off. A file that
+ * cannot be read carries nothing.
+ */
+export function useMyGitHubLogin(env: Env = process.env): boolean {
+  const forced = env.CMUX_CLOUD_V2_GITHUB_LOGIN?.toLowerCase();
+  if (forced) return forced === "on" || forced === "1" || forced === "true";
+  const path = settingsPath(env);
+  if (!existsSync(path)) return true;
+  try {
+    const doc = parseJsonc(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const flat = doc[GITHUB_LOGIN_SETTING];
+    const nested = (doc.cloud as Record<string, unknown> | undefined)?.useMyGitHubLogin;
+    return (flat ?? nested) !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** This computer's own GitHub token, as `gh` holds it (never one an agent's environment names). */
+export function ghToken(env: Env = process.env): string | undefined {
+  return ghRun(env, ["auth", "token", "--hostname", "github.com"])?.trim() || undefined;
+}
+
+/** `gh` with this computer's own login only: never a token an agent's environment names. */
+function ghRun(env: Env, args: string[]): string | undefined {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN)$/.test(k)) clean[k] = v;
+  try {
+    const r = Bun.spawnSync([env.CMUX_CLOUD_V2_GH || "gh", ...args], { env: clean, stdout: "pipe", stderr: "ignore", timeout: 15_000 });
+    return r.exitCode === 0 ? r.stdout.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Every gh account of this computer with its token: each host and user `gh auth status`
+ * lists, and which is active per host. A gh without `--json` (older than 2.50) gives the
+ * active github.com account only. Undefined: no account.
+ */
+export function ghAccounts(env: Env = process.env): GithubAccount[] | undefined {
+  const out: GithubAccount[] = [];
+  const listed = ghRun(env, ["auth", "status", "--json", "hosts"]);
+  let hosts: Record<string, { host?: string; login?: string; active?: boolean }[]> | undefined;
+  try {
+    hosts = listed ? (JSON.parse(listed) as { hosts?: typeof hosts }).hosts : undefined;
+  } catch {
+    hosts = undefined;
+  }
+  for (const [host, list] of Object.entries(hosts ?? {})) {
+    for (const a of Array.isArray(list) ? list : []) {
+      if (!a.login || !/^[\w.-]+$/.test(host) || !/^[\w.-]+$/.test(a.login)) continue;
+      const token = ghRun(env, ["auth", "token", "--hostname", host, "--user", a.login])?.trim();
+      if (token) out.push({ host, user: a.login, token, active: !!a.active });
+    }
+  }
+  if (!out.length) {
+    const token = ghToken(env);
+    if (token) out.push({ host: "github.com", user: "", token, active: true });
+  }
+  return out.length ? out : undefined;
+}
+
+/** The token of the active github.com account: the session's login for git. */
+export const activeToken = (accounts: GithubAccount[] | undefined) =>
+  (accounts?.find((a) => a.host === "github.com" && a.active) ?? accounts?.find((a) => a.host === "github.com"))?.token;
+
+// ---------- the composer's repository picker ----------
+//
+// Before a chat exists, Add project's GitHub row asks what GitHub this computer has: the gh accounts
+// (the connection, for Cloud v2: their login rides to the chat's machine) and the repositories those
+// accounts reach, newest push first. Read with gh's own API calls, each account by its own token,
+// which goes to gh in its environment only.
+
+export type PickerRepo = { full_name: string; private: boolean; default_branch: string | null };
+export type GithubPicker = {
+  /** The github.com accounts (no tokens), the active one first. */
+  accounts: { host: string; user: string; active: boolean }[];
+  /** Whether the login is carried to Cloud (`cloud.useMyGitHubLogin`). */
+  carried: boolean;
+  repos: PickerRepo[];
+  /** More repositories exist than were read. */
+  truncated: boolean;
+  query: string | null;
+  /** Why the repositories could not be read, in words. */
+  error?: string;
+  /** This is what was kept from an earlier read: a newer answer follows. */
+  pending?: boolean;
+};
+
+/** Pages of 100 read for the open list, and for a search. */
+const PICKER_PAGES = 3;
+const SEARCH_PAGES = 10;
+
+async function ghApi(env: Env, token: string, path: string): Promise<unknown> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !/^(GH|GITHUB)_(TOKEN|ENTERPRISE_TOKEN)$/.test(k)) clean[k] = v;
+  const child = Bun.spawn([env.CMUX_CLOUD_V2_GH || "gh", "api", "-H", "Accept: application/vnd.github+json", path], {
+    env: { ...clean, GH_TOKEN: token, GH_PROMPT_DISABLED: "1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const timer = setTimeout(() => child.kill(), 20_000);
+  try {
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    if (code !== 0) throw new Error(/rate limit/i.test(err) ? "GitHub is rate limiting this account; try again in a minute" : (err.trim().split("\n").pop() ?? "gh failed").slice(0, 200));
+    return JSON.parse(out);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pickerRepo(raw: unknown): PickerRepo | undefined {
+  const r = (raw ?? {}) as { full_name?: unknown; private?: unknown; default_branch?: unknown };
+  if (typeof r.full_name !== "string" || !/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(r.full_name) || /\/\.{1,2}$/.test(r.full_name)) return undefined;
+  return { full_name: r.full_name, private: r.private === true, default_branch: typeof r.default_branch === "string" && r.default_branch ? r.default_branch : null };
+}
+
+/** What was read of one account's repositories, kept beside the bridge's state so the menu opens at once. */
+type PickerCache = { at: number; accounts: Record<string, { repos: PickerRepo[]; pages: number; complete: boolean }> };
+/** How long a read list is shown before it is read again. */
+const PICKER_FRESH_MS = 10 * 60_000;
+
+function readCache(path: string | undefined, anyAge = false): PickerCache {
+  try {
+    const c = path && existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as PickerCache) : undefined;
+    if (c && typeof c.at === "number" && c.accounts && typeof c.accounts === "object" && (anyAge || Date.now() - c.at < PICKER_FRESH_MS)) return c;
+  } catch {}
+  return { at: 0, accounts: {} };
+}
+
+/**
+ * The picker's answer. The open list is the first pages of each account, newest push first. `query`:
+ * every word must be in `owner/name`; when what was read has no match and more exists, more pages are
+ * read, and an `owner/name` the accounts reach is found by name. `cachePath`: where the read pages are
+ * kept (mode 600) for ten minutes, so opening the menu again asks GitHub nothing. `kept`: only what the
+ * file holds, of any age, with GitHub asked nothing; `pending` then says a read would find more or newer.
+ */
+export async function githubPicker(env: Env = process.env, query: string | null = null, cachePath?: string, kept = false): Promise<GithubPicker> {
+  const all = (ghAccounts(env) ?? []).filter((a) => a.host === "github.com");
+  const accounts = [...all].sort((a, b) => Number(b.active) - Number(a.active)).slice(0, 4);
+  const out: GithubPicker = { accounts: accounts.map(({ host, user, active }) => ({ host, user, active })), carried: useMyGitHubLogin(env), repos: [], truncated: false, query };
+  if (!accounts.length) return out;
+  const words = (query ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const named = /^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(query?.trim() ?? "") ? query!.trim() : undefined;
+  const cache = readCache(cachePath, kept);
+  if (kept && (Date.now() - cache.at >= PICKER_FRESH_MS || accounts.some((a) => !cache.accounts[a.user || "-"]))) out.pending = true;
+  const matches = (r: PickerRepo) => words.every((w) => r.full_name.toLowerCase().includes(w));
+  let failure: string | undefined;
+  let wrote = false;
+  const read = async (account: GithubAccount, upTo: number) => {
+    const key = account.user || "-";
+    const had = (cache.accounts[key] ??= { repos: [], pages: 0, complete: false });
+    try {
+      while (!kept && !had.complete && had.pages < upTo) {
+        const list = await ghApi(env, account.token, `user/repos?per_page=100&sort=pushed&page=${had.pages + 1}`);
+        if (!Array.isArray(list)) throw new Error("GitHub answered something that is no repository list");
+        for (const raw of list) {
+          const r = pickerRepo(raw);
+          if (r && !had.repos.some((x) => x.full_name === r.full_name)) had.repos.push(r);
+        }
+        had.pages += 1;
+        had.complete = list.length < 100;
+        wrote = true;
+      }
+    } catch (e) {
+      failure = (e as Error).message;
+    }
+    return had;
+  };
+  const collect = () => {
+    const seen = new Set<string>();
+    out.repos = [];
+    out.truncated = false;
+    for (const account of accounts) {
+      const had = cache.accounts[account.user || "-"];
+      if (!had) continue;
+      if (!had.complete) out.truncated = true;
+      for (const r of had.repos) {
+        const k = r.full_name.toLowerCase();
+        if (seen.has(k) || !matches(r)) continue;
+        seen.add(k);
+        out.repos.push(r);
+      }
+    }
+  };
+  for (const account of accounts) await read(account, PICKER_PAGES);
+  collect();
+  // A search what was read does not answer reads on, and asks for a repository by its name.
+  if (!kept && words.length && !out.repos.length && out.truncated) {
+    if (named) {
+      for (const account of accounts) {
+        const r = pickerRepo(await ghApi(env, account.token, `repos/${named}`).catch(() => undefined));
+        if (!r) continue;
+        out.repos = [r];
+        break;
+      }
+    }
+    if (!out.repos.length) {
+      for (const account of accounts) await read(account, SEARCH_PAGES);
+      collect();
+    } else out.truncated = false;
+  }
+  if (wrote && cachePath) {
+    try {
+      if (!cache.at) cache.at = Date.now();
+      writeFileSync(cachePath, JSON.stringify(cache), { mode: 0o600 });
+    } catch {}
+  }
+  if (!out.repos.length && failure) out.error = failure;
+  return out;
+}
+
+const fingerprint = (token: string) => new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 16);
+const accountsPrint = (accounts: GithubAccount[]) =>
+  fingerprint(JSON.stringify([...accounts].sort((a, b) => `${a.host}/${a.user}`.localeCompare(`${b.host}/${b.user}`))));
+
+export type GithubMeta = {
+  login: GithubThreadStatus["githubLogin"];
+  user: string | null;
+  repo: string | null;
+  source: GithubThreadStatus["source"];
+  needs: GithubThreadStatus["needs"];
+  loginRejected?: boolean;
+  /** The gh accounts on the machine (no tokens). */
+  accounts?: GithubThreadStatus["accounts"];
+  /** The page that connects GitHub for the team, after `connect`. */
+  connectUrl?: string;
+  /** A device sign-in in progress (`device`): the code to type at `verificationUri`. */
+  device?: { userCode: string; verificationUri: string; state: GithubDevicePoll["state"] };
+};
+
+export class GithubLogin {
+  /** What each thread was last sent, as a fingerprint: the token itself is never kept. */
+  private readonly sent = new Map<string, string>();
+  private readonly statuses = new Map<string, GithubMeta>();
+  private readonly devices = new Map<string, GithubDeviceStart & { state: GithubDevicePoll["state"] }>();
+
+  constructor(
+    private readonly client: CloudClient,
+    private readonly env: Env = process.env,
+    private readonly log?: (line: string) => void,
+  ) {}
+
+  /** The `github` field of a thread's start: the accounts and the active token, or why none comes. */
+  startFields(): GithubThreadOptions {
+    if (!useMyGitHubLogin(this.env)) return { github: { login: "not_carried" } };
+    const accounts = ghAccounts(this.env);
+    if (!accounts) return { github: { login: "none" } };
+    const token = activeToken(accounts);
+    return { github: { ...(token ? { token } : {}), accounts } };
+  }
+
+  /** After the thread started with `fields`: remember what it has. */
+  started(threadId: string, fields: GithubThreadOptions) {
+    const a = fields.github?.accounts;
+    this.sent.set(threadId, a?.length ? accountsPrint(a) : fields.github?.token ? fingerprint(fields.github.token) : "");
+  }
+
+  private body(accounts: GithubAccount[]) {
+    const token = activeToken(accounts);
+    return { ...(token ? { token } : {}), accounts };
+  }
+
+  /**
+   * Before a later prompt: carry the login again when it changed here, when this process has
+   * not sent it (the control plane keeps it in memory only), or forget it when the setting went off.
+   */
+  async refresh(threadId: string): Promise<void> {
+    try {
+      if (!useMyGitHubLogin(this.env)) {
+        if (this.sent.get(threadId) !== "") {
+          await this.client.call("DELETE", `/v1/github/threads/${threadId}/login`);
+          this.sent.set(threadId, "");
+        }
+        return;
+      }
+      const accounts = ghAccounts(this.env);
+      if (!accounts || this.sent.get(threadId) === accountsPrint(accounts)) return;
+      this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, this.body(accounts)));
+      this.sent.set(threadId, accountsPrint(accounts));
+    } catch (e) {
+      // GitHub is not what the prompt waits for: a control plane without the feature, or a refused token, says so in `status`.
+      this.log?.(`github login: ${(e as Error).message}`);
+    }
+  }
+
+  private note(threadId: string, s: GithubThreadStatus, connectUrl?: string): GithubMeta {
+    const m: GithubMeta = {
+      login: s.githubLogin,
+      user: s.githubUser,
+      repo: s.repo,
+      source: s.source,
+      needs: s.needs,
+      ...(s.loginRejected ? { loginRejected: true } : {}),
+      ...(s.accounts ? { accounts: s.accounts } : {}),
+      ...(connectUrl ? { connectUrl } : {}),
+    };
+    const device = this.devices.get(threadId);
+    if (device) m.device = { userCode: device.userCode, verificationUri: device.verificationUri, state: device.state };
+    this.statuses.set(threadId, m);
+    return m;
+  }
+
+  /** What the thread's repository has and needs now (and how a device sign-in stands). */
+  async status(threadId: string): Promise<GithubMeta> {
+    const d = this.devices.get(threadId);
+    if (d?.state === "pending") {
+      try {
+        d.state = (await this.client.call<GithubDevicePoll>("GET", `/v1/github/device/${d.pollId}`)).state;
+      } catch (e) {
+        this.log?.(`github device: ${(e as Error).message}`);
+      }
+    }
+    return this.note(threadId, await this.client.call<GithubThreadStatus>("GET", `/v1/github/threads/${threadId}`));
+  }
+
+  /**
+   * GitHub's device sign-in, relayed by the control plane: the answer's `device` names the
+   * code the person types at GitHub's page; `status` says when it is done, and the login is
+   * then carried for this thread. For a computer with no gh login.
+   */
+  async device(threadId: string): Promise<GithubMeta> {
+    const d = await this.client.call<GithubDeviceStart>("POST", "/v1/github/device", { threadId });
+    this.devices.set(threadId, { ...d, state: "pending" });
+    return this.status(threadId);
+  }
+
+  /** The Connect GitHub button: the page to open, and the status to show beside it. */
+  async connect(threadId: string): Promise<GithubMeta> {
+    const c = await this.client.call<GithubConnectResponse>("POST", "/v1/github/connect", {});
+    return this.note(threadId, await this.client.call<GithubThreadStatus>("GET", `/v1/github/threads/${threadId}`), c.url);
+  }
+
+  /** Carry this computer's login now, whatever was sent before (the card's "use my GitHub login"). */
+  async carry(threadId: string): Promise<GithubMeta> {
+    if (!useMyGitHubLogin(this.env)) throw new Error(`${GITHUB_LOGIN_SETTING} is off in cmux Settings`);
+    const accounts = ghAccounts(this.env);
+    if (!accounts) throw new Error("this computer has no GitHub login (run `gh auth login`)");
+    const m = this.note(threadId, await this.client.call<GithubThreadStatus>("PUT", `/v1/github/threads/${threadId}/login`, this.body(accounts)));
+    this.sent.set(threadId, accountsPrint(accounts));
+    return m;
+  }
+
+  async forget(threadId: string): Promise<GithubMeta> {
+    this.sent.set(threadId, "");
+    return this.note(threadId, await this.client.call<GithubThreadStatus>("DELETE", `/v1/github/threads/${threadId}/login`));
+  }
+
+  /** The last status read for a thread, for the chat's `_meta`. */
+  last(threadId: string | undefined): GithubMeta | undefined {
+    return threadId ? this.statuses.get(threadId) : undefined;
+  }
+}

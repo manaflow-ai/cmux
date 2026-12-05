@@ -20,8 +20,8 @@ package struct CloudChatPick {
 
     /// The pick for the chat in `folder` (its tab `tab`: the title for the task kind, the agent for
     /// the Codex broker). Nil for no absolute folder and while the create takes no `autosize`
-    /// (``createTakesAutosize``). Not behind Labs (Leo, 2026-10-30: "WHAT GOOD REASON DO WE HAVE IN
-    /// THE FIRST PLACE TO KEEP THIS SHIT IN FUCKING LABS IF I FUCKING ASKED FOR THESE FUCKING FEATURES").
+    /// (``createTakesAutosize``). Not behind Labs (Leo, 2026-10-30: "What good reason do we have in
+    /// the first place to keep this stuff in labs if I asked for these features").
     package func read(folder: String?, tab: TabModel?) async -> CloudWorkPick? {
         guard Self.createTakesAutosize, let folder, folder.hasPrefix("/") else { return nil }
         return await CloudWorkPick.read(folder: folder, text: tab?.displayTitle, harness: tab?.agentSession?.harness, work: work)

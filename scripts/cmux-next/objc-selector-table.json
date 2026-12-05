@@ -5,7 +5,8 @@
   "26.6",
   "26.7",
   "27.0",
-  "27.0.1"
+  "27.0.1",
+  "27.2.1"
  ],
  "keys": {
   "CALayer call:layoutSublayers/0": {
@@ -1328,7 +1329,8 @@
    "26.6": true
   },
   "NSView call:addSubview/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSView call:addSubview/3:positioned,relativeTo": {
    "26.5.2": true,
@@ -1817,10 +1819,12 @@
    "26.6": true
   },
   "NSWindow call:selectNextKeyView/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSWindow call:selectPreviousKeyView/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSWindow call:sendEvent/1": {
    "26.5.2": true,
