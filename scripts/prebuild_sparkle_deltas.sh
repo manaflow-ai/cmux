@@ -62,7 +62,7 @@ trap cleanup EXIT
 #
 # The new archive and every earlier one are extracted at once. Each is a checksum-verified attach and a ditto
 # of an 800 MB app, about 24 s apiece one after another (four were 96 s of the prebuild, which the nightly's
-# feed waits on), against 27 s for all of them at once on a fleet Mac (cmux34, 2026-12-05).
+# feed waits on), against 27 s for all of them at once on an Apple Silicon Mac (2026-12-05).
 extract_app() {
   local index="$1" dmg="$2" mountpoint mounted_app dest
   mountpoint="$work_dir/mount.$index"
