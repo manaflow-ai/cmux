@@ -10,7 +10,8 @@ import Network
 /// app is in front (UIKit's own notifications, so no scene observer has to reach it) and which
 /// network the phone is on (one `NWPathMonitor`, whose callbacks the system delivers only while
 /// the app runs). Call ``start()`` once, from the app's process; tests drive the clock directly.
-public enum TelemetryLifecycle {
+public struct TelemetryLifecycle {
+    public init() {}
     private static let started = OSStartOnce()
 
     /// Starts following the app's state and network. Safe to call again.

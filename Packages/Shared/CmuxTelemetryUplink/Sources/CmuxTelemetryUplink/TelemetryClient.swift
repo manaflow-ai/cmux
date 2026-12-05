@@ -81,7 +81,8 @@ public struct TelemetryClient: Sendable, Equatable, Codable {
 
 /// The install id, kept in `UserDefaults` so it survives launches (and goes with the app's
 /// data, so a deleted app starts over with a new one).
-public enum TelemetryInstallID {
+public struct TelemetryInstallID {
+    public init() {}
     public static let key = "diagnostics.install_id"
 
     /// The stored id, made and stored on first use.
