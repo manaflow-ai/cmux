@@ -1,9 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CoreText
-import Observation
 import QuartzCore
-import SwiftUI
 
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by an authentic cmux Computer Use pointer with curved-arc 120Hz CoreAnimation glides,
@@ -11,29 +9,9 @@ import SwiftUI
 /// and synced `mouse-click.wav` SFX. Completely self-contained (zero real OS permissions or real
 /// Calculator.app side effects).
 @MainActor
-@Observable
-final class OnboardingCalculatorDemoModel {
-    var expressionLine: String = ""
-    var displayText: String = "0"
-    var pressedKeyID: String?
-    var activeOperatorID: String?
-    var windowScale: CGFloat = 0.92
-    var windowOpacity: Double = 0
-
-    func reset() {
-        expressionLine = ""
-        displayText = "0"
-        pressedKeyID = nil
-        activeOperatorID = nil
-        windowScale = 0.92
-        windowOpacity = 0
-    }
-}
-
-@MainActor
 final class OnboardingCalculatorDemoController {
-    private let model = OnboardingCalculatorDemoModel()
     private var window: NSWindow?
+    private var cardView: OnboardingCalculatorDemoCardView?
     private var cursorOverlay: CalculatorCursorOverlayView?
     private var runTask: Task<Void, Never>?
 
@@ -85,7 +63,6 @@ final class OnboardingCalculatorDemoController {
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
         dismiss(animated: false)
-        model.reset()
 
         let winSize = Self.windowSize
         // Place the Calculator gracefully over the right-side workspace area of the showcase window
@@ -113,12 +90,11 @@ final class OnboardingCalculatorDemoController {
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let host = NSHostingView(rootView: OnboardingCalculatorDemoView(model: model))
-        host.frame = bounds
-        host.autoresizingMask = [.width, .height]
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-        container.addSubview(host)
+        let card = OnboardingCalculatorDemoCardView(
+            frame: NSRect(x: Self.padX, y: Self.padY, width: Self.cardWidth, height: Self.cardHeight)
+        )
+        card.setPresentation(opacity: 0, scale: 0.92, duration: 0)
+        container.addSubview(card)
 
         let scale = max(win.backingScaleFactor, NSScreen.main?.backingScaleFactor ?? 2)
         let overlay = CalculatorCursorOverlayView(frame: bounds, scale: scale)
@@ -129,15 +105,14 @@ final class OnboardingCalculatorDemoController {
         win.alphaValue = 1
         win.orderFrontRegardless()
         window = win
+        cardView = card
         cursorOverlay = overlay
 
         // Spring the macOS Tahoe Calculator into frame cleanly
         await OnboardingClock.pause(milliseconds: 30)
         guard !Task.isCancelled, window === win else { return false }
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-            model.windowOpacity = 1
-            model.windowScale = 1
-        }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        card.setPresentation(opacity: 1, scale: 1, duration: reduced ? 0 : 0.30) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         await OnboardingClock.pause(milliseconds: 260)
         guard !Task.isCancelled, window === win else { return false }
 
@@ -167,19 +142,18 @@ final class OnboardingCalculatorDemoController {
             guard !Task.isCancelled, window === win else { return false }
 
             // Press key + trigger ripple + dart micro-press + play real mouse-click.wav SFX
-            model.pressedKeyID = step.key
+            card.setKeyState(pressedKeyID: step.key, activeOperatorID: card.activeOperatorID)
             overlay.pulseClick()
             onClick()
 
             await OnboardingClock.pause(milliseconds: 55)
             guard !Task.isCancelled, window === win else { return false }
-            model.displayText = step.display
-            model.expressionLine = step.expr
-            model.activeOperatorID = step.op
+            card.setReadout(display: step.display, expression: step.expr)
+            card.setKeyState(pressedKeyID: step.key, activeOperatorID: step.op)
 
             await OnboardingClock.pause(milliseconds: 65)
             guard !Task.isCancelled, window === win else { return false }
-            model.pressedKeyID = nil
+            card.setKeyState(pressedKeyID: nil, activeOperatorID: step.op)
 
             await OnboardingClock.pause(milliseconds: step.dwellMs)
         }
@@ -205,7 +179,9 @@ final class OnboardingCalculatorDemoController {
         runTask = nil
         guard let win = window else { return }
         let overlay = cursorOverlay
+        let card = cardView
         cursorOverlay = nil
+        cardView = nil
         if !animated {
             win.orderOut(nil)
             window = nil
@@ -213,10 +189,7 @@ final class OnboardingCalculatorDemoController {
         }
         window = nil
         overlay?.setCursorOpacity(0, duration: 0.14) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        withAnimation(.easeOut(duration: 0.18)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-            model.windowOpacity = 0
-            model.windowScale = 0.94
-        }
+        card?.setPresentation(opacity: 0, scale: 0.94, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         Task {
             await OnboardingClock.pause(milliseconds: 190)
             win.orderOut(nil)
@@ -228,8 +201,9 @@ private final class CalculatorFlippedContainerView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private struct OnboardingCalculatorDemoView: View {
-    let model: OnboardingCalculatorDemoModel
+@MainActor
+private final class OnboardingCalculatorDemoCardView: NSView {
+    override var isFlipped: Bool { true }
 
     private enum KeyKind {
         case function
@@ -237,228 +211,218 @@ private struct OnboardingCalculatorDemoView: View {
         case op
     }
 
-    private struct CalcKey: Identifiable {
+    private struct CalcKey {
         let id: String
         let label: String
         let sfSymbol: String?
         let kind: KeyKind
     }
 
-    private let rows: [[CalcKey]] = [
-        [
-            CalcKey(id: "back", label: "", sfSymbol: "delete.left", kind: .function),
-            CalcKey(id: "C", label: "C", sfSymbol: nil, kind: .function),
-            CalcKey(id: "%", label: "%", sfSymbol: nil, kind: .function),
-            CalcKey(id: "÷", label: "÷", sfSymbol: nil, kind: .op),
-        ],
-        [
-            CalcKey(id: "7", label: "7", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "8", label: "8", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "9", label: "9", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "×", label: "×", sfSymbol: nil, kind: .op),
-        ],
-        [
-            CalcKey(id: "4", label: "4", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "5", label: "5", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "6", label: "6", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "−", label: "−", sfSymbol: nil, kind: .op),
-        ],
-        [
-            CalcKey(id: "1", label: "1", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "2", label: "2", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "3", label: "3", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "+", label: "+", sfSymbol: nil, kind: .op),
-        ],
-        [
-            CalcKey(id: "±", label: "", sfSymbol: "plus.forwardslash.minus", kind: .digit),
-            CalcKey(id: "0", label: "0", sfSymbol: nil, kind: .digit),
-            CalcKey(id: ".", label: ".", sfSymbol: nil, kind: .digit),
-            CalcKey(id: "=", label: "=", sfSymbol: nil, kind: .op),
-        ],
-    ]
+    private let expressionField = NSTextField(labelWithString: "")
+    private let displayField = NSTextField(labelWithString: "0")
+    private var keyLayers: [String: (view: NSView, kind: KeyKind)] = [:]
+    private(set) var activeOperatorID: String?
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            // macOS Tahoe Dark Calculator window body
-            calculatorCard
-                .frame(width: OnboardingCalculatorDemoController.cardWidth, height: OnboardingCalculatorDemoController.cardHeight)
-                .offset(x: OnboardingCalculatorDemoController.padX, y: OnboardingCalculatorDemoController.padY)
-                .scaleEffect(model.windowScale)
-                .opacity(model.windowOpacity)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let hostLayer = CALayer()
+        hostLayer.isGeometryFlipped = true
+        hostLayer.backgroundColor = NSColor(srgbRed: 28.0 / 255.0, green: 29.0 / 255.0, blue: 31.0 / 255.0, alpha: 1).cgColor // colour-allow: approved immersive onboarding studio palette
+        hostLayer.cornerRadius = 28
+        hostLayer.cornerCurve = .continuous
+        hostLayer.borderWidth = 0.85
+        hostLayer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        hostLayer.shadowColor = NSColor.black.cgColor
+        hostLayer.shadowOpacity = 0.62
+        hostLayer.shadowRadius = 28
+        hostLayer.shadowOffset = CGSize(width: 0, height: 18)
+        layer = hostLayer
+
+        // Top macOS Tahoe titlebar: red/yellow/disabled-green dots + circular glass sidebar & mode buttons
+        let dotColors: [NSColor] = [
+            NSColor(srgbRed: 1.0, green: 0.373, blue: 0.341, alpha: 1), // colour-allow: approved immersive onboarding studio palette
+            NSColor(srgbRed: 0.996, green: 0.737, blue: 0.180, alpha: 1), // colour-allow: approved immersive onboarding studio palette
+            NSColor(srgbRed: 0.31, green: 0.32, blue: 0.34, alpha: 1), // colour-allow: approved immersive onboarding studio palette
+        ]
+        for (idx, color) in dotColors.enumerated() {
+            let dot = NSView(frame: NSRect(x: 17 + CGFloat(idx) * 20, y: 23, width: 12, height: 12))
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 6
+            dot.layer?.backgroundColor = color.cgColor
+            addSubview(dot)
         }
-        .frame(
-            width: OnboardingCalculatorDemoController.windowSize.width,
-            height: OnboardingCalculatorDemoController.windowSize.height,
-            alignment: .topLeading
-        )
+
+        func makeHeaderCircle(x: CGFloat, symbol: String, size: CGFloat, weight: NSFont.Weight) -> NSView {
+            let circle = NSView(frame: NSRect(x: x, y: 12, width: 34, height: 34))
+            circle.wantsLayer = true
+            circle.layer?.cornerRadius = 17
+            circle.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.05).cgColor
+            circle.layer?.borderWidth = 0.75
+            circle.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+            if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: size, weight: weight)) {
+                let iv = NSImageView(frame: circle.bounds)
+                iv.image = img
+                iv.contentTintColor = NSColor.white.withAlphaComponent(0.90)
+                iv.imageAlignment = .alignCenter
+                circle.addSubview(iv)
+            }
+            return circle
+        }
+        addSubview(makeHeaderCircle(x: 112, symbol: "sidebar.left", size: TypeScale.Base.field, weight: .regular))
+        addSubview(makeHeaderCircle(x: 206, symbol: "candybarphone", size: TypeScale.Base.body, weight: .semibold))
+
+        // LCD Readout
+        expressionField.font = .systemFont(ofSize: TypeScale.Base.title, weight: .regular)
+        expressionField.textColor = NSColor.white.withAlphaComponent(0.48)
+        expressionField.alignment = .right
+        expressionField.lineBreakMode = .byTruncatingHead
+        expressionField.frame = NSRect(x: 16, y: 58, width: frame.width - 32, height: 22)
+        expressionField.isHidden = true
+        addSubview(expressionField)
+
+        displayField.font = .systemFont(ofSize: SceneType.styles["numeral"]?.size ?? TypeScale.Base.heading, weight: .regular)
+        displayField.textColor = NSColor(srgbRed: 0.95, green: 0.955, blue: 0.97, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+        displayField.alignment = .right
+        displayField.lineBreakMode = .byTruncatingHead
+        displayField.frame = NSRect(x: 16, y: 80, width: frame.width - 32, height: 42)
+        addSubview(displayField)
+
+        // 5x4 Circular Tahoe Keypad
+        let rows: [[CalcKey]] = [
+            [
+                CalcKey(id: "back", label: "", sfSymbol: "delete.left", kind: .function),
+                CalcKey(id: "C", label: "C", sfSymbol: nil, kind: .function),
+                CalcKey(id: "%", label: "%", sfSymbol: nil, kind: .function),
+                CalcKey(id: "÷", label: "÷", sfSymbol: nil, kind: .op),
+            ],
+            [
+                CalcKey(id: "7", label: "7", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "8", label: "8", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "9", label: "9", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "×", label: "×", sfSymbol: nil, kind: .op),
+            ],
+            [
+                CalcKey(id: "4", label: "4", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "5", label: "5", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "6", label: "6", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "−", label: "−", sfSymbol: nil, kind: .op),
+            ],
+            [
+                CalcKey(id: "1", label: "1", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "2", label: "2", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "3", label: "3", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "+", label: "+", sfSymbol: nil, kind: .op),
+            ],
+            [
+                CalcKey(id: "±", label: "", sfSymbol: "plus.forwardslash.minus", kind: .digit),
+                CalcKey(id: "0", label: "0", sfSymbol: nil, kind: .digit),
+                CalcKey(id: ".", label: ".", sfSymbol: nil, kind: .digit),
+                CalcKey(id: "=", label: "=", sfSymbol: nil, kind: .op),
+            ],
+        ]
+
+        let gridTop: CGFloat = 132
+        let sidePad: CGFloat = 11
+        let diameter: CGFloat = 52
+        let gap: CGFloat = 8
+        for (r, row) in rows.enumerated() {
+            for (c, key) in row.enumerated() {
+                let x = sidePad + CGFloat(c) * (diameter + gap)
+                let y = gridTop + CGFloat(r) * (diameter + gap)
+                let kv = NSView(frame: NSRect(x: x, y: y, width: diameter, height: diameter))
+                kv.wantsLayer = true
+                kv.layer?.cornerRadius = diameter * 0.5
+                kv.layer?.borderWidth = 0.65
+                kv.layer?.borderColor = NSColor.white.withAlphaComponent(key.kind == .op ? 0.24 : (key.kind == .function ? 0.20 : 0.14)).cgColor
+                kv.layer?.backgroundColor = Self.color(for: key.kind, active: false).cgColor
+
+                if let sf = key.sfSymbol,
+                   let img = NSImage(systemSymbolName: sf, accessibilityDescription: nil)?
+                       .withSymbolConfiguration(.init(pointSize: TypeScale.Base.heading, weight: .regular)) {
+                    let iv = NSImageView(frame: kv.bounds)
+                    iv.image = img
+                    iv.contentTintColor = NSColor.white.withAlphaComponent(0.95)
+                    iv.imageAlignment = .alignCenter
+                    kv.addSubview(iv)
+                } else {
+                    let lbl = NSTextField(labelWithString: key.label)
+                    lbl.font = .systemFont(ofSize: TypeScale.Base.heading, weight: .regular)
+                    lbl.textColor = NSColor.white.withAlphaComponent(0.96)
+                    lbl.alignment = .center
+                    lbl.frame = NSRect(x: 0, y: key.kind == .op ? 12 : 13, width: diameter, height: 26)
+                    kv.addSubview(lbl)
+                }
+                addSubview(kv)
+                keyLayers[key.id] = (kv, key.kind)
+            }
+        }
     }
 
-    private var calculatorCard: some View {
-        VStack(spacing: 0) {
-            // Top macOS Tahoe titlebar: red/yellow/disabled-green dots + circular glass sidebar & mode buttons
-            HStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(Color(.sRGB, red: 1.0, green: 0.373, blue: 0.341))
-                        .frame(width: 12, height: 12)
-                    Circle()
-                        .fill(Color(.sRGB, red: 0.996, green: 0.737, blue: 0.180))
-                        .frame(width: 12, height: 12)
-                    Circle()
-                        .fill(Color(.sRGB, red: 0.31, green: 0.32, blue: 0.34))
-                        .frame(width: 12, height: 12)
-                }
-                .padding(.leading, 17)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-                Spacer(minLength: 10)
-
-                Circle()
-                    .fill(Color.white.opacity(0.05))
-                    .overlay(
-                        Circle().strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.24), Color.white.opacity(0.06)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                    )
-                    .overlay(
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: TypeScale.Base.field, weight: .regular))
-                            .foregroundStyle(Color.white.opacity(0.90))
-                    )
-                    .frame(width: 34, height: 34)
-
-                Spacer(minLength: 10)
-
-                Circle()
-                    .fill(Color.white.opacity(0.05))
-                    .overlay(
-                        Circle().strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.24), Color.white.opacity(0.06)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                    )
-                    .overlay(
-                        Image(systemName: "candybarphone")
-                            .font(.system(size: TypeScale.Base.body, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.90))
-                    )
-                    .frame(width: 34, height: 34)
-                    .padding(.trailing, 14)
-            }
-            .frame(height: 46)
-            .padding(.top, 6)
-
-            // LCD Readout
-            VStack(alignment: .trailing, spacing: 2) {
-                Spacer(minLength: 0)
-                if !model.expressionLine.isEmpty {
-                    Text(model.expressionLine)
-                        .font(.system(size: TypeScale.Base.title, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.48))
-                        .lineLimit(1)
-                        .transition(.opacity.combined(with: .move(edge: .bottom))) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                }
-                Text(model.displayText)
-                    .font(.system(size: SceneType.styles["numeral"]?.size ?? TypeScale.Base.heading, weight: .regular))
-                    .foregroundStyle(Color(.sRGB, red: 0.95, green: 0.955, blue: 0.97))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-            }
-            .frame(maxWidth: .infinity, minHeight: 74, maxHeight: 74, alignment: .bottomTrailing)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
-
-            // 5x4 Circular Tahoe Keypad
-            VStack(spacing: 8) {
-                ForEach(rows.indices, id: \.self) { rowIdx in // visible-only: fixed 5-row calculator keypad
-                    HStack(spacing: 8) {
-                        ForEach(rows[rowIdx]) { key in
-                            calcButton(key)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 11)
-            .padding(.bottom, 12)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(.sRGB, red: 28.0 / 255.0, green: 29.0 / 255.0, blue: 31.0 / 255.0))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.24), Color.white.opacity(0.08), Color.white.opacity(0.14)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.85
-                )
-        )
-        .shadow(color: Color.black.opacity(0.62), radius: 28, x: 0, y: 18)
-        .shadow(color: Color.black.opacity(0.32), radius: 6, x: 0, y: 4)
-    }
-
-    private func calcButton(_ key: CalcKey) -> some View {
-        let isPressed = model.pressedKeyID == key.id
-        let isActiveOp = model.activeOperatorID == key.id
-
-        let baseColor: Color = switch key.kind {
+    private static func color(for kind: KeyKind, active: Bool) -> NSColor {
+        switch kind {
         case .function:
-            isPressed
-                ? Color(.sRGB, red: 0.56, green: 0.56, blue: 0.58)
-                : Color(.sRGB, red: 0.37, green: 0.375, blue: 0.39)
+            active
+                ? NSColor(srgbRed: 0.56, green: 0.56, blue: 0.58, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+                : NSColor(srgbRed: 0.37, green: 0.375, blue: 0.39, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         case .digit:
-            isPressed
-                ? Color(.sRGB, red: 0.44, green: 0.44, blue: 0.46)
-                : Color(.sRGB, red: 0.22, green: 0.225, blue: 0.238)
+            active
+                ? NSColor(srgbRed: 0.44, green: 0.44, blue: 0.46, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+                : NSColor(srgbRed: 0.22, green: 0.225, blue: 0.238, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         case .op:
-            isPressed || isActiveOp
-                ? Color(.sRGB, red: 1.0, green: 0.78, blue: 0.36)
-                : Color(.sRGB, red: 1.0, green: 0.60, blue: 0.0)
+            active
+                ? NSColor(srgbRed: 1.0, green: 0.78, blue: 0.36, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+                : NSColor(srgbRed: 1.0, green: 0.60, blue: 0.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         }
+    }
 
-        let rimOpacity: Double = switch key.kind {
-        case .function: 0.24
-        case .digit: 0.16
-        case .op: 0.28
+    func setReadout(display: String, expression: String) {
+        displayField.stringValue = display
+        expressionField.stringValue = expression
+        expressionField.isHidden = expression.isEmpty
+    }
+
+    func setKeyState(pressedKeyID: String?, activeOperatorID: String?) {
+        self.activeOperatorID = activeOperatorID
+        for (id, entry) in keyLayers {
+            let active = (id == pressedKeyID) || (entry.kind == .op && id == activeOperatorID)
+            entry.view.layer?.backgroundColor = Self.color(for: entry.kind, active: active).cgColor
         }
+    }
 
-        return ZStack {
-            Circle()
-                .fill(baseColor)
-                .overlay(
-                    Circle().strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(rimOpacity), Color.white.opacity(0.03)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.65
-                    )
-                )
+    func setPresentation(opacity: Float, scale: CGFloat, duration: CFTimeInterval) {
+        guard let layer else { return }
+        let targetTransform = CATransform3DTranslate(
+            CATransform3DScale(
+                CATransform3DTranslate(CATransform3DIdentity, bounds.midX, bounds.midY, 0),
+                scale, scale, 1
+            ),
+            -bounds.midX, -bounds.midY, 0
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if duration > 0.001 {
+            let opAnim = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            opAnim.fromValue = layer.presentation()?.opacity ?? layer.opacity
+            opAnim.toValue = opacity
+            opAnim.duration = duration
+            opAnim.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            layer.add(opAnim, forKey: "calcCard.opacity")
 
-            if let sf = key.sfSymbol {
-                Image(systemName: sf)
-                    .font(.system(size: TypeScale.Base.heading, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.95))
-            } else {
-                Text(key.label)
-                    .font(.system(size: TypeScale.Base.heading, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.96))
-                    .offset(y: key.kind == .op ? -1 : 0)
-            }
+            let scAnim = CABasicAnimation(keyPath: "transform") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            scAnim.fromValue = layer.presentation()?.transform ?? layer.transform
+            scAnim.toValue = targetTransform
+            scAnim.duration = duration
+            scAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            layer.add(scAnim, forKey: "calcCard.transform")
         }
-        .frame(width: 52, height: 52)
+        layer.opacity = opacity
+        layer.transform = targetTransform
+        CATransaction.commit()
     }
 }
 

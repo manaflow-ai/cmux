@@ -94,7 +94,6 @@ html.cmux-immersive cmux-live-note {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
   transition: transform 140ms ease-out, background-color 140ms ease-out, opacity 140ms ease-out;
 }
 
@@ -120,7 +119,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.72);
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
   transition: transform 140ms ease-out, background-color 140ms ease-out, color 140ms ease-out;
 }
 
@@ -165,7 +163,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.8);
   font-size: 11px;
   font-weight: 500;
-  cursor: pointer;
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
@@ -188,7 +185,6 @@ html.cmux-immersive cmux-live-note {
   color: #9ee0ff;
   font-size: 11px;
   font-weight: 500;
-  cursor: pointer;
 }
 
 .imm-dev-action:hover {
@@ -220,7 +216,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.88);
   font-size: 11px;
   font-weight: 500;
-  cursor: pointer;
   outline: none;
 }
 
@@ -232,7 +227,6 @@ html.cmux-immersive cmux-live-note {
   background: transparent;
   color: rgba(255, 255, 255, 0.55);
   font-size: 12px;
-  cursor: pointer;
 }
 
 .imm-dev-close:hover {
@@ -255,7 +249,6 @@ html.cmux-immersive cmux-live-note {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
 }
 
 .imm-dot {
@@ -289,7 +282,6 @@ html.cmux-immersive cmux-live-note {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0;
-  cursor: pointer;
   box-shadow:
     0 0 16px rgba(255, 255, 255, 0.16),
     0 8px 22px rgba(0, 0, 0, 0.42);
@@ -315,7 +307,6 @@ html.cmux-immersive cmux-live-note {
   color: #14161c;
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
   box-shadow: 0 0 12px rgba(255, 255, 255, 0.10);
   transition: transform 140ms ease-out, background-color 140ms ease-out;
 }
@@ -333,7 +324,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.52);
   font-size: 12.5px;
   font-weight: 500;
-  cursor: pointer;
   padding: 4px 8px;
 }
 
@@ -631,7 +621,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.88);
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
   transition: transform 140ms ease-out, border-color 180ms ease-out, background-color 180ms ease-out;
 }
 
@@ -804,7 +793,6 @@ html.cmux-immersive cmux-live-note {
   border: none;
   padding: 0;
   background: rgba(255, 255, 255, 0.26);
-  cursor: pointer;
   transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease-out;
 }
 
@@ -825,7 +813,6 @@ html.cmux-immersive cmux-live-note {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  cursor: pointer;
   transition: transform 140ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out, box-shadow 180ms ease-out;
 }
 
@@ -923,7 +910,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.48);
   font-size: 11.5px;
   font-weight: 500;
-  cursor: pointer;
   padding: 4px 6px;
   transition: color 140ms ease-out;
 }
@@ -1067,7 +1053,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.92);
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
   flex-shrink: 0;
 }
 
@@ -1093,7 +1078,6 @@ html.cmux-immersive cmux-live-note {
   border: none;
   padding: 2px;
   background: rgba(255, 255, 255, 0.18);
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   transition: background-color 160ms ease-out;
@@ -1271,7 +1255,6 @@ html.cmux-immersive cmux-live-note {
   color: #121418;
   font-size: 12.5px;
   font-weight: 600;
-  cursor: pointer;
   flex-shrink: 0;
   transition: transform 120ms ease-out, background-color 140ms ease-out;
 }
@@ -1332,7 +1315,6 @@ html.cmux-immersive cmux-live-note {
 }
 
 .imm-import-profile-row[data-interactive="true"] {
-  cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
@@ -1415,7 +1397,6 @@ html.cmux-immersive cmux-live-note {
   align-items: center;
   justify-content: center;
   padding: 0;
-  cursor: pointer;
   flex-shrink: 0;
   transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
 }
@@ -1446,7 +1427,6 @@ html.cmux-immersive cmux-live-note {
   font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0;
-  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1728,7 +1708,6 @@ html.cmux-immersive cmux-live-note {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
   flex-shrink: 0;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
@@ -1757,7 +1736,6 @@ html.cmux-immersive cmux-live-note {
   justify-content: center;
   color: rgba(255, 255, 255, 0.72);
   font-weight: 500;
-  cursor: pointer;
   transition: color 140ms ease, transform 120ms ease;
 }
 
@@ -1845,7 +1823,6 @@ html.cmux-immersive cmux-live-note {
   height: 100%;
   margin: 0;
   opacity: 0;
-  cursor: pointer;
 }
 
 .imm-textsize-pt {
@@ -1988,7 +1965,6 @@ html.cmux-immersive cmux-live-note {
   border: 1px solid rgba(255, 255, 255, 0.09);
   background: rgba(255, 255, 255, 0.025);
   color: rgba(255, 255, 255, 0.92);
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2243,7 +2219,6 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.60);
   font-size: 12.5px;
   font-weight: 500;
-  cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
@@ -2283,7 +2258,6 @@ html.cmux-immersive cmux-live-note {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  cursor: pointer;
 }
 
 .imm-bg-tile {
@@ -2844,7 +2818,6 @@ html.cmux-immersive cmux-live-note {
   height: 54px;
   border-radius: 12.5px;
   overflow: hidden;
-  cursor: pointer;
   background: linear-gradient(160deg, #1a1a1c 0%, #171717 100%);
   box-shadow:
     inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
@@ -2944,7 +2917,6 @@ html.cmux-immersive cmux-live-note {
   font-size: 13.5px;
   font-weight: 600;
   letter-spacing: 0;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3029,7 +3001,6 @@ html.cmux-immersive cmux-live-note {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
   flex-shrink: 0;
   transition: background-color 110ms ease-out, color 110ms ease-out;
 }
@@ -3056,7 +3027,6 @@ html.cmux-immersive cmux-live-note {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
   font-weight: 600;
-  cursor: pointer;
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   pointer-events: auto;
@@ -3082,7 +3052,6 @@ html.cmux-immersive cmux-live-note {
   margin: 0;
   height: 14px;
   accent-color: #7cd4ff;
-  cursor: pointer;
 }
 
 .imm-bb-scrubber-markers {
@@ -3106,7 +3075,6 @@ html.cmux-immersive cmux-live-note {
   font-size: 8.5px;
   font-weight: 500;
   line-height: 1;
-  cursor: pointer;
   pointer-events: auto;
   white-space: nowrap;
 }
@@ -3148,7 +3116,6 @@ html.cmux-immersive cmux-live-note {
   font-variant-numeric: tabular-nums;
   font-size: 10px;
   font-weight: 600;
-  cursor: pointer;
 }
 
 .imm-bb-scrubber-spd:hover {

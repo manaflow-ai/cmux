@@ -592,34 +592,28 @@ private nonisolated final class AudioEngineBox: Sendable {
         slot.withLock { $0.engine?.isRunning ?? false }
     }
 
-    func install(_ next: AVAudioEngine, generation: UInt64) {
-        let previous = slot.withLock { state -> AVAudioEngine? in
-            let prev = state.engine
+    func install(_ next: sending AVAudioEngine, generation: UInt64) {
+        slot.withLock { state in
+            state.engine?.stop()
             state.engine = next
             state.generation = generation
-            return prev
         }
-        previous?.stop()
     }
 
     func stopIfMatching(generation: UInt64) {
-        let doomed = slot.withLock { state -> AVAudioEngine? in
-            guard state.generation == generation else { return nil }
-            let current = state.engine
+        slot.withLock { state in
+            guard state.generation == generation else { return }
+            state.engine?.stop()
             state.engine = nil
-            return current
         }
-        doomed?.stop()
     }
 
     func stopAndClear() {
-        let old = slot.withLock { state -> AVAudioEngine? in
-            let prev = state.engine
+        slot.withLock { state in
+            state.engine?.mainMixerNode.outputVolume = 0
+            state.engine?.stop()
             state.engine = nil
-            return prev
         }
-        old?.mainMixerNode.outputVolume = 0
-        old?.stop()
     }
 
     func setVolume(_ volume: Float) {
@@ -956,12 +950,7 @@ private nonisolated final class TactileCore: Sendable {
     }
 
     func setBundledSamples(_ newBank: LoadedSFXBank) {
-        let previous = state.withLock { s -> LoadedSFXBank? in
-            let prev = s.bank
-            s.bank = newBank
-            return prev
-        }
-        _ = previous
+        state.withLock { $0.bank = newBank }
     }
 
     func triggerSplashTyping(gain: Double) -> Bool {

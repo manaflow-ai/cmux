@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+public import CmuxNextSettings
 import Foundation
 
 /// Drives an active or newly opened `ImmersiveOnboardingController` from `debug.onboarding`
@@ -92,11 +92,11 @@ public struct ImmersiveOnboardingDebug {
     }
 
     public static func runJSON(
-        _ params: [String: CmuxNextDaemon.JSONValue],
+        _ params: [String: CmuxNextSettings.JSONValue],
         current: () -> ImmersiveOnboardingController?,
         show: (ImmersiveStage, TourBeat, Bool) -> Void,
         close: (Bool) -> Void
-    ) -> CmuxNextDaemon.JSONValue {
+    ) -> CmuxNextSettings.JSONValue {
         let beatNumber: Int? = if case .number(let n) = params["beat"] { Int(n) } else { nil }
         let cmd = Command(
             close: params["close"]?.boolValue == true,

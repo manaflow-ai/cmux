@@ -1,7 +1,8 @@
 public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
-import SwiftUI
+import CoreImage
+import QuartzCore
 
 // MARK: - Shared Splash Opening Terminal Window + 240ms Ease-Out Launch Curtain
 
@@ -387,13 +388,10 @@ public final class ImmersiveLaunchCurtain {
         container.wantsLayer = true
         container.layer?.backgroundColor = studioDark.cgColor
 
-        // Render the exact same `SplashStudioBackdropView` as `ImmersiveBackdropContainerView`
+        // Render the exact same `SplashStudioBackdropNSView` as `ImmersiveBackdropContainerView`
         // so curtain dismissal has 0.00 luminance delta across the full display.
-        let studioHost = NSHostingView(rootView: SplashStudioBackdropView(winRectCSS: metrics.splashWindowCSSRect))
-        studioHost.frame = container.bounds
+        let studioHost = SplashStudioBackdropNSView(frame: container.bounds, winRectCSS: metrics.splashWindowCSSRect)
         studioHost.autoresizingMask = [.width, .height]
-        studioHost.wantsLayer = true
-        studioHost.layer?.backgroundColor = studioDark.cgColor
         container.addSubview(studioHost)
 
         let termView = SplashOpeningTerminalView(frame: metrics.terminalRectAppKit, opticalScale: metrics.opticalScale)
@@ -442,10 +440,9 @@ public final class ImmersiveLaunchCurtain {
 /// only a single `CALayer.opacity` float (~0.002 ms, zero SwiftUI or Metal blur re-rasterization
 /// during 120 Hz optical scaling).
 final class ImmersiveBackdropContainerView: NSView {
-    private let studioHost: NSHostingView<SplashStudioBackdropView>
+    private let studioView: SplashStudioBackdropNSView
     private let openingTerminalView: SplashOpeningTerminalView
     private let auroraView = NSView()
-    private var auroraFallbackHost: NSHostingView<TourAuroraBackdropView>?
     private var lastAuroraSize: CGSize = .zero
     private var auroraOpacityValue: CGFloat
     private var deferAuroraRender: Bool
@@ -458,7 +455,7 @@ final class ImmersiveBackdropContainerView: NSView {
         terminalRectAppKit: NSRect,
         opticalScale: CGFloat = 0.64
     ) {
-        self.studioHost = NSHostingView(rootView: SplashStudioBackdropView(state: state))
+        self.studioView = SplashStudioBackdropNSView(frame: NSRect(origin: .zero, size: frame.size), winRectCSS: state.splashWindowCSSRect)
         self.openingTerminalView = SplashOpeningTerminalView(frame: terminalRectAppKit, opticalScale: opticalScale)
         self.auroraOpacityValue = max(0, min(1, initialAuroraOpacity))
         self.deferAuroraRender = initialAuroraOpacity <= 0.01
@@ -467,18 +464,16 @@ final class ImmersiveBackdropContainerView: NSView {
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         layer?.backgroundColor = studioDark.cgColor
 
-        studioHost.frame = bounds
-        studioHost.autoresizingMask = [.width, .height]
-        studioHost.wantsLayer = true
-        studioHost.layer?.backgroundColor = studioDark.cgColor
-        addSubview(studioHost)
+        studioView.frame = bounds
+        studioView.autoresizingMask = [.width, .height]
+        addSubview(studioView)
 
         openingTerminalView.alphaValue = showOpeningTerminal ? 1 : 0
         openingTerminalView.isHidden = !showOpeningTerminal
         addSubview(openingTerminalView)
 
         // Host the static `CGImage` aurora in a dedicated layer-backed subview added AFTER
-        // `studioHost` so AppKit always stacks it strictly above the opaque studio backdrop.
+        // `studioView` so AppKit always stacks it strictly above the opaque studio backdrop.
         auroraView.frame = bounds
         auroraView.autoresizingMask = [.width, .height]
         auroraView.wantsLayer = true
@@ -522,27 +517,13 @@ final class ImmersiveBackdropContainerView: NSView {
         guard size.width > 10, size.height > 10 else { return }
         guard abs(size.width - lastAuroraSize.width) > 1 || abs(size.height - lastAuroraSize.height) > 1 else { return }
         lastAuroraSize = size
-        // `TourAuroraBackdropView` applies a 48pt Gaussian blur, so 1.0x rasterization is visually
-        // indistinguishable from 2.0x while cutting CPU pixel work by 4x (~2M vs 8.3M pixels on 4K).
         let scale: CGFloat = 1.0
-        let renderer = ImageRenderer(content: TourAuroraBackdropView(useDrawingGroup: false).frame(width: size.width, height: size.height))
-        renderer.scale = scale
-        if let cg = renderer.cgImage {
+        if let cg = TourAuroraRenderer.render(size: size) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             auroraView.layer?.contentsScale = scale
             auroraView.layer?.contents = cg
             CATransaction.commit()
-            auroraFallbackHost?.removeFromSuperview()
-            auroraFallbackHost = nil
-        } else if auroraFallbackHost == nil {
-            let host = NSHostingView(rootView: TourAuroraBackdropView())
-            host.frame = bounds
-            host.autoresizingMask = [.width, .height]
-            host.wantsLayer = true
-            host.alphaValue = auroraOpacityValue
-            addSubview(host)
-            auroraFallbackHost = host
         }
     }
 
@@ -591,310 +572,231 @@ final class ImmersiveBackdropContainerView: NSView {
         CATransaction.setDisableActions(true)
         auroraView.layer?.opacity = Float(clamped)
         CATransaction.commit()
-        if let host = auroraFallbackHost {
-            host.alphaValue = clamped
-        }
     }
 }
 
-struct SplashStudioBackdropView: View {
-    let winRectCSS: CGRect
+/// Pure AppKit / CoreGraphics studio backdrop for `ImmersiveLaunchCurtain` and `ImmersiveBackdropContainerView`.
+private final class SplashStudioBackdropNSView: NSView {
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    private let winRectCSS: CGRect
 
-    init(winRectCSS: CGRect) {
+    init(frame: NSRect, winRectCSS: CGRect) {
         self.winRectCSS = winRectCSS
+        super.init(frame: frame)
+        wantsLayer = true
+        let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
+        layer?.backgroundColor = studioDark.cgColor
     }
 
-    init(state: ImmersiveOnboardingState) {
-        self.winRectCSS = state.splashWindowCSSRect
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, geo.size.width)
-            let h = max(1, geo.size.height)
-            let winRect = winRectCSS
-            let hasWin = winRect.width > 300 && winRect.height > 200
-            let keyCenterX = hasWin ? (winRect.midX / w) : 0.5
-            let keyCenterY = hasWin ? max(0.18, (winRect.minY - 24) / h) : 0.34
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let w = max(1, bounds.width)
+        let h = max(1, bounds.height)
+        let hasWin = winRectCSS.width > 300 && winRectCSS.height > 200
+        let keyCenterX = hasWin ? (winRectCSS.midX / w) : 0.5
+        let keyCenterY = hasWin ? max(0.18, (winRectCSS.minY - 24) / h) : 0.34
 
-            ZStack {
-                // Opaque obsidian studio base so zero desktop or hidden-window content ever bleeds
-                // through during the `cmux welcome` intro while `webapp` prepares in the background.
-                Color(red: 0x08 / 255.0, green: 0x09 / 255.0, blue: 0x0e / 255.0) // colour-allow: approved immersive onboarding studio palette
+        ctx.setFillColor(CGColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1.0)) // colour-allow: approved immersive onboarding studio palette
+        ctx.fill(bounds)
 
-                // Eased wide studio key light behind the upper bezel & cmux logo (6 eased stops = zero banding)
-                RadialGradient(
-                    stops: [
-                        .init(color: Color(red: 0.16, green: 0.28, blue: 0.56).opacity(0.24), location: 0.00), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color(red: 0.13, green: 0.23, blue: 0.46).opacity(0.16), location: 0.22), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color(red: 0.10, green: 0.17, blue: 0.35).opacity(0.09), location: 0.46), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color(red: 0.07, green: 0.11, blue: 0.22).opacity(0.04), location: 0.70), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color(red: 0.05, green: 0.07, blue: 0.14).opacity(0.012), location: 0.88), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color.clear, location: 1.00),
-                    ],
-                    center: UnitPoint(x: keyCenterX, y: keyCenterY),
-                    startRadius: 20,
-                    endRadius: max(w, h) * 0.62
-                )
-
-                // Subtle architectural cool-cyan floor wash behind the lower window shoulders
-                RadialGradient(
-                    stops: [
-                        .init(color: Color(red: 0.10, green: 0.34, blue: 0.54).opacity(0.11), location: 0.00), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color(red: 0.08, green: 0.22, blue: 0.38).opacity(0.05), location: 0.42), // colour-allow: approved immersive onboarding studio palette
-                        .init(color: Color.clear, location: 1.00),
-                    ],
-                    center: UnitPoint(x: keyCenterX, y: hasWin ? min(0.86, (winRect.maxY + 12) / h) : 0.76),
-                    startRadius: 30,
-                    endRadius: max(w, h) * 0.48
-                )
-
-                // Soft studio vignette anchoring attention to the center product stage
-                RadialGradient(
-                    stops: [
-                        .init(color: Color.clear, location: 0.45),
-                        .init(color: Color.black.opacity(0.32), location: 0.82),
-                        .init(color: Color.black.opacity(0.56), location: 1.00),
-                    ],
-                    center: .center,
-                    startRadius: min(w, h) * 0.25,
-                    endRadius: hypot(w, h) * 0.58
-                )
-            }
+        func drawRadial(stops: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)], center: CGPoint, startR: CGFloat, endR: CGFloat) {
+            let colors = stops.map { CGColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: $0.3) } as CFArray
+            let locs = stops.map(\.4)
+            guard let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) else { return }
+            ctx.drawRadialGradient(grad, startCenter: center, startRadius: startR, endCenter: center, endRadius: endR, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
-        .ignoresSafeArea()
+
+        // Eased wide studio key light behind the upper bezel & cmux logo
+        drawRadial(
+            stops: [
+                (0.16, 0.28, 0.56, 0.24, 0.00), // colour-allow: approved immersive onboarding studio palette
+                (0.13, 0.23, 0.46, 0.16, 0.22), // colour-allow: approved immersive onboarding studio palette
+                (0.10, 0.17, 0.35, 0.09, 0.46), // colour-allow: approved immersive onboarding studio palette
+                (0.07, 0.11, 0.22, 0.04, 0.70), // colour-allow: approved immersive onboarding studio palette
+                (0.05, 0.07, 0.14, 0.012, 0.88), // colour-allow: approved immersive onboarding studio palette
+                (0.0, 0.0, 0.0, 0.0, 1.00),
+            ],
+            center: CGPoint(x: keyCenterX * w, y: keyCenterY * h),
+            startR: 20,
+            endR: max(w, h) * 0.62
+        )
+
+        // Cool-cyan floor wash behind the lower window shoulders
+        let floorY = hasWin ? min(0.86, (winRectCSS.maxY + 12) / h) : 0.76
+        drawRadial(
+            stops: [
+                (0.10, 0.34, 0.54, 0.11, 0.00), // colour-allow: approved immersive onboarding studio palette
+                (0.08, 0.22, 0.38, 0.05, 0.42), // colour-allow: approved immersive onboarding studio palette
+                (0.0, 0.0, 0.0, 0.0, 1.00),
+            ],
+            center: CGPoint(x: keyCenterX * w, y: floorY * h),
+            startR: 30,
+            endR: max(w, h) * 0.48
+        )
+
+        // Soft studio vignette anchoring attention to the center product stage
+        drawRadial(
+            stops: [
+                (0.0, 0.0, 0.0, 0.0, 0.45),
+                (0.0, 0.0, 0.0, 0.32, 0.82),
+                (0.0, 0.0, 0.0, 0.56, 1.00),
+            ],
+            center: CGPoint(x: w * 0.5, y: h * 0.5),
+            startR: min(w, h) * 0.25,
+            endR: hypot(w, h) * 0.58
+        )
     }
 }
 
-struct TourAuroraBackdropView: View {
-    var useDrawingGroup: Bool = true
-
-    var body: some View {
-        ZStack {
-            // Deep midnight base matching macOS Sequoia Dark
-            LinearGradient(
-                colors: [
-                    Color(red: 0.055, green: 0.052, blue: 0.165), // colour-allow: approved immersive onboarding studio palette
-                    Color(red: 0.048, green: 0.068, blue: 0.195), // colour-allow: approved immersive onboarding studio palette
-                    Color(red: 0.038, green: 0.050, blue: 0.140), // colour-allow: approved immersive onboarding studio palette
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            // Faceted architectural Sequoia Dark rays fanned from an elevated zenith point
-            Canvas { context, size in
-                let w = size.width
-                let h = size.height
-                // Off-canvas apex slightly right-of-center so rays frame the cmux window shoulders
-                // without putting bright glare behind the centered top HUD title.
-                let origin = CGPoint(x: w * 0.56, y: -h * 0.34)
-                let reach = hypot(w, h) * 1.48
-
-                struct RayBand {
-                    let a0: Double // degrees downward from +x (90 = straight down, >90 = left, <90 = right)
-                    let a1: Double
-                    let top: Color
-                    let mid: Color
-                    let bottom: Color
-                    let opacity: Double
-                }
-
-                let bands: [RayBand] = [
-                    // Far-left edge-to-edge Sequoia midnight violet-indigo fill (no dark corner cutoff!)
-                    RayBand(
-                        a0: 179, a1: 146,
-                        top: Color(red: 0.13, green: 0.08, blue: 0.36), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.10, green: 0.07, blue: 0.30), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.07, green: 0.05, blue: 0.22), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.96
-                    ),
-                    RayBand(
-                        a0: 147, a1: 128,
-                        top: Color(red: 0.18, green: 0.12, blue: 0.46), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.14, green: 0.10, blue: 0.38), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.10, green: 0.07, blue: 0.28), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.92
-                    ),
-                    RayBand(
-                        a0: 129, a1: 117,
-                        top: Color(red: 0.23, green: 0.17, blue: 0.58), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.18, green: 0.14, blue: 0.48), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.12, green: 0.10, blue: 0.36), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.90
-                    ),
-                    RayBand(
-                        a0: 118, a1: 106,
-                        top: Color(red: 0.17, green: 0.20, blue: 0.60), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.13, green: 0.16, blue: 0.50), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.10, green: 0.12, blue: 0.39), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.92
-                    ),
-                    // Center-left royal cobalt & Apple sapphire planes
-                    RayBand(
-                        a0: 107, a1: 96,
-                        top: Color(red: 0.10, green: 0.26, blue: 0.72), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.09, green: 0.22, blue: 0.62), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.07, green: 0.16, blue: 0.48), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.92
-                    ),
-                    RayBand(
-                        a0: 97, a1: 89,
-                        top: Color(red: 0.09, green: 0.35, blue: 0.80), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.08, green: 0.30, blue: 0.72), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.07, green: 0.21, blue: 0.56), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.94
-                    ),
-                    // Center-right luminous cerulean -> ocean teal architectural beams
-                    RayBand(
-                        a0: 89.5, a1: 82.5,
-                        top: Color(red: 0.10, green: 0.47, blue: 0.78), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.08, green: 0.40, blue: 0.71), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.06, green: 0.29, blue: 0.57), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.94
-                    ),
-                    RayBand(
-                        a0: 83, a1: 76.5,
-                        top: Color(red: 0.22, green: 0.59, blue: 0.68), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.15, green: 0.49, blue: 0.65), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.09, green: 0.35, blue: 0.55), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.92
-                    ),
-                    // Signature Sequoia Dark sunlit sage-jade highlight beam on the right shoulder
-                    // (tastefully deepened ~12% at top so the top HUD subtitle has uniform crisp contrast)
-                    RayBand(
-                        a0: 77, a1: 71.5,
-                        top: Color(red: 0.39, green: 0.58, blue: 0.50), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.25, green: 0.52, blue: 0.57), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.14, green: 0.41, blue: 0.55), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.84
-                    ),
-                    RayBand(
-                        a0: 72, a1: 66.5,
-                        top: Color(red: 0.29, green: 0.58, blue: 0.63), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.16, green: 0.47, blue: 0.65), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.09, green: 0.34, blue: 0.56), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.88
-                    ),
-                    // Right-side teal -> cobalt -> deep midnight blue fill edge-to-edge
-                    RayBand(
-                        a0: 67, a1: 58,
-                        top: Color(red: 0.11, green: 0.42, blue: 0.76), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.09, green: 0.32, blue: 0.68), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.07, green: 0.22, blue: 0.53), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.92
-                    ),
-                    RayBand(
-                        a0: 58.5, a1: 40,
-                        top: Color(red: 0.11, green: 0.25, blue: 0.68), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.09, green: 0.19, blue: 0.56), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.07, green: 0.13, blue: 0.41), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.94
-                    ),
-                    RayBand(
-                        a0: 40.5, a1: 1,
-                        top: Color(red: 0.09, green: 0.16, blue: 0.50), // colour-allow: approved immersive onboarding studio palette
-                        mid: Color(red: 0.07, green: 0.12, blue: 0.40), // colour-allow: approved immersive onboarding studio palette
-                        bottom: Color(red: 0.05, green: 0.08, blue: 0.28), // colour-allow: approved immersive onboarding studio palette
-                        opacity: 0.96
-                    ),
-                ]
-
-                for band in bands {
-                    let r0 = band.a0 * .pi / 180.0
-                    let r1 = band.a1 * .pi / 180.0
-                    let p0 = CGPoint(x: origin.x + cos(r0) * reach, y: origin.y + sin(r0) * reach)
-                    let p1 = CGPoint(x: origin.x + cos(r1) * reach, y: origin.y + sin(r1) * reach)
-                    var path = Path()
-                    path.move(to: origin)
-                    path.addLine(to: p0)
-                    path.addLine(to: p1)
-                    path.closeSubpath()
-
-                    let midAngle = ((r0 + r1) * 0.5)
-                    let gradEnd = CGPoint(
-                        x: origin.x + cos(midAngle) * (h * 1.42),
-                        y: origin.y + sin(midAngle) * (h * 1.42)
-                    )
-                    context.drawLayer { layer in
-                        layer.opacity = band.opacity
-                        layer.fill(
-                            path,
-                            with: .linearGradient(
-                                Gradient(stops: [
-                                    .init(color: band.top, location: 0.18),
-                                    .init(color: band.mid, location: 0.56),
-                                    .init(color: band.bottom, location: 1.0),
-                                ]),
-                                startPoint: origin,
-                                endPoint: gradEnd
-                            )
-                        )
-                    }
-                }
-
-                // Crisp architectural facet sheen lines (subtle Apple Sequoia ray edges)
-                let sheenAngles: [Double] = [117.5, 106.5, 96.5, 89.2, 82.8, 76.8, 71.8, 66.8, 59.2]
-                for deg in sheenAngles {
-                    let rad = deg * .pi / 180.0
-                    let pEnd = CGPoint(x: origin.x + cos(rad) * reach, y: origin.y + sin(rad) * reach)
-                    var line = Path()
-                    line.move(to: origin)
-                    line.addLine(to: pEnd)
-                    context.stroke(
-                        line,
-                        with: .linearGradient(
-                            Gradient(colors: [
-                                Color.white.opacity(0.08),
-                                Color.white.opacity(0.03),
-                                Color.clear,
-                            ]),
-                            startPoint: origin,
-                            endPoint: CGPoint(x: origin.x + cos(rad) * (h * 1.3), y: origin.y + sin(rad) * (h * 1.3))
-                        ),
-                        lineWidth: 1.5
-                    )
-                }
-            }
-            .blur(radius: 7.5)
-            .modifier(OptionalDrawingGroupModifier(enabled: useDrawingGroup))
-
-            // Subtle studio exposure & legibility veils so the top HUD title, subtitle, and bottom
-            // Continue/dots bar always maintain razor-sharp contrast over the Sequoia Dark rays.
-            LinearGradient(
-                stops: [
-                    .init(color: Color(red: 0.03, green: 0.04, blue: 0.10).opacity(0.68), location: 0.0), // colour-allow: approved immersive onboarding studio palette
-                    .init(color: Color(red: 0.03, green: 0.04, blue: 0.10).opacity(0.28), location: 0.17), // colour-allow: approved immersive onboarding studio palette
-                    .init(color: Color.clear, location: 0.35),
-                    .init(color: Color.clear, location: 0.74),
-                    .init(color: Color(red: 0.02, green: 0.03, blue: 0.08).opacity(0.54), location: 1.0), // colour-allow: approved immersive onboarding studio palette
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            // Gentle dark-room peripheral vignette to focus attention on the cmux workspace window
-            RadialGradient(
-                colors: [
-                    Color.clear,
-                    Color(red: 0.02, green: 0.02, blue: 0.07).opacity(0.38), // colour-allow: approved immersive onboarding studio palette
-                ],
-                center: UnitPoint(x: 0.5, y: 0.48),
-                startRadius: 340,
-                endRadius: 1120
-            )
-        }
-        .ignoresSafeArea()
+/// CoreGraphics + CoreImage renderer for the static Sequoia Dark faceted Tour aurora backdrop.
+private enum TourAuroraRenderer {
+    private struct RayBand {
+        let a0: Double
+        let a1: Double
+        let top: (CGFloat, CGFloat, CGFloat)
+        let mid: (CGFloat, CGFloat, CGFloat)
+        let bottom: (CGFloat, CGFloat, CGFloat)
+        let opacity: CGFloat
     }
-}
 
-private struct OptionalDrawingGroupModifier: ViewModifier {
-    let enabled: Bool
-    func body(content: Content) -> some View {
-        if enabled {
-            content.drawingGroup()
-        } else {
-            content
+    static func render(size: CGSize) -> CGImage? {
+        let iw = max(1, Int(ceil(size.width)))
+        let ih = max(1, Int(ceil(size.height)))
+        let w = CGFloat(iw)
+        let h = CGFloat(ih)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+        func makeColor(_ rgb: (CGFloat, CGFloat, CGFloat), alpha: CGFloat = 1.0) -> CGColor {
+            CGColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha)
         }
+
+        // Pass 1: draw rays + sheen lines in flipped (top-down) coordinates, then apply 7.5px Gaussian blur
+        guard let rayCtx = CGContext(data: nil, width: iw, height: ih, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: bitmapInfo) else {
+            return nil
+        }
+        rayCtx.translateBy(x: 0, y: h)
+        rayCtx.scaleBy(x: 1, y: -1)
+
+        let origin = CGPoint(x: w * 0.56, y: -h * 0.34)
+        let reach = hypot(w, h) * 1.48
+        let bands: [RayBand] = [
+            RayBand(a0: 179, a1: 146, top: (0.13, 0.08, 0.36), mid: (0.10, 0.07, 0.30), bottom: (0.07, 0.05, 0.22), opacity: 0.96),
+            RayBand(a0: 147, a1: 128, top: (0.18, 0.12, 0.46), mid: (0.14, 0.10, 0.38), bottom: (0.10, 0.07, 0.28), opacity: 0.92),
+            RayBand(a0: 129, a1: 117, top: (0.23, 0.17, 0.58), mid: (0.18, 0.14, 0.48), bottom: (0.12, 0.10, 0.36), opacity: 0.90),
+            RayBand(a0: 118, a1: 106, top: (0.17, 0.20, 0.60), mid: (0.13, 0.16, 0.50), bottom: (0.10, 0.12, 0.39), opacity: 0.92),
+            RayBand(a0: 107, a1: 96, top: (0.10, 0.26, 0.72), mid: (0.09, 0.22, 0.62), bottom: (0.07, 0.16, 0.48), opacity: 0.92),
+            RayBand(a0: 97, a1: 89, top: (0.09, 0.35, 0.80), mid: (0.08, 0.30, 0.72), bottom: (0.07, 0.21, 0.56), opacity: 0.94),
+            RayBand(a0: 89.5, a1: 82.5, top: (0.10, 0.47, 0.78), mid: (0.08, 0.40, 0.71), bottom: (0.06, 0.29, 0.57), opacity: 0.94),
+            RayBand(a0: 83, a1: 76.5, top: (0.22, 0.59, 0.68), mid: (0.15, 0.49, 0.65), bottom: (0.09, 0.35, 0.55), opacity: 0.92),
+            RayBand(a0: 77, a1: 71.5, top: (0.39, 0.58, 0.50), mid: (0.25, 0.52, 0.57), bottom: (0.14, 0.41, 0.55), opacity: 0.84),
+            RayBand(a0: 72, a1: 66.5, top: (0.29, 0.58, 0.63), mid: (0.16, 0.47, 0.65), bottom: (0.09, 0.34, 0.56), opacity: 0.88),
+            RayBand(a0: 67, a1: 58, top: (0.11, 0.42, 0.76), mid: (0.09, 0.32, 0.68), bottom: (0.07, 0.22, 0.53), opacity: 0.92),
+            RayBand(a0: 58.5, a1: 40, top: (0.11, 0.25, 0.68), mid: (0.09, 0.19, 0.56), bottom: (0.07, 0.13, 0.41), opacity: 0.94),
+            RayBand(a0: 40.5, a1: 1, top: (0.09, 0.16, 0.50), mid: (0.07, 0.12, 0.40), bottom: (0.05, 0.08, 0.28), opacity: 0.96),
+        ]
+
+        for band in bands {
+            let r0 = band.a0 * .pi / 180.0
+            let r1 = band.a1 * .pi / 180.0
+            let p0 = CGPoint(x: origin.x + cos(r0) * reach, y: origin.y + sin(r0) * reach)
+            let p1 = CGPoint(x: origin.x + cos(r1) * reach, y: origin.y + sin(r1) * reach)
+            let midAngle = (r0 + r1) * 0.5
+            let gradEnd = CGPoint(x: origin.x + cos(midAngle) * (h * 1.42), y: origin.y + sin(midAngle) * (h * 1.42))
+
+            rayCtx.saveGState()
+            rayCtx.setAlpha(band.opacity)
+            rayCtx.beginPath()
+            rayCtx.move(to: origin)
+            rayCtx.addLine(to: p0)
+            rayCtx.addLine(to: p1)
+            rayCtx.closePath()
+            rayCtx.clip()
+            if let grad = CGGradient(
+                colorsSpace: cs,
+                colors: [makeColor(band.top), makeColor(band.mid), makeColor(band.bottom)] as CFArray,
+                locations: [0.18, 0.56, 1.0]
+            ) {
+                rayCtx.drawLinearGradient(grad, start: origin, end: gradEnd, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+            rayCtx.restoreGState()
+        }
+
+        let sheenAngles: [Double] = [117.5, 106.5, 96.5, 89.2, 82.8, 76.8, 71.8, 66.8, 59.2]
+        for deg in sheenAngles {
+            let rad = deg * .pi / 180.0
+            rayCtx.saveGState()
+            rayCtx.setStrokeColor(makeColor((1, 1, 1), alpha: 0.05))
+            rayCtx.setLineWidth(1.5)
+            rayCtx.beginPath()
+            rayCtx.move(to: origin)
+            rayCtx.addLine(to: CGPoint(x: origin.x + cos(rad) * (h * 1.3), y: origin.y + sin(rad) * (h * 1.3)))
+            rayCtx.strokePath()
+            rayCtx.restoreGState()
+        }
+
+        var blurredRays = rayCtx.makeImage()
+        if let rawRays = blurredRays, let blur = CIFilter(name: "CIGaussianBlur") {
+            let ciInput = CIImage(cgImage: rawRays).clampedToExtent()
+            blur.setValue(ciInput, forKey: kCIInputImageKey)
+            blur.setValue(7.5, forKey: kCIInputRadiusKey)
+            if let out = blur.outputImage {
+                let ciCtx = CIContext(options: [.useSoftwareRenderer: false])
+                blurredRays = ciCtx.createCGImage(out, from: CGRect(x: 0, y: 0, width: w, height: h)) ?? rawRays
+            }
+        }
+
+        // Pass 2: composite midnight base + blurred rays + exposure veils + vignette
+        guard let ctx = CGContext(data: nil, width: iw, height: ih, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: bitmapInfo) else {
+            return blurredRays
+        }
+        ctx.translateBy(x: 0, y: h)
+        ctx.scaleBy(x: 1, y: -1)
+
+        if let baseGrad = CGGradient(
+            colorsSpace: cs,
+            colors: [makeColor((0.055, 0.052, 0.165)), makeColor((0.048, 0.068, 0.195)), makeColor((0.038, 0.050, 0.140))] as CFArray,
+            locations: [0.0, 0.5, 1.0]
+        ) {
+            ctx.drawLinearGradient(baseGrad, start: .zero, end: CGPoint(x: w, y: h), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+
+        if let blurredRays {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: h)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(blurredRays, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.restoreGState()
+        }
+
+        if let veilGrad = CGGradient(
+            colorsSpace: cs,
+            colors: [
+                makeColor((0.03, 0.04, 0.10), alpha: 0.68),
+                makeColor((0.03, 0.04, 0.10), alpha: 0.28),
+                makeColor((0.0, 0.0, 0.0), alpha: 0.0),
+                makeColor((0.0, 0.0, 0.0), alpha: 0.0),
+                makeColor((0.02, 0.03, 0.08), alpha: 0.54),
+            ] as CFArray,
+            locations: [0.0, 0.17, 0.35, 0.74, 1.0]
+        ) {
+            ctx.drawLinearGradient(veilGrad, start: .zero, end: CGPoint(x: 0, y: h), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+
+        if let vigGrad = CGGradient(
+            colorsSpace: cs,
+            colors: [makeColor((0.0, 0.0, 0.0), alpha: 0.0), makeColor((0.02, 0.02, 0.07), alpha: 0.38)] as CFArray,
+            locations: [0.0, 1.0]
+        ) {
+            let center = CGPoint(x: w * 0.5, y: h * 0.48)
+            ctx.drawRadialGradient(vigGrad, startCenter: center, startRadius: 340, endCenter: center, endRadius: 1120, options: [.drawsAfterEndLocation])
+        }
+
+        return ctx.makeImage()
     }
 }

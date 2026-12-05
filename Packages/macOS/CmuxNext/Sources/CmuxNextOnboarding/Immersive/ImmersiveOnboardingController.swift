@@ -5,7 +5,6 @@ import CmuxNextPages
 import CmuxNextWakeups
 import Observation
 import QuartzCore
-import SwiftUI
 
 /// Multi-window native AppKit coordinator for cmux's immersive onboarding.
 ///
@@ -69,7 +68,7 @@ public final class ImmersiveOnboardingController {
     }
     /// Tightly framed floating tooltip window for the Beat 2 browser omnibar coachmark (`cmux.com →`).
     private var coachmarkWindow: ImmersiveStageWindow?
-    private var coachmarkModel: OmnibarCoachmarkModel?
+    private var coachmarkView: OmnibarCoachmarkCardNSView?
     private var isOmnibarTypedNonEmpty = false
     private var lastCoachmarkFrame: NSRect = .zero
     private var spotlightMaskView: OnboardingSpotlightMaskView?
@@ -481,7 +480,7 @@ public final class ImmersiveOnboardingController {
             self.sidebarHeaderBlockerWindow = nil
             self.sidebarBottomBlockerWindow = nil
             self.coachmarkWindow = nil
-            self.coachmarkModel = nil
+            self.coachmarkView = nil
             self.spotlightMaskView = nil
 
             if let appWindow = self.featuredAppWindow {
@@ -631,15 +630,12 @@ public final class ImmersiveOnboardingController {
         }
         if coachmarkWindow == nil {
             let anchor = overlayWindow?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            let cmModel = OmnibarCoachmarkModel { [weak self] in
+            let cmWin = makeStageWindow(frame: NSRect(x: anchor.midX, y: anchor.midY, width: 448, height: 126), acceptsKey: false, ignoresMouse: false, level: StageLayer.tourHUD)
+            let cmView = OmnibarCoachmarkCardNSView(frame: NSRect(origin: .zero, size: NSSize(width: 448, height: 126))) { [weak self] in
                 self?.state.triggerTourShortcut("visitWebsite")
             }
-            let cmWin = makeStageWindow(frame: NSRect(x: anchor.midX, y: anchor.midY, width: 448, height: 126), acceptsKey: false, ignoresMouse: false, level: StageLayer.tourHUD)
-            let cmHost = NSHostingView(rootView: OmnibarCoachmarkCardView(model: cmModel))
-            cmHost.wantsLayer = true
-            cmHost.layer?.backgroundColor = NSColor.clear.cgColor
-            cmWin.contentView = cmHost
-            coachmarkModel = cmModel
+            cmWin.contentView = cmView
+            coachmarkView = cmView
             coachmarkWindow = cmWin
         }
         if helperPanels == nil, let overlay = overlayWindow {
@@ -1436,7 +1432,7 @@ public final class ImmersiveOnboardingController {
         // they backspace back to an empty omnibar.
         isOmnibarTypedNonEmpty = showOmnibarCoachmark ? hasNonEmptyOmnibarText() : false
         if let cmWin = coachmarkWindow {
-            coachmarkModel?.isNudged = coachmarkNudged
+            coachmarkView?.setNudged(coachmarkNudged)
             if showOmnibarCoachmark {
                 let winSize = NSSize(width: 448, height: 126)
                 let topShadowPad: CGFloat = 12
@@ -2384,13 +2380,13 @@ private final class ClickBlockerView: NSView {
 private final class OnboardingSpotlightMaskView: NSView {
     private let dimLayer = CAShapeLayer()
     private let wholeDimLayer = CALayer()
-    private let pointerHost: NSHostingView<SidebarClickPointerView>
-    private let pointerModel = SidebarPointerModel()
-    private let keystrokeHUDHost: NSHostingView<KeystrokeHUDView>
-    private let keystrokeHUDModel = KeystrokeHUDModel()
+    private let pointerHost: SidebarClickPointerNSView
+    private let keystrokeHUDHost: KeystrokeHUDNSView
     private var keystrokeHUDHideTask: Task<Void, Never>?
     private var keystrokeHUDCommittedAt: CFAbsoluteTime = 0
     private var keystrokeHUDWaitingForKeyUp = false
+    private var keystrokeHUDVisible = false
+    private var keystrokeHUDCommitted = false
 
     private var spotlightRect: NSRect = .zero
     private var sidebarWidth: CGFloat = 222
@@ -2400,8 +2396,8 @@ private final class OnboardingSpotlightMaskView: NSView {
     private var pointerVisible = false
 
     override init(frame: NSRect) {
-        self.pointerHost = NSHostingView(rootView: SidebarClickPointerView(model: pointerModel))
-        self.keystrokeHUDHost = NSHostingView(rootView: KeystrokeHUDView(model: keystrokeHUDModel))
+        self.pointerHost = SidebarClickPointerNSView(frame: .zero)
+        self.keystrokeHUDHost = KeystrokeHUDNSView(frame: .zero)
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = 12
@@ -2418,13 +2414,9 @@ private final class OnboardingSpotlightMaskView: NSView {
         layer?.addSublayer(wholeDimLayer)
 
         pointerHost.isHidden = true
-        pointerHost.wantsLayer = true
-        pointerHost.layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(pointerHost)
 
         keystrokeHUDHost.isHidden = false
-        keystrokeHUDHost.wantsLayer = true
-        keystrokeHUDHost.layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(keystrokeHUDHost)
     }
 
@@ -2439,8 +2431,9 @@ private final class OnboardingSpotlightMaskView: NSView {
         keystrokeHUDHideTask = nil
         keystrokeHUDWaitingForKeyUp = false
         keystrokeHUDCommittedAt = 0
-        keystrokeHUDModel.visible = false
-        keystrokeHUDModel.committed = false
+        keystrokeHUDVisible = false
+        keystrokeHUDCommitted = false
+        keystrokeHUDHost.setState(visible: false, popped: false, duration: 0)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dimLayer.removeAllAnimations()
@@ -2460,44 +2453,35 @@ private final class OnboardingSpotlightMaskView: NSView {
     func updateKeystrokeModifierPreview(_ modifierKeys: String) {
         // Keep a just-committed shortcut visible briefly while the user finishes releasing its modifier keys.
         let sinceCommit = CFAbsoluteTimeGetCurrent() - keystrokeHUDCommittedAt
-        if keystrokeHUDModel.committed && sinceCommit < 0.34 {
+        if keystrokeHUDCommitted && sinceCommit < 0.34 {
             return
         }
         keystrokeHUDHideTask?.cancel()
         keystrokeHUDHideTask = nil
         keystrokeHUDWaitingForKeyUp = false
         positionKeystrokeHUD()
-        let wasVisible = keystrokeHUDModel.visible
-        keystrokeHUDModel.keys = modifierKeys
-        keystrokeHUDModel.label = ""
-        keystrokeHUDModel.committed = false
+        let wasVisible = keystrokeHUDVisible
+        keystrokeHUDCommitted = false
+        keystrokeHUDHost.setContent(keys: modifierKeys, label: "")
         if !wasVisible {
-            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                keystrokeHUDModel.visible = true
-            } else {
-                withAnimation(.easeOut(duration: 0.10)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                    keystrokeHUDModel.visible = true
-                }
-            }
+            keystrokeHUDVisible = true
+            let dur: CFTimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.10
+            keystrokeHUDHost.setState(visible: true, popped: false, duration: dur) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         }
     }
 
     /// Clears a modifier-only preview immediately when modifiers lift without pressing a shortcut key.
     func clearKeystrokeModifierPreview() {
-        if keystrokeHUDModel.committed {
+        if keystrokeHUDCommitted {
             noteCommittedKeyReleased()
             return
         }
-        guard keystrokeHUDModel.visible else { return }
+        guard keystrokeHUDVisible else { return }
         keystrokeHUDHideTask?.cancel()
         keystrokeHUDHideTask = nil
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            keystrokeHUDModel.visible = false
-        } else {
-            withAnimation(.easeOut(duration: 0.13)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                keystrokeHUDModel.visible = false
-            }
-        }
+        keystrokeHUDVisible = false
+        let dur: CFTimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.13
+        keystrokeHUDHost.setState(visible: false, popped: false, duration: dur) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
     }
 
     /// Hardware-synced instant shortcut confirmation (`⌘ D`, `⇧ ⌘ L`, `⇧ ⌘ D`, `⌃ \``, `⇧ ⌘ U`):
@@ -2510,24 +2494,17 @@ private final class OnboardingSpotlightMaskView: NSView {
         keystrokeHUDCommittedAt = CFAbsoluteTimeGetCurrent()
         keystrokeHUDWaitingForKeyUp = (holdMs <= 600)
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        keystrokeHUDModel.keys = keys
-        keystrokeHUDModel.label = label
-        keystrokeHUDModel.committed = true
-        keystrokeHUDModel.token += 1
+        keystrokeHUDHost.setContent(keys: keys, label: label)
+        keystrokeHUDCommitted = true
+        keystrokeHUDVisible = true
         if reduced {
-            keystrokeHUDModel.visible = true
-            keystrokeHUDModel.popped = false
+            keystrokeHUDHost.setState(visible: true, popped: false, duration: 0)
         } else {
-            withAnimation(.easeOut(duration: 0.08)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                keystrokeHUDModel.visible = true
-                keystrokeHUDModel.popped = true
-            }
+            keystrokeHUDHost.setState(visible: true, popped: true, duration: 0.08) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
             Task { [weak self] in
                 await OnboardingClock.pause(milliseconds: 90)
-                guard let self else { return }
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.78)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                    self.keystrokeHUDModel.popped = false
-                }
+                guard let self, self.keystrokeHUDVisible else { return }
+                self.keystrokeHUDHost.setState(visible: true, popped: false, duration: 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
             }
         }
         // Safety fade if triggered via click / automated demo (no `.keyUp`) or held down continuously.
@@ -2535,7 +2512,7 @@ private final class OnboardingSpotlightMaskView: NSView {
     }
 
     func noteCommittedKeyReleased() {
-        guard keystrokeHUDModel.committed, keystrokeHUDWaitingForKeyUp else { return }
+        guard keystrokeHUDCommitted, keystrokeHUDWaitingForKeyUp else { return }
         keystrokeHUDWaitingForKeyUp = false
         // Tight post-release hold so the HUD tracks the user's actual press/release rhythm cleanly.
         scheduleCommittedHUDFade(afterMs: 360)
@@ -2547,22 +2524,21 @@ private final class OnboardingSpotlightMaskView: NSView {
             await OnboardingClock.pause(milliseconds: afterMs)
             guard let self, !Task.isCancelled else { return }
             self.keystrokeHUDWaitingForKeyUp = false
+            self.keystrokeHUDVisible = false
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                self.keystrokeHUDModel.visible = false
-                self.keystrokeHUDModel.committed = false
+                self.keystrokeHUDHost.setState(visible: false, popped: false, duration: 0)
+                self.keystrokeHUDCommitted = false
             } else {
-                withAnimation(.easeOut(duration: 0.18)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                    self.keystrokeHUDModel.visible = false
-                }
+                self.keystrokeHUDHost.setState(visible: false, popped: false, duration: 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
                 await OnboardingClock.pause(milliseconds: 190)
-                guard !Task.isCancelled, !self.keystrokeHUDModel.visible else { return }
-                self.keystrokeHUDModel.committed = false
+                guard !Task.isCancelled, !self.keystrokeHUDVisible else { return }
+                self.keystrokeHUDCommitted = false
             }
         }
     }
 
     func shakeSidebarRing() {
-        pointerModel.shakeToken += 1
+        pointerHost.triggerShake()
     }
 
     func update(
@@ -2581,8 +2557,7 @@ private final class OnboardingSpotlightMaskView: NSView {
         self.sidebarWidth = sidebarWidth
         self.wholeWindowDimOpacity = wholeWindowDimOpacity
         self.targetRowRect = targetRowRect
-        self.pointerModel.isNudged = sidebarNudged
-        self.pointerModel.isActive = showSidebarPointer
+        self.pointerHost.setStyle(isActive: showSidebarPointer, isNudged: sidebarNudged)
 
         let shouldAnimate = !isFirstPresentation && changed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         rebuildMaskPaths(animated: shouldAnimate)
@@ -2645,8 +2620,7 @@ private final class OnboardingSpotlightMaskView: NSView {
         let frameHeight = max(64, highlightHeight + 28)
         let y = max(12, min(bounds.height - frameHeight - 12, row.midY - frameHeight * 0.5))
         let targetFrame = NSRect(x: 0, y: y, width: totalWidth, height: frameHeight)
-        pointerModel.sidebarWidth = sidebarWidth
-        pointerModel.rowHeight = highlightHeight
+        pointerHost.setMetrics(sidebarWidth: sidebarWidth, rowHeight: highlightHeight)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
                 ctx.duration = 0.22 // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
@@ -2723,323 +2697,388 @@ private final class OnboardingSpotlightMaskView: NSView {
     }
 }
 
+/// Screen Studio / Keycastr-style transient white keystroke HUD (pure AppKit).
 @MainActor
-@Observable
-private final class KeystrokeHUDModel {
-    var keys: String = ""
-    var label: String = ""
-    var visible: Bool = false
-    var committed: Bool = false
-    var popped: Bool = false
-    var token: Int = 0
-}
+private final class KeystrokeHUDNSView: NSView {
+    private let pill = NSView()
+    private let keysLabel = NSTextField(labelWithString: "")
+    private let divider = NSView()
+    private let descLabel = NSTextField(labelWithString: "")
 
-/// Shared dark-glass keycap badge used inside on-screen shortcut pills (`⇧ ⌘ U`, etc.).
-private struct OnboardingKeycapBadge: View {
-    let keys: String
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
 
-    var body: some View {
-        Text(keys)
-            .font(.system(size: TypeScale.Base.caption, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white.opacity(0.95))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.white.opacity(0.11))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
-            )
-            .fixedSize()
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = 15
+        pill.layer?.cornerCurve = .continuous
+        pill.layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.88).cgColor // colour-allow: approved immersive onboarding studio palette
+        pill.layer?.borderWidth = 0.85
+        pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        pill.layer?.shadowColor = NSColor.black.cgColor
+        pill.layer?.shadowOpacity = 0.55
+        pill.layer?.shadowRadius = 20
+        pill.layer?.shadowOffset = CGSize(width: 0, height: -8)
+        pill.layer?.opacity = 0
+        addSubview(pill)
+
+        let baseFont = NSFont.systemFont(ofSize: TypeScale.Base.heading, weight: .semibold)
+        let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded) ?? baseFont.fontDescriptor
+        keysLabel.font = NSFont(descriptor: roundedDesc, size: TypeScale.Base.heading) ?? baseFont
+        keysLabel.textColor = .white
+        pill.addSubview(keysLabel)
+
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.20).cgColor
+        pill.addSubview(divider)
+
+        descLabel.font = .systemFont(ofSize: TypeScale.Base.field, weight: .regular)
+        descLabel.textColor = NSColor.white.withAlphaComponent(0.72)
+        pill.addSubview(descLabel)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        layoutPill()
+    }
+
+    func setContent(keys: String, label: String) {
+        let attr = NSAttributedString(
+            string: keys,
+            attributes: [.font: keysLabel.font as Any, .foregroundColor: NSColor.white, .kern: 1.2]
+        )
+        keysLabel.attributedStringValue = attr
+        descLabel.stringValue = label
+        let hasLabel = !label.isEmpty
+        divider.isHidden = !hasLabel
+        descLabel.isHidden = !hasLabel
+        layoutPill()
+    }
+
+    private func layoutPill() {
+        keysLabel.sizeToFit()
+        descLabel.sizeToFit()
+        let hasLabel = !descLabel.isHidden
+        let padX: CGFloat = 20
+        let padY: CGFloat = 12
+        let spacing: CGFloat = 13
+        let contentW = keysLabel.frame.width + (hasLabel ? spacing + 1 + spacing + descLabel.frame.width : 0)
+        let contentH = max(keysLabel.frame.height, hasLabel ? descLabel.frame.height : 0)
+        let pillW = contentW + padX * 2
+        let pillH = contentH + padY * 2
+        pill.frame = NSRect(x: (bounds.width - pillW) * 0.5, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH)
+
+        var x = padX
+        keysLabel.frame = NSRect(x: x, y: (pillH - keysLabel.frame.height) * 0.5, width: keysLabel.frame.width, height: keysLabel.frame.height)
+        x += keysLabel.frame.width
+        if hasLabel {
+            x += spacing
+            divider.frame = NSRect(x: x, y: (pillH - 18) * 0.5, width: 1, height: 18)
+            x += 1 + spacing
+            descLabel.frame = NSRect(x: x, y: (pillH - descLabel.frame.height) * 0.5, width: descLabel.frame.width, height: descLabel.frame.height)
+        }
+    }
+
+    func setState(visible: Bool, popped: Bool, duration: CFTimeInterval) {
+        guard let layer = pill.layer else { return }
+        let scale: CGFloat = visible ? (popped ? 1.055 : 1.0) : 0.93
+        let yOff: CGFloat = visible ? 0 : -7
+        let targetOp: Float = visible ? 1 : 0
+        let cx = pill.bounds.midX
+        let cy = pill.bounds.midY
+        var t = CATransform3DTranslate(CATransform3DIdentity, cx, cy + yOff, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -cx, -cy, 0)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.borderColor = NSColor.white.withAlphaComponent(popped ? 0.36 : 0.18).cgColor
+        if duration > 0.001 {
+            let opA = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            opA.fromValue = layer.presentation()?.opacity ?? layer.opacity
+            opA.toValue = targetOp
+            opA.duration = duration
+            opA.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            layer.add(opA, forKey: "hud.opacity")
+
+            let trA = CABasicAnimation(keyPath: "transform") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            trA.fromValue = layer.presentation()?.transform ?? layer.transform
+            trA.toValue = t
+            trA.duration = duration
+            trA.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+            layer.add(trA, forKey: "hud.transform")
+        }
+        layer.opacity = targetOp
+        layer.transform = t
+        CATransaction.commit()
     }
 }
 
-/// Screen Studio / Keycastr-style transient white keystroke HUD that briefly pops over the
-/// workspace whenever the user actually triggers a keyboard shortcut (`⌘ D`, `⇧ ⌘ L`, `⇧ ⌘ D`,
-/// `⌃ \``, `⇧ ⌘ U`), keeping the workspace completely clean at rest.
-private struct KeystrokeHUDView: View {
-    let model: KeystrokeHUDModel
-
-    var body: some View {
-        HStack(spacing: 13) {
-            Text(model.keys)
-                .font(.system(size: TypeScale.Base.heading, weight: .semibold, design: .rounded))
-                .tracking(1.2)
-                .foregroundStyle(.white)
-                .fixedSize()
-
-            if !model.label.isEmpty {
-                Rectangle()
-                    .fill(Color.white.opacity(0.20))
-                    .frame(width: 1, height: 18)
-
-                Text(model.label)
-                    .font(.system(size: TypeScale.Base.field, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .fixedSize()
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(Color(white: 0.08).opacity(0.88)) // colour-allow: approved immersive onboarding studio palette
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(
-                    Color.white.opacity(model.popped ? 0.36 : 0.18),
-                    lineWidth: 0.85
-                )
-        )
-        .shadow(color: .black.opacity(0.55), radius: 20, x: 0, y: 8)
-        .scaleEffect(model.visible ? (model.popped ? 1.055 : 1.0) : 0.93)
-        .offset(y: model.visible ? 0 : 7)
-        .opacity(model.visible ? 1 : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-    }
-}
-
+/// Pure AppKit Beat 4 sidebar row highlight + bouncing monochrome pointer pill.
 @MainActor
-@Observable
-private final class SidebarPointerModel {
-    var sidebarWidth: CGFloat = 222
-    var rowHeight: CGFloat = 32
-    var isActive = false
-    var isNudged = false
-    var shakeToken: Int = 0
-}
+private final class SidebarClickPointerNSView: NSView {
+    private let ringView = NSView()
+    private let pillView = NSView()
+    private let arrowView = NSImageView()
+    private let textLabel = NSTextField(labelWithString: "")
+    private let keycapView = NSView()
+    private let keycapLabel = NSTextField(labelWithString: "⇧ ⌘ U")
 
-/// Subtle neutral row highlight centered on `checkout-api` + gently bouncing monochrome
-/// `← Click checkout-api to open its notification [⇧ ⌘ U]` pointer pill.
-private struct SidebarClickPointerView: View {
-    let model: SidebarPointerModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var bounce = false
-    @State private var shakeOffset: CGFloat = 0
-    @State private var shakeHighlight = false
-    @State private var shakeTask: Task<Void, Never>?
+    private var sidebarWidth: CGFloat = 222
+    private var rowHeight: CGFloat = 32
+    private var isActive = false
+    private var isNudged = false
+    private var shakeHighlight = false
+    private var shakeTask: Task<Void, Never>?
 
-    var body: some View {
-        let emphasized = model.isNudged || shakeHighlight
-        HStack(spacing: 12) {
-            // Neutral monochrome hairline highlight hugging the `checkout-api` row (click-through!)
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    Color.white.opacity(shakeHighlight ? 0.85 : (emphasized ? 0.68 : (bounce ? 0.36 : 0.18))),
-                    lineWidth: shakeHighlight ? 1.6 : (emphasized ? 1.5 : 1.0)
-                )
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(shakeHighlight ? 0.12 : (emphasized ? 0.09 : (bounce ? 0.055 : 0.02))))
-                )
-                .frame(width: max(80, model.sidebarWidth - 16), height: model.rowHeight)
-                .offset(x: shakeOffset)
-                .padding(.leading, 8)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
 
-            // Clean neutral monochrome bouncing pill pointing directly left into `checkout-api`
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.left")
-                    .font(.system(size: TypeScale.Base.caption, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.86))
-                (
-                    Text("Click ")
-                        .foregroundStyle(.white.opacity(0.84))
-                    + Text("checkout-api")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.white.opacity(0.98))
-                    + Text(" to open its notification")
-                        .foregroundStyle(.white.opacity(0.84))
-                )
-                .font(.system(size: TypeScale.Base.detail, weight: .regular))
-                .fixedSize()
-                OnboardingKeycapBadge(keys: "⇧ ⌘ U")
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(Color(white: 0.11).opacity(0.95)) // colour-allow: approved immersive onboarding studio palette
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        Color.white.opacity(emphasized ? 0.65 : 0.24),
-                        lineWidth: emphasized ? 1.25 : 0.8
-                    )
-            )
-            .shadow(color: .black.opacity(0.55), radius: 14, y: 5)
-            .offset(x: reduceMotion ? 0 : (bounce ? 7 : 0))
+        ringView.wantsLayer = true
+        ringView.layer?.cornerRadius = 8
+        ringView.layer?.cornerCurve = .continuous
+        addSubview(ringView)
 
-            Spacer(minLength: 0)
+        pillView.wantsLayer = true
+        pillView.layer?.backgroundColor = NSColor(white: 0.11, alpha: 0.95).cgColor // colour-allow: approved immersive onboarding studio palette
+        pillView.layer?.shadowColor = NSColor.black.cgColor
+        pillView.layer?.shadowOpacity = 0.55
+        pillView.layer?.shadowRadius = 14
+        pillView.layer?.shadowOffset = CGSize(width: 0, height: -5)
+        addSubview(pillView)
+
+        if let img = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: TypeScale.Base.caption, weight: .semibold)) {
+            arrowView.image = img
+            arrowView.contentTintColor = NSColor.white.withAlphaComponent(0.86)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .onChange(of: model.isActive, initial: true) { _, active in
-            if active && !reduceMotion {
-                withAnimation(.easeInOut(duration: 0.78).repeatForever(autoreverses: true)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                    bounce = true
-                }
+        pillView.addSubview(arrowView)
+
+        let bodyFont = NSFont.systemFont(ofSize: TypeScale.Base.detail, weight: .regular)
+        let boldFont = NSFont.systemFont(ofSize: TypeScale.Base.detail, weight: .semibold)
+        let attr = NSMutableAttributedString(string: "Click ", attributes: [.font: bodyFont, .foregroundColor: NSColor.white.withAlphaComponent(0.84)])
+        attr.append(NSAttributedString(string: "checkout-api", attributes: [.font: boldFont, .foregroundColor: NSColor.white.withAlphaComponent(0.98)]))
+        attr.append(NSAttributedString(string: " to open its notification", attributes: [.font: bodyFont, .foregroundColor: NSColor.white.withAlphaComponent(0.84)]))
+        textLabel.attributedStringValue = attr
+        textLabel.sizeToFit()
+        pillView.addSubview(textLabel)
+
+        keycapView.wantsLayer = true
+        keycapView.layer?.cornerRadius = 6
+        keycapView.layer?.cornerCurve = .continuous
+        keycapView.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.11).cgColor
+        keycapView.layer?.borderWidth = 0.75
+        keycapView.layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        let capBase = NSFont.systemFont(ofSize: TypeScale.Base.caption, weight: .semibold)
+        let capDesc = capBase.fontDescriptor.withDesign(.rounded) ?? capBase.fontDescriptor
+        keycapLabel.font = NSFont(descriptor: capDesc, size: TypeScale.Base.caption) ?? capBase
+        keycapLabel.textColor = NSColor.white.withAlphaComponent(0.95)
+        keycapLabel.sizeToFit()
+        keycapView.addSubview(keycapLabel)
+        pillView.addSubview(keycapView)
+
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let ringW = max(80, sidebarWidth - 16)
+        ringView.frame = NSRect(x: 8, y: (bounds.height - rowHeight) * 0.5, width: ringW, height: rowHeight)
+
+        let capW = keycapLabel.frame.width + 14
+        let capH = keycapLabel.frame.height + 6
+        let arrowSide: CGFloat = 14
+        let padX: CGFloat = 13
+        let padY: CGFloat = 7
+        let gap: CGFloat = 8
+        let pillW = padX + arrowSide + gap + textLabel.frame.width + gap + capW + padX
+        let pillH = max(textLabel.frame.height, capH) + padY * 2
+        let pillX = 8 + ringW + 12
+        pillView.frame = NSRect(x: pillX, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH)
+        pillView.layer?.cornerRadius = pillH * 0.5
+
+        var x = padX
+        arrowView.frame = NSRect(x: x, y: (pillH - arrowSide) * 0.5, width: arrowSide, height: arrowSide)
+        x += arrowSide + gap
+        textLabel.frame = NSRect(x: x, y: (pillH - textLabel.frame.height) * 0.5, width: textLabel.frame.width, height: textLabel.frame.height)
+        x += textLabel.frame.width + gap
+        keycapView.frame = NSRect(x: x, y: (pillH - capH) * 0.5, width: capW, height: capH)
+        keycapLabel.frame = NSRect(x: 7, y: 3, width: keycapLabel.frame.width, height: keycapLabel.frame.height)
+    }
+
+    func setMetrics(sidebarWidth: CGFloat, rowHeight: CGFloat) {
+        self.sidebarWidth = sidebarWidth
+        self.rowHeight = rowHeight
+        needsLayout = true
+    }
+
+    func setStyle(isActive: Bool, isNudged: Bool) {
+        let activeChanged = (self.isActive != isActive)
+        self.isActive = isActive
+        self.isNudged = isNudged
+        applyAppearance()
+        if activeChanged {
+            updateBounceAnimation()
+        }
+    }
+
+    func triggerShake() {
+        shakeTask?.cancel()
+        shakeTask = Task { [weak self] in
+            guard let self else { return }
+            self.shakeHighlight = true
+            self.applyAppearance()
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = self.ringView.layer {
+                let anim = CAKeyframeAnimation(keyPath: "transform") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+                let offsets: [CGFloat] = [0, -6, 6, -4.5, 4.5, -2.5, 2, 0]
+                anim.values = offsets.map { NSValue(caTransform3D: CATransform3DMakeTranslation($0, 0, 0)) }
+                anim.duration = 0.34 // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+                layer.add(anim, forKey: "sidebarRing.shake")
+                await OnboardingClock.pause(milliseconds: 460)
             } else {
-                bounce = false
+                await OnboardingClock.pause(milliseconds: 360)
             }
+            guard !Task.isCancelled else { return }
+            self.shakeHighlight = false
+            self.applyAppearance()
         }
-        .onChange(of: model.shakeToken) { _, newValue in
-            guard newValue > 0 else { return }
-            shakeTask?.cancel()
-            shakeTask = Task {
-                withAnimation(.easeOut(duration: 0.06)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                    shakeHighlight = true
-                }
-                if !reduceMotion {
-                    let steps: [CGFloat] = [-6, 6, -4.5, 4.5, -2.5, 2, 0]
-                    for dx in steps {
-                        guard !Task.isCancelled else { return }
-                        withAnimation(.easeInOut(duration: 0.048)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                            shakeOffset = dx
-                        }
-                        await OnboardingClock.pause(milliseconds: 48)
-                    }
-                    await OnboardingClock.pause(milliseconds: 120)
-                } else {
-                    await OnboardingClock.pause(milliseconds: 360)
-                }
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.24)) { // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-                    shakeHighlight = false
-                }
-            }
-        }
-        .onDisappear {
-            shakeTask?.cancel()
-            shakeTask = nil
-            shakeOffset = 0
-            shakeHighlight = false
-        }
+    }
+
+    private func applyAppearance() {
+        let emphasized = isNudged || shakeHighlight
+        ringView.layer?.borderColor = NSColor.white.withAlphaComponent(shakeHighlight ? 0.85 : (emphasized ? 0.68 : 0.28)).cgColor
+        ringView.layer?.borderWidth = shakeHighlight ? 1.6 : (emphasized ? 1.5 : 1.0)
+        ringView.layer?.backgroundColor = NSColor.white.withAlphaComponent(shakeHighlight ? 0.12 : (emphasized ? 0.09 : 0.04)).cgColor
+        pillView.layer?.borderColor = NSColor.white.withAlphaComponent(emphasized ? 0.65 : 0.24).cgColor
+        pillView.layer?.borderWidth = emphasized ? 1.25 : 0.8
+    }
+
+    private func updateBounceAnimation() {
+        pillView.layer?.removeAnimation(forKey: "sidebarPill.bounce")
+        guard isActive, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = pillView.layer else { return }
+        let anim = CABasicAnimation(keyPath: "transform") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+        anim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+        anim.toValue = NSValue(caTransform3D: CATransform3DMakeTranslation(7, 0, 0))
+        anim.duration = 0.78 // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+        anim.autoreverses = true
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
+        layer.add(anim, forKey: "sidebarPill.bounce")
     }
 }
 
+/// Pure AppKit Beat 2 omnibar popover coachmark with integrated top-center caret and quick-fill button.
 @MainActor
-@Observable
-private final class OmnibarCoachmarkModel {
-    var isNudged = false
-    let onQuickFill: @MainActor () -> Void
+private final class OmnibarCoachmarkCardNSView: NSView {
+    override var isFlipped: Bool { true }
 
-    init(onQuickFill: @escaping @MainActor () -> Void) {
+    private let bubbleLayer = CAShapeLayer()
+    private let titleLabel = NSTextField(labelWithString: "Type any URL & press ↵")
+    private let subtitleLabel = NSTextField(labelWithString: "Try cmux.com or any site you like.")
+    private let actionButton = NSButton(title: "cmux.com →", target: nil, action: nil)
+    private let onQuickFill: @MainActor () -> Void
+
+    init(frame: NSRect, onQuickFill: @escaping @MainActor () -> Void) {
         self.onQuickFill = onQuickFill
-    }
-}
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
 
-private struct OmnibarCoachmarkCardView: View {
-    let model: OmnibarCoachmarkModel
+        bubbleLayer.fillColor = NSColor(white: 0.115, alpha: 0.97).cgColor // colour-allow: approved immersive onboarding studio palette
+        bubbleLayer.strokeColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        bubbleLayer.lineWidth = 0.9
+        bubbleLayer.shadowColor = NSColor.black.cgColor
+        bubbleLayer.shadowOpacity = 0.46
+        bubbleLayer.shadowRadius = 14
+        bubbleLayer.shadowOffset = CGSize(width: 0, height: 7)
+        layer?.addSublayer(bubbleLayer)
 
-    var body: some View {
-        let bubble = PopoverBubbleShape(cornerRadius: 13, caretWidth: 14, caretHeight: 7)
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Type any URL & press ↵")
-                    .font(.system(size: TypeScale.Base.body, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.96))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                Text("Try cmux.com or any site you like.")
-                    .font(.system(size: TypeScale.Base.caption, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.60))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
+        titleLabel.font = .systemFont(ofSize: TypeScale.Base.body, weight: .semibold)
+        titleLabel.textColor = NSColor.white.withAlphaComponent(0.96)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        addSubview(titleLabel)
 
-            Spacer(minLength: 8)
+        subtitleLabel.font = .systemFont(ofSize: TypeScale.Base.caption, weight: .regular)
+        subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.60)
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        addSubview(subtitleLabel)
 
-            Button {
-                model.onQuickFill()
-            } label: {
-                Text("cmux.com →")
-                    .font(.system(size: TypeScale.Base.caption, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.08)) // colour-allow: approved immersive onboarding studio palette
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6.5)
-                    .background(Color.white.opacity(0.94), in: Capsule()) // glass-opaque-allow: high-contrast primary pill button inside dark coachmark
-            }
-            .buttonStyle(.cmuxPressFillCapsule)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 19)
-        .padding(.bottom, 12)
-        .frame(width: 392)
-        .background(
-            bubble
-                .fill(Color(white: 0.115).opacity(0.97)) // colour-allow: approved immersive onboarding studio palette
+        actionButton.isBordered = false
+        actionButton.wantsLayer = true
+        actionButton.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.94).cgColor
+        actionButton.attributedTitle = NSAttributedString(
+            string: "cmux.com →",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: TypeScale.Base.caption, weight: .semibold),
+                .foregroundColor: NSColor(white: 0.08, alpha: 1), // colour-allow: approved immersive onboarding studio palette
+            ]
         )
-        .overlay(
-            bubble
-                .stroke(
-                    Color.white.opacity(model.isNudged ? 0.52 : 0.16),
-                    lineWidth: model.isNudged ? 1.25 : 0.9
-                )
-        )
-        .shadow(color: .black.opacity(0.46), radius: 14, x: 0, y: 7)
-        .shadow(color: .black.opacity(0.24), radius: 3, x: 0, y: 1.5)
-        // Transparent outer gutter inside `coachmarkWindow` so the shadow fades to 0% alpha cleanly.
-        .padding(.top, 12)
-        .padding(.horizontal, 28)
-        .padding(.bottom, 34)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        actionButton.target = self
+        actionButton.action = #selector(handleQuickFill)
+        addSubview(actionButton)
     }
-}
 
-/// Unified rounded-rectangle popover with an integrated top-center caret (zero double-border seam).
-private nonisolated struct PopoverBubbleShape: Shape {
-    let cornerRadius: CGFloat
-    let caretWidth: CGFloat
-    let caretHeight: CGFloat
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    nonisolated func path(in rect: CGRect) -> Path {
+    @objc private func handleQuickFill() {
+        onQuickFill()
+    }
+
+    func setNudged(_ nudged: Bool) {
+        bubbleLayer.strokeColor = NSColor.white.withAlphaComponent(nudged ? 0.52 : 0.16).cgColor
+        bubbleLayer.lineWidth = nudged ? 1.25 : 0.9
+    }
+
+    override func layout() {
+        super.layout()
+        let cardW: CGFloat = 392
+        let cardH: CGFloat = 68
+        let cardX = (bounds.width - cardW) * 0.5
+        let cardY: CGFloat = 12
+        let cardRect = CGRect(x: cardX, y: cardY, width: cardW, height: cardH)
+        bubbleLayer.frame = bounds
+        bubbleLayer.path = Self.bubblePath(in: cardRect, cornerRadius: 13, caretWidth: 14, caretHeight: 7)
+
+        titleLabel.sizeToFit()
+        subtitleLabel.sizeToFit()
+        let textX = cardX + 16
+        titleLabel.frame = NSRect(x: textX, y: cardY + 19, width: 240, height: titleLabel.frame.height)
+        subtitleLabel.frame = NSRect(x: textX, y: cardY + 19 + titleLabel.frame.height + 3, width: 240, height: subtitleLabel.frame.height)
+
+        let btnW: CGFloat = 96
+        let btnH: CGFloat = 28
+        actionButton.frame = NSRect(x: cardRect.maxX - 16 - btnW, y: cardY + 7 + (cardH - 7 - btnH) * 0.5, width: btnW, height: btnH)
+        actionButton.layer?.cornerRadius = btnH * 0.5
+    }
+
+    private static func bubblePath(in rect: CGRect, cornerRadius: CGFloat, caretWidth: CGFloat, caretHeight: CGFloat) -> CGPath {
         let r = min(cornerRadius, min(rect.width, rect.height - caretHeight) * 0.5)
         let top = rect.minY + caretHeight
         let midX = rect.midX
         let halfCaret = caretWidth * 0.5
-
-        var path = Path()
+        let path = CGMutablePath()
         path.move(to: CGPoint(x: rect.minX + r, y: top))
         path.addLine(to: CGPoint(x: midX - halfCaret, y: top))
         path.addLine(to: CGPoint(x: midX, y: rect.minY))
         path.addLine(to: CGPoint(x: midX + halfCaret, y: top))
         path.addLine(to: CGPoint(x: rect.maxX - r, y: top))
-        path.addArc(
-            center: CGPoint(x: rect.maxX - r, y: top + r),
-            radius: r,
-            startAngle: .degrees(-90),
-            endAngle: .degrees(0),
-            clockwise: false
-        )
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: top + r), radius: r, startAngle: -.pi * 0.5, endAngle: 0, clockwise: false)
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
-        path.addArc(
-            center: CGPoint(x: rect.maxX - r, y: rect.maxY - r),
-            radius: r,
-            startAngle: .degrees(0),
-            endAngle: .degrees(90),
-            clockwise: false
-        )
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r, startAngle: 0, endAngle: .pi * 0.5, clockwise: false)
         path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
-        path.addArc(
-            center: CGPoint(x: rect.minX + r, y: rect.maxY - r),
-            radius: r,
-            startAngle: .degrees(90),
-            endAngle: .degrees(180),
-            clockwise: false
-        )
+        path.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: .pi * 0.5, endAngle: .pi, clockwise: false)
         path.addLine(to: CGPoint(x: rect.minX, y: top + r))
-        path.addArc(
-            center: CGPoint(x: rect.minX + r, y: top + r),
-            radius: r,
-            startAngle: .degrees(180),
-            endAngle: .degrees(270),
-            clockwise: false
-        )
+        path.addArc(center: CGPoint(x: rect.minX + r, y: top + r), radius: r, startAngle: .pi, endAngle: .pi * 1.5, clockwise: false)
         path.closeSubpath()
         return path
     }
