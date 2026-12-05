@@ -41,6 +41,17 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
 
 Hang reports go to cmux.com only after you agree to send them, and the app never asks while telemetry is off.
 
+## Feedback
+
+`cmux feedback "<title>"` sends a report to the cmux team only when you run it, and only after you confirm it. It
+prints the whole report first, then asks "Send it?"; with no terminal to ask on (an agent's command), it sends
+nothing unless `--yes` is given, and the agent should show you the report and get your yes first. The report is
+what you wrote (title, body, type, your email only with `--email`), the cmux version, the OS and CPU type, and the
+coding agent's name read from its environment. It never carries files, terminal output, your user name or an id of
+this machine, and your home folder in the text becomes `~`. It goes to cmux.com, which keeps the report in the cmux
+team's feedback tracker; cmux.com uses your IP address only to limit how many reports one network sends and does
+not pass it on.
+
 ## Usage patterns (local only)
 
 Usage patterns are off until you turn on Record Usage Patterns (`diagnostics.usagePatterns`, Settings > Privacy and
@@ -179,7 +190,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `cmux-platform-staging.debussy.workers.dev` | connects | cmux Cloud platform API on staging, only when chosen | your cmux account token and the Cloud requests you make | only when you choose staging | release builds use production unless you choose staging |
 | `cmux-staging.vercel.app` | connects | classic cmux Cloud's staging sign-in, only when staging is chosen | your sign-in on staging | only when you choose staging | release builds use production unless you choose staging |
 | `cmux-vnc-signal.debussy.workers.dev` | connects | screen sharing signaling between your devices | connection setup messages between your devices, no screen content | when you share a screen between your devices | don't share a screen |
-| `cmux.com` | connects | cmux's website and API: sign-in callback, hang reports (when telemetry is on), billing, docs and deep links | sign-in callbacks, billing and docs requests; hang reports only with telemetry on | when you sign in, open billing or docs; hang reports when they happen | `app.sendAnonymousTelemetry` off (the default) stops hang reports |
+| `cmux.com` | connects | cmux's website and API: sign-in callback, hang reports (when telemetry is on), feedback you send, billing, docs and deep links | sign-in callbacks, billing and docs requests; hang reports only with telemetry on; a feedback report only after you confirm it | when you sign in, open billing or docs; hang reports when they happen; feedback when you run `cmux feedback` and say yes | `app.sendAnonymousTelemetry` off (the default) stops hang reports; feedback is sent only when you send it |
 | `cmux.dev` | connects | cmux Cloud host name check; machine and preview URLs under it | your cmux account token and the Cloud requests you make | when you use cmux Cloud | don't sign in to cmux Cloud |
 | `codeload.github.com` | connects | a GitHub repository's archive at one commit, when you install an extension from it | an archive download request | when you install an extension from a GitHub repository | don't install extensions from GitHub |
 | `commons.wikimedia.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |

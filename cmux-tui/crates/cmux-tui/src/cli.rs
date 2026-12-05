@@ -67,6 +67,8 @@ mod capability_cache;
 mod cloud_host_call;
 #[cfg(unix)]
 mod device_login;
+#[cfg(unix)]
+mod feedback;
 mod engine_verbs;
 #[cfg(unix)]
 mod fs_stranded;
@@ -1220,6 +1222,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| mcp_servers::run_if_requested(args))
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
+        .or_else(|| feedback::run_if_requested(args))
         .or_else(|| api_tokens::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
