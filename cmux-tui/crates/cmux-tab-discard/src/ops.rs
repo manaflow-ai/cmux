@@ -16,7 +16,17 @@
 //! | `tab_discard_probe_verdict` | `{probe, pressure, doubted, shows_form_submission}` | `{exemption, stops_when_frozen, keep_reason}`: what one answer says, recording nothing |
 //! | `tab_discard_shown` | `{key}` | `{}`: the page showed; its missed probes start again |
 //! | `tab_discard_forget` | `{key}` | `{}`: the page closed |
+//! | `tab_discard_admit` | `{enabled, discardsAutomatically, pages}` | [`Admissions`](crate::admission::Admissions): which hidden pages a pass plans |
+//! | `tab_discard_discard_check` | [`DiscardFacts`](crate::admission::DiscardFacts) | [`DiscardCheck`](crate::admission::DiscardCheck) |
+//! | `tab_discard_may_freeze` | [`FreezeFacts`](crate::admission::FreezeFacts) | [`FreezeCheck`](crate::admission::FreezeCheck) |
+//! | `tab_discard_may_prewarm` | [`PrewarmFacts`](crate::admission::PrewarmFacts) | a bool |
+//! | `tab_discard_hibernate_now` | [`HibernateNowFacts`](crate::admission::HibernateNowFacts) | `{refusal}` (null: it goes) |
+//! | `tab_discard_pass_end` | `{pressure, due: [{key, hiddenFor}], deadlines}` | `{causes, deadlineMs}`: each due page's cause, and when the pass runs again (null: never) |
+//! | `tab_discard_measures_memory` | `{pressure, canMeasure, measuring, measuredFor}` | a bool |
 
+use crate::admission::{
+    self, DiscardFacts, FreezeFacts, Gates, HibernateNowFacts, PageFacts, PrewarmFacts,
+};
 use crate::plan::{self, Candidate, Plan, Pressure};
 use crate::probe::{PageProbe, ProbeHistory, Step};
 use crate::setting::Setting;
@@ -97,6 +107,49 @@ struct KeyRequest {
     key: String,
     #[serde(default)]
     step: Step,
+}
+
+#[derive(Deserialize)]
+struct AdmitRequest {
+    #[serde(flatten)]
+    gates: Gates,
+    #[serde(default)]
+    pages: Vec<PageFacts>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DuePage {
+    #[serde(default)]
+    hidden_for: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PassEndRequest {
+    #[serde(default)]
+    pressure: String,
+    #[serde(default)]
+    due: Vec<DuePage>,
+    #[serde(default)]
+    deadlines: Vec<Option<f64>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryRequest {
+    #[serde(default)]
+    pressure: String,
+    #[serde(default)]
+    can_measure: bool,
+    #[serde(default)]
+    measuring: bool,
+    #[serde(default)]
+    measured_for: Option<f64>,
+}
+
+fn reply<T: serde::Serialize>(value: &T) -> Result<Value, OpError> {
+    serde_json::to_value(value).map_err(|error| OpError::Invalid(error.to_string()))
 }
 
 fn parse<T: DeserializeOwned>(request: Value) -> Result<T, OpError> {
@@ -190,6 +243,40 @@ impl TabDiscard {
                 let KeyRequest { key, .. } = parse(request)?;
                 self.history.forget(&key);
                 Ok(json!({}))
+            }
+            "tab_discard_admit" => {
+                let AdmitRequest { gates, pages } = parse(request)?;
+                reply(&admission::admit(gates, &pages))
+            }
+            "tab_discard_discard_check" => {
+                reply(&admission::discard_check(parse::<DiscardFacts>(request)?))
+            }
+            "tab_discard_may_freeze" => {
+                reply(&admission::may_freeze(parse::<FreezeFacts>(request)?))
+            }
+            "tab_discard_may_prewarm" => {
+                Ok(json!(admission::may_prewarm_restore(parse::<PrewarmFacts>(request)?)))
+            }
+            "tab_discard_hibernate_now" => Ok(json!({
+                "refusal": admission::hibernate_now_refusal(parse::<HibernateNowFacts>(request)?)
+            })),
+            "tab_discard_pass_end" => {
+                let PassEndRequest { pressure, due, deadlines } = parse(request)?;
+                let causes: Vec<String> = due
+                    .iter()
+                    .map(|page| admission::due_cause(&pressure, page.hidden_for))
+                    .collect();
+                Ok(json!({ "causes": causes, "deadlineMs": admission::deadline_ms(&deadlines) }))
+            }
+            "tab_discard_measures_memory" => {
+                let MemoryRequest { pressure, can_measure, measuring, measured_for } =
+                    parse(request)?;
+                Ok(json!(admission::measures_memory(
+                    &pressure,
+                    can_measure,
+                    measuring,
+                    measured_for
+                )))
             }
             other => Err(OpError::UnknownOp(other.to_owned())),
         }
