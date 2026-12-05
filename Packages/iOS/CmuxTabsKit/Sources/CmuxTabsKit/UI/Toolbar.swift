@@ -299,7 +299,7 @@ struct TabsToolbar: View {
     /// Back that only leaves the tab: one 48 pt glass circle.
     @ViewBuilder private func exitCircle(_ r: CGRect) -> some View {
         Button(action: onLeave) {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
+            Image(systemName: theme.metrics.exitSymbol).font(.system(size: 19, weight: .medium))
                 .foregroundStyle(theme.colors.label)
                 .frame(width: r.width, height: r.height)
                 .contentShape(.circle)
@@ -308,8 +308,8 @@ struct TabsToolbar: View {
         .opacity(chrome.menuOpen ? 0.3 : 1)
         .frame(width: r.width, height: r.height)
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel("Back")
-        .accessibilityHint("Leaves the tab")
+        .accessibilityLabel(theme.metrics.exitLabel)
+        .accessibilityHint(theme.metrics.exitHint)
     }
 
     /// `split`: the exit circle, and beside it a ← → capsule while the page has history.

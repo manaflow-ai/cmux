@@ -71,40 +71,46 @@ struct HomeScreen: View {
     }
 }
 
+/// The Workspaces tab, in one of two containers around the same list and workspace views:
+///
+/// - `phone` layout (every iPhone screen, iPhone Duo's cover display, a half of its inner display
+///   in Split View): the list is the root of a stack and a workspace is pushed over it, full
+///   screen, the tab bar hidden.
+/// - `wide` layout (regular width and height: iPhone Duo's inner display): a split view, the list
+///   in a sidebar beside the open workspace as on the Mac. The tab bar (Home with Chief,
+///   Workspaces, Settings) stays, in the display's side bar; the page's Back is the sidebar
+///   toggle (``WorkspaceSplitDetail``). A split view, not a custom pair of columns: the system
+///   evens its columns when the device folds, so nothing sits on the hinge, and in portrait
+///   (669 pt) it lays the list over the workspace instead of beside it, as Files does, so a
+///   terminal keeps the display's width.
+///
+/// Both read and write `shell.workspacesPath` (the open workspace is its last element), so a fold
+/// or unfold keeps the open workspace on screen.
 struct WorkspacesScreen: View {
     let shell: ShellModel
+    /// Regular width and height (``CmuxMobileLayoutClass``): an iPhone turned to landscape for a
+    /// Mac's screen is regular × compact at most and keeps the stack.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
+    /// The split's sidebar: shown, or hidden by the page's sidebar toggle. DEBUG captures start
+    /// it hidden with `-cmux-mobile-workspaces-list-hidden`.
+    @State private var columns: NavigationSplitViewVisibility = Self.initialColumns
 
     var body: some View {
-        list
+        if layoutClass == .wide {
+            split
+        } else {
+            stack
+                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
+                               started: { shell.startedTask($0) })
+        }
     }
 
-    private var list: some View {
+    private var stack: some View {
         @Bindable var shell = shell
         return NavigationStack(path: $shell.workspacesPath) {
-            WorkspacesList(
-                store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
-                reconnect: shell.live.map { live in
-                    { macID in live.retry(macID: macID) }
-                },
-                linking: shell.live.map { live in
-                    MacLinking(link: { live.select(macID: $0) }, canLink: { live.canLink(macID: $0) },
-                               isLinkTarget: { live.isLinked(macID: $0) })
-                },
-                refresh: shell.live.map { live in { await live.refreshWorkspaces() } } ?? Self.rigRefresh,
-                retryLoad: { await shell.retryWorkspaces() },
-                switchTeam: { shell.switchTeam(to: $0) },
-                openAccount: {
-                    shell.tab = .settings
-                    shell.settingsPath = [.account]
-                },
-                terminal: shell.terminalTabs,
-                filter: shell.macFilter
-            ) { shell.workspacesPath.append($0) }
-                .background(theme.colors.bg.color.ignoresSafeArea())
-                .navigationBarTitleDisplayMode(.inline)
+            list(selected: nil) { shell.workspacesPath.append($0) }
                 .navigationDestination(for: Workspace.self) { ws in
-                    WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
-                                    openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
+                    workspace(ws, splitDetail: nil)
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
@@ -112,6 +118,76 @@ struct WorkspacesScreen: View {
                 }
                 .cmuxMobileBanner(shell.banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
         }
+    }
+
+    private var split: some View {
+        let open = shell.workspacesPath.last
+        return NavigationSplitView(columnVisibility: $columns) {
+            list(selected: open?.id) { shell.workspacesPath = [$0] }
+                .toolbar {
+                    SidebarToolbarItem(sidebar: shell.sidebar)
+                }
+                .cmuxMobileBanner(shell.banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+                // The list is always the split's root: New Task stays with it.
+                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
+                               started: { shell.startedTask($0) })
+        } detail: {
+            if let open {
+                NavigationStack {
+                    workspace(open, splitDetail: WorkspaceSplitDetail(
+                        listShown: Binding(get: { columns != .detailOnly },
+                                           set: { columns = $0 ? .all : .detailOnly }),
+                        close: { shell.workspacesPath = [] }))
+                }
+                // Another workspace is a new page (its own source), as a push is.
+                .id(open.id)
+            } else {
+                EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
+                           message: "Choose a workspace in the list.")
+                    .background(theme.colors.bg.color.ignoresSafeArea())
+            }
+        }
+    }
+
+    /// The list, as both containers show it; `selected` is the workspace open beside it.
+    private func list(selected: String?, open: @escaping (Workspace) -> Void) -> some View {
+        WorkspacesList(
+            store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
+            reconnect: shell.live.map { live in
+                { macID in live.retry(macID: macID) }
+            },
+            linking: shell.live.map { live in
+                MacLinking(link: { live.select(macID: $0) }, canLink: { live.canLink(macID: $0) },
+                           isLinkTarget: { live.isLinked(macID: $0) })
+            },
+            refresh: shell.live.map { live in { await live.refreshWorkspaces() } } ?? Self.rigRefresh,
+            retryLoad: { await shell.retryWorkspaces() },
+            switchTeam: { shell.switchTeam(to: $0) },
+            openAccount: {
+                shell.tab = .settings
+                shell.settingsPath = [.account]
+            },
+            terminal: shell.terminalTabs,
+            filter: shell.macFilter,
+            selectedWorkspaceID: selected,
+            open: open
+        )
+            .background(theme.colors.bg.color.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// A workspace's page: pushed (`splitDetail` nil) or beside the list.
+    private func workspace(_ ws: Workspace, splitDetail: WorkspaceSplitDetail?) -> some View {
+        WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
+                        openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
+                        splitDetail: splitDetail)
+    }
+
+    private static var initialColumns: NavigationSplitViewVisibility {
+        #if DEBUG
+        if CommandLine.arguments.contains("-cmux-mobile-workspaces-list-hidden") { return .detailOnly }
+        #endif
+        return .all
     }
 
     /// Mock mode has no live refresh; the pull-to-refresh rig gives the list one

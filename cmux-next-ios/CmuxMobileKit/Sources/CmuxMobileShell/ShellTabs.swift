@@ -36,6 +36,8 @@ struct ShellTabs: View {
     /// The DEV switch `features.feed` (``FeedGate``): flipping it shows or hides the tab live.
     /// Release builds ignore it.
     @AppStorage(FeedGate.devSwitch.key) private var feedSwitch = ""
+    /// `wide` puts the open workspace beside the list (`WorkspacesScreen`), so the bar stays.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
 
     var body: some View {
         @Bindable var shell = shell
@@ -46,9 +48,8 @@ struct ShellTabs: View {
                     .modifier(TabBarProbeHost())
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
+                // New Task floats over the list: WorkspacesScreen places it for its layout.
                 WorkspacesScreen(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
-                                   started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
             }
@@ -90,6 +91,8 @@ struct ShellTabs: View {
         }
         .tabBarMinimizeBehavior(.never)
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
+        // From launch, before a restore or a notification opens a workspace.
+        .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or

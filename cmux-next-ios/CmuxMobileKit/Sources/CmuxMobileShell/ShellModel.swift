@@ -91,6 +91,16 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// The Workspaces tab shows the list beside the open workspace (a regular-width window:
+    /// iPhone Duo's inner display) instead of pushing it over the list. `WorkspacesScreen` sets it
+    /// from its size class. The list stays on screen there, so the tab bar and the drawer pan
+    /// stay too.
+    var workspacesSplit = false {
+        didSet {
+            guard workspacesSplit != oldValue else { return }
+            updateInteractiveOpen()
+        }
+    }
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
@@ -754,11 +764,12 @@ final class ShellModel {
     }
     #endif
 
-    /// How many screens are pushed on `tab`'s stack.
+    /// How many screens are pushed on `tab`'s stack. A workspace open beside the list
+    /// (``workspacesSplit``) is not pushed.
     private func depth(of tab: RootTab) -> Int {
         switch tab {
         case .home: homePath.count
-        case .workspaces: workspacesPath.count
+        case .workspaces: workspacesSplit ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
         }
