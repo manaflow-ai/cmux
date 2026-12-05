@@ -125,10 +125,17 @@ const radioRows = () => [...document.querySelectorAll<HTMLElement>('[role="menui
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
 const sizeRow = (size: string) => menuItems().find((row) => row.querySelector(`[data-cloud-size='${size}']`))!;
 
-test("the trigger shows the picked summary when something is overridden", async () => {
-  const { container } = await openMenu({ team: "acme", size: "md" });
-  expect(container.querySelector("[data-menu='cloudOptions']")?.textContent).toContain("Acme · M");
-});
+// cmux#74463 (Austin, 2026-12-04): the sliders chip read "S" (a picked size) and "cmux" (a picked team) beside its
+// icon. It is the icon only, always; what is overridden is in its accessible name, never drawn.
+for (const value of [{}, { size: "sm" }, { team: "acme", size: "md", snapshot: "snap_1" }] as CloudOptionsState[])
+  test(`the trigger is the icon only, its summary only in its accessible name: ${JSON.stringify(value)}`, async () => {
+    const { container } = await openMenu(value);
+    const trigger = container.querySelector<HTMLElement>("[data-menu='cloudOptions']")!;
+    expect(trigger.textContent?.trim()).toBe("");
+    expect(trigger.querySelector(".acpmux-options-text")).toBeNull();
+    expect(trigger.querySelector(".acpmux-cloud-options-icon")).not.toBeNull();
+    if (value.team) expect(trigger.getAttribute("aria-label")).toContain("Acme · M");
+  });
 
 test("sizes past the plan's largest show lock pills and open that plan's upgrade on click", async () => {
   const { calls } = await openMenu();

@@ -33,6 +33,7 @@ import {
   currentCloudLastSeenAt,
   freshCloudMachine,
   useCloudLastSeenAt,
+  useCloudTeams,
 } from "./cloudMachines";
 import {
   environmentReady,
@@ -78,7 +79,16 @@ import { translate as t, useT } from "./i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusAfterEscape } from "../../ui/escapeFocus";
+import {
+  environmentRows,
+  listedTeam,
+  pickedEnvironmentName,
+  useTeamEnvironments,
+  type CloudEnvironmentSource,
+} from "./cloudTeamEnvironments";
+import { AUTO_ENVIRONMENT } from "./cloudEnvironmentChoice";
 import { CloudOptionsMenu } from "./cloudOptions/CloudOptionsMenu";
+import type { CloudOptionsState } from "./cloudOptions/types";
 import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
@@ -680,8 +690,47 @@ export function ComposerContext({
   // Auto picked (autoWhereModel.ts): the Where chip looks Auto until the daemon says where.
   const autoPicked = runMode?.auto?.picked === true && !readOnly;
   const autoLook = runMode?.auto?.look ?? AUTO_LOOK;
-  // The Cloud options chip: a new chat bound for Cloud, picked or by Auto with its Cloud leg (cloudOptions/).
+  // The Cloud options chip (icon only): a new chat bound for Cloud, picked or by Auto with its Cloud leg (cloudOptions/).
   const cloudOptionsShown = !started && (cloudPicked || (autoPicked && runMode?.auto?.cloud === true));
+  // A new Cloud chat picks its team and environment in the folder menu (cloudTeamEnvironments.ts), never in a chip
+  // of their own (Austin, 2026-12-04, cmux#74463). Environments are behind the launch flag, as the start's
+  // `environment` is.
+  const environmentPick = runMode?.environment;
+  const optionsPick = runMode?.cloudOptions;
+  // Another team, from either place: its environments, so an environment picked in the old team's goes back to Auto.
+  const pickCloudOptions = (patch: Partial<CloudOptionsState>) => {
+    optionsPick?.onChange(patch);
+    if ("team" in patch && patch.team !== optionsPick?.value.team) environmentPick?.onPick(AUTO_ENVIRONMENT);
+  };
+  const cloudFolderMenu = !started && cloudSide && !sandboxPicked && environmentPick !== undefined;
+  const environmentsListed = cloudFolderMenu && composerSettings.cloudEnvironments;
+  const cloudTeams = useCloudTeams();
+  const environmentTeam = listedTeam(cloudTeams, optionsPick?.value.team);
+  const teamEnvironments = useTeamEnvironments(environmentTeam, environmentsListed);
+  const environmentChoices = useMemo(() => environmentRows(teamEnvironments), [teamEnvironments]);
+  const environmentSource: CloudEnvironmentSource | undefined =
+    cloudFolderMenu && environmentPick
+      ? {
+          rows: environmentChoices,
+          current: environmentPick.current,
+          onPick: environmentPick.onPick,
+          ...(cloudTeams.length > 1 && optionsPick && environmentTeam
+            ? {
+                teams: {
+                  rows: cloudTeams,
+                  current: environmentTeam,
+                  onPick: (id: string) => {
+                    const active = cloudTeams.find((team) => team.active)?.id;
+                    pickCloudOptions({ team: id === active ? undefined : id, snapshot: undefined });
+                  },
+                },
+              }
+            : {}),
+        }
+      : undefined;
+  const pickedEnvironment = environmentSource
+    ? pickedEnvironmentName(environmentSource.rows, environmentSource.current)
+    : undefined;
   const newChats = started && onNewChat !== undefined;
   // What the folder chip opens (folderlessCloud.ts `folderMenu`): a Cloud chat running on its machine never lists this Mac's folders or Add folder…; a label while its start is out.
   const folderOpens = folderMenu({
@@ -1039,7 +1088,10 @@ export function ComposerContext({
         ? currentName
         : folderState === "folder" && currentFolder
           ? projectLabel(currentFolder)
-          : t(FOLDER_CHIP_LABELS[folderState])) + extraCount;
+          : // Cloud with no folder, in a picked environment: the environment's name.
+            folderState === "cloudFresh" && pickedEnvironment
+            ? pickedEnvironment
+            : t(FOLDER_CHIP_LABELS[folderState])) + extraCount;
   const folderDetail =
     folderState === "cloudFresh" && startedCloudFolder === undefined ? t(FOLDERLESS_CLOUD_LABELS.detail) : undefined;
   // A saved environment on this Mac is This Mac's; on an SSH machine, Other devices'.
@@ -1202,6 +1254,7 @@ export function ComposerContext({
                   ? {
                       github,
                       cloudFolders,
+                      ...(environmentSource ? { environments: environmentSource } : {}),
                       onCloudFolder: pickCloudFolder,
                       onEmpty: chooseNoFolder,
                     }
@@ -1398,7 +1451,11 @@ export function ComposerContext({
           {!started && newTabPlaceControl}
           {cloudOptionsShown && runMode?.cloudOptions && (
             // This Mac's folder going to Cloud: the variables section reads its .env names.
-            <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
+            <CloudOptionsMenu
+              {...runMode.cloudOptions}
+              onChange={pickCloudOptions}
+              cwd={localOnCloud ? pickedFolder : undefined}
+            />
           )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}
