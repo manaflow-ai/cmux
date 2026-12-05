@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47557737815",
+  "recorded_at": "2026-12-05T19:26:11Z",
+  "reason": "cmux-tui 359d0ba1ef1e changes the image's cmux-tui (pinned 9e29a54e39d8)",
+  "dry_run": false,
+  "cmux_tui": "359d0ba1ef1ec4904f8ab4dcd726b63245ea43e4",
+  "fixes": [
+    {
+      "sha": "ba9bc31319320fac00c32af0637aefef6df393cb",
+      "mergedAt": "2026-12-05T18:00:29Z",
+      "subject": "cmux move --to cloud|here --via handoff: the move on the store handoff (#74846)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T19:26:11Z",
+    "snapshot_id": "sh-c906dac3c9bf46dbb2f5fb93b5b122a4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47557737815): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1e7c3eae4bed5a766f4e0b763d5ee7b220af36f2",
+    "image": "cloud-native-auto-359d0ba1-47557737815-1",
+    "revision": "ci-47557737815-1",
+    "at": "2026-12-05T19:26:11Z"
+  },
+  "rolled_back": false
+}
