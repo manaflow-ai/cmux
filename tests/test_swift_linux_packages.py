@@ -109,6 +109,15 @@ def check_workflow(failures: list[str]) -> None:
                    "public.ecr.aws/docker/library/swift:6.2-noble@sha256:", "'cmux-linux'"):
         if needed not in wf:
             failures.append(f"{WORKFLOW.name} lacks {needed!r}: it must run every listed package through the lane on Linux")
+    # The listed group's fleet client reads the display list from this checkout with git; in the root container
+    # git refuses the runner-owned workspace unless it is marked safe first, and the client then fetched from
+    # GitHub per suite and sent nothing when GitHub refused (base run 47558305845).
+    import yaml
+    steps = yaml.safe_load(wf)["jobs"]["swift-linux-packages"]["steps"]
+    fleet = next((st.get("run", "") for st in steps if st.get("id") == "fleet-suites"), "")
+    safe, client = fleet.find('safe.directory "$GITHUB_WORKSPACE"'), fleet.find("ci-client.py\" run")
+    if safe < 0 or client < 0 or safe > client:
+        failures.append(f"{WORKFLOW.name}: the fleet-suites step must mark the workspace a safe.directory before the client runs")
     # Pushes start it from its own trigger; feat-cmux-next pull requests through pr-router.yml, whose
     # manifest (scripts/ci/pr_router.json) carries its former pull_request paths.
     import json
