@@ -166,13 +166,13 @@ extension PaneCommitMotionTests {
         return acts(on: screen).count
     }
 
-    /// `pane`'s content shows a view that does not ride (a page drawn in its own window, in the app): an act shows it at
-    /// its new rect at once.
+    /// `pane`'s content shows a view that does not ride: a page drawn in its own window, as in the app (``StandInPage``;
+    /// a plain view rides). A close where that pane only grows where it is shows it at its new rect at once.
     static func showsAPage(_ pane: PaneID, in harness: Commit.Harness) {
         guard let content = harness.provider.contents[pane] else { return }
         let area = PaneContentAreaView(frame: content.bounds)
         area.autoresizingMask = [.width, .height]
-        let page = NSView(frame: area.bounds)
+        let page = StandInPage(frame: area.bounds)
         page.autoresizingMask = [.width, .height]
         area.addSubview(page)
         content.addSubview(area)
