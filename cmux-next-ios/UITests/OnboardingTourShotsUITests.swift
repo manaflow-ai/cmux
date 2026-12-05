@@ -5,7 +5,8 @@ import XCTest
 /// The page's images are cropped from them (`OnboardingTour*` in CmuxMobileOnboarding's
 /// asset catalog), so the intro shows what the person will get. The browser's page is
 /// cmux.com, live (Aziz 2026-12-02: "use cmux.com for the browser website"). The terminal's
-/// picture is not taken here: it is a real Codex session on a Mac, opened from a simulator.
+/// picture is not taken here: it is a real Codex session in a cmux NEXT Mac app, opened from a simulator
+/// on the same Mac (2026-12-03, a tagged dev Mac build at feat-cmux-next 0fe6b5fc).
 /// The asset catalog's copies have the clean 9:41 status bar, which a UI test can't set: the same
 /// scene as a fleet `shots` step, e.g. `cmux-next-ios-sim.sh shots statusbar=clean
 /// browser=SHOT_WAIT=15,CMUX_MOBILE_DEMO_BROWSER_URL=https://cmux.com,CMUX_MOBILE_DEMO_BROWSER_QUERY=demo,

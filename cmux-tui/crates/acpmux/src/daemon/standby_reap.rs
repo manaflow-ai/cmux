@@ -126,11 +126,19 @@ fn look(home: &Path) -> (Vec<String>, Vec<PathBuf>) {
 /// What a file looks like now, to tell a change from a sibling's in the same folder: its device,
 /// inode, size and modification time, or `None` when it is not there. Read through a symlink: a
 /// program path may name one (`bin/acpmux` to the multi-call `bin/cmux`).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(all(unix, any(target_os = "macos", test)))]
 pub(super) fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(path).ok()?;
     Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
+/// Windows (its tests): no device or inode here, so a file's size and modification time.
+#[cfg(all(not(unix), test))]
+pub(super) fn stamp(path: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+    let m = std::fs::metadata(path).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((0, 0, m.len(), i64::try_from(t.as_secs()).ok()?, i64::from(t.subsec_nanos())))
 }
 
 /// The files whose change asks for another look, and the folders that hold them (watched for their
