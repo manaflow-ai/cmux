@@ -3,6 +3,7 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useHeaderState } from "../header/headerState";
+import { useCloudV2Place } from "../cloudV2Place";
 import { placeActions } from "../place/usePlace";
 import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
@@ -19,8 +20,10 @@ export function useSessionInfoCloud(
   say?: (text: string) => void,
 ): SessionInfoCloudControl | undefined {
   const toggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
-  const { place } = useHeaderState();
+  const header = useHeaderState();
   const lab = useAutoCloudLab();
+  // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.
+  const place = useCloudV2Place(header.place, session, lab);
   return useMemo(() => {
     if (!place || !session) return undefined;
     // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts): off, its choice is not offered.
