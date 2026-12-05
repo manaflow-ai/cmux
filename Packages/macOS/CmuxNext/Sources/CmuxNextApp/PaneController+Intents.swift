@@ -399,13 +399,11 @@ extension PaneController {
                               ActionArgumentAsk(argument: "name", initialText: tab.displayTitle))
     }
 
+    /// The tab title's inline editor commits through Rename Tab (an empty name through Clear Tab Name): one path with
+    /// the menu's, so a refused or failed rename resyncs the strip (#75253).
     func commitRename(_ id: StripTabID, name: String) {
-        guard let surface = tab(id)?.surface else { return }
-        Task { [daemon] in
-            await daemon.intend("rename-surface", .renameTab(surface: surface, name: name)) { connection in
-                try await connection.renameTab(surface, to: name)
-            }
-        }
+        let target = ActionTargetRef(kind: .tab, id: id.rawValue), args: [String: ActionValue] = name.isEmpty ? [:] : ["name": .string(name)]
+        _ = services.registry.perform(name.isEmpty ? "palette.clearTabName" : "renameTab", invocation: ActionInvocation(target: target, arguments: args))
     }
 
     // MARK: Context menus

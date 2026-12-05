@@ -133,11 +133,12 @@ extension TabStripView {
 }
 
 extension TabCell {
-    /// The title's span at the tab's full height, in the cell's coordinates; nil while it draws no
-    /// title (an icon-only or crowded tab).
+    /// The drawn title text at the tab's full height, in the cell's coordinates: the text's width,
+    /// not the span it may run to (a short "zsh" in a wide tab leaves the rest of the tab to the zoom);
+    /// nil while it draws no title (an icon-only or crowded tab).
     var titleHitRect: CGRect? {
         let frame = titleLayer.frame
         guard titleLayer.opacity > 0, frame.width > 0 else { return nil }
-        return CGRect(x: frame.minX, y: 0, width: frame.width, height: bounds.height)
+        return CGRect(x: frame.minX, y: 0, width: min(titleWidth(), frame.width), height: bounds.height)
     }
 }

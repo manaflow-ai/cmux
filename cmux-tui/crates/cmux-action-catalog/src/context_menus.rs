@@ -271,13 +271,14 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
         more: Some(WORKSPACE_MORE),
     }),
     // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14), then the
-    // frequent tab actions (Leo 2026-10-23: keep the obviously useful rows), then Copy ▸ and More.
+    // frequent tab actions (Leo 2026-10-23: keep the obviously useful rows) led by Rename Tab
+    // (#75253; #22215 had moved it into More), then Copy ▸ and More.
     // Connected Devices… shows only while another device shows the tab's terminal (the App hides
     // it otherwise), so it is at the top when it matters.
     ("tab", Essentials {
         top: &[A("newTab.toRight"), A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"),
                S,
-               A("reloadTab"), A("duplicateTab"),
+               A("renameTab"), A("reloadTab"), A("duplicateTab"),
                A("palette.toggleTabPin"), A("toggleTabAudioMute"), A("terminal.connectedDevices"),
                A("closeTab"), A("closeOtherTabsInPane"), A("closeTabsToRight")],
         group: &[],

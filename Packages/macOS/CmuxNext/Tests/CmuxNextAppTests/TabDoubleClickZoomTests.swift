@@ -20,8 +20,9 @@ typealias ZoomStripID = CmuxNextTabs.TabID
                               backing: .buffered, defer: false)
         private(set) var intents: [TabStripIntent] = []
 
-        init(renames: Bool = false, titleRenames: ((ZoomStripID) -> Bool)? = nil) {
-            let tabs = (0..<3).map { TabItem(id: ZoomStripID("tab\($0)"), title: "A tab with a long enough title \($0)") }
+        init(renames: Bool = false, titleRenames: ((ZoomStripID) -> Bool)? = nil,
+             titles: [String] = (0..<3).map { "A tab with a long enough title \($0)" }) {
+            let tabs = titles.enumerated().map { TabItem(id: ZoomStripID("tab\($0.offset)"), title: $0.element) }
             model = TabStripModel(tabs: tabs, selectedID: ZoomStripID("tab0"))
             strip = TabStripView(model: model)
             strip.dragsWindowFromEmptySpace = false
@@ -160,6 +161,21 @@ typealias ZoomStripID = CmuxNextTabs.TabID
         defer { harness.tearDown() }
         let tab = ZoomStripID("tab1")
         harness.doubleClick(try harness.icon(tab))
+        #expect(harness.zooms == [tab])
+        #expect(harness.strip.inlineRenameField == nil)
+    }
+
+    /// A short title leaves the rest of a wide tab to the zoom: only the drawn text renames.
+    @Test func doubleClickingPastAShortTitleStillZooms() throws {
+        let harness = StripHarness(titleRenames: { _ in true }, titles: ["zsh", "zsh", "zsh"])
+        defer { harness.tearDown() }
+        let tab = ZoomStripID("tab1")
+        let cell = try #require(harness.strip.cells[tab])
+        let rect = try #require(cell.titleHitRect)
+        #expect(rect.width < cell.frame.width / 3, "the title's hit area spans \(rect.width) of a \(cell.frame.width) pt tab")
+        let past = CGPoint(x: cell.frame.minX + rect.maxX + 12, y: cell.frame.midY)
+        try #require(past.x < cell.frame.maxX - 40, "no room past the title in a \(cell.frame.width) pt tab")
+        harness.doubleClick(harness.strip.convert(harness.strip.convert(past, from: harness.strip.tabsClip), to: nil))
         #expect(harness.zooms == [tab])
         #expect(harness.strip.inlineRenameField == nil)
     }
