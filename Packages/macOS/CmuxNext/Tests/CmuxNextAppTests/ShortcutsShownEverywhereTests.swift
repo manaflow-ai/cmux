@@ -167,6 +167,64 @@ import Testing
         #expect(try registry.shortcutBadge(on: menuRow()) == nil)
     }
 
+    /// keybindings.json (the table's user layer, loaded as the app's file service loads it) shows as well as a Settings
+    /// rebind: the rig's file `[{"key": "cmd+n", "command": "-newTab"}, {"key": "cmd+shift+k", "command": "newTab"}]`
+    /// ran ⇧⌘K while the `+` and the File menu still said ⌘N (2026-12-05, cmux-lawrence-2).
+    @Test func aKeybindingsFileKeyShowsInTheTooltipAndTheMenus() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let registry = services.registry
+        let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"tooltip-file-keys","workspace_key":"k1"}"#.utf8))
+        let controller = WindowController(state: WindowState(record: record), services: services,
+                                          frame: NSRect(x: 200, y: 200, width: 1100, height: 720))
+        defer {
+            controller.teardown()
+            controller.window?.closeAfterTest()
+        }
+        let plus = controller.sidebar.container.sidebarView.newButton
+        let bar = MainMenu.make(registry: registry)
+        let following = MainMenu.followShortcuts(of: bar, registry: registry)
+        defer { following.cancel() }
+        func menuRow() throws -> NSMenuItem {
+            try #require(Self.rows(bar).first { ActionRegistry.menuRun(of: $0)?.id == "newTab" })
+        }
+        func settle(showing keys: String?) async {
+            await Self.until { (try? menuRow()).map { Self.shownKeys($0, in: registry) } == keys }
+            ActionShortcuts.shared.display = { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }
+        }
+        func file(user: [KeyBinding] = [], removals: [KeyBindingRemoval] = []) {
+            _ = KeyBindingLoader(registry).load(KeyBindingLayers(app: registry.keyBindingLayers.app, user: user, removals: removals))
+        }
+        let shiftK = Shortcut("k", modifiers: [.command, .shift])
+        // ⌘N removed, ⇧⌘K added.
+        file(user: [KeyBinding(keys: [shiftK], command: "newTab", source: .user)],
+             removals: [KeyBindingRemoval(command: "newTab", keys: [Shortcut("n")])])
+        #expect(plus.themedToolTipShortcut == "⇧⌘K")
+        let plusMenu = registry.makeContextMenu(for: .sidebarNew)
+        if let plusRow = Self.rows(plusMenu).first(where: { ActionRegistry.menuRun(of: $0)?.id == "newTab" }) {
+            #expect(Self.shownKeys(plusRow, in: registry) == "⇧⌘K")
+        }
+        await settle(showing: "⇧⌘K")
+        #expect(try menuRow().keyEquivalent == "k")
+        #expect(try menuRow().keyEquivalentModifierMask == [.command, .shift])
+        // Every key removed (`-newTab`): no key anywhere, and the menu row no longer matches ⌘N.
+        file(removals: [KeyBindingRemoval(command: "newTab")])
+        #expect(plus.themedToolTipShortcut == nil)
+        await settle(showing: nil)
+        #expect(try menuRow().keyEquivalent.isEmpty)
+        #expect(try registry.shortcutBadge(on: menuRow()) == nil)
+        // A sequence: both keys on the keycap and the row's badge.
+        file(user: [KeyBinding(keys: [Shortcut("j"), Shortcut("n", modifiers: [])], command: "newTab", source: .user)])
+        #expect(plus.themedToolTipShortcut == "⌘J N")
+        await settle(showing: "⌘J N")
+        #expect(try registry.shortcutBadge(on: menuRow()) == "⌘J N")
+        // The file emptied: the default again.
+        file()
+        #expect(plus.themedToolTipShortcut == "⌘N")
+        await settle(showing: "⌘N")
+        #expect(try menuRow().keyEquivalent == "n")
+    }
+
     /// The tab bar's + names New Tab with its key before any hover (it read the key only on hover before).
     @Test func theTabBarPlusShowsNewTabsKeyAsBound() {
         _ = NSApplication.shared
