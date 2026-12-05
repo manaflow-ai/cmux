@@ -204,6 +204,18 @@ class PrecisionTests(unittest.TestCase):
         finally:
             t.close()
 
+    def test_observable_class_is_fine_when_foundation_is_public(self):
+        t = Tree({"Accounts/Conns.swift": """
+            public import Foundation
+            import Observation
+            @MainActor @Observable
+            public final class Conns { public init() {} }
+        """})
+        try:
+            self.assertEqual(t.lint(["Accounts/Conns.swift"]), [])
+        finally:
+            t.close()
+
     def test_appkit_public_import_reexports_foundation_and_observation(self):
         t = Tree({"UI/Source.swift": """
             public import AppKit

@@ -85,7 +85,7 @@ SDK_REEXPORTS = {
     "Cocoa": {"AppKit", "Foundation", "CoreGraphics", "QuartzCore", "Dispatch"},
     "UIKit": {"Foundation", "CoreGraphics", "QuartzCore", "Dispatch"},
     "SwiftUI": {"Foundation", "CoreGraphics", "Observation"},
-    "Foundation": {"CoreGraphics", "Dispatch"},
+    "Foundation": {"CoreGraphics", "Dispatch", "Observation"},  # 11 tip files rely on it (#75058)
     "QuartzCore": {"CoreGraphics"},
     "WebKit": {"AppKit", "Foundation"},
     "OSLog": {"os"},
