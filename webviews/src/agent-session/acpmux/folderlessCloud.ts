@@ -113,7 +113,8 @@ export function startedCloudFolderName(
 
 /// What the folder chip opens:
 /// - `localFolders`: this Mac's folders and Add folder… for a new chat;
-/// - `cloudSources`: a new Cloud chat's repositories and Cloud machine folders;
+/// - `cloudSources`: a new Cloud chat's repositories and Cloud machine folders, and Folder on this Mac when the
+///   page is this Mac's (`cloudListsThisMac`);
 /// - `chatFolders`: the chat's machine folders (sessions' folders, host list `machineFolders`), Add
 ///   folder… only on this Mac;
 /// - `label`: no menu: a started chat with nothing to open, or a sent Cloud start (folder fixed).
@@ -126,6 +127,7 @@ export function folderMenu({
   onThisMac,
   localChoices,
   cloudMachine,
+  cloudListsThisMac = false,
 }: {
   /// A Cloud start this page sent is out (App.tsx `cloudStarting`).
   cloudStartOut: boolean;
@@ -139,9 +141,12 @@ export function folderMenu({
   localChoices: boolean;
   /// The chat runs on Cloud, or Cloud is picked.
   cloudMachine: boolean;
+  /// Cloud is picked for a new chat on a page of this Mac, so the menu lists this Mac's folders: a folder of this
+  /// Mac goes to Cloud as itself (projected or copied), one chosen in the panel as much as a listed one.
+  cloudListsThisMac?: boolean;
 }): { kind: FolderMenuKind; addFolder: boolean } {
   if (cloudStartOut) return { kind: "label", addFolder: false };
-  if (!readOnly && cloudMachine) return { kind: "cloudSources", addFolder: false };
+  if (!readOnly && cloudMachine) return { kind: "cloudSources", addFolder: cloudListsThisMac && localChoices };
   if (!readOnly && onThisMac && localChoices) return { kind: "localFolders", addFolder: true };
   if (readOnly && !newChats) return { kind: "label", addFolder: false };
   return { kind: "chatFolders", addFolder: newChats && onThisMac && !cloudMachine };

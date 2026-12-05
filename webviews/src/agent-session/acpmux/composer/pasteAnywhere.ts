@@ -8,6 +8,7 @@
 // the pane (a prompt being edited, a search, a question's answer) keeps its own paste, and so does
 // a modal dialog.
 import { useEffect, useRef } from "react";
+import { carryPlainPaste } from "./plainPaste";
 
 /// Elements that take a paste themselves.
 const EDITABLE =
@@ -58,12 +59,14 @@ export type TakePaste = () => boolean;
 /// Hands `data` to the focused field `target` as its own paste, so the paste takes the field's whole
 /// path (an image a chip, a huge text a Pasted chip, text at the caret); a plain text field whose
 /// paste nothing took gets the clipboard's text.
-function pasteInto(target: Element, data: DataTransfer) {
+function pasteInto(target: Element, data: DataTransfer, from: Event) {
   const view = target.ownerDocument.defaultView;
   if (!view) return;
   const event = new view.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
   // An engine whose constructor drops the clipboard (or no ClipboardEvent init support) still hands it on.
   if (event.clipboardData !== data) Object.defineProperty(event, "clipboardData", { value: data });
+  // Paste and Match Style handed on stays plain in the field (plainPaste.ts).
+  carryPlainPaste(from, event);
   target.dispatchEvent(event);
   if (event.defaultPrevented) return;
   if (!(target instanceof view.HTMLTextAreaElement || target instanceof view.HTMLInputElement)) return;
@@ -94,7 +97,7 @@ export function installPasteAnywhere(take: () => TakePaste | undefined, doc: Doc
     const field = doc.activeElement;
     if (!field || !ownsPaste(field)) return;
     event.preventDefault();
-    pasteInto(field, data);
+    pasteInto(field, data, event);
   };
   doc.addEventListener("keydown", key);
   doc.addEventListener("beforepaste", before);

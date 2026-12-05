@@ -957,6 +957,9 @@ public final class UnavailableWorkspaceCreationBackend: WorkspaceCreationBackend
 @MainActor
 public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
+    /// The workspace groups each Mac lists (`WorkspaceGroupBackend.groups(on:)`), by Mac id: none
+    /// unless a mock fixture sets them (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`).
+    public var listedGroups: [String: [MacWorkspaceGroup]] = [:]
     /// The refusal is the Mac's words for the person (a live chat refusal), shown as they are.
     public var failNextForPerson = false
     /// The next tab create is refused with these words (a workspace create is not).
@@ -1176,10 +1179,13 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// Tabs Restart Shell Here was sent for, in order (tests).
     public private(set) var restartedShells: [String] = []
+    /// Mock mode: the Mac started a tab's shell again (a demo sends its tree with the shell running).
+    public var onRestartShell: (@MainActor (WorkspaceTab, Workspace) -> Void)?
 
     public func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
         try await settle()
         restartedShells.append(tab.id)
+        onRestartShell?(tab, workspace)
     }
 
     /// Every edit the mock received, in order (tests).
