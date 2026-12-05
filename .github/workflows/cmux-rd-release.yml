@@ -51,6 +51,9 @@ env:
 
 jobs:
   tag:
+    environment:
+      name: ci-routing-agent
+      deployment: false
     name: release tag
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # The tag step bounds its own waits by TAG_DEADLINE_MIN (below) and fails
