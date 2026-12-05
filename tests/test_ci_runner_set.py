@@ -49,6 +49,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'compile-check'}),
     'ci-guards.yml': ('the four guard jobs on the owned lane-host label, written out literally as in cmux#71832 (linux-pickers-gone)',
      {'workflow-guard-submodule-forward-only', 'workflow-guard-history', 'workflow-guard-source-lints', 'guard-status'}),
+    'rfd0135-gates.yml': ('the gates job on a one-job high-memory VM, written out literally: one acpmux lib rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (owned-pool-unfit, cmux#73838; linux-pickers-gone)',
+     {'gates'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
