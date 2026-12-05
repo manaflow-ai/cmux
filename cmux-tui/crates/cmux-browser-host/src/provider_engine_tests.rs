@@ -231,7 +231,7 @@ pub(super) fn leases(app: &FakeApp, target: &str) -> Vec<Option<crate::provider:
 }
 
 /// The host's lease state machine drives the badge: an act takes the
-/// lease, a person's input pauses it, another session is refused, the
+/// lease, the person's Take over holds it, another session is refused, the
 /// person's hand back needs a fresh observe, and session end clears it.
 #[test]
 fn provider_calls_follow_the_automation_lease() {
@@ -245,15 +245,15 @@ fn provider_calls_follow_the_automation_lease() {
     let second = session(&provider, "webkit", "s2");
     let held = second.call("input.key", &json!({"targetId": "W"})).unwrap_err();
     assert_eq!(held.error_name.as_deref(), Some("lease_held"), "{held}");
-    app.send(Frame::UserInput { target_id: "W".into() });
+    app.send(Frame::LeaseUser { op: "take_over".into(), target_id: Some("W".into()), actor: None });
     provider.call("tab.info", &json!({"targetId": "W"})).unwrap();
     // The host's reader writes this lease frame; the app may record it
     // after the barrier call's reply, so wait for it.
-    wait_for_lease(&app, "W", "Paused", |lease| {
-        lease.as_ref().is_some_and(|lease| lease.state == LeaseState::Paused)
+    wait_for_lease(&app, "W", "UserDriving", |lease| {
+        lease.as_ref().is_some_and(|lease| lease.state == LeaseState::UserDriving)
     });
-    let paused = first.call("input.key", &json!({"targetId": "W"})).unwrap_err();
-    assert_eq!(paused.error_name.as_deref(), Some("paused_by_user"), "{paused}");
+    let held = first.call("input.key", &json!({"targetId": "W", "timeoutMs": 100})).unwrap_err();
+    assert_eq!(held.error_name.as_deref(), Some("user_driving"), "{held}");
     app.send(Frame::LeaseUser { op: "hand_back".into(), target_id: Some("W".into()), actor: None });
     provider.call("tab.info", &json!({"targetId": "W"})).unwrap();
     let stale = first.call("input.key", &json!({"targetId": "W"})).unwrap_err();

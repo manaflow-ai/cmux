@@ -434,7 +434,7 @@ pub(super) fn watch_app_events(
 /// A Chief's daemon link that is gone while its app runs (the app
 /// republishes it later) falls back to the host of this build's own app
 /// daemon, never to a host no app is connected to.
-pub(super) fn browser_host_socket() -> std::path::PathBuf {
+pub(in crate::cli) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
     // Only a link (a Chief's): a plain daemon socket that is gone is that
@@ -508,9 +508,19 @@ pub(super) fn browser_host(
     timeout: Duration,
     mutation: bool,
 ) -> Result<Value, CallFailure> {
+    browser_host_at(&browser_host_socket(), method, params, timeout, mutation)
+}
+
+/// [`browser_host`] on the host listening on `socket`.
+pub(in crate::cli) fn browser_host_at(
+    socket: &std::path::Path,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    mutation: bool,
+) -> Result<Value, CallFailure> {
     use std::io::Write;
-    let socket = browser_host_socket();
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket).map_err(|error| {
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).map_err(|error| {
         CallFailure::local(
             FailureKind::NotRun,
             "browser_host.unavailable",

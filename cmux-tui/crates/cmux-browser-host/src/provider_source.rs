@@ -301,6 +301,15 @@ impl TabSource for ProviderSource {
         self.0.lease_state(target_id)
     }
 
+    fn wait_for_hand_back(
+        &self,
+        target_id: &str,
+        caller: &LeaseCaller,
+        deadline: std::time::Instant,
+    ) -> bool {
+        self.0.wait_for_hand_back(target_id, caller, deadline)
+    }
+
     fn call(&self, method: &str, params: &Value) -> Result<Value, DriverError> {
         Driver::call(&*self.0, method, params)
     }

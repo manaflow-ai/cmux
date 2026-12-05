@@ -122,6 +122,18 @@ pub trait TabSource: Send + Sync {
     fn refusal(&self, method: &str, target_id: &str) -> Option<DriverError>;
     fn lease(&self, op: &LeaseOp, caller: &LeaseCaller) -> Result<(), LeaseError>;
     fn lease_state(&self, target_id: &str) -> Option<LeaseState>;
+    /// Blocks the holder's call while the person holds `target_id` (Take
+    /// over), until they hand it back or stop the agent, the tab ends, or
+    /// `deadline` passes: true when their hold ended. A source whose tabs a
+    /// person cannot take over never waits.
+    fn wait_for_hand_back(
+        &self,
+        _target_id: &str,
+        _caller: &LeaseCaller,
+        _deadline: std::time::Instant,
+    ) -> bool {
+        false
+    }
     /// Calls that are not one tab's: `tabs.open`, the session end's
     /// `tabs.close` with its reason.
     fn call(&self, method: &str, params: &Value) -> Result<Value, DriverError>;

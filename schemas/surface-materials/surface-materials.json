@@ -91,6 +91,7 @@
     "CmuxNextBookmarks/UI/BookmarkEditBubble.swift": "native-overlay",
     "CmuxNextBridge/TabDrag/TabDragGhostPanel.swift": "native-overlay",
     "CmuxNextBrowser/PageInfo/UI/PageInfoPanel.swift": "native-overlay",
+    "CmuxNextBrowser/UI/AgentLease/BrowserAgentLeaseCard.swift": "native-overlay",
     "CmuxNextBrowser/UI/BrowserCookieImportCard.swift": "native-overlay",
     "CmuxNextBrowser/UI/ExtensionsMenu/ExtensionsMenuCardView.swift": "native-overlay",
     "CmuxNextBrowser/UI/FindBarView.swift": "native-overlay",

@@ -395,7 +395,7 @@ impl Host {
             .map_err(|e| DriverError::closed(format!("could not start the session: {e}")))?;
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((gate.clone(), tx));
         let resolved = if engine == "auto" { "headless".to_owned() } else { engine };
-        let idle = Idle::new(self.idle_timeout);
+        let idle = Idle::new(session_idle(params, self.idle_timeout));
         self.sessions().insert(
             name.clone(),
             Arc::new(Session {
@@ -602,6 +602,19 @@ fn session_root(caller: Option<&str>, fallback_base: &str, session: &str) -> Str
     }
     let _ = fallback_base;
     std::env::temp_dir().join("cmux-browser-host").join("roots").join(session).display().to_string()
+}
+
+/// The shortest idle time an opener may ask for.
+const MIN_SESSION_IDLE: Duration = Duration::from_secs(1);
+
+/// A new session's idle time: the opener's `idleTimeoutMs` when it asks for a
+/// shorter one than the host's (the CLI's session for an agent's page input
+/// ends soon after its last input, and its lease with it), never a longer one.
+fn session_idle(params: &Value, host: Duration) -> Duration {
+    params
+        .get("idleTimeoutMs")
+        .and_then(Value::as_u64)
+        .map_or(host, |ms| Duration::from_millis(ms).clamp(MIN_SESSION_IDLE.min(host), host))
 }
 
 /// The lease badge text: the agent's label without control or invisible

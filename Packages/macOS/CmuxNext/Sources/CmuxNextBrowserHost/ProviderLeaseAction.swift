@@ -1,3 +1,5 @@
+public import CmuxNextBrowser
+
 /// A person's action on a tab's automation lease (plans/cmux-next/automation-lease.md,
 /// "Actions"): the `op` of a `lease.user` frame. The host owns the state machine;
 /// `applies(toWireState:)` only hides a button the host would refuse.
@@ -23,5 +25,12 @@ public nonisolated enum ProviderLeaseAction: String, CaseIterable, Hashable, Sen
     /// The actions a lease in `state` offers, in badge order.
     public static func offered(forWireState state: String?) -> [ProviderLeaseAction] {
         [.takeOver, .handBack, .stop].filter { $0.applies(toWireState: state) }
+    }
+}
+
+extension BrowserAgentLeaseBoard.Lease {
+    /// A `lease` frame as the page and its tab show it; `agent` is the holder's cursor-tag name.
+    public init(_ lease: ProviderLease, agent: String) {
+        self.init(agent: agent, session: lease.session, agentDrives: Self.agentDrives(wireState: lease.state), agentWaits: lease.waiting)
     }
 }

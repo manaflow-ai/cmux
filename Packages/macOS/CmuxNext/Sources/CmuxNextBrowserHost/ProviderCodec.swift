@@ -158,7 +158,8 @@ public nonisolated struct ProviderCodec {
         ProviderLease(session: try f.string("session"), actor: try f.string("actor"),
                       onBehalfOf: f.object["on_behalf_of"] as? String, origin: try f.string("origin"),
                       label: try f.string("label"), sinceMs: try f.uint("since_ms"),
-                      state: f.object["state"] as? String, terminal: f.object["terminal"] as? String)
+                      state: f.object["state"] as? String, terminal: f.object["terminal"] as? String,
+                      waiting: f.object["waiting"] as? Bool ?? false)
     }
 
     /// Typed field reads with serde's errors (a missing or mistyped field).
