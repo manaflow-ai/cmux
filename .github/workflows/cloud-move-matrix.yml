@@ -14,6 +14,14 @@ name: Cloud move matrix (signed in)
 # Empty build_at and build test the newest NIGHTLY.
 
 on:
+  # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of
+  # it. A dispatch-only file on feat-cmux-next got HTTP 404 "workflow cloud-move-matrix.yml not found on the
+  # default branch" after #74952 merged. A push of this file registers it; the job skips on push, so that
+  # costs no display Mac (cloud-mvp-nightly-readback.yml registers the same way).
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cloud-move-matrix.yml
   workflow_dispatch:
     inputs:
       build_at:
@@ -65,7 +73,7 @@ jobs:
   # The job id ends in -fleet: the gateway runner hook takes a home-repo job on mac-gateway only as a thin cmux-ci
   # client, named so (cloud-mvp-nightly-readback.yml, run 46199736166).
   matrix-fleet:
-    if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
     environment:
       name: cmux-next-cloud-journey
       deployment: false
