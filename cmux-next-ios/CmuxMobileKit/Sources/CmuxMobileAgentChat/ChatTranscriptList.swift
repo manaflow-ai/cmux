@@ -1431,6 +1431,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if self.foldSprings == 0 {
                 self.layout.springFrom = [:]
                 self.layout.holdsHeights = false
+                // A row that grew while its height was held (a running tool's output coming in
+                // under the spring) drew over the rows below, and nothing sized it again until its
+                // content next changed: every row on screen measures itself now.
+                for case let cell as ChatRowCell in self.collectionView.visibleCells {
+                    cell.known = nil
+                    cell.contentView.invalidateIntrinsicContentSize()
+                }
             }
         }
     }
