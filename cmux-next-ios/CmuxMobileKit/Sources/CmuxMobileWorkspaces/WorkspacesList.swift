@@ -96,6 +96,8 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
+    @State var startingNotice = QuietStatusGate()
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -119,7 +121,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -200,11 +202,18 @@ public struct WorkspacesList: View {
         // are their own views (`WorkspacesListRows`, `WorkspacesToolbarHost`), so a Mac update re-runs
         // those, not this body with its dialogs, sheets and toolbar host.
         content
+            // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
+            // reads only `creator.folders`).
+            .modifier(MacFolderPrompts(folders: creator.folders,
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                create(agent ? .agent("") : .terminal, directory: path, on: macID)
+            })
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
             // Says "Updating…" only when a refresh is slow: it reads the inbox (every workspace),
             // so it is its own view, re-run by a Mac update instead of this page.
             .background { WorkspacesRefreshWatch(host: self, showsUpdating: $showsUpdating) }
+            .background { MacStartingWatch(host: self, gate: startingNotice) }
             // The chosen Mac is the linked Mac: on a choice, on launch with a
             // remembered choice, and when the chosen Mac comes online.
             .onChange(of: scope.macToLink(in: macs), initial: true) { _, id in
@@ -294,6 +303,8 @@ public struct WorkspacesList: View {
     /// refresh, "2 need you", or with several Macs how many are online.
     /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
     func subtitle(_ inbox: WorkspaceInbox?) -> String {
+        // cmux on the Mac the page waits on is still starting: said over the cached rows too.
+        if let starting = startingMac { return startingSubtitle(starting) }
         if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: MinuteClock.shared.now) }
         let state = launchState
         // One loading indicator at a time: over the placeholder rows the page already says it loads.
@@ -457,7 +468,9 @@ public struct WorkspacesList: View {
         // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
         let shows = showsSkeleton(inbox)
         return Group {
-            if shows { skeleton(store.isOffline ? "Waiting for a connection…" : "Loading workspaces…") }
+            if shows {
+                skeleton(store.isOffline ? "Waiting for a connection…" : startingMac.map(startingCaption) ?? "Loading workspaces…")
+            }
         }
         .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
             placeholdersShown = loading && (placeholdersShown || shows)
@@ -785,7 +798,8 @@ public struct WorkspacesList: View {
             // Its show delay keeps a quick load from flashing rows. Taking over from the page's
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
             AnyView(SkeletonList(rows: 4, leadingSquare: nil,
-                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay)
+                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay,
+                                 caption: startingMac.map(startingCaption))
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("workspaces.loading"))
         }
@@ -1262,7 +1276,8 @@ public struct WorkspacesList: View {
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, availableMacs: creator.availableMacs,
             grouping: grouping, canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
-            agentDestinations: NewAgentChatDestination.all(creator)
+            agentDestinations: NewAgentChatDestination.all(creator),
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
         )
         return WorkspacesToolbar(model: model, host: self).equatable()
     }
@@ -1447,6 +1462,8 @@ struct WorkspacesToolbar: View, Equatable {
         var canNewGroup: Bool
         /// New Agent Chat ▸: each Mac that starts agent chats from a phone, with its folders.
         var agentDestinations: [NewAgentChatDestination] = []
+        /// Browse Folders… on the target Mac (`MacFolderBrowsing.offersBrowsing`).
+        var browsesFolders = false
     }
 
     let model: Model
@@ -1470,7 +1487,8 @@ struct WorkspacesToolbar: View, Equatable {
                                        macs: model.availableMacs, canNewGroup: model.canNewGroup,
                                        newGroup: { if let id = model.target?.id { host.startNewEmptyGroup(on: id) } },
                                        agentDestinations: model.agentDestinations,
-                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) }) { start, directory in
+                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) },
+                                       browsesFolders: model.browsesFolders) { start, directory in
                         host.create(start, directory: directory, on: model.target?.id)
                     }
                     .equatable()
@@ -2220,13 +2238,15 @@ struct NewWorkspaceButton: View, Equatable {
     var agentDestinations: [NewAgentChatDestination] = []
     /// Creates on a named Mac (New Agent Chat ▸ a Mac ▸ a folder).
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
+    /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
+    var browsesFolders = false
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or `create` (actions only).
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
             && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
-            && a.agentDestinations == b.agentDestinations
+            && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
     }
     /// Open Folder…: the typed path, and why the last one was refused.
     @State private var openingFolder = false
@@ -2290,12 +2310,19 @@ struct NewWorkspaceButton: View, Equatable {
             } else {
                 Section { starts(options) }
             }
-            // 2. Open a place: a recent folder or a typed path.
+            // 2. Open a place: a recent folder, the Mac's folders, or a typed path.
             if !recents.isEmpty || options.directories {
                 Section {
                     if !recents.isEmpty { openRecent }
+                    if browsesFolders {
+                        // Any folder cmux can open on the Mac, after the person's Allow (MacFolderBrowsing).
+                        Button("Browse Folders…", systemImage: "folder") {
+                            creator.folders.browse(macID: mac.id, macName: displayName(mac))
+                        }
+                        .accessibilityIdentifier("workspaces.browseFolders")
+                    }
                     if options.directories {
-                        // The Mac's Open Folder… (⌘O): a typed path, since a phone browses no Mac folders.
+                        // The Mac's Open Folder… (⌘O): a typed path.
                         Button("Open Folder…", systemImage: "folder.badge.plus") {
                             folderText = ""
                             openingFolder = true
