@@ -38,3 +38,26 @@ remote_refs() {
   shift 2
   net_retry "git ls-remote $remote $*" git -C "$dir" ls-remote "$remote" "$@"
 }
+
+# origin_tag DIR REF REV STAMPS: is tag REF on origin (pointing at REV, when REV is not empty)?
+# 0: yes. 1: the remote answered and it is not (the caller names the missing tag). 2: the remote
+# did not answer (remote_refs already said so).
+# The tags the notices read (cmux-tui-src-*, cmux-rbh-src-*, cmux-notices-src-*) hold a pin's
+# source and are never moved or deleted, so one yes is kept in STAMPS/REF and later runs on that
+# host read no network for it. Before, every nightly asked origin again: nightly run 47442234064
+# (2026-12-04, ultra1) lost the whole build when ls-remote met "Proxy CONNECT aborted" and
+# "Connection reset by peer" four times, for a tag the same Mac had read the run before.
+origin_tag() {
+  local dir="$1" ref="$2" rev="$3" stamps="$4" stamp lines
+  stamp="$stamps/$ref"
+  if [[ -f "$stamp" && "$(cat "$stamp")" == "${rev:-present}" ]]; then
+    return 0
+  fi
+  lines="$(remote_refs "$dir" origin "refs/tags/$ref^{}" "refs/tags/$ref")" || return 2
+  if [[ -n "$rev" ]]; then
+    grep -q "^$rev" < <(printf '%s\n' "$lines") || return 1
+  else
+    [[ -n "$lines" ]] || return 1
+  fi
+  mkdir -p "$stamps" && printf '%s\n' "${rev:-present}" > "$stamp.$$" && mv "$stamp.$$" "$stamp"
+}

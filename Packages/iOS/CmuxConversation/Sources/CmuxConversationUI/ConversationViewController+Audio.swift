@@ -571,6 +571,9 @@ final class ConversationAudioComposer {
 
     func noteConversationChanged() {}
 
+    /// Nothing is ever recorded, so there is nothing to send; the send gate's retry calls this.
+    func send() {}
+
     func cancel() {}
 }
 #endif
