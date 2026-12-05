@@ -42,6 +42,13 @@ final class LinkDragHintView: NSView {
 
     var text: String { label.stringValue }
 
+    /// The width `label` needs for its whole text on one line: the text's own size plus the cell's padding. The
+    /// truncating label's intrinsic width came up short (2026-12-04 live run: the pill read "Hold Shift to open as s…").
+    static func textWidth(_ label: NSTextField) -> CGFloat {
+        let text = (label.stringValue as NSString).size(withAttributes: [.font: label.font ?? .systemFont(ofSize: TypeScale.body)]).width
+        return ceil(max(text + 6, label.cell?.cellSize.width ?? 0, label.intrinsicContentSize.width))
+    }
+
     /// Shows `text` centered on `target`, kept inside `container` (both in the superview's coordinates), at once.
     func show(_ text: String, centeredIn target: CGRect, within container: CGRect) {
         generation &+= 1
@@ -49,7 +56,7 @@ final class LinkDragHintView: NSView {
             label.stringValue = text
             setAccessibilityLabel(text)
         }
-        let width = min(max(160, ceil(label.intrinsicContentSize.width) + Metrics.space2 * 4), max(1, container.width - 16))
+        let width = min(max(160, Self.textWidth(label) + Metrics.space2 * 4), max(1, container.width - 16))
         let size = CGSize(width: width, height: Self.height)
         let origin = CGPoint(x: min(max(target.midX - width / 2, container.minX + 8), max(container.minX + 8, container.maxX - width - 8)),
                              y: min(max(target.midY - size.height / 2, container.minY + 8), max(container.minY + 8, container.maxY - size.height - 8)))

@@ -152,6 +152,18 @@ struct LinkShiftDragTests {
         #expect(!f.root.linkHint.isShowing)
     }
 
+    /// The pill fits its whole text: the 2026-12-04 live run showed "Hold Shift to open as s…".
+    @Test func theHintShowsItsWholeText() throws {
+        let f = Fixture()
+        defer { f.close() }
+        f.dragLink()
+        _ = try f.hit(f.point("p2", x: 0.5))
+        let label = try #require(f.root.linkHint.subviews.compactMap { $0 as? NSTextField }.first
+            ?? f.root.linkHint.subviews.flatMap(\.subviews).compactMap { $0 as? NSTextField }.first)
+        let needed = ("Hold Shift to open as split" as NSString).size(withAttributes: [.font: try #require(label.font)]).width
+        #expect(label.frame.width >= ceil(needed))
+    }
+
     /// Over a column gap or the window's edge (no pane under the pointer) the hint stays up: the 2026-12-04 live run
     /// hid it there ("hint_hides": {"hit": 1}), the very place a Shift drop opens a new column.
     @Test func theHintStaysOverTheWindowsEdge() throws {
