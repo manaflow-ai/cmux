@@ -14,7 +14,13 @@ describe("benches that serve the pane take --dev", () => {
   const servers = fs
     .readdirSync(bench)
     .filter((name) => /\.bench\.tsx?$/.test(name))
-    .filter((name) => /from "\.\/composer-arms"/.test(read(name)) && /\bservePane\(/.test(read(name)));
+    .filter(
+      (name) =>
+        /from "\.\/composer-arms"/.test(read(name)) &&
+        /\bservePane\(/.test(read(name)) &&
+        // Only a bench that refuses a dev page can refuse `--dev`; the others never look at the React build.
+        /\brequireProductionReact\(/.test(read(name)),
+    );
 
   it("has benches to check", () => {
     expect(servers).toContain("render-counts.bench.ts");
