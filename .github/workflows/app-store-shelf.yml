@@ -1,5 +1,5 @@
 # The App Store shelf gate. Leo, 2026-11-16: "if i click install it means it works / stop shipping
-# these into the app store if they're fucking busted".
+# these into the app store if they're busted".
 #
 # Builds the shelf the way a build does (the BUNDLED first-party apps, plus AppPlatform/store from the
 # real scripts/cmux-next/sync-app-runtime.sh --store), starts a real daemon on it, installs every

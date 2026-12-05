@@ -650,7 +650,7 @@ function ThreadMinimapView({
   /// Every prompt the chat has, held or not: only decides whether there are enough for a rail.
   const known = Math.max(turns.length, promptCount ?? 0);
   /// The box holds only the ticks drawn, centered in the view (model.ts railTop), never empty rows
-  /// for unheld prompts: those pushed ticks to the foot (Leo, 2026-11-01: "what a stupid f***ing choice to put the f***ing
+  /// for unheld prompts: those pushed ticks to the foot (Leo, 2026-11-01: "what a stupid choice to put the
   /// scroll rail at the bottom???"). `promptCount` (pending ticks) then the prompt index (`earlier`)
   /// give every prompt a tick from the first frame, so the box is full height and centered once and
   /// history paging never shifts it (Leo, 2026-11-03: "mostly i

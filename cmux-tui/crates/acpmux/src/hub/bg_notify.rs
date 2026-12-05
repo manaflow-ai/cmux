@@ -477,7 +477,7 @@ fn end_outcome(status: &str, exit_warning: bool) -> &'static str {
 /// These were held to the result class's deadline (15 minutes, `prompt_class::due_at`), which
 /// was the remaining way a task end woke its owner minutes late: an orphan's end because 35% of
 /// the turns it started did nothing (74 of 213 on one lane VM, 2026-11-26; Leo: "simply clear th
-/// bullshit"), a coordinator's to batch. But the owner may have ended its turn to wait for that
+/// nonsense"), a coordinator's to batch. But the owner may have ended its turn to wait for that
 /// very end, and the Chief then read the silence as "nothing woke it" and nudged it, which
 /// cancelled the late wake (a1193, 2026-11-28): one end, two wakes, minutes lost. Now each wakes
 /// within seconds as the lead's own does ([`end_hold`]); an orphan's exit-0 end with no output
@@ -489,8 +489,8 @@ fn holds_end(ok: bool, listed: bool, orphan: bool) -> bool {
 /// How long the lead's own exit-0 end waits in a plain chat's inbox before it wakes the chat,
 /// while another of the chat's tasks with `notify` runs (`company`): an end that comes within it
 /// goes in the same notice. One lane's 24 h (one lane VM, 2026-11-26): 1,177 of its 3,060 wakes
-/// (38%) were task ends, each a turn of its own. Leo: "us not getting fucking swamped by our own
-/// fucking wake-ups, our own tool calls".
+/// (38%) were task ends, each a turn of its own. Leo: "us not getting swamped by our own
+/// wake-ups, our own tool calls".
 ///
 /// It was 5 minutes, for every such end, and that was most of what made an acpmux chat slower
 /// than the same agent in a terminal, where Claude Code's own background command wakes it at
