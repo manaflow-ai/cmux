@@ -5,9 +5,27 @@ import CmuxMobileModel
 import CmuxMobileSupport
 import CmuxSpinner
 import Observation
+import os
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
+private let searchLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-chats-search")
+
+#if DEBUG
+/// Test-only (compiled out of Release): fleet rigs that cannot tap a simulator open Search Agent
+/// Chats with `CMUX_MOBILE_AGENT_CHATS_QUERY` (typed words; `|` between keystroke bursts 120 ms
+/// apart, faster than the typing pause, so only the last is asked) and `CMUX_MOBILE_AGENT_CHATS_SCOPE`
+/// (`archived`).
+enum AgentChatsDebugLaunch {
+    static let current: (steps: [String], scope: AgentChatScope)? = {
+        let env = ProcessInfo.processInfo.environment
+        guard let query = env["CMUX_MOBILE_AGENT_CHATS_QUERY"] else { return nil }
+        let scope: AgentChatScope = env["CMUX_MOBILE_AGENT_CHATS_SCOPE"] == "archived" ? .archived : .chats
+        return (query.split(separator: "|", omittingEmptySubsequences: false).map(String.init), scope)
+    }()
+    @MainActor static var opened = false
+}
+#endif
 
 /// The Chats list's state: the Mac's chats a page at a time, which ones show (Chats or
 /// Archived, and the search), and what is being done to one.
@@ -29,6 +47,27 @@ public final class AgentChatsModel {
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
     public var query = ""
+    /// The Mac's answer to the last search it was asked (CHATS-SEARCH, ``searchOnMac(refresh:)``):
+    /// its matches over every chat it has, a page at a time. The list shows them while it shows that
+    /// search; nil when no search is shown.
+    public private(set) var found: AgentChatsFound?
+    /// The search the Mac is being asked now (its first page): the list's edge says it loads, and
+    /// "No Results" waits for the answer.
+    public private(set) var searchingFor: AgentChatSearch?
+    /// Moves on each search asked: an older search's answer, landing after a newer one was asked,
+    /// is dropped (the latest query wins).
+    @ObservationIgnored private var searchGeneration = 0
+    /// The search shown waits for a Mac it can't reach, as the list waits (``ConnectionPatience``):
+    /// past ``ConnectionPatience/quietFor`` the list's quiet line says it reconnects, and past
+    /// ``ConnectionPatience/giveUpAfter`` that it shows the chats from earlier (the rows this phone
+    /// holds, filtered). Never a banner, never "No Results" for a Mac that is only asleep.
+    public private(set) var searchReconnecting = false
+    public private(set) var searchStale = false
+    /// Since when the search shown could not reach the Mac (nil: it could), how many times it asked
+    /// again, and its next ask (``searchInterrupted(_:_:)``).
+    @ObservationIgnored private var searchInterruptedSince: ContinuousClock.Instant?
+    @ObservationIgnored private var searchRetryAttempt = 0
+    @ObservationIgnored private var searchRetryTask: Task<Void, Never>?
     /// The chat being opened or archived (its row shows progress; others wait).
     public private(set) var busyID: String?
     /// A refusal to show (an alert).
@@ -91,10 +130,21 @@ public final class AgentChatsModel {
         memory?.keep(AgentChatPage(chats: chats, nextCursor: nextCursor), for: macID)
     }
 
-    /// The rows the list shows now.
-    public var visible: [AgentChatListing] { AgentChatListing.filter(chats, scope: scope, query: query) }
+    /// The rows the list shows now: the Mac's matches once it answered the search shown, else the
+    /// rows this phone holds, filtered (a plain list, a Mac that can't search, or the search's first
+    /// page still on its way). While new words are on their way to the Mac, the last answer's rows
+    /// that match them stay too: narrowing a search never empties the list for a round trip (rows
+    /// from past the pages held would vanish, then come back), and none that doesn't match shows.
+    public var visible: [AgentChatListing] {
+        let held = AgentChatListing.filter(chats, scope: scope, query: query)
+        guard let search = shownSearch, let found, found.failure == nil, found.search.archived == search.archived else { return held }
+        // A chat archived or unarchived since moves to the other scope.
+        if found.search == search { return found.chats.filter { $0.archived == search.archived } }
+        return AgentChatListing.filter(found.chats, scope: scope, query: query).mergingNewestFirst(held)
+    }
 
     /// The first page (again, for pull to refresh: `pulled`, whose own control shows progress).
+    /// A search shown is asked of the Mac again too.
     public func load(pulled: Bool = false) async {
         // Asked for by the person (or the screen opening): the patience starts over.
         retryTask?.cancel()
@@ -145,6 +195,10 @@ public final class AgentChatsModel {
             if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
             liveChanged()
             remember()
+            // The search shown, once the Mac answers again: asked again for a pull; asked when it has
+            // no answer yet (the Mac could not search when it was typed: the link was coming back) or
+            // its answer failed; never twice while one is on its way (the screen's own ask).
+            if shownSearch != nil, searchingFor == nil { await searchOnMac(refresh: pulled) }
         } catch is CancellationError {
         } catch let error as ConnectionInterrupted {
             guard generation == listGeneration else { return }
@@ -184,6 +238,12 @@ public final class AgentChatsModel {
 
     /// The next page, after the ones loaded.
     public func loadMore() async {
+        // A search the Mac answers pages its own matches; one on its way (or about to be asked)
+        // reads no page of the list.
+        if let search = shownSearch, found?.search == search || searchingFor == search || macSearches {
+            await loadMoreFound(search)
+            return
+        }
         guard let backend, let cursor = nextCursor, !loadingMore, !loadingFirstPage else { return }
         loadingMore = true
         defer { loadingMore = false }
@@ -261,6 +321,7 @@ public final class AgentChatsModel {
             positionsValid = false
         }
         if patched || !removed.isEmpty { chats = next }
+        if found != nil { patchFound(named, backend: backend) }
         // A row that went changes the list a reopen starts from. A state patched in place does not
         // (the reopen reads the first page again at once): no write to the phone per change.
         if !removed.isEmpty { remember() }
@@ -268,6 +329,26 @@ public final class AgentChatsModel {
             toldUnlisted.formUnion(unknown)
             readHead()
         }
+    }
+
+    /// The Mac's matches a search shows take what the Mac told, as the list's rows do: a told chat's
+    /// state in place (`named`; nil: every match), and a chat told gone leaves. A match never moves.
+    private func patchFound(_ named: Set<String>?, backend: any AgentChatsBackend) {
+        guard var shown = found else { return }
+        var changed = false
+        shown.chats = shown.chats.compactMap { chat in
+            guard named?.contains(chat.id) ?? true else { return chat }
+            guard let live = backend.liveAgentChat(chat.id, on: macID) else {
+                // Told gone (purged on the Mac); a full pass keeps a match the backend doesn't hold.
+                changed = changed || named != nil
+                return named == nil ? chat : nil
+            }
+            if let was = chat.updatedAt, let told = live.updatedAt, told < was { return chat }
+            let updated = chat.applying(live)
+            changed = changed || updated != chat
+            return updated
+        }
+        if changed { found = shown }
     }
 
     /// The newest page, merged over the head: a chat started on the Mac shows at the top. One read
@@ -316,8 +397,35 @@ public final class AgentChatsModel {
         liveChanged()
     }
 
-    /// The chats working now (Stop All Agents' count).
-    public var activeChats: [AgentChatListing] { chats.filter { $0.isActive && !$0.archived } }
+    /// What the end of the list shows (the native list's Show Older Chats, or the search's state).
+    /// A search the Mac answers ends as its matches do; one on its way (or about to be asked, from
+    /// the keystroke, so neither "No Results" from the rows held nor a read of the list's own pages
+    /// comes first) ends loading; the plain list (or a Mac that can't search) ends as its pages do.
+    public var end: AgentChatsListEnd {
+        if let search = shownSearch {
+            if let found, found.search == search {
+                if found.loadingMore { return .loadingMore }
+                if let failure = found.failure { return .failed(failure) }
+                return found.nextCursor == nil ? .end : .more
+            }
+            if searchingFor == search || macSearches {
+                // Past the bound with no row held that matches: the list's own words for an
+                // unreachable Mac in place of the matches (as an empty list says them); it still asks
+                // again on its own. With rows, the quiet line above them says it instead.
+                if searchStale, visible.isEmpty { return .failed(ConnectionInterrupted.message) }
+                return searchReconnecting ? .waiting : .searching
+            }
+        }
+        if loadingMore { return .loadingMore }
+        return nextCursor == nil ? .end : .more
+    }
+
+    /// The chats working now (Stop All Agents' count): the list's rows and the Mac's matches for
+    /// the search shown, once each, so a working match past the pages read is stopped too.
+    public var activeChats: [AgentChatListing] {
+        var seen = Set<String>()
+        return (chats + (found?.chats ?? [])).filter { $0.isActive && !$0.archived && seen.insert($0.id).inserted }
+    }
 
     /// The last Stop All Agents' result (its toast).
     public var stopResult: AgentChatsStopResult?
@@ -342,6 +450,7 @@ public final class AgentChatsModel {
         do {
             let now = try await backend.setAgentChatArchived(chat, archived: archived, on: macID)
             if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = now }
+            if let index = found?.chats.firstIndex(where: { $0.id == chat.id }) { found?.chats[index] = now }
             remember()
             theme.haptics.success()
         } catch {
@@ -360,6 +469,223 @@ public final class AgentChatsModel {
 
     static func message(_ error: any Error) -> String {
         UserFacingError.message(error)
+    }
+
+    // MARK: Search (CHATS-SEARCH)
+
+    /// How long typing pauses before its words are sent to the Mac: a word typed in a burst asks once.
+    nonisolated static let typingPause: Duration = .milliseconds(200)
+
+    /// The search the list shows (its words, or the Archived scope); nil for the plain Chats list.
+    var shownSearch: AgentChatSearch? { AgentChatSearch(query: query, scope: scope) }
+
+    /// Asks the Mac for the search shown (the screen runs it each time the words or the scope
+    /// change): the first page of its matches over every chat it has. The list says "No Results"
+    /// once the Mac answered none, one round trip, never after reading every chat; a match far down
+    /// the list shows at once. Typing waits for a pause first, and the answer to an older search,
+    /// landing after a newer one was asked, is dropped: the latest query wins. A Mac that can't
+    /// search (an older acpmux) is asked nothing: the list filters the rows it holds, as before.
+    /// `refresh`: asked again (a pull, or Try Again), at once. A Mac that can't be reached is waited
+    /// for as the list waits (``ConnectionPatience``): nothing new for a blip, then the list's own
+    /// "Reconnecting to your Mac…" line, and past the bound "Showing chats from earlier" over the rows
+    /// held, while it asks again on its own until the Mac answers.
+    public func searchOnMac(refresh: Bool = false) async {
+        // This ask replaces a scheduled one; it is quick to ask again after it, as for new words.
+        searchRetryTask?.cancel()
+        searchRetryTask = nil
+        searchRetryAttempt = 0
+        if refresh {
+            // Asked again by the person (a pull, Try Again): the patience starts over, as the list's
+            // does. New words keep it: a Mac known to be away is still away, so they say so at once.
+            searchInterruptedSince = nil
+            searchReconnecting = false
+            searchStale = false
+        }
+        await askMac(refresh: refresh)
+    }
+
+    private func askMac(refresh: Bool) async {
+        guard let search = shownSearch, let backend, backend.searchesAgentChats(on: macID) else {
+            // No search shown: its matches are let go, and an answer still on its way with them.
+            searchGeneration &+= 1
+            found = nil
+            searchingFor = nil
+            searchInterruptedSince = nil
+            searchReconnecting = false
+            searchStale = false
+            return
+        }
+        // Back to a search already answered: that answer shows, and one still on its way for another
+        // search (typed since) is dropped, never laid over it.
+        if !refresh, let found, found.search == search, found.failure == nil {
+            searchGeneration &+= 1
+            searchingFor = nil
+            return
+        }
+        searchGeneration &+= 1
+        let generation = searchGeneration
+        searchingFor = search
+        // Asked again after a stop: the edge loads again rather than showing the stop.
+        if found?.search == search, found?.failure == Self.stoppedMessage { found = nil }
+        defer {
+            if generation == searchGeneration { searchingFor = nil }
+        }
+        if !refresh, !search.query.isEmpty {
+            do { try await pause(Self.typingPause) } catch {
+                stopped(search, generation: generation)
+                return
+            }
+        }
+        // Changes told while the page is read are laid over it once it lands (as the list's own).
+        let revision = backend.agentChatsRevision(on: macID)
+        let asked = ContinuousClock.now
+        do {
+            let page = try await backend.agentChats(on: macID, matching: search, cursor: nil)
+            let took = asked.duration(to: .now).components
+            let ms = Double(took.seconds) * 1000 + Double(took.attoseconds) / 1e15
+            // The words never go to the log: only their size, the scope and the answer's.
+            searchLog.info("agent chats search: \(page.chats.count, privacy: .public) matches\(page.nextCursor == nil ? "" : "+", privacy: .public) in \(Int(ms), privacy: .public) ms (\(search.query.count, privacy: .public) chars, archived \(search.archived, privacy: .public), one round trip)")
+            // Only the answer to the search shown now lands (the latest query wins).
+            guard generation == searchGeneration, shownSearch == search else { return }
+            found = AgentChatsFound(search: search, chats: page.chats, nextCursor: page.nextCursor)
+            searchInterruptedSince = nil
+            searchRetryAttempt = 0
+            searchReconnecting = false
+            searchStale = false
+            let told = backend.agentChatChanges(on: macID, since: revision)
+            if told.revision != revision {
+                patchFound(told.revision > revision ? told.ids : nil, backend: backend)
+            }
+        } catch is CancellationError {
+            stopped(search, generation: generation)
+        } catch {
+            // A cancelled ask may fail as an interrupted link (its wait for the link was cancelled):
+            // it is not this search's failure.
+            guard !Task.isCancelled else { return stopped(search, generation: generation) }
+            guard generation == searchGeneration, shownSearch == search else { return }
+            if error is ConnectionInterrupted { return searchInterrupted(search) }
+            searchReconnecting = false
+            searchStale = false
+            found = AgentChatsFound(search: search, chats: [], nextCursor: nil, failure: Self.message(error))
+        }
+    }
+
+    /// The search's read found the Mac unreachable (asleep, a redial, a channel coming back): the
+    /// list's patience, never a failure. The search keeps waiting for its answer (its end loads);
+    /// past ``ConnectionPatience/quietFor`` the list's quiet line says it reconnects, and past
+    /// ``ConnectionPatience/giveUpAfter`` that it shows the chats from earlier. Either way it asks
+    /// again on its own, quickly at first, until the Mac answers or the words change.
+    private func searchInterrupted(_ search: AgentChatSearch) {
+        let at = now()
+        let since = searchInterruptedSince ?? at
+        searchInterruptedSince = since
+        let waited = since.duration(to: at)
+        searchReconnecting = waited >= ConnectionPatience.quietFor
+        searchStale = waited >= ConnectionPatience.giveUpAfter
+        let delay = ConnectionPatience.delay(attempt: searchRetryAttempt)
+        searchRetryAttempt += 1
+        let pause = self.pause
+        searchRetryTask?.cancel()
+        searchRetryTask = Task { [weak self] in
+            do { try await pause(delay) } catch { return }
+            // New words (or none) since: their own ask replaced this one.
+            guard !Task.isCancelled, let self, self.shownSearch == search else { return }
+            await self.askMac(refresh: true)
+        }
+    }
+
+    /// An ask cancelled with nothing newer asked (its task ended, as a pull's does when the list
+    /// goes): the search still shown, with no answer, offers Try Again instead of loading for ever.
+    /// A newer keystroke or ask moved the generation on, so it never shows for a stale query.
+    private func stopped(_ search: AgentChatSearch, generation: Int) {
+        guard generation == searchGeneration, shownSearch == search, found?.search != search else { return }
+        found = AgentChatsFound(search: search, chats: [], nextCursor: nil, failure: Self.stoppedMessage)
+    }
+
+    static let stoppedMessage = String(localized: "The search stopped before the Mac answered.")
+
+    /// The next page of the Mac's matches (Show Older Chats), or the first again after it failed (Try Again).
+    private func loadMoreFound(_ search: AgentChatSearch) async {
+        // The first page asked again (a pull) holds the next pages until its own cursor lands: a page
+        // read from the old cursor would land after the new first page.
+        guard let backend, let now = found, now.search == search, searchingFor != search else { return }
+        if now.failure != nil {
+            await searchOnMac(refresh: true)
+            return
+        }
+        guard let cursor = now.nextCursor, !now.loadingMore else { return }
+        found?.loadingMore = true
+        let generation = searchGeneration
+        defer {
+            if found?.search == search { found?.loadingMore = false }
+        }
+        do {
+            let page = try await backend.agentChats(on: macID, matching: search, cursor: cursor)
+            guard generation == searchGeneration, let held = found, held.search == search else { return }
+            let known = Set(held.chats.map(\.id))
+            found?.chats += page.chats.filter { !known.contains($0.id) }
+            found?.nextCursor = page.nextCursor
+        } catch is ConnectionInterrupted {
+            // The connection is coming back: Show Older Chats can be tapped again, no alert (as the list's own).
+        } catch {
+            guard generation == searchGeneration, found?.search == search else { return }
+            failure = Self.message(error)
+        }
+    }
+
+    /// The Mac searches its chats itself (an older acpmux does not: the list filters its rows; nor
+    /// does a link that is coming back, until it is up).
+    var macSearches: Bool { backend?.searchesAgentChats(on: macID) == true }
+
+    /// What the screen asks the Mac for again when it changes: the search shown, and whether the Mac
+    /// can search now (a search typed while the link came back is asked once it is up).
+    var searchAsk: AgentChatsSearchAsk { AgentChatsSearchAsk(search: shownSearch, macSearches: macSearches) }
+}
+
+/// What the end of the Chats list shows (``AgentChatsModel/end``), on the native list.
+public enum AgentChatsListEnd: Equatable, Sendable {
+    /// Nothing after the rows (an empty list shows its empty state, or "No Results").
+    case end
+    /// Show Older Chats: older chats, or the Mac's older matches, can be read.
+    case more
+    /// Show Older Chats spins: they are being read.
+    case loadingMore
+    /// The Mac is asked for the search shown (its first page is on its way): a spinner after the
+    /// rows held that match, never "No Results" from them.
+    case searching
+    /// The search shown waits for a Mac it can't reach (past ``ConnectionPatience/quietFor``): the
+    /// list's own quiet line at the top says so (``AgentChatsModel/searchReconnecting``), over the
+    /// rows held that match; nothing at the end, and never "No Results" from them. Past
+    /// ``ConnectionPatience/giveUpAfter`` with none held, ``failed(_:)`` says so in their place.
+    case waiting
+    /// The search's first page failed: said in place of the matches, with Try Again.
+    case failed(String)
+
+    /// Show Older Chats shows.
+    public var hasOlder: Bool { self == .more || self == .loadingMore }
+}
+
+/// The screen's search task's identity (``AgentChatsModel/searchAsk``).
+struct AgentChatsSearchAsk: Hashable {
+    var search: AgentChatSearch?
+    var macSearches: Bool
+}
+
+/// The Mac's matches for a search of its chats (``AgentChatsModel/found``), a page at a time.
+public struct AgentChatsFound: Equatable {
+    public var search: AgentChatSearch
+    public var chats: [AgentChatListing]
+    public var nextCursor: String?
+    /// The first page failed (in place of the matches, with Try Again, which asks again).
+    public var failure: String?
+    /// The next page is being read (Show Older Chats spins).
+    public var loadingMore = false
+
+    public init(search: AgentChatSearch, chats: [AgentChatListing], nextCursor: String?, failure: String? = nil) {
+        self.search = search
+        self.chats = chats
+        self.nextCursor = nextCursor
+        self.failure = failure
     }
 }
 
@@ -409,7 +735,21 @@ struct AgentChatsScreen: View {
                     .accessibilityIdentifier("agentChats.filter")
                 }
             }
-            .task { await model.load() }
+            .task {
+                #if DEBUG
+                if let launch = AgentChatsDebugLaunch.current {
+                    model.scope = launch.scope
+                    for (index, step) in launch.steps.enumerated() {
+                        if index > 0 { try? await Task.sleep(for: .milliseconds(120)) }
+                        model.query = step
+                    }
+                }
+                #endif
+                await model.load()
+            }
+            // The Mac searches every chat it has: each change of the words or the scope asks it once
+            // (a change cancels the search before it, which the model drops if it lands anyway).
+            .task(id: model.searchAsk) { await model.searchOnMac() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
                 Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
                 Button("Cancel", role: .cancel) {}
@@ -472,23 +812,45 @@ struct AgentChatsList: View {
 
     var body: some View {
         let rows = model.visible
+        // The search shown ends as the Mac answers it (CHATS-SEARCH); the plain list as its pages do.
+        let end = model.end
+        // The search shown waits for a Mac it can't reach (CHATS-SEARCH): the list's own quiet line,
+        // never a banner; past the bound with nothing held to show, its words are in place instead.
+        let searchWaits = model.searchReconnecting && end == .waiting
+        let reconnecting = model.reconnecting || searchWaits
+        let stale = model.stale || (searchWaits && model.searchStale)
         List {
-            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own).
-            // The line is the rows' section header, not a row: it sits a header's spacing under the
-            // search field, and the rows' rounded group starts at the first chat (a row above it
-            // made a tall gap and squared the group's top corners, Aziz 2026-12-04).
+            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own), and
+            // while the Mac the search asks can't be reached or refused the search. The line is the rows'
+            // section header, not a row: it sits a header's spacing under the search field, and the
+            // rows' rounded group starts at the first chat (a row above it, or the search's failure after
+            // the rows, made a tall gap and squared the group's top corners, Aziz 2026-12-04).
             Section {
                 ForEach(rows) { chat in
                     row(chat)
                 }
             } header: {
-                if model.refreshing || model.reconnecting {
-                    ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
-                        .accessibilityIdentifier(model.stale ? "agentChats.stale"
-                                                 : model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
+                if case .failed(let message) = end, !rows.isEmpty {
+                    // The rows held that match stay; the Mac's own answer failed (no rows: the overlay).
+                    VStack(spacing: 8) {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(theme.colors.label2.color)
+                            .multilineTextAlignment(.center)
+                        RetryButton("Try Again", style: .inline) { await model.searchOnMac(refresh: true) }
+                            .accessibilityIdentifier("agentChats.searchRetry")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .textCase(nil)
+                    .accessibilityIdentifier("agentChats.searchFailed")
+                } else if model.refreshing || reconnecting {
+                    ListStatusRow(stale ? .stale : reconnecting ? .reconnecting : .updating)
+                        .accessibilityIdentifier(stale ? "agentChats.stale" : reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
                 }
             }
-            if model.nextCursor != nil {
+            switch end {
+            case .more, .loadingMore:
+                // Older chats, or the Mac's older matches for the search shown.
                 Section {
                     Button {
                         Task { await model.loadMore() }
@@ -496,25 +858,57 @@ struct AgentChatsList: View {
                         HStack {
                             Text("Show Older Chats")
                             Spacer()
-                            if model.loadingMore { CmuxSpinner() }
+                            if end == .loadingMore { CmuxSpinner() }
                         }
                     }
-                    .disabled(model.loadingMore)
+                    .disabled(end == .loadingMore)
                     .accessibilityIdentifier("agentChats.more")
                 } footer: {
-                    if !model.query.isEmpty { Text("Search covers the chats shown so far.") }
+                    // Only a Mac that can't search leaves the search to the chats read so far.
+                    if !model.query.isEmpty, !model.macSearches { Text("Search covers the chats shown so far.") }
                 }
+            case .searching:
+                // The Mac's matches are on their way: after the rows held that match, never "No Results".
+                Section {
+                    CmuxSpinner()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .accessibilityElement()
+                        .accessibilityLabel("Searching")
+                        .accessibilityIdentifier("agentChats.searching")
+                }
+            case .end, .waiting, .failed:
+                EmptyView()
             }
         }
         .listStyle(.insetGrouped)
+        // On the list itself, before the overlay: set after it, the id named the empty state and the
+        // search's failure too, and hid their own ids (agentChats.empty, agentChats.searchFailed).
+        .accessibilityIdentifier("agentChats.list")
         .overlay {
-            if rows.isEmpty, model.nextCursor == nil {
+            // "No Results" only once the Mac answered none (or for the whole list held, on a Mac that
+            // can't search): never from the rows held while the Mac is asked or can't be reached.
+            if rows.isEmpty, end == .end {
                 // Touches go through to the list under it, so a pull on the empty state refreshes.
                 emptyState.allowsHitTesting(false)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("agentChats.empty")
+            } else if rows.isEmpty, case .failed(let message) = end {
+                // The search's answer failed and no row held matches: said as the list says a page it
+                // couldn't read (the Mac away past the bound, in the list's words), with Try Again.
+                ContentUnavailableView {
+                    Label("Couldn't search chats", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    RetryButton("Try Again") { await model.searchOnMac(refresh: true) }
+                        .accessibilityIdentifier("agentChats.searchRetry")
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("agentChats.searchFailed")
             }
         }
         .cmuxRefreshable { await model.load(pulled: true) }
-        .accessibilityIdentifier("agentChats.list")
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }
     }
@@ -655,6 +1049,32 @@ struct AgentChatRow: View {
 }
 
 extension Array where Element == AgentChatListing {
+    /// This list and `other`, both newest first as the Mac lists chats (acpmux `session_order.rs`:
+    /// `updatedAt`, newest first), as one list in that order, each chat once (this list's copy).
+    func mergingNewestFirst(_ other: [AgentChatListing]) -> [AgentChatListing] {
+        guard !other.isEmpty else { return self }
+        var seen = Set(map(\.id))
+        let extra = other.filter { seen.insert($0.id).inserted }
+        guard !extra.isEmpty else { return self }
+        guard !isEmpty else { return extra }
+        var merged: [AgentChatListing] = []
+        merged.reserveCapacity(count + extra.count)
+        var i = startIndex, j = extra.startIndex
+        while i < endIndex, j < extra.endIndex {
+            let mine = self[i].updatedAt ?? .distantPast, theirs = extra[j].updatedAt ?? .distantPast
+            if theirs > mine {
+                merged.append(extra[j])
+                j += 1
+            } else {
+                merged.append(self[i])
+                i += 1
+            }
+        }
+        merged += self[i...]
+        merged += extra[j...]
+        return merged
+    }
+
     /// Each chat once, at its first place: a page that sends a chat twice lists it once (a `List`
     /// with a repeated id draws it twice and confuses its updates).
     func uniqueChats() -> [AgentChatListing] {

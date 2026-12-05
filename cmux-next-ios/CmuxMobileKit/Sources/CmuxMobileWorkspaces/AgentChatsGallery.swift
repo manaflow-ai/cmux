@@ -13,6 +13,14 @@ import SwiftUI
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
 /// button starts a chat on the Mac, each told to the open list as acpmux tells a phone), `instant` (the
 /// first page answers at once: a pull to refresh still turns for `RefreshPacer.minimumVisible`).
+/// CHATS-SEARCH, with the search field and the Chats/Archived scope: `search` (10,000 chats the Mac
+/// searches itself, one 150 ms round trip; the oldest is "Kumquat ledger migration", chats 1, 2 and
+/// 9000 are archived), `searchslow` (the same Mac, 4 s per search: the rows held that match, then the
+/// Mac's), `searchoffline` (the Mac can't be reached for the search: nothing new for a blip, then
+/// the list's "Reconnecting to your Mac…" line, and past 45 s "Showing chats from earlier"; never
+/// "No Results"), `oldmac` (the same chats on a Mac whose acpmux cannot search: the list filters the
+/// pages it reads, Show Older Chats reads more), `searchfail` (the Mac refuses the search: its words
+/// and Try Again in place of the matches).
 /// The list's status line over the rows held (``ListStatusRow``), with the search field as the app's
 /// page has it and the first page of chats held from an earlier open: `refreshing` (the newest page
 /// never answers: "Updating…"), `reconnecting` (the Mac can't be reached: "Reconnecting to your
@@ -33,8 +41,9 @@ public struct AgentChatsGallery: View {
         _model = State(initialValue: model)
     }
 
-    /// The status scenarios show the search field, as the app's Agent Chats page does.
-    private var searches: Bool { GalleryChatsBackend.statusScenarios.contains(backend.scenario) }
+    /// The search and status scenarios show the search field, as the app's Agent Chats page does.
+    private var searches: Bool { GalleryChatsBackend.searchScenarios.contains(backend.scenario) }
+    private var statusSearch: Bool { GalleryChatsBackend.statusScenarios.contains(backend.scenario) }
 
     public var body: some View {
         @Bindable var model = model
@@ -55,9 +64,10 @@ public struct AgentChatsGallery: View {
             } message: {
                 Text(model.failure ?? "")
             }
-            .navigationTitle("Agent Chats")
+            .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(GalleryStatusSearch(on: searches, query: $model.query))
+            .modifier(GallerySearch(on: searches, model: model))
+            .modifier(GalleryStatusSearch(on: statusSearch, query: $model.query))
             .toolbar {
                 if backend.scenario == "live" {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -69,7 +79,43 @@ public struct AgentChatsGallery: View {
                 }
             }
         }
-        .task { await model.load() }
+        .task {
+            #if DEBUG
+            if searches, let launch = AgentChatsDebugLaunch.current {
+                model.scope = launch.scope
+                for (index, step) in launch.steps.enumerated() {
+                    if index > 0 { try? await Task.sleep(for: .milliseconds(120)) }
+                    model.query = step
+                }
+            }
+            #endif
+            await model.load()
+        }
+        .task(id: model.searchAsk) { if searches { await model.searchOnMac() } }
+    }
+}
+
+/// The search field and the Chats/Archived scope (`agentChats.gallery.scope`), as on the app's page.
+private struct GallerySearch: ViewModifier {
+    let on: Bool
+    @Bindable var model: AgentChatsModel
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Picker("Show", selection: $model.scope) {
+                            ForEach(AgentChatScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("agentChats.gallery.scope")
+                    }
+                }
+        } else {
+            content
+        }
     }
 }
 
@@ -100,6 +146,40 @@ final class GalleryChatsBackend: AgentChatsBackend {
     @ObservationIgnored private var told: [AgentChatLive] = []
 
     init(scenario: String) { self.scenario = scenario }
+
+    static let searchScenarios: Set<String> = ["search", "searchslow", "searchoffline", "oldmac", "searchfail"]
+
+    /// The search scenarios' Mac: 10,000 chats, newest first, one a minute; the oldest is the far match.
+    @ObservationIgnored private lazy var many: [AgentChatListing] = (0..<10_000).reversed().map(Self.seeded)
+
+    nonisolated private static let topics = ["refactor the parser", "fix the flaky test", "write release notes", "tune the cache",
+                                 "review the API", "port the sidebar", "trim the bundle", "profile startup"]
+    nonisolated private static let harnesses = ["claude", "codex", "claude", "gemini"]
+
+    /// Chat `n` of the search scenarios' Mac (0 is the oldest).
+    nonisolated private static func seeded(_ n: Int) -> AgentChatListing {
+        let id = String(format: "seed-%05d", n)
+        let title: String = n == 0 ? "Kumquat ledger migration" : "Seeded chat \(n): \(topics[n % topics.count])"
+        let minutesAgo = Double(10_000 - n) * 60
+        let updated = Date(timeIntervalSinceReferenceDate: 815_000_000 - minutesAgo)
+        let status: String = n % 97 == 3 ? "running" : "idle"
+        let archived = n == 1 || n == 2 || n == 9000
+        return AgentChatListing(id: id, title: title, harness: harnesses[n % harnesses.count], cwd: "/Users/aziz/src/app\(n % 7)",
+                                status: status, updatedAt: updated, archived: archived)
+    }
+
+    func searchesAgentChats(on macID: String) -> Bool { Self.searchScenarios.contains(scenario) && scenario != "oldmac" }
+
+    func agentChats(on macID: String, matching search: AgentChatSearch, cursor: String?) async throws -> AgentChatPage {
+        // motion: not an animation; one round trip to the gallery's Mac (a slow Mac's takes 4 s).
+        try await Task.sleep(for: scenario == "searchslow" ? .seconds(4) : .milliseconds(150))
+        if scenario == "searchoffline" { throw ConnectionInterrupted() }
+        if scenario == "searchfail" { throw WorkspaceCreationError("Studio Mac couldn't search its chats.", isForPerson: true) }
+        let rows = AgentChatListing.filter(many, scope: search.archived ? .archived : .chats, query: search.query)
+        let start = cursor.flatMap(Int.init) ?? 0
+        let end = min(rows.count, start + 100)
+        return AgentChatPage(chats: Array(rows[start..<end]), nextCursor: end < rows.count ? String(end) : nil)
+    }
 
     /// The scenarios of the list's status line over the rows held (the type's doc lists them).
     static let statusScenarios: Set<String> = ["refreshing", "reconnecting", "offline", "offlinenone", "refreshfail", "plain"]
@@ -137,6 +217,11 @@ final class GalleryChatsBackend: AgentChatsBackend {
         try await Task.sleep(for: cursor == nil ? (scenario == "hold" ? .seconds(600) : scenario == "instant" ? .zero : .milliseconds(600))
                              : scenario == "stall" ? .seconds(600) : scenario == "slow" ? .seconds(6) : .milliseconds(600))
         if scenario == "firstfail" { throw Refused() }
+        if Self.searchScenarios.contains(scenario) {
+            let start = cursor.flatMap(Int.init) ?? 0
+            let end = min(many.count, start + 100)
+            return AgentChatPage(chats: Array(many[start..<end]), nextCursor: end < many.count ? String(end) : nil)
+        }
         if Self.statusScenarios.contains(scenario), cursor == nil {
             switch scenario {
             case "refreshing": try await Task.sleep(for: .seconds(600))
