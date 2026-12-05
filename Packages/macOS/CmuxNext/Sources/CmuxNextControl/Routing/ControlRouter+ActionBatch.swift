@@ -89,6 +89,15 @@ extension ControlRouter {
         return items.compactMap { item in item.objectValue.flatMap { try? resolveAction($0, in: catalog) } }
     }
 
+    /// ``batchActions`` with each op's `args`, for the batch's run limit (`ActionRunLimit.timed`).
+    static func batchActionsWithArgs(_ params: [String: JSONValue], in catalog: ControlCatalog) -> [(action: ControlActionInfo, args: JSONValue?)] {
+        guard case .array(let items)? = params["ops"] else { return [] }
+        return items.compactMap { item in
+            guard let op = item.objectValue, let action = try? resolveAction(op, in: catalog) else { return nil }
+            return (action, op["args"])
+        }
+    }
+
     /// Members that apply to the whole batch: an op that carries one is refused.
     static let batchLevelMembers = ["wait", "idempotency_key", "after", "caller", "atomic"]
 

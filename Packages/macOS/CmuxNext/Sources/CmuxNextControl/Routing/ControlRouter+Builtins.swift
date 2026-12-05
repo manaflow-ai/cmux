@@ -38,7 +38,7 @@ extension ControlRouter {
             }).claimingProgress().withLimit { request, snapshot in
                 // A network action, a run that waits for a person, or a keyed create that asks again.
                 guard let action = try? Self.resolveAction(request.params, in: snapshot.catalog) else { return nil }
-                return ActionRunLimit.limit(for: action, wait: request.params["wait"]?.boolValue)
+                return ActionRunLimit.limit(for: action, wait: request.params["wait"]?.boolValue, args: request.params["args"])
             },
             // Many app actions as one transaction (ControlRouter+ActionBatch).
             .async("action.batch") { [weak self] call in
@@ -47,8 +47,9 @@ extension ControlRouter {
             }.withDeadline(.perRequest { request, snapshot in
                 (request.params["wait"]?.boolValue ?? true) && Self.batchActions(request.params, in: snapshot.catalog).contains(where: \.startsTerminal)
             }).claimingProgress().withLimit { request, snapshot in
-                Self.batchActions(request.params, in: snapshot.catalog)
-                    .compactMap { ActionRunLimit.limit(for: $0, wait: request.params["wait"]?.boolValue) }.max()
+                // Each op with its own args: a `cloud exec` op's `timeoutMs` lengthens the batch's limit too.
+                Self.batchActionsWithArgs(request.params, in: snapshot.catalog)
+                    .compactMap { ActionRunLimit.limit(for: $0.action, wait: request.params["wait"]?.boolValue, args: $0.args) }.max()
             },
             // `cmux tab <id> focus` (state-ownership.md 3): runs the
             // `tab.focus` action on the tab, with action.run's contract.
