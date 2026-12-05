@@ -8,7 +8,8 @@
 import type { ComposerAttachment } from "./attachments";
 import type { CloudMachine } from "./cloudMachines";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
-import { cloudV2StartOptions } from "./cloudV2Moves";
+import { cloudV2MachineOption, cloudV2MachinePick, setCloudV2MachinePick } from "./cloudV2Machines";
+import { cloudV2StartOptions, CLOUD_V2_OPTION } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 import { cloudStartMode } from "./harnessModes";
 import type { StringKey } from "./i18n";
@@ -77,6 +78,10 @@ export function cloudV2Start(start: StartCloud, port: CloudV2Port): StartCloud {
 
 async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<CloudStartAnswer> {
   const options: Record<string, string> = cloudV2StartOptions(request);
+  // One of the person's own machines picked in the machine list (cloudV2Machines.ts): the chat starts there, in
+  // the folder on it if one was picked, and nothing of this computer is brought.
+  const machine = cloudV2MachinePick();
+  if (machine) options[CLOUD_V2_OPTION.machine] = cloudV2MachineOption(machine);
   if (request.effort) options[CLOUD_V2_EFFORT_OPTION] = request.effort;
   if (request.size) options[CLOUD_V2_SIZE_OPTION] = request.size;
   const model = cloudV2Model(
@@ -89,7 +94,7 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // ask). The current Cloud's machine starts a chat with no pick in that same mode; the bridge has no such default,
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
-  const folder = request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null;
+  const folder = request.cwd && !isCloneFolder(request.cwd) && !machine?.folder ? request.cwd : null;
   // No folder picked (`null`): the port opens the chat in no project (the host's agent-home folder), which the
   // bridge never brings. No option says so: the app asks the person to confirm every option but model and effort.
   try {
@@ -110,6 +115,8 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
         ...(opened.error ? { message: opened.error } : {}),
         retryable: true,
       };
+    // The pick was this start's: the next new chat starts on a fresh machine unless one is picked again.
+    setCloudV2MachinePick(undefined);
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;

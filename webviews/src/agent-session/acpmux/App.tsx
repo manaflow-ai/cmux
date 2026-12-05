@@ -141,6 +141,7 @@ import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
+import { cloudV2MachinesCall } from "./cloudV2Machines";
 import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -276,6 +277,7 @@ import { chatCloudMachine, createStopWaiter } from "./cloudMachineMenu";
 import { autoCloudOn } from "./autoCloud";
 import {
   refreshCloudMachines,
+  routeCloudMachines,
   useCloudMachines,
   useCloudPlan,
   useCloudSignedIn,
@@ -5113,6 +5115,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     );
     return () => routeCloudCatalog(undefined);
   }, []);
+  /// Cloud v2 behind the machine list (cloudV2Machines.ts): the person's v2 machines, and Resume, Pause and Delete.
+  useEffect(() => {
+    routeCloudMachines(
+      cloudV2MachinesCall(
+        {
+          on: () => cloudV2On(catalogRef.current),
+          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+          ask: (value) =>
+            directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.machines, value) ??
+            Promise.reject(new Error("")), // l10n-allow: never shown.
+          // The current Cloud's Delete asks in a sheet of the app's; this machine is not the app's to ask about.
+          confirmDelete: (machine) =>
+            window.confirm(translate("cloudV2.machine.deleteConfirm", { name: machine.name })),
+        },
+        postNative,
+      ),
+    );
+    return () => routeCloudMachines(undefined);
+  }, []);
   /// Cloud v2 (cloudV2.ts), on only while acpmux lists the `cloud-v2` harness: the start then opens a chat on that
   /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.
   const [startCloudOrV2] = useState(() =>
@@ -6697,12 +6718,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (quick || (previews.byTool.size === 0 && !previews.latest)) return undefined;
       return {
         ...previews,
-        open: (preview) =>
+        open: (preview) => {
+          // A Cloud v2 chat's page is on its machine: the Cloud browser (a tab here whose localhost is the
+          // machine's, cloudV2.ts `cloudV2BrowserOpen`) opens it. The current Cloud's preview knows no v2 machine.
+          const v2 = cloudV2BrowserOpen(snapshotRef.current?.summary, cloudV2Label);
+          if (v2 === "starting") return notices.transient(t("runElsewhere.disconnected"));
           void (
-            cloudPreviewChat
-              ? postNative("cloud.preview.open", { port: preview.port })
-              : callNative("pane.action", { id: HEADER_ACTIONS.preview, url: preview.url, mode: "open" })
-          ).catch(() => undefined),
+            v2
+              ? callNative("tab.open", { ...v2, text: `http://localhost:${preview.port}` })
+              : cloudPreviewChat
+                ? postNative("cloud.preview.open", { port: preview.port })
+                : callNative("pane.action", { id: HEADER_ACTIONS.preview, url: preview.url, mode: "open" })
+          ).catch(() => undefined);
+        },
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `previews` is new on every process update; its key is not
@@ -9098,7 +9126,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   // The account's machine a Cloud chat runs on, for the menu's Pause and Resume; the account's
   // list is read when such a chat shows (and after each pick), never on a timer.
-  const chatMachine = chatCloudMachine(summary, accountMachines);
+  // A Cloud v2 chat's machine is the one the bridge names (its id), never one guessed by name.
+  const v2MachineId = isCloudV2Chat(summary) ? (summary?.cloudV2?.machineId ?? undefined) : undefined;
+  const chatMachine = v2MachineId
+    ? accountMachines.find((machine) => machine.id === v2MachineId)
+    : chatCloudMachine(summary, accountMachines);
   // Leo, 2026-11-04: "as the user's selected cloud/is typing in it… that's when we can do an
   // optimistic resume". A keystroke in a Cloud chat whose machine reads paused wakes it with that
   // key's gesture (its scope credit; the sending Enter keeps its own), once per sleep.

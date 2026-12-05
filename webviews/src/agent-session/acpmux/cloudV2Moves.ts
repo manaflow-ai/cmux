@@ -23,6 +23,10 @@ export const CLOUD_V2_OPTION = {
   env: "cloud_env",
   folder: "cloud_folder",
   envRefs: "cloud_env_refs",
+  /// One of the person's machines for the start (`<id>[:/folder on it]`), and the machine list's asks
+  /// (cloudV2Machines.ts).
+  machine: "cloud_machine",
+  machines: "cloud_machines",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -32,6 +36,7 @@ const START_OPTIONS: readonly string[] = [
   CLOUD_V2_OPTION.env,
   CLOUD_V2_OPTION.envRefs,
   CLOUD_V2_OPTION.folder,
+  CLOUD_V2_OPTION.machine,
 ];
 
 /// What the bridge says of a chat in `_meta["cmux.cloud"]`, as far as the page reads it.
