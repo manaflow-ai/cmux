@@ -138,15 +138,39 @@ extension ShellModel {
             }
         case .workspace(let id, let tabID):
             guard let workspace = store.workspace(id: id) else { return }
-            if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
             store.markSeen(workspace.id)
-            // A workspace page may be up (this one, maybe on another tab, or another
-            // workspace's): it is built again with this page, in one change of the path.
-            route(toWorkspace: workspace)
+            showWorkspacePage(workspace, tabID: tabID)
         case .workspaces:
             navigate([.tab(.workspaces), .workspaces([], rebuild: false)])
         case .wait, .feed:
             tab = routeFallbackTab
+        }
+    }
+
+    /// Shows `workspace`'s page on Workspaces, at `tabID` when one is named (a link, a tapped
+    /// notification, a Feed item): Workspaces, then the page as ``placeWorkspacePage(_:tabID:)``
+    /// decides in its turn, so a page a step before it put up (the launch restore's) counts.
+    func showWorkspacePage(_ workspace: Workspace, tabID: String?) {
+        navigate([.tab(.workspaces), .workspacePage(workspace, tabID: tabID)])
+    }
+
+    /// The `.workspacePage` step, as `WorkspacePageStep` decides from the pages in the stack now.
+    /// Its page already up selects the tab in place: a second page of it would share its
+    /// terminals' hosts and size claims, and the first one's teardown would end them.
+    func placeWorkspacePage(_ workspace: Workspace, tabID: String?) {
+        // Each page by the id the store resolves it to: a new workspace's page keeps its
+        // placeholder's id once the Mac made it.
+        let stack = workspacesPath.map { store.workspace(id: $0.id)?.id ?? $0.id }
+        switch WorkspacePageStep.decide(stack: stack, opening: workspace.id) {
+        case .inPlace(let keep):
+            if workspacesPath.count > keep { workspacesPath.removeSubrange(keep...) }
+            if let tabID { store.showInPlace(tabID: tabID, in: workspace.id) }
+        case .push, .replace:
+            if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
+            // In one change of the path; another workspace's page is built new (as `.workspaces`
+            // with `rebuild`), so it never keeps the old one's tabs.
+            if !workspacesPath.isEmpty { workspacePage &+= 1 }
+            workspacesPath = [workspace]
         }
     }
 

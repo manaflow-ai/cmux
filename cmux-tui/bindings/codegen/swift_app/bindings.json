@@ -3618,7 +3618,6 @@
           ],
           "omit": [
             "user_id",
-            "device_id",
             "via",
             "counts_override",
             "priority_key"
@@ -3632,7 +3631,8 @@
             "device_kind",
             "device_name",
             "viewport",
-            "counts"
+            "counts",
+            "device_id"
           ],
           "fields": {
             "device_kind": {
