@@ -192,6 +192,9 @@ public final class LatencyRecorder: Sendable {
         set { state.withLock { $0.network = newValue } }
     }
 
+    /// Whether the app is in front, on the recorder's clock.
+    public var isForeground: Bool { clock.isForeground }
+
     /// Samples dropped because they spanned a suspension (for tests and diagnostics).
     public var droppedSuspendedCount: Int { state.withLock { $0.droppedSuspended } }
 

@@ -98,12 +98,13 @@ struct RPCLatencyTests {
         #expect(rig.sink.samples.count == 4)
     }
 
-    @Test("with no sink installed nothing is tracked")
-    func off() {
-        let reporter = SurfaceLatencyReporter()
+    @Test("a request begun in the foreground is tracked until it ends")
+    func trackedUntilEnd() {
+        let rig = Rig()
         var ledger = RPCLedger<String>()
-        ledger.begin("m1", op: "daemon_ping", reporter: reporter)
+        ledger.begin("m1", op: "daemon_ping", reporter: rig.reporter)
+        #expect(ledger.count == 1)
+        ledger.end("m1", outcome: .ok, reporter: rig.reporter)
         #expect(ledger.count == 0)
-        #expect(!reporter.isEnabled)
     }
 }

@@ -49,6 +49,9 @@ public final class SurfaceLatencyReporter: Sendable {
     /// The monotonic time now, nanoseconds, from this reporter's clock.
     public func now() -> UInt64 { clock() }
 
+    /// Whether the app is in front (the recorder's foreground clock).
+    public var isForeground: Bool { recorder.isForeground }
+
     /// Starts a measurement.
     public func begin() -> Token {
         // A clock of 0 would read as inactive: never hand one out.
