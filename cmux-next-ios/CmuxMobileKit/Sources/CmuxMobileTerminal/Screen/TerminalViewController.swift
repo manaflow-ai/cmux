@@ -3784,6 +3784,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A hide a newer show interrupted: the keyboard is on its way up, and
         // settling the stack now would lay it out against the hide.
         guard !isStale(note), !endsOnScreen(note, onScreen: true) else { return }
+        // The find bar rides the keyboard: left up without it, it sat over the composer at the
+        // bottom of the screen (Aziz's phone, 2026-12-04: "it should just go away").
+        finder.keyboardHidden()
         dock.keyboardDidHide()
         keyboardStopped()
         keyboardDidChange()

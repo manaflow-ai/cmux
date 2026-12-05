@@ -64,6 +64,14 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         interaction?.dismissFindNavigator()
     }
 
+    /// The keyboard went down under the bar: the bar goes with it, and the terminal does not
+    /// take the keyboard back.
+    func keyboardHidden() {
+        guard isActive else { return }
+        restoreFocus = false
+        interaction?.dismissFindNavigator()
+    }
+
     // MARK: Searching
 
     /// The rows as last read: one whole-screen read when the bar opens (and again after
