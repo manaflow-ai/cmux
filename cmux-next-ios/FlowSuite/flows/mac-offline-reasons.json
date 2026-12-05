@@ -1,0 +1,34 @@
+{
+  "id": "mac-offline-reasons",
+  "title": "A Mac that said why it went offline (cmux quit, asleep, iPhone connections off, signed out; or listed online with sleep) reads as exactly that on Workspaces (its note, empty state, fold line and glyph, the tap on its workspace, the filtered header), Home, Settings > Devices and the Mac picker; several Macs keep \"Your Macs are offline\" with each line its own reason, and a Mac that said nothing still says only \"offline\"",
+  "source": ["request:aziz-2026-12-04", "aziz:T16"],
+  "kit": [
+    "CmuxMobileModelTests/MacOfflineReasonTests",
+    "CmuxMobileModelTests/MacOfflineCopyTests",
+    "CmuxMobileLiveTests/MacOfflineReasonWireTests",
+    "CmuxMobileLiveTests/MacOfflineReasonCoordinatorTests",
+    "CmuxMobileChiefTests/HomeConnectionStatusTests",
+    "CmuxMobileWorkspacesTests/WorkspacesOfflineReasonTests"
+  ],
+  "ui": ["MacOfflineReasonsUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacOfflineReason.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacOfflineCopy.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/RelativeStamp.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Team.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Discovery.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/SettingsDevice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacFilterMemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAPI.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/DevicesPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+OfflineReasons.swift",
+    "cmux-next-ios/UITests/MacOfflineReasonsUITests.swift"
+  ]
+}

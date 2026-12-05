@@ -2,8 +2,8 @@
 # Keypress-to-glyph latency of a cmux NEXT terminal pane (the newest NEXT nightly), idle and under duress: the same
 # outside-the-app harness as composer-key-latency.sh (keys injected with CGEventPostToPid, the first changed pixel of
 # the window in ScreenCaptureKit frames, scripts/measure/composer-key-latency.swift), aimed at a terminal at a shell
-# prompt instead of the composer (Leo, 2026-11-28, ask c-1105ee4cc6: "especially the fucking typing-related speed
-# ones, and especially the fucking correctness of the fucking layout shifts").
+# prompt instead of the composer (Leo, 2026-11-28, ask c-1105ee4cc6: "especially the typing-related speed
+# ones, and especially the correctness of the layout shifts").
 #   cmux-ci run --class exclusive --measurement --display \
 #     --script scripts/measure/terminal-key-latency.sh --ref <sha> [--arg=rounds=4] [--arg=per-round=10] \
 #     [--arg=gap-ms=100] [--arg=dmg=nightly|https://...] \
