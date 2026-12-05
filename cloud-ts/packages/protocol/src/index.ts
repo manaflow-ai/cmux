@@ -113,7 +113,8 @@ export type ChatEvent =
   | { t: "status"; status: "starting" | "ready" | "working" | "idle" | "error"; detail?: string }
   | { t: "turn_start"; id?: string } // the prompt with this id (a `user` event's) reached the agent
   | { t: "turn_end"; stop: string }
-  | { t: "error"; message: string };
+  // `code` and `details`: a refusal a client acts on (ext/plan.ts `Refusal`), e.g. a plan gate; absent on a plain failure.
+  | { t: "error"; message: string; code?: string; details?: Record<string, unknown> };
 
 export type StoredEvent = { seq: number; ts: number; ev: ChatEvent };
 
@@ -252,6 +253,8 @@ export type ThreadInfo = {
   createdBy?: string | null;
   projectId?: string | null;
   effort?: Effort | null;
+  /** The environment applied at the start (the hosted backend names it; id and name only, never its values). */
+  environment?: { id: string; name: string } | null;
   mode?: PermissionMode | null;
   repo?: RepoRef | null;
   cwd?: string | null;

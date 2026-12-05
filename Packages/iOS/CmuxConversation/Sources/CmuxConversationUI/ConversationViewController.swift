@@ -64,6 +64,12 @@ public final class ConversationViewController: UIViewController {
     /// Where content may start under the header and a host's pinned row:
     /// the reply thread and a full composer field stop here.
     var contentTop: CGFloat { headerAccessoryRoom > 0 ? headerMaxY + headerAccessoryRoom : header.frame.maxY }
+    /// Where the scroll indicator starts: under the header and a host's pinned row, or under the
+    /// host's own chrome when the header is hidden (New Message's To: field).
+    var indicatorChromeBottom: CGFloat { showsHeader ? contentTop : embeddedTopInset }
+    /// Where the scroll indicator ends: the field's top edge, which sits 4 pt into the composer's
+    /// container (`fieldBottom` below, the 16.71 pt rest in `updateInsets`).
+    var indicatorComposerTop: CGFloat { composerContainer.frame.minY + 4 }
     /// Replaces the details page when the name or avatar is activated.
     public var onHeaderInfo: (() -> Void)?
     /// Runs only in the normal header state. Reply/edit/select still dismiss
@@ -299,6 +305,8 @@ public final class ConversationViewController: UIViewController {
         layout.dataSource = self
         collectionView.backgroundColor = ConversationTheme.background
         collectionView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`updateInsets`): no safe area on top.
+        collectionView.automaticallyAdjustsScrollIndicatorInsets = false
         collectionView.keyboardDismissMode = .interactive
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
@@ -619,6 +627,11 @@ public final class ConversationViewController: UIViewController {
         // lands it there on iOS 26 and 27): the field sits 4 pt into the
         // container and the content ends 6 pt below the last row.
         let bottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve
+        // The scroll indicator runs from the header's bottom edge to the field's top edge
+        // (`ScrollIndicatorEdges`, T28): the spacing under the header and the 16.71 pt the last
+        // body rests above the field are the content's own. Every pass, before the content's
+        // guard: the field moves with the keyboard and its own growth.
+        collectionView.runVerticalIndicator(chromeBottom: indicatorChromeBottom, composerTop: indicatorComposerTop)
         let old = collectionView.contentInset
         guard old.top != top || old.bottom != bottom else { return }
         // Resting on the newest message counts as following it, whatever the
@@ -633,7 +646,6 @@ public final class ConversationViewController: UIViewController {
         // the content moves with the composer's top edge.
         collectionView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         collectionView.edgeBottomInset = bottom
-        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         if old.top != top { layout.invalidateLayout() }
         let offsetBefore = collectionView.contentOffset.y
         defer { decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore) }

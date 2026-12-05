@@ -286,11 +286,11 @@ export function ComposerPickers({
   // Usage updates reach the chip's context note without the pane (liveSummary.ts): pickers render only when the whole percent moves.
   const contextPercent = useLiveSummaryValue(summary, contextPercentOf);
   // The rail lists harnesses set up here (Leo 2026-10-11): one whose launcher check failed stays behind the rail's + unless this chat runs it. A failed model probe alone (a timeout) keeps it.
-  // Once a chat has a message (`locked`), a pick of another harness's model is held for the next message, which forks (Leo 2026-10-22: "why did you guys even remove the fucking harness model
+  // Once a chat has a message (`locked`), a pick of another harness's model is held for the next message, which forks (Leo 2026-10-22: "why did you guys even remove the harness model
   // picker"; Leo 2026-11-06: "it should only need to necessarily fork when you enter a message on
   // that new model"). Debug Settings' "Allow switching harness in a started chat" (`harnessSwitch`) switches in place.
-  // A message, not the start row: a New Tab's deferred chat draws its start row before any prompt (Leo 2026-10-31: "IM SAYING I CANT
-  // FUCKING SEE ANY HARNESS"), and a New Tab never fixes the harness.
+  // A message, not the start row: a New Tab's deferred chat draws its start row before any prompt (Leo 2026-10-31: "Im saying I cant
+  // see any harness"), and a New Tab never fixes the harness.
   const locked =
     !startsChat &&
     !harnessSwitch &&

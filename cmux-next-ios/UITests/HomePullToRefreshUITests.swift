@@ -2,7 +2,8 @@ import XCTest
 
 /// The user, 2026-11-23: "the Chiefs list should have swipe to refresh just like the Workspaces
 /// list does." Home's pull to refresh: idle, a short pull, a full pull that refreshes, then done,
-/// in light and in dark.
+/// in light and in dark. While it refreshes, its wheel is the only thing that says so: no
+/// "Reconnecting…" toast over it (Aziz, 2026-12-04, on his iPhone).
 final class HomePullToRefreshUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -50,8 +51,18 @@ final class HomePullToRefreshUITests: XCTestCase {
             fullPull(app)
             // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
             let refreshingAt = first.frame.minY
+            // The pull's wheel is the one thing that says Home is reaching the Mac (Aziz, 2026-12-04:
+            // "when pull to refresh is specifcially used we must let it be the mechanism for
+            // indicsting connectinv rather then showing a new toast"). The rig's refresh is Home's
+            // own retry with a slow read (8 s), so a toast it brings shows within the first 3 s;
+            // read before any screenshot, while the wheel still turns.
+            let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch
+            let toastShowed = toast.waitForExistence(timeout: 3)
+            let during = readout(app)
             attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertTrue(readout(app).contains("began=1"), "the full pull did not refresh; \(readout(app))")
+            XCTAssertTrue(during.contains("began=1"), "the full pull did not refresh; \(during)")
+            XCTAssertTrue(during.contains("refreshing=true"), "the wheel stopped before the toast was looked for; \(during)")
+            XCTAssertFalse(toastShowed, "a pull to refresh showed a Reconnecting toast beside its own wheel")
             // The refresh runs (8 s) with the rows where they were: under the search field, or at
             // the list's top with the search drawer tucked away again. A slot held them 60 pt down.
             XCTAssertTrue(abs(refreshingAt - rest) < 2 || abs(refreshingAt - top) < 2,

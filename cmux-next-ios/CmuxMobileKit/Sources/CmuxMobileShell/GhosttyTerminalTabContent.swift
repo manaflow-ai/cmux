@@ -326,6 +326,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     var demoLastFrame: UIImage?
     /// DEBUG (`ws-terminal-states`): the link state every new host holds from its first frame.
     var demoConnection: TerminalConnectionState?
+    /// DEBUG (`ws-terminal-tabs`): a tab's own link state, over `demoConnection`.
+    var demoConnections: [String: TerminalConnectionState] = [:]
     #endif
     /// DEBUG mock mode (Settings → Developer → Mock): tabs with no live
     /// session run the scripted mock. Ignored outside DEBUG builds.
@@ -390,7 +392,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         )
         model.hostMacID = workspace.macID
         #if DEBUG
-        if let demoConnection { model.demoConnection(demoConnection) }
+        if let state = demoConnections[tab.id] ?? demoConnection { model.demoConnection(state) }
         #endif
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
