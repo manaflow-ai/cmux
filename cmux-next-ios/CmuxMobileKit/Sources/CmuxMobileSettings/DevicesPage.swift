@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -152,7 +153,7 @@ struct DevicesPage: View {
         .settingsPage("Devices")
         .sheet(isPresented: $scanning) { PairCodeScannerSheet() }
         .toolbar { if directory != nil { EditButton() } }
-        .refreshable { await list.load(directory) }
+        .cmuxRefreshable { await list.load(directory) }
         .task { await list.load(directory) }
         // A centered alert, with no arrow: a popover from the page pointed at
         // whichever row it chose, so with same-name Macs it could point at the

@@ -727,7 +727,13 @@ gen_project() {
   echo "$stamp" >"$root/project.stamp"; gen_how=generated
 }
 
-has_live_code() { [[ -x "$src/scripts/live-code/ios-sim.sh" || -f "$src/scripts/live-code/ios-sim.sh" ]]; }
+# Live code needs both the script and an app that starts its watcher (CmuxLiveCode's LiveCodeRedraw). cmux#73277 put
+# the iPhone app back to 2026-11-22 and left the script: every `up` built live code, the app launched and never watched
+# (ios-sim.sh run: "did not start watching ... in 10 s"), so no slot came up. Without the watcher the slot builds plain.
+has_live_code() {
+  [[ -f "$src/scripts/live-code/ios-sim.sh" ]] || return 1
+  grep -rqs --include='*.swift' -e 'LiveCodeRedraw' "$src/cmux-next-ios/App" "$src/cmux-next-ios/CmuxMobileKit/Sources"
+}
 
 # A slot keeps its DerivedData across bases, and Xcode keys an explicit .pcm by its compile arguments without checking
 # its input headers: when a binary target's pin moves (same header path, same arguments) the old .pcm is reused and

@@ -30,7 +30,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     var readMarks: [String: Int] = [:]
     /// What a new agent tab the phone opened unbound starts with on its first send (the picks
     /// of New Agent Chat With…, the folder New Agent Chat chose), by tab id; taken by
-    /// ``startAppTab(tabID:macID:harness:cwd:)``.
+    /// ``startAppTab(tabID:macID:cwd:homeConfirmed:)``.
     var pendingTabStarts: [String: (start: AgentChatStart, cwd: String?)] = [:]
 
     /// Whether a Mac streams browser tabs: it said `browser-stream-v1`. A Mac that
@@ -1408,32 +1408,55 @@ public enum AppTabStartResult: Equatable, Sendable {
 }
 
 extension LiveWorkspaceCreationBackend {
-    /// The Mac's capability for `agent-session-start` on its own (`install:`) agent tabs, from any
-    /// client (cmux-mobile-host fills in the tab host).
+    /// The Mac's daemon's capability for `agent-session-start` on its own (`install:`) agent tabs,
+    /// from any client (cmux-mobile-host fills in the tab host). A daemon capability: its
+    /// `identify` lists it (``WorkspaceSync/daemonCapabilities``), the host's `version` never does.
     nonisolated static let appTabStartCapability = "agent-session-start-app-tab-v1"
+    /// The daemon starts agent sessions at all (`agent-session-start`), served with the app-tab
+    /// start since #73978 whenever the Mac's acpmux runs.
+    nonisolated static let sessionStartCapability = "agent-session-start-v1"
 
-    /// Whether this Mac starts an unbound agent tab's chat from the phone's first message.
-    public func supportsAppTabStart(on macID: String) -> Bool {
-        capabilities(macID)?.contains(Self.appTabStartCapability) == true
+    /// What the daemon behind this Mac's line said it serves (`identify`); nil until it answered,
+    /// or for another Mac's id.
+    private func daemonCapabilities(_ macID: String) -> Set<String>? {
+        sync.macID == macID ? sync.daemonCapabilities : nil
     }
 
-    /// Whether this Mac may start a tab's chat from the phone: it said so, or has not said yet (the
-    /// start then finds out; an older Mac answers that it does not).
+    /// Whether the daemon is older than the phone's start of a tab's chat: it starts agent sessions
+    /// but not an app tab's. A daemon that lists neither has no acpmux right now (not an older
+    /// cmux), and one not heard from yet is not known to be older: the start asks it either way.
+    nonisolated static func predatesAppTabStart(_ capabilities: Set<String>?) -> Bool {
+        guard let capabilities else { return false }
+        return capabilities.contains(sessionStartCapability) && !capabilities.contains(appTabStartCapability)
+    }
+
+    /// Whether this Mac starts an unbound agent tab's chat from the phone's first message: its
+    /// daemon said so.
+    public func supportsAppTabStart(on macID: String) -> Bool {
+        daemonCapabilities(macID)?.contains(Self.appTabStartCapability) == true
+    }
+
+    /// Whether this Mac may start a tab's chat from the phone: anything but a daemon known to be
+    /// older (the start then finds out; a Mac that can't answers so, and only a really older one
+    /// reads as "Update cmux").
     public func mayStartAppTab(on macID: String) -> Bool {
-        capabilities(macID).map { $0.contains(Self.appTabStartCapability) } ?? true
+        !Self.predatesAppTabStart(daemonCapabilities(macID))
     }
 
     /// The first message of an agent tab no one has sent in yet: the Mac's daemon starts the
     /// chat in the tab's folder with its agent and binds it to the tab, all at once
-    /// (`agent-session-start`). The tab's own picks (``pendingTabStarts``) come first; `harness`
-    /// and `cwd` are what the phone knows of the tab otherwise.
-    public func startAppTab(tabID: String, macID: String, harness: String?, cwd: String?,
+    /// (`agent-session-start`). The tab's own picks (``pendingTabStarts``) come first, then the
+    /// agent the Mac's tab names; with neither the daemon starts the Mac's default agent, as the
+    /// Mac's own first send does. `cwd` is what the phone knows of the tab's folder otherwise.
+    public func startAppTab(tabID: String, macID: String, cwd: String?,
                             homeConfirmed: Bool = false) async throws -> AppTabStartResult {
         guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
-        if let capabilities = capabilities(macID), !capabilities.contains(Self.appTabStartCapability) { return .unsupported }
+        if Self.predatesAppTabStart(daemonCapabilities(macID)) { return .unsupported }
         let pending = pendingTabStarts[tabID]
         let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
-        let params = Self.appTabStartParams(surface: surface, harness: pending?.start.harness ?? harness,
+        // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
+        // none ("agent", DaemonTree), which no harness is called.
+        let params = Self.appTabStartParams(surface: surface, harness: pending?.start.harness ?? sync.tree?.agentTabs[tabID]?.harness,
                                             model: pending?.start.model, cwd: folder, homeConfirmed: homeConfirmed)
         let reply: Data
         do {
