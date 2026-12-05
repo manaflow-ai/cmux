@@ -97,6 +97,8 @@ struct CloudChatFocusPathsTests {
     /// model and level with Cloud picked. Nothing is opened on the machine.
     @Test func cmdDFromTheCloudChatOpensTheNewTabPageAsTheChat() throws {
         let f = try Fixture()
+        // Exercise the unrecorded-tab fallback even though AgentTabStore.wired(to:) wires lookupScoped to tab.agentSession.
+        f.services.agentTabs.lookupScoped = { _ in nil }
         let macTab = try #require(f.pane.tabs.first)
         #expect(!f.services.agentTabs.isAgentTab("mac-1"))
         #expect(NewTabKind.of("mac-1", tab: macTab, services: f.services) == .agent, "a Cloud chat's Mac tab is a chat, not a terminal")
