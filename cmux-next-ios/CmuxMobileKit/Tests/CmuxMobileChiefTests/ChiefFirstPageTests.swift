@@ -7,19 +7,26 @@ import Testing
 /// Opening the Mac's Chief, up to its newest page, in as few round trips as the `chief` channel allows.
 /// It took 5 on the phone's main path, each sent after the reply before it: the coordinator's
 /// `conversation-list` (does Chief exist?), the backend's own `conversation-list`, `subscribe`,
-/// `conversation-snapshot` tail 1, then the store's first page, `conversation-snapshot` tail 100. Over the
-/// tailnet that was 4 x 57 ms of a 231 ms first page with the daemon's page cost gone (#74909).
+/// `conversation-snapshot` tail 1, then the store's first page (`conversation-snapshot` tail 50) beside
+/// the history sync's (tail 100). Over the tailnet each round trip is about 57 ms.
 /// Now the id comes from the list the phone already read, and `subscribe` and the newest page go in one
-/// write: the daemon answers a connection's lines in order. The store's first page is that reply.
+/// write: the daemon answers a connection's lines in order. That page serves both newest-page reads that
+/// follow `.connected`: the store's first page (its default page size, as `ChiefSession` builds it) and
+/// ``ChiefHistorySync``'s first page (a Mac page).
 @Suite(.timeLimit(.minutes(1))) struct ChiefFirstPageTests {
-    @Test func subscribeAndTheNewestPageGoInOneWriteAndServeTheFirstPage() async throws {
+    @MainActor @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {
         let daemon = FakeDaemon()
+        for n in 1...60 { daemon.queueChiefMessage("message \(n)", deliverOn: "never") }
         let channel = WriteRecordingChannel(daemon: daemon)
         let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
-        var events = backend.events().makeAsyncIterator()
-        try await Self.connected(&events)
-        let page = try await backend.history(beforeSeq: nil, limit: ConversationStore.macPageSize)
-        #expect(page.messages.isEmpty)
+        let store = ConversationStore(backend: backend)
+        store.start()
+        try await waitUntil("the store's first page") { !store.messages.isEmpty }
+        #expect(store.messages.count == ConversationStore.defaultPageSize)
+        #expect(store.messages.last?.text == "message 60")
+        let synced = try await backend.history(beforeSeq: nil, limit: ConversationStore.macPageSize)
+        #expect(synced.messages.count == 60)
+        #expect(!synced.hasMore)
         #expect(channel.writes == [["subscribe", "conversation-snapshot"]])
         #expect(channel.tails == [ConversationStore.macPageSize])
         backend.close()
