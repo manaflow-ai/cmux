@@ -110,7 +110,7 @@ import UIKit
     @Test(arguments: ["light", "dark"])
     func everyTabKindsPreviewDrawsNoPlaceholder(_ appearance: String) throws {
         let (source, tabs) = Self.everyKind()
-        #expect(Set(tabs.map(\.id.rawValue)).isSuperset(of: ["t-work", "t-zsh", "t-docs", "t-sim"]), "every kind is listed: \(tabs.map(\.id))")
+        #expect(Set(tabs.map(\.id)).isSuperset(of: ["t-work", "t-zsh", "t-docs", "t-sim"]), "every kind is listed: \(tabs.map(\.id))")
         let style: UIUserInterfaceStyle = appearance == "dark" ? .dark : .light
         for tab in tabs {
             let card = source.card(for: tab).frame(width: Self.page.width, height: Self.page.height)
@@ -164,7 +164,7 @@ import UIKit
     /// (no spinner tick, shimmer sweep or clock redraws the dock's still).
     @Test func aWorkingChatsStillHearsNoTick() async throws {
         let (source, tabs) = Self.everyKind()
-        let tab = try #require(tabs.first { $0.id.rawValue == "t-work" })
+        let tab = try #require(tabs.first { $0.id == "t-work" })
         let heard = StillTicks()
         let watch = TabsKitStillWatch(source.card(for: tab).frame(width: Self.page.width, height: Self.page.height),
                                       layout: Self.page) { heard.count += 1 }
