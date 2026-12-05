@@ -547,6 +547,9 @@ export class Bridge {
    */
   private refusalOf(e: unknown): Refusal | undefined {
     if (!(e instanceof CloudError)) return undefined;
+    // Cloud is off on the backend, or the API does not carry it: a start that failed and may pass later, in words
+    // of the bridge's own (the backend's name a switch and a route).
+    if (cloudOff(e)) return { code: "cloud_start_failed", message: CLOUD_OFF };
     const said = e.refusal ? gateRefusal({ code: e.refusal.code, message: e.message, ...(e.refusal.details ? { details: e.refusal.details } : {}) }) : undefined;
     if (said && said.code !== "not_signed_in") return said;
     if (said || e.status === 401) {
@@ -1457,16 +1460,26 @@ const LOAD_WAIT_MS = 20_000;
 const SIGN_IN_WAIT_MS = 25_000;
 const WAKE_WAIT_MS = 150_000;
 
-function cloudMessage(e: unknown, _baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
+const CLOUD_OFF = "Cloud is not available right now";
+
+/**
+ * Whether the backend is there and Cloud is not: switched off on it (404 `cloud_v2.off`), or an API that does not
+ * carry it yet (its own 404 for a route it lacks: `route.not_found`, or an error object where Cloud answers a string).
+ */
+function cloudOff(e: unknown): boolean {
+  return e instanceof CloudError && e.status === 404 && (e.refusal?.code === "cloud_v2.off" || e.refusal?.code === "route.not_found" || e.message === "[object Object]");
+}
+
+function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
   if (e instanceof CloudError && e.status === 401) {
     if (how === "signed-out") return "Sign in to cmux to use Cloud";
     return how === "account" ? "Cloud did not accept this cmux account" : "Cloud refused the sign-in (check the token)";
   }
-  // The backend is there and Cloud is switched off on it (404 `cloud_v2.off`), or the API does not carry it yet.
-  if (e instanceof CloudError && e.status === 404 && (e.refusal?.code === "cloud_v2.off" || e.refusal?.code === "route.not_found" || /cloud_v2\.off/.test(e.message))) return "Cloud is not available right now";
+  if (cloudOff(e)) return CLOUD_OFF;
   if (e instanceof CloudError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
   if (!/connect|ECONNREFUSED|ENOTFOUND|fetch/i.test(m)) return m;
-  // Nothing answered at the address: said without the address or a version, which mean nothing to the person.
-  return "Cloud is not available right now";
+  // Nothing answered at the address. A control plane on this computer is a developer's: its address helps. Any
+  // other is said without an address or a version, which mean nothing to the person.
+  return /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(baseUrl) ? `Cloud is not reachable at ${baseUrl}` : CLOUD_OFF;
 }
