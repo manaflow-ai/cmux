@@ -259,6 +259,16 @@ final class PerfMonitor: NSObject {
         if let list = ListApplyProbe.shared.listView["workspaces"]?() as? UICollectionView {
             sample.listRows = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
             sample.listViews = list.subviews.count
+            let bounds = list.bounds
+            for view in list.subviews {
+                if !(view is UICollectionViewCell) {
+                    sample.listOther += 1
+                } else if view.isHidden {
+                    sample.listHidden += 1
+                } else if !view.frame.intersects(bounds) {
+                    sample.listOff += 1
+                }
+            }
             if list.window != nil, list.bounds.height > 0 {
                 sample.listScreens = Self.round1(Double((list.contentOffset.y + list.adjustedContentInset.top) / list.bounds.height))
             }
