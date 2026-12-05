@@ -41,6 +41,9 @@ public final class LiveFloodRig {
         /// (0: one whole reply, at once).
         public var pageRows: Int
         public var pageDelay: Double
+        /// Tabs a workspace: 1 (one pane), or up to 4 over two panes, the usual shape of a
+        /// workspace in use (what its tabs, panes and screens cost is what waits on disk).
+        public var tabs = 1
 
         public init(workspaces: Int, rows: Int? = nil, titleHz: Double = 3, addEvery: Double = 2, notifyEvery: Double = 0.5,
                     burst: Int = 0, burstEvery: Double = 5, closeEvery: Double = 0, moveEvery: Double = 0,
@@ -307,12 +310,19 @@ actor LiveFloodDaemon: LinkChannel {
     }
 
     private func row(_ surface: Int) -> [String: Any] {
-        ["id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface): \(Self.tasks[surface % Self.tasks.count])",
-         "screens": [["id": surface, "active": true, "active_pane": surface,
-                      "panes": [["id": surface, "active_tab": 0,
-                                 "tabs": [["surface": surface, "kind": "pty", "title": title(surface),
-                                           "cwd": "/Users/aziz/Development/cmux"]]]]]]]
+        let first: [String: Any] = ["surface": surface, "kind": "pty", "title": title(surface), "cwd": "/Users/aziz/Development/cmux"]
+        // The other tabs never change: plain shells, their surfaces far past any workspace's own.
+        let others: [[String: Any]] = (1..<max(1, min(load.tabs, 4))).map { offset in
+            ["surface": 1_000_000_000 + surface * 4 + offset, "kind": "pty", "title": Self.shells[offset - 1],
+             "cwd": "/Users/aziz/Development/cmux/worktrees/task-\(surface)"]
+        }
+        var panes: [[String: Any]] = [["id": surface, "active_tab": 0, "tabs": [first] + others.prefix(1)]]
+        if others.count > 1 { panes.append(["id": 1_000_000_000 + surface, "active_tab": 0, "tabs": Array(others.dropFirst())]) }
+        return ["id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface): \(Self.tasks[surface % Self.tasks.count])",
+                "screens": [["id": surface, "active": true, "active_pane": surface, "panes": panes]]]
     }
+
+    private static let shells = ["zsh", "npm run dev", "git log --oneline"]
 
     /// An idle workspace closes (never one of the working agents: their load stays as asked).
     private func closeWorkspace(_ tick: Int) {

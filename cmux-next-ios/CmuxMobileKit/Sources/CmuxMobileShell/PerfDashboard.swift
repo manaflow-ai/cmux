@@ -103,6 +103,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
   </select>
   <label>Scroll for me <select id="scroll"><option value="0">No</option><option value="1">Skim</option><option value="hard">Hard (flings, turns, crawls)</option></select></label>
   <label><input type="checkbox" id="whole"> Every workspace at once (no pages)</label>
+  <label>Tabs a workspace <select id="tabs"><option value="1">1</option><option value="4">4, in two panes</option></select></label>
   <button class="primary" id="start">Start</button>
   <button class="stop" id="stop" hidden>Stop</button>
   <span class="sub num" id="running"></span>
@@ -426,7 +427,7 @@ async function post(path) {
   } catch (error) { $("running").textContent = "Can't reach the phone. Keep the app open and in front."; }
 }
 
-$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").value}&whole=${$("whole").checked ? 1 : 0}`));
+$("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").value}&whole=${$("whole").checked ? 1 : 0}&tabs=${$("tabs").value}`));
 $("stop").addEventListener("click", () => demo ? null : post("/api/bench/stop"));
 
 function drawDisk(results) {

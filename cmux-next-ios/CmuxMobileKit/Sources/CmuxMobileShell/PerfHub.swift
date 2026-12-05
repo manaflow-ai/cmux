@@ -201,6 +201,7 @@ final class PerfHub {
             load.scrollStyle = scroll == "hard" ? "hard" : "skim"
         }
         if let whole = query["whole"] { load.wholeList = whole != "0" }
+        if let tabs = query["tabs"].flatMap(Int.init) { load.tabs = min(max(tabs, 1), 4) }
         func every(_ name: String) -> Double? {
             query[name].flatMap(Double.init).flatMap { $0 >= 0 ? ($0 == 0 ? 0 : max($0, 0.05)) : nil }
         }

@@ -442,7 +442,7 @@ public final class LiveCoordinator {
             // A tab of a workspace this phone is still creating (New Task, New Agent Chat): the Mac
             // is starting its chat, which opens under the Mac's own tab id once listed. It loads
             // meanwhile; it has not "not started".
-            if self.store.pendingWorkspaceIDs.contains(where: { self.store.workspace(id: $0)?.tabs.contains { $0.id == summary.id } == true }) {
+            if self.store.pendingWorkspaceIDs.contains(where: { self.store.workspace(id: $0)?.tabStubs.contains { $0.id == summary.id } == true }) {
                 return StartingAgentSource(summary: scoped)
             }
             // The Mac's tree has not come yet (a relaunch, the link still opening): the tab is not

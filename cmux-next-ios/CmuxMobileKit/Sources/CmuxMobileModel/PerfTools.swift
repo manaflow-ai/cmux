@@ -50,6 +50,8 @@ public final class PerfTools {
         /// The list shows every workspace at once for the run, as it did before it showed them a
         /// page at a time (`WorkspacesListPages`): the two compared on one build.
         public var wholeList = false
+        /// Tabs a workspace of the fake Mac: 1, or 4 over two panes (the usual shape of one in use).
+        public var tabs = 1
 
         public init(id: String, title: String, rows: Int, agents: Int, titleHz: Double = 3, addEvery: Double = 2,
                     closeEvery: Double = 0, moveEvery: Double = 0, burst: Int = 0, autoScroll: Bool = false, seconds: Double = 0) {
@@ -73,6 +75,7 @@ public final class PerfTools {
                 + (closeEvery > 0 ? ", -1 every \(closeEvery.formatted()) s" : "")
                 + (moveEvery > 0 ? ", move every \(moveEvery.formatted()) s" : "")
                 + (burst > 0 ? ", bursts of \(burst)" : "")
+                + (tabs > 1 ? ", \(tabs) tabs a workspace" : "")
         }
     }
 

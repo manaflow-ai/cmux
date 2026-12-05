@@ -99,7 +99,7 @@ extension WorkspacePayloadBox: Hashable {
         if a === b { return true }
         guard a.hash == b.hash else { return false }
         guard WorkspacePayloads.lostSome else { return true }
-        return !a.state.withLock(\.lost) && !b.state.withLock(\.lost)
+        return !a.state.withLock { $0.lost } && !b.state.withLock { $0.lost }
     }
     func hash(into hasher: inout Hasher) { hasher.combine(hash) }
 }
@@ -174,6 +174,19 @@ public final class WorkspacePayloads: @unchecked Sendable {
     private var reader: SQLiteFile?
 
     static func clock() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+    /// A pane's ratio that is not a number is written as a word, so the payload still goes to disk.
+    private static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        return encoder
+    }
+
+    private static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        return decoder
+    }
 
     /// The disk failed to give some payload back in this run (set once, under the registry's
     /// lock; a reader a moment early compares as before there was a loss).
@@ -263,7 +276,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
             if reader == nil { reader = SQLiteFile(url: databaseFile, journal: .scratchShared, create: false) }
             return reader?.first("SELECT data FROM payload WHERE id = ?", [.int(Int(box.id))]) { $0.blob(0) }
         }
-        let read = data.flatMap { try? JSONDecoder().decode(WorkspacePayload.self, from: $0) }
+        let read = data.flatMap { try? Self.decoder().decode(WorkspacePayload.self, from: $0) }
         let payload = read ?? WorkspacePayload()
         let now = Self.clock()
         let installed = box.state.withLock { state -> WorkspacePayload? in
@@ -283,7 +296,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
             if !found {
                 Self.lostSome = true
                 registry.stats.lost += 1
-                if now - registry.lostAt > 10_000_000_000 || registry.lostAt == 0 {
+                if registry.lostAt == 0 || now > registry.lostAt + 10_000_000_000 {
                     registry.lostAt = now
                     lost = registry.onLost
                 }
@@ -365,12 +378,13 @@ public final class WorkspacePayloads: @unchecked Sendable {
         guard !boxes.isEmpty else { return measure() }
         let now = Self.clock()
         var held: [(box: WorkspacePayloadBox, used: UInt64)] = boxes.compactMap { box in
-            box.state.withLock { $0.payload == nil ? nil : (box, $0.used) }
+            box.state.withLock { state -> (box: WorkspacePayloadBox, used: UInt64)? in state.payload == nil ? nil : (box, state.used) }
         }
         guard held.count > window else { return measure() }
         held.sort { $0.used > $1.used }
-        let leaving = held[window...].filter { now - $0.used >= Self.idle }
-        let encoder = JSONEncoder()
+        // A payload read after `now` was taken is in use, not idle.
+        let leaving = held[window...].filter { now > $0.used && now - $0.used >= Self.idle }
+        let encoder = Self.encoder()
         var start = leaving.startIndex
         while start < leaving.endIndex, !diskFailed {
             let chunk = leaving[start..<min(start + Self.batch, leaving.endIndex)]

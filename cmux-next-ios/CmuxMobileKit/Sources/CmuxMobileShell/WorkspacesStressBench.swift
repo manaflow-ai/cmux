@@ -251,9 +251,10 @@ final class WorkspacesStressBench {
         shell.macFilter.show(.mac(Self.macID), in: team.id)
         store.macConnection[Self.macID] = .connected
         store.handleMacData(.connecting, macID: Self.macID)
-        let flood = LiveFloodRig.Load(workspaces: load.agents, rows: load.rows, titleHz: load.titleHz, addEvery: load.addEvery,
+        var flood = LiveFloodRig.Load(workspaces: load.agents, rows: load.rows, titleHz: load.titleHz, addEvery: load.addEvery,
                                       notifyEvery: 0, burst: load.burst, closeEvery: load.closeEvery, moveEvery: load.moveEvery,
                                       pageRows: load.pageRows, pageDelay: load.pageDelay)
+        flood.tabs = load.tabs
         let rig = LiveFloodRig(store: store, feedStore: FeedStore(items: []), macID: Self.macID, load: flood, list: "workspaces")
         // The Mac is live from its first rows, as a linked Mac is: its list pages in on screen.
         rig.onList = { [weak self] count in
