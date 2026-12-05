@@ -152,6 +152,10 @@ struct CreationHoldReplyBoundTests {
                 let daemon = try #require(controller.content?.daemon)
                 try await PasswordManagerRouteTests.until({ daemon.store.workspace(key: created.key) != nil }, report: { "the second workspace never listed" })
                 secondWorkspace = daemon.store.workspace(key: created.key)?.id
+                // The window lists it once its sidebar draws the row, a pass after the store lists it: a person moves to a row they see.
+                let listed = try #require(secondWorkspace)
+                try await PasswordManagerRouteTests.until({ controller.sidebar.model.workspace(WorkspaceID(listed)) != nil },
+                                                          report: { "the window's sidebar never drew the second workspace: \(controller.sidebar.model.itemOrder.items)" })
             }
             if move == .backToPrevious { // the person's click in the other pane, before the press; then a script focuses the first
                 controller.focus.responderDidChange(.content(pane: other.pane.paneKey), source: .mouse)
