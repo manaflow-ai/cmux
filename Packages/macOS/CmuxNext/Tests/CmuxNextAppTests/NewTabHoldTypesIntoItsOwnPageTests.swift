@@ -30,10 +30,11 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         override func sendEvent(_ event: NSEvent) { if event.type == .keyDown { sent.append(event.characters ?? "") } }
     }
 
-    /// One workspace, two panes side by side, each with one tab.
+    /// One workspace, two panes side by side: the first with one tab, the second with the tab of the key and the tab
+    /// that the opening's page shows in (`NewTabHoldByHandOpening`).
     private static func tree() -> DaemonTree {
         let first = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1), title: "~")])
-        let second = PaneSnapshot(id: PaneID(rawValue: 2), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "~")])
+        let second = PaneSnapshot(id: PaneID(rawValue: 2), tabs: [UInt64(2), 102].map { TabSnapshot(surface: SurfaceID(rawValue: $0), title: "~") })
         let layout: LayoutNode = .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(first.id), b: .leaf(second.id))
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: layout, panes: [first, second])
         var tree = DaemonTree(registryID: "s-local", workspaces: [
@@ -114,7 +115,8 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         if left.currentTabKey == nil { left.showSelected() }
         if right.currentTabKey == nil { right.showSelected() }
         let otherKey = try #require(left.currentTabKey, "the left pane shows no tab")
-        let ownKey = try #require(right.currentTabKey, "the right pane shows no tab")
+        // The opened page is in the right pane's other tab: the pane shows it after the hold began, as an opening does.
+        let ownKey = try NewTabHoldByHandOpening.pagesTab(of: right)
         keys = [otherKey, ownKey]
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -123,7 +125,7 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         // The left pane shows another New Tab page in Chromium, its field ready; its page window is a
         // visible child window of the cmux window.
         let (other, otherPage) = try await Self.chromiumNewTab(file)
-        // The right pane shows the page the hold opened.
+        // The right pane's other tab is the page the hold opened.
         let (own, ownPage) = try await Self.chromiumNewTab(file)
         views = [other, own]
         for (view, pane, key) in [(other, left, otherKey), (own, right, ownKey)] {
@@ -144,7 +146,7 @@ struct NewTabHoldTypesIntoItsOwnPageTests {
         input.holdLimit = .seconds(600)
         input.scheduleDeadline = { _, _ in Task {} }
         let token = try #require(input.begin(for: right))
-        input.didShow(in: window)
+        try await NewTabHoldByHandOpening.showsItsPage(in: ownKey, of: right, hold: input, controller: controller, focused: right, keyboard: nil)
         let typed = [try Self.key("/", keyCode: 44, in: window), try Self.key("h", keyCode: 4, in: window), try Self.key("i", keyCode: 34, in: window)]
         for event in typed { #expect(router.interceptKeyDown(event, in: window), "the hold did not take \(event.characters ?? "")") }
 

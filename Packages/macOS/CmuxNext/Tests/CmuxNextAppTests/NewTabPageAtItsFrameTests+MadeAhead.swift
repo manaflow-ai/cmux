@@ -66,6 +66,7 @@ extension NewTabPageAtItsFrameTests {
             let noneAhead = store.reservedWorkspace == nil && controller.reservedContent.ready == nil
             try #require(noneAhead, "setup: the window still has a made-ahead workspace")
             let atTheSetup = builds().count
+            let had = Set(pane.orderedIDs.map(\.rawValue))
 
             controller.reservedContent.fill()
             NewTabPage.open(in: pane, seed: nil)
@@ -81,6 +82,10 @@ extension NewTabPageAtItsFrameTests {
             let ahead = try #require(store.reservedWorkspace?.tabKey, "the store has no made-ahead workspace after the wait")
 
             let keysTab = tabs.resolve(made)
+            // The key's tab by each id that it had: the store forgets the provisional id `made` when its tree no longer
+            // lists it, so `resolve(made)` after the wait can be `made` itself while a page view was made for the
+            // daemon's id. After the key the pane selects and shows no tab but the key's tab, by either id.
+            let shownNow = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
             let all = builds()
             var own = 0, forAhead = 0, other = 0, aheadBeforeTheFramesEnd = false
             var words: [String] = []
@@ -97,15 +102,15 @@ extension NewTabPageAtItsFrameTests {
                     whose = "the made-ahead tab"
                     forAhead += 1
                     if position < atTheFirstFrame { aheadBeforeTheFramesEnd = true }
-                } else if key == made || tabs.resolve(key) == keysTab {
+                } else if key == made || tabs.resolve(key) == keysTab || key == shownNow || (all[position].selected && !had.contains(key)) {
                     whose = "the key's tab"
                     own += 1
                 } else {
                     other += 1
                 }
-                words.append("\(key) (\(whose), \(when))")
+                words.append("\(key) (\(whose), \(when), \(all[position].selected ? "the pane's selection" : "not the pane's selection") then)")
             }
-            var state = "the key's tab \(made), its key now \(keysTab); the made-ahead tab \(ahead); "
+            var state = "the key's tab \(made), its key now \(keysTab), the pane shows \(pane.currentTabKey ?? "no tab"); the made-ahead tab \(ahead); "
             state += "\(all.count - atTheSetup) page views in the count: \(words); "
             state += "the made-ahead tab's page view came before the end of the key's first frame: \(aheadBeforeTheFramesEnd)"
             print("MADE AHEAD BESIDE A KEY: NewTabPageAtItsFrameTests \(row): \(state)")
