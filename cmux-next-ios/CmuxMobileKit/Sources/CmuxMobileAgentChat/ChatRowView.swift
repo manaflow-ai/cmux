@@ -119,7 +119,7 @@ struct ChatRowView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 20)
         case .prompt(let text, let attachments, _, _):
-            UserBubble(prompt: text, attachments: attachments)
+            UserBubble(prompt: text, attachments: attachments, foldKey: PromptFold.key(rowID: row.id))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
@@ -129,7 +129,7 @@ struct ChatRowView: View {
             if let incoming = message.incoming {
                 AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
             } else {
-                UserBubble(prompt: message.text, attachments: message.attachments)
+                UserBubble(prompt: message.text, attachments: message.attachments, foldKey: PromptFold.key(rowID: row.id))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         case .block(_, let block):
