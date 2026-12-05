@@ -71,7 +71,7 @@ extension AppControl {
                 },
             ])
         }
-        #if DEBUG
+        #if DEBUG || CMUX_BENCH_HOOKS
         service?.router.register([
             // `debug.update_surfaces {action}`: for proofs, on the active window's
             // sidebar. "show-popover" (default) opens the staged-update highlights
