@@ -785,7 +785,7 @@ export interface BillingSummary {
   missing: string[];
 }
 
-/** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
+/** `cmux.settings.cloud.allotment.get`'s answer. `allotment` is null before an admin ever set one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
   decision: AllotmentDecision;
@@ -2799,15 +2799,18 @@ export type SettingsOps = {
   "cmux.settings.tailnet.leaveVM": [{ vm: string }, TailnetVMReply];
   /** Native: one `cmux customize` verb via the bundled CLI, for the try-on bar. */
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
-  /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
-   * (`cloud.allotment.get`). Only the mock provider serves it today. */
   /** Settings > Accounts > Billing: the plan and this period's meters,
    * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
   "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
+  /** Settings > Team > Compute: the team's Cloud allotment, who uses what, and the scheduler's
+   * proposal (the Cloud app server's `cloud.allotment.get`). */
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
-  /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
-   * (`cloud.allotment.set`); answers the resulting view. */
-  "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
+  /** Settings > Team > Compute, an admin's one click (the Cloud app server's `cloud.allotment.set`):
+   * the app serves only the team's hold for its people (`person_hold_seconds`), the person's own click;
+   * the gallery's stand-in also takes scale down, hold or scale up, and Auto. Answers the team's
+   * setting after it; the card reads the view again. A refusal the server explains is
+   * `cmux.settings.cloud.allotment.refused`, its sentence in `message`. */
+  "cmux.settings.cloud.allotment.set": [AllotmentSet, { allotment: TeamAllotment | null }];
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
   "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
@@ -3033,12 +3036,18 @@ export type ErrorCode =
 
 const unavailableCodes = new Set(["cmux.protocol.closed", "cmux.page.unavailable", "cmux.protocol.auth_refused"]);
 
-/** Host-worded refusals: the updater's (Go Back, Switch, Update) and person-only actions' (RefusalStrings). Other failures show the plain sentence. */
+/** `cmux.settings.cloud.allotment.set` refused by the Cloud app server; `message` is its sentence. */
+export const ALLOTMENT_REFUSED = "cmux.settings.cloud.allotment.refused";
+
+/** Refusals the host words for the person: the updater's (Go Back, Switch, Update) and a
+ * person-only action's (RefusalStrings). Any other failure shows the plain sentence. */
 export const SETTINGS_SENTENCES = {
   "cmux.page.refused": OWNER_SENTENCE,
   "cmux.app.user_only": OWNER_SENTENCE,
   // Pasted key refused by the provider (acpmux `connections/key.check`).
   "cmux.models.key_rejected": OWNER_SENTENCE,
+  // The Cloud app server's refusal of a team compute change (Settings > Cloud > Compute): its own sentence.
+  [ALLOTMENT_REFUSED]: OWNER_SENTENCE,
 } as const;
 
 /** Rejected call's error as a plain record; `message` is for logs, the page shows `userMessage(error)`. */
