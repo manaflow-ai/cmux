@@ -894,7 +894,7 @@ tier = "push"
 needs = ["zlib"]
 timeout = 300
 title = "CEF shim C++ tests"
-about = "the CEF shim's header-only rules (downloads, password reveal, switches, local files, agent URLs, proxies, DevTools, cmux-page://, the host wire, file chooser, helper signals, Web Store), compiled and run with clang++"
+about = "the CEF shim's header-only rules (downloads, password reveal, switches, local files, agent URLs, proxies, DevTools, cmux-page://, the host wire, file chooser, helper signals, Web Store, frame identifiers), compiled and run with clang++"
 inputs = [
   "Packages/macOS/CmuxNext/CEFShim/**",
   "scripts/cmux-next/test-shim-downloads-cpp.sh",
@@ -918,6 +918,7 @@ inputs = [
   "scripts/cmux-next/test-shim-file-dialog-cpp.sh",
   "scripts/cmux-next/test-shim-helper-signals-cpp.sh",
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
+  "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
 ]
@@ -941,6 +942,7 @@ rc=0
 ./scripts/cmux-next/test-shim-file-dialog-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-helper-signals-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
 exit "$rc"
 '''
 
