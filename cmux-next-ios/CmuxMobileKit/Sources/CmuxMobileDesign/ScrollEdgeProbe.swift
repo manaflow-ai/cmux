@@ -1,0 +1,96 @@
+#if os(iOS) && DEBUG
+import SwiftUI
+import UIKit
+
+/// DEBUG, `-cmux-edge-probe`: what UIKit draws for the scroll edge effects on screen, as an invisible
+/// element `edge.probe` whose accessibility value UI tests read (TopScrollEdgeAuditUITests).
+///
+/// One line per item, `;`-separated fields, every frame in window points:
+/// - `scroll`: each visible scroll view taller than 80 pt: its class, frame, offset, top inset, and
+///   its top edge effect (`hidden`, `style`);
+/// - `container`: each `UIScrollEdgeElementContainerInteraction`: its edge, the view it sits on
+///   (frame, subview count) and the scroll view it serves (index into the `scroll` lines, or `-`);
+/// - `effect`: each view UIKit made for an edge effect (a class whose name has "Pocket" or
+///   "EdgeEffect"), with its frame and alpha;
+/// - `bar`: each navigation bar or toolbar on screen.
+public final class ScrollEdgeProbe: UIView {
+    public static let enabled = CommandLine.arguments.contains("-cmux-edge-probe")
+
+    static func install(in window: UIWindow?) {
+        guard enabled, let window, !window.subviews.contains(where: { $0 is ScrollEdgeProbe }) else { return }
+        let probe = ScrollEdgeProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "edge.probe"
+        probe.accessibilityLabel = "Edge probe"
+        probe.accessibilityTraits = .staticText
+        probe.isUserInteractionEnabled = false
+        window.addSubview(probe)
+    }
+
+    override public var accessibilityValue: String? {
+        get { window.map(Self.report) ?? "" }
+        set {}
+    }
+
+    static func report(_ window: UIWindow) -> String {
+        var scrolls: [UIScrollView] = []
+        var lines: [String] = []
+        func rect(_ r: CGRect) -> String { String(format: "%.1f,%.1f,%.1f,%.1f", r.minX, r.minY, r.width, r.height) }
+        func isEffect(_ name: String) -> Bool {
+            name.range(of: "Pocket", options: .caseInsensitive) != nil || name.range(of: "EdgeEffect", options: .caseInsensitive) != nil
+        }
+        func walk(_ view: UIView) {
+            guard !(view is ScrollEdgeProbe) else { return }
+            let frame = view.convert(view.bounds, to: window)
+            let name = NSStringFromClass(type(of: view))
+            if isEffect(name) {
+                lines.append("effect;\(name);\(rect(frame));alpha=\(String(format: "%.2f", view.alpha));hidden=\(view.isHidden)")
+            }
+            // Layers UIKit adds for an effect without a view of their own.
+            for layer in view.layer.sublayers ?? [] where layer.delegate == nil && isEffect(NSStringFromClass(type(of: layer))) {
+                lines.append("effect-layer;\(NSStringFromClass(type(of: layer)));\(rect(view.layer.convert(layer.frame, to: window.layer)));opacity=\(String(format: "%.2f", layer.opacity))")
+            }
+            guard !view.isHidden, view.alpha >= 0.01 else { return }
+            if let scroll = view as? UIScrollView, frame.height > 80, frame.intersects(window.bounds) {
+                scrolls.append(scroll)
+                let edge = scroll.topEdgeEffect
+                lines.append("scroll \(scrolls.count - 1);\(name);\(rect(frame));y=\(Int(scroll.contentOffset.y));top=\(Int(scroll.adjustedContentInset.top));"
+                    + "edge=\(edge.isHidden ? "hidden" : "shown"),\(edge.style == .hard ? "hard" : edge.style == .soft ? "soft" : "automatic")")
+            }
+            if view is UINavigationBar || view is UIToolbar {
+                lines.append("bar;\(name);\(rect(frame))")
+            }
+            for interaction in view.interactions {
+                guard let container = interaction as? UIScrollEdgeElementContainerInteraction else { continue }
+                lines.append("container;\(container.edge == .top ? "top" : container.edge == .bottom ? "bottom" : "other");\(name);\(rect(frame));"
+                    + "subviews=\(view.subviews.count);scroll=@\(container.scrollView.map { ObjectIdentifier($0).hashValue } ?? 0)")
+            }
+            for subview in view.subviews { walk(subview) }
+        }
+        walk(window)
+        // Containers name their scroll view by index, once every scroll view is listed.
+        let ids = Dictionary(scrolls.enumerated().map { (ObjectIdentifier($0.element).hashValue, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        return lines.map { line in
+            guard let at = line.range(of: "scroll=@") else { return line }
+            let id = Int(line[at.upperBound...]) ?? 0
+            return line[..<at.lowerBound] + "scroll=" + (id == 0 ? "none" : ids[id].map(String.init) ?? "offscreen")
+        }
+        .joined(separator: "\n")
+    }
+}
+
+/// Installs ``ScrollEdgeProbe`` in the window that shows it (a `.background` of the root view).
+public struct ScrollEdgeProbeAnchor: UIViewRepresentable {
+    public init() {}
+
+    public func makeUIView(context: Context) -> Anchor { Anchor() }
+    public func updateUIView(_ uiView: Anchor, context: Context) {}
+
+    public final class Anchor: UIView {
+        override public func didMoveToWindow() {
+            super.didMoveToWindow()
+            ScrollEdgeProbe.install(in: window)
+        }
+    }
+}
+#endif
