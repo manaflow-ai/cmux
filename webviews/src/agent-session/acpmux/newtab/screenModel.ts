@@ -14,7 +14,7 @@ import {
   type OmnibarRow,
 } from "../omnibar";
 import { activityTime, listed, normalizedSessionEntry, sessionMark, type AcpmuxSessionEntry } from "../sessionList";
-import { classifyNewTabInput, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
+import { classifyNewTabInput, leadingAddress, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
 import { resumeReference } from "../resumeCommand";
 import { commandLikeness, isMultiline } from "./commandIntent";
 import { type Translate, translate } from "../i18n";
@@ -293,8 +293,13 @@ function typedRows(
       (row) => row.type !== "action" || !replaced.has(row.id),
     ),
   ].slice(0, MAX_ACTION_ROWS);
-  const search: ScreenRow[] =
-    intent.kind === "url" && intent.url.startsWith("file:") ? [] : [{ type: "search", text: query }];
+  // A sentence that starts with an address (`~/.local/bin/yab help me …`, `github.com is down`) asks;
+  // the address alone is a row under Ask, never the sentence URL-encoded into one (user 2026-12-04).
+  const leading = intent.kind === "prompt" ? leadingAddress(query, context.home ? { home: context.home } : {}) : undefined;
+  const aside: ScreenRow[] = leading ? [{ type: "open", url: leading.url, text: leading.text }] : [];
+  // A local file or a sentence about one is nothing to search the web for.
+  const local = (intent.kind === "url" ? intent.url : leading?.url)?.startsWith("file:") ?? false;
+  const search: ScreenRow[] = local ? [] : [{ type: "search", text: query }];
   const open: ScreenRow[] = intent.kind === "url" ? [{ type: "open", url: intent.url, text: query }] : [];
   const completed = completions(query, context.omnibar);
   const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
@@ -323,11 +328,15 @@ function typedRows(
           : [top, ...ask]
         : ask;
   const runLeads = (likeness === "command" || likeness === "agent") && !named.length && !(top && !addressTop);
-  const head = runLeads
+  const ordered = runLeads
     ? [...run, ...lead]
     : named.length
       ? [...named, ...run, ...lead]
       : [...lead.slice(0, 1), ...run, ...lead.slice(1)];
+  // The address a sentence starts with goes right under Ask (under the lead with no agent to ask).
+  const askAt = ordered.findIndex((row) => row.type === "ask");
+  const asideAt = askAt < 0 ? ordered.length : askAt + 1;
+  const head = [...ordered.slice(0, asideAt), ...aside, ...ordered.slice(asideAt)];
   // The rows below share what is left of MAX_SUGGESTIONS (search counts): one per section in turn so
   // no section pushes out the others, each in its own order. Tabs, workspaces and pages share one cap.
   const kept = ranked(rest, context.omnibar.uses).slice(0, cap);
