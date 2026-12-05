@@ -25,7 +25,7 @@
     "_acpmux/agent_login/start", "_acpmux/agent_login/finish", "_acpmux/agent_login/api_key", "_acpmux/agent_login/cancel",
     "_acpmux/account/sign_in", "_acpmux/account/sign_in.finish", "_acpmux/account/sign_in.cancel",
     "_acpmux/presets", "_acpmux/run_elsewhere/plan", "_acpmux/run_elsewhere/start", "_acpmux/bg/output", "_acpmux/bg/stop",
-    "_acpmux/cold_archive", "_acpmux/prompt_coach", "_acpmux/pull_request_action", "_acpmux/customize_run",
+    "_acpmux/cold_archive", "_acpmux/prompt_coach", "_acpmux/pull_request_action", "_acpmux/pr_feedback", "_acpmux/customize_run",
     "_acpmux/auto_session/set", "_acpmux/auto_session/leftover", "_acpmux/auto_session/transcript"
   ],
   "notifications": ["session/cancel"],
@@ -43,7 +43,7 @@
     "_acpmux/plan/build", "_acpmux/plan/compare", "_acpmux/plan/keep",
     "_acpmux/race/start", "_acpmux/race/get", "_acpmux/race/list", "_acpmux/race/cancel", "_acpmux/race/stats",
     "_acpmux/presets", "_acpmux/run_elsewhere/plan", "_acpmux/run_elsewhere/start", "_acpmux/bg/output", "_acpmux/bg/stop",
-    "_acpmux/cold_archive", "_acpmux/prompt_coach", "_acpmux/pull_request_action",
+    "_acpmux/cold_archive", "_acpmux/prompt_coach", "_acpmux/pull_request_action", "_acpmux/pr_feedback",
     "_acpmux/auto_session/set", "_acpmux/auto_session/leftover", "_acpmux/auto_session/transcript"
   ],
   "optionally_session_scoped": [
@@ -218,6 +218,7 @@
     "_acpmux/presets": {"params": ["name", "approveMode", "approveDigest", "sessionId"], "acpmux": []},
     "_acpmux/cold_archive": {"params": ["sessionId", "archived"], "acpmux": []},
     "_acpmux/prompt_coach": {"params": ["sessionId", "coachId"], "acpmux": []},
+    "_acpmux/pr_feedback": {"params": ["sessionId", "pr", "repo", "kind"], "acpmux": []},
     "_acpmux/customize_run": {"params": ["run", "_meta"], "acpmux": []},
     "_acpmux/auto_session/set": {"params": ["sessionId", "auto", "keepInCloud"], "acpmux": []},
     "_acpmux/auto_session/leftover": {"params": ["sessionId", "action"], "acpmux": []},

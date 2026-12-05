@@ -367,6 +367,7 @@ pub(crate) mod host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
+pub mod pr_feedback;
 pub mod pr_poller;
 pub mod pricing;
 mod private_file;

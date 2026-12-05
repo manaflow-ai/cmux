@@ -15920,6 +15920,11 @@ export class AcpmuxDirectClient {
     const route = this.newChatTrustRoute;
     return route ? route.peer : this.host.peer;
   }
+  /// A message for the chat's agent about pull request `pr`: its own failing checks or its open
+  /// review comments (`{draft, empty, ...}`; session-info/prFeedback.ts). acpmux reads GitHub for it.
+  prFeedback(sessionId: string, pr: string, kind: "checks" | "comments"): Promise<unknown> {
+    return this.request("_acpmux/pr_feedback", { sessionId, pr, kind }, 35_000);
+  }
   /// Typing prewarm of a new chat (newChatPrewarm.ts): like `prewarm`, with no harness for acpmux's
   /// default. Silent: no Trust question while typing; the chat's own start asks at Enter.
   typingPrewarm(harness: string | undefined, cwd: string): void {

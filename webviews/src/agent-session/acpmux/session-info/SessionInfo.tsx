@@ -109,6 +109,7 @@ import { type UsageEntry } from "./usageEntries";
 import type { ChatPlace } from "../chatMachine";
 import { samePanelProps } from "./samePanelProps";
 import "./sessionInfo.css";
+import type { PrFeedbackKind } from "./prFeedback";
 import {
   type SessionInfoPlacement,
   type RailLayout,
@@ -389,6 +390,7 @@ export function SessionInfo({
   cloud,
   onSaveEnvironment,
   onReconnectMcp,
+  onDraftFeedback,
   onCompact,
   onOpenFolder,
   edits,
@@ -482,6 +484,9 @@ export function SessionInfo({
   onSaveEnvironment?: () => Promise<unknown> | void;
   /// Reconnects a failed MCP server by name (`_acpmux/mcp/reconnect`).
   onReconnectMcp?: (server: string) => Promise<unknown>;
+  /// Drafts a message about a pull request's own failing checks or its review comments into the
+  /// composer, unsent (prFeedback.ts); Changes' two menu items hide without it.
+  onDraftFeedback?: (url: string, kind: PrFeedbackKind) => void;
   /// Sends the agent `/compact`: Context's Compact session (ContextSection) and Usage's next step
   /// (UsageSection.tsx); live during a turn (queues behind it).
   onCompact?: () => void;
@@ -750,7 +755,12 @@ export function SessionInfo({
       meta={pullRequests.length > 0 ? value(String(pullRequests.length)) : undefined}
     >
       {pullRequests.length > 0 && (
-        <ChangesSection pullRequests={pullRequests} statuses={statuses} onOpenBeside={onOpenUrl} />
+        <ChangesSection
+          pullRequests={pullRequests}
+          statuses={statuses}
+          onOpenBeside={onOpenUrl}
+          onDraftFeedback={onDraftFeedback}
+        />
       )}
     </SessionInfoSection>
   );

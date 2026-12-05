@@ -102,6 +102,7 @@ pub mod pairing;
 pub mod peer_status;
 pub mod place;
 pub(crate) mod plain_attach;
+pub mod pr_feedback;
 pub mod pr_wait;
 pub mod process;
 #[cfg(unix)]

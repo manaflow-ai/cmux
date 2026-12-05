@@ -42,6 +42,7 @@ import type { ResumeActions } from "../subagents/ResumeControl";
 import { useStableProps } from "../stableProps";
 import { type ReadChanges } from "./changeCounts";
 import { useStepAside } from "./stepAside";
+import type { PrFeedbackKind } from "./prFeedback";
 import { sameLink } from "../liveToolOutput";
 import { SessionInfoPresence } from "./SessionInfoPresence";
 import { useStableCallback } from "./useStableCallback";
@@ -101,6 +102,7 @@ export function useSessionInfo({
   beside,
   wide = false,
   onReconnectMcp,
+  onDraftFeedback,
   remoteControl,
   cloud,
   onCompact,
@@ -184,6 +186,9 @@ export function useSessionInfo({
   split?: boolean;
   /// Reconnects a failed MCP server by name (`_acpmux/mcp/reconnect`).
   onReconnectMcp?: (server: string) => Promise<unknown>;
+  /// Drafts a message about a pull request's own failing checks or its review comments into
+  /// the composer, unsent (prFeedback.ts); Changes' two menu items hide without it.
+  onDraftFeedback?: (url: string, kind: PrFeedbackKind) => void;
   /// Environment's Remote Control switch (App.tsx, remoteControl.ts): absent, no row.
   remoteControl?: { on: boolean; set: (on: boolean) => void };
   /// Environment's cloud controls (hybrid/HybridMounts.tsx), in Remote Control's place.
@@ -331,6 +336,7 @@ export function useSessionInfo({
   const stableOnOpenChanges = useStableCallback(onOpenChanges);
   const stableOnSaveEnvironment = useStableCallback(onSaveEnvironment);
   const stableOnReconnectMcp = useStableCallback(onReconnectMcp);
+  const stableOnDraftFeedback = useStableCallback(onDraftFeedback);
   const stableOnCompact = useStableCallback(onCompact);
   const stableOnViewPrompt = useStableCallback(onViewPrompt);
   const stableOnOpenChat = useStableCallback(onOpenChat);
@@ -460,6 +466,8 @@ export function useSessionInfo({
         onOpenChanges={subagent ? undefined : stableOnOpenChanges}
         onSaveEnvironment={stableOnSaveEnvironment}
         onReconnectMcp={stableOnReconnectMcp}
+        // A subagent's panel lists the chat's pull requests' rows too; the draft goes to the chat's composer.
+        onDraftFeedback={subagent ? undefined : stableOnDraftFeedback}
         remoteControl={remoteControl}
         cloud={cloud}
         onCompact={stableOnCompact}

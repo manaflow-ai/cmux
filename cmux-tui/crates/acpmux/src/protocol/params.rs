@@ -231,6 +231,8 @@ keyed! {
     /// `_acpmux/prompt_coach`.
     PromptCoachParams: ["sessionId", "coachId"];
     PullRequestActionParams: ["sessionId", "url", "headSha", "action"];
+    /// `_acpmux/pr_feedback`.
+    PrFeedbackParams: ["sessionId", "pr", "repo", "kind"];
     /// `_acpmux/btw`.
     BtwParams: ["sessionId", "question", "model", "inline", "targetHarness"];
     /// `_acpmux/chat/route.set`.
