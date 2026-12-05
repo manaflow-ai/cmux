@@ -15,7 +15,8 @@ const summary = (notice: Record<string, unknown>) => {
 // Leo, 2026-12-04: "Background task failed: bg-773de95780c1" for a task that exited 0; the warning
 // came only from a pipe with no pipefail. Failed only for a nonzero exit; unverified otherwise.
 test("an exit 0 a pipe may have hidden says finished, exit not verified, never failed", () => {
-  const title = "Background command finished: build (exit 0; this command's exit may not be its own: last stage is echo)";
+  const title =
+    "Background command finished: build (exit 0; this command's exit may not be its own: last stage is echo)";
   for (const notice of [
     { severity: "warn", title, outcome: "unverified" },
     { severity: "warn", title },

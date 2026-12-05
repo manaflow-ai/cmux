@@ -36,7 +36,13 @@ const childCall: Step = [
     method: "session/update",
     params: {
       sessionId: `${CHAT}/toolu_01B0`,
-      update: { sessionUpdate: "tool_call", toolCallId: "toolu_c1", title: "repo_diff", kind: "read", status: "pending" },
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "toolu_c1",
+        title: "repo_diff",
+        kind: "read",
+        status: "pending",
+      },
     },
   },
 ];
@@ -112,7 +118,7 @@ export default agentPaneEntry({
       recording: recordingOf("sentence", ["t1.1", "t1.1"]),
     },
     "sentence-before": {
-      note: "Before: a gap mid-sentence, after \"takes this case\".",
+      note: 'Before: a gap mid-sentence, after "takes this case".',
       snapshot: chat([]),
       recording: recordingOf("sentence", ["t1.1", "t1.2"]),
     },

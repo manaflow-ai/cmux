@@ -40,7 +40,8 @@ export function bgDoneNotice(msg: Record<string, unknown> | undefined): BgDone |
   // before `outcome` reads the same from its title: "(exit 0; this command's exit may not be its own".
   const outcome = text(notice?.outcome);
   const unverified =
-    outcome === "unverified" || (outcome === undefined && exit !== undefined && Number(exit) === 0 && /\(exit 0;/.test(title));
+    outcome === "unverified" ||
+    (outcome === undefined && exit !== undefined && Number(exit) === 0 && /\(exit 0;/.test(title));
   const failed =
     outcome !== undefined
       ? outcome === "failed"
