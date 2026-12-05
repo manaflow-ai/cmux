@@ -533,7 +533,10 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // The prompt rail's box ends over the bottom stack at its smallest for this height (the composer at
   // rest), as on the shipped list: a composer that grows or a tray that opens leaves the rail where it is.
   const restingSpace = useRestingDock(height, sessionId, dock, dockSpace);
-  const room = frame.room.below;
+  // The room under the chat's last row, as the rail and the minimap read the view's foot. Room held for
+  // newer rows the client let go of (`frame.newer`) is the chat going on, not the foot: with it the view
+  // read as ending above its own top, and the rail lit one prompt of those on screen.
+  const room = frame.room.below - frame.newer.room;
   return (
     <>
       {folds.watch}
