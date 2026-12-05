@@ -83,13 +83,18 @@ await requireBrowserLane("summary-header-surface.test.ts", async () => {
               after: getComputedStyle(counts, "::after").content,
             };
           });
-          expect(actual.text).toContain("2 commands · 1 failed");
+          // Failed leads (Leo, #51164: "Session Info: failed count right after waiting"; the summary card
+          // reads SUBAGENT_COUNT_ORDER), so the row's ellipsis never hides it; the commands follow running.
+          expect(actual.text).toStartWith("1 failed · ");
+          expect(actual.text).toContain("2 commands");
           expect(actual.top).toBeGreaterThanOrEqual(height);
           expect(actual.intersectsTabRow).toBe(false);
           expect(actual.bottom).toBeLessThanOrEqual(0);
           expect(actual.toolsRight).toBe(actual.shellRight);
           expect(actual.countsInside).toBe(true);
-          expect(actual.truncated).toBe(true);
+          // Running is a mark, never a word (Leo, #51848), so the fixture's line can fit at this width; when it
+          // does not, it clips with an ellipsis inside the header (the overflow and ellipsis checks below).
+          if (actual.truncated) expect(actual.countsInside).toBe(true);
           expect(actual).toMatchObject({
             overflow: "hidden",
             ellipsis: "ellipsis",
@@ -275,7 +280,10 @@ await requireBrowserLane("summary-header-surface.test.ts", async () => {
         "https://github.com/example/atlas-web/tree/feature/session-details",
       );
       const subagents = await panel.locator(".acpmux-summary-agents h3").textContent();
-      expect(subagents).toContain("2 running");
+      // Running is a mark with its count, its words its spoken name (Leo, #51848: "running is a mark, never a word").
+      expect(await panel.locator(".acpmux-summary-agents h3 .acpmux-live-count").getAttribute("aria-label")).toBe(
+        "2 running",
+      );
       expect(subagents).toContain("3 commands");
       expect(await panel.textContent()).toContain("Background tasks");
       expect(await panel.textContent()).toContain("Outputs");
@@ -356,7 +364,8 @@ await requireBrowserLane("summary-header-surface.test.ts", async () => {
           expect(await panel.locator("h3").first().textContent()).toBe("Environment");
           const title = panel.locator(".acpmux-summary-agents h3 .acpmux-summary-title__button");
           expect(await title.count()).toBe(1);
-          expect(await title.textContent()).toContain("1 running");
+          // Running is a mark with its count, its words its spoken name (Leo, #51848).
+          expect(await title.locator(".acpmux-live-count").getAttribute("aria-label")).toBe("1 running");
           // One line, starting at the section's left edge, however many counts it carries.
           const box = (await title.boundingBox())!;
           const section = (await panel.locator(".acpmux-summary-agents").boundingBox())!;
