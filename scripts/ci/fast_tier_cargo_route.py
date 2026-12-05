@@ -67,6 +67,8 @@ JOB_INPUTS = (
     "scripts/ci/tooling_only.py",
     "scripts/ci/pool-warm-target.sh",
     "scripts/ci/tests/pool-warm-target.test.sh",
+    "scripts/ci/host-warm-seed-target.sh",
+    "scripts/ci/tests/host-warm-seed-target.test.sh",
     "scripts/blacksmith-testbox-source-mtimes.py",
 )
 # What the script entries import or read outside their own folder (test_perf_completeness.py: the perf gate).
