@@ -27,10 +27,11 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
 /// (webviews acpmux `cloudV2.ts`), so listing it is what turns Cloud v2 on.
 pub const CLOUD_V2_PROFILE: &str = "cloud-v2";
 
-/// The setting that picks the Cloud backend: `v1` (default) or `v2`.
+/// The setting that picks the Cloud backend: `v2` (default) or `v1`, the Cloud before it, kept as
+/// the way back until that Cloud is removed.
 pub const CLOUD_BACKEND_SETTING: &str = "cloud.backend";
 
-/// `1` turns Cloud v2 on and `0` off, whatever the setting says.
+/// `0` turns Cloud v2 off and `1` on, whatever the setting says.
 pub const CLOUD_V2_SWITCH_ENV: &str = "CMUX_CLOUD_V2";
 
 /// The bridge to run: a program, or a `.ts`/`.js` entry run with `bun`.
@@ -62,12 +63,12 @@ fn cloud_v2_enabled() -> bool {
 }
 
 /// [`cloud_v2_enabled`] over the switch's value and the setting's: the switch wins when it is
-/// `0` or `1`; else only the setting's `v2` turns it on. Nothing set is off.
+/// `0` or `1`; else Cloud v2 is on unless the setting says `v1`. Nothing set is on.
 pub fn cloud_v2_on(switch: Option<&str>, setting: Option<&str>) -> bool {
     match switch.map(str::trim) {
         Some("1") => true,
         Some("0") => false,
-        _ => setting == Some("v2"),
+        _ => setting != Some("v1"),
     }
 }
 

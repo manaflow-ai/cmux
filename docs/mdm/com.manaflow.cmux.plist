@@ -1690,7 +1690,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>v1</string>
+			<string>v2</string>
 			<key>pfm_description</key>
 			<string>Which Cloud new Cloud chats start on. Cloud v2 is experimental.</string>
 			<key>pfm_name</key>

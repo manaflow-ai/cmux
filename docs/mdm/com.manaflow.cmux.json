@@ -4192,7 +4192,7 @@
       "type" : "boolean"
     },
     "cloud.backend" : {
-      "default" : "v1",
+      "default" : "v2",
       "description" : "Which Cloud new Cloud chats start on. Cloud v2 is experimental.",
       "enum" : [
         "v1",
