@@ -1,0 +1,104 @@
+# Integration build of open feat-cmux-next PRs made for Lawrence's prompts
+# (Dec 3-5, 2026). Merge order: infra and guards, then app features.
+# A commented line is left out; the note says why.
+
+# --- CI, guards, tests (nothing to see in the app)
+74320  # AgentPaneMachineLinkTests import Foundation
+74144  # app build, Cloud refusal text, base-red webview tests
+74360  # base reds seen on #74056
+74880  # six guard reds at the tip
+74146  # nightly: infra skip
+74618  # nightly host preflight
+74623  # nightly gate promotion (before main twin #74620)
+74628  # nightly shift-left
+74461  # profanity guard and rewording
+74178  # PR-only landing for feat-cmux-next
+74946  # push gate small pipes (draft)
+74367  # macOS 14.0 floor: session daemon survives a hook end
+73387  # agent hooks: refuse a checkout written into a temp folder
+# 73264  # left out: Cloud VM image only, not in the app; needs its own rebake digest: cloud VM canary payload
+# 73308  # left out: Cloud VM image only: cloud VM Claude Code update timer
+# 73265  # left out: Cloud VM image only, digest conflict: cloud VM Claude Code 2.1.335 pin
+# 73293  # left out: CI pin only, conflicts with base: CI Claude Code workflow pins 2.1.335
+
+# --- daemons and agents
+74327  # hook events trimmed
+74158  # acpmux: no CMUX_CALLER_HOME_CHAT to agents
+74492  # acpmux: no compaction loop on 429
+74764  # Chief sessions ask interactive gateway class
+74882  # PTY back when a terminal ends (before PTY work)
+74889  # no free PTY: tab stays, says why
+74713  # CEF cef-157.0.0-cmux.64 pin (best of a1212 trio)
+# 74451  # CEF cmux.63 pin: replaced by #74713 (cmux.64)
+# 74538  # busy-watchdog calm window: a1212 experiment beside #74713, left out
+
+# --- terminal
+74155  # Cmd+F colors
+
+# --- app shell, menus, palette
+74152  # Restart cmux UI
+74143  # menu styles Debug switch (draft)
+74148  # Point at Element removed from menus
+74149  # one Appearance row in chat menu
+74271  # menu bar menu drops Message the Chief / Start Agent
+74916  # shortcut hints in tooltips and menus
+74767  # hold Cmd shows Ctrl hints
+74171  # palette top vs pin (step A, before #74170)
+74170  # palette toggle titles
+74323  # Opt-Cmd-U unread
+
+# --- panes, layout, spaces
+74162  # column strip fills the screen
+74341  # strip reveal at camera rest
+# 74326  # left out: base already landed its own pane reveal (fit_pane, F1-F3) in the same function; needs a rebase by its owner: column scroll focus move
+74609  # zoom hides panes (draft)
+74432  # Ctrl-Shift-HJKL resize one edge
+74284  # spaces per window
+75064  # pane motion: one picture at each point (draft)
+
+# --- browser
+74406  # browser host after relaunch
+74452  # agent tab prompts go to the agent
+74472  # app_links_unclaimed rule
+74056  # agent tab takeover
+75041  # agent tab groups, hung-page way out
+74140  # shift-drag link into split
+
+# --- sidebar, tabs
+74371  # sidebar favicon size
+75022  # tab and workspace color styles (draft)
+75045  # Chief: no Chief's workspaces group
+
+# --- settings
+74176  # toggle motion
+74441  # Glisse controls
+74622  # settings search cheap rows
+74181  # crash reports for team NIGHTLY (draft)
+74230  # memory pressure toast
+
+# --- chat and composer
+74194  # model menu search speed
+74904  # model picker: no catalog work per render
+74976  # shared list search (stacked on #74904)
+74302  # Shift-Return after composition
+74358  # Cmd-Return steers queued prompts
+74357  # front matter table
+74828  # videos in chat
+74960  # hover actions stay in reach
+74977  # remove repo tour
+75005  # New Tab ranking
+75065  # New Tab shows with its tab, keys after Cmd-T kept (draft)
+75059  # Chief voice: route first, short replies, status by theme
+74801  # extensions effect.sparks (draft)
+
+# --- CLI, vault, iOS Chief
+# 74830  # left out: base now has its own `cmux feedback` verb (#74825, Austin); the two clash in cli/feedback.rs, its owner must fold it in: cmux feedback CLI
+74948  # vault post-quantum wraps
+74909  # Chief chat page loads in 1 ms
+75037  # iOS Chief history compressed
+
+# --- broad hardening drafts (tried last)
+# 74289  # left out: draft hardening sweep over 111 files, nothing to see, risks the build: swift hardening (draft)
+# 74322  # left out: draft sweep over 121 files, conflicts with base: main-thread offload (draft)
+# 74314  # left out: draft sweep over 307 files, conflicts with base: rust hardening (draft)
+# 74256  # left out: draft sweep over 400 files, conflicts with base: perf-measured (draft)
