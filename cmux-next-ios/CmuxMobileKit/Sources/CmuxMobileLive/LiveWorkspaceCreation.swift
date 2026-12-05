@@ -99,7 +99,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         // A plain tap opens at the Mac's default folder, as its New Workspace does. The
         // agent entry ("", the Mac's default agent) is New Agent Chat in a folder.
         WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
-                                 cloneFromGit: false, tapUsesLastDirectory: false)
+                                 cloneFromGit: false, tapUsesLastDirectory: false,
+                                 agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID))
     }
 
     /// The Mac's New Agent Chat over Home: a new workspace whose only tab is the
@@ -300,9 +301,15 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines),
               directory == "~" || directory.hasPrefix("~/"),
               !directory.split(separator: "/").contains(".."),
-              let home = known.sorted().lazy.compactMap(macHome).first else { return nil }
+              let home = macHomeFolder(of: known) else { return nil }
         let rest = directory.dropFirst(1).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return rest.isEmpty ? home : "\(home)/\(rest)"
+    }
+
+    /// The Mac's home folder, from its workspace folders: the home most of them sit in (ties by name).
+    nonisolated static func macHomeFolder(of known: Set<String>) -> String? {
+        let counts = Dictionary(known.compactMap(macHome).map { ($0, 1) }, uniquingKeysWith: +)
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
     }
 
     /// The home folder `path` sits in (`/Users/<name>` or `/home/<name>`), else nil.

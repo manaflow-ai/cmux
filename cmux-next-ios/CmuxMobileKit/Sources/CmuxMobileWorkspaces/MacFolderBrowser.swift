@@ -51,11 +51,12 @@ struct MacFolderPrompts: ViewModifier {
 
 /// The folder browser: a navigation stack of one Mac's folders from its home folder. Folders open
 /// on a tap; files and locked items show but don't open; Open in New Workspace starts a terminal
-/// workspace in the folder on screen.
+/// workspace in the folder on screen, New Agent Chat an agent chat there (any folder, as on the Mac).
 struct MacFolderBrowser: View {
     let folders: MacFolderBrowsing
     let session: MacFolderBrowsing.Session
-    let open: (String) -> Void
+    var startsAgents = false
+    let open: (_ path: String, _ agent: Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
     @State private var showsHidden = false
