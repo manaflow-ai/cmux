@@ -99,10 +99,10 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
     public func adopt(_ other: RowSpill) {
         queue.async {
             other.queue.sync {
-                while true {
+                // Until no page is left: a page that cannot be read comes back empty and is skipped.
+                while !other.tail.rows.isEmpty || !other.pages().isEmpty {
                     let page = other.read()
-                    if page.isEmpty { break }
-                    write(page.reversed())
+                    if !page.isEmpty { write(page.reversed()) }
                 }
                 try? FileManager.default.removeItem(at: other.directory)
             }

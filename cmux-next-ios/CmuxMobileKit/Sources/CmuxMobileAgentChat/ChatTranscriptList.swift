@@ -780,6 +780,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The tab's session was replaced: show the new store's turns.
     func show(store: AgentChatStore) {
         guard store !== self.store else { return }
+        topJump = nil
         self.store.hidden(by: self)
         store.shown(by: self)
         self.store = store
@@ -893,6 +894,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The reader goes to the newest turn (Jump to bottom): with newer turns on disk, the list
     /// becomes the newest turns at once, and what the reader left is older history.
     func showNewest() {
+        topJump = nil
         guard endsBeforeNewest else { return }
         store.collapseToNewest()
         reload()
@@ -1410,8 +1412,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // 2026-12-04). A page spilled or a jump to either end leaves nothing seen in place.
             let seen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
             let kept = Set(ids)
+            // Not a page arriving or leaving (the first turn's `session-start` row moves into a
+            // waiting turn then), and not under a finger or a fling: those cut, with the reader's
+            // row held.
             let folds = loaded && foldSprings == 0 && !UIAccessibility.isReduceMotionEnabled
-                && seen.contains { !kept.contains($0) } && seen.contains { kept.contains($0) }
+                && !store.lastChangeWasReplay && !collectionView.isDragging && !collectionView.isDecelerating
+                && seen.contains { !kept.contains($0) && $0 != "session-start" } && seen.contains { kept.contains($0) }
+                && (seen.contains("session-start") ? kept.contains("session-start") : true)
             shownIDs = ids
             snapshotApplies += 1
             if folds {
@@ -1419,8 +1426,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.dataSource.apply(snapshot, animatingDifferences: true)
                 } completion: { [weak self] _ in
-                    guard let self else { return }
-                    self.foldSprings -= 1
+                    self?.foldSpringEnded()
                 }
             } else {
                 dataSource.apply(snapshot, animatingDifferences: false)
@@ -1559,18 +1565,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         } completion: { [weak self] _ in
             for cell in clipped { cell.clipsToBounds = false }
             guard let self else { return }
-            self.foldSprings -= 1
-            if self.foldSprings == 0 {
-                self.layout.springFrom = [:]
-                self.layout.holdsHeights = false
-                // A row that grew while its height was held (a running tool's output coming in
-                // under the spring) drew over the rows below, and nothing sized it again until its
-                // content next changed: every row on screen measures itself now.
-                for case let cell as ChatRowCell in self.collectionView.visibleCells {
-                    cell.known = nil
-                    cell.contentView.invalidateIntrinsicContentSize()
-                }
-            }
+            self.foldSpringEnded()
+        }
+    }
+
+    /// A spring over the rows ended (a tapped disclosure's, or a finished turn's fold): with none
+    /// left running, the layout lets go of the heights it held.
+    private func foldSpringEnded() {
+        foldSprings -= 1
+        guard foldSprings == 0 else { return }
+        layout.springFrom = [:]
+        layout.holdsHeights = false
+        // A row that grew while its height was held (a running tool's output coming in
+        // under the spring) drew over the rows below, and nothing sized it again until its
+        // content next changed: every row on screen measures itself now.
+        for case let cell as ChatRowCell in collectionView.visibleCells {
+            cell.known = nil
+            cell.contentView.invalidateIntrinsicContentSize()
         }
     }
 
