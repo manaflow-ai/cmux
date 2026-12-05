@@ -141,17 +141,9 @@ extension ShellModel {
             guard let workspace = store.workspace(id: id) else { return }
             if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
             store.markSeen(workspace.id)
-            tab = .workspaces
-            if !workspacesPath.isEmpty {
-                // A workspace page is up (this one, maybe on another tab, or another
-                // workspace's): build the stack again with this page. Replacing the
-                // shown page in place leaves the old one on screen while the app is
-                // in front (a link tapped in a chat).
-                workspacesPath = []
-                Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-            } else {
-                workspacesPath = [workspace]
-            }
+            // A workspace page may be up (this one, maybe on another tab, or another
+            // workspace's): it is built again with this page, in the same change.
+            present(workspace: workspace)
         case .workspaces:
             tab = .workspaces
             workspacesPath = []
