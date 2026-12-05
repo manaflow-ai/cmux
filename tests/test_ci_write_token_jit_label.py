@@ -47,7 +47,7 @@ EXCEPTIONS = {
     "machine-vault-e2e.yml": (1, "a macOS job (adds a macOS user as root): no GCP Linux JIT label can run it"),
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
-    "ios-e2e.yml": (1, "a macOS job (joins the tailnet as a fresh host): no GCP Linux JIT label can run it"),
+    "ios-e2e.yml": (2, "backend and macOS jobs both join the tailnet as a fresh host; self-hosted runners already run Tailscale (require-fresh-tailnet-host.sh)"),
     # #70115 marked these one-job macOS runs-on lines `# ephemeral-required`; a GCP Linux JIT label cannot run them.
     "ci-macos.yml": (1, "a macOS job whose last fallback is a hosted macOS 15 image (the SDK 15 Ghostty helper Xcode)"),
     "cmux-next-frame-pacing.yml": (1, "a macOS job (bench_memory.py uses sudo): no GCP Linux JIT label can run it"),
