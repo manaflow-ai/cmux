@@ -19,19 +19,19 @@
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent"
+            "value": "Agent AI"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent"
+            "value": "AI-agent"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent"
+            "value": "KI-Agent"
           }
         },
         "es": {
@@ -43,7 +43,7 @@
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent"
+            "value": "Agent IA"
           }
         },
         "it": {
@@ -73,13 +73,13 @@
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent"
+            "value": "KI-agent"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent"
+            "value": "Agent AI"
           }
         },
         "pt-BR": {

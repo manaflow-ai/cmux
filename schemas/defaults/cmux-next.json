@@ -1177,6 +1177,7 @@
     "setting.status.inferCommandBusyAfter": 3,
     "setting.status.runNotifyMinimumSeconds": 10,
     "setting.status.runNotifyWhenVisible": false,
+    "setting.tabs.agentTabGroups": true,
     "setting.tabs.barOrder": "aboveToolbar",
     "setting.tabs.barPosition": "top",
     "setting.tabs.commandDigits": "workspaces",
