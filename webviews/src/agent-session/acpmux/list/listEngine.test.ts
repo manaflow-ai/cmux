@@ -3221,6 +3221,91 @@ describe("a jump to a row its commit draws (a rail jump to history just read)", 
     expect(rig.scroller.scrollTop).toBe(30 * 58);
   });
 
+  describe("a landing on the first loaded row, with room held above it for older history", () => {
+    // Rows 100 to 199 of a chat of 200 prompts: the room above them is for the hundred before.
+    // A row draws 16 px under its top, so one asked UNDER px under the view's top is drawn LANDS px down.
+    const LANDS = UNDER + 16;
+    const landed = () => {
+      const rig = makeRig({ rows: makeRows(100, 100), loadsOlder: true, promptCount: 200 });
+      rig.render();
+      const room = rig.frame.older.room;
+      expect(room).toBeGreaterThan(UNDER);
+      rig.engine.scrollToRow("row-100", UNDER, 0, undefined, true);
+      rig.render();
+      return { rig, room };
+    };
+
+    test("the row lands at its place at once, the view that far into the room, and stays when older rows land", () => {
+      const { rig, room } = landed();
+      // The other 19 px of the landing are the room's.
+      expect(rig.screenY("row-100")).toBe(LANDS);
+      expect(rig.scroller.scrollTop).toBe(room - UNDER);
+      for (let frame = 0; frame < 10; frame += 1) rig.advance(16);
+      expect(rig.screenY("row-100")).toBe(LANDS);
+      rig.update({ rows: makeRows(130, 70) });
+      expect(rig.screenY("row-100")).toBe(LANDS);
+      // The rows' top is the floor again: a scroll up stops at the first loaded row.
+      rig.scroll(-30 * 58 - 400);
+      expect(rig.screenY("row-70")).toBe(16);
+    });
+
+    test("an aimed jump lands there too, in the commit that brings the row", () => {
+      const rig = makeRig({ rows: makeRows(100, 1000), loadsOlder: true, promptCount: 1100 });
+      rig.render();
+      rig.update({ rows: makeRows(100, 400), loadsNewer: true }, () => rig.engine.aimRow("row-400", UNDER));
+      expect(rig.frame.older.room).toBeGreaterThan(UNDER);
+      expect(rig.screenY("row-400")).toBe(LANDS);
+      rig.update({ rows: makeRows(130, 370) });
+      expect(rig.screenY("row-400")).toBe(LANDS);
+    });
+
+    test("the reader's wheel up there moves nothing, and a move down gives the room back px by px", () => {
+      const { rig, room } = landed();
+      rig.scroll(-40);
+      expect(rig.screenY("row-100")).toBe(LANDS);
+      // 5 px down: the view is 14 px in the room, and a wheel up stops there, not 19 px in.
+      rig.scroll(5);
+      expect(rig.screenY("row-100")).toBe(LANDS - 5);
+      rig.scroll(-40);
+      expect(rig.screenY("row-100")).toBe(LANDS - 5);
+      // Down among the rows and back up: the first loaded row is where the scroll stops.
+      rig.scroll(300);
+      rig.scroll(-900);
+      expect(rig.scroller.scrollTop).toBe(room);
+      expect(rig.screenY("row-100")).toBe(16);
+    });
+
+    test("a glide from there starts where the view is: no step to the rows' top first", () => {
+      const { rig, room } = landed();
+      const from = rig.scroller.scrollTop;
+      expect(from).toBe(room - UNDER);
+      rig.engine.scrollToRow("row-103", UNDER, 0, GLIDE);
+      rig.render();
+      const tops: number[] = [];
+      for (let frame = 0; frame < 6; frame += 1) {
+        rig.advance(16, true);
+        tops.push(rig.scroller.scrollTop);
+      }
+      // Each frame goes on from the one before: the first is not a 19 px step to the rows' top with
+      // frames that stand still after it.
+      expect(tops[0]!).toBeLessThan(room);
+      for (let frame = 1; frame < tops.length; frame += 1) expect(tops[frame]!).toBeGreaterThan(tops[frame - 1]!);
+      for (let frame = 0; frame < 60; frame += 1) rig.advance(16, true);
+      expect(rig.screenY("row-103")).toBe(LANDS);
+      // The glide left the room: its edge is the floor again.
+      rig.scroll(-900);
+      expect(rig.scroller.scrollTop).toBe(room);
+    });
+
+    test("a jump that is no landing cuts to the rows' top, as before", () => {
+      const { rig, room } = landed();
+      rig.engine.scrollToRow("row-100", UNDER);
+      rig.render();
+      expect(rig.scroller.scrollTop).toBe(room);
+      expect(rig.screenY("row-100")).toBe(16);
+    });
+  });
+
   test("a jump to a held row at the content's top stays there too, when asked to", () => {
     const rig = makeRig({ rows: makeRows(100, 400), loadsOlder: true });
     rig.render();
