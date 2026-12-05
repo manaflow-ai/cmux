@@ -40,6 +40,20 @@ struct AccountDeletionClientTests {
         }
     }
 
+    /// The account Worker answers once it has accepted the deletion; everything else runs after the answer.
+    @Test func deleteAccountMapsScheduledResponse() async throws {
+        let client = AccountDeletionClient(apiBaseURL: "https://cmux.test") { request in
+            (
+                Data(#"{"ok":true,"deletionScheduled":true,"jobId":"0123456789ab","destroyedVms":0}"#.utf8),
+                HTTPURLResponse(url: request.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!
+            )
+        }
+
+        let result = try await client.deleteAccount(accessToken: "access-token", refreshToken: "refresh-token")
+
+        #expect(result == .scheduled)
+    }
+
     @Test func deleteAccountMapsCleanupIncompleteAcceptedResponse() async throws {
         let client = AccountDeletionClient(apiBaseURL: "https://cmux.test") { request in
             (

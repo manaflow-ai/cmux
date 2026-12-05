@@ -687,7 +687,9 @@ public final class CmuxMobileAuthModel {
     /// `purgeServiceData` first (the mobile service forgets this account's
     /// devices, push tokens and preferences, PROTOCOL.md `DELETE /v1/me`),
     /// then the Stack account through cmux's account deletion, as in the main
-    /// cmux app, then a local sign-out.
+    /// cmux app, then a local sign-out. The account Worker answers once it has
+    /// accepted the deletion (the account is blocked from then on) and deletes
+    /// everything in the seconds after, so the sign-out does not wait for it.
     public func deleteAccount(purgeServiceData: (@MainActor () async throws -> Void)?) async throws {
         if isMock {
             await signOut()
@@ -704,7 +706,12 @@ public final class CmuxMobileAuthModel {
         }
         do {
             let result = try await coordinator.deleteAccount()
-            authModelLog.info("account deleted (\(result == .completed ? "complete" : "cleanup pending", privacy: .public))")
+            let outcome = switch result {
+            case .scheduled: "accepted, deleting"
+            case .completed: "complete"
+            case .completedWithIncompleteServerCleanup: "cleanup pending"
+            }
+            authModelLog.info("account deletion \(outcome, privacy: .public)")
         } catch let error as AccountDeletionRequestError {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
             switch error {
