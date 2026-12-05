@@ -598,6 +598,22 @@ final class LongTextLayout: @unchecked Sendable {
         _ = applyPending()
     }
 
+    /// cmux (CMUX-2276): measured blocks the cache dropped, cached again off main (a thread copy's draw measures nothing
+    /// on main, `TiledBubble.drawWhole`), each once while in flight. The layout is published when they are all cached, so
+    /// the copy draws them; not when the cache dropped one again meanwhile (no draw, cache, publish loop).
+    func recache(blocks: [Int]) {
+        lock.lock()
+        let todo = blocks.filter { (exact[checked: $0] ?? false) && !inFlight.contains($0) }
+        for b in todo { inFlight.insert(b) }
+        lock.unlock()
+        guard !todo.isEmpty else { return }
+        LongTextLayout.measureQueue.addOperation { [weak self] in
+            guard let self, !self.retired else { return }
+            for b in todo { _ = self.blockLayout(b) } // report: no longer in flight
+            if todo.allSatisfy({ self.cachedBlockLayout($0) != nil }) { LongTextCenter.schedule(self) }
+        }
+    }
+
     func report(_ b: Int, _ n: Int) {
         lock.lock()
         inFlight.remove(b)
@@ -825,6 +841,14 @@ final class LongTextStore: @unchecked Sendable {
     private var lineageSerial = 0
     static let maxIndexes = 12
     static let syncBytes = 512 << 10
+    /// cmux: the queue a text's scan runs on, off the caller's thread, whatever its size (nil: the rule above, texts past
+    /// `syncBytes` on a global queue). Per text, so a test holds only its own text's scan and other suites in the process
+    /// are untouched (HomeLongThreadRootTests, CMUX-2276).
+    var scanOffMain: (String) -> DispatchQueue? {
+        get { lock.lock(); defer { lock.unlock() }; return scanRoute }
+        set { lock.lock(); scanRoute = newValue; lock.unlock() }
+    }
+    private var scanRoute: (String) -> DispatchQueue? = { _ in nil }
 
     func size(_ text: String, width: CGFloat) -> CGSize { layout(text, width: width).size }
     /// The row size of a message's long text part: folded (LongTextFold) or full.
@@ -946,7 +970,8 @@ final class LongTextStore: @unchecked Sendable {
             lineageSerial += 1
             let lineage = lineageSerial
             LongTextStats.indexBuilds += 1
-            if p.count <= LongTextStore.syncBytes {
+            let held = scanOffMain(t)
+            if held == nil, p.count <= LongTextStore.syncBytes {
                 let i = LongTextIndex.build(t, lineage: lineage)
                 register(i, addr: addr, print: pr, head: hd, replacing: nil)
                 return i
@@ -954,7 +979,7 @@ final class LongTextStore: @unchecked Sendable {
             // Large: a placeholder (estimated height, no tiles) until the scan finishes off main.
             let ph = LongTextIndex.placeholder(t, lineage: lineage)
             register(ph, addr: addr, print: pr, head: hd, replacing: nil)
-            DispatchQueue.global(qos: .userInitiated).async {
+            (held ?? .global(qos: .userInitiated)).async {
                 let i = LongTextIndex.build(t, lineage: lineage)
                 LongTextCenter.scheduleReplace(lineage: lineage) {
                     self.register(i, addr: addr, print: pr, head: hd, replacing: ph)

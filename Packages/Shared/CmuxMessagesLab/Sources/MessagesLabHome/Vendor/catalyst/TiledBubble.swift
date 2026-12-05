@@ -60,6 +60,92 @@ enum TiledBubble {
         }
     }
 
+    /// cmux (CMUX-2276): a long text row's lines drawn into one context, as its live cell shows them in tiles
+    /// (`TiledBody.update`): folded, the first and last 40 lines with the "Show all N lines" band between them;
+    /// expanded, every line and the "Show less" band. A copy of the row drawn once (`RowDraw.drawStatic`: the thread
+    /// view's row) drew the balloon only. Only the lines under the context's clip and in `visible` (the rows a viewer
+    /// can reach soon; nil: all) are drawn, and nothing is measured here (this runs in a canvas's draw, on main): a block
+    /// not measured yet is asked of the measure queue (`require`, which skips one in flight), one measured but no longer
+    /// cached is measured again off main and its layout published (`LongTextCenter`), and the copy is drawn again on the
+    /// publish (`MessagesWindowView.redrawThreadLongText`). As `TiledBody.update`, a block draws only its exact line count.
+    static func drawWhole(_ spec: RowSpec, row p: PartRow, body: CGRect, in ctx: CGContext, visible: ClosedRange<CGFloat>? = nil) {
+        guard case let .text(t, _) = p.part else { return }
+        let layout = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
+        guard layout.index.ready, layout.blockCount > 0 else { return }
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        let total = layout.totalLines
+        let folded = LongTextFold.isFolded(p.ref.messageId, layout)
+        // Segments as TiledBody.update: lines shown at a display offset, each in its clip (the live cell's layers).
+        var segments: [(lines: Range<Int>, shift: CGFloat, clip: CGRect)] = [(0..<total, 0, .infinite)]
+        if folded {
+            let headH = CGFloat(LongTextFold.headLines) * lh
+            let tailFirst = LongTextFold.tailFirst(total) // never above total
+            let tailTop = textTop + headH + LongTextFold.bandHeight
+            segments = [(LongTextFold.head(total), 0, CGRect(x: body.minX, y: body.minY, width: body.width, height: textTop + headH - body.minY)),
+                        (tailFirst..<total, CGFloat(LongTextFold.headLines - tailFirst) * lh + LongTextFold.bandHeight,
+                         CGRect(x: body.minX, y: tailTop, width: body.width, height: max(0, body.maxY - tailTop)))]
+        }
+        var shown = ctx.boundingBoxOfClipPath
+        if let visible { shown = shown.intersection(CGRect(x: shown.minX, y: visible.lowerBound, width: shown.width, height: visible.upperBound - visible.lowerBound)) }
+        guard !shown.isNull, !shown.isEmpty else { return }
+        let n = linesPerTile
+        var evicted: [Int] = []
+        for seg in segments where !seg.lines.isEmpty {
+            var unmeasured: [Int] = []
+            func segLine(_ y: CGFloat) -> Int { CrashGuard.int(floor((y - seg.shift - textTop) / lh), in: CrashGuard.countRange) } // no trap on NaN
+            let a = max(seg.lines.lowerBound, segLine(shown.minY - overflow)), b = min(seg.lines.upperBound, segLine(shown.maxY + overflow) + 1)
+            guard a < b else { continue }
+            ctx.saveGState()
+            if !seg.clip.isInfinite { ctx.clip(to: seg.clip) }
+            var blk = layout.block(containingLine: a)
+            while blk < layout.blockCount {
+                let first = layout.firstLine(ofBlock: blk)
+                if first >= b { break }
+                guard layout.isExact(blk), let bl = layout.cachedBlockLayout(blk) else {
+                    if !layout.isExact(blk) { unmeasured.append(blk) } else { evicted.append(blk) }
+                    blk += 1
+                    continue
+                }
+                let count = min(bl.lineCount, layout.lines(ofBlock: blk))
+                for c in 0..<((count + n - 1) / n) {
+                    let line = first + c * n
+                    guard line + n > a, line < b else { continue }
+                    ctx.saveGState()
+                    ctx.translateBy(x: body.minX, y: 0)
+                    draw(bl, chunk: c, outgoing: p.outgoing, in: ctx, top: textTop + seg.shift + CGFloat(line) * lh - overflow)
+                    ctx.restoreGState()
+                }
+                blk += 1
+            }
+            ctx.restoreGState()
+            // Off main: this segment's unmeasured blocks (only those: a folded text's head and tail, not the lines between)
+            // report their counts when measured, a publish that draws the copy again.
+            if let lo = unmeasured.first, let hi = unmeasured.last { layout.require(blocks: lo..<(hi + 1)) }
+        }
+        // Measured blocks the cache dropped are cached again off main, then published (the blocks a reachable range holds
+        // are fewer than the cache keeps, so a draw does not evict what it asks for).
+        layout.recache(blocks: evicted)
+        // The band (it waits for the scan, as the live cell's: its label counts the lines).
+        if let band = wholeBand(spec, row: p, body: body) {
+            TiledBody.drawBand(band.folded ? LongTextFold.label(layout.index.hardLines) : LongTextFold.lessLabel, outgoing: p.outgoing,
+                               in: ctx, at: band.rect.origin)
+        }
+    }
+
+    /// cmux (CMUX-2276): where `drawWhole` draws the band, in the row's coordinates (as `body`): "Show all N lines" under
+    /// a folded text's head (`folded`), "Show less" under an expanded one. nil: no band (no scan yet, or too short to fold).
+    static func wholeBand(_ spec: RowSpec, row p: PartRow, body: CGRect) -> (rect: CGRect, folded: Bool)? {
+        guard case let .text(t, _) = p.part else { return nil }
+        let layout = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
+        guard layout.index.ready, layout.blockCount > 0 else { return nil }
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        if LongTextFold.isFolded(p.ref.messageId, layout) {
+            return (CGRect(x: body.minX, y: textTop + CGFloat(LongTextFold.headLines) * lh, width: body.width, height: LongTextFold.bandHeight), true)
+        }
+        guard LongTextFold.isFoldable(layout) else { return nil }
+        return (CGRect(x: body.minX, y: textTop + CGFloat(layout.totalLines) * lh, width: body.width, height: LongTextFold.bandHeight), false)
+    }
+
     /// The cache key of tile `chunk` of block `b`.
     static func tileKey(_ layout: LongTextLayout, block b: Int, chunk: Int, outgoing: Bool, scale: CGFloat, palette: Int) -> TileCache.Key {
         let k = layout.key(b)
@@ -354,22 +440,28 @@ final class TiledBody {
     var bandShown: Bool { !band.isHidden && (folded || lessBand) }
     private func drawBand(_ label: String, _ p: PartRow, scale s: CGFloat) {
         bandLabel = label
-        let lh = Fixture.lineHeight
         let key = "\(label)|\(p.outgoing)|\(body.width)|\(s)|\(Fixture.paletteGeneration)"
         guard key != bandKey else { return }
         bandKey = key
         if let img = TiledBody.bandImages[key] { band.contentsScale = s; band.contents = img; return }
         defer { if let raw = band.contents, CFGetTypeID(raw as AnyObject) == CGImage.typeID { TiledBody.bandImages[key] = unsafeDowncast(raw as AnyObject, to: CGImage.self); if TiledBody.bandImages.count > 64 { TiledBody.bandImages.removeAll() } } }
-        let font = HomeFonts.system(ofSize: Fixture.bodyFont.pointSize, weight: .semibold)
-        let color = p.outgoing ? Fixture.outgoingText : Fixture.incomingLink // cmux: themed link tint
-        let rule = (p.outgoing ? Fixture.outgoingText : Fixture.incomingText).withAlphaComponent(0.25)
         Reclaimer.release(band.contents)
         band.contentsScale = s
         band.contents = WideBitmap.make(size: bandRect.size, scale: s, opaque: false) { ctx in
-            rule.setFill()
-            ctx.fill(CGRect(x: Fixture.bubblePadX, y: lh - 0.5, width: 18, height: 1))
-            TextDraw.line(label, font: font, color: color, x: Fixture.bubblePadX + 26, baseline: lh + 4.5, in: ctx)
+            TiledBody.drawBand(label, outgoing: p.outgoing, in: ctx, at: .zero)
         }
+    }
+
+    /// The band's rule and label, the band's top left at `origin` (its layer's bitmap, and a copy of the row drawn whole:
+    /// `TiledBubble.drawWhole`).
+    static func drawBand(_ label: String, outgoing: Bool, in ctx: CGContext, at origin: CGPoint) {
+        let lh = Fixture.lineHeight
+        let font = HomeFonts.system(ofSize: Fixture.bodyFont.pointSize, weight: .semibold)
+        let color = outgoing ? Fixture.outgoingText : Fixture.incomingLink // cmux: themed link tint
+        let rule = (outgoing ? Fixture.outgoingText : Fixture.incomingText).withAlphaComponent(0.25)
+        ctx.setFillColor(rule.cgColor)
+        ctx.fill(CGRect(x: origin.x + Fixture.bubblePadX, y: origin.y + lh - 0.5, width: 18, height: 1))
+        TextDraw.line(label, font: font, color: color, x: origin.x + Fixture.bubblePadX + 26, baseline: origin.y + lh + 4.5, in: ctx)
     }
 
     /// Tiles for the viewport plus one screen each way; measurement 3 screens each way.
