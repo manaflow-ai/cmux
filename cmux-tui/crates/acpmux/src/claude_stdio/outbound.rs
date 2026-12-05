@@ -716,7 +716,7 @@ fn deny_message(result: Option<&Value>) -> String {
         .to_owned()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod deny_message_tests {
     use super::deny_message;
     use serde_json::json;
