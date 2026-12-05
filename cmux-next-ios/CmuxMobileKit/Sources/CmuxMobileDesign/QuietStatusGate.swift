@@ -59,8 +59,10 @@ public final class QuietStatusGate {
 /// ("Connecting…", "Reconnecting…") shows only once the link has been down for ``delay``; a link
 /// back within it shows nothing, not even "Connected". What does not wait: a hard failure (the Mac
 /// offline or signed out, a refusal) and a send the person is waiting on. A page's top toast (a
-/// terminal's or a chat's connection line, ``QuietStatusGate`` with this delay) waits the same: a
-/// blip shows nothing anywhere, and a longer outage says so everywhere at once.
+/// terminal's or a chat's connection line, ``QuietStatusGate`` with this delay) waits the same when
+/// it carries Retry: a blip shows nothing anywhere. A state with nothing to tap still waits the
+/// shared quiet bound (``QuietStatusGate/threshold``; docs/handbook/
+/// connection-state-with-no-action-or-bound.md in cmuxterm-hq).
 public enum LinkNoticeGrace {
     /// About 3-4 s: past a Mac app restart's 2-3 s relink.
     public static let delay: Duration = .milliseconds(3500)

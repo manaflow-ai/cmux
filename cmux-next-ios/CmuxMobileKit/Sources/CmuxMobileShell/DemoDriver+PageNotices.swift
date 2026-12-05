@@ -13,9 +13,10 @@ import Foundation
 /// - `page-notice-terminal-offline`: the same tab with its Mac offline ("Demo Mac is offline ·
 ///   Retry", no spinner);
 /// - `page-notice-agent`: the Claude tab with a turn, its Mac lost 1 s in ("Connecting to Demo
-///   Mac…" past the link's grace), back `CMUX_MOBILE_DEMO_RECONNECT_SECONDS` (default 20) after;
-/// - `page-notice-agent-error`: the Claude tab's send refused ("Couldn't reach Demo Mac. Your
-///   message is still in the composer."), until it is dismissed.
+///   Mac… · Retry" past the link's grace), back on Retry or `CMUX_MOBILE_DEMO_RECONNECT_SECONDS`
+///   (default 20) after;
+/// - `page-notice-agent-error`: the Claude tab's send not sent, in the app's words
+///   (``AgentChatStore/unreachableNotSentReason(macName:seconds:)``), until it is dismissed.
 ///
 /// The connection lines wait the link's grace (``LinkNoticeGrace/delay``, 3.5 s) from the drop. With
 /// `CMUX_MOBILE_DEMO_DROP_AT` (seconds since 1970) the link drops at that instant, not as soon as the
@@ -50,7 +51,10 @@ extension DemoDriver {
             AgentSessionDirectory.shared.makeSource = { summary in
                 var summary = summary
                 summary.macName = "Demo Mac"
-                return DroppingAgentSource(summary: summary, downAfter: 1, downAt: Self.dropAt, backAfter: back ?? 20)
+                let source = DroppingAgentSource(summary: summary, downAfter: 1, downAt: Self.dropAt, backAfter: back ?? 20)
+                // The toast's Retry, as the live link's redial: the Mac comes back.
+                AgentSessionDirectory.shared.reconnect = { [weak source] _ in source?.comeBack() }
+                return source
             }
         }
         shell.store.requestOpen(tabID: tabID, in: "ws-cmux")
@@ -72,7 +76,7 @@ extension DemoDriver {
             model.demoConnection(.attached)
         case "page-notice-agent-error":
             guard let store = AgentSessionDirectory.shared.existingStore(id: tabID, macID: workspace.macID) else { return }
-            store.clientError = "Couldn't reach Demo Mac. Your message is still in the composer."
+            store.clientError = AgentChatStore.unreachableNotSentReason(macName: "Demo Mac", seconds: 10)
         default:
             break
         }
@@ -80,8 +84,8 @@ extension DemoDriver {
 }
 
 /// A chat with one finished turn whose Mac drops `downAfter` seconds in (at `downAt` when given)
-/// and comes back `backAfter` seconds later (demo pacing, not synchronization). Sends while away
-/// come back.
+/// and comes back `backAfter` seconds later (demo pacing, not synchronization), or at once on Retry
+/// (``comeBack()``). Sends while away come back.
 @MainActor
 final class DroppingAgentSource: AgentSessionSource {
     let summary: AgentSessionSummary
@@ -115,6 +119,11 @@ final class DroppingAgentSource: AgentSessionSource {
             continuation.yield(.status(.idle))
         }
         return stream
+    }
+
+    /// The Mac is back (the toast's Retry, as the live link's redial).
+    func comeBack() {
+        for continuation in continuations { continuation.yield(.status(.idle)) }
     }
 
     func send(_ intent: AgentClientIntent) {

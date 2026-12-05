@@ -15,7 +15,7 @@ import Testing
 
     private func makeModel(delay: Duration = .zero) -> TerminalModel {
         TerminalModel(session: TerminalShowsCacheTests.Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
-                      quietStatus: QuietStatusGate(delay: delay))
+                      quietStatus: QuietStatusGate(delay: delay), linkGrace: QuietStatusGate(delay: delay))
     }
 
     @Test func anAttachedTerminalSaysNothing() {
@@ -49,15 +49,31 @@ import Testing
     /// show nothing". The page's line waits the link's grace (``LinkNoticeGrace/delay``), as the
     /// Workspaces toast does, not the 10 s quiet bound it waited before: an outage shorter than it
     /// says nothing.
+    /// Without Retry the line is a state the person can do nothing about, so it waits the shared
+    /// quiet bound instead (docs/handbook/connection-state-with-no-action-or-bound.md in cmuxterm-hq).
     @Test func theLineWaitsTheLinksGrace() {
         let model = TerminalModel(session: TerminalShowsCacheTests.Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh")
-        #expect(model.quietStatus.delay == LinkNoticeGrace.delay)
+        #expect(model.linkGrace.delay == LinkNoticeGrace.delay)
+        #expect(model.quietStatus.delay == QuietStatusGate.threshold, "with nothing to tap: the shared bound")
         #expect(LinkNoticeGrace.delay >= .seconds(3) && LinkNoticeGrace.delay <= .seconds(4), "about 3-4 s")
+        model.reconnect = {}
         model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Demo Mac")))
         #expect(model.pageNotice == nil, "nothing the moment the link drops")
         model.ingest(.connection(.offline(mac: "Demo Mac")))
         #expect(model.pageNotice == nil, "an offline Mac waits the same grace")
+    }
+
+    /// The gate follows Retry: with it, the link's grace; with nothing to tap, the shared bound.
+    @Test func withoutRetryTheLineWaitsTheSharedBound() {
+        let model = TerminalModel(session: TerminalShowsCacheTests.Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
+                                  quietStatus: QuietStatusGate(delay: QuietStatusGate.threshold), linkGrace: QuietStatusGate(delay: .zero))
+        model.ingest(.connection(.attached))
+        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
+        #expect(model.pageNotice == nil, "no Retry: the shared bound")
+        model.reconnect = {}
+        #expect(model.pageNotice?.state.text == "Reconnecting to Demo Mac…", "with Retry: the link's grace (zero here)")
+        #expect(model.pageNotice?.state.actionID == "terminal.retry")
     }
 
     @Test func anEndedShellOffersRestartShellHere() async throws {

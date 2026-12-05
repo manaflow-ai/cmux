@@ -10,13 +10,18 @@ extension AgentChatStore {
     /// What the chat's top toast says, or nil: a send the Mac refused or that did not go
     /// (``clientError``, at once: the person is waiting on it; its draft is back in the composer,
     /// so Send retries it, and a dismissal clears it), else the connection's quiet line
-    /// (``connectionLine``, after the link's grace, ``LinkNoticeGrace/delay``).
+    /// (``connectionLine``): "Connecting to {Mac}…" with Retry (``reconnect``) after the link's grace
+    /// (``LinkNoticeGrace/delay``), as a terminal's line has; "Updating…" with nothing to tap.
     public var pageNotice: PageNotice? {
         if let error = clientError {
             return PageNotice(.page(error, symbol: "exclamationmark.circle", id: "agentChat.clientError"),
                               dismiss: { [weak self] in self?.clientError = nil })
         }
         guard let line = connectionLine else { return nil }
+        if summary.status == .disconnected, let retry = reconnect {
+            return PageNotice(.page(line, spinner: true, id: "agentChat.connectionLine", action: (title: nil, id: "agentChat.retry")),
+                              action: { retry() })
+        }
         return PageNotice(.page(line, spinner: true, id: "agentChat.connectionLine"))
     }
 }
