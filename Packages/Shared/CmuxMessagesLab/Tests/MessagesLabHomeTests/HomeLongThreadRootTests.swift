@@ -430,14 +430,21 @@ import Testing
         return rows
     }
 
-    /// Frames until the tile queue has drawn the transcript's visible tiles (an offscreen window has no display link).
+    /// Before a window-server capture: the in-process work lands (the measure and tile queues, then their completions on
+    /// main), then the window server composites the committed layers.
     private func settle(_ r: HomeChatRig) async throws {
         await drain(r)
         for _ in 0..<4 {
-            // The tiles drawn off main land on main (their completions): the queue finishes, then main runs them.
             TiledBubble.tileQueue.waitUntilAllOperationsAreFinished()
             for _ in 0..<4 { await Task.yield(); r.frame() }
             await drain(r)
+        }
+        for _ in 0..<6 {
+            r.frame()
+            // Justification: the window server composites the window out of process and gives a test no completion
+            // event; a bounded wait lets it show the last commit (window-server shots only; without it the capture
+            // raced the backdrop's blur on the GUI host).
+            try await Task.sleep(for: .milliseconds(100))
         }
     }
 
