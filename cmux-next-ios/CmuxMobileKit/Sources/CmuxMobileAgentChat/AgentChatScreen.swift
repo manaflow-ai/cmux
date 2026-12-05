@@ -501,6 +501,9 @@ public struct AgentChatScreen: View {
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
         AgentChatTranscript(store: store, surface: surface, placement: .owned)
             .background(CmuxMobileChatBackdrop())
+            // A failed send and the connection's line: the top toast, under the bar (a workspace
+            // tab's chat shows them in the workspace's toast, `WorkspaceScreen`).
+            .overlay(alignment: .top) { AgentChatPageNotice(store: store) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
     }
@@ -765,29 +768,6 @@ struct AgentChatLoadingState: View {
     }
 }
 
-/// Kept rows show while the chat is away from the Mac or catches up with it; after
-/// ``QuietStatusGate/threshold`` one quiet line by the composer says so
-/// (``AgentChatStore/connectionLine``). Never a pill over the rows.
-struct AgentChatConnectionLine: View {
-    let store: AgentChatStore
-
-    var body: some View {
-        if let line = store.connectionLine {
-            HStack(spacing: 6) {
-                CmuxSpinner(.inline, role: store.summary.status == .disconnected ? .connecting : .inline)
-                Text(verbatim: line)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .accessibilityIdentifier("agentChat.connectionLine")
-            .allowsHitTesting(false)
-            .transition(.opacity)
-        }
-    }
-}
-
 /// The jump-to-bottom circle (SPEC 6.5): the arrow alone, whatever the agent is doing. The
 /// transcript's own working row already shows a running turn, so a spinner badge on the circle
 /// said it twice (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners as
@@ -852,23 +832,8 @@ public struct AgentChatBottomStack: View {
             // The composer is offered the stack's room less what shows over it, as a height
             // (`BottomStackColumn`); nothing the stack draws comes back into its own layout.
             BottomStackColumn(room: surface.stackRoom, spacing: 12) {
-                if let error = store.clientError {
-                    // One symbol, no Retry: the draft is back in the composer, so Send retries it.
-                    Button {
-                        withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.clientError = nil }
-                    } label: {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                    }
-                    .buttonStyle(.cmuxPressFillCapsule)
-                    .glassEffect(.regular, in: .capsule)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
-                    .accessibilityHint("Dismiss")
-                }
-                AgentChatConnectionLine(store: store)
+                // A failed send and the connection's line are the page's top toast
+                // (``AgentChatStore/pageNotice``), never here: the composer keeps its height.
                 if !store.queue.isEmpty {
                     QueuedPromptsView(store: store, text: $surface.text)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
