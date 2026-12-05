@@ -49,15 +49,15 @@ def git(cwd: Path, *args: str, env: dict[str, str] | None = None, data: bytes | 
                           env=env).stdout
 
 
-def fetches(trace: Path) -> int:
-    """The `git fetch` processes a GIT_TRACE2_EVENT file records."""
+def git_commands(trace: Path, name: str) -> int:
+    """Count invocations of a Git subcommand recorded in a GIT_TRACE2_EVENT file."""
     count = 0
     if not trace.exists():
         return 0
     for line in trace.read_text().splitlines():
         event = json.loads(line)
         # cmd_name, not argv: git's lazy fetch is `git -c fetch.negotiationAlgorithm=noop fetch ...`.
-        if event.get("event") == "cmd_name" and event.get("name") == "fetch":
+        if event.get("event") == "cmd_name" and event.get("name") == name:
             count += 1
     return count
 
@@ -110,7 +110,7 @@ class GitBatchPrefetchTest(unittest.TestCase):
         trace = clone.with_suffix(".trace")
         ids: dict[str, str] = {}
         found = git_batch.cat_file(clone, self.specs, env={**os.environ, "GIT_TRACE2_EVENT": str(trace)}, ids=ids)
-        self.assertEqual(fetches(trace), 1, "every missing blob in one fetch")
+        self.assertEqual(git_commands(trace, "fetch"), 1, "every missing blob in one fetch")
         self.assertEqual(self.missing(clone), 0)
         for name, text in FILES.items():
             self.assertEqual(found[f"HEAD:{name}"], text.encode())
@@ -120,7 +120,7 @@ class GitBatchPrefetchTest(unittest.TestCase):
 
         again = clone.with_suffix(".again.trace")
         git_batch.cat_file(clone, self.specs, env={**os.environ, "GIT_TRACE2_EVENT": str(again)})
-        self.assertEqual(fetches(again), 0, "a warm clone fetches nothing")
+        self.assertEqual(git_commands(again, "fetch"), 0, "a warm clone fetches nothing")
 
     def test_plain_batch_fetches_blob_by_blob(self):
         """The control: what cat_file did before, one fetch per missing blob, so the count above means something."""
@@ -128,7 +128,7 @@ class GitBatchPrefetchTest(unittest.TestCase):
         trace = self.root / "plain.trace"
         git(clone, "cat-file", "--batch", env={**os.environ, "GIT_TRACE2_EVENT": str(trace)},
             data="".join(f"{spec}\n" for spec in self.specs).encode())
-        self.assertEqual(fetches(trace), len(FILES))
+        self.assertEqual(git_commands(trace, "fetch"), len(FILES))
 
     def test_failed_prefetch_falls_through(self):
         """A prefetch that cannot fetch (the remote is gone) leaves cat_file's answer to the plain read."""
@@ -174,11 +174,19 @@ class GitBatchPrefetchTest(unittest.TestCase):
         the reread by id gets it."""
         if not git_batch.honors_no_lazy_fetch():
             self.skipTest("git older than 2.44 has no GIT_NO_LAZY_FETCH; cat_file reads as before")
+        self.assert_by_id_prefetch()
+
+    def test_reading_by_blob_id_still_fetches_in_one_fetch_on_an_old_git(self):
+        self.old_git()
+        self.assert_by_id_prefetch()
+
+    def assert_by_id_prefetch(self):
         self.by_id()
         clone = self.clone("by-id")
         trace = self.root / "by-id.trace"
         found = git_batch.cat_file(clone, self.specs, env={**os.environ, "GIT_TRACE2_EVENT": str(trace)})
-        self.assertEqual(fetches(trace), 1, "every missing blob in one fetch")
+        self.assertEqual(git_commands(trace, "ls-tree"), 1, "prefetch reuses the listing used to read by ID")
+        self.assertEqual(git_commands(trace, "fetch"), 1, "every missing blob in one fetch")
         for name, text in FILES.items():
             self.assertEqual(found[f"HEAD:{name}"], text.encode())
         self.assertIsNone(found["HEAD:no/such/file"])
