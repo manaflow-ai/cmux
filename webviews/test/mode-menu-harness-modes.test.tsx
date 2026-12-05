@@ -177,6 +177,7 @@ test("a Claude chat's menu is Claude Code's own Mode menu, in its order, with it
     { name: "Bypass permissions", description: "Accepts all permissions", key: "5", badge: "" },
   ]);
   expect(rows().find((row) => row.checked)?.name).toBe("Bypass permissions");
+  expect(text(host.querySelector(".acpmux-access-trigger .acpmux-mode-text"))).toBe("Bypass permissions");
   const all = dom.window.document.body.textContent ?? "";
   expect(all).not.toContain("Normal");
   expect(all).not.toContain("Full access");
