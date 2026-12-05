@@ -282,8 +282,9 @@ public final class ListPullToRefresh {
             }
             return
         }
-        // Still springing into the slot: the spring ends it when the rows are at rest.
-        if case .settle = motion?.kind { return }
+        // Still springing into the slot: the spring ends it once the rows are within a point of the
+        // slot (Mail's rows are too, 0.6 s after the lift; the close carries on from where they are).
+        if case .settle = motion?.kind, abs(held - Self.slotHeight) >= 1 { return }
         end()
     }
 
@@ -458,6 +459,12 @@ public final class ListPullToRefresh {
         self.motion = motion
         if motion.frames <= 3 { trace("F", scrollView) }
         layout(scrollView, distance: distance(scrollView))
+        // A refresh whose hold is up and whose work is done waits only for the rows to be within a
+        // point of the slot.
+        if !done, case .settle = motion.kind, isRefreshing, workDone, endWait == nil,
+           abs(held - motion.toHeld) < 1 {
+            return waitToEnd()
+        }
         guard done else { return }
         trace("S\(motion.frames)", scrollView)
         stopMotion()
