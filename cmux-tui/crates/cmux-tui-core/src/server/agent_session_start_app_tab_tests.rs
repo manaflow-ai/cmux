@@ -248,3 +248,42 @@ fn an_app_tab_start_refuses_cloud_only_params() {
         "cwd":cwd,"app_host":"registry:x"}));
     assert_code(&bad, "agent_session.bad_request");
 }
+
+/// The agent-home folder a start makes for a workspace with no folder carries the made-by-cmux
+/// marker, as the app's `AgentHome.made` writes it, so acpmux trusts it by construction: without
+/// it the phone's first prompt in such a workspace was refused as an untrusted folder. A folder
+/// already there without one gets it; one already there is kept; a symlink gets none.
+#[test]
+fn an_agent_home_folder_the_start_makes_is_marked_as_made_by_cmux() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let marker = acpmux::trust::AGENT_HOME_MARKER;
+    let base = PathBuf::from(folder("agent-home-marker"));
+    let made = base.join("0b8c6f3e-workspace");
+    let _ = std::fs::remove_dir_all(&made);
+    agent_session_attach::agent_session_start::make_agent_home(&made).unwrap();
+    assert_eq!(std::fs::metadata(&made).unwrap().permissions().mode() & 0o777, 0o700);
+    let meta = std::fs::symlink_metadata(made.join(marker)).unwrap();
+    assert!(meta.file_type().is_file(), "marked as made by cmux");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+    // Made by an earlier daemon with no marker: the next start marks it.
+    let unmarked = base.join("unmarked-workspace");
+    std::fs::create_dir_all(&unmarked).unwrap();
+    agent_session_attach::agent_session_start::make_agent_home(&unmarked).unwrap();
+    assert!(unmarked.join(marker).is_file());
+
+    // A marker already there is kept as it is.
+    std::fs::write(made.join(marker), "kept").unwrap();
+    agent_session_attach::agent_session_start::make_agent_home(&made).unwrap();
+    assert_eq!(std::fs::read_to_string(made.join(marker)).unwrap(), "kept");
+
+    // A link in the workspace's place is no folder cmux made: nothing is written through it.
+    let elsewhere = base.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let link = base.join("linked-workspace");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    agent_session_attach::agent_session_start::make_agent_home(&link).unwrap();
+    assert!(!elsewhere.join(marker).exists());
+    let _ = std::fs::remove_dir_all(&base);
+}

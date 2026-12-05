@@ -18,6 +18,12 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.notTrusted \(folder)", bundle: .module)
     }
 
+    /// ``notTrusted(_:)`` for the workspace's own agent-home folder, which the Mac makes for a
+    /// workspace with no folder and names by an id nobody reads: say whose folder it is instead.
+    public static var notTrustedWorkspaceFolder: String {
+        String(localized: "mobile.agentChat.start.notTrustedWorkspaceFolder", bundle: .module)
+    }
+
     /// The Mac's own question before a chat starts in the home folder itself.
     public static var homeTitle: String { String(localized: "mobile.agentChat.start.homeTitle", bundle: .module) }
     public static var homeBody: String { String(localized: "mobile.agentChat.start.homeBody", bundle: .module) }
