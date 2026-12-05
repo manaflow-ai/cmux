@@ -23,7 +23,7 @@ import launch_tti_check as tti  # noqa: E402
 class PlanTests(unittest.TestCase):
     def test_default_plan_has_install_update_warm_and_warm60_for_both_fronts(self):
         plan = tti.parse_plan(tti.DEFAULT_PLAN)
-        self.assertEqual({(k, f) for k in tti.KINDS for f in tti.DEFAULT_FRONTS}, set(plan))
+        self.assertEqual({(k, f) for k in tti.DEFAULT_KINDS for f in tti.DEFAULT_FRONTS}, set(plan))
 
     def test_browser_is_a_front_a_plan_may_name(self):
         self.assertEqual([("warm", "browser"), ("warm", "chat")], tti.parse_plan("warm:browser,warm:chat"))
