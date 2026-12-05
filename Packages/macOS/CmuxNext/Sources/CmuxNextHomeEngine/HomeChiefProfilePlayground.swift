@@ -9,7 +9,8 @@ import Foundation
 /// the Appearance rows the app adds), so a still capture shows the whole sheet. The UI shell's `chief-profile` scene
 /// (cmux issue 74459); the sample words are DEV-only English, the sheet's own words are the product's strings.
 @MainActor
-public enum HomeChiefProfilePlayground {
+public struct HomeChiefProfilePlayground {
+    public init() {}
     private static let identifier = NSUserInterfaceItemIdentifier("cmux.home.chief.profile.playground")
 
     /// Shows the playground (one window, found by its identifier: a second call brings it front).
