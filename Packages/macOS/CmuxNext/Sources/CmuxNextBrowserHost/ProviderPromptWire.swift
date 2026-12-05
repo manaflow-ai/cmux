@@ -12,7 +12,7 @@ nonisolated struct ProviderPromptWire {
     /// The prompt's fields, or nil for one the engine already reports to the agent: alert, confirm and prompt of
     /// a WebKit tab (the WebKit driver's `DialogBroker`), and every JavaScript dialog of a Chromium tab (its
     /// DevTools relay).
-    static func wire(_ kind: BrowserPromptKind, engine: ProviderEngine) -> DriverJSON? {
+    static func wire(_ kind: BrowserPromptKind, engine: ProviderEngine, popup: Bool = false) -> DriverJSON? {
         switch kind {
         case .alert, .confirm, .textInput: return nil
         case .beforeUnload(let isReload):

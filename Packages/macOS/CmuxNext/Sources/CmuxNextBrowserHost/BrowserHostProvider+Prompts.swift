@@ -40,14 +40,14 @@ extension BrowserHostProvider {
 
     /// The tab's open prompts and its lease's state: a change re-syncs the tab.
     private func promptShape(_ targetID: String) -> [String] {
-        let prompts = tabSource?.prompts(ofTab: targetID) ?? []
+        let prompts = tabSource?.prompts(ofTab: targetID).page ?? []
         return prompts.map(\.id.uuidString) + [leases[targetID].map { $0.state ?? "driving" } ?? "none"]
     }
 
     /// Reports what changed of the tab's prompts and holds or shows each one.
     func syncPrompts(_ targetID: String) {
         guard promptWatches[targetID] != nil else { return }
-        let pending = tabSource?.prompts(ofTab: targetID) ?? []
+        let pending = tabSource?.prompts(ofTab: targetID).page ?? []
         let open = pending.filter { !$0.isResolved }
         let engine = announced[targetID]?.engine
         // Held only while the agent drives the tab and some route tells it of the prompt: this one, or the

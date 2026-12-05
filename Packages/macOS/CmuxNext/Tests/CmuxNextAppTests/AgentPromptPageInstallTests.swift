@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextBrowser
 @testable import CmuxNextCompat
 @testable import CmuxNextDaemon
+import CmuxNextPopups
 import Observation
 import Testing
 
@@ -52,7 +53,7 @@ import Testing
         let agentTab = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 91))).id
         let otherTab = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 92))).id
         let tabs = AppBrowserHostTabs(services: services)
-        #expect(tabs.prompts(ofTab: agentTab).isEmpty)
+        #expect(tabs.prompts(ofTab: agentTab).page.isEmpty)
 
         let page = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration())
         let made = invalidations({ _ = tabs.prompts(ofTab: agentTab) }, mutate: { cache.browsers[agentTab] = BrowserEntry(tab: page) })
@@ -63,7 +64,7 @@ import Testing
             page.enqueuePrompt(.openExternalApp(app: "App Store", scheme: "itms-apps"), origin: "http://127.0.0.1") { _ in }
         })
         #expect(asked == 1, "the agent tab's prompt watch did not hear the page's prompt")
-        #expect(tabs.prompts(ofTab: agentTab).map(\.origin) == ["http://127.0.0.1"])
+        #expect(tabs.prompts(ofTab: agentTab).page.map(\.origin) == ["http://127.0.0.1"])
 
         let elsewhere = invalidations({ _ = tabs.prompts(ofTab: agentTab) }, mutate: {
             cache.browsers[otherTab] = BrowserEntry(tab: MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration()))
@@ -92,5 +93,34 @@ import Testing
         services.daemon.store.apply(snapshot: Self.tree([SurfaceID(rawValue: 94)]))
         _ = tabs.prompts(ofTab: agentTab)
         #expect(slotCount(of: cache.pageInstalls) == slots, "a closed tab's prompt read left a page-install slot behind")
+    }
+
+    /// A sign-in popup window the agent's tab opened asks something: a popup is no tab, so the opener's watch must
+    /// hear the popup open and read its prompts as the popup's (#74452: they stayed on the person's screen).
+    @Test func aPopupWindowsPromptReachesItsOpenersWatch() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.popups.ordersWindowsIn = false
+        services.daemon.store.apply(snapshot: Self.tree([SurfaceID(rawValue: 95)]))
+        let agentTab = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 95))).id
+        let tabs = AppBrowserHostTabs(services: services)
+        let opener = NSWindow(contentRect: CGRect(x: 200, y: 100, width: 900, height: 700), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        opener.isReleasedWhenClosed = false
+        defer {
+            services.popups.closeAll()
+            opener.close()
+        }
+        let popup = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://accounts.example.com/signin")))
+        let opened = invalidations({ _ = tabs.prompts(ofTab: agentTab) }, mutate: {
+            services.popups.open(popup, request: BrowserPopupRequest(size: CGSize(width: 480, height: 360)), from: opener, openerKey: agentTab)
+        })
+        #expect(opened == 1, "the agent tab's prompt watch did not hear its popup window open")
+        let asked = invalidations({ _ = tabs.prompts(ofTab: agentTab) }, mutate: {
+            popup.enqueuePrompt(.alert(message: "Signed in"), origin: "https://accounts.example.com") { _ in }
+        })
+        #expect(asked == 1, "the agent tab's prompt watch did not hear its popup's prompt")
+        #expect(tabs.prompts(ofTab: agentTab).popups.map(\.origin) == ["https://accounts.example.com"])
+        #expect(tabs.prompts(ofTab: agentTab).page.isEmpty, "a popup's prompt was read as the tab's own")
     }
 }
