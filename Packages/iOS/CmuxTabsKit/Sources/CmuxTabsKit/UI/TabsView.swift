@@ -166,6 +166,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The capsule a page's own row opened the page menu from (`TabsKitContentContext.openPageMenu`):
     /// the menu grows up from it. Nil: the bar's capsule.
     @State private var menuAnchor: CGRect?
+    /// The active chip's capsule the tab drawer opened from (`TabDrawer`); nil: no drawer.
+    @State private var drawerChip: CGRect?
     @Environment(\.tabsKitTheme) private var theme
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
@@ -276,7 +278,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onLeave: { if let id = activeID { source.leave(id) } },
                         onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
+                        onMenu: openMenu, onTabDrawer: openDrawer, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
                         onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
@@ -286,9 +288,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext,
-                                                         tabMenu: { activeTab.map { source.pageMenu(for: $0) } ?? [] }) : nil)
-                .opacity(1 - overviewShown)
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
+                .opacity((1 - overviewShown) * chrome.drawerChrome)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
                 .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
@@ -304,6 +305,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Kept mounted (transparent) so the droplet starts growing on
             // the first frame after the tap instead of after its first layout.
             if !overviewVisible, activeTab != nil {
+                // The tab drawer shares the menu's rows and clocks: under it the droplet stays shut
+                // and unseen (it showed through the drawer's glass, and as a circle beside the chip
+                // when the drawer closed; Aziz's phone, 2026-12-04).
+                let pageMenuOpen = chrome.menuOpen && drawerChip == nil
                 let anchor = menuAnchor ?? layout.capsule
                 let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth) }
                     ?? layout.capsule
@@ -312,14 +317,37 @@ struct TabsScreen<Source: TabsDataSource>: View {
                          capsule: menuCapsule, topLimit: safeTop + 8,
                          // A top bar's menu drops down from it; one a page's bottom row opened grows up.
                          bottomLimit: theme.metrics.barEdge == .top && menuAnchor == nil ? size.height - max(keyboard, safeBottom) - 8 : nil,
-                         expanded: menuExpanded, contentVisible: menuContent,
+                         expanded: menuExpanded && pageMenuOpen, contentVisible: menuContent && pageMenuOpen,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()
                              item.action()
                          })
-                    .opacity(chrome.menuOpen ? 1 : 0)
-                    .allowsHitTesting(chrome.menuOpen)
-                    .accessibilityHidden(!chrome.menuOpen)
+                    .opacity(pageMenuOpen ? 1 : 0)
+                    .allowsHitTesting(pageMenuOpen)
+                    .accessibilityHidden(!pageMenuOpen)
+            }
+
+            // The tab's drawer, out of its chip in the top bar.
+            if let drawerChip, !overviewVisible {
+                TabDrawer(tab: activeTab, groups: menuGroups, chip: drawerChip, screen: size,
+                          bottomLimit: size.height - max(keyboard, safeBottom) - 8,
+                          expanded: menuExpanded, contentVisible: menuContent,
+                          onDismiss: { closeDrawer() }, onSelect: { item in
+                              // The row's action waits for the drawer to be gone: under an open
+                              // drawer the page takes no input, and a find bar raised then was
+                              // taken down again as the page came back (Aziz's phone, 2026-12-04:
+                              // "after clicking Find it sometimes auto-rids of the Find").
+                              closeDrawer(then: item.action)
+                          })
+                    // A turned or resized screen moved the chip: the drawer closes where it stands.
+                    .onChange(of: size) { _, _ in endDrawer() }
+                    .onChange(of: activeID) { _, _ in endDrawer() }
+                    #if DEBUG
+                    // A recording's scripted close (`TabsKitDemo.tabMenu`).
+                    .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+                        if note.userInfo?[TabsKitDemo.openKey] as? Bool == false { closeDrawer() }
+                    }
+                    #endif
             }
 
             if let notice = source.notice {
@@ -473,8 +501,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // stays mounted through the zoom and on the grid, so a keyboard its own view holds (a
             // streamed browser, a web page's field) stayed up over the grid until this (Aziz,
             // 2026-12-04). Only once the zoom heads to the grid (Tabs, a pinch or bar drag let go
-            // toward it): a pinch let go short of it leaves the keyboard where it was.
-            if heading, keyboard > 0 { endPageEditing() }
+            // toward it): a pinch let go short of it leaves the keyboard where it was. Whatever the
+            // keyboard's height: a terminal's composer, resigned by UIKit as the pinch started and
+            // given the keyboard back 70 ms later (`PageKeyboard`), had its keyboard queued behind
+            // the hide, so the height read 0 when the pinch was let go and the keyboard rose over
+            // the grid.
+            if heading { PageKeyboard.end() }
+        }
+        // A keyboard a page takes back while the zoom heads to the grid or rests on it goes again:
+        // UIKit hands a page's field the keyboard back whenever SwiftUI moves the page's view
+        // (`PageKeyboard`), and that can come after the zoom turned toward the grid. Not while a
+        // tab is being made from the grid: the new page puts its keyboard up as it opens.
+        .onChange(of: keyboard) { _, height in
+            if height > 0, zoomState.headingToOverview, pendingNewTab == nil { PageKeyboard.end() }
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -812,6 +851,60 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private func closeMenu() {
         withAnimation(theme.motion.resolve(.linear(duration: 0.1))) { menuContent = false }
         withAnimation(theme.motion.resolve(.spring(response: 0.3, dampingFraction: 0.9))) { menuExpanded = false } completion: {
+            chrome.menuOpen = false
+        }
+    }
+
+    // MARK: Tab drawer
+
+    /// The active chip's tap: the tab's menu opens out of the chip's capsule.
+    private func openDrawer(from chip: CGRect) {
+        guard !chrome.menuOpen, activeTab != nil else { return }
+        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        guard !menuGroups.isEmpty else { return }
+        menuExpanded = false
+        menuContent = false
+        drawerChip = chip
+        chrome.menuOpen = true
+        chrome.drawerOpen = true
+        // On the next turn of the run loop: the drawer's first frame is the chip's own.
+        DispatchQueue.main.async {
+            guard drawerChip != nil else { return }
+            withAnimation(theme.motion.resolve(.spring(response: 0.36, dampingFraction: 0.86))) { menuExpanded = true }
+            withAnimation(theme.motion.resolve(.easeOut(duration: 0.16).delay(0.06))) { menuContent = true }
+            withAnimation(theme.motion.resolve(.easeOut(duration: 0.14))) { chrome.drawerChrome = 0 }
+        }
+    }
+
+    /// `then`: a picked row's action, run once the drawer is gone and the page takes input again.
+    private func closeDrawer(then action: (@MainActor () -> Void)? = nil) {
+        guard drawerChip != nil else { return }
+        // On the next turn of the run loop: the page has heard that the menu closed.
+        let finish = {
+            endDrawer()
+            if let action { Task { @MainActor in action() } }
+        }
+        // Already shut (a second tap while it closes): gone at once, never left over the bar.
+        guard menuExpanded else { return finish() }
+        withAnimation(theme.motion.resolve(.easeIn(duration: 0.1))) { menuContent = false }
+        withAnimation(theme.motion.resolve(.easeOut(duration: 0.2).delay(0.06))) { chrome.drawerChrome = 1 }
+        withAnimation(theme.motion.resolve(.spring(response: 0.3, dampingFraction: 0.92))) { menuExpanded = false } completion: {
+            // A drawer reopened before this one finished closing keeps its state.
+            if !menuExpanded { finish() } else if let action { action() }
+        }
+    }
+
+    /// The drawer is gone at once and the chip is the strip's again.
+    private func endDrawer() {
+        guard drawerChip != nil else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            drawerChip = nil
+            menuExpanded = false
+            menuContent = false
+            chrome.drawerOpen = false
+            chrome.drawerChrome = 1
             chrome.menuOpen = false
         }
     }
