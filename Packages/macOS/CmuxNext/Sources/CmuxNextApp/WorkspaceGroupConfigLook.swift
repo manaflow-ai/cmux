@@ -11,12 +11,12 @@ import CmuxNextSidebar
 /// are read where a new workspace goes in the group and where its header menu is built.
 @MainActor
 struct WorkspaceGroupConfigLook {
-    let config: WorkspaceGroupConfig
-    let machines: MachineRegistry
+    let config: WorkspaceGroupConfig, machines: MachineRegistry
+    var entries: WorkspaceGroupConfig.EntryCache? // the settings' remembered answers (RFD 0226 section 5, item 4)
 
     /// The folder a group's entry is looked up by: the folder of its first workspace (a terminal's
     /// folder, the selected one first). Nil when the group has no workspace with a folder.
-    static func anchorDirectory(of workspaces: [WorkspaceModel]) -> String? {
+    static func anchorDirectory(of workspaces: some Sequence<WorkspaceModel>) -> String? {
         workspaces.lazy.compactMap(Self.directory(of:)).first
     }
 
@@ -28,7 +28,7 @@ struct WorkspaceGroupConfigLook {
 
     /// The anchor folder of the sidebar group `group` (its rows in order).
     func anchorDirectory(of group: SidebarGroup) -> String? {
-        Self.anchorDirectory(of: group.workspaces.compactMap { machines.workspace(id: $0.id.rawValue)?.0 })
+        Self.anchorDirectory(of: group.workspaces.lazy.compactMap { machines.workspace(id: $0.id.rawValue)?.0 })
     }
 
     /// `sections` with each configured group's color and icon drawn from its entry.
@@ -37,7 +37,7 @@ struct WorkspaceGroupConfigLook {
         return sections.map { section in
             var drawn = section
             drawn.nodes = section.nodes.map { node in
-                guard case .group(var group) = node, let entry = config.entry(for: anchorDirectory(of: group))?.entry else { return node }
+                guard case .group(var group) = node, let entry = config.entry(for: anchorDirectory(of: group), through: entries)?.entry else { return node }
                 if let color = entry.color { group.tint = color }
                 if let icon = entry.icon, let parsed = WorkspaceIcon.parse(icon) { group.icon = parsed }
                 return .group(group)
@@ -49,7 +49,7 @@ struct WorkspaceGroupConfigLook {
     /// The header menu rows the group's entry adds, aimed at `target`: each names a catalog action,
     /// a cmux.json `actions` command (`cmuxConfig.<name>`), or `newWorkspace` (New Workspace in Group).
     func menuItems(for group: SidebarGroup?, target: ActionTargetRef, registry: ActionRegistry) -> [NSMenuItem] {
-        guard let group, let entry = config.entry(for: anchorDirectory(of: group))?.entry else { return [] }
+        guard let group, let entry = config.entry(for: anchorDirectory(of: group), through: entries)?.entry else { return [] }
         return entry.contextMenu.compactMap { row in
             let id = Self.actionID(row.action, in: registry)
             return id.flatMap { registry.makeConfiguredContextItem(for: $0, target: target, title: row.title) }
@@ -59,9 +59,6 @@ struct WorkspaceGroupConfigLook {
     /// The registry action a configured row names, nil when none does.
     static func actionID(_ name: String, in registry: ActionRegistry) -> ActionID? {
         if name == "newWorkspace" { return "workspaceGroup.newWorkspace" }
-        for candidate in [name, ConfigCommandAction.actionIDPrefix + name] where registry.action(for: ActionID(rawValue: candidate)) != nil {
-            return ActionID(rawValue: candidate)
-        }
-        return nil
+        return [name, ConfigCommandAction.actionIDPrefix + name].map { ActionID(rawValue: $0) }.first { registry.action(for: $0) != nil }
     }
 }
