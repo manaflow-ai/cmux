@@ -5,9 +5,11 @@
 // vendor; HQ's private notes list them.
 
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const BANNED_NAME_HASHES = new Set([
   "367d81fa7c403d0fb214dafa348154f77c79088fe2088e6e08ce58954ac45d49",
@@ -33,7 +35,7 @@ function bannedIn(text: string, banned: Set<string>): string[] {
   return [...namesIn(text)].filter((name) => banned.has(sha256(name)));
 }
 
-const root = path.resolve(import.meta.dir, "../..");
+const root = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("no feedback tracker client package", () => {
   test("the scanner finds a banned scope or name", () => {
@@ -46,11 +48,10 @@ describe("no feedback tracker client package", () => {
   });
 
   test("no manifest or lockfile in the repository names it", () => {
-    const listed = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root });
-    expect(listed.exitCode).toBe(0);
-    const files = listed.stdout.toString().split("\0").filter((file) => MANIFEST.test(file));
+    const listed = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
+    const files = listed.split("\0").filter((file: string) => MANIFEST.test(file));
     expect(files.length).toBeGreaterThan(0);
-    const hits = files.flatMap((file) =>
+    const hits = files.flatMap((file: string) =>
       bannedIn(readFileSync(path.join(root, file), "utf8"), BANNED_NAME_HASHES).map(
         (name) => `${file}: ${name}`,
       ),

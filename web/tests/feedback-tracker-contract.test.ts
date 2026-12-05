@@ -3,7 +3,7 @@
 // tests/fixtures/feedback-tracker-contract.json, and checks every recorded
 // answer maps to the outcome /api/feedback acts on. No real key: a placeholder.
 
-import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 
 import contract from "./fixtures/feedback-tracker-contract.json";
 import {
@@ -27,7 +27,12 @@ const report: CliFeedback = {
 };
 
 const realFetch = globalThis.fetch;
-const errors = spyOn(console, "error");
+// Every console.error line, to prove the key is never logged.
+const realError = console.error;
+const logged: unknown[][] = [];
+console.error = (...line: unknown[]) => {
+  logged.push(line);
+};
 type Call = { url: string; init: RequestInit };
 let calls: Call[] = [];
 
@@ -42,9 +47,11 @@ function answer(status: number, body: unknown): void {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
-  errors.mockClear();
+  logged.length = 0;
 });
-afterAll(() => errors.mockRestore());
+afterAll(() => {
+  console.error = realError;
+});
 
 describe("feedback tracker contract", () => {
   test("the request has exactly the recorded method, path, headers and body shape", async () => {
@@ -79,7 +86,7 @@ describe("feedback tracker contract", () => {
       const result = await forwardCliFeedback(report, tracker);
       expect(result).toMatchObject(recorded.expect);
       // Whatever the answer, the key is never logged.
-      for (const call of errors.mock.calls) expect(JSON.stringify(call)).not.toContain(KEY);
+      for (const line of logged) expect(JSON.stringify(line)).not.toContain(KEY);
     });
   }
 });
