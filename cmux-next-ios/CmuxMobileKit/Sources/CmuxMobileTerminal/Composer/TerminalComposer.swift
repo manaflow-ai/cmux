@@ -18,7 +18,6 @@ import UniformTypeIdentifiers
 struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var showCamera = false
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
@@ -105,7 +104,7 @@ struct TerminalComposer: View {
             photoItems = []
             Task { await loadPhotos(items) }
         }
-        .fullScreenCover(isPresented: $showCamera) {
+        .fullScreenCover(isPresented: $model.showCamera) {
             TerminalCameraPicker { image in
                 guard let data = image.jpegData(compressionQuality: 0.85) else { return }
                 model.addAttachment(ComposerAttachment(kind: .image, name: "Camera \(Self.stamp()).jpg",
@@ -128,7 +127,7 @@ struct TerminalComposer: View {
             Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
             Section {
                 if TerminalCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { showCamera = true }
+                    Button("Camera", systemImage: "camera") { model.showCamera = true }
                 } else {
                     Button {} label: {
                         Label("Camera", systemImage: "camera")

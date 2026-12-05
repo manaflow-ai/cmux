@@ -494,7 +494,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A live page's context: the active tab's, or for a page beside it the same, not interactive.
     private func contentContext(for id: TabsKitTab.ID) -> TabsKitContentContext {
         var context = contentContext
-        if id != activeID { context.isInteractive = false }
+        if id != activeID {
+            context.isInteractive = false
+            context.isActivePage = false
+        }
         return context
     }
 
@@ -514,6 +517,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             })
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
+        context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
         context.onBeginAddressEditing = { self.beginEditing() }
         context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
         return context
