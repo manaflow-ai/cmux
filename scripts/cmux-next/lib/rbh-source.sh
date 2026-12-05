@@ -10,9 +10,66 @@
 # `curl 56` / `bad pack header` (reproduced off the fleet too), while the same fetch with the mirror
 # lent took 33 s and 244 KB. A shallow ROOT cannot lend its history (the remote would leave out
 # objects only its missing ancestors hold), so it, and a failed lent fetch, take the lone fetch.
+#
+# CMUX_SOURCE_CACHE_URL (optional): a read-only source cache tried before any fetch. A pinned commit's source never
+# changes, and run 47442234064 (2026-12-04) published nothing because the runner's proxy to github.com died during
+# this fetch. The cache holds a git pack of REV restricted to RBH_CACHE_PATHS at
+#   $CMUX_SOURCE_CACHE_URL/git/<REV>/<first 16 hex of sha256 of the sorted, newline-joined paths>.pack
+# The pack goes through `git index-pack`, which checks every object against its id, then REV and each path must
+# resolve in it; a miss, a bad pack or an unset URL falls through to the fetches below. Unset, nothing is read.
+RBH_CACHE_PATHS=(cmux-tui/Cargo.toml cmux-tui/crates)
+
+rbh_cache_url() { # REV: the cache URL of REV's pack, or fail when no cache is set
+  local base="${CMUX_SOURCE_CACHE_URL:-}" digest
+  [[ -n "$base" && "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest="$(printf '%s\n' "${RBH_CACHE_PATHS[@]}" | LC_ALL=C sort -u | sha256sum | cut -c1-16)"
+  else
+    digest="$(printf '%s\n' "${RBH_CACHE_PATHS[@]}" | LC_ALL=C sort -u | shasum -a 256 | cut -c1-16)"
+  fi
+  printf '%s/git/%s/%s.pack' "${base%/}" "$1" "$digest"
+}
+
+# One read: the environment's route first, then direct, since a dead loopback proxy must not turn a hit into a miss.
+rbh_cache_curl() { # curl ARGS...
+  curl --fail --silent --location --connect-timeout 10 --max-time "${CMUX_SOURCE_CACHE_MAX_S:-300}" "$@" 2>/dev/null ||
+    curl --fail --silent --location --noproxy '*' --connect-timeout 10 --max-time "${CMUX_SOURCE_CACHE_MAX_S:-300}" "$@" 2>/dev/null
+}
+
+# rbh_cache_has REV: the cache answers for REV's source (no network fetch needed).
+rbh_cache_has() {
+  local url
+  url="$(rbh_cache_url "$1")" || return 1
+  rbh_cache_curl --head -o /dev/null "$url"
+}
+
+# rbh_cache_get REV DIR: DIR (a fresh repository) gets REV's objects under RBH_CACHE_PATHS and FETCH_HEAD = REV.
+rbh_cache_get() {
+  local rev="$1" dir="$2" url pack p
+  url="$(rbh_cache_url "$rev")" || return 1
+  pack="$(git -C "$dir" rev-parse --path-format=absolute --git-dir)/source-cache.pack"
+  rbh_cache_curl -o "$pack" "$url" || { rm -f "$pack"; echo "source cache: $rev not there; fetching" >&2; return 1; }
+  if ! git -C "$dir" index-pack --stdin <"$pack" >/dev/null 2>&1; then
+    rm -f "$pack"; echo "warn: source cache: the pack for $rev does not read as git objects; fetching" >&2; return 1
+  fi
+  rm -f "$pack"
+  git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || { echo "warn: source cache: $rev is not in its pack; fetching" >&2; return 1; }
+  for p in "${RBH_CACHE_PATHS[@]}"; do
+    git -C "$dir" rev-parse --verify --quiet "$rev:$p" >/dev/null || { echo "warn: source cache: $p is not in $rev's pack; fetching" >&2; return 1; }
+  done
+  printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
+}
+
 rbh_fetch_source() {
   local root="$1" dir="$2" rev="$3" remote="$4"
   rm -rf "$dir" && git init --quiet "$dir"
+  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && ! git -C "$root" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    if rbh_cache_get "$rev" "$dir"; then
+      echo "remote browser host source $rev: read from the source cache"
+      return 0
+    fi
+    rm -rf "$dir" && git init --quiet "$dir"
+  fi
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == false ]]; then
     local lent
     lent="$(git -C "$dir" rev-parse --path-format=absolute --git-path objects/info/alternates)"

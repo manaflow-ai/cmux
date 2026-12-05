@@ -173,6 +173,8 @@ env:
   # Main's promote guard reads this exact line (promote-nightly-next.mjs G5); see resolve-tree-pending.sh.
   NIGHTLY_NEXT_TREE_AT_INSTALL: v1
   CREATE_DMG_VERSION: 8.0.0
+  # An optional read-only source cache checked before github.com (scripts/cmux-next/lib/rbh-source.sh); unset reads nothing.
+  CMUX_SOURCE_CACHE_URL: ${{ vars.CMUX_SOURCE_CACHE_URL }}
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-workflow_dispatch-1.md
   NIGHTLY_NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next

@@ -149,6 +149,33 @@ out=$(rbh_fetch_source "$r/shallow" "$r/c.git" "$third" "file://$r/remote" 2>&1)
 out=$(ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/full" "$r/d.git" "$third" "file://$r/gone" 2>&1) && fail "gone remote succeeded"
 grep -q "fetching it alone" < <(printf '%s\n' "$out") || fail "fallback: $out"
 
+# CMUX_SOURCE_CACHE_URL: a commit's pack in the optional source cache is read before any fetch, so a dead remote
+# does not fail the notices (run 47442234064); a damaged pack or a miss falls through to the fetch; unset reads nothing.
+cache="$TMP/source-cache"
+cache_put() { # REV [corrupt]
+  local url dest
+  url="$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_url "$1")" || fail "cache url"
+  dest="${url#file://}"; mkdir -p "$(dirname "$dest")"
+  git -C "$r/remote" rev-list --objects --no-object-names --no-walk "$1" | git -C "$r/remote" pack-objects --stdout --quiet > "$dest"
+  if [[ ${2:-} == corrupt ]]; then printf 'garbage' | dd of="$dest" bs=1 seek=40 conv=notrunc 2>/dev/null; fi
+}
+digest=$(printf '%s\n' cmux-tui/Cargo.toml cmux-tui/crates | LC_ALL=C sort -u | { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -c1-16)
+[[ $(CMUX_SOURCE_CACHE_URL="https://cache.example/v1/" rbh_cache_url "$third") == "https://cache.example/v1/git/$third/$digest.pack" ]] || fail "cache url layout"
+if rbh_cache_url "$third" >/dev/null; then fail "no cache set: no url"; fi
+cache_put "$third"
+CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_has "$third" || fail "cache has: hit"
+if CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_has "$new"; then fail "cache has: miss"; fi
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/shallow" "$r/e.git" "$third" "file://$r/gone" 2>&1) || fail "cache hit with a dead remote: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "cache hit: $out"
+[[ $(git -C "$r/e.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "cache hit: FETCH_HEAD"
+git -C "$r/e.git" archive FETCH_HEAD cmux-tui/Cargo.toml cmux-tui/crates | tar -t | grep -q crates/host/lib.rs || fail "cache hit: archive"
+cache_put "$third" corrupt
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_fetch_source "$r/shallow" "$r/f.git" "$third" "file://$r/remote" 2>&1) || fail "damaged pack falls through: $out"
+grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damaged pack named: $out"
+[[ $(git -C "$r/f.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "damaged pack: fetched instead"
+out=$(rbh_fetch_source "$r/shallow" "$r/g.git" "$third" "file://$r/remote" 2>&1) || fail "unset: $out"
+if grep -q "source cache" < <(printf '%s\n' "$out"); then fail "unset URL read the cache: $out"; fi
+
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"
 [[ -z "$swallowed" ]] || fail "these read a remote and swallow its failure (use remote_refs from scripts/cmux-next/lib/origin-net.sh):" "$swallowed"
