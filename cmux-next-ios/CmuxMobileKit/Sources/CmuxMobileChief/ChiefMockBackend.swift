@@ -325,9 +325,9 @@ struct ChiefMockScript {
                 return (me, Double(30 * 60 + (40 - index) * 7), text)
             } : []
         let lines: [(me: Bool, minutesAgo: Double, text: String)] = older + [
-            (false, 26 * 60, "Morning. Overnight: Codex finished the pricing page fix on cmux.com (**14 tests pass**), and the fleet build for feat-cmux-next-ios is **green**."),
+            (false, 26 * 60, "Morning. Overnight: Codex finished the docs page fix on cmux.com (**14 tests pass**), and the fleet build for feat-cmux-next-ios is **green**."),
             (true, 26 * 60 - 2, "nice. anything waiting on me?"),
-            (false, 26 * 60 - 3, "One thing: Claude in cmux wants to know which transport to default to on cellular. I left it in your Feed."),
+            (false, 26 * 60 - 3, "One thing: Claude in cmux wants to know which transport to default to on cellular. It's waiting for your answer in that session."),
             (true, 95, "Can you start a Claude session on the cmux-next-ios workspace to build the workspaces tab?"),
             (false, 94, "Started Claude in cmux-next-ios on cmux mini 2 with your note as the first prompt. I'll tell you when it needs you."),
             (false, 41, "Claude finished the TabsKit integration. It opened 3 files and ran the build: **BUILD SUCCEEDED**."),

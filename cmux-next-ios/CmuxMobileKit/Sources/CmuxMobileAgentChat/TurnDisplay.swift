@@ -13,9 +13,12 @@ public enum TurnRow: Identifiable, Hashable, Sendable {
     case question(String)
     case subagents(id: String, ids: [String])
     case steer(SteeredMessage)
+    /// A note acpmux wrote where it happened (``AgentNotice``): one quiet line.
+    case notice(AgentNotice)
 
     public var id: String {
         switch self {
+        case .notice(let notice): "n-\(notice.id)"
         case .steer(let message): "st-\(message.promptID)"
         case .subagents(let id, _): "s-\(id)"
         case .message(let id, _): "m-\(id)"
@@ -113,6 +116,10 @@ enum TurnRowBuilder {
             case .steer(let message):
                 flush()
                 add(.steer(message), index)
+            case .notice(let notice):
+                // A note between calls ends their run, as it ends the Mac's (`endAssistantSegment`).
+                flush()
+                add(.notice(notice), index)
             }
         }
         flush()
@@ -240,8 +247,8 @@ extension Array where Element == TurnRow {
             return !calls.contains(where: \.isRunning)
         case .permission(let record):
             return record.resolution != nil
-        // A message just steered in: the agent is still working on it.
-        case .subagents, .steer:
+        // A message just steered in: the agent is still working on it. After a note it goes on too.
+        case .subagents, .steer, .notice:
             return true
         }
     }
