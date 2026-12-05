@@ -332,7 +332,11 @@ fn build_harness_command(
     // A chat's local Codex: a relay to the shared app-server of its login and launch, in place of
     // an app-server of its own (`codex_pool.rs`). The relay runs the chat's own when it cannot.
     let pooled = (codex_launch && session.is_some() && !remote_environment)
-        .then(|| crate::codex_pool::wanted(&env).then(|| crate::codex_pool::link_argv(program)))
+        .then(|| {
+            let path = env.get("PATH").map(String::as_str);
+            (crate::codex_pool::wanted(&env) && crate::codex_pool::serves_unix(program, path))
+                .then(|| crate::codex_pool::link_argv(program))
+        })
         .flatten()
         .flatten();
     let mut cmd = match &pooled {

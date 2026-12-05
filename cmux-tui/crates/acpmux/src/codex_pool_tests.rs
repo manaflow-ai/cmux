@@ -146,6 +146,25 @@ fn server_requests_and_own_answers() {
 #[test]
 fn the_switch_turns_it_off() {
     assert!(!wanted(&env(&[(SWITCH_ENV, "0")])));
-    // A lib test binary has no `codex-link`, so its launches keep their own app-server.
-    assert!(!wanted(&BTreeMap::new()));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_codex_that_listens_on_a_socket_is_pooled() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, body: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let new =
+        write("codex-new", "#!/bin/sh\necho '--listen <URL>  stdio://, unix://, unix://PATH'\n");
+    let old = write("codex-old", "#!/bin/sh\necho '--listen <URL>  stdio://, ws://IP:PORT'\n");
+    assert!(serves_unix(new.to_str().unwrap(), None));
+    assert!(!serves_unix(old.to_str().unwrap(), None));
+    let path = dir.path().to_str().unwrap();
+    assert!(serves_unix("codex-new", Some(path)));
+    assert!(!serves_unix("codex-missing", Some(path)));
 }

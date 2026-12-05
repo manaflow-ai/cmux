@@ -69,10 +69,6 @@ const MAX_SOCKET_PATH: usize = 100;
 /// in the profile's env or the daemon's.
 pub fn wanted(profile_env: &BTreeMap<String, String>) -> bool {
     let off = |v: Option<&str>| v.is_some_and(|v| matches!(v.trim(), "0" | "false" | "off"));
-    // The lib's own tests run in a test binary, which has no `codex-link`: they opt in.
-    if cfg!(test) && std::env::var(SWITCH_ENV).as_deref() != Ok("1") {
-        return false;
-    }
     cfg!(unix)
         && !off(profile_env.get(SWITCH_ENV).map(String::as_str))
         && !off(std::env::var(SWITCH_ENV).ok().as_deref())
@@ -82,9 +78,80 @@ pub fn wanted(profile_env: &BTreeMap<String, String>) -> bool {
 /// launch's arguments follow. None when this binary's path is unknown.
 pub fn link_argv(program: &str) -> Option<(String, Vec<String>)> {
     let me = crate::self_command::SelfCommand::current().ok()?;
+    if !runs_acpmux(&me) {
+        return None;
+    }
     let words = [LINK_ARG, "--", program];
     let argv = me.args_lossy(&words);
-    Some((me.program().to_string_lossy().into_owned(), argv))
+    // The path, not `program()`: another process starts it (a scope wrapper, the agent host),
+    // where `/proc/self/exe` is that process.
+    Some((me.exe.to_string_lossy().into_owned(), argv))
+}
+
+/// Whether `program` (found on `path`, the launch's PATH, when it names no folder) serves app-server
+/// connections on a Unix socket: its `app-server --help` names `unix://` (Codex 0.174 and later).
+/// Asked once per binary and modification time; a Codex that cannot, or does not answer within
+/// 3 s, keeps an app-server per chat.
+pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<(PathBuf, Option<std::time::SystemTime>), bool>>> =
+        OnceLock::new();
+    let found = if program.contains('/') {
+        Some(PathBuf::from(program))
+    } else {
+        path.map(str::to_owned)
+            .or_else(|| std::env::var("PATH").ok())
+            .unwrap_or_default()
+            .split(':')
+            .map(|dir| Path::new(dir).join(program))
+            .find(|p| p.is_file())
+    };
+    let Some(found) = found else { return false };
+    let modified = std::fs::metadata(&found).and_then(|m| m.modified()).ok();
+    let key = (found.clone(), modified);
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some(known) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return *known;
+    }
+    let answer = (|| {
+        let mut child = std::process::Command::new(&found)
+            .args(["app-server", "--help"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if child.try_wait().ok()?.is_some() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
+        Some(text.contains("unix://"))
+    })()
+    .unwrap_or(false);
+    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
+    answer
+}
+
+/// Whether `me` answers acpmux's words: the `acpmux` binary, or the cmux multicall binary with
+/// its prefix. A program that only embeds the hub (a test binary) has no `codex-link`, and its
+/// chats keep an app-server of their own.
+fn runs_acpmux(me: &crate::self_command::SelfCommand) -> bool {
+    !me.prefix.is_empty()
+        || me
+            .exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("acpmux") || n.starts_with("cmux"))
 }
 
 /// The env names `after` sets that `before` does not, or sets to another value: the per-chat
@@ -540,7 +607,7 @@ fn start_keeper(
         Ok(cmd)
     };
     let own = me.args(&words);
-    let own: Vec<OsString> = std::iter::once(me.program().into_os_string()).chain(own).collect();
+    let own: Vec<OsString> = std::iter::once(me.exe.clone().into_os_string()).chain(own).collect();
     #[cfg(target_os = "linux")]
     if let Some(runner) = crate::session_scope::scope_runner() {
         let unit = format!(
