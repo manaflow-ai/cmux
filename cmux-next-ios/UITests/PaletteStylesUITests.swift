@@ -93,7 +93,8 @@ final class PaletteStylesUITests: XCTestCase {
     private func fieldOf(_ app: XCUIApplication) -> XCUIElement {
         let own = app.textFields["palette.field"].firstMatch
         if own.waitForExistence(timeout: 2) { return own }
-        return app.searchFields.firstMatch
+        let search = app.searchFields.firstMatch
+        return search.exists ? search : app.textFields.firstMatch
     }
 
     private func pause(_ seconds: TimeInterval) {

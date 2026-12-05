@@ -180,6 +180,8 @@ struct SpotlightPalette: View {
             focused = true
             withAnimation(.spring(duration: 0.38, bounce: 0.18).unlessReduceMotion) { shown = true }
         }
+        // A container of its own: an identifier on a plain stack would replace every child's.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
     }
 }
@@ -239,6 +241,8 @@ struct ThumbPalette: View {
             focused = true
             withAnimation(.spring(duration: 0.36, bounce: 0.2).unlessReduceMotion) { shown = true }
         }
+        // A container of its own: an identifier on a plain stack would replace every child's.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
     }
 }
@@ -305,6 +309,8 @@ struct GridPalette: View {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             withAnimation(.spring(duration: 0.4, bounce: 0.25).unlessReduceMotion) { shown = true }
         }
+        // A container of its own: an identifier on a plain stack would replace every child's.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
     }
 }
@@ -358,6 +364,8 @@ struct DetentPaletteSheet: View {
         .presentationDragIndicator(.visible)
         .onChange(of: focused) { _, focused in if focused { withAnimation { detent = .large } } }
         .onChange(of: query) { _, query in if !query.isEmpty, detent != .large { withAnimation { detent = .large } } }
+        // A container of its own: an identifier on a plain stack would replace every child's.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("palette")
     }
 }
