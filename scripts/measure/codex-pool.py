@@ -320,9 +320,15 @@ class Arm:
              turns_ms=[round(x * 1000) for x in lat], load1=[round(load0, 1), round(os.getloadavg()[0], 1)],
              cpus=os.cpu_count(), server_cpu_s=round(cpu_s(self.server_pids()) - cpu0, 2))
 
-        if self.name == "pool" and args.crash:
+        # A Codex that cannot serve the pool keeps an app-server per chat: no shared server runs.
+        pooled = bool(self.server_pids()) if self.name == "pool" else False
+        if self.name == "pool":
+            emit(self.name, "pooled", pooled=pooled, servers=len(self.server_pids()) // 2)
+        if not pooled:
+            pass
+        elif self.name == "pool" and args.crash:
             await self.crash(args, provider, live, lt, chats, threads, live_err)
-        if self.name == "pool" and args.upgrade:
+        if pooled and args.upgrade:
             await self.upgrade(args, provider)
 
         # Hibernate every idle chat (acpmux ends its harness; the relay unsubscribes).

@@ -9,13 +9,13 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-chats=100 resumes=20 turns=20 codex_version=0.174.0
+chats=100 resumes=20 turns=20 codex_version=0.174.0 pinned=0
 for kv in "$@"; do
   case "$kv" in
     chats=*) chats="${kv#chats=}" ;;
     resumes=*) resumes="${kv#resumes=}" ;;
     turns=*) turns="${kv#turns=}" ;;
-    codex=*) codex_version="${kv#codex=}" ;;
+    codex=*) codex_version="${kv#codex=}" pinned=1 ;;
     *) echo "codex-pool.sh: unknown argument $kv" >&2; exit 2 ;;
   esac
 done
@@ -26,7 +26,8 @@ target="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,
 acpmux="$target/gate/acpmux"
 
 codex="$(command -v codex || true)"
-if [ -z "$codex" ] || ! "$codex" app-server --help 2>/dev/null | grep -q 'unix://'; then
+# codex=VERSION runs that release (an older Codex: the pool must stay off and the chat keep its own).
+if [ "$pinned" = 1 ] || [ -z "$codex" ] || ! "$codex" app-server --help 2>/dev/null | grep -q 'unix://'; then
   scratch="$(mktemp -d)"
   npm install --silent --prefix "$scratch" "@openai/codex@$codex_version" >/dev/null
   codex="$scratch/node_modules/.bin/codex"
