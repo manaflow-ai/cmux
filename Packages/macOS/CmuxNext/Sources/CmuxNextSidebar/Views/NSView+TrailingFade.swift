@@ -27,9 +27,11 @@ extension NSView {
         let clear = max(0, bounds.width - occlusion)
         let start = max(0, clear - fade)
         let locations = occlusion > 0 ? [0, NSNumber(value: Double(start / bounds.width)), NSNumber(value: Double(clear / bounds.width))] : open
-        if animated, mask.locations != locations {
-            // A line that had no mask starts fully shown.
-            Motion.sidebar.set(mask, "locations", to: locations, fade: .hover, from: current == nil ? open : nil)
+        if animated {
+            if mask.locations != locations {
+                // A line that had no mask starts fully shown.
+                Motion.sidebar.set(mask, "locations", to: locations, fade: .hover, from: current == nil ? open : nil)
+            }
         } else {
             mask.removeAnimation(forKey: "locations")
             mask.locations = locations

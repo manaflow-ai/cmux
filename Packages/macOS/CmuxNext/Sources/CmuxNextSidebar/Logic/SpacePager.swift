@@ -15,9 +15,17 @@ nonisolated struct SpacePager: Equatable, Sendable {
     /// Where the fingers have taken the pages (unbanded), in pages.
     private(set) var raw: CGFloat = 0
 
-    init(index: Int, count: Int) {
+    init(index: Int, count: Int, offset: CGFloat = 0) {
         self.index = index
         self.count = count
+        guard offset != 0 else { return }
+        if Self.neighbor(from: index, count: count, toward: offset) != nil {
+            raw = min(max(offset, -1), 1)
+        } else {
+            let limit = Self.bandLimit, distance = abs(offset)
+            let unbanded = distance < limit ? min(limit * distance / (limit - distance), 1) : 1
+            raw = (offset > 0 ? 1 : -1) * unbanded
+        }
     }
 
     /// The offset the sidebar shows: `raw`, banded where no page is.
@@ -31,6 +39,10 @@ nonisolated struct SpacePager: Equatable, Sendable {
     var neighbor: Int? { raw == 0 ? nil : neighbor(toward: raw) }
 
     private func neighbor(toward side: CGFloat) -> Int? {
+        Self.neighbor(from: index, count: count, toward: side)
+    }
+
+    private static func neighbor(from index: Int, count: Int, toward side: CGFloat) -> Int? {
         let next = index + (side > 0 ? 1 : -1)
         return (0..<count).contains(next) ? next : nil
     }
