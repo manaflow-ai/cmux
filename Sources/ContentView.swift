@@ -17116,7 +17116,8 @@ struct TabItemView: View, Equatable {
         guard let railColor = sidebarWorkspaceRowExplicitRailNSColor(
             activeTabIndicatorStyle: activeTabIndicatorStyle,
             customColorHex: workspaceSnapshot.customColorHex,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            showRailWithSolidFill: settings.showRailWithSolidFill
         ) else {
             return nil
         }

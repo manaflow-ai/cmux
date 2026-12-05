@@ -39,6 +39,15 @@ public struct WorkspaceColorsCatalogSection: SettingCatalogSection {
         userDefaultsKey: "workspaceColorsUnselectedFillOpacity"
     )
 
+    /// Draws the Left Rail rail on Solid Fill rows too, so the selected row,
+    /// which Solid Fill paints with the selection color, still shows its
+    /// workspace color (manaflow-ai/cmux#7460, manaflow-ai/cmux#8896).
+    public let showRailWithSolidFill = DefaultsKey<Bool>(
+        id: "workspaceColors.showRailWithSolidFill",
+        defaultValue: false,
+        userDefaultsKey: "workspaceColorsShowRailWithSolidFill"
+    )
+
     public let notificationBadgeColorHex = DefaultsKey<String>(
         id: "workspaceColors.notificationBadgeColor",
         defaultValue: "",

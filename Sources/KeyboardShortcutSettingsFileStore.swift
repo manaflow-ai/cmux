@@ -807,6 +807,13 @@ final class CmuxSettingsFileStore {
                 logInvalid("workspaceColors.unselectedFillOpacity", sourcePath: sourcePath)
             }
         }
+        if section.keys.contains("showRailWithSolidFill") {
+            if let value = jsonBool(section["showRailWithSolidFill"]) {
+                snapshot.managedUserDefaults[SettingCatalog().workspaceColors.showRailWithSolidFill.userDefaultsKey] = .bool(value)
+            } else {
+                logInvalid("workspaceColors.showRailWithSolidFill", sourcePath: sourcePath)
+            }
+        }
         if section.keys.contains("notificationBadgeColor") {
             guard let value = parseNullableHex(
                 section["notificationBadgeColor"],

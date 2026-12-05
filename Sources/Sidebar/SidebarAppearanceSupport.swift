@@ -490,9 +490,14 @@ struct SidebarWorkspaceRowBackgroundStyle: Equatable, Hashable {
 func sidebarWorkspaceRowExplicitRailNSColor(
     activeTabIndicatorStyle: WorkspaceIndicatorStyle,
     customColorHex: String?,
-    colorScheme: ColorScheme
+    colorScheme: ColorScheme,
+    showRailWithSolidFill: Bool = false
 ) -> NSColor? {
-    guard activeTabIndicatorStyle == .leftRail,
+    // `workspaceColors.showRailWithSolidFill` adds the same rail to Solid Fill
+    // rows, including the selected one, whose fill is the selection color.
+    let drawsRail = activeTabIndicatorStyle == .leftRail
+        || (activeTabIndicatorStyle == .solidFill && showRailWithSolidFill)
+    guard drawsRail,
           let customColorHex else {
         return nil
     }
