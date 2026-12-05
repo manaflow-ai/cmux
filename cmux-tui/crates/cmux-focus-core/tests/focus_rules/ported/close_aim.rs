@@ -12,9 +12,9 @@ fn repeat(time: f64) -> Press {
     Press { time, is_key: true, is_repeat: true }
 }
 
-/// Before the frame showing `a` was presented, a press is aimed at `b`; a
-/// repeat of the held key that emptied `b` is too; a fresh press after that
-/// frame closes in `a`.
+/// Before the frame showing `a` was presented, a press (or repeat) is aimed at
+/// `b`; once that frame is presented, both a held repeat and a fresh press
+/// close in `a`.
 #[test]
 fn a_press_is_aimed_at_the_pane_on_screen_when_it_was_made() {
     let mut aim = PaneCloseAim::new();
@@ -26,14 +26,14 @@ fn a_press_is_aimed_at_the_pane_on_screen_when_it_was_made() {
     let moved = aim.pane_moved(Some("b"), Some("a"));
     // Moved, not yet presented: aimed at `b`.
     assert!(aim.aims_at_emptied_pane(key(10.002), Some("a")));
+    assert!(aim.aims_at_emptied_pane(repeat(10.003), Some("a")));
     aim.presented(moved, 10.020);
     // Made before the frame was presented: still aimed at `b`.
     assert!(aim.aims_at_emptied_pane(key(10.010), Some("a")));
-    // A repeat of the held key that emptied `b`, after the frame: the same
-    // press.
-    assert!(aim.aims_at_emptied_pane(repeat(10.5), Some("a")));
-    // A fresh press after the frame: closes in `a`; the hold it starts
-    // closes in `a` too.
+    assert!(aim.aims_at_emptied_pane(repeat(10.015), Some("a")));
+    // A repeat of the held key after the frame was presented closes in `a`,
+    // clearing the emptied-pane aim across panes.
+    assert!(!aim.aims_at_emptied_pane(repeat(10.050), Some("a")));
     assert!(!aim.aims_at_emptied_pane(key(10.6), Some("a")));
     assert!(!aim.aims_at_emptied_pane(repeat(10.7), Some("a")));
 }
@@ -92,7 +92,10 @@ fn a_repeat_acts_on_the_emptied_pane_while_the_focus_is_still_on_it() {
     aim.pane_emptied("b", key(10.0));
     assert!(!aim.aims_at_emptied_pane(repeat(10.5), Some("b")));
     assert!(!aim.aims_at_emptied_pane(repeat(10.6), Some("b")));
-    // Once the focus moves on, the same held key's repeats are aimed at `b`.
-    aim.pane_moved(Some("b"), Some("a"));
+    // Once the focus moves on, repeats wait until the move's frame is presented,
+    // then continue closing in `a`.
+    let moved = aim.pane_moved(Some("b"), Some("a"));
     assert!(aim.aims_at_emptied_pane(repeat(10.7), Some("a")));
+    aim.presented(moved, 10.72);
+    assert!(!aim.aims_at_emptied_pane(repeat(10.75), Some("a")));
 }

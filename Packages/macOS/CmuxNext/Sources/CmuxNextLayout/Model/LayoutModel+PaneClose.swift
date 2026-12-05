@@ -26,6 +26,14 @@ extension LayoutModel {
     /// - Returns: The pending close, for ``settlePaneClose(_:)`` or ``cancelPaneClose(_:)``; nil when
     ///   the pane is not shown, is zoomed, or nothing stays to take its space.
     public func showPaneClose(_ pane: PaneID) -> PendingPaneClose? {
+        if let existing = paneCloses[pane], existing.handedOff {
+            let close = PendingPaneClose(pane: pane, successor: nil, transaction: .make())
+            paneCloses[pane]?.transaction = close.transaction
+            paneCloses[pane]?.settled = false
+            paneCloses[pane]?.handedOff = false
+            closeFocus.rekeyClosed(from: existing.transaction, to: close)
+            return close
+        }
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout, sizing: PaneCloseReply.Sizing }
         guard let screen = closableScreen(pane),
               let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: screen.layout, sizing: closeSizing))?.shown
@@ -62,6 +70,7 @@ extension LayoutModel {
     /// The daemon accepted the close: the next snapshot says what is true (it was asked after the
     /// close committed), with the pane or without it.
     public func settlePaneClose(_ close: PendingPaneClose) {
+        guard paneCloses[close.pane]?.transaction == close.transaction else { return }
         paneCloses[close.pane]?.settled = true
     }
 
@@ -72,6 +81,19 @@ extension LayoutModel {
         paneCloses[close.pane] = nil
         showOverlaid()
         flushLandedCloseSizes()
+    }
+
+    /// Marks `pane`'s pending close for immediate adoption by the next ``showPaneClose(_:)`` call without
+    /// restoring the pane or triggering a second layout commit (used when `TabCloseGuard` proceeds with close).
+    public func handOffPaneClose(_ pane: PaneID) {
+        paneCloses[pane]?.handedOff = true
+    }
+
+    /// Withdraws `pane`'s pending close only if ``handOffPaneClose(_:)`` was called and nothing adopted it.
+    @discardableResult
+    public func withdrawUnadoptedPaneClose(_ pane: PaneID) -> Bool {
+        guard paneCloses[pane]?.handedOff == true else { return false }
+        return withdrawPaneClose(pane)
     }
 
     /// Takes back `pane`'s pending close, whoever showed it, as a refusal does: the caller shows the pane
@@ -89,7 +111,7 @@ extension LayoutModel {
 
     /// The holds a daemon snapshot ends: the pane left its tree (the close landed; its sizes are
     /// the landed close sizes, `noteLandedCloses`), or the close was settled and this snapshot is
-    /// the truth.
+    /// the truth (pre-settlement intermediate snapshots keep the hold alive).
     func resolvePaneCloses(in screens: [LayoutScreen]) {
         for (pane, hold) in paneCloses where hold.settled || !screens.contains(where: { $0.layout.contains(pane) }) {
             paneCloses[pane] = nil
@@ -174,6 +196,8 @@ struct PaneCloseHold {
     var transaction: LayoutTransactionID
     /// The order it was shown in: a later close's sizing is taken after an earlier one's.
     var sequence: Int
-    /// The daemon accepted the close: the next snapshot wins.
+    /// The daemon accepted the close: the next snapshot wins (pre-settlement snapshots keep the hold).
     var settled = false
+    /// Handed off by `TabCloseGuard` to the proceeding `showPaneClose(_:)` call without restoring the pane.
+    var handedOff = false
 }
