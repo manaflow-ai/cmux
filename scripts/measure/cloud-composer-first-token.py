@@ -80,12 +80,21 @@ def parse_line(text: str) -> dict | None:
 class App:
     def __init__(self, cli: str, socket_path: str):
         self.cli, self.socket = cli, socket_path
+        # The build's own app, never the caller's (as chat-move-nightly-readback.py's cli_of): its control socket as
+        # CMUX_SOCKET_PATH and its bundle id, with no acpmux or sign-in names of the shell that runs the bench.
         self.env = {k: v for k, v in os.environ.items()
-                    if k not in ("CMUX_BUNDLE_ID", "CMUX_TAG", "CMUX_SOCKET_PATH", "CMUX_TUI_SOCKET", "CMUX_CHIEF_HOME")}
+                    if k not in ("CMUX_BUNDLE_ID", "CMUX_TAG", "CMUX_SOCKET_PATH", "CMUX_TUI_SOCKET", "CMUX_CHIEF_HOME",
+                                 "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_SESSION_ID", "CMUX_CI_SIGNIN_FILE")}
+        self.env["CMUX_SOCKET_PATH"] = socket_path
+        plist = Path(cli).resolve().parents[2] / "Info.plist"
+        if plist.is_file():
+            import plistlib
+            with open(plist, "rb") as handle:
+                self.env["CMUX_BUNDLE_ID"] = plistlib.load(handle).get("CFBundleIdentifier", "")
 
     def run(self, *argv: str, timeout: float = 120) -> tuple[int, str, str]:
         try:
-            done = subprocess.run([self.cli, "--app-socket", self.socket, *argv], capture_output=True, text=True,
+            done = subprocess.run([self.cli, *argv], capture_output=True, text=True,
                                   timeout=timeout, env=self.env)
             return done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired:
@@ -117,11 +126,13 @@ class App:
         return {row["machine_id"]: row for row in rows if isinstance(row, dict) and row.get("machine_id")}
 
     def pid(self) -> int | None:
-        found = self.call("system.identify") or {}
-        for key in ("pid", "app_pid"):
-            if isinstance(found.get(key), int):
-                return found[key]
-        return None
+        code, out, _ = self.run("app", "identify", "--json", timeout=60)
+        try:
+            found = json.loads(out) if code == 0 else {}
+        except ValueError:
+            found = {}
+        found = found.get("result", found) if isinstance(found, dict) else {}
+        return found.get("pid") if isinstance(found.get("pid"), int) else None
 
 
 class LogTail:
