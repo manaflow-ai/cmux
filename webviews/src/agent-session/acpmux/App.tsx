@@ -605,6 +605,7 @@ import {
   cloudV2BrowserOpen,
   type CloudV2Meta,
   cloudV2Terminal,
+  cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
 import { CLOUD_V2_OPTION, cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
@@ -9366,9 +9367,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       recalled && snapshot.summary
         ? { ...snapshot.summary, cloudV2: { ...snapshot.summary.cloudV2, ...recalled } }
         : snapshot.summary;
-    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2Terminal(v2Summary) : undefined;
+    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label) : undefined;
     if (v2Terminal) {
-      ignoreFailure(callNative("tab.open", { kind: "terminal", text: v2Terminal, run: true }));
+      ignoreFailure(callNative("tab.open", v2Terminal));
       window.setTimeout(refreshTabState, 400);
       return;
     }

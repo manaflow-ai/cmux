@@ -160,6 +160,8 @@ extension NewTabPage {
             if docksChat, let pane { MainPaneLayout.dockChat(of: pane, keeping: surface, focus: true, services: services) }
         }
         if case .terminal = request.kind, request.run, command(request.text) == nil { return } // opens nothing
+        // A Cloud v2 chat's Terminal: the pane on the chat's right, else a new split there, as a Cloud chat's terminal opens; the chat stays.
+        if request.cloudTerminal != nil { return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false) }
         // The pick lands where links do, in the pane on the right (Lawrence 2026-10-19); the Debug toggle
         // `newTab.picksFollowLinks` off keeps it in the page's place, like a browser's new tab (Leo 2026-10-20), as do the page's create buttons (`inPlace`)
         // and a browser pick, a navigation (Lawrence 2026-11-11: `navigatesInPlace`; Option-Return's `beside` opens where links go).
@@ -181,7 +183,7 @@ extension NewTabPage {
             pane.newTerminalTab(cwd: cwd, typingAhead: key, then: closePage)
         case .terminal:
             guard let command = command(request.text) else { return }
-            pane.newTerminalTab(cwd: cwd, typing: command, then: closePage)
+            pane.newTerminalTab(cwd: cwd, typing: command, then: markingCloudTerminal(request, services: services, then: closePage))
         case .browser:
             let url = browserURL(request, services: services)
             let engine = BrowserEngineTag.engine(for: url)
@@ -194,6 +196,17 @@ extension NewTabPage {
             }
         case .agent:
             return
+        }
+    }
+
+    /// `then`, after marking the new terminal as a Cloud machine's when `request` names one (a Cloud v2 chat's
+    /// Terminal, ``AgentPaneOpenTab/cloudTerminal``): its tab wears the cloud (``CloudTerminalMarks``).
+    static func markingCloudTerminal(_ request: AgentPaneOpenTab, services: AppServices,
+                                     then: @escaping @MainActor (SurfaceID) -> Void) -> @MainActor (SurfaceID) -> Void {
+        guard request.cloudTerminal != nil else { return then }
+        return { [weak services] surface in
+            services?.agentTabs.cloudTerminals.mark(surface)
+            then(surface)
         }
     }
 
@@ -226,7 +239,7 @@ extension NewTabPage {
                 return true
             case .terminal:
                 guard let command = command(request.text) else { return false }
-                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: landed)
+                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: markingCloudTerminal(request, services: services, then: landed))
                 return true
             case .browser:
                 let url = browserURL(request, services: services)
