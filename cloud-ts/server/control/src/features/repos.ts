@@ -158,6 +158,18 @@ export function threadRepo(repo: ResolvedRepo, res: RepoEnsureResult): RepoRef {
   return r;
 }
 
+/**
+ * git's words as the person may read them. A machine reaches GitHub through its own cache on a loopback port
+ * (`http://127.0.0.1:47380/github.com/acme/app.git`): that address is no place of the person's, so it is said as
+ * the repository's own. A login in a URL and a token in the text are left out.
+ */
+export function publicGitText(text: string): string {
+  return text
+    .replace(/\bhttps?:\/\/(?:[^\s/@'"]+@)?(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/(?:github\.com\/)?/g, "https://github.com/")
+    .replace(/\b(https?:\/\/)[^\s/@'"]+@/g, "$1")
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "(token)");
+}
+
 /** Extra session env for a thread that moves to another folder (environments add theirs here). */
 export const sessionEnvHooks: ((thread: ThreadInfo, ctx: FeatureCtx) => Record<string, string> | undefined)[] = [];
 
@@ -182,10 +194,11 @@ export const repos: Feature = {
     try {
       res = await ensureOnMachine(ctx, machine.id, repo, { cred });
     } catch (e) {
-      note(ctx, thread.id, noteId, `Clone ${label}`, "failed", (e as Error).message);
+      const why = publicGitText((e as Error).message);
+      note(ctx, thread.id, noteId, `Clone ${label}`, "failed", why);
       // The start ends here, in the code the start card has a state for (its words, Retry): git's own last lines say why.
       if (e instanceof Refused) throw e;
-      throw new Refused("cloud_start_failed", `${label}: ${(e as Error).message}`, { retryable: true, reason: "repo_clone_failed", repo: label }, 502);
+      throw new Refused("cloud_start_failed", `${label}: ${why}`, { retryable: true, reason: "repo_clone_failed", repo: label }, 502);
     }
     note(ctx, thread.id, noteId, `${res.reused ? "Use" : "Clone"} ${label}`, "done", `${res.dir} at ${res.head.slice(0, 12)}`);
     ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });
