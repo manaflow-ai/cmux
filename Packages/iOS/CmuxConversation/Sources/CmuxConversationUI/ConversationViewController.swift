@@ -64,6 +64,12 @@ public final class ConversationViewController: UIViewController {
     /// Where content may start under the header and a host's pinned row:
     /// the reply thread and a full composer field stop here.
     var contentTop: CGFloat { headerAccessoryRoom > 0 ? headerMaxY + headerAccessoryRoom : header.frame.maxY }
+    /// Where the scroll indicator starts: under the header and a host's pinned row, or under the
+    /// host's own chrome when the header is hidden (New Message's To: field).
+    var indicatorChromeBottom: CGFloat { showsHeader ? contentTop : embeddedTopInset }
+    /// Where the scroll indicator ends: the field's top edge, which sits 4 pt into the composer's
+    /// container (`fieldBottom` below, the 16.71 pt rest in `updateInsets`).
+    var indicatorComposerTop: CGFloat { composerContainer.frame.minY + 4 }
     /// Replaces the details page when the name or avatar is activated.
     public var onHeaderInfo: (() -> Void)?
     /// Runs only in the normal header state. Reply/edit/select still dismiss
