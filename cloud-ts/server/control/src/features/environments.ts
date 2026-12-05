@@ -733,4 +733,6 @@ export const environments: Feature = {
   routes,
   placeThread: async (req, principal, ctx) => (req.environmentId ? of(ctx).place(req as RepoThreadRequest, principal) : null),
   beforeSessionStart: async ({ thread, machine, req }, ctx) => (req.environmentId ? of(ctx).prepare(thread, machine, req as RepoThreadRequest) : undefined),
+  // The same values again for an agent its machine resumes and for the chat's terminal (control.ts `threadEnv`).
+  sessionEnv: (thread, ctx) => of(ctx).envForThread(thread),
 };

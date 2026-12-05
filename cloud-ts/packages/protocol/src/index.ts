@@ -165,7 +165,8 @@ export type ToMachine =
   | { op: "harness.probe"; agent: AgentKind } // start one, so its models and modes are known
   // `sessionId`: the chat the terminal belongs to. It opens where that chat's agent works (the session's own
   // folder on this machine), else in `cwd`, else at home: a chat's terminal and its agent are in one place.
-  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string }
+  /** `env`: the chat's environment values (as its session gets them), set in the shell's environment and never written to disk. */
+  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string; env?: Record<string, string> }
   | { op: "term.input"; termId: string; data: string }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
