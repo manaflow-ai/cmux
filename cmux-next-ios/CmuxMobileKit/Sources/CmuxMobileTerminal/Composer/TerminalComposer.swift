@@ -2,6 +2,7 @@
 import AVFoundation
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxMobileSupport
 import CmuxMobileTransport
 import PhotosUI
 import QuickLookThumbnailing
@@ -192,7 +193,9 @@ struct TerminalComposer: View {
             .cmuxMobilePressBackground(failed ? Color.red
                                        : canSend || model.isUploading ? Color.cmuxMobileAccent
                                        : Color.cmuxMobileFill, in: .circle)
-            .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
+            // The send circle stays (it rides the field's last line); a draft turns it on with
+            // the motion every composer's send has (`ComposerSendMotion`, T18), a fade with Reduce Motion.
+            .composerSendAnimation(value: canSend)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(model.isUploading || !canSend)
