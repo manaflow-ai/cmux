@@ -6853,6 +6853,7 @@ export class AcpmuxDirectClient {
     tries = 1,
     early?: EarlyAttach,
     forward?: ForwardAttach,
+    painted = false,
   ): Promise<EventRecord[]> {
     // Moved on: nothing, watch untouched.
     if (this.selectedSessionId !== sessionId || generation !== this.selectionGeneration) return [];
@@ -6861,7 +6862,7 @@ export class AcpmuxDirectClient {
     this.attachWatch = watch;
     const token = this.copyAttaches;
     try {
-      return await this.attachWatched(watch, sessionId, generation, keptThrough, tries, early, forward);
+      return await this.attachWatched(watch, sessionId, generation, keptThrough, tries, early, forward, painted);
     } catch (error) {
       // Row changed session/machine: drop what's drawn; failure handling reads the Mac's copy
       // (`keepPeerCopy`) or fails.
@@ -6886,6 +6887,7 @@ export class AcpmuxDirectClient {
     tries: number,
     early?: EarlyAttach,
     forward?: ForwardAttach,
+    painted = false,
   ): Promise<EventRecord[]> {
     if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
     // A later attach (`copyAttaches`) decides; this reply then changes nothing.
@@ -6931,7 +6933,8 @@ export class AcpmuxDirectClient {
     }
     acpmuxPerf.markLaunch("attachAnswered");
     // Paint the kept tail before the page; live records wait in `copyLive`.
-    if (keptThrough > 0) await new Promise<void>((resolve) => afterNextPaint(resolve));
+    // A retry of it (`painted`) came after that frame: its reply renders at once.
+    if (keptThrough > 0 && !painted) await new Promise<void>((resolve) => afterNextPaint(resolve));
     this.syncView();
     if (!current()) return [];
     // Row now names another session (`createdAt`) or machine than the reply: attach that one.
@@ -6975,7 +6978,7 @@ export class AcpmuxDirectClient {
     if (recreated || rowNow?.peer !== askedOf) {
       // l10n-allow: internal retry bound.
       if (tries >= ATTACH_TRIES) throw new Error("the session changed while it was opened");
-      return this.attach(sessionId, generation, keptThrough, tries + 1);
+      return this.attach(sessionId, generation, keptThrough, tries + 1, undefined, undefined, true);
     }
     this.presence.attached(sessionId, result);
     // A hold has no page (rows/holdKinds.ts): the store draws rows; no v1 page fold.
@@ -7024,7 +7027,7 @@ export class AcpmuxDirectClient {
       const replyOf = result?.session?.createdAt;
       if (replyOf !== this.rowsGeneration || (lastSeq !== undefined && lastSeq < forward.afterSeq)) {
         this.wire.lifecycle("forward attach fell back", { sessionId, afterSeq: forward.afterSeq, lastSeq });
-        return this.attach(sessionId, generation, keptThrough, tries);
+        return this.attach(sessionId, generation, keptThrough, tries, undefined, undefined, true);
       }
       // A forward page more than `BRIDGE_MAX_SEQS` from the log's end, or end unknown, isn't laid:
       // attach newest and read the hole after the open (`open`).
