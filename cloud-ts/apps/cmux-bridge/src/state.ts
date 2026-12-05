@@ -25,6 +25,12 @@ export type SessionRecord = {
     machineId?: string;
     machineCwd?: string;
   };
+  /**
+   * Set on a fork of a Cloud chat (`session/fork`): the chat and thread it was forked from, and the last event
+   * of that thread the fork holds. A fork starts on its parent's machine, in its folder there (`start.machineId`,
+   * `start.machineCwd`); every other new chat gets a machine of its own.
+   */
+  forkOf?: { session: string; threadId: string; seq: number };
   /** Set when the chat shows a moved chat's thread (moves.ts): Cloud v2's id for that chat. */
   movedChat?: string;
   /** cmux's own id for the chat (the agent daemon's ACPMUX_SESSION_ID), which outlives this id: see bridge.ts `rejoin`. */

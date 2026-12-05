@@ -11,7 +11,7 @@ import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-g
 /** Where a move keeps the state both sides agree on (move-git.ts). */
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
-import { projectFolder, unprojectAll } from "./projection.ts";
+import { projectFolder, projectionChanged, unprojectAll } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
@@ -105,6 +105,8 @@ export const folder: MachineExt = {
     if (msg.type === "restore") return api.reply(msg, await restore(msg.body as MachineFolderRestoreRequest, api));
     // A folder too big to copy: shown from the person's computer as it is read (projection.ts).
     if (msg.type === "project") return api.reply(msg, await projectFolder(msg.body as MachineFolderProjectRequest, api));
+    // Something changed in a projected folder on the person's computer: ask what, now.
+    if (msg.type === "changed") return projectionChanged((msg.body as { id?: unknown })?.id);
     if (msg.id) api.reply(msg, { error: `unknown folder request ${msg.type}` });
   },
   shutdown() {
