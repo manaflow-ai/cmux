@@ -3,6 +3,7 @@ import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextTabs
 import Foundation
 import enum CmuxNextLayout.NewChatPlacement
 
@@ -19,6 +20,33 @@ extension NewTabPage {
         return pane.selectedTab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: pane.selectedTab, services: pane.services) != .terminal
     }
 
+    /// What a person's Split Right or Split Down from `source`'s chat starts its New Tab page as
+    /// (``AgentChatStartPick``): the agent and model its page last sent (`chat.startPick`), else the agent its
+    /// daemon record names. A Mac tab that shows a Cloud chat in place (CloudFrontedChats) reads that chat's
+    /// page and starts on Cloud, as the chat did; a page on another machine starts its chat there, so it
+    /// names no place. nil when `source` shows no chat (the page starts on the remembered last pick, as Cmd-N).
+    static func startAs(from source: PaneController?) -> AgentChatStartPick? {
+        guard let source, let tab = source.selectedTab else { return nil }
+        let services = source.services
+        let recorded = services.agentTabs.isAgentTab(tab.id)
+        guard recorded || tab.agentSession != nil, !(recorded && services.agentTabs.isNewTabPage(tab.id)) else { return nil }
+        let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: source.daemon.machineID, key: tab.id))
+        var pick = AgentChatStartPicks.shared.pick(for: front?.key ?? tab.id)
+        // Before its page said: the agent the chat's own tab names (a Cloud chat's tab on its machine).
+        let shown = front.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 } ?? tab
+        if pick == nil, let harness = shown.agentSession?.harness, !harness.isEmpty { pick = AgentChatStartPick(harness: harness) }
+        if front != nil {
+            var cloud = pick ?? AgentChatStartPick()
+            (cloud.place, cloud.peer) = (.cloud, nil)
+            pick = cloud
+        } else if !source.daemon.isLocal {
+            pick?.place = nil
+            pick?.peer = nil
+            pick?.effort = nil
+        }
+        return pick
+    }
+
     /// `focusesPage` false (a tab dropped on its own pane's edge, #22287): the page neither takes the
     /// keys nor focus; the dropped tab keeps them. `swapsBack`: once the page's pane is placed on `edge`,
     /// the two panes swap, so the page ends across from `edge` (as Split Left splits right, then swaps).
@@ -27,10 +55,12 @@ extension NewTabPage {
     /// `source` and `placed` gets its key to move it there, instead of a split on `edge`.
     @discardableResult
     static func split(_ source: PaneController, edge: PaneEdge, focusesPage: Bool = true, swapsBack: Bool = false,
-                      insertion: DividerInsertion? = nil, placed: (@MainActor (String) -> Void)? = nil) -> Bool {
+                      insertion: DividerInsertion? = nil, placed: (@MainActor (String) -> Void)? = nil,
+                      startAs: AgentChatStartPick? = nil) -> Bool {
         let services = source.services
         let machineID = source.daemon.machineID
         var page = Self.page(services, selected: source.selectedTab, pane: source, paletteActions: false)
+        page.startAs = startAs
         let cwd = page.cwd
         // Keys typed after the split wait for the new page's field, in order (cx-kql5h): the page
         // is made, moved to the new pane and shown before it can take them.
