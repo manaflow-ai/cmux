@@ -139,6 +139,11 @@ else
     echo "::error title=iOS fast verdict::build-xcframework.sh changed tracked files (CmuxMobileLinkFFI.swift or Cargo.lock); run it and commit the result"
     exit 1
   fi
+  # The fresh framework's new times made Xcode recompile every module importing it from the seeded DerivedData
+  # (kit 169 warnings again, app 280-300 s). Where its bytes are the seed's, give it back the seed's times.
+  if [[ -n "${CMUX_IOS_FAST_DD_ROOT:-}" && -f "$CMUX_IOS_FAST_DD_ROOT/link-ffi-files.json" ]]; then
+    python3 -I scripts/ci/ios_link_ffi_pin.py replay "$xcf" "$CMUX_IOS_FAST_DD_ROOT/link-ffi-files.json" || true
+  fi
   [[ -n "$key"&& -f "$xcf/Info.plist" ]] && printf '%s %s\n' "$key" "$(mtime "$xcf/Info.plist")" > "$stamp"
   ffi_how="fetched or built"
 fi
