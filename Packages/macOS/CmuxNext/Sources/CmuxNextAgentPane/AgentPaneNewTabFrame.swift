@@ -117,6 +117,7 @@ public final class AgentPaneNewTabFrame {
             + (pick.started.map { "/started:" + $0 } ?? "")
             + (pick.forCloud ? "/cloud/" + (pick.effort ?? "") : "")
             + (pick.newChatMode.map { "/mode:\($0.bucket)/\($0.harness)/\($0.mode)\($0.forget ? "/forget" : "")" } ?? "")
+            + (pick.newChatPlace.map { "/place:\($0.kind)/\($0.peer ?? "")" } ?? "")
         pages[ObjectIdentifier(model), default: Page(model: model)].picked = picked
         update(\.model, picked)
     }

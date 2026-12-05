@@ -8,6 +8,11 @@
 /// from a folder's history or an automation's run mode never is. Sandboxed is a one-off run, never
 /// a place, so it leaves what is kept as it was. Auto (autoWhereModel.ts) is kept as itself: the next
 /// new chat is Auto too, and its Send asks where.
+///
+/// That storage ends with the launch (agent pages run in an in-memory profile), so each pick also goes to
+/// the app (`newTab.remember` `newChatPlace`, AgentPaneLastPicks `newChatPlace`), whose copy seeds the page
+/// again after a relaunch or an update (`seedNewChatPlace`): Cmd-N after one came back on This Mac.
+import { postNative } from "./native";
 import type { RunLocation } from "./runLocationDefault";
 
 export type PickedPlace = { kind: "local" } | { kind: "cloud" } | { kind: "auto" } | { kind: "machine"; peer: string };
@@ -27,18 +32,33 @@ function pageStore(): PlaceStore | undefined {
   }
 }
 
+function placeOf(value: unknown): PickedPlace | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
+  if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
+  if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
+    return { kind: "machine", peer: value.peer };
+  return undefined;
+}
+
 /// The place last picked, or undefined (none yet, no storage, or a value this build can't read).
 export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): PickedPlace | undefined {
   try {
-    const value: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
-    if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
-    if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
-    if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
-      return { kind: "machine", peer: value.peer };
+    return placeOf(JSON.parse(store?.getItem(KEY) ?? "null"));
   } catch {
     // A value written by hand or by another build: as if nothing was picked.
+    return undefined;
   }
-  return undefined;
+}
+
+/// Tells the app about a pick, so it outlives the page's storage.
+function postToApp(place: PickedPlace): void {
+  const params = { newChatPlace: place };
+  try {
+    const direct = globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
+    void Promise.resolve(direct ? direct(params) : postNative("newTab.remember", params)).catch(() => undefined);
+  } catch {
+    // No bridge (a test page): this page still keeps it.
+  }
 }
 
 export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | undefined = pageStore()): void {
@@ -46,6 +66,19 @@ export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | und
     store?.setItem(KEY, JSON.stringify(place));
   } catch {
     // A full or refused store: the pick still holds on this page, only not on the next.
+  }
+  postToApp(place);
+}
+
+/// The app's copy (`lastPicks.newChatPlace` in the New Tab context, `newChatPlace` in a chat page's
+/// `newTab.cloudPick` reply) seeds this launch's pages; a pick this launch's pages made wins.
+export function seedNewChatPlace(value: unknown, store: PlaceStore | undefined = pageStore()): void {
+  const place = placeOf(value);
+  if (!place || lastNewChatPlace(store)) return;
+  try {
+    store?.setItem(KEY, JSON.stringify(place));
+  } catch {
+    // A full or refused store: this page starts where it would have.
   }
 }
 
