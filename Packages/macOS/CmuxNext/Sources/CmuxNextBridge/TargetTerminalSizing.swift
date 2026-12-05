@@ -5,7 +5,8 @@ import CmuxNextTabs
 public import CoreGraphics
 
 /// Pure target-geometry to terminal grid projection helpers shared by windowed spawn sites.
-public enum TargetTerminalSizing {
+public struct TargetTerminalSizing {
+    public init() {}
     public typealias GridEstimator = (_ hostSize: CGSize, _ scale: CGFloat) -> CellSize?
 
     public static func solver(
