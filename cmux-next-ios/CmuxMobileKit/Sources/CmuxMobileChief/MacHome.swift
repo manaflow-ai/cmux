@@ -514,6 +514,16 @@ public final class MacHomeFeed {
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }
 
+    /// The `updating-home` demo: `count` rows kept from an earlier read show while the Mac's list
+    /// is on its way (``isShowingKeptRows``), until ``answerKeptRowsForDemo()``.
+    public func seedKeptRowsForDemo(count: Int, macID: String) {
+        seedStressRows(count: count, macID: macID)
+        isShowingKeptRows = true
+    }
+
+    /// The Mac's list answered: the rows on screen are its own now.
+    public func answerKeptRowsForDemo() { isShowingKeptRows = false }
+
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
     public func seedNewMessageRows(macID: String, macChief: String? = nil) {
