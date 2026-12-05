@@ -39,15 +39,19 @@ import UIKit
         case promptsAndAnswers
         /// An answer's Markdown: a list, a code card, a table and a quote.
         case markdown
-        /// Tool calls: a read, a command and an edit with its diff, and the edited-files card.
+        /// A finished turn's tool calls: its Worked line and the edited-files card.
         case tools
+        /// A running turn's tool calls: a read, an edit with its diff (scrolled sideways) and a
+        /// command, the turn still working.
+        case running
         /// Another agent's message (its card) and a Chief's (its blue bubble).
         case incoming
         /// A failed turn: its card, with Retry with another model beside Retry.
         case failed
         /// The demo's waiting question.
         case question
-        /// Code and diff lines wrapped (Settings → Terminal → Wrap code and diff lines).
+        /// Code and diff lines wrapped (Settings → Terminal → Wrap code and diff lines): an answer's
+        /// code card and table, and a running turn's diff.
         case wrappedCode
 
         var testDescription: String { rawValue }
@@ -98,9 +102,9 @@ import UIKit
                 + prompt("Refactor transport layer", "t2", at: 60) + answer("Both test suites pass. Two product decisions before I wire Settings.", "t2", at: 60)
         case .markdown, .wrappedCode:
             return prompt("What does the link framing look like today?", "t1", at: 0) + answer(markdown, "t1", at: 0)
-                + (scenario == .wrappedCode ? toolEvents : [])
-        case .tools:
-            return toolEvents
+                + (scenario == .wrappedCode ? toolEvents(running: true) : [])
+        case .tools, .running:
+            return toolEvents(running: scenario == .running)
         case .incoming:
             let lane = AgentIncoming(messages: [.init(sender: "lane-ios", text: "The simulator build is green; the device build waits for a runner.", senderID: "acp:lane")],
                                      harness: "codex", raw: "The simulator build is green; the device build waits for a runner.")
@@ -118,7 +122,7 @@ import UIKit
         }
     }
 
-    static var toolEvents: [AgentSessionEvent] {
+    static func toolEvents(running: Bool) -> [AgentSessionEvent] {
         prompt("Refactor transport layer", "t9", at: 120) + [
             .update(.toolCall(ACPToolCall(id: "read", title: "Read LinkDialer.swift", kind: .read, status: .completed,
                                           content: [.content(.text("public struct LinkDialer: Sendable {}"))],
@@ -128,7 +132,7 @@ import UIKit
             .update(.toolCall(ACPToolCall(id: "run", title: "swift test --filter Link", kind: .execute, status: .completed,
                                           content: [.content(.text("Test Suite 'LinkTests' passed.\n     Executed 14 tests, with 0 failures"))],
                                           rawInput: .object(["command": .string("swift test --filter Link")])))),
-        ] + answer("The dialer takes the transport now. Both test suites pass.", "t9", at: 120)
+        ] + (running ? [] : answer("The dialer takes the transport now. Both test suites pass.", "t9", at: 120))
     }
 
     /// The card as the grid draws it live: the preview at the page's size in the grid's vertical
@@ -184,8 +188,9 @@ import UIKit
     struct RowDiff {
         var id: String
         var kind: String
+        /// The row's slot on the card: from its top to the next row's, the card's width.
         var frame: CGRect
-        /// Pixels whose color differs by more than `threshold` in a channel, over the row's pixels.
+        /// Pixels that differ (`compare`), over the slot's pixels.
         var changed: Int
         var total: Int
         /// ImageRenderer's placeholder (yellow) pixels in the picture that the live card has not.
@@ -193,11 +198,25 @@ import UIKit
         var fraction: Double { total == 0 ? 0 : Double(changed) / Double(total) }
     }
 
+    /// Each row's slot compared pixel by pixel. A pixel differs when its colors are more than 48
+    /// apart in a channel and neither side's color is within a pixel of it on the other (text's
+    /// antialiasing lands a pixel apart between a layer's drawing and `ImageRenderer`'s): a
+    /// missing or squeezed bubble, an undrawn code card, a placeholder or another tint all differ.
     static func compare(live: Pixels, picture: Pixels, rows: [(id: String, kind: String, frame: CGRect)], scale: CGFloat) -> [RowDiff] {
         func yellow(_ p: (Int, Int, Int)) -> Bool { p.0 > 200 && p.1 > 150 && p.2 < 70 && p.0 - p.1 > 15 }
-        return rows.map { row in
-            let rect = row.frame.intersection(CGRect(origin: .zero, size: page))
-            guard !rect.isNull, rect.width > 1, rect.height > 1 else { return RowDiff(id: row.id, kind: row.kind, frame: row.frame, changed: 0, total: 0, placeholder: 0) }
+        func close(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool { max(abs(a.0 - b.0), abs(a.1 - b.1), abs(a.2 - b.2)) <= 48 }
+        func near(_ p: (Int, Int, Int), _ image: Pixels, _ x: Int, _ y: Int) -> Bool {
+            for ny in max(0, y - 1) ... min(image.height - 1, y + 1) {
+                for nx in max(0, x - 1) ... min(image.width - 1, x + 1) where close(p, image.pixel(nx, ny)) { return true }
+            }
+            return false
+        }
+        let sorted = rows.sorted { $0.frame.minY < $1.frame.minY }
+        return sorted.enumerated().map { index, row in
+            let bottom = index + 1 < sorted.count ? sorted[index + 1].frame.minY : row.frame.maxY
+            let slot = CGRect(x: 0, y: row.frame.minY, width: page.width, height: max(0, bottom - row.frame.minY))
+            let rect = slot.intersection(CGRect(origin: .zero, size: page))
+            guard !rect.isNull, rect.width > 1, rect.height > 1 else { return RowDiff(id: row.id, kind: row.kind, frame: slot, changed: 0, total: 0, placeholder: 0) }
             let x0 = Int((rect.minX * scale).rounded(.up)), x1 = min(live.width, picture.width, Int((rect.maxX * scale).rounded(.down)))
             let y0 = Int((rect.minY * scale).rounded(.up)), y1 = min(live.height, picture.height, Int((rect.maxY * scale).rounded(.down)))
             var changed = 0, total = 0, placeholder = 0
@@ -205,13 +224,16 @@ import UIKit
                 for x in x0 ..< max(x0, x1) {
                     let a = live.pixel(x, y), b = picture.pixel(x, y)
                     total += 1
-                    if max(abs(a.0 - b.0), abs(a.1 - b.1), abs(a.2 - b.2)) > 48 { changed += 1 }
+                    if !close(a, b), !near(a, picture, x, y) || !near(b, live, x, y) { changed += 1 }
                     if yellow(b), !yellow(a) { placeholder += 1 }
                 }
             }
-            return RowDiff(id: row.id, kind: row.kind, frame: row.frame, changed: changed, total: total, placeholder: placeholder)
+            return RowDiff(id: row.id, kind: row.kind, frame: slot, changed: changed, total: total, placeholder: placeholder)
         }
     }
+
+    /// Rows that move on their own: the working row's spinner and clock.
+    static func moves(_ kind: String) -> Bool { kind == "working" }
 
     static func kind(_ row: ChatRow) -> String {
         String(describing: row.kind).prefix { $0 != "(" }.description
@@ -277,7 +299,7 @@ import UIKit
             try await Task.sleep(for: .milliseconds(16)) // test: one display frame of layout
             host.view.layoutIfNeeded()
         }
-        if scenario == .tools || scenario == .wrappedCode {
+        if scenario == .tools || scenario == .running || scenario == .wrappedCode {
             for _ in 0 ..< 300 where store.diffs.version == diffsBefore { try await Task.sleep(for: .milliseconds(10)) }
             for _ in 0 ..< 20 {
                 try await Task.sleep(for: .milliseconds(16)) // test: one display frame of layout
@@ -291,6 +313,10 @@ import UIKit
         let liveImage = UIGraphicsImageRenderer(bounds: CGRect(origin: .zero, size: Self.page), format: format).image { context in
             window.traitCollection.performAsCurrent { host.view.layer.render(in: context.cgContext) }
         }
+
+        // The rows' frames in the live layout; the picture's own layout reports through the probe too.
+        let liveFrames = frames
+        PreviewRowProbe.report = nil
 
         // The picture: as the rasterizer draws the card, at the same page size and scale.
         let key = AgentCardRasterKey.current(feed, turns: turns, colorScheme: colorScheme, page: Self.page, visibleHeight: Self.page.height,
@@ -306,18 +332,18 @@ import UIKit
         // Each row the card shows, in page points (the live layout's frames).
         let shown = AgentChatPreviewModel().tail(of: store, turns: turns)
         let rows = shown.compactMap { row -> (id: String, kind: String, frame: CGRect)? in
-            guard let frame = frames[row.id] else { return nil }
+            guard let frame = liveFrames[row.id] else { return nil }
             return (row.id, Self.kind(row), frame.offsetBy(dx: -origin.x, dy: -origin.y))
         }
         try #require(!rows.isEmpty, "the live card laid out its rows")
         let diffs = Self.compare(live: try Pixels(liveImage), picture: try Pixels(picture), rows: rows, scale: scale)
-        let report = diffs.map { String(format: "%@ %@ y=%.0f h=%.0f changed=%.4f (%d px) placeholder=%d", $0.kind, $0.id, $0.frame.minY, $0.frame.height,
-                                        $0.fraction, $0.changed, $0.placeholder) }
+        let report = diffs.map { String(format: "%@ %@ y=%.0f h=%.0f changed=%.4f (%d of %d px) placeholder=%d", $0.kind, $0.id, $0.frame.minY, $0.frame.height,
+                                        $0.fraction, $0.changed, $0.total, $0.placeholder) }
         print("CARDPICTURE \(name) origin=\(origin) scale=\(scale)\n  " + report.joined(separator: "\n  "))
         Attachment.record(report.joined(separator: "\n"), named: "\(name)-rows.txt")
-        for diff in diffs {
+        for diff in diffs where !Self.moves(diff.kind) {
             #expect(diff.placeholder == 0, "\(name): the picture draws ImageRenderer's placeholder in \(diff.kind) \(diff.id): \(diff.placeholder) px")
-            #expect(diff.fraction <= 0.01, "\(name): \(diff.kind) \(diff.id) draws differently in the picture: \(diff.changed) of \(diff.total) px")
+            #expect(diff.fraction <= 0.002, "\(name): \(diff.kind) \(diff.id) draws differently in the picture: \(diff.changed) of \(diff.total) px")
         }
     }
 }
