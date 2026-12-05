@@ -471,6 +471,7 @@ fn a_turn_refused_before_its_agent_starts_ends_the_wait_with_its_error() {
     assert_eq!(error(&outcome), ("chat.turn_failed", 1));
     let Outcome::Failed { error: failure, .. } = &outcome else { unreachable!() };
     assert!(failure.to_string().contains("sandbox refused the folder"), "{failure}");
+    // `failure`, not `error`: the `error()` helper below must stay in scope.
     assert_eq!(fake.slices.len(), 1, "one wait, no slice run out");
 
     let mut fake = Fake::new(receipt);
