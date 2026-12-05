@@ -63,8 +63,7 @@ fn cmux_next_notification_source_is_on_event_marker_and_snapshot_and_survives_re
     assert!(sources.contains(&serde_json::json!("terminal")), "{sources:?}");
     assert!(sources.contains(&serde_json::json!("cli")), "{sources:?}");
     drop(events);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open();
     let ledger = mux.resource_notifications(16);
@@ -75,8 +74,7 @@ fn cmux_next_notification_source_is_on_event_marker_and_snapshot_and_survives_re
         mux.terminal_notification(&terminal_id).map(|marker| marker.source),
         Some(NotificationSource::Terminal)
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -469,8 +467,7 @@ fn assert_held_agent_finish_retries(release_event: &str) {
     mux.apply_agent_hook_record(&release, 5).unwrap();
     assert_eq!(mux.resource_notifications(16).len(), 1, "a replay must not post twice");
     drop(connection);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 

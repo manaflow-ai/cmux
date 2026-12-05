@@ -8,23 +8,28 @@
 //!   (`HomeChiefEngineError.swift`), the hosted brain's route (`HomeChiefHostedEngine.swift`), each Chief's
 //!   harness (`HomeChiefHarnesses.swift`), recent picks (`HomeChiefModelRecents.swift`) and the snapshot's
 //!   files (`HomeChiefFiles.swift`: engine.json, the offered report, the CodeRouter route).
+//! - [`files`]: what the Chief's files' texts say in one read (`HomeChiefFiles.swift`).
 //! - [`chief_names`]: renames being saved (`HomeChiefNames.swift`), rename failures
 //!   (`HomeChiefRenameFailure.swift`) and the chief conversation's name (`HomeChiefName.swift`).
 //! - [`connections`]: the Connections section's rows and visibility (`HomeChiefConnectionsSection.swift`).
 //! - [`picture`]: the picture crop (`HomeChiefPictureCrop.swift`), the registry's media types
 //!   (`HomeChiefAvatars.swift`, `ChiefAvatarPicture.swift`) and the picture file rules (`HomeChiefFiles.swift`).
+//! - [`avatar_uploads`]: the person's own avatar uploads' keys, limits, newest file and race order
+//!   (`ChiefAvatarUploads.swift`).
 //! - [`computer`]: the computer section's and control bar's decisions (`HomeChiefComputerSection.swift`,
 //!   `HomeChiefComputerControlBar.swift`).
 //!
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
 
+pub mod avatar_uploads;
 pub mod card;
 pub mod chief_names;
 pub mod computer;
 pub mod computer_lease;
 pub mod connections;
 pub mod engine;
+pub mod files;
 pub mod model_menu;
 pub mod names;
 pub mod picture;
@@ -60,6 +65,8 @@ pub const OPS: &[&str] = &[
     "engineChoice",
     "snapshotOffering",
     "routeConfigured",
+    // files
+    "filesRead",
     // chief names
     "namesStep",
     "namesOf",
@@ -82,6 +89,13 @@ pub const OPS: &[&str] = &[
     "pathKey",
     "squareCrop",
     "squaredCacheName",
+    // avatar uploads
+    "uploadKey",
+    "uploadIsKey",
+    "uploadLimits",
+    "uploadNewest",
+    "uploadStamp",
+    "uploadPublish",
     // computer
     "controlLine",
     "computerSection",
@@ -127,6 +141,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "engineTitles" | "defaultTitled" | "engineError" | "hostedOffer" | "hostedPatch"
         | "hostedConfig" | "hostedSnapshot" | "harnesses" | "recentsRemember" | "engineChoice"
         | "snapshotOffering" | "routeConfigured" => engine::call(name, request),
+        "filesRead" => files::call(name, request),
         "namesStep"
         | "namesOf"
         | "namesAll"
@@ -140,6 +155,8 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "cropStep" | "cropRender" | "registryMediaType" | "pictureExtension"
         | "pictureFileName" | "namesPicture" | "avatarShown" | "pathKey" | "squareCrop"
         | "squaredCacheName" => picture::call(name, request),
+        "uploadKey" | "uploadIsKey" | "uploadLimits" | "uploadNewest" | "uploadStamp"
+        | "uploadPublish" => avatar_uploads::call(name, request),
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }
@@ -282,21 +299,5 @@ pub(crate) fn trim(text: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn format_fills_positional_and_sequential_arguments() {
-        assert_eq!(format("%1$@ · %2$@ context", &["Opus 5.5", "1M"]), "Opus 5.5 · 1M context");
-        assert_eq!(format("%2$@ / %1$@", &["a", "b"]), "b / a");
-        assert_eq!(format("Default (%@)", &["Claude"]), "Default (Claude)");
-        assert_eq!(format("100%% %@", &["x"]), "100% x");
-    }
-
-    #[test]
-    fn every_op_routes() {
-        for op in OPS {
-            assert_ne!(call(op, &Value::Null), Err(OpError::Unknown), "{op}");
-        }
-    }
-}
+#[path = "chief_settings_tests.rs"]
+mod tests;

@@ -179,8 +179,10 @@ struct MenuBarMenuSpecTests {
                                          .init(id: "s2", agent: "Codex"),
                                      ]),
                                      unread: .init(Array(chats.prefix(2))), running: .init(chats))
-        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
-        let ids = Self.ids(items)
+        // The pinned app FFI may predate the Active section (its header and New Agent Chat after
+        // the list, cmux-action-catalog `chat_rows`): both read the same until the re-pin.
+        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything).filter { $0 != .action("palette.newAgentChat", title: nil, symbol: "square.and.pencil") }
+        let ids = Self.ids(items).map { $0 == "header:Active" ? "header:Running" : $0 }
         #expect(Array(ids.prefix(16)) == [
             "computerUse:Calculator", "-",
             "header:Unread", "chat:c1", "chat:c2", "-",
@@ -234,7 +236,7 @@ struct MenuBarMenuSpecTests {
     }
 
     /// `computerUse.floatingPreview` (prototype; user 2026-11-22: "...THE ABILITY TO DRAG IT AROUND AND
-    /// FUCKING HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
+    /// HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
     /// Agent Activity, with or without a session; off, no row.
     @Test func floatingPreviewRowShowsOrHidesThePanel() throws {
         func sub(_ computerUse: MenuBarMenuState.ComputerUse) throws -> [MenuBarMenuSpec.Item] {

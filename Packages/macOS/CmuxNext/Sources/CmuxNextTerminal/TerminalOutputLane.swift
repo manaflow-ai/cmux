@@ -180,6 +180,18 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         }
     }
 
+    /// Runs `body` on the lane with the live surface, in stream order behind every chunk queued so far, and
+    /// returns its value; nil after ``close(then:)`` (always resumes). For an output function that reads the
+    /// parsed state (`ghostty_surface_screen_digest`).
+    func read<Value: Sendable>(_ body: @escaping @Sendable (ghostty_surface_t) -> Value?) async -> Value? {
+        await withCheckedContinuation { (done: CheckedContinuation<Value?, Never>) in
+            queue.async { [self] in
+                guard let surface, !closing.load(ordering: .relaxed) else { return done.resume(returning: nil) }
+                done.resume(returning: body(surface))
+            }
+        }
+    }
+
     /// Resumes once every chunk queued so far has been parsed. The session
     /// awaits this before a call that must observe the parsed state but is
     /// not lane-safe. The main thread never blocks on it.

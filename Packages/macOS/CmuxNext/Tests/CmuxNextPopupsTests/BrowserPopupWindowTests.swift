@@ -104,6 +104,15 @@ import Testing
         #expect(!window.isExcludedFromWindowsMenu, "listed in the Window menu like any browser window")
     }
 
+    @Test func overAFullScreenOpenerThePopupFloatsInItsSpaceInsteadOfTakingANewOne() {
+        let over = BrowserPopupWindow.collectionBehavior(openerIsFullScreen: true)
+        #expect(over.contains(.fullScreenAuxiliary), "joins the opener's full-screen Space")
+        #expect(!over.contains(.fullScreenPrimary), "a primary window would open in a full-screen Space of its own")
+        let (popups, _, window, _) = open("https://example.com/pay")
+        defer { popups.closeAll() }
+        #expect(window.collectionBehavior == BrowserPopupWindow.collectionBehavior(openerIsFullScreen: false))
+    }
+
     @Test func thePageGetsTheSizeItAskedFor() {
         let (popups, _, window, _) = open("https://example.com", request: BrowserPopupRequest(size: CGSize(width: 480, height: 360)))
         defer { popups.closeAll() }
@@ -387,6 +396,44 @@ import Testing
         #expect(popups.handle(tab, .close))
         #expect(!popups.owns(tab))
         #expect(tab.isClosed)
+    }
+
+    /// CMUX-1257: the close fade showed the in-tree page for about 300 ms after the popup closed.
+    @Test func everyCloseTakesTheWindowAwayWithNoFade() {
+        let (popups, tab, window, _) = open("https://example.com")
+        window.animationBehavior = .documentWindow // as with motion on
+        #expect(popups.handle(tab, .close))
+        #expect(window.animationBehavior == .none, "window.close(): no close fade")
+        let (other, otherTab, closed, _) = open("https://example.com")
+        closed.animationBehavior = .documentWindow
+        closed.close() // the close button's and Cmd-W's path
+        #expect(closed.animationBehavior == .none, "the close button: no close fade")
+        #expect(otherTab.isClosed)
+        other.closeAll()
+    }
+
+    /// CMUX-1257: extension popout child page windows are ordered out with no fade before `super.close()` so they never
+    /// linger floating while Chromium processes the async browser close.
+    @Test func closeOrdersOutAttachedChildWindowsWithNoFade() {
+        let (popups, _, window, _) = open("https://example.com")
+        let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: .borderless, backing: .buffered, defer: true)
+        child.isReleasedWhenClosed = false
+        child.animationBehavior = .documentWindow
+        window.addChildWindow(child, ordered: .above)
+        window.close()
+        #expect(child.animationBehavior == .none)
+        #expect(!child.isVisible)
+        child.close()
+        popups.closeAll()
+    }
+
+    /// CMUX-1255: becoming key focuses the popup's page unless the omnibar holds focus or `focusAddressBar()` drove it.
+    @Test func becomeKeyFocusesPageWhenAddressBarIsNotFocused() {
+        let (popups, tab, window, _) = open("https://example.com")
+        defer { popups.closeAll() }
+        let before = tab.commands.count
+        window.becomeKey()
+        #expect(tab.commands.dropFirst(before).last == .focus(true), "becoming key must forward keyboard focus to the popup page")
     }
 
     @Test func aPopupsOwnPopupIsAnotherPopupWindowOfTheSameOpenerTab() throws {

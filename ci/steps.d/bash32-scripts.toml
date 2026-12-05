@@ -1,0 +1,23 @@
+# Every shell script in the tree uses nothing macOS /bin/bash 3.2 lacks (mapfile, declare -A, ${x,,}, |&, ...): those
+# parse under 3.2 and fail only when the line runs on a Mac. cmux#68321 put mapfile in scripts/ci/ios_fast_verdict.sh,
+# and the ios-fast job reran no failed kit case from then on (run 46529920060: "mapfile: command not found"). The
+# bash 3.2 parse job (signing-keychain-macos.yml bash32-syntax) read mapfile only in scripts named for the Mac, and
+# skips a feat-cmux-next pull request. Text only (--no-parse: a Linux runner has no bash 3.2; bash32-syntax parses on
+# the push). The check reads every tracked *.sh file, so its inputs are every *.sh file: a `**` input routes on a pull
+# request only with pr_scope = false (#57511). land_gate: a landing head that changes a script runs it (about 5 s), so
+# the landing fails, not the post-merge batch; the guard fails on a tracked script the checkout does not hold.
+[step.bash32-scripts]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "Shell scripts: nothing macOS bash 3.2 lacks"
+about = "scripts/ci/check-bash32-parse.sh --every --no-parse: every tracked shell script (zsh ones and the Linux VM images aside) has no bash 4 builtin, expansion or syntax, unless it says # bash32-parse: skip (WHY)"
+inputs = [
+  "ci/steps.d/bash32-scripts.toml",
+  "**/*.sh",
+  "tests/test_bash32_parse_guard.sh",
+]
+run = '''
+bash scripts/ci/check-bash32-parse.sh --every --no-parse
+'''

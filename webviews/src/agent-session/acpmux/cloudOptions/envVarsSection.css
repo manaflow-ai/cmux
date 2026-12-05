@@ -1,0 +1,99 @@
+/* The Cloud options' environment section (EnvVarsSection.tsx): compact rows in the pane's text tokens. */
+
+.acpmux-cloud-env {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--agent-text);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+
+.acpmux-cloud-env-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.acpmux-cloud-env-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.acpmux-cloud-env-row select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--agent-input-bg);
+  border: 1px solid var(--agent-border);
+  border-radius: var(--ds-radius-control);
+  padding: var(--grid-half-step) 4px;
+}
+
+.acpmux-cloud-env-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.acpmux-cloud-env-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--agent-text-secondary, var(--agent-text));
+}
+
+.acpmux-cloud-env-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.acpmux-cloud-env-list label,
+.acpmux-cloud-env-all,
+.acpmux-cloud-env-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.acpmux-cloud-env-secret-lock {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--agent-muted);
+}
+
+.acpmux-cloud-env-secret-row button {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.acpmux-cloud-env-list code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acpmux-cloud-env-meta,
+.acpmux-cloud-env-note {
+  color: var(--agent-text-tertiary, var(--agent-text-secondary, var(--agent-text)));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acpmux-cloud-env-note { margin: 0; white-space: normal; }

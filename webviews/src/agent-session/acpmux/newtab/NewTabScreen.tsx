@@ -10,19 +10,19 @@ import React, {
   useCallback,
   useEffect,
   useEffectEvent,
-  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  useInsertionEffect,
 } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
 import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
-import { cloudRepositoryPick } from "../sourcePickerModel";
+import { cloudRepositoryPick, cloudV2ChipFolder } from "../sourcePickerModel";
 import type { CloudMachine } from "../cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
@@ -74,11 +74,12 @@ import {
 } from "../attachments";
 import { composerCommand } from "../cmuxCommands";
 import { shownResumeReference } from "../resumeCommand";
+import { appTryMessage } from "../appTryCommand";
 import { customizeMessage, newChatRunsElsewhere } from "../customizeCommand";
 import type { UploadResult } from "../cloudUploads";
 import { AttachmentStrip } from "../composer/attachmentIntake";
 import { backspacedAttachment, useAttachmentIntake, useSendWhenAttached } from "../composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "../composer/pastedChips";
+import { usePastedChips } from "../composer/pastedChips";
 import { DropOverlay } from "../composer/DropOverlay";
 import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
@@ -88,9 +89,12 @@ import { NowPlayingPlayer } from "./NowPlayingPlayer";
 import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
+import { cloudV2On } from "../cloudV2";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
+import { holdCloudAgentPick } from "../cloudAgentPick";
+import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
@@ -99,7 +103,6 @@ import { initialRecentProject } from "./recentProject";
 import { startedProjectChoices, cloudPickChoices, rememberCloudPick, rememberStartedProject } from "./startedProject";
 import { callNative } from "../callNative";
 import {
-  exactMatch,
   canonicalAddress,
   defaultSelection,
   isAddress,
@@ -113,6 +116,7 @@ import {
   shortHost,
   type ScreenRow,
   pageChatCards,
+  exactMatch,
   returnRow,
   attachedRows,
   commandRows,
@@ -347,6 +351,9 @@ type Props = NewTabScreenActions & {
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts, cmux#46019):
   /// the page starts there until a place is picked.
   startMachine?: string;
+  /// The chat a split left (Cmd+D, Cmd+Shift+D; newTabModel `startAs`, chatStartPick.ts): the page starts on its
+  /// agent, model and place, as that chat did, instead of the last pick. Never remembered.
+  startAs?: ChatStartPick;
   /// True until this daemon connection has listed chats (`listedSessions`) while none is known: the recent
   /// project may still come, so the folder chip holds its place.
   chatsPending?: boolean;
@@ -540,12 +547,14 @@ export function NewTabScreen(props: Props) {
   const pickPeerForCloud = (peer: string | undefined) =>
     props.onCloudMachinePicked?.(undefined, peer && snapshot.peerKinds?.[peer] === "ssh" ? null : peer);
   const pickInitialPeerForCloud = useEffectEvent(pickPeerForCloud);
+  // A split from a chat starts where that chat runs (`startAs`), not on the last pick's machine.
+  const startsAsPlaced = props.startAs?.place !== undefined;
   useEffect(() => {
-    if (!props.startMachine || placePicked.current) return;
+    if (!props.startMachine || placePicked.current || startsAsPlaced) return;
     placePicked.current = true;
     setMachine({ peer: props.startMachine });
     pickInitialPeerForCloud(props.startMachine);
-  }, [props.startMachine]);
+  }, [props.startMachine, startsAsPlaced]);
   const folderless = !props.cwd || props.cwd === home || isAgentHome(props.cwd);
   // A temporary folder (tab beside a scratch chat or terminal in /tmp, also proposed as start folder)
   // yields to the last-used folder when known (cmux#49610). With none known it stays: a project can
@@ -832,9 +841,13 @@ export function NewTabScreen(props: Props) {
   // host's start folder; never the inherited home ~ nor the private agent-home folder (cx-7fje0,
   // cx-nn3e). Before the host handshake names the start folder, a tab inheriting a project names it
   // (the handshake starts its chat there), so the first frame shows it.
+  const cloudModeNow = props.runMode?.mode === "cloud";
+  // A folder picked here is the pick even once the host made it the tab's own (`props.cwd`): with Cloud picked the
+  // host grants the pick without moving the start folder, and the chip named the pick while the send took the
+  // start folder of before (a click on "scratch" started the chat in the folder picked earlier).
   const localAskFolder = none
     ? undefined
-    : project && project !== props.cwd
+    : project && (project !== props.cwd || (picked && cloudModeNow))
       ? project
       : (props.startCwd ?? (props.startPending && !folderless && !homeOrAbove(props.cwd) ? props.cwd : undefined));
   const cloudMode = props.runMode?.mode === "cloud";
@@ -859,7 +872,11 @@ export function NewTabScreen(props: Props) {
     grantDefault.current = props.onProjectPicked;
   });
   const cloudDefaultHere =
-    cloudMode && cloudDefault !== undefined && !isCloneFolder(cloudDefault) ? cloudDefault : undefined;
+    cloudMode && cloudDefault !== undefined && !isCloneFolder(cloudDefault)
+      ? cloudDefault
+      : cloudMode && !picked && !none && !homeOrAbove(localAskFolder) && !isAgentHome(localAskFolder)
+        ? cloudV2ChipFolder(cloudV2On(snapshot.catalog), localAskFolder)
+        : undefined;
   // The host can grant only while Cloud is offered (PaneBody passes onProjectPicked then): a Cloud
   // offered after mount grants the default then.
   const canGrantDefault = props.onProjectPicked !== undefined;
@@ -882,9 +899,15 @@ export function NewTabScreen(props: Props) {
     picked && project !== undefined && localAskFolder === project && !isCloneFolder(project) && !checkedOutRepo
       ? project
       : undefined;
+  // Cloud v2: the chip's folder goes as itself with no pick here too (sourcePickerModel.ts cloudV2ChipFolder).
+  const cloudChipFolder =
+    !checkedOutRepo && !homeOrAbove(localAskFolder) && !isAgentHome(localAskFolder)
+      ? cloudV2ChipFolder(cloudV2On(snapshot.catalog), localAskFolder)
+      : undefined;
   const cloudFolder =
     cloudDefault ??
     pickedHereFolder ??
+    cloudChipFolder ??
     cloudRepositoryPick(
       localAskFolder,
       (localGitHubPick?.cwd === localAskFolder ? localGitHubPick?.name : undefined) ??
@@ -917,7 +940,8 @@ export function NewTabScreen(props: Props) {
   // Each folder choice takes a number; a worktree reply applies only while its choice is latest.
   const projectChoice = useRef(0);
   // A GitHub repository carries over to Cloud; a This Mac folder path cannot.
-  const pickRunMode = (mode: RunMode): void => {
+  /// `remember` false: the start a split took from its chat (`startAs`), not the person's pick.
+  const pickRunMode = (mode: RunMode, remember = true): void => {
     placePicked.current = true;
     const carried = cloudCarried.current;
     cloudCarried.current = undefined;
@@ -950,7 +974,7 @@ export function NewTabScreen(props: Props) {
       setPicked(true);
       setNone(false);
       setProject(carried.cwd);
-      props.runMode?.onMode(mode);
+      props.runMode?.onMode(mode, remember ? undefined : { remember: false });
       return;
     }
     // Back on This Mac with Cloud's folder untouched (or a GitHub repo picked on Cloud): restore This
@@ -961,7 +985,7 @@ export function NewTabScreen(props: Props) {
       setPicked(before.picked);
       setNone(before.none);
       setProject(before.seeded);
-      props.runMode?.onMode(mode);
+      props.runMode?.onMode(mode, remember ? undefined : { remember: false });
       return;
     }
     if (mode === "cloud" || (cloudMode && isCloneFolder(localAskFolder))) {
@@ -972,10 +996,12 @@ export function NewTabScreen(props: Props) {
       setPicked(true);
       setNone(!next);
       setProject(next);
+      // The folder Cloud takes from this Mac: the host grants it on this click, as it does a folder picked here.
+      if (mode === "cloud" && next && !isCloneFolder(next)) props.onProjectPicked?.(next);
     } else if (cloudMode) {
       setMachine(undefined);
     }
-    props.runMode?.onMode(mode);
+    props.runMode?.onMode(mode, remember ? undefined : { remember: false });
   };
   // New Cloud Chat: the page's own Cloud pick, as soon as Cloud is offered here.
   const takeCloudPick = props.cloudPick;
@@ -988,6 +1014,40 @@ export function NewTabScreen(props: Props) {
     takeCloudPick();
     pickCloudNow();
   }, [takeCloudPick, cloudOfferedHere]);
+  // A split from a chat starts where that chat runs (`startAs`): Cloud as the chat launched, with its
+  // agent, model and level held for this page's Cloud start only; This Mac even when the last pick was
+  // Cloud; another machine as a location pick. Once, when Cloud is offered (This Mac and a machine need
+  // no Where menu); none of it is remembered for the next new chat.
+  const startAs = props.startAs;
+  const startedAs = useRef(false);
+  const startAsNow = useEffectEvent(() => {
+    if (!startAs || startedAs.current) return;
+    if (startAs.place === "machine" && startAs.peer) {
+      startedAs.current = true;
+      placePicked.current = true;
+      setMachine({ peer: startAs.peer });
+      pickPeerForCloud(startAs.peer);
+      return;
+    }
+    if (startAs.place === "cloud" && startAs.harness)
+      holdCloudAgentPick(
+        {
+          harness: startAs.harness,
+          ...(startAs.model ? { model: startAs.model } : {}),
+          ...(startAs.effort ? { effort: startAs.effort } : {}),
+          handed: true,
+        },
+        { remember: false },
+      );
+    if (!props.runMode) return;
+    startedAs.current = true;
+    if (startAs.place === "cloud") {
+      if (props.runMode.mode !== "cloud") pickRunMode("cloud", false);
+    } else if (startAs.place === "local" && props.runMode.mode !== "persistent") pickRunMode("persistent", false);
+  });
+  useEffect(() => {
+    startAsNow();
+  }, [startAs, cloudOfferedHere]);
   // A prompt's chat, in no project when that was the pick.
   // The images and files pasted or dropped on the page go with the first prompt.
   /// A Sandboxed send refused here (attachments, an agent a sandbox can't run): said over the box,
@@ -1085,13 +1145,13 @@ export function NewTabScreen(props: Props) {
     // `/customize …` goes as the ask it stands for (customizeCommand.ts).
     const sent = isCommand
       ? {
-          text: customizeMessage(words) ?? words,
+          text: customizeMessage(words) ?? appTryMessage(words) ?? words,
           attachments: attachments.map(({ inline: _, ...attachment }) => attachment),
         }
       : inText;
     const sentAttachments = sent.attachments;
     // Only a verdict that already says signed out holds the prompt. A running check never does (Leo
-    // 2026-10-30: "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN
+    // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
     if (authBlocksSend(targetAuth)) {
@@ -1151,7 +1211,12 @@ export function NewTabScreen(props: Props) {
   // Chip picks start no chat in a folder New project has not made yet.
   const chipFolder = newProject ? undefined : chatFolder;
   // The folder's own last pick until the person picks here: a folder pick never swaps the chips (cmux#47677).
-  const remembered = useChipPick(chatFolder);
+  // A split from a chat names that chat's agent and model until the person picks here (`startAs`).
+  const startAsLocal =
+    startAs?.harness && startAs.place !== "cloud"
+      ? { harness: startAs.harness, model: startAs.model ?? "default" }
+      : undefined;
+  const remembered = useChipPick(chatFolder, startAsLocal);
   const harnessesListed = useHarnessesListed();
   const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,
@@ -1228,7 +1293,11 @@ export function NewTabScreen(props: Props) {
           },
         }
       : undefined;
-  const { auth: targetAuth, recheck: recheckTarget } = useSessionAuth(
+  const {
+    auth: targetAuth,
+    drawn: drawnAuth,
+    recheck: recheckTarget,
+  } = useSessionAuth(
     authQuery,
     parentSignIn?.readSessionAuth,
     parentSignIn?.authEpoch,
@@ -1507,31 +1576,33 @@ export function NewTabScreen(props: Props) {
   const t = useT();
   // A send held while acpmux starts or reconnects stays in the prompt (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
-  const targetAuthText = authText(targetAuth, t);
-  const signedOut = authBlocksSend(targetAuth);
+  // What the page draws: while the start folder's check runs, the last verdict for this harness (sessionAuth.ts
+  // `drawn`), so an adopted spare's first frame has its sign-in line. Only `targetAuth` holds a send.
+  const targetAuthText = authText(drawnAuth, t);
+  const signedOut = authBlocksSend(drawnAuth);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
   /// else the host's account sign-in; none for a chat elsewhere.
-  const signedOutAgent = targetAuth?.harness ?? localHarness;
+  const signedOutAgent = drawnAuth?.harness ?? localHarness;
   const signedOutLogin =
-    targetAuth?.login?.kind === "terminal" && !targetAuth.login.host && !targetAuth.host
-      ? targetAuth.login.command
+    drawnAuth?.login?.kind === "terminal" && !drawnAuth.login.host && !drawnAuth.host
+      ? drawnAuth.login.command
       : signedOutAgent
         ? parentSignIn?.signedOut[signedOutAgent] || undefined
         : undefined;
   const signInNow =
     signedOutLogin && signedOutAgent
       ? () => parentSignIn?.logIn(signedOutAgent, signedOutLogin)
-      : targetAuth?.credential === "cmux" && parentSignIn?.loginSession
-        ? () => parentSignIn.loginSession?.(targetAuth)
+      : drawnAuth?.credential === "cmux" && parentSignIn?.loginSession
+        ? () => parentSignIn.loginSession?.(drawnAuth)
         : undefined;
   const signInFirst = (() => {
-    if (!targetAuth) return undefined;
-    const party = authParty(targetAuth, t);
+    if (!drawnAuth) return undefined;
+    const party = authParty(drawnAuth, t);
     return party.kind === "cmux"
       ? t("auth.signInFirst", { name: "cmux" })
       : party.kind === "login" && party.agent
         ? t("auth.signInFirst", { name: party.agent })
-        : authLoginText(targetAuth, t);
+        : authLoginText(drawnAuth, t);
   })();
   const chrome = useComposerChrome();
   // Chat composer's footer look (composerSettings.ts plainFooter); the New Tab row draws the same chips (composerLocation.css).
@@ -2087,7 +2158,6 @@ export function NewTabScreen(props: Props) {
     if (MODIFIER_KEYS.has(event.key)) return;
     touch();
     if (composing.current || event.isComposing || event.keyCode === 229) return;
-    if (isPasteAsPlainTextKey(event)) pastedChips.plainPaste();
     const input = field.current;
     const state = fieldText();
     if (!input) return;
@@ -2579,7 +2649,7 @@ export function NewTabScreen(props: Props) {
         }}
         {...(props.machineName ? { localName: props.machineName } : {})}
         projectChoices={props.projects ?? NO_PROJECTS}
-        pickedBefore={cloudDefault ?? (picked && !checkedOutRepo ? project : undefined)}
+        pickedBefore={cloudDefault ?? (picked && !checkedOutRepo ? project : cloudMode ? cloudChipFolder : undefined)}
         onProject={(cwd, peer) => (peer ? pickMachine({ peer, folder: cwd }) : pickProject(cwd))}
         onFolderPicked={rememberPick}
         onNoProject={() => pickProject(undefined)}
@@ -2615,7 +2685,9 @@ export function NewTabScreen(props: Props) {
         {...(props.onBrowseProject ? { onBrowseProject: browseProject } : {})}
         {...(props.environments ? { environments: true } : {})}
         {...(props.onConnect ? { onConnect: props.onConnect, connectOnlyWhenEmpty: !props.environments } : {})}
-        {...(props.environments && props.runMode ? { runMode: { ...props.runMode, onMode: pickRunMode } } : {})}
+        {...(props.environments && props.runMode
+          ? { runMode: { ...props.runMode, onMode: (mode: RunMode) => pickRunMode(mode) } }
+          : {})}
         {...(props.extraFolders ? { extraFolders: props.extraFolders } : {})}
         {...(saved.on
           ? {
@@ -2823,7 +2895,7 @@ export function NewTabScreen(props: Props) {
             <span className="nt-signed-out-actions">
               {signInNow && (
                 <button type="button" className="acpmux-trust-ask-action" onClick={signInNow}>
-                  {authLoginText(targetAuth, t)}
+                  {authLoginText(drawnAuth, t)}
                 </button>
               )}
               <button type="button" className="acpmux-trust-ask-action" onClick={() => openSetup()}>
@@ -2834,7 +2906,7 @@ export function NewTabScreen(props: Props) {
         ) : (
           starting !== undefined && (
             // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
-            // "then the stupid ass layout shift"). Send's spinner shows the start.
+            // "then the stupid bad layout shift"). Send's spinner shows the start.
             <output className="acpmux-hidden-label">
               {t("switch.starting", {
                 agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,
@@ -3310,9 +3382,9 @@ export function NewTabScreen(props: Props) {
         parentSignIn && {
           ...parentSignIn,
           signedOut: offMachine || remoteTarget ? {} : parentSignIn.signedOut,
-          sessionAuth: targetAuth,
+          sessionAuth: drawnAuth,
           recheckSession: recheckTarget,
-          loginSession: () => parentSignIn.loginSession?.(targetAuth),
+          loginSession: () => parentSignIn.loginSession?.(drawnAuth),
         }
       }
     >

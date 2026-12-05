@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tomllib
 import unittest
 
@@ -70,7 +71,8 @@ SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
 PROFILES_PATH = ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json"
 PROFILE_REF = re.compile(r"fromJSON\(needs\.tree-preflight\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
 # The build-package inputs that decide what a tree build makes.
-BUILD_DEFINING = ("lto", "target_set", "artifact_prefix", "include_windows", "windows_acpmux", "build_cmux_rd")
+BUILD_DEFINING = ("lto", "release_profile", "target_set", "artifact_prefix", "include_windows", "windows_acpmux",
+                  "build_cmux_rd")
 
 
 def workflow(path):
@@ -216,6 +218,74 @@ class ChannelOnlyThinTest(unittest.TestCase):
         self.assertEqual(inputs["artifact_prefix"]["default"], "")
 
 
+class NightlyReleaseProfileTest(unittest.TestCase):
+    """Off main and rc/** the shipped legs build `nightly`: 16 codegen units for the four giant crates, thin LTO kept.
+
+    Leo, 2026-12-01: "cant we get builds faster too?" Under the release profile the acpmux lib is one rustc
+    thread: 824 of a cold build's 867 s on a 128-thread host (scripts/ci/cmux-tui-release-profile.sh)."""
+
+    SCRIPT = ROOT / "scripts/ci/cmux-tui-release-profile.sh"
+
+    def args(self, name):
+        out = subprocess.run(["bash", "-c", 'source "$1" "$2" >/dev/null && printf "%s\n" ${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}"} && echo "ARGS=$CMUX_TUI_RELEASE_PROFILE_ARGS"',
+                              "_", str(self.SCRIPT), name], capture_output=True, text=True)
+        return out.returncode, out.stdout.splitlines()
+
+    def test_release_adds_nothing(self):
+        self.assertEqual(self.args("release"), (0, ["", "ARGS="]))
+
+    def test_nightly_splits_every_giant_package_and_keeps_thin_lto(self):
+        rc, lines = self.args("nightly")
+        self.assertEqual(rc, 0)
+        manifest = tomllib.loads((ROOT / "cmux-tui/Cargo.toml").read_text(encoding="utf-8"))
+        one_unit = sorted(name for name, entry in manifest["profile"]["release"]["package"].items()
+                          if entry.get("codegen-units") == 1)
+        self.assertEqual(one_unit, sorted(HEAVY_CRATES))
+        # cmux-tui-lib is the `cmux_tui` library, nearly all of cmux-tui's code: its own package, which the
+        # cmux-tui entry does not reach, so it compiles at the profile's one unit.
+        split = sorted(one_unit + ["cmux-tui-lib"])
+        lib = tomllib.loads((ROOT / "cmux-tui/crates/cmux-tui-lib/Cargo.toml").read_text(encoding="utf-8"))
+        self.assertEqual((lib["package"]["name"], lib["lib"]["name"]), ("cmux-tui-lib", "cmux_tui"))
+        argv, quoted = lines[:-1], lines[-1]
+        self.assertEqual(argv[0::2], ["--config"] * len(split))
+        self.assertEqual(sorted(argv[1::2]), sorted(f"profile.release.package.{name}.codegen-units=16" for name in split))
+        self.assertNotIn("lto", quoted)
+        # The quoted string is the same arguments once bash evaluates it (cargo-groups.sh group commands).
+        again = subprocess.run(["bash", "-c", f"printf '%s\\n' {quoted[len('ARGS='):]}"], capture_output=True, text=True)
+        self.assertEqual(again.stdout.splitlines(), argv)
+
+    def test_an_unknown_profile_is_refused(self):
+        rc, _ = self.args("fast")
+        self.assertEqual(rc, 2)
+
+    def test_main_and_rc_keep_the_release_profile(self):
+        shipped = profiles()["shipped"]
+        self.assertEqual(shipped["release_profile_main"], "release")
+        self.assertEqual(shipped["release_profile"], "nightly")
+        jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
+        for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
+            with self.subTest(job=name):
+                value = jobs[name]["with"]["release_profile"]
+                self.assertEqual(PROFILE_REF.findall(value),
+                                 [("shipped", "release_profile_main"), ("shipped", "release_profile")])
+                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "), value)
+        inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
+        self.assertEqual(inputs["release_profile"]["default"], "release")
+
+    def test_every_shipped_leg_reads_the_profile(self):
+        build = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text(encoding="utf-8")
+        # The Linux musl legs and the macOS-on-Linux leg source the script; the Mac legs' script does.
+        self.assertIn('source ../scripts/ci/cmux-tui-release-profile.sh "$RELEASE_PROFILE"', build)
+        self.assertIn('source scripts/ci/cmux-tui-release-profile.sh "$RELEASE_PROFILE"', build)
+        self.assertEqual(build.count("RELEASE_PROFILE: ${{ inputs.release_profile }}"), 4)
+        self.assertIn("${CMUX_TUI_RELEASE_PROFILE_ARGS:-}", (ROOT / "scripts/ci/macos-cross.sh").read_text(encoding="utf-8"))
+        mac = (ROOT / "scripts/ci/cmux-tui-mac-cargo-builds.sh").read_text(encoding="utf-8")
+        self.assertIn('cmux-tui-release-profile.sh "${CMUX_TUI_RELEASE_PROFILE:-release}"', mac)
+        self.assertIn("$CMUX_TUI_RELEASE_PROFILE_ARGS", mac)
+        fast = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text(encoding="utf-8")
+        self.assertIn('["shipped"]["release_profile"]', fast)
+
+
 class BuildProfileSourceTest(unittest.TestCase):
     """What a tree build makes comes from the keyed profile file, not a workflow literal."""
 
@@ -223,17 +293,19 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-windows"])
+        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
+        # A fallback or retry builds the targets its plan found missing, under the same profile.
+        planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+                           "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
                 if key not in inputs:
                     continue
                 value = str(inputs[key])
                 with self.subTest(job=name, input=key):
-                    if name == "build-darwin-fallback" and key == "target_set":
-                        # The targets `build` left unbuilt, under the same profile.
-                        self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
+                    if name in planned_targets and key == "target_set":
+                        self.assertEqual(value, planned_targets[name])
                         continue
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call

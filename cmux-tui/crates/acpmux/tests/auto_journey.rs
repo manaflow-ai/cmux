@@ -18,6 +18,8 @@
 //! - [`modes`]: a chat set to Cloud or to this machine only, and a move the Cloud refuses.
 //! - [`native`]: the agent's own session file going with the copy, both ways.
 //! - [`taking`]: a chat moved while its holder is in the middle of taking the Cloud's inbox.
+//! - [`live`]: the chat's folder synced live while the machine holds it, stopped before the
+//!   handback's import.
 //! - [`chat_move`]: the same moves through `_acpmux/chat_move`, the request `cmux chat move`
 //!   and the agent's `move_chat` send.
 #![cfg(unix)]
@@ -25,7 +27,9 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+// AutoCloud is behind the `labs.autoCloud` flag (off by default); these tests drive it.
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::stand_in().with_env(&[("CMUX_LABS_AUTOCLOUD", "1")]);
 
 #[path = "auto_journey/asked.rs"]
 mod asked;
@@ -33,6 +37,8 @@ mod asked;
 mod chat_move;
 #[path = "auto_journey/journey.rs"]
 mod journey;
+#[path = "auto_journey/live.rs"]
+mod live;
 #[path = "auto_journey/logs.rs"]
 mod logs;
 #[path = "auto_journey/modes.rs"]

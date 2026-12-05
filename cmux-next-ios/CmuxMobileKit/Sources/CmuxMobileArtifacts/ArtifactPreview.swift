@@ -1,7 +1,6 @@
 #if os(iOS)
 import AVKit
 import CmuxMobileDesign
-import CmuxMobileTransport
 import CmuxSpinner
 import PDFKit
 import QuickLook
@@ -17,10 +16,8 @@ public struct ArtifactPreview: View {
     let source: any ArtifactSource
     @Binding var showSource: Bool
     @State private var content: Result<ArtifactContent, any Error>?
-    /// A failed read that can pass (no link yet, a stall) is read again on its own.
-    @State private var autoRetry = AutoRetry()
-    /// The newest load: an older one (another artifact, an earlier retry) writes nothing.
-    @State private var loadToken = UUID()
+    /// Bumped by Try Again: reloads the artifact.
+    @State private var attempt = 0
     /// A local file (or the link) Share hands to the share sheet: Save to
     /// Files, Save Image, AirDrop, Open In.
     @State private var shareItem: URL?
@@ -78,20 +75,19 @@ public struct ArtifactPreview: View {
         Group {
             switch content {
             case nil:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("artifact.loading")
-            case .failure(let error) where Self.isTransient(error) && !autoRetry.isQuietLineShown:
-                // Read again on its own (AutoRetry): the spinner stays until the quiet bound.
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("artifact.loading")
             case .failure(let error):
-                // Never a blank page: what the Mac said. A passing failure keeps being read
-                // again (one quiet line says so); a refusal is not, and needs no button.
+                // Never a blank page: what the Mac said, and a way to try again.
                 ArtifactDeadEnd(
                     headline: artifact.kind == .directory ? "Can't open this folder" : "Can't open this file",
                     systemImage: "exclamationmark.triangle", name: artifact.name, message: error.localizedDescription
                 ) {
-                    if Self.isTransient(error) { AutoRetryQuietLine(autoRetry) }
+                    RetryButton("Try Again") {
+                        content = nil
+                        attempt += 1
+                    }
+                    .accessibilityIdentifier("artifact.retry")
                     if let storage = error as? PreviewInsufficientSpace {
                         // The file stays on the Mac: share its reference, never
                         // pretend that a failed download produced a local file.
@@ -139,89 +135,84 @@ public struct ArtifactPreview: View {
                         .accessibilityIdentifier("artifact.close")
                 }
             }
-            if rendersAsWeb, !isDeadEnd {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Picker("View", selection: $showSource) {
-                        Image(systemName: "eye").tag(false).accessibilityLabel("Preview")
-                        Image(systemName: "chevron.left.forwardslash.chevron.right").tag(true).accessibilityLabel("Source")
+            // One trailing group on one shared glass background: Preview and Source are bar items
+            // like More, not a segmented Picker, which draws its own glass capsule inside the
+            // group's (glass on glass; Aziz, 2026-12-04). The system draws the selected one.
+            // Nothing to put in it while a file loads: no group, not an empty one.
+            if content != nil || artifact.kind == .link {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if rendersAsWeb, !isDeadEnd {
+                        Toggle(isOn: showing(source: false)) { Label("Preview", systemImage: "eye") }
+                            .accessibilityIdentifier("artifact.mode.preview")
+                        Toggle(isOn: showing(source: true)) {
+                            Label("Source", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        .accessibilityIdentifier("artifact.mode.source")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-                    .accessibilityIdentifier("artifact.sourceToggle")
-                }
-            }
-            if artifact.kind == .link, let url = URL(string: artifact.reference) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Open in Safari", systemImage: "safari") { openURL(url) }
-                }
-            }
-            if content != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if !isDeadEnd, let shareItem {
-                            // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
-                            ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
-                                Label("Share or Save", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                        if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
-                            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
-                        }
-                        if !isDeadEnd, case .success(.text(let text)) = content {
-                            Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                    if artifact.kind == .link, let url = URL(string: artifact.reference) {
+                        Button("Open in Safari", systemImage: "safari") { openURL(url) }
                     }
-                    .accessibilityLabel("More")
+                    if content != nil {
+                        moreMenu
+                    }
                 }
             }
         }
-        .task(id: artifact) { await load() }
-        .autoRetry(autoRetry, failing: isRetrying) { await load() }
+        .task(id: ArtifactLoad(artifact: artifact, attempt: attempt)) {
+            // A load replaced by another (a new artifact, a retry) is cancelled: after each
+            // wait it writes nothing, so it never overwrites the newer preview.
+            do {
+                let loaded = try await source.load(artifact)
+                guard !Task.isCancelled else { return }
+                if case .image(let data) = loaded {
+                    let image = await Task.detached(priority: .userInitiated) {
+                        UIImage(data: data).map { $0.preparingForDisplay() ?? $0 }
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    decodedImage = image
+                } else {
+                    decodedImage = nil
+                }
+                content = .success(loaded)
+                // The share copy (up to the preview limit) is written off the main actor.
+                let artifact = artifact
+                let item = await Task.detached(priority: .utility) { Self.shareItem(for: loaded, artifact: artifact) }.value
+                guard !Task.isCancelled else { return }
+                shareItem = item
+            } catch {
+                guard !Task.isCancelled else { return }
+                content = .failure(error)
+                shareItem = nil
+            }
+        }
         .offset(y: dismissDrag)
     }
 
-    /// A failure the preview reads again on its own: the link was down or stalled, or the
-    /// file changed mid-read. A refusal, a missing file or too little space is not.
-    static func isTransient(_ error: any Error) -> Bool {
-        if let unavailable = error as? ArtifactUnavailable { return unavailable.isTransient }
-        return error is LinkError || error is URLError
+    /// On while the page shows the rendered file (`source` false) or its source (`source` true).
+    /// Turning one on picks it; turning the shown one off does nothing: one of them is always on.
+    private func showing(source: Bool) -> Binding<Bool> {
+        Binding(get: { showSource == source }, set: { if $0 { showSource = source } })
     }
 
-    private var isRetrying: Bool {
-        if case .failure(let error) = content { return Self.isTransient(error) }
-        return false
-    }
-
-    /// Reads the artifact. A load replaced by another (a new artifact, a retry) writes
-    /// nothing after its waits, so it never overwrites the newer preview.
-    private func load() async {
-        let token = UUID()
-        loadToken = token
-        do {
-            let loaded = try await source.load(artifact)
-            guard !Task.isCancelled, loadToken == token else { return }
-            if case .image(let data) = loaded {
-                let image = await Task.detached(priority: .userInitiated) {
-                    UIImage(data: data).map { $0.preparingForDisplay() ?? $0 }
-                }.value
-                guard !Task.isCancelled, loadToken == token else { return }
-                decodedImage = image
-            } else {
-                decodedImage = nil
+    private var moreMenu: some View {
+        Menu {
+            if !isDeadEnd, let shareItem {
+                // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
+                ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
+                    Label("Share or Save", systemImage: "square.and.arrow.up")
+                }
             }
-            content = .success(loaded)
-            // The share copy (up to the preview limit) is written off the main actor.
-            let artifact = artifact
-            let item = await Task.detached(priority: .utility) { Self.shareItem(for: loaded, artifact: artifact) }.value
-            guard !Task.isCancelled, loadToken == token else { return }
-            shareItem = item
-        } catch {
-            guard !Task.isCancelled, loadToken == token else { return }
-            content = .failure(error)
-            shareItem = nil
+            if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
+                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+            }
+            if !isDeadEnd, case .success(.text(let text)) = content {
+                Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
         }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("artifact.more")
     }
 
     @ViewBuilder
@@ -410,6 +401,12 @@ struct SheetDetentExpander: UIViewRepresentable {
             }
         }
     }
+}
+
+/// What `ArtifactPreview` loads: the artifact, again for each Try Again.
+private struct ArtifactLoad: Hashable {
+    let artifact: TerminalArtifact
+    let attempt: Int
 }
 
 /// A video that starts playing when it opens (system controls on tap).
@@ -714,17 +711,6 @@ struct CodeView: View {
         }
     }
 
-    private func codeLine(_ line: AttributedString) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        let font = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
-        for run in line.runs {
-            let color = run.swiftUI.foregroundColor.map { UIColor($0) } ?? .label
-            result.append(NSAttributedString(string: String(line[run.range].characters),
-                                             attributes: [.font: font, .foregroundColor: color]))
-        }
-        return result
-    }
-
     var body: some View {
         let lines = prepared.lines(for: Source(text: text, language: language))
         ScrollViewReader { proxy in
@@ -736,11 +722,8 @@ struct CodeView: View {
                                 .foregroundStyle(.tertiary)
                                 .frame(width: gutterWidth, alignment: .trailing)
                                 .padding(.trailing, 12)
-                            InPlaceSelectionLabel(codeLine(lines[index]))
+                            Text(lines[index])
                                 .fixedSize(horizontal: !wrap, vertical: true)
-                                .alignmentGuide(.firstTextBaseline) { _ in
-                                    UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular).ascender
-                                }
                         }
                         .font(.system(size: codeSize, design: .monospaced))
                         .padding(.vertical, 1)
@@ -750,6 +733,7 @@ struct CodeView: View {
                 }
                 .padding(.vertical, 12)
                 .padding(.trailing, 16)
+                .textSelection(.enabled)
             }
             .defaultScrollAnchor(.topLeading)
             .task(id: Source(text: text, language: language)) {

@@ -10,8 +10,8 @@
 #       cmux-next-ios-try-ahead.yml), building, failed, cached (on this Mac) or none. The Try a pull request
 #       picker in cmux Dev (Settings > Developer) reads it through the paired Mac's hostd (`try-pr` service).
 #
-# Leo, 2026-11-21: "what is a dev build of iPhone? ... if I want to just have a bunch of fucking YOLO
-# patches in to my fucking app? Like how do I get them in?"
+# Leo, 2026-11-21: "what is a dev build of iPhone? ... if I want to just have a bunch of YOLO
+# patches in to my app? Like how do I get them in?"
 #
 # cmux Dev is one app, bundle dev.cmux.mobile.dev, beside the INTERNAL TestFlight app and every tagged
 # dev build. Every try installs over the last one, so its sign-in and its pairing with your NIGHTLY
@@ -278,10 +278,9 @@ for name, sel in (("built ahead or cached", [r for r in ok if r["how"].startswit
 PY
 }
 
-# The checks cmux-next-ios-try-ahead.yml reports on each iPhone PR head: the fleet job, and the verdict. Detached
-# (the default) the controller posts the verdict when the step ends (report_check.go): success built, failure did
-# not build, neutral no verdict; between the fleet job's end and that post the row reads "none", and a tap attaches
-# to the same step under its key. Waiting, the workflow's verdict job posts it only for built or failed.
+# Checks an older ahead run can leave on a head: the fleet job, and the verdict. A pull request does not start
+# that workflow. Detached, the controller posts the verdict when a submitted step ends (report_check.go): success
+# built, failure did not build, neutral no verdict. A tap attaches to the same step under its key.
 TRY_AHEAD_CHECK="cmux Dev try build (ahead)"
 TRY_FLEET_CHECK="cmux Dev try build (fleet)"
 

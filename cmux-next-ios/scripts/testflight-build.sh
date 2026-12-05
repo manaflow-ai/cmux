@@ -118,6 +118,11 @@ svc_profile_name=${CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME:-cmux Internal Dis
 prod_stack_project=9790718f-14cd-4f7e-824d-eaf527a82b82
 dev_stack_project=454ecd03-1db2-4050-845e-4ce5b0cd9895
 config=TestFlight what_to_test=""
+# CFBundleVersion: all digits (the UTC timestamp every lane but one stamps), or digits.digits: cmux's
+# continuous TestFlight lane (.github/workflows/ios-cmux-testflight.yml) stamps <timestamp>.1 in its own
+# version train. An all-digit build floors on every all-digit build of the record, so this lane's builds never
+# block an App Store upload; a digits.digits build floors on its own train only (below, `latest build`).
+build_number_re='^[0-9]+(\.[0-9]+)?$'
 
 ref=HEAD marketing="" build_number="" internal_only=false submittable=0 allow_backend_down=0
 unsigned=0 skip_validate=0 upload=0 no_asc=0 from_archive=""
@@ -278,11 +283,6 @@ d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]
 v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d["data"]]
 print(".".join(map(str,max(v))) if v else "0")')
 fi
-max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
-import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
-v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
-print(max(v) if v else 0)')
 [[ -n "$marketing" ]] || marketing=$(config_setting MARKETING_VERSION)
 [[ -n "$marketing" ]] || marketing=$(awk '/^    MARKETING_VERSION:/{print $2; exit}' <<<"$project_yml")
 [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
@@ -290,14 +290,33 @@ python3 -I -c 'import sys; op,a,b=sys.argv[1],*(tuple(map(int,x.split("."))) for
     "$floor_op" "$marketing" "$max_marketing" \
   || die "marketing version $marketing $floor_fail $max_marketing, $floor_kind $app_name"
 [[ -n "$build_number" ]] || build_number=$(date -u +%Y%m%d%H%M%S)
-[[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps)"
-python3 -I -c 'import sys; sys.exit(0 if int(sys.argv[1])>int(sys.argv[2]) else 1)' "$build_number" "$max_build" \
-  || die "build number $build_number is not above $max_build, the latest $app_name build"
+[[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps), or digits.digits (cmux's TestFlight lane)"
+if [[ "$build_number" == *.* ]]; then
+  # cmux's TestFlight lane: above every build of its own version train, the order App Store Connect keeps.
+  # Another lane's upload to another train never refuses it: run 47481054744 stamped 20261205045428.1 for
+  # 1.0.1, then App Review's 20261205045900 (1.0.0) landed before its upload and the record-wide floor refused it.
+  build_scope="$app_name build of version $marketing"
+  max_build=$(asc_ builds list --app "$app_id" --version "$marketing" --processing-state all --paginate --output json | json '
+import json,re,sys
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d if re.fullmatch(r"[0-9]+(\.[0-9]+)*",x["attributes"]["version"])]
+print(".".join(map(str,max(v))) if v else 0)')
+else
+  build_scope="$app_name build"
+  max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
+import json,sys
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
+print(max(v) if v else 0)')
+fi
+# Compared part by part, as TestFlight orders them: 20261205031500.1 is above 20261205031500.
+python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$build_number" "$max_build" \
+  || die "build number $build_number is not above $max_build, the latest $build_scope"
 echo "version $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build"
 else
   log "App Store Connect: skipped (--no-asc)"
   [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
-  [[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits"
+  [[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits or digits.digits"
   notes+=("Built with --no-asc: version and build number were not checked against App Store Connect here; --from-archive checks them before upload.")
 fi
 
@@ -701,23 +720,64 @@ archive_build() {
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
 }
+# Bounded, like the xcframework build above (2026-12-01, Leo: "TestFlight should be 8 minutes if it isn't it means
+# our optimizations haven't landed"). "xcodebuild archive" takes 3-6 min, but in run 46581962749 it sat 35 min on
+# a fleet Mac with no output until the step's 40 min limit, and the builder's one-run concurrency group held the next
+# dispatch (46585916372) 13.3 min before any of its jobs started. Past the bound the archive is stopped (its own
+# process group, so xcodebuild's compilers die with it) and fails with status 124: on the fleet cache that is a
+# failure lib/fleet-cache-fallback.sh retries once on the local cache, so a hung fleet CAS still ships.
+archive_minutes=${CMUX_MOBILE_ARCHIVE_MINUTES:-15}
+archive_bound_seconds=$((archive_minutes * 60))
+# >>> bounded_archive_build (tests/test_ios_testflight_archive_bound.py runs this block)
+bounded_archive_build() {
+  local pid started=$SECONDS status=0
+  set -m
+  archive_build &
+  pid=$!
+  set +m
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS - started >= archive_bound_seconds )); then
+      kill -TERM -- "-$pid" 2>/dev/null || true
+      sleep 5
+      kill -KILL -- "-$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      echo "error: xcodebuild archive passed its ${archive_minutes} min bound on $(hostname -s) (it takes 3-6 min; CMUX_MOBILE_ARCHIVE_MINUTES raises it)"
+      return 124
+    fi
+    sleep "${CMUX_MOBILE_ARCHIVE_POLL:-5}"
+  done
+  wait "$pid" || status=$?
+  return "$status"
+}
+# <<< bounded_archive_build
 log "xcodebuild archive"
 archive_started=$SECONDS
 if [[ $compilation_cache == 1 ]]; then
   cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($local_compilation_cache)"
-  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" archive_build > /dev/null \
+  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" bounded_archive_build > /dev/null \
     || { grep -hE "error:|ARCHIVE FAILED" "$out/logs/archive.log"* | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
   last_log="$out/logs/archive.log"; [[ ! -f "$last_log.retry" ]] || last_log="$last_log.retry"
   tally=$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$last_log" | tail -n 1 || true)
   echo "compilation cache: ${tally:-no hits line}; archive $((SECONDS - archive_started)) s"
 else
-  archive_build > "$out/logs/archive.log" 2>&1 \
+  bounded_archive_build > "$out/logs/archive.log" 2>&1 \
     || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   echo "compilation cache: off; archive $((SECONDS - archive_started)) s"
 fi
 fi
 archived_app="$archive/Products/Applications/CmuxMobileApp.app"
+if [[ -z "$from_archive" && $unsigned == 1 ]]; then
+  # The same asset catalog inputs ship the same Assets.car bytes: actool names
+  # the icon's generated renditions at random (stable-assets-car.sh). Only
+  # unsigned archives, which --from-archive signs later, so no seal breaks.
+  "$script_dir/stable-assets-car.sh" "$archived_app" "$cache/assets-car" \
+    "config=$config" \
+    "icon=$(git -C "$repo" rev-parse "$sha:AppIcon.icon" 2>/dev/null)" \
+    "catalog=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/App/Assets.xcassets" 2>/dev/null)" \
+    "settings=$(grep -E 'ASSETCATALOG|DEPLOYMENT_TARGET|DEVICE_FAMILY|^    iOS:' <<<"$project_yml" | shasum -a 256)" \
+    | tee -a "$out/logs/assets-car.log" || true
+fi
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
   # A simulator app of the same commit and configuration, for the fleet
   # simulator check (scripts/verify-remote.sh ios --client-app). Signed ad hoc
@@ -762,10 +822,12 @@ check_app() {  # <CmuxMobileApp.app>
   [[ "$(plutil -extract CmuxMobileCloudAPIBase raw "$info" 2>/dev/null)" == "$cloud_api_base" ]] || bad+=("CmuxMobileCloudAPIBase (want $cloud_api_base)")
   [[ "$(plutil -extract CmuxMobileSourceCommit raw "$info" 2>/dev/null)" == "$sha" ]] || bad+=("CmuxMobileSourceCommit (want $sha)")
   [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info")" == false ]] || bad+=("ITSAppUsesNonExemptEncryption (project.yml explains false)")
-  local k; for k in NSCameraUsageDescription NSPhotoLibraryUsageDescription NSPhotoLibraryAddUsageDescription \
-      NSMicrophoneUsageDescription NSLocalNetworkUsageDescription UILaunchScreen; do
-    plutil -extract "$k" raw "$info" >/dev/null 2>&1 || plutil -extract "$k" xml1 -o /dev/null "$info" 2>/dev/null || bad+=("$k")
-  done
+  # Which purpose strings the app needs follows its code (I56 took the microphone's out of Release), so
+  # the built commit's checker says, not this script's copy (the builder's stale copy failed every
+  # INTERNAL nightly from 2026-12-04 21:47Z demanding the microphone purpose string).
+  local k usage
+  usage=$(bash "$(built_checker cmux-next-ios/scripts/check-usage-strings.sh)" "$app") || die "$app: the purpose-string check could not run"
+  while IFS= read -r k; do [[ -n $k ]] && bad+=("$k"); done <<< "$usage"
   plutil -extract CFBundleIcons.CFBundlePrimaryIcon xml1 -o /dev/null "$info" 2>/dev/null || bad+=("CFBundleIcons (app icon)")
   [[ -f "$app/Assets.car" ]] || bad+=("Assets.car")
   plutil -lint -s "$app/PrivacyInfo.xcprivacy" 2>/dev/null || bad+=("PrivacyInfo.xcprivacy")
@@ -1025,6 +1087,27 @@ fi
 | Apple validation | $validated |
 | Uploaded | $([[ $upload == 1 ]] && echo yes || echo "no (upload with --upload)") |
 EOF
+  # What an update downloads: the IPA (once signed) and the app's largest files, as built and
+  # deflated (the IPA's compression), so a build that grows or churns a file shows here.
+  printf '\n## Size\n\n'
+  [[ -z "$ipa" ]] || printf 'IPA: %s bytes\n\n' "$(stat -f %z "$ipa")"
+  if python3 -I - "$archived_app" <<'PY'
+import os, sys, zlib
+app, rows = sys.argv[1], []
+for d, _, files in os.walk(app):
+    for f in files:
+        p = os.path.join(d, f)
+        if os.path.islink(p):
+            continue
+        b = open(p, "rb").read()
+        z = zlib.compressobj(6, zlib.DEFLATED, -15)
+        rows.append((len(b), len(z.compress(b)) + len(z.flush()), os.path.relpath(p, os.path.dirname(app))))
+print(f"App: {sum(r[0] for r in rows)} bytes in {len(rows)} files, {sum(r[1] for r in rows)} deflated\n")
+print("| Bytes | Deflated | File |\n| ---: | ---: | --- |")
+for size, deflated, path in sorted(rows, reverse=True)[:20]:
+    print(f"| {size} | {deflated} | `{path}` |")
+PY
+  then :; else echo "(the size table failed; the build is unaffected)"; fi
   [[ ${#notes[@]} == 0 ]] || printf '\n## Notes\n\n'
   for n in "${notes[@]+"${notes[@]}"}"; do echo "- $n"; done
 } > "$out/MANIFEST.md"

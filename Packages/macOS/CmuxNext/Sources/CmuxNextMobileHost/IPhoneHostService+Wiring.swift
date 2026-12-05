@@ -2,7 +2,6 @@ public import CmuxNextAgentPane
 public import CmuxNextCloud
 public import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextDesign
 public import CmuxNextDaemonService
 public import CmuxNextMobile
 public import CmuxNextSettings
@@ -31,6 +30,8 @@ extension IPhoneHostService {
     ///   - acpmuxEnvironment: The app's acpmux, for the phones' approval keys (nil: none).
     ///   - chief: This app's Chief owner (session, and socket once connected), which hostd serves to phones.
     ///   - surfaceHosts: The app's streamed surfaces: phone tabs' simulators and the owner's Cloud desktops (nil: this Mac streams none).
+    ///   - siteData: Reads a browser tab's cookies and site storage for Open on iPhone (nil: this build cannot,
+    ///     and hostd never hears `mobile.siteDataHandoff`).
     public func wire(auth: CloudAuth, daemon: DaemonService,
                      acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
                      acpmuxEnvironment: AcpmuxEnvironment? = nil,
@@ -46,7 +47,6 @@ extension IPhoneHostService {
         // A failed runtime Cloud selection is inert: do not pair the phone host
         // with a development mobile API or reuse production pairing state.
         guard !auth.configuration.apiBaseURL.isFileURL else { return }
-        signInBackend = auth.configuration.backendLabel.map { SignInButton.backendLine(kind: $0.kind, title: $0.title, detail: $0.detail) }
         let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin/cmux-mobile-host", isDirectory: false)
         // Debug builds may point at another hostd or service; a release build never does.
         #if DEBUG
@@ -74,10 +74,10 @@ extension IPhoneHostService {
             ? IPhoneBrowserHosts(workRoot: state.appendingPathComponent("browser", isDirectory: true)) : nil
         follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
         followingSiteDataHandoff?.cancel()
-        // task-owner: lives as long as the app; the supervisor replays the choice to each hostd launch
-        followingSiteDataHandoff = Task { [weak self] in
+        // task-owner: lives as long as the app (stop() cancels it); the supervisor replays the choice to each hostd launch
+        followingSiteDataHandoff = Task { [supervisor] in
             for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? false }) {
-                await self?.setSiteDataHandoff(enabled: enabled)
+                await supervisor.setSiteDataHandoff(enabled: enabled)
             }
         }
         followingAutoApprove?.cancel()
@@ -139,7 +139,6 @@ extension IPhoneHostService {
                 if let nameOverride { return nameOverride }
                 return MobileHostDeviceName(computer: await computerName(), label: instanceLabel).value
             },
-            deviceKind: { [weak daemon] in daemon?.identity?.machineDevice },
             acpmuxEnvironment: acpmuxEnvironment,
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,

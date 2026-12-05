@@ -50,8 +50,8 @@ PROBE
 cd "$webviews" || exit 1
 # The probes are lines 9 to 23; an error on any other line is the harness's, not a probe's.
 errors="$(node_modules/.bin/tsc -p "$config" --incremental false 2>&1 | grep 'zzRawValueProbe.tsx(')"
-rejected="$(sed -n 's/.*zzRawValueProbe.tsx(\([0-9]*\),.*/\1/p' <<<"$errors" | sort -un | awk '$1 >= 9 && $1 <= 23' | wc -l)"
-other="$(sed -n 's/.*zzRawValueProbe.tsx(\([0-9]*\),.*/\1/p' <<<"$errors" | sort -un | awk '$1 < 9 || $1 > 23' | wc -l)"
+rejected="$(sed -n 's/.*zzRawValueProbe.tsx(\([0-9]*\),.*/\1/p' < <(printf '%s\n' "$errors") | sort -un | awk '$1 >= 9 && $1 <= 23' | wc -l)"
+other="$(sed -n 's/.*zzRawValueProbe.tsx(\([0-9]*\),.*/\1/p' < <(printf '%s\n' "$errors") | sort -un | awk '$1 < 9 || $1 > 23' | wc -l)"
 echo "RAW-VALUES $mode: $((15 - rejected)) of 15 compile ($config)"
 [[ "$other" -gt 0 ]] && { echo "harness error outside the probes:"; echo "$errors"; exit 1; }
 rm -f "$probe"

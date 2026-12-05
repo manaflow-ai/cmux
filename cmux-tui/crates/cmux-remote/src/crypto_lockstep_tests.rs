@@ -27,6 +27,7 @@ fn prelude(pattern: Option<Pattern>) -> ClientPrelude {
     ClientPrelude {
         name: HANDSHAKE_NAME.into(),
         protocol: REMOTE_PROTOCOL_VERSION,
+        protocol_max: None,
         auth: AuthKind::Carrier,
         invitation_id: None,
         session: SessionId([1; 16]),
@@ -71,6 +72,7 @@ fn welcomes_read_across_the_ik_offer_in_both_directions() {
         device_id: Some("x".into()),
         revocation_generation: Some(0),
         capabilities: Some(Capabilities { ik: true, ..Capabilities::default() }),
+        protocol: Some(REMOTE_PROTOCOL_VERSION),
     })
     .unwrap();
     let old: OldWelcome = serde_json::from_slice(&new).unwrap();
@@ -166,4 +168,40 @@ fn a_daemon_reads_early_data_only_on_an_ik_resume_with_no_bearer_secret() {
             "early data {what} must be refused"
         );
     }
+}
+
+#[test]
+fn a_prelude_offers_a_range_and_an_old_one_offers_its_version() {
+    // An old prelude names one version: the daemon serves exactly that.
+    let old = prelude(None);
+    assert_eq!(client_range(&old), ProtocolRange::exactly(REMOTE_PROTOCOL_VERSION));
+    // A client of N+1 with floor N frames at N and offers up to N+1.
+    let mut ranged = prelude(None);
+    ranged.protocol = 5;
+    ranged.protocol_max = Some(6);
+    assert_eq!(client_range(&ranged), ProtocolRange { min: 5, max: 6 });
+    // A daemon of N serves it at N: the welcome then names nothing new for the client.
+    assert_eq!(ProtocolRange { min: 5, max: 5 }.negotiate(client_range(&ranged)), Ok(5));
+    // A daemon of N+1 picks N+1 and names it in the welcome.
+    assert_eq!(ProtocolRange { min: 5, max: 6 }.negotiate(client_range(&ranged)), Ok(6));
+    // A max below the floor is ignored, never widened downward.
+    ranged.protocol_max = Some(4);
+    assert_eq!(client_range(&ranged), ProtocolRange::exactly(5));
+    // The range field rides only when there is a range: today's prelude is unchanged.
+    let json = serde_json::to_string(&prelude(None)).unwrap();
+    assert!(!json.contains("protocol_max"), "{json}");
+}
+
+#[test]
+fn a_welcome_names_the_chosen_version_only_when_it_has_one() {
+    let welcome: ServerWelcome = serde_json::from_slice(
+        br#"{"accepted":true,"error":null,"daemon_name":null,"device_id":null,"revocation_generation":null}"#,
+    )
+    .unwrap();
+    assert_eq!(welcome.protocol, None);
+    let welcome: ServerWelcome = serde_json::from_slice(
+        br#"{"accepted":true,"error":null,"daemon_name":null,"device_id":null,"revocation_generation":null,"protocol":5}"#,
+    )
+    .unwrap();
+    assert_eq!(welcome.protocol, Some(5));
 }

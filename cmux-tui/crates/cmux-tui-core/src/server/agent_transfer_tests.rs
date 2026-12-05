@@ -29,6 +29,10 @@ use super::{
 };
 use crate::mux::Mux;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 // MARK: Fixtures
 
@@ -298,6 +302,29 @@ fn a_cloud_host_receive_forwards_peer_control_rooted_at_home_work() {
         json!({"manifest": manifest(),
                "guard": {"control": "peer", "roots": [home.canonical("work")]}})
     );
+}
+
+/// The NIGHTLY 784da23 move probe, 2026-12-03: a chat moved to its owner's own Cloud VM ran
+/// in bwrap, which refused the projected folder, and its first turn failed "the sandbox canary
+/// shows no sandbox". The owner's word on the owner's own VM asks acpmux to land it at the VM
+/// boundary, as a chat started there; acpmux's own refusal text of an older guard is matched.
+#[test]
+fn an_owner_cloud_receive_asks_for_the_vm_boundary() {
+    let fake = FakeAcpmux::start("xvmb");
+    let home = Home::new("vmb");
+    let mux = transfer_mux(&fake, "atx-vmb", &home, true);
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let mut client = Client::connect(&mux, "xvmb");
+    let owner = json!({"cmd":"agent-transfer-receive","manifest":manifest(),
+                       "cwd":home.text("work/project"),"vm_kind":"owner"});
+    assert_eq!(ok_data(&client.request(owner))["receive_id"], json!("rcv_1"));
+    let sent = fake.frame();
+    assert_eq!(
+        sent["params"]["guard"],
+        json!({"control": "peer", "roots": [home.canonical("work")], "vmBoundary": true})
+    );
+    assert!(super::older_guard("transfer.guard: unknown key \"vmBoundary\""));
+    assert!(!super::older_guard("transfer.guard: unknown key \"owner\""));
 }
 
 #[test]

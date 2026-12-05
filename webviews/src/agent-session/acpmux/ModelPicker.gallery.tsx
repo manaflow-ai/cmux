@@ -10,7 +10,12 @@ import { setModelMenuWidth } from "./modelMenuWidth";
 import { mergeModelCatalog } from "./modelCatalog";
 import { type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList";
-import { SOL_SEARCH_CATALOG, SOL_SEARCH_QUERY } from "../../gallery/fixtures/modelSearch";
+import {
+  FABLE_SEARCH_CATALOG,
+  FABLE_SEARCH_QUERY,
+  SOL_SEARCH_CATALOG,
+  SOL_SEARCH_QUERY,
+} from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";
 
@@ -317,8 +322,11 @@ const accounts: ChatAccounts = {
     ],
     active: "max",
     scope: "chat",
+    family: "claude",
   }),
   set: async () => undefined,
+  // The card's Add account row, as the app's chats have it.
+  add: async () => undefined,
 };
 
 const quick: ModelPickerProps = {
@@ -1028,6 +1036,12 @@ export default componentEntry<GalleryProps>({
     "search-grouped": { props: solSearch("harness"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-grouped-top-rail": { props: solSearch("harness", "top"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-flat": { props: solSearch("flat"), play: typeSearch(SOL_SEARCH_QUERY) },
+    // Lawrence's "fable" search (2026-12-03): each harness lists a line's bigger versions first.
+    "search-fable": {
+      note: 'Searching "fable": Fable 5.2, 5.1, 5 under each harness, newest first.',
+      props: { ...quick, catalog: FABLE_SEARCH_CATALOG },
+      play: typeSearch(FABLE_SEARCH_QUERY),
+    },
     // A search that finds nothing says what to do next.
     "search-empty": { props: solSearch("harness"), play: typeSearch("sol 9.9") },
     "more-models": {

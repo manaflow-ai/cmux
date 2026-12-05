@@ -1047,15 +1047,21 @@ fn unknown_stream(writer: &MessageWriter, id: Option<Value>, stream: u64) -> boo
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxLoopbackForwardExt {
     /// Applies `server.loopback_forward` from the daemon configuration.
-    pub fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy) {
+    fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy);
+    /// Sends one line per finished or refused forwarded connection to the
+    /// daemon log (the audit trail beside `loopback-status`).
+    fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter);
+}
+
+impl MuxLoopbackForwardExt for Mux {
+    fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy) {
         self.control_clients().loopback.set_policy(policy);
     }
 
-    /// Sends one line per finished or refused forwarded connection to the
-    /// daemon log (the audit trail beside `loopback-status`).
-    pub fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter) {
+    fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter) {
         self.control_clients().loopback.set_diagnostics(reporter);
     }
 }

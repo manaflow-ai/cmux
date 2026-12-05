@@ -16,6 +16,10 @@ import {
   QUICK_RETRY_WINDOW_MS,
   quickRetry,
   offersAcpmuxRestart,
+  hostRetryStep,
+  hostWakeAsks,
+  lostRetryStep,
+  retryWaitsForShow,
 } from "./hostRetry";
 
 test("only a typed recovery or an unclassified lost transport is neutral", () => {
@@ -181,7 +185,7 @@ test("a recovering pane asks again within 2 s; a refusal keeps retrying, at leas
   expect(waits(false)).toEqual([250, 500, 1000, 2000, 4000, 8000, 16_000, 30_000]);
 });
 
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 // faster/percievably load faster / whatever it takes". A chat on screen whose acpmux restarts asks
 // again within half a second for the first 10 s (a restart's usual length), so it is back within
 // 500 ms of acpmux answering instead of up to 2 s later. A hidden chat, or a recovery past 10 s,
@@ -287,4 +291,33 @@ test("the usual recovery stays quiet, and a connection that stayed up starts the
   expect(troubleSinceAfterLoss(5_000, 60_000, 200_000)).toBe(200_000);
   expect(troubleSinceAfterLoss(5_000, 1_000, 200_000)).toBe(5_000);
   expect(troubleSinceAfterLoss(undefined, 1_000, 200_000)).toBe(200_000);
+});
+
+// Leo, 2026-12-01: "but the rendering shouldn't affect them". A hidden chat whose link dropped asked
+// again within 250 ms to 10 s, each ask a host lookup and a reread of its chat, and acpmux cut the
+// slow hidden reader again: a loop that kept the daemon, the app and the renderers busy while every
+// chat waited on capacity.
+test("a chat nobody sees asks again only when it shows", () => {
+  const lost = lostRetryStep({ troubleForMs: 0, upForMs: 1_000, waitMs: 250 });
+  expect(lost).toEqual({ kind: "retry", waitMs: 250 });
+  // Hidden: no timer at all, at the quick pace and the slow one alike.
+  expect(retryWaitsForShow(lost, true)).toBe(true);
+  const slow = lostRetryStep({ troubleForMs: SELF_RETRY_SAID_MS, upForMs: 1_000, waitMs: 250 });
+  expect(slow.kind === "retry" && slow.slow).toBe(true);
+  expect(retryWaitsForShow(slow, true)).toBe(true);
+  const failed = hostRetryStep({ error: { code: "native.not_connected" }, troubleForMs: 0, waitMs: 250 });
+  expect(retryWaitsForShow(failed, true)).toBe(true);
+  // Shown: the usual timer.
+  expect(retryWaitsForShow(lost, false)).toBe(false);
+  expect(retryWaitsForShow(failed, false)).toBe(false);
+  // A send waiting for the link asks now, hidden or not.
+  expect(retryWaitsForShow(lost, true, true)).toBe(false);
+  // A paused machine rests and a too-large chat stops as before.
+  expect(retryWaitsForShow({ kind: "rest" }, true)).toBe(false);
+  expect(retryWaitsForShow({ kind: "stop" }, true)).toBe(false);
+  // The resting pane's show asks (`stopped`); while it stays hidden, no event asks.
+  const resting = { stopped: true, connecting: false, answerSpent: false };
+  expect(hostWakeAsks({ ...resting, event: "visibilitychange", hidden: false })).toBe(true);
+  for (const event of ["visibilitychange", "focus", "online", "acpmux-host-status", "acpmux-daemon-answered"])
+    expect(hostWakeAsks({ ...resting, event, hidden: true })).toBe(false);
 });

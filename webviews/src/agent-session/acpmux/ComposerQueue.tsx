@@ -67,6 +67,7 @@ import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
+import { withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { watchPress } from "../../ui/pressRelease";
@@ -231,6 +232,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   pauseReason,
   pauseSaid = false,
   heldUntil,
+  running = true,
+  canSteer = true,
+  hasRunningSubagents = false,
   t,
   onRemove,
   onCancelEdit,
@@ -252,11 +256,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   paused?: boolean;
   /// That turn's error (queuePause.ts), named by the paused note.
   pauseReason?: string;
-  /// The composer status dot says the pause with reason and Resume (ComposerStatusDot.tsx `dotSaysQueuePaused`; RFD 0128): the paused note stays out, prompts stay listed.
+  /// Another surface already says the pause with reason and Resume: the paused note stays out, prompts stay listed. The composer passes none since its status dot was removed (Leo, 2026-11-30).
   pauseSaid?: boolean;
   /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
   heldUntil?: number;
+  /// Whether a turn is currently running in this chat. While idle (e.g. queue paused after an
+  /// error or stop), the row action sends immediately with no running turn to interrupt or steer,
+  /// so it labels itself "Send now" with no stop-turn tooltip.
+  running?: boolean;
+  /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
+  /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
+  /// sends next, so the button labels itself "Stop & send" instead of "Steer".
+  canSteer?: boolean;
+  /// Whether subagents are actively running in this chat: on a non-steering harness, stopping the
+  /// turn cancels them too, so the Stop & send tooltip warns about running subagents.
+  hasRunningSubagents?: boolean;
   t: Translate;
   /// Withdraws a waiting prompt; false when it already started.
   onRemove?(id: string): Promise<boolean>;
@@ -848,7 +863,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(shown.indexOf(entry));
     // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
     // skill the prompt named keeping its name where a command shares it.
-    const next = withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills));
+    // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
+    const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     if (!next || (next === entry.prompt && !removed) || !onChange) return;
@@ -972,6 +988,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           },
         ]
       : [];
+  const willStopTurn = running && !canSteer;
+  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
+  const sendNowTitle = willStopTurn
+    ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
+    : undefined;
   const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
     theirs(entry)
       ? []
@@ -980,8 +1001,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             ? [
                 {
                   id: "steer",
-                  ariaLabel: t("composer.queueSteer"),
-                  label: t("composer.queueSteer"),
+                  ariaLabel: sendNowLabel,
+                  label: sendNowLabel,
                   onSelect: () => sendNow?.(entry),
                 },
               ]
@@ -1017,9 +1038,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               ]
             : []),
         ]);
-  // Row actions: Steer (glyph and word), the pencil (take back into the composer), and the trash,
-  // each icon named by tooltip. Plain glyphs, soft pill on hover. The rest (Edit in place, side chat,
-  // Turn off queueing, moves) is in the right-click menu.
+  // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
+  // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
+  // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
   const actions = (entry: QueuedEntry) => {
     if (theirs(entry)) return null;
     return (
@@ -1029,11 +1050,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             type="button"
             className="acpmux-queued-action acpmux-queued-steer"
             data-action="steer"
-            aria-label={t("composer.queueSteer")}
+            data-interrupt={willStopTurn || undefined}
+            aria-label={sendNowLabel}
+            title={sendNowTitle}
             onClick={() => sendNow?.(entry)}
           >
             <Icon name="composer.steer" size={14} />
-            <span>{t("composer.queueSteer")}</span>
+            <span>{sendNowLabel}</span>
           </button>
         )}
         {cancelEdit && (
@@ -1080,7 +1103,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         <QueuedEdit
           entry={entry}
           label={t("composer.queueEdit")}
-          initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(entry.prompt, skills)}
+          initial={
+            draft.current?.id === entry.id
+              ? draft.current.text
+              : withoutSkillDollars(withoutAnnotationsBlock(entry.prompt), skills)
+          }
           onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
           onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
         />
@@ -1113,7 +1140,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              <QueuedPromptWords prompt={entry.prompt} skills={skills} />
+              <QueuedPromptWords prompt={withoutAnnotationsBlock(entry.prompt)} skills={skills} />
             )}
           </span>
         </button>

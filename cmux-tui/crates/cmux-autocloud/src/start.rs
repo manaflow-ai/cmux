@@ -106,6 +106,9 @@ pub fn create_params(name: &str) -> CloudMachineCreateParams {
     }
 }
 
+/// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). No machine is resumed or made here.
+const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
+
 /// The person's AutoCloud machine, running: the remembered one when it is still there (resumed if
 /// paused), else a new one (always with `fresh`). Returns its id. `say` gets each step.
 pub async fn ensure_machine(
@@ -116,6 +119,10 @@ pub async fn ensure_machine(
     fresh: bool,
     say: &mut dyn FnMut(&str),
 ) -> Result<String> {
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if CLOUD_V1_OFF {
+        bail!("AutoCloud is not available: Cloud chats start from the chat composer now");
+    }
     let ua = concat!("cmux-autocloud/", env!("CARGO_PKG_VERSION"));
     let (base, http) =
         cmux_cloud_client::http(api, Some(bearer), team, ua, Duration::from_secs(120))
@@ -203,6 +210,9 @@ async fn running(
 ) -> Result<String> {
     let t0 = Instant::now();
     let mut last = String::new();
+    // The first read comes 250 ms in, then each pause doubles up to 2 s: a resume can answer in about a
+    // second and a create in about 4 s, so a flat 2 s poll was most of a fast start's wait.
+    let mut poll = Duration::from_millis(250);
     loop {
         let params = CloudMachineGetParams { machine: id.to_owned() };
         match ops::call::<CloudMachineGetOp>(http, base, params, None, None)
@@ -234,40 +244,11 @@ async fn running(
                 RUNNING_BUDGET.as_secs()
             );
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(poll).await;
+        poll = (poll * 2).min(Duration::from_secs(2));
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn on_by_default_when_signed_in_unless_killed() {
-        assert!(on_by_default(None, true));
-        assert!(on_by_default(Some("1"), true));
-        assert!(!on_by_default(None, false));
-        for off in ["0", "off", "FALSE", " no "] {
-            assert!(!on_by_default(Some(off), true), "{off}");
-        }
-    }
-
-    #[test]
-    fn api_words_name_the_backends() {
-        assert_eq!(api_base("prod"), cmux_cloud_environment::PRODUCTION_API);
-        assert_eq!(api_base(""), cmux_cloud_environment::PRODUCTION_API);
-        assert_eq!(api_base("staging"), cmux_cloud_environment::STAGING_API);
-        assert_eq!(api_base("https://example.test/"), "https://example.test");
-    }
-
-    #[test]
-    fn the_create_is_the_chat_start_size_and_says_who_started_it() {
-        let p = serde_json::to_value(create_params("autocloud")).unwrap();
-        assert_eq!(p["name"], "autocloud");
-        assert_eq!(p["size"]["cpu"], 4);
-        assert_eq!(p["size"]["memory_mb"], 16_384);
-        assert_eq!(p["size"]["disk_mb"], 65_536);
-        assert_eq!(p["origin"]["label"], "cmux autocloud");
-        assert!(p.get("ttl_seconds").is_none());
-    }
-}
+#[path = "start_tests.rs"]
+mod tests;

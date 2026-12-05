@@ -83,6 +83,8 @@ public struct MobileHostSiteData: Encodable, Sendable, CustomStringConvertible {
 }
 
 extension MobileHostLaunch {
+    /// The person's `mobile.siteDataHandoff` switch. Only an app that can export site data sends it:
+    /// hostd lists `site-data-switch-v1` once it hears this line, on or off.
     public static func siteDataHandoffLine(enabled: Bool) -> Data {
         anyLine(["type": "site_data_handoff", "enabled": enabled])
     }

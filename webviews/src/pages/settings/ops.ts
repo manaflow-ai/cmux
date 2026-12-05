@@ -295,6 +295,7 @@ export type HostLists = {
     collection?: string;
     collection_title?: string;
     video?: boolean;
+    live?: boolean;
     downloaded?: boolean;
     /** macOS dynamic wallpaper (frames by sun or clock): Switch Automatically's Sun. */
     dynamic?: boolean;
@@ -754,6 +755,36 @@ export interface AllotmentDecision {
   apply: boolean;
 }
 
+/** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
+ * limit, with what is left and the bar's fraction already worked out there. */
+export interface BillingMeter {
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
+  unit: "hours" | "machines" | "gib" | "usd";
+  used: number;
+  /** null: no limit on this plan, or none reported. */
+  limit: number | null;
+  left: number | null;
+  /** 0 to 1; null with no limit. */
+  fraction: number | null;
+  state: "ok" | "near" | "over" | "no_limit";
+}
+
+/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing,
+ * the CLI's summary passed through. The page renders it and computes nothing. */
+export interface BillingSummary {
+  plan_id: string;
+  plan_name: string;
+  has_plan: boolean;
+  upgrade_plan: string | null;
+  /** Unix milliseconds. */
+  period_end_ms: number | null;
+  meters: BillingMeter[];
+  payment: { attached: boolean; brand: string | null; last4: string | null } | null;
+  test_mode: boolean;
+  /** Reads that failed: "usage", "machines". */
+  missing: string[];
+}
+
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
@@ -765,6 +796,14 @@ export interface AllotmentView {
 }
 
 export type AllotmentPosition = AllotmentDecision["position"];
+
+/** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
+export type CloudPlanLimits = {
+  plan_id: string | null;
+  max_cpu?: number | null;
+  memory_options_mb?: number[];
+  locked_memory_options_mb?: number[];
+};
 
 /** One Compute card gesture: up/down apply the decision's `to_commit_micros`; `hold` snoozes proposals 14 days; `auto` sets the mode. */
 /** No `action`: only the mode changes (Auto switch); commit and snooze are kept, like cloud.allotment.set. */
@@ -937,8 +976,20 @@ export type ModelsRun =
       machineName?: string;
     }
   | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
-  | { action: "checkGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
-  | { action: "connectGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | {
+      action: "checkGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | {
+      action: "connectGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
   | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
   | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
   | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
@@ -1253,6 +1304,63 @@ export type CloudEnvironmentsRun =
     }
   | { action: "build"; id: string }
   | { action: "delete"; id: string };
+/** Settings > Cloud > Cloud Environments (`cmux.settings.cloud_environment`): one request of the shared
+ * Cloud environment editor, the composer's (pages/cloud/environmentModel.ts `EnvironmentClient`). The app
+ * forwards it to the platform's `/v1/cloud-environments` for the signed-in account; the answer is the
+ * platform's (secret values never included), a refusal the editor's codes (`cloud_disabled` while Cloud is off
+ * or signed out). `update` and `create` take only the person's own click or key. */
+export type CloudEnvironmentMethod =
+  | "cloud.environment.list"
+  | "cloud.environment.get"
+  | "cloud.environment.update"
+  | "cloud.environment.create"
+  | "cloud.environment.derive";
+export type CloudEnvironmentCall = { method: CloudEnvironmentMethod; params: Record<string, unknown> };
+
+/** Settings > Cloud > Environment (RFD 0222 (c)1, `cmux.settings.vault.state`): the person's vault through
+ * the daemon's `vault-env`. `proxy` entries reach agents as a placeholder the egress proxy fills in only
+ * for `allowedHosts`; `env` entries are plain environment variables. No answer ever carries a value. */
+export type VaultDelivery = "proxy" | "env";
+export type VaultEntry = {
+  name: string;
+  revision: number;
+  /** Milliseconds since 1970. */
+  updatedAt: number;
+  delivery: VaultDelivery;
+  allowedHosts: string[];
+};
+/** One machine's access: a joined Mac or a Cloud machine; `entries` absent means all of them;
+ * `expiresAt` 0 means revoked (milliseconds otherwise). */
+export type VaultGrant = {
+  kind: "joined" | "cloud";
+  id: string;
+  entries?: string[];
+  expiresAt: number;
+  grantedAt: number;
+};
+export type VaultState = {
+  /** False while Cloud is off or signed out: the card explains. */
+  available: boolean;
+  /** The daemon lacks `vault-env-v1`: the card hides itself. */
+  unsupported: boolean;
+  entries: VaultEntry[];
+  grants: VaultGrant[];
+  /** The last read's failure (the daemon's message and `error_code`). */
+  error?: string;
+  code?: string;
+  /** Only the grants read failed: the entries still show, the grants list says it couldn't load. */
+  grantsCode?: string;
+};
+/** One vault write; the person's own click or key only. `set` carries the value once. */
+export type VaultRun =
+  | { action: "set"; params: { name: string; value: string; delivery?: VaultDelivery; allowedHosts?: string[] } }
+  | { action: "policy"; params: { name: string; delivery?: VaultDelivery; allowedHosts?: string[] } }
+  | { action: "rm"; params: { name: string } };
+export type VaultRunReply = {
+  result?: { name?: string; revision?: number; warning?: string };
+  error?: string;
+  code?: string;
+};
 
 /** Settings > Server > This Mac on Your Tailnet: acpmux's embedded tailnet node as `_acpmux/tailnet/*` answers (cmux-tui acpmux tailnet/embedded.rs `Snapshot::to_json`), relayed unchanged on the person connection. */
 export type TailnetState = {
@@ -2701,7 +2809,13 @@ export type SettingsOps = {
   "cmux.settings.environments.state": [Record<string, never>, CloudEnvironmentsState];
   /** Native: one Cloud Environments gesture; Build and Delete ask natively first; a failure answers `error`. */
   "cmux.settings.environments.run": [CloudEnvironmentsRun, { error?: string | null }];
-  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or didn't take the person's proof. */
+  /** Native: Settings > Cloud > Environment, the person's vault (`vault-env` on the local daemon). */
+  "cmux.settings.vault.state": [Record<string, never>, VaultState];
+  /** Native: one vault write (set, policy, rm); a refusal answers `error` and `code`. */
+  "cmux.settings.vault.run": [VaultRun, VaultRunReply];
+  /** Native: Settings > Cloud > Cloud Environments, one editor request (`CloudEnvironmentCall`). */
+  "cmux.settings.cloud_environment": [CloudEnvironmentCall, unknown];
+  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or did not take the person's proof. */
   "cmux.settings.tailnet.state": [Record<string, never>, TailnetState | null];
   /** Native, person's click: starts the node; a saved login resumes, else `needs_login`. */
   "cmux.settings.tailnet.start": [Record<string, never>, TailnetState | null];
@@ -2750,10 +2864,15 @@ export type SettingsOps = {
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
   /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
    * (`cloud.allotment.get`). Only the mock provider serves it today. */
+  /** Settings > Accounts > Billing: the plan and this period's meters,
+   * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
+  "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
+  "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */
@@ -2769,6 +2888,10 @@ export type SettingsOps = {
    * error envelope (`code`, `message`, `details`). install, remove, on, off, order run only on the
    * person's click or key. */
   "cmux.settings.looks": [LooksRun, unknown];
+  /** Settings > Accounts > Delete Account: deletes the signed-in cmux account (cmux.com's `DELETE /api/account`)
+   * after this Mac's own dialog, then signs out. `confirmation` is the word the person typed; the app refuses
+   * any other, and any call the person did not approve on the dialog. */
+  "cmux.settings.account.delete": [{ confirmation: string }, { deleted: boolean }];
   /** Native: read-only Customize cmux checklist via the bundled CLI (`cmux --json customize checklist
    * --has NAME...`; Settings > General). */
   "cmux.settings.customize.checklist": [
@@ -2948,8 +3071,6 @@ export type SettingsStreams = {
   "cmux.page.command": { command: "find" | "focusSearch" | "back" | "forward" | "reset" };
 };
 
-export type SettingsStreamName = keyof SettingsStreams;
-
 /**
  * Page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call rejects
  * with `code`, `message` and optional `details` (the protocol's ProtocolError). Any object of
@@ -3029,6 +3150,9 @@ export const settingsPageActions = [
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).
   "palette.auth.signIn",
+  // Settings > Accounts > Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+  "billing.openPortal",
+  "palette.pro.upgrade",
   // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
 ] as const;

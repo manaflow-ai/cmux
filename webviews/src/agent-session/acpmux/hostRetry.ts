@@ -110,6 +110,22 @@ export function lostRetryStep(state: {
   return { kind: "retry", waitMs: Math.max(waitMs, REFUSED_RETRY_MAX_MS), slow: true };
 }
 
+/// Whether a pane that would ask again (`step` a retry) waits to be shown instead: one nobody sees sets no
+/// timer and asks on its next `visibilitychange` to visible (`hostWakeAsks`), with the chat it held
+/// (direct.ts `CarriedChat`). direct.ts's own reconnect waits the same way (`scheduleReconnect`).
+///
+/// Leo, 2026-12-01: "but the rendering shouldn't affect them". A hidden chat that lost its link asked
+/// again within 250 ms to 10 s, and each ask was a host lookup (`_acpmux/status`, about 700 KB on a busy
+/// Mac), a person-key enroll and a reread of the chat it missed. A chat page out of sight reads slowly, so
+/// acpmux cut it again for falling behind, and the loop ran all day while every chat in it was idle:
+/// 30 to 60 such asks a minute and hundreds of MB of answers per 10 minutes on one Mac, the daemon, the
+/// app and the renderers busy for chats waiting on capacity. A chat nobody sees needs no link: the
+/// sidebar, notifications and approvals have their own. A send waiting for the link (`sendHeld`,
+/// sendWhenReady.ts `sendsHeldForHost`) still asks at once, hidden or not.
+export function retryWaitsForShow(step: HostRetryStep, hidden: boolean, sendHeld = false): boolean {
+  return hidden && !sendHeld && step.kind === "retry";
+}
+
 /// A definite refusal heard on a `reconnect` handshake, which never starts a daemon (cx-6bgzj):
 /// this app's agent service stopped (`AgentPaneHostError.daemonStopped` on a host still calling it
 /// a refusal), or any refusal the host did not mark recovering. The next ask is the starting
@@ -159,7 +175,7 @@ export function troubleSinceAfterLoss(since: number | undefined, upForMs: number
 
 /// How long handshakes may keep failing while the host is recovering (update handoff, daemon
 /// starting or restarting, a start that lost the lock race) before the pane says so. Until then it
-/// shows nothing: no card, header status or button (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD").
+/// shows nothing: no card, header status or button (Leo, 2026-10-29: "Stop showing nonsense on load").
 /// 25 s: a daemon after an update answered 10 s after the first failed handshake in the logged
 /// timeline (#27283), so past 25 s is a failure. Retries continue past it; a connect clears the line.
 export const HOST_ERROR_DEADLINE_MS = 25_000;
@@ -224,7 +240,7 @@ export const RETRY_FIRST_MS = 250;
 /// How long a connection stays up before its loss restarts the backoff. A sooner drop (daemon
 /// crashing after attach, a socket the bridge replaces, a liveness check giving up) was no
 /// recovery: the pane reconnected every 250 ms and redrew the chat each time (Leo's NIGHTLY,
-/// 2026-11-12: "this loop is just so fundamentally f***ing stupid").
+/// 2026-11-12: "this loop is just so fundamentally stupid").
 export const CONNECTION_STABLE_MS = 30_000;
 /// Longest wait between reconnects to a daemon that keeps dropping the pane soon after connect
 /// (same as direct.ts `RECONNECT_MAX_MS`).

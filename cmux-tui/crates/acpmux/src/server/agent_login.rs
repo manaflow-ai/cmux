@@ -217,6 +217,27 @@ async fn cli(hub: &Hub, agent: Agent, params: &Value) -> Result<(Cli, Option<Str
     })
 }
 
+/// Where `agent`'s own sign-in for `session` is kept: the store its sign-in card signs in to
+/// ([`cli`]), read from the chat's profile and never from a caller. None for a chat on a provider
+/// route, or whose harness is not `agent`'s.
+pub(crate) async fn login_store(
+    hub: &Hub,
+    session: &crate::hub::Session,
+    agent: Agent,
+) -> Option<std::path::PathBuf> {
+    let (profile, route) = hub.login_profile(session, agent.name()).await.ok()?;
+    if route.is_some() {
+        return None;
+    }
+    let cfg = hub.config.read().await;
+    let cli = cli_for(&cfg, agent, Some(profile.clone())).unwrap_or_else(|| {
+        // No CLI on this machine: its store is still where the profile's env says.
+        let env = profile.env.into_iter().filter(|(_, v)| !v.contains("${")).collect();
+        Cli { program: agent.program().to_owned(), env, ..Cli::default() }
+    });
+    Some(cli.store(agent))
+}
+
 pub(super) fn machine(hub: &Hub) -> Machine {
     Machine { root: hub.vm_marker_root(), home: dirs::home_dir().unwrap_or_default() }
 }
@@ -437,12 +458,12 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
         method::MUX_AGENT_LOGIN_LOGOUT => {
             let agent = agent_of(params)?;
-            if (!login::machine_sign_out::PROVIDERS.contains(&agent) && agent != Agent::Antigravity)
+            if !login::machine_sign_out::PROVIDERS.contains(&agent)
                 || params.get("sessionId").is_some()
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected this machine's Claude, Codex, Gemini, or Antigravity login",
+                    "expected this machine's Claude, Codex, Gemini, Antigravity, or OpenCode login",
                 )));
             }
             // A missing CLI does not stop a sign-out: its files are where it would keep them.
@@ -450,11 +471,6 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 Ok((cli, _)) => cli,
                 Err(_) => Cli { program: agent.program().to_owned(), ..Cli::default() },
             };
-            if agent == Agent::Antigravity {
-                login::google_oauth_logout(&machine(hub), &cli, agent).map_err(error)?;
-                hub.login_changed(agent.name(), &cli.store(agent), None).await?;
-                return Ok(json!({"signedIn": false}));
-            }
             let done = login::machine_sign_out::sign_out(&cli, agent).await.map_err(error)?;
             let store = cli.store(agent);
             // Each chat on this login reads its sign-in again: its card says signed out.
@@ -566,6 +582,48 @@ mod tests {
     use super::*;
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};
     use crate::hub::NewRequest;
+
+    /// The device code sign-in a signed-out Codex launch names (`codex_device_sign_in.rs`) is
+    /// started only by this machine, its app, or its owner's own machine: another person's
+    /// client (a Web client, a paired device, a team carrier, a phone's Cloud carrier prompt)
+    /// is refused whatever it presents.
+    #[test]
+    fn another_persons_client_never_starts_a_sign_in_on_this_machine() {
+        let plain = json!({});
+        assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &plain));
+        assert!(allowed(Origin::LocalApp, ConnAuth::LocalApp, &plain));
+        assert!(allowed(Origin::Peer, ConnAuth::PeerToken, &plain));
+        for auth in [
+            ConnAuth::None,
+            ConnAuth::LocalSocket,
+            ConnAuth::ListenerToken,
+            ConnAuth::BrowserApp,
+            ConnAuth::Device,
+            ConnAuth::ReadOnlyDevice,
+            ConnAuth::CarrierTeam,
+            ConnAuth::WebDevice,
+        ] {
+            assert!(!allowed(Origin::Web, auth, &plain), "a Web client with {auth:?}");
+        }
+        for auth in [
+            ConnAuth::None,
+            ConnAuth::ListenerToken,
+            ConnAuth::Device,
+            ConnAuth::ReadOnlyDevice,
+            ConnAuth::CarrierTeam,
+            ConnAuth::WebDevice,
+        ] {
+            assert!(!allowed(Origin::Peer, auth, &plain), "a peer with {auth:?}");
+        }
+        // The owner's daemon forwarding for a paired device, or for a Web client.
+        for via in ["device", "web"] {
+            let forwarded = json!({"_meta": {"acpmux": {"via": via}}});
+            assert!(!allowed(Origin::Peer, ConnAuth::PeerToken, &forwarded), "via {via}");
+        }
+        // A phone's prompt through the Cloud carrier is held to the Web's rules.
+        let phone = json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
+        assert!(!allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
+    }
 
     #[tokio::test]
     async fn recovery_uses_the_requested_chat_after_a_retry_and_blocks_redelivery() {

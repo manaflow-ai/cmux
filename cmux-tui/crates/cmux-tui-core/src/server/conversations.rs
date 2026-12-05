@@ -22,6 +22,7 @@ use crate::conversation_store::scheduled::ScheduleRejected;
 use crate::conversation_store::{
     ConversationEvent, ConversationRejected, LOCAL_USER, MAX_PAGE_MESSAGES, OpOutcome,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// The local conversation owner: the `conversation-*` commands and the
 /// `conversation-changed` and `conversation-typing` events, on trusted local

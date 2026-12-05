@@ -127,7 +127,7 @@ CLAIM_GATE_ID = "claim-gate"
 # The first step of an owned-routed signing job, word for word: it needs no checkout.
 CLAIM_GATE = f"""owned=""
 case "${{RUNNER_NAME:-}}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
-if [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
+if [ "${{RUNNER_OS:-}}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
 if [ -n "$owned" ]; then
   if [ "${{GLAEDA_JOB_CLAIM:-}}" != exclusive ]; then
     echo "::error title=Signing runner::This owned Mac did not give the job the whole mini; this run's Blacksmith job signs instead."
@@ -499,7 +499,8 @@ EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
     # The one entry that may keep an owned route: the keychain guard's rule 7b proves it (GATED_SECRET_JOBS).
     ("stable-next.yml", "sign"):
         "rule 7b (keychain guard GATED_SECRET_JOBS): it reads its signing secrets only when SIGN is developer-id, "
-        "and that condition picks a literal Blacksmith label; its owned route runs the ad-hoc dry run with no key",
+        "and that condition picks the ephemeral Blacksmith macOS pool (fromJSON(vars.RUNNER_POOLS).macos_26); its owned "
+        "route runs the ad-hoc dry run with no key",
 }
 # Jobs that read signing_runner.py's owned pick and are not counted by its cap (signing_runner.SIGNING_JOBS), each
 # with why. None: every owned pick a job takes is a mini held whole, which MAX_OWNED_SIGNING must count.
@@ -1293,7 +1294,9 @@ class ClassificationTests(unittest.TestCase):
         failures, exclusive, picked = classification_failures(workflows())
         self.assertEqual(failures, [])
         self.assertGreaterEqual(exclusive, len(GLAEDA_EXCLUSIVE_JOBS), "the trait scan found too few jobs")
-        self.assertGreaterEqual(picked, 3, "no job reads the owned pick: is this the right tree?")
+        # Two jobs read the owned pick since #70590 and #70704 moved sign-live-code-variant, nightly-next-one and
+        # nightly-next-deltas to any glaeda-trusted-next-signing runner (they read no signer pin).
+        self.assertGreaterEqual(picked, 2, "no job reads the owned pick: is this the right tree?")
 
     @staticmethod
     def _with(documents: dict, workflow: str, name: str, job: dict) -> dict:

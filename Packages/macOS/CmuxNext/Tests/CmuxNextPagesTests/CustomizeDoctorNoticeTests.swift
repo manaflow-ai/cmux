@@ -26,7 +26,7 @@ import Testing
     }
 
     /// Off by default (Leo 2026-11-25: "make it stop showing the customization not applied/reviewd
-    /// and shit popup tosts"): with the key unset a new finding runs nothing and pops nothing.
+    /// and stuff popup tosts"): with the key unset a new finding runs nothing and pops nothing.
     @Test func theNoticeIsOffByDefaultSoAFindingPopsNoToast() async {
         #expect(CmuxConfigSnapshot.customizeDoctorNoticeDefault == false)
         #expect(CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: []).customizeDoctorNotice == false)

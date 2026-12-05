@@ -1,3 +1,4 @@
+import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
@@ -15,9 +16,9 @@ import {
   type HarnessBlock,
   isTrustRefusal,
 } from "../direct";
-import { readHostTail } from "../tailCache";
+import { observeHostTail } from "../tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
-import { postNative } from "../native";
+import { postNative, hasNativeHost } from "../native";
 import { resendToastAvoidance } from "../toastAvoidance";
 import { NativeError } from "../nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../transportErrors";
@@ -135,6 +136,7 @@ import { FALLBACK_LINK_SCHEME, setLinkScheme } from "../links";
 import { lastCodeBlock } from "../conversation/lastCodeBlock";
 import { transcriptSelectionAttachment } from "../transcriptSelection";
 import { setHeaderState } from "../header/headerState";
+import { TERMINAL_SWITCH_ACTION } from "../header/terminalMoveRow";
 import { setTabRow } from "../header/tabRow";
 import {
   draftMessage as subagentDraftMessage,
@@ -172,6 +174,7 @@ import {
   lostRetryStep,
   reconnectRefusalStarts,
   RETRY_FIRST_MS,
+  retryWaitsForShow,
 } from "../hostRetry";
 import {
   acpmuxSendsReady,
@@ -195,6 +198,7 @@ import { planBuildTarget } from "../permissions/planBuild";
 import { forkFirstOffer } from "../direct/permissions";
 import { type PaneSurface, readSurface } from "../paneSurface";
 import { designSelectionChips, designSelectionRemovals } from "../designSelection";
+import { receiveViewerAnnotation } from "../annotations/viewerAnnotationBridge";
 import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
@@ -230,7 +234,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { fetchScrollAnchor, postScrollAnchor } from "./scrollAnchorHost";
+import { postScrollAnchor, openingAnchor } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
@@ -734,6 +738,8 @@ export function paneSnapshotEffect({
           "nextBookmarkedPrompt",
           // Search Files… (palette; no default key, Cmd-P is native Go to): opens the composer file search.
           "searchFiles",
+          // Show Verbose Transcript (palette): the chat on screen goes to Verbose and back (chatDetailChoice.ts).
+          "toggleVerboseTranscript",
         ].includes(name)
       ) {
         window.dispatchEvent(new CustomEvent(`cmux-acpmux-${name}`));
@@ -881,6 +887,9 @@ export function paneSnapshotEffect({
       const removals = designSelectionRemovals(selection);
       if (removals.length) composerHandle.current?.detach(removals);
       for (const chip of designSelectionChips(selection)) composerHandle.current?.attach(chip);
+    },
+    annotations(change) {
+      receiveViewerAnnotation(change);
     },
   };
   // In a shared pane document this chat's host events reach its bridge by view (viewBridges.ts);
@@ -1125,6 +1134,9 @@ export function paneSnapshotEffect({
   /// never stays open stops being a bare "Reconnecting…" past SELF_RETRY_SAID_MS.
   let troubleSince: number | undefined;
   let connecting = false;
+  /// Stops the pane-level host tail observer (`observeHostTail`): draws a late saved-chat answer
+  /// (`CloudSavedChat`) even when `connect()` already failed and rested on a paused Cloud machine.
+  let stopHostTail: (() => void) | undefined;
   /// The loop's slow spell (hostRetry.ts `hostRetryStep` `slow`): its timer asks at most every
   /// REFUSED_RETRY_MAX_MS, an event (`HOST_WAKE_EVENTS`) asks now. Never stops.
   let stopped = false;
@@ -1143,6 +1155,9 @@ export function paneSnapshotEffect({
     setLinkDown(false);
     setHostErrorShown(false);
   };
+  /// Nobody sees the pane (hostRetry.ts `retryWaitsForShow`): it rests as a paused machine's chat
+  /// does, with no timer and nothing said, and its next show asks (`wake`, `visibilitychange`).
+  const restUntilShown = () => restAsleep();
   /// Retry asked during an in-flight attempt; run a full one when it ends.
   let retryPending = false;
   // A seeded first prompt (onboarding's first task). Swift hands it out once, so keep it until a
@@ -1234,6 +1249,9 @@ export function paneSnapshotEffect({
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
         wake?: unknown;
+        /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
+        /// host round trip (scrollAnchorHost.ts `openingAnchor`).
+        place?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
         pastTurns?: unknown;
@@ -1367,7 +1385,28 @@ export function paneSnapshotEffect({
       }
       if (!reconnect && host.sessionId) {
         // Ask for the chat's kept tail now, beside the reading place: the client draws it while its socket connects and waits on this read (#32735, tailCache.ts).
-        if (host.transport !== "mock") void readHostTail(host.sessionId).catch(() => undefined);
+        // Observe the same read here too: on a paused Cloud machine `RemoteAcpmuxWire` fails before `CloudSavedChat` answers over HTTP and `restAsleep()` stops retrying, so the client is already closed when the tail arrives.
+        if (host.transport !== "mock") {
+          const tailSession = host.sessionId;
+          stopHostTail?.();
+          stopHostTail = observeHostTail(tailSession, (tail) => {
+            if (
+              cancelled ||
+              directClient.current !== undefined ||
+              snapshotRef.current?.openRefusal !== undefined ||
+              (snapshotRef.current?.rows.length ?? 0) > 0 ||
+              (snapshotRef.current?.sessionId !== undefined && snapshotRef.current.sessionId !== tailSession)
+            )
+              return;
+            const retained = AcpmuxDirectClient.retainedSnapshot(tailSession, tail);
+            if (!retained?.rows.length) return;
+            const next = chrome.keep(snapshotRef.current ?? firstShown.current, retained);
+            rowsRef.current = next.rows;
+            snapshotRef.current = next;
+            trustRouteSnapshot.current = next;
+            drawRecord(next);
+          });
+        }
         // The released page's place is newer than the kept one (a scroll settled while hidden went unreported). Keep it for relaunch too.
         const woken = wake?.scrollAnchor;
         if (woken !== undefined) postScrollAnchor(host.sessionId, woken);
@@ -1375,7 +1414,7 @@ export function paneSnapshotEffect({
           ? { sessionId: host.sessionId, ...woken }
           : woken === null
             ? undefined
-            : await fetchScrollAnchor(host.sessionId);
+            : await openingAnchor(host.sessionId, host.place);
         if (cancelled) return;
         setScrollAnchor(anchor);
       }
@@ -1534,6 +1573,9 @@ export function paneSnapshotEffect({
           }
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
+          // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
+          const hidden = document.visibilityState === "hidden";
+          if (retryWaitsForShow(step, hidden, sendsHeldForHost.get())) return restUntilShown();
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = lost.next;
         },
@@ -1557,6 +1599,8 @@ export function paneSnapshotEffect({
       acpmuxPerf.markLaunch("connected");
       connectingClient = client;
       directClient.current = client;
+      stopHostTail?.();
+      stopHostTail = undefined;
       // Perf watch (perfReporter.ts): one status read on the page's first connect; off, nothing runs.
       perfReporter.attach((params) => client.perf(params));
       // Always-on frame tally (conversation/frameTally.ts): visible chat's frame gaps, to the daemon.
@@ -1565,6 +1609,19 @@ export function paneSnapshotEffect({
       // A reader scrolled far up keeps the rows in view and the screens under them (direct.ts `shedNewerHeld`).
       client.readerView = () => transcriptInView.current?.();
       client.toastSink = (text, kind) => (kind === "error" ? notices.failed(text) : notices.transient(text));
+      // A chat whose conversation a terminal holds asks the app for it back (direct.ts `takeOver`): the app's
+      // Toggle Terminal and Chat, run from that terminal.
+      // Outside the app no terminal holds one, and acpmux's own take over stays.
+      if (hasNativeHost()) {
+        client.heldTakeBack = (session) =>
+          callNative("action.run", { id: TERMINAL_SWITCH_ACTION, session, mode: "chat" });
+        // A chat that follows a terminal of this app (Claude Code, Codex) takes over the same way: asked at the
+        // take over, as the App walks every machine's agents for the answer.
+        client.terminalRunsHere = () =>
+          callNative("pane.tabState", { terminalSwitch: true }).then(
+            (state) => (state as { terminalRuns?: unknown } | null)?.terminalRuns === true,
+          );
+      }
       connectedClients.connected(client);
       // connect() may deliver its first snapshot before returning; associate it only after the client binding exists (avoids a TDZ read).
       if (snapshotRef.current)
@@ -2769,7 +2826,7 @@ export function paneSnapshotEffect({
         // Switch to another harness's model in a started chat (forkHold.ts, the composer's send with
         // a held pick; the chat menu's Continue In… and `/continue`). Leo 2026-11-11: "if i
         // switch to a different model in a chat, it should just be able to seamlesly within the
-        // same pane do stuff and stop asking so much bullshit ... across any and all conditions of
+        // same pane do stuff and stop asking so much nonsense ... across any and all conditions of
         // workspaces/folders/models/provides/harnesses". acpmux forks the chat onto that harness and
         // model (history by reference, carried with the first prompt); this pane opens the fork in
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
@@ -2956,12 +3013,12 @@ export function paneSnapshotEffect({
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
-        create: async (harness, cwd, model) => {
+        create: async (harness, cwd, model, noProject) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).
           const again = () => harnessSwitch.resumeAfterTrust();
           const sessionId = await client
-            .startSession(harness, cwd, undefined, again, false, model)
+            .startSession(harness, cwd, undefined, again, noProject === true, model)
             .catch((error: unknown) => {
               setBlockedHarness(harnessBlock(error));
               throw error;
@@ -3141,7 +3198,11 @@ export function paneSnapshotEffect({
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
+        // A browser with no device signs in (BrowserSignIn.tsx) instead of reading a refusal.
+        noteBrowserChatRefusal(refusal);
         if (requestedSession && refusal) {
+          stopHostTail?.();
+          stopHostTail = undefined;
           const refused = {
             ...emptySnapshot(),
             connection: "failed",
@@ -3171,6 +3232,10 @@ export function paneSnapshotEffect({
         troubleSince ??= failingSince;
         setHostTroubleSince(troubleSince);
         const recovering = hostIsReconnecting(error);
+        if (!recovering && cloudAsleep.current !== true) {
+          stopHostTail?.();
+          stopHostTail = undefined;
+        }
         // A sleeping Cloud machine is never "Can't reach"; an SSH peer of the same name still is.
         const asleep = (peer: string | undefined) =>
           peer !== undefined && snapshotRef.current?.peerKinds?.[peer] !== "ssh" && cloudMachineAsleep(peer);
@@ -3202,7 +3267,10 @@ export function paneSnapshotEffect({
         stopped = step.kind === "retry" && step.slow === true;
         // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
         if (step.kind === "rest") restAsleep();
-        if (step.kind === "retry" && restartGate.mayAsk()) {
+        // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
+        else if (retryWaitsForShow(step, document.visibilityState === "hidden", sendsHeldForHost.get()))
+          restUntilShown();
+        else if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
             retryDelay,
@@ -3267,15 +3335,32 @@ export function paneSnapshotEffect({
   };
   for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
+  // A browser that just signed in connects now, not at the retry loop's next tick.
+  const unwatchSignIn = subscribeBrowserSignIn(() => {
+    if (cancelled || directClient.current || browserSignInNeeded() !== undefined) return;
+    retryHost.current?.();
+  });
+  // A send held for the link asks now, also in a pane resting out of sight (`restUntilShown`).
+  const unsubscribeHeldSends = sendsHeldForHost.subscribe(() => {
+    if (!sendsHeldForHost.get() || cancelled || connecting || !stopped || directClient.current) return;
+    if (cloudAsleep.current === true || !restartGate.mayAsk()) return;
+    if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    retryTimer = undefined;
+    void connectHost();
+  });
   void connectHost();
   return () => {
     cancelled = true;
+    stopHostTail?.();
+    stopHostTail = undefined;
     unregisterLineFlush();
     pendingPaneDraw.forget();
     unregisterHiddenFlush();
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
+    unwatchSignIn();
+    unsubscribeHeldSends();
     window.removeEventListener(NEW_TAB_CLOSE_EVENT, discardUnsent);
     harnessSwitch.disconnect();
     setStartModeSource(undefined);

@@ -85,6 +85,7 @@ cmux-tui/crates/cmux-computer-use-ffi/include/cmux_computer_use.h	cmux_cu_engine
 cmux-tui/crates/cmux-computer-use-ffi/include/cmux_computer_use.h	cmux_cu_tools_list
 cmux-tui/crates/cmux-cookie-sync/include/cmux_cookie_sync.h	cmux_cookie_sync_abi_version
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_conn_abi_version
+cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_conn_line_envelope
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_bucket_count
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_free
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_new
@@ -130,6 +131,9 @@ cmux-tui/crates/cmux-keymap/include/cmux_keymap.h	cmux_keymap_reset
 cmux-tui/crates/cmux-keymap/include/cmux_keymap.h	cmux_keymap_stroke_matches
 cmux-tui/crates/cmux-launch-image/include/cmux_launch_image.h	cmux_launch_image_current
 cmux-tui/crates/cmux-launch-image/include/cmux_launch_image.h	cmux_launch_image_page_region
+cmux-tui/crates/cmux-launch-shell/include/cmux_launch_shell.h	cmux_launch_shell_can_grab_title_bar
+cmux-tui/crates/cmux-launch-shell/include/cmux_launch_shell.h	cmux_launch_shell_keeps_shown_frame
+cmux-tui/crates/cmux-launch-shell/include/cmux_launch_shell.h	cmux_launch_shell_restored_frame
 cmux-tui/crates/cmux-launch-shell/include/cmux_launch_shell.h	cmux_relaunch_cover_clear
 cmux-tui/crates/cmux-launch-shell/include/cmux_launch_shell.h	cmux_relaunch_cover_reveal_free
 cmux-tui/crates/cmux-launch-shell/include/cmux_launch_shell.h	cmux_relaunch_cover_reveal_mismatch

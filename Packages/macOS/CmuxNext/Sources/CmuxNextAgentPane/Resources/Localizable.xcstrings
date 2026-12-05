@@ -37881,6 +37881,138 @@
         }
       }
     },
+    "agentPane.error.cause.startLimit": {
+      "comment": "Why the agent service did not start: it kept stopping, so this launch waits before starting it again. Follows 'cmux couldn't start its agent service: '.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "توقف كثيرًا. لتشغيله الآن، أغلق cmux ثم أعد فتحه"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "prečesto se zaustavljao. Da ga pokrenete sada, zatvorite i ponovo otvorite cmux"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "den stoppede for ofte. Luk og åbn cmux igen for at starte den nu"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "es wurde zu oft beendet. Um es jetzt zu starten, beende cmux und öffne es erneut"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "it stopped too often. To start it now, quit and reopen cmux"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "se detuvo demasiadas veces. Para iniciarlo ahora, sal de cmux y vuelve a abrirlo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "il s'est arrêté trop souvent. Pour le lancer maintenant, quittez cmux puis rouvrez-le"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "si è fermato troppo spesso. Per avviarlo ora, esci da cmux e riaprilo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止が繰り返されました。今すぐ起動するには、cmux を終了してもう一度開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "វាបានឈប់ញឹកញាប់ពេក។ ដើម្បីចាប់ផ្ដើមវាឥឡូវនេះ សូមបិទ cmux ហើយបើកវាឡើងវិញ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "너무 자주 중지되었습니다. 지금 시작하려면 cmux를 종료한 후 다시 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "den stoppet for ofte. Avslutt og åpne cmux på nytt for å starte den nå"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zatrzymywała się zbyt często. Aby uruchomić ją teraz, zamknij cmux i otwórz go ponownie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ele parou vezes demais. Para iniciá-lo agora, encerre e abra o cmux de novo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "она слишком часто останавливалась. Чтобы запустить её сейчас, закройте и снова откройте cmux"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดทำงานบ่อยเกินไป หากต้องการเริ่มตอนนี้ ให้ออกจาก cmux แล้วเปิดใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "çok sık durdu. Hemen başlatmak için cmux'tan çıkıp yeniden açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "вона надто часто зупинялася. Щоб запустити її зараз, закрийте й знову відкрийте cmux"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dịch vụ đã dừng quá thường xuyên. Để khởi động ngay, hãy thoát rồi mở lại cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它停止得太频繁。要立即启动，请退出并重新打开 cmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它停止得太頻繁。若要立即啟動，請結束並重新開啟 cmux"
+          }
+        }
+      }
+    },
     "agentPane.error.daemonFailedBecause": {
       "extractionState": "manual",
       "localizations": {

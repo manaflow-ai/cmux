@@ -2151,6 +2151,36 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {"message": "Error", "willRetry": False, "additionalDetails": "Selected model is at capacity.", "codexErrorInfo": {"serverOverloaded": {}}}}}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "agy-fail: X" mirrors Antigravity ACP Server (agy_acp_server), which streams fatal
+    # errors as a plain "\n⚠ X\n" agent_message_chunk and still resolves session/prompt
+    # with stopReason "end_turn".
+    if text.startswith("agy-fail-once:"):
+        msg = text[14:].strip()
+        if sid not in failed_once:
+            failed_once.add(sid)
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            return
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "continued"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-fail:"):
+        msg = text[9:].strip()
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-partial-fail:"):
+        prefix, _, msg = text[17:].partition("|")
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": prefix.strip()}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg.strip()}\n"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-warn-then-ok:"):
+        msg = text[17:].strip()
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "recovered"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "fail-streamed: X" streams X as the answer, then fails with X.
     if text.startswith("fail-streamed:"):
         msg = text[14:].strip()
@@ -2950,6 +2980,20 @@ def main():
                 for _ in range(int(os.environ.get("FAKE_LOAD_REPLAY_CHUNKS", "1"))):
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk",
                                                  "content": {"type": "text", "text": os.environ["FAKE_LOAD_REPLAY_REPLY"]}})
+            # FAKE_LOAD_REPLAY_FILE=<path>: the history also holds one later turn per line of that
+            # file (`prompt<TAB>reply`), read at each load: what another process ran since.
+            later = os.environ.get("FAKE_LOAD_REPLAY_FILE")
+            if later and os.path.exists(later):
+                with open(later) as f:
+                    for line in f.read().splitlines():
+                        asked, _, said = line.partition("\t")
+                        update(params["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": asked}})
+                        update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}})
+            # FAKE_LOAD_ANSWER=<json>: the load answers with that result, as an `agy` whose account
+            # had not loaded answers: its start mode, fewer modes and options, no models.
+            if os.environ.get("FAKE_LOAD_ANSWER"):
+                send({"jsonrpc": "2.0", "id": rid, "result": json.loads(os.environ["FAKE_LOAD_ANSWER"])})
+                continue
             # FAKE_LOAD_MODE=<id>: the load restores the chat's own mode, as an adapter that keeps
             # it with the conversation does (with FAKE_FULL_ACCESS=1, a full-access one too).
             load_mode = os.environ.get("FAKE_LOAD_MODE")

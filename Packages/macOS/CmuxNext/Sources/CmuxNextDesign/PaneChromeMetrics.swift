@@ -1,4 +1,5 @@
 public import CoreGraphics
+import CmuxNextCompat
 
 /// The one set of numbers a pane's chrome lays out from (dogfood
 /// 2026-10-01: "spacing above/below tab is not perfectly equal ... left
@@ -24,7 +25,7 @@ public import CoreGraphics
 /// line drawn right under it (2026-10-01). The terminal's first cell sits
 /// `terminalTextInset` inside the border. The rules are cmux-design-core's
 /// `tokens.chrome_pane*` ops (tokens/chrome/pane.rs, tests/chrome_settings.rs).
-public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
+public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
     /// The `tabStripHeight` token.
     public var stripHeight: CGFloat
     public var tabHeight: CGFloat
@@ -122,8 +123,10 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     }
 
     /// The live tokens.
-    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { uncachedCurrent } }
-    @MainActor private static var uncachedCurrent: PaneChromeMetrics {
+    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { derived } }
+
+    /// ``current`` worked out from its inputs, without the memo (`Metrics.memo`, `TokenMemo`).
+    @MainActor static var derived: PaneChromeMetrics {
         PaneChromeMetrics(stripHeight: Metrics.tabStripHeight, tabHeight: Metrics.tabHeight, panePadding: Metrics.stripTopOutset,
                           outlinedContent: Metrics.paneBorder != .none)
     }
@@ -141,7 +144,7 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     // MARK: - cmux-design-core
 
     /// The one request the `tokens.chrome_pane*` ops read (each takes the fields it names).
-    private struct Ask: Encodable {
+    private struct Ask: Encodable, Hashable, Sendable {
         var metrics: PaneChromeMetrics
         var scale: CGFloat
         var centerY: CGFloat?
@@ -157,7 +160,38 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
 
     private var unresolved: Resolved { Resolved(pillTop: 0, pillLeading: 0, tabGap: panePadding, resolvedStripHeight: stripHeight) }
 
-    private func resolved(_ scale: CGFloat) -> Resolved { ask("chrome_pane", Ask(metrics: self, scale: scale), else: unresolved) }
+    /// `tokens.chrome_pane`'s reply for these metrics at `scale`, kept per request. A window resize step lays out every
+    /// pane's strip, omnibar and top row, and each reads these scalars several times: asking the core on each read (a
+    /// JSON encode, the op, a JSON decode) was 8.6% of a window step's main thread (try5 window drags, 2026-12-02). The
+    /// op is pure on its request (``DesignCore``), so a kept reply is the op's answer: the key is every input it reads
+    /// (the metrics and the scale). A density, setting or theme that changes the metrics, or a display of another
+    /// scale, is another key and asks the core once; nothing kept needs dropping. A failed op's fallback is not kept.
+    private func resolved(_ scale: CGFloat) -> Resolved {
+        let key = ResolvedKey(metrics: self, scale: scale)
+        if let kept = Self.resolvedReplies.withLock({ $0[key] }) { return kept }
+        guard let reply = Self.ask(self, scale: scale) else { return unresolved }
+        Self.resolvedReplies.withLock { replies in
+            // Bounded as `DesignCore.Cache` is: densities, settings and scales make keys, and so do strips sized from their
+            // own view (`TabStripMetrics.tabTop`). An entry is about 80 bytes.
+            if replies.count >= 4096 { replies.removeAll(keepingCapacity: true) }
+            replies[key] = reply
+        }
+        return reply
+    }
+
+    private static func ask(_ metrics: PaneChromeMetrics, scale: CGFloat) -> Resolved? {
+        do { return try DesignCore.call("tokens.chrome_pane", Ask(metrics: metrics, scale: scale), as: Resolved.self) } catch {
+            assertionFailure("\(error) (a CCmuxAppFFI pin without the op?)")
+            return nil
+        }
+    }
+
+    private struct ResolvedKey: Hashable, Sendable {
+        let metrics: PaneChromeMetrics
+        let scale: CGFloat
+    }
+
+    private static let resolvedReplies = Mutex<[ResolvedKey: Resolved]>([:])
 
     /// The live tokens' ``Resolved`` scalars, kept in the shared reply cache (`Metrics.memo.core`) for the
     /// `Metrics` composites a layout reads many times a frame.
