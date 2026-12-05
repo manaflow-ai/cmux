@@ -104,13 +104,18 @@ pub const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
 /// Caller ids an agent must not inherit from the daemon's own environment
 /// (a daemon an agent started carries that agent's session too, and a
 /// terminal Claude's answer to cmux's tools, [`TOOLS_ANSWER_ENV`]; a chat's own
-/// answer comes from its session env, applied after).
-pub const INHERITED_CALLER_ENV: [&str; 5] = [
+/// answer comes from its session env, applied after). A daemon a Chief turn
+/// started (`acpmux daemon run --take-over` from that turn) also carries the
+/// turn's `CMUX_CALLER_HOME_CHAT=1`; every agent it launched then named the
+/// Home chat as its caller, and the CLI dropped its own workspace, so its
+/// browsers opened beside the Chief instead of in the agent's workspace.
+pub const INHERITED_CALLER_ENV: [&str; 6] = [
     "CMUX_TUI_TERMINAL_ID",
     "CMUX_SURFACE_ID",
     "CMUX_PANEL_ID",
     AGENT_SESSION_ENV,
     TOOLS_ANSWER_ENV,
+    "CMUX_CALLER_HOME_CHAT",
 ];
 
 /// The harness families whose ACP server refuses `mcpServers` in `session/new` and
