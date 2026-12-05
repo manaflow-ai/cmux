@@ -27,8 +27,17 @@ import {
 } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
-import { tierRefusal } from "./model-route/tiers.ts";
+import { PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
+import type { AccountUsage, CreditBalance, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_PACKS, PRICING_VERSION } from "@cloud-ts/protocol/ext/pricing";
+import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE } from "@cloud-ts/protocol/ext/model-route";
+import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
+import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
+
+/** The cmux model router's `GET /v1/inference/credits`. */
+type RouterCredits = { enabled: boolean; can_grant: boolean; balances: CreditBalance[] };
 import { visibleTo } from "../control.ts";
+import { plansFor } from "./plans.ts";
 import type { SqlValue } from "../sql.ts";
 import { UsageMeter, type Usage } from "./model-route/meter.ts";
 import {
@@ -339,18 +348,80 @@ export function modelRoute(): ModelRouteFeature {
   };
 
   /**
+   * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
+   * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
+   */
+  const router = async (
+    req: Request | null,
+    userId: string | null | undefined,
+    path: string,
+    put?: unknown,
+    method?: "PUT" | "POST",
+  ): Promise<{ status: number; body: unknown } | { reason: "not_configured" | "signed_out" | "upstream" }> => {
+    const base = included();
+    if (!base) return { reason: "not_configured" };
+    const handed = req?.headers.get(MODEL_ROUTE_ACCOUNT_HEADER);
+    if (handed) setAccountToken(userId, handed);
+    const token = accountToken(userId);
+    if (!token) return { reason: "signed_out" };
+    try {
+      const res = await fetch(`${base}${path}`, {
+        method: put === undefined ? "GET" : (method ?? "PUT"),
+        headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
+        ...(put === undefined ? {} : { body: JSON.stringify(put) }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const body = (await res.json().catch(() => null)) as unknown;
+      if (res.status >= 500 || body === null) return { reason: "upstream" };
+      return { status: res.status, body };
+    } catch {
+      return { reason: "upstream" };
+    }
+  };
+
+  /** What the router says of the person now, for a refusal's `limit` and the account area: null where it says nothing. */
+  const routerRead = async <T>(req: Request | null, userId: string | null | undefined, path: string): Promise<T | null> => {
+    const r = await router(req, userId, path);
+    return "reason" in r || r.status !== 200 ? null : (r.body as T);
+  };
+  const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : null);
+  /** `details.limit` of a model-usage refusal (pricing.ts LimitDetails): the plan, what lifts it, and the credits there are. */
+  const limitOf = async (userId: string | null | undefined, refusal: TierRefusal): Promise<LimitDetails | null> => {
+    if (refusal.code === INFERENCE_CONSENT_CODE) return null;
+    const [inc, credits] = await Promise.all([routerRead<IncludedModels>(null, userId, "/included"), routerRead<RouterCredits>(null, userId, "/credits")]);
+    const plan = inc && "plan" in inc ? inc.plan : null;
+    const up = upgradeOf(plan);
+    const d = refusal.details;
+    const kind = refusal.code === INFERENCE_SPEND_CAP_CODE ? "spend_cap" : d.tier === "retained" ? "inference_retained" : "inference_zdr";
+    const amount = typeof d.limit_usd === "number" ? d.limit_usd : typeof d.included_usd === "number" ? d.included_usd : typeof d.cap_usd === "number" ? d.cap_usd : undefined;
+    const balance = credits?.balances.find((b) => b.kind === "inference")?.balance ?? 0;
+    return {
+      kind,
+      plan,
+      unit: "usd",
+      ...(amount === undefined ? {} : { used: amount, limit: amount }),
+      ...(typeof d.window_hours === "number" ? { window_hours: d.window_hours } : {}),
+      ...(typeof d.resets_at === "number" ? { resets_at: d.resets_at } : {}),
+      ...(up ? { upgrade_to: up } : {}),
+      // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
+      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: true } } : {}),
+    };
+  };
+
+  /**
    * The cmux model router refused an included call for a reason the person can act on (model-route/tiers.ts): said on
    * the thread in the card's code, at most once a minute, and the turn is ended (the harness could only retry it).
    */
   const refusedAt = new Map<string, number>();
-  const failIncluded = (thread: ThreadInfo, status: number, text: string) => {
+  const failIncluded = async (thread: ThreadInfo, status: number, text: string) => {
     const refusal = tierRefusal(status, text);
     if (!refusal) return;
     const now = Date.now();
-    const said = `${thread.id} ${refusal.code}`;
+    const said = `${thread.id} ${refusal.code} ${refusal.details.tier ?? refusal.details.reason ?? ""} ${refusal.details.window_hours ?? ""}`;
     if (now - (refusedAt.get(said) ?? 0) < 60_000) return;
     refusedAt.set(said, now);
-    ctx.control.append(thread.id, { t: "error", message: refusal.message, code: refusal.code, details: refusal.details });
+    const limit = await limitOf(thread.createdBy, refusal).catch(() => null);
+    ctx.control.append(thread.id, { t: "error", message: refusal.message, code: refusal.code, details: { ...refusal.details, ...(limit ? { limit } : {}) } });
     ctx.control.cancel(thread.id);
   };
 
@@ -482,7 +553,7 @@ export function modelRoute(): ModelRouteFeature {
       if (source === "included" && (up.status === 402 || up.status === 403 || up.status === 429)) {
         const text = await up.text().catch(() => "");
         done(up.status, "error", null, ttfbMs);
-        if (thread) failIncluded(thread, up.status, text);
+        if (thread) await failIncluded(thread, up.status, text);
         return new Response(text, { status: up.status, headers });
       }
       if (!up.body || !api.metered) {
@@ -686,36 +757,6 @@ export function modelRoute(): ModelRouteFeature {
     },
 
     routes() {
-      /**
-       * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
-       * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
-       */
-      const router = async (
-        req: Request,
-        userId: string | null | undefined,
-        path: string,
-        put?: unknown,
-      ): Promise<{ status: number; body: unknown } | { reason: "not_configured" | "signed_out" | "upstream" }> => {
-        const base = included();
-        if (!base) return { reason: "not_configured" };
-        const handed = req.headers.get(MODEL_ROUTE_ACCOUNT_HEADER);
-        if (handed) setAccountToken(userId, handed);
-        const token = accountToken(userId);
-        if (!token) return { reason: "signed_out" };
-        try {
-          const res = await fetch(`${base}${path}`, {
-            method: put === undefined ? "GET" : "PUT",
-            headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(put === undefined ? {} : { "content-type": "application/json" }) },
-            ...(put === undefined ? {} : { body: JSON.stringify(put) }),
-            signal: AbortSignal.timeout(10_000),
-          });
-          const body = (await res.json().catch(() => null)) as unknown;
-          if (res.status >= 500 || body === null) return { reason: "upstream" };
-          return { status: res.status, body };
-        } catch {
-          return { reason: "upstream" };
-        }
-      };
       const routes: Routes = {
         "GET /v1/model-route/status": () =>
           json({
@@ -756,6 +797,88 @@ export function modelRoute(): ModelRouteFeature {
           if (!Object.keys(change).length) return json({ error: "name consent, team_enabled or overage_cap_usd" }, 400);
           const r = await router(req, rc.principal?.userId, "/retention", change);
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
+        },
+        // Prepaid credits of both kinds, as the router keeps them for the person's team.
+        "GET /v1/model-route/credits": async (req, rc) => {
+          const r = await router(req, rc.principal?.userId, "/credits");
+          return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
+        },
+        // A person grants their own team credits: the router refuses it everywhere but development.
+        "POST /v1/model-route/credits/grant": async (req, rc) => {
+          const b = (await req.json().catch(() => null)) as { kind?: unknown; credits?: unknown; key?: unknown; pack?: unknown } | null;
+          if (!b || (b.kind !== "inference" && b.kind !== "machine_minutes") || typeof b.credits !== "number" || typeof b.key !== "string")
+            return json({ error: "name kind (inference or machine_minutes), credits and key" }, 400);
+          const grant = { kind: b.kind, credits: b.credits, key: b.key, ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
+          const r = await router(req, rc.principal?.userId, "/credits/grant", grant, "POST");
+          return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
+        },
+        // Machine-minute credits become machine time of the team's month: taken from the router's ledger once (the key
+        // is made here), then added to the plan's meter. What the ledger did not have is not added.
+        "POST /v1/model-route/credits/redeem": async (req, rc) => {
+          const b = (await req.json().catch(() => null)) as { credits?: unknown } | null;
+          if (!b || typeof b.credits !== "number" || !Number.isInteger(b.credits) || b.credits <= 0) return json({ error: "name credits, a whole number above 0" }, 400);
+          const plans = ctx.control.features.some((f) => f.name === "plans") ? plansFor(ctx) : null;
+          const teamId = rc.principal?.teamId;
+          if (!plans || !teamId) return json({ error: "machine time is not metered here" }, 409);
+          const r = await router(req, rc.principal?.userId, "/credits/spend", { credits: b.credits, key: crypto.randomUUID() }, "POST");
+          if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
+          if (r.status !== 200) return json(r.body, r.status);
+          const done = r.body as { spent: number; minutes: number; balance: CreditBalance };
+          plans.addMinutes(teamId, done.minutes);
+          return json(done);
+        },
+        // Everything the account's billing area shows, in one answer (pricing.ts AccountUsage).
+        "GET /v1/account/usage": async (req, rc) => {
+          const me = rc.principal?.userId;
+          const planRoute = ctx.control.features.find((f) => f.name === "plans")?.routes?.(ctx)["GET /v1/plan"];
+          const [inc, ret, credits, planRes] = await Promise.all([
+            routerRead<IncludedModels>(req, me, "/included"),
+            routerRead<InferenceRetention>(req, me, "/retention"),
+            routerRead<RouterCredits>(req, me, "/credits"),
+            typeof planRoute === "function"
+              ? Promise.resolve(planRoute(req, rc))
+                  .then((r) => (r.ok ? (r.json() as Promise<PlanResponse>) : null))
+                  .catch(() => null)
+              : null,
+          ]);
+          const planId = (inc && "plan" in inc ? inc.plan : null) ?? (planRes && planRes.planId !== "none" ? planRes.planId : null);
+          const priced = planId && Object.hasOwn(PLAN_PRICING, planId) ? PLAN_PRICING[planId as PricedPlanId] : null;
+          const bars: UsageBar[] = [];
+          if (inc && "monthly_usd" in inc) {
+            bars.push({ kind: "inference_zdr", unit: "usd", used: inc.used_usd, limit: inc.monthly_usd, resets_at: inc.resets_at });
+            bars.push({ kind: "inference_zdr", unit: "usd", used: inc.used_today_usd, limit: inc.daily_usd, window_hours: 24, resets_at: null });
+          }
+          if (ret?.available)
+            for (const q of ret.quota)
+              bars.push({ kind: "inference_retained", unit: "usd", used: q.used_usd, limit: q.limit_usd, ...(q.kind === "five_hours" ? { window_hours: 5 } : q.kind === "week" ? { window_hours: 168 } : {}), resets_at: q.resets_at });
+          // Machines: only a number the plan says is a bar. A plan with no cap on something has no bar for it.
+          if (planRes?.limits) {
+            const cap = (n: number) => Number.isFinite(n) && n < Number.MAX_SAFE_INTEGER;
+            if (cap(planRes.limits.maxActive)) bars.push({ kind: "machines", unit: "machines", used: planRes.usage.active, limit: planRes.limits.maxActive, resets_at: null });
+            if (cap(planRes.limits.maxSaved)) bars.push({ kind: "saved_machines", unit: "machines", used: planRes.usage.saved, limit: planRes.limits.maxSaved, resets_at: null });
+            if (planRes.limits.hoursIncluded !== null)
+              bars.push({ kind: "machine_minutes", unit: "minutes", used: Math.round(planRes.usage.hoursUsed * 60), limit: Math.round(planRes.limits.hoursIncluded * 60), resets_at: planRes.usage.periodEnd });
+          }
+          const o = ret?.overage;
+          return json({
+            version: PRICING_VERSION,
+            plan: { id: planId, label: priced?.label ?? (inc && "plan_label" in inc ? inc.plan_label : null), price_usd: priced?.price_usd ?? null, upgrade_to: upgradeOf(planId) },
+            bars,
+            credits: credits?.balances ?? [],
+            retained: {
+              available: !!ret?.available,
+              providers: ret?.providers ?? [],
+              agreed_at: ret?.consented_at ?? null,
+              team_required: !!ret?.team_required,
+              team_enabled: !!ret?.team_enabled,
+              can_manage_team: !!ret?.can_manage_team,
+              active: !!ret?.active,
+            },
+            auto_top_up: { available: !!o?.available, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
+            // Buying is the billing area's: packs are offered where credits are spent.
+            packs: credits?.enabled ? [...CREDIT_PACKS] : [],
+            can_grant: !!credits?.can_grant,
+          } satisfies AccountUsage);
         },
         "GET /v1/model-route/inference": async (req, rc) => {
           const [inc, ret] = await Promise.all([router(req, rc.principal?.userId, "/included"), router(req, rc.principal?.userId, "/retention")]);

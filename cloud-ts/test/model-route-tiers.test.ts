@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
+import type { AccountUsage } from "@cloud-ts/protocol/ext/pricing";
 import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
@@ -31,6 +32,8 @@ async function jwt(sub: string) {
 }
 
 const RESET = Date.UTC(2027, 0, 1);
+const credits = { inference: 0, machine_minutes: 0, grants: new Set<string>() };
+const balances = () => (["inference", "machine_minutes"] as const).map((kind) => ({ kind, balance: credits[kind], granted: 0, spent: 0, expires_at: null }));
 const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr", puts: [] as unknown[], calls: [] as string[] };
 const retention = (): InferenceRetention => ({
   available: true,
@@ -80,6 +83,20 @@ const router = Bun.serve({
       if (b.consent !== undefined) state.consentAt = b.consent ? 1_800_000_000_000 : null;
       if (b.overage_cap_usd !== undefined) state.cap = b.overage_cap_usd ?? 25;
       return Response.json(retention());
+    }
+    if (url.pathname === "/v1/inference/credits") return Response.json({ enabled: true, can_grant: true, balances: balances() });
+    if (url.pathname === "/v1/inference/credits/grant") {
+      const b = (await req.json()) as { kind: "inference" | "machine_minutes"; credits: number; key: string };
+      const granted = !credits.grants.has(b.key);
+      if (granted) credits[b.kind] += b.credits;
+      credits.grants.add(b.key);
+      return Response.json({ granted, balance: balances().find((x) => x.kind === b.kind) });
+    }
+    if (url.pathname === "/v1/inference/credits/spend") {
+      const b = (await req.json()) as { credits: number };
+      const spent = Math.min(b.credits, credits.machine_minutes);
+      credits.machine_minutes -= spent;
+      return Response.json({ spent, minutes: spent * 5, balance: balances()[1] });
     }
     if (url.pathname === "/v1/inference/v1/messages") {
       const body = (await req.json()) as { model: string };
@@ -214,11 +231,29 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   // The retained quota's 5 hours used: `cloud_inference_limit` with the tier, the window and the reset.
   state.refuse = "quota";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
-  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_LIMIT_CODE, details: { tier: "retained", window_hours: 5, limit_usd: 4, resets_at: RESET } });
+  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({
+    code: INFERENCE_LIMIT_CODE,
+    details: {
+      tier: "retained",
+      window_hours: 5,
+      limit_usd: 4,
+      resets_at: RESET,
+      // What a page offers: zero data retention or the next plan. The retained tier is never sold.
+      limit: { kind: "inference_retained", plan: "next_pro", unit: "usd", limit: 4, window_hours: 5, resets_at: RESET, upgrade_to: "next_max", switch_to: "zdr" },
+    },
+  });
+  expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("credits");
+  // The zero-data-retention allowance used: the next plan, and credits that can be bought.
+  state.refuse = "zdr";
+  expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
+  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({
+    code: INFERENCE_LIMIT_CODE,
+    details: { tier: "zdr", limit: { kind: "inference_zdr", plan: "next_pro", upgrade_to: "next_max", credits: { kind: "inference", balance: 0, can_buy: true } } },
+  });
   // The spend cap: `cloud_spend_cap`.
   state.refuse = "cap";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
-  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_SPEND_CAP_CODE, details: { cap_usd: 25, resets_at: RESET } });
+  expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({ code: INFERENCE_SPEND_CAP_CODE, details: { cap_usd: 25, resets_at: RESET, limit: { kind: "spend_cap", limit: 25 } } });
   state.refuse = "";
   // A cap past the plan's maximum is the router's 400, passed on.
   expect((await put({ overage_cap_usd: 1_000 })).status).toBe(400);
@@ -255,6 +290,26 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     await expect(run("cloud_inference_cap", { usd: "0" })).rejects.toMatchObject({ code: "usage" });
     await expect(run("cloud_inference_cap", { usd: "1000" })).rejects.toBeDefined();
     await expect(run("cloud_inference_team", {})).rejects.toMatchObject({ code: "usage" });
+
+    // Credits: both kinds, a grant once per key, and the account area's one answer.
+    expect(await run("cloud_inference_credits")).toMatchObject({ ok: true, enabled: true, balances: [{ kind: "inference", balance: 0 }, { kind: "machine_minutes", balance: 0 }] });
+    expect(await run("cloud_inference_credits_grant", { kind: "inference", credits: 1000, key: "k1" })).toMatchObject({ granted: true, balance: { balance: 1000 } });
+    expect(await run("cloud_inference_credits_grant", { kind: "inference", credits: 1000, key: "k1" })).toMatchObject({ granted: false, balance: { balance: 1000 } });
+    const usage = (await run("cloud_account_usage")) as unknown as AccountUsage;
+    expect(usage.plan).toEqual({ id: "next_pro", label: "Pro", price_usd: 50, upgrade_to: "next_max" });
+    expect(usage.bars.map((b) => [b.kind, b.limit, b.window_hours ?? null])).toEqual([
+      ["inference_zdr", 13.64, null],
+      ["inference_zdr", 2.73, 24],
+      ["inference_retained", 4, 5],
+      ["inference_retained", 18, 168],
+      ["inference_retained", 50, null],
+    ]);
+    // Nothing is unlimited: every bar has a positive, finite limit.
+    expect(usage.bars.every((b) => Number.isFinite(b.limit) && b.limit > 0)).toBe(true);
+    expect(usage.credits.find((b) => b.kind === "inference")?.balance).toBe(1000);
+    expect(usage.packs.map((p) => p.id)).toEqual(["pack_10", "pack_25", "pack_100"]);
+    expect(usage.can_grant).toBe(true);
+    expect(usage.retained).toMatchObject({ available: true, providers: ["Particle"], active: false });
   } finally {
     c.auth.close();
   }
