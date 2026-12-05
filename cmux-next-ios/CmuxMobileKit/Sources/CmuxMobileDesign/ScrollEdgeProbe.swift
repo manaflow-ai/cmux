@@ -4,19 +4,20 @@ import UIKit
 
 /// DEBUG, `-cmux-scroll-edge-probe`: what UIKit draws for the scroll edge effects on screen, as an
 /// invisible element `scroll.edge.probe` whose accessibility value UI tests read
-/// (TopScrollEdgeAuditUITests). Not `EdgeSwipeProbe` (`-cmux-edge-probe`, `edge.probe`), which reads
-/// a page's back swipe.
+/// (TopScrollEdgeAuditUITests, NewMessageScrollEdgeUITests). Not `EdgeSwipeProbe`
+/// (`-cmux-edge-probe`, `edge.probe`), which reads a page's back swipe.
 ///
 /// One line per item, `;`-separated fields, every frame in window points:
 /// - `scroll`: each visible scroll view taller than 80 pt: its class, frame, offset, top inset,
-///   content height, bottom inset, and its top edge effect (`hidden`, `style`);
+///   content height, bottom inset, its top edge effect (`edge=`: `hidden`/`shown`, style) and its
+///   bottom one (`bottom-edge=`);
 /// - `container`: each `UIScrollEdgeElementContainerInteraction`: its edge, the view it sits on
 ///   (frame, subview count) and the scroll view it serves (index into the `scroll` lines, or `-`);
 /// - `effect`: each view UIKit made for an edge effect (a class whose name has "Pocket" or
 ///   "EdgeEffect"), with its frame and alpha;
 /// - `bar`: each navigation bar or toolbar on screen.
 ///
-/// A tap on it hides every top edge effect on screen; the next tap shows them again.
+/// A tap on it hides every top and bottom edge effect on screen; the next tap shows them again.
 public final class ScrollEdgeProbe: UIView {
     public static let enabled = CommandLine.arguments.contains("-cmux-scroll-edge-probe")
 
@@ -38,34 +39,43 @@ public final class ScrollEdgeProbe: UIView {
             // Over a sheet presented since (its container is a later subview of the window), so a tap
             // still reaches the probe and not the sheet's dimming view.
             superview?.bringSubviewToFront(self)
-            return window.map { "edges=\(Self.hidden.allObjects.isEmpty && Self.masked.allObjects.isEmpty ? "shown" : "hidden")\n" + Self.report($0) } ?? ""
+            let shown = Self.hidden.allObjects.isEmpty && Self.hiddenBottom.allObjects.isEmpty && Self.masked.allObjects.isEmpty
+            return window.map { "edges=\(shown ? "shown" : "hidden")\n" + Self.report($0) } ?? ""
         }
         set {}
     }
 
     private static let hidden = NSHashTable<UIScrollView>.weakObjects()
+    private static let hiddenBottom = NSHashTable<UIScrollView>.weakObjects()
     private static let masked = NSHashTable<UIView>.weakObjects()
 
-    /// A tap hides every top edge effect on screen; the next shows them again. A UI test takes a
-    /// frame without the edge at the same scroll place this way. Each scroll view's top edge is
-    /// hidden, and each edge effect view in the top third of the screen is masked out too: SwiftUI
-    /// sets its lists' edge again on its next update.
+    /// A tap hides every top and bottom edge effect on screen; the next shows them again. A UI test
+    /// takes a frame without the edges at the same scroll place this way. Each scroll view's top and
+    /// bottom edges are hidden, and each edge effect view on screen is masked out too: SwiftUI sets
+    /// its lists' edges again on its next update.
     @objc private func toggle() {
-        guard Self.hidden.allObjects.isEmpty, Self.masked.allObjects.isEmpty else {
+        guard Self.hidden.allObjects.isEmpty, Self.hiddenBottom.allObjects.isEmpty, Self.masked.allObjects.isEmpty else {
             for scroll in Self.hidden.allObjects { scroll.topEdgeEffect.isHidden = false }
+            for scroll in Self.hiddenBottom.allObjects { scroll.bottomEdgeEffect.isHidden = false }
             for view in Self.masked.allObjects { view.layer.mask = nil }
             Self.hidden.removeAllObjects()
+            Self.hiddenBottom.removeAllObjects()
             Self.masked.removeAllObjects()
             return
         }
         guard let window else { return }
         func walk(_ view: UIView) {
-            if let scroll = view as? UIScrollView, !scroll.topEdgeEffect.isHidden {
-                scroll.topEdgeEffect.isHidden = true
-                Self.hidden.add(scroll)
+            if let scroll = view as? UIScrollView {
+                if !scroll.topEdgeEffect.isHidden {
+                    scroll.topEdgeEffect.isHidden = true
+                    Self.hidden.add(scroll)
+                }
+                if !scroll.bottomEdgeEffect.isHidden {
+                    scroll.bottomEdgeEffect.isHidden = true
+                    Self.hiddenBottom.add(scroll)
+                }
             }
-            if NSStringFromClass(type(of: view)) == "UIKit.ScrollEdgeEffectView",
-               view.convert(view.bounds, to: window).minY < window.bounds.height / 3 {
+            if NSStringFromClass(type(of: view)) == "UIKit.ScrollEdgeEffectView" {
                 view.layer.mask = CALayer()
                 Self.masked.add(view)
             }
@@ -95,10 +105,12 @@ public final class ScrollEdgeProbe: UIView {
             guard !view.isHidden, view.alpha >= 0.01 else { return }
             if let scroll = view as? UIScrollView, frame.height > 80, frame.intersects(window.bounds) {
                 scrolls.append(scroll)
-                let edge = scroll.topEdgeEffect
+                func state(_ edge: UIScrollEdgeEffect) -> String {
+                    "\(edge.isHidden ? "hidden" : "shown"),\(edge.style == .hard ? "hard" : edge.style == .soft ? "soft" : "automatic")"
+                }
                 lines.append("scroll \(scrolls.count - 1);\(name);\(rect(frame));y=\(Int(scroll.contentOffset.y));top=\(Int(scroll.adjustedContentInset.top));"
                     + "h=\(Int(scroll.contentSize.height));bottom=\(Int(scroll.adjustedContentInset.bottom));"
-                    + "edge=\(edge.isHidden ? "hidden" : "shown"),\(edge.style == .hard ? "hard" : edge.style == .soft ? "soft" : "automatic")")
+                    + "edge=\(state(scroll.topEdgeEffect));bottom-edge=\(state(scroll.bottomEdgeEffect))")
             }
             if view is UINavigationBar || view is UIToolbar {
                 lines.append("bar;\(name);\(rect(frame))")
