@@ -139,6 +139,8 @@ struct TabsToolbar: View {
     var onPageBack: () -> Void = {}
     var onReload: () -> Void
     var onMenu: () -> Void
+    /// The active tab's chip was tapped: the tab's drawer opens from the chip's frame.
+    var onChipMenu: (CGRect) -> Void = { _ in }
     var onTabs: () -> Void
     var onBeginEditing: () -> Void
     var onEndEditing: () -> Void
@@ -237,14 +239,13 @@ struct TabsToolbar: View {
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
-                              onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
-                                  // The tab's menu, never the address field: a web page's address
+                              onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { chip in
+                                  // The tab's drawer, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
-                                  if features.contains(.pageMenu) { onMenu() }
-                              }, activeMenu: features.contains(.pageMenu) ? strip.tabMenu : { [] },
+                                  if features.contains(.pageMenu) { onChipMenu(chip) }
+                              },
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
                               onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
-                    .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
             }
             backSlot(layout.back)
@@ -813,9 +814,6 @@ struct ToolbarStrip {
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
-    /// The active tab's menu (its page menu: rename, pin, move, close and the kind's own rows),
-    /// built when the chip opens it.
-    var tabMenu: () -> [[TabsKitMenuItem]] = { [] }
 }
 
 extension ToolbarLayout {

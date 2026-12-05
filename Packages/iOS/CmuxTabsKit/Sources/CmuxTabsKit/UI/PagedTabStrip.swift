@@ -67,11 +67,9 @@ struct PagedTabStrip: View {
     /// The strip is heading to `entries[index]` on the swipe spring (a release or a tapped chip);
     /// the active page itself when a drag springs back.
     var onRelease: (Int) -> Void
-    /// The active chip was tapped and its native menu could not come up: the host's own menu.
-    var onActiveTap: () -> Void
-    /// The active tab's menu, opened natively from its chip by a tap (`ChipMenuAnchor`): the same
-    /// menu for every tab kind, never the address field (Aziz, 2026-12-03). Empty: `onActiveTap`.
-    var activeMenu: () -> [[TabsKitMenuItem]] = { [] }
+    /// The active chip was tapped: the host opens the tab's drawer from the chip's frame (screen
+    /// points), the same menu for every tab kind, never the address field (Aziz, 2026-12-03).
+    var onActiveTap: (CGRect) -> Void
     /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`); else a swipe stops at
     /// the last tab and the New Tab chip only takes a tap.
     var newTabIsPage = false
@@ -104,8 +102,6 @@ struct PagedTabStrip: View {
     @GestureState private var dragLive = false
     /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
-    /// Bumped by each tap on the active chip: its menu anchor presents the tab's menu.
-    @State private var menuRequest = 0
     /// When the touch `chipTap` is following went down (nil: none).
     @State private var tapStart: Date?
     /// The chip that touch went down on, as the row stood then, and whether it was the current
@@ -139,8 +135,8 @@ struct PagedTabStrip: View {
     private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
     init(entries: [StripEntry], activeID: String?, restToken: Int = 0, frame: CGRect, screenWidth: CGFloat,
-         onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping () -> Void,
-         activeMenu: @escaping () -> [[TabsKitMenuItem]] = { [] }, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
+         onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping (CGRect) -> Void,
+         newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
          quick: QuickSlideContext? = nil) {
         self.entries = entries
@@ -151,7 +147,6 @@ struct PagedTabStrip: View {
         self.onMove = onMove
         self.onRelease = onRelease
         self.onActiveTap = onActiveTap
-        self.activeMenu = activeMenu
         self.newTabIsPage = newTabIsPage
         self.newTabMenu = newTabMenu
         self.onNewTabPick = onNewTabPick
@@ -181,6 +176,14 @@ struct PagedTabStrip: View {
     private var activeIndex: Int { activeSlot ?? 0 }
     /// The active chip's pane (`StripEntry.group`), for the strip's accessibility value.
     private var activePane: String { activeSlot.flatMap { shown[$0].group } ?? "-" }
+
+    /// The active chip's frame in screen points: the strip keeps it centered on the screen. The
+    /// drawer grows out of it and folds back into it.
+    private var activeChipRect: CGRect {
+        let m = theme.metrics
+        let w = paging.widths.indices.contains(activeIndex) ? paging.widths[activeIndex] : 0
+        return CGRect(x: screenWidth / 2 - w / 2, y: frame.midY - m.stripChipHeight / 2, width: w, height: m.stripChipHeight)
+    }
 
     private var paging: StripPaging {
         let m = theme.metrics
@@ -283,6 +286,14 @@ struct PagedTabStrip: View {
                 q.state.end()
             }
         }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+            // A recording's scripted tap on the active chip.
+            if note.userInfo?[TabsKitDemo.openKey] as? Bool != false, !(shown.indices.contains(activeIndex) && shown[activeIndex].isNewTab) {
+                onActiveTap(activeChipRect)
+            }
+        }
+        #endif
         .onChange(of: entries) { _, next in take(next) }
         .onChange(of: activeID) { old, new in
             // The active tab and the list changed together: `take` moves the row.
@@ -465,7 +476,7 @@ struct PagedTabStrip: View {
               Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
         lastChipTap = Date()
         if wasActive ?? (entry.id == activeID) {
-            if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
+            if entry.isNewTab { go(to: index) } else { trace = "menu tap"; onActiveTap(activeChipRect) }
         } else {
             trace = "tap \(index) from \(activeIndex)"
             go(to: index)
@@ -734,18 +745,6 @@ struct PagedTabStrip: View {
         // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        // After the chip's accessibility, which it would otherwise take as a second element.
-        .background {
-            if isActive, !entry.isNewTab {
-                // Under the chip; it takes no touch (the strip's tap asks it to present).
-                ChipMenuAnchor(request: menuRequest, groups: activeMenu) { native in
-                    trace = native ? "menu native" : "menu fallback"
-                    if !native { onActiveTap() }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
         .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
                                  onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }

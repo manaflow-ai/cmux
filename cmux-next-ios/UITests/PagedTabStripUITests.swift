@@ -206,7 +206,7 @@ final class PagedTabStripUITests: XCTestCase {
             assertCentered(app, id)
         }
 
-        // The active chip: the tab's menu ("menu tap", then "menu native" or "menu fallback"), and
+        // The active chip: the tab's drawer ("menu tap"), and
         // the tab stays.
         center.tap()
         pause(1.0)

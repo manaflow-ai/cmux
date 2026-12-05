@@ -62,16 +62,17 @@ final class ChipTabMenuUITests: XCTestCase {
             XCTAssertTrue(chip.isSelected, "\(a) \(kind): \(id) is the active chip")
             // The chip sits in the middle of the screen once active.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
-            // The tab's menu, a native menu hanging from the chip. Every kind's menu has the tab's
+            // The tab's drawer, a card growing out of the chip. Every kind's menu has the tab's
             // own rows (Command Palette…, Panes, Copy Tab ID…); a long menu scrolls, so its last rows
             // (Close Tab) are not loaded and are no check. The app's hidden Command Palette key has
             // no size.
             let opened = waitFor(4) { self.menuRow(app) != nil }
-            // The strip's trace says whether the tap ran and how the menu came up ("menu native" or "menu fallback").
+            // The strip's trace says the tap ran ("menu tap").
             print("CMUX_CHIP_MENU \(a) \(kind): after tap strip=\(strip.value as? String ?? "-") rows=\(menuRows(app))")
             XCTAssertTrue(opened, "\(a) \(kind): the tab's menu opened (strip: \(strip.value as? String ?? "-"))\n\(app.debugDescription)")
-            // The native menu from the chip, not the kit's fallback.
-            XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu native"), "\(a) \(kind): a native menu (strip: \(strip.value as? String ?? "-"))")
+            // The drawer with its close button and the tab's name, not a native menu.
+            XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu tap"), "\(a) \(kind): the chip tap ran (strip: \(strip.value as? String ?? "-"))")
+            XCTAssertTrue(app.buttons["tabs.pageMenu.close"].firstMatch.waitForExistence(timeout: 2), "\(a) \(kind): the drawer has its close button")
             // Never the address field.
             XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field (keyboard)")
             XCTAssertFalse(app.textFields.matching(NSPredicate(format: "value CONTAINS[c] 'developer.apple.com'")).firstMatch.exists,
@@ -83,6 +84,12 @@ final class ChipTabMenuUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
             pause(0.8)
             XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): a tap outside closes the menu")
+            // Open again and close with its own close button.
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
+            XCTAssertTrue(app.buttons["tabs.pageMenu.close"].firstMatch.waitForExistence(timeout: 3), "\(a) \(kind): reopened")
+            pause(0.5)
+            app.buttons["tabs.pageMenu.close"].firstMatch.tap()
+            XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): the close button closes the drawer")
         }
 
         // The web page's own search field (bottom) still opens the address editor.
@@ -140,7 +147,7 @@ final class ChipTabMenuUITests: XCTestCase {
     /// The first rows of the open menu (its cells), for the log.
     @MainActor
     private func menuRows(_ app: XCUIApplication) -> String {
-        app.cells.buttons.allElementsBoundByIndex.prefix(4).map(\.label).joined(separator: " | ")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.pageMenu.'")).allElementsBoundByIndex.prefix(6).map(\.label).joined(separator: " | ")
     }
 
     @MainActor

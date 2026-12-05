@@ -34,6 +34,11 @@ public struct TabsKitTheme: Sendable {
         public var cardCloseFill = Colors.pair(0xF2F2F7, 0x3E3E3F, lightAlpha: 0.94, darkAlpha: 1)
         public var cardCloseGlyph = Colors.pair(0x7E7E83, 0xA7A7A9)
         public var separator = Colors.pair(0x3C3C43, 0x545458, lightAlpha: 0.18, darkAlpha: 0.5)
+        /// The tab drawer's opaque surface and its hairline border (Slack's channel menu card).
+        public var drawerSurface = Colors.pair(0xFFFFFF, 0x1C1C1E)
+        public var drawerStroke = Colors.pair(0x000000, 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.14)
+        /// A quick-action button's fill, and the pressed row's.
+        public var drawerFill = Colors.pair(0x000000, 0xFFFFFF, lightAlpha: 0.05, darkAlpha: 0.07)
         /// The one hue: progress line and the Done button (Safari's #0088FF;
         /// cmux uses its highlight blue).
         public var accent = Colors.pair(0x0869CB, 0x0869CB)
@@ -127,9 +132,10 @@ public struct TabsKitTheme: Sendable {
         public var titleRow: CGFloat = 23
         /// Page menu.
         public var menuWidth: CGFloat = 250
-        public var menuRadius: CGFloat = 32
-        public var menuRow: CGFloat = 42
-        public var menuGroupGap: CGFloat = 21
+        /// The drawer's corner radius once open (it is a capsule while it grows out of the pill).
+        public var menuRadius: CGFloat = 24
+        public var menuRow: CGFloat = 46
+        public var menuGroupGap: CGFloat = 17
 
         public init() {}
     }
@@ -151,8 +157,11 @@ public struct TabsKitTheme: Sendable {
         public var keyboard = Animation.spring(response: 0.35, dampingFraction: 1)
         /// Go: field back into the toolbar.
         public var editEnd = Animation.spring(response: 0.30, dampingFraction: 1)
-        /// Page menu glass morph.
-        public var menu = Animation.spring(response: 0.40, dampingFraction: 0.78)
+        /// The tab drawer opening: Slack's card is full size about 110 ms after the tap (60 fps
+        /// frames of its recording), so a quick spring that settles without a bounce.
+        public var menu = Animation.spring(response: 0.20, dampingFraction: 0.90)
+        /// The drawer closing: slower than it opened (about 270 ms), no overshoot.
+        public var menuClose = Animation.spring(response: 0.27, dampingFraction: 1)
         /// Card reflow after closing a tab (0.427 / 0.89, x and y).
         /// Card reflow after a close: Safari's own reflow curve replayed
         /// (`SafariCurve.reflow`; fitted springs stayed 1-2 frames off).

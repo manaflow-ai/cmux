@@ -33,6 +33,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let kb = withKeyboard.safeAreaInsets.bottom
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
+                               safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                 }
                 .ignoresSafeArea()
@@ -57,6 +58,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let size: CGSize
     let safeTop: CGFloat
     let safeBottom: CGFloat
+    /// The notch's side insets in landscape: the drawer stays clear of them.
+    var safeLeading: CGFloat = 0
+    var safeTrailing: CGFloat = 0
     /// Software keyboard height from the screen bottom (0 when hidden).
     let keyboard: CGFloat
 
@@ -150,6 +154,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var overviewPosition = ScrollPosition(y: 0)
     @State private var menuExpanded = false
     @State private var menuContent = false
+    /// The drawer's surface and border, which fade last on close (over the chip coming back).
+    @State private var menuSurface = false
+    /// The drawer drops down from a top bar's chip (false: it grows up from a bottom bar's capsule).
+    @State private var menuDrops = true
     /// The page menu's rows, built when the menu opens (CMUX-15). Built in `body`, every
     /// change the rows read (an agent chat's turns as it streams, its running state, the
     /// layout) re-ran this whole view and rebuilt the hidden menu, so the page stuttered
@@ -262,7 +270,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onLeave: { if let id = activeID { source.leave(id) } },
                         onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
+                        onMenu: openMenu, onChipMenu: { openChipMenu(from: $0) }, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
                         onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
@@ -272,8 +280,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext,
-                                                         tabMenu: { activeTab.map { source.pageMenu(for: $0) } ?? [] }) : nil)
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
@@ -290,15 +297,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Kept mounted (transparent) so the droplet starts growing on
             // the first frame after the tap instead of after its first layout.
             if !overviewVisible, activeTab != nil {
-                let anchor = menuAnchor ?? layout.capsule
-                let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth) }
-                    ?? layout.capsule
-                PageMenu(groups: menuGroups,
-                         origin: CGRect(x: anchor.minX, y: anchor.minY, width: theme.metrics.control, height: theme.metrics.control),
-                         capsule: menuCapsule, topLimit: safeTop + 8,
-                         // A top bar's menu drops down from it; one a page's bottom row opened grows up.
-                         bottomLimit: theme.metrics.barEdge == .top && menuAnchor == nil ? size.height - max(keyboard, safeBottom) - 8 : nil,
-                         expanded: menuExpanded, contentVisible: menuContent,
+                PageMenu(groups: menuGroups, title: activeTab?.title ?? "", subtitle: menuSubtitle,
+                         anchor: menuAnchor ?? layout.capsule, screen: size,
+                         safeLeading: safeLeading, safeTrailing: safeTrailing, topLimit: safeTop + 8,
+                         // A top bar's drawer drops down from its chip; one a page's bottom row opened grows up.
+                         bottomLimit: menuDrops ? size.height - max(keyboard, safeBottom) - 8 : nil,
+                         expanded: menuExpanded, contentVisible: menuContent, surfaceVisible: menuSurface,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()
                              item.action()
@@ -335,6 +339,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+            // A recording's scripted close (the open is the strip's, from the chip's own tap).
+            if note.userInfo?[TabsKitDemo.openKey] as? Bool == false { closeMenu() }
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
             guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
                   let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
@@ -754,20 +764,47 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func openMenu() { openPageMenu(from: nil) }
 
+    /// The active tab's chip was tapped: its drawer grows out of the chip's frame.
+    private func openChipMenu(from chip: CGRect) {
+        guard !chrome.menuOpen else { return }
+        openDrawer(anchor: chip, drops: true)
+    }
+
     /// `anchor`: the capsule a page's own row opened it from (nil: the bar's capsule).
     private func openPageMenu(from anchor: CGRect?) {
+        openDrawer(anchor: anchor, drops: anchor == nil && theme.metrics.barEdge == .top)
+    }
+
+    /// Where the open tab stands among the tabs, under its name in the drawer's header.
+    private var menuSubtitle: String {
+        guard let index = activeIndex else { return "" }
+        return "Tab \(index + 1) of \(tabs.count)"
+    }
+
+    private func openDrawer(anchor: CGRect?, drops: Bool) {
         menuAnchor = anchor
+        menuDrops = drops
         menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
         chrome.menuOpen = true
-        menuExpanded = false
-        menuContent = false
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            menuExpanded = false
+            menuContent = false
+            menuSurface = true
+        }
+        // The card is nearly full size about 110 ms in; its content fades in over the first frames.
         withAnimation(theme.motion.resolve(theme.motion.menu)) { menuExpanded = true }
-        withAnimation(theme.motion.resolve(.linear(duration: 0.12).delay(0.08))) { menuContent = true }
+        withAnimation(theme.motion.resolve(.easeOut(duration: 0.10))) { menuContent = true }
     }
 
     private func closeMenu() {
-        withAnimation(theme.motion.resolve(.linear(duration: 0.1))) { menuContent = false }
-        withAnimation(theme.motion.resolve(.spring(response: 0.3, dampingFraction: 0.9))) { menuExpanded = false } completion: {
+        guard menuExpanded else { return }
+        // Content is gone before the card has moved far, the card folds into the chip, and its
+        // surface fades last, over the chip coming back.
+        withAnimation(theme.motion.resolve(.easeIn(duration: 0.09))) { menuContent = false }
+        withAnimation(theme.motion.resolve(.linear(duration: 0.16).delay(0.11))) { menuSurface = false }
+        withAnimation(theme.motion.resolve(theme.motion.menuClose)) { menuExpanded = false } completion: {
             chrome.menuOpen = false
         }
     }
