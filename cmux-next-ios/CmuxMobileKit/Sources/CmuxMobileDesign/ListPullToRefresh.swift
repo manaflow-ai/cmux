@@ -474,7 +474,7 @@ public final class ListPullToRefresh {
         guard !indicator.isHidden else { return }
         let wheel = indicator.layer.presentation() ?? indicator.layer
         guard wheel.opacity > 0.05 else { return }
-        RefreshLedger.wheelFrame(clearance: Self.clearance(below: wheel.frame, in: scrollView))
+        RefreshLedger.wheelFrame(clearance: Double(Self.clearance(below: wheel.frame, in: scrollView)))
     }
 
     /// The gap from `wheel` (in the list's content coordinates) down to the first row or header on

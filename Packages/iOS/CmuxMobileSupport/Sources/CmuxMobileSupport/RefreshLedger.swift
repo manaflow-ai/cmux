@@ -60,7 +60,7 @@ public struct RefreshLedger {
 
     /// One frame of the app's own wheel turning or shrinking away: `clearance` is the gap from its
     /// bottom down to the first row or header on screen (negative: drawn over it).
-    public static func wheelFrame(clearance: CGFloat) {
+    public static func wheelFrame(clearance: Double) {
         #if DEBUG
         guard isOn else { return }
         state.wheelFrames += 1
@@ -114,7 +114,7 @@ public struct RefreshLedger {
         var lastTurnMs = -1
         var wheelFrames = 0
         var overlapFrames = 0
-        var minClearance: CGFloat = 999
+        var minClearance: Double = 999
     }
 
     static let isOn = ProcessInfo.processInfo.environment["CMUX_MOBILE_REFRESH_LEDGER"] == "1"
