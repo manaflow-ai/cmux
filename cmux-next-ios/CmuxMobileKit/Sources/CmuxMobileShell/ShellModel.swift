@@ -87,7 +87,6 @@ final class ShellModel {
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
-            workspacesStackShown.formIntersection(workspacesPath.map(\.id))
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -100,14 +99,19 @@ final class ShellModel {
     var workspacesSplit = false {
         didSet {
             guard workspacesSplit != oldValue else { return }
-            // The stack is gone; the next one (the next fold) starts having shown nothing.
-            if workspacesSplit { workspacesStackShown.removeAll() }
+            // A fold: the stack takes over with the open workspace pushed (workspacesStackWrote).
+            workspacesStackSettling = workspacesSplit || workspacesPath.isEmpty
+                ? nil : ContinuousClock.now + workspacesStackSettleTime
             updateInteractiveOpen()
         }
     }
-    /// The open workspace pages the phone layout's stack has put on screen, by ID: from a page's
-    /// first appearance until it leaves the path (``workspacesStackShowed(_:)``).
-    @ObservationIgnored private var workspacesStackShown: Set<String> = []
+    /// From a fold until the stack's top page comes on screen, at most
+    /// ``workspacesStackSettleTime``: the stack's writes that drop the page are refused
+    /// (``workspacesStackWrote(_:)``).
+    @ObservationIgnored private var workspacesStackSettling: ContinuousClock.Instant?
+    /// How long a fold holds the stack at most. Stacks that settled showed their page 0.18 to
+    /// 0.47 s after the fold (28 dumped folds).
+    @ObservationIgnored var workspacesStackSettleTime: Duration = .seconds(2)
     /// The stack reads it, so a write it refuses (``workspacesStackWrote(_:)``) hands it the path
     /// again.
     private(set) var workspacesStackSync = 0
@@ -805,28 +809,29 @@ final class ShellModel {
         tab == .settings || depth(of: tab, split: layout == .wide) == 0
     }
 
-    /// A workspace page in the phone layout's stack appeared. It counts as shown until it leaves
-    /// the path, not only while it is on screen: a back swipe takes the page off screen before
-    /// SwiftUI writes the shorter path.
+    /// A workspace page in the phone layout's stack came on screen (UIKit's appearance,
+    /// ``StackPageAppearance``): once it is the top page, the stack has settled after a fold.
     func workspacesStackShowed(_ id: String) {
-        guard workspacesPath.contains(where: { $0.id == id }) else { return }
-        workspacesStackShown.insert(id)
+        if workspacesPath.last?.id == id { workspacesStackSettling = nil }
     }
 
     /// The phone layout's stack writes its path here: a back tap or swipe, or the back button's
-    /// menu. The app's own opens and closes set ``workspacesPath`` directly. The person can only
-    /// go back from the page on screen, so a write that drops a top page the stack never showed
-    /// is refused, and the stack is handed the path again. iPhone Duo's fold builds that stack
-    /// with the open workspace already pushed, inside the window's turn. When the turn laid the
-    /// new stack out with only the list in it, before SwiftUI pushed the page, SwiftUI wrote an
-    /// empty path, and the fold ended on the list (about 1 fold in 10).
+    /// menu. The app's own opens and closes set ``workspacesPath`` directly.
+    ///
+    /// On iPhone Duo's fold the stack takes over from the split view with the open workspace in
+    /// its path, inside the window's turn. In 28 of 32 dumped folds SwiftUI pushed the page and
+    /// UIKit showed it 0.18 to 0.47 s later. In the other 4 it never pushed the page, and wrote an
+    /// empty path 0.2 to 0.5 s after the fold, so the fold ended on the list. The person can only
+    /// go back from a page on screen, so until the page shows (at most
+    /// ``workspacesStackSettleTime``) a write that drops it is refused, and the stack is handed
+    /// the path again. On an iPhone the container never changes, so nothing is ever refused.
     func workspacesStackWrote(_ path: [Workspace]) {
-        if path.count < workspacesPath.count, let top = workspacesPath.last,
-           !workspacesStackShown.contains(top.id) {
-            shellLog.info("the Workspaces stack dropped a page it never showed; kept")
+        if path.count < workspacesPath.count, let until = workspacesStackSettling, ContinuousClock.now < until {
+            shellLog.info("the Workspaces stack dropped the open page before showing it after a fold; kept")
             workspacesStackSync += 1
             return
         }
+        workspacesStackSettling = nil
         workspacesPath = path
     }
 

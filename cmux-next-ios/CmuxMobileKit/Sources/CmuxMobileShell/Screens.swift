@@ -113,7 +113,7 @@ struct WorkspacesScreen: View {
             list(selected: nil) { shell.workspacesPath.append($0) }
                 .navigationDestination(for: Workspace.self) { ws in
                     workspace(ws, splitDetail: nil)
-                        .onAppear { shell.workspacesStackShowed(ws.id) }
+                        .background(StackPageAppearance { shell.workspacesStackShowed(ws.id) })
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
