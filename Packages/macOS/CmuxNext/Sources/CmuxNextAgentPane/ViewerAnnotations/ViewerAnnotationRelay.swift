@@ -47,6 +47,10 @@ public final class ViewerAnnotationRelay {
     /// The live chat page for a new annotation's owner, and the session to name to it (a hidden chat
     /// page shows no session of its own).
     private let chat: @MainActor (ViewerAnnotationOwner) -> (view: AgentPaneView, session: String?)?
+    /// Sends a viewer annotation that no live chat holds or owns (the file was not opened by an agent
+    /// chat, or that chat closed): the host gives it to Chief as a quote with its comment. False when
+    /// it cannot.
+    private let unowned: @MainActor (JSONValue) -> Bool
     /// Each chat session's last reported viewer annotations, and the chat page that reported them.
     private var chats: [String: Chat] = [:]
     /// The open viewers' streams: what each shows now, and where its list goes.
@@ -62,8 +66,10 @@ public final class ViewerAnnotationRelay {
         let deliver: @MainActor (JSONValue) -> Void
     }
 
-    public init(chat: @escaping @MainActor (ViewerAnnotationOwner) -> (view: AgentPaneView, session: String?)?) {
+    public init(chat: @escaping @MainActor (ViewerAnnotationOwner) -> (view: AgentPaneView, session: String?)?,
+                unowned: @escaping @MainActor (JSONValue) -> Bool = { _ in false }) {
         self.chat = chat
+        self.unowned = unowned
     }
 
     /// The page route that serves a viewer's annotations: `<namespace>.annotate {change}` and the
@@ -92,8 +98,13 @@ public final class ViewerAnnotationRelay {
             publish(scope)
             return true
         }
-        // A new one goes to the viewer's chat. No live chat holds it or owns the viewer: nothing to remove.
-        guard let owner, let target = chat(owner) else { return op == "remove" }
+        // A new one goes to the viewer's chat. With no live chat to hold it, the viewer keeps it as its
+        // own until it is sent (Lucas, 2026-12-04: "Add to chat" always opens the comment, as in the
+        // chat), and the send goes to Chief as a quote with its comment.
+        guard let owner, let target = chat(owner) else {
+            guard op == "send", let annotation = change["annotation"] else { return true }
+            return unowned(annotation)
+        }
         push(change, session: target.session, to: target.view)
         return true
     }

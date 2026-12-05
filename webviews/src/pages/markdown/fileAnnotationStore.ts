@@ -60,8 +60,9 @@ export function sameAnnotation(a: FileAnnotation, b: FileAnnotation): boolean {
   );
 }
 
-/** The host refused a change (no agent chat opened the file): the page's own copy drops it, so it
- *  shows only what the chat holds. */
+/** The host refused a change (an invalid one, or a send nothing could take): the page's own copy
+ *  drops it, so it shows only what the chat holds. With no agent chat for the file, the host takes a
+ *  put and the page keeps it as pending until it is sent (ViewerAnnotationRelay). */
 export function refuseFileAnnotation(id: string) {
   if (!pending.delete(id)) return;
   recompute();

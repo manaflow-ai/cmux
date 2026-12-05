@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextDaemonService
 import CmuxNextHome
 import CmuxNextPages
+import CmuxNextSettings
 
 /// Puts a viewer quote in its chat's composer as a card (viewer-comments-DESIGN.md), through the
 /// design mode highlight's own paths, so both make the same card: the agent chat that opened the
@@ -27,6 +28,20 @@ struct ChatQuoteDelivery {
             services.registry.refuse(RefusalStrings.homeQuoteNoHome)
             return
         }
+    }
+
+    /// Sends a viewer annotation (`{text, annotation?, where: {kind: "file", path, startLine?, endLine?}}`)
+    /// that no live chat holds as a quote with its comment, the way Comment… sends one: the file's
+    /// opener when it is live, else Chief. False for an annotation that names no file.
+    func deliver(annotation: JSONValue) -> Bool {
+        let place = annotation["where"]
+        guard place?["kind"]?.stringValue == "file", let path = place?["path"]?.stringValue, !path.isEmpty,
+              let text = annotation["text"]?.stringValue, !text.isEmpty else { return false }
+        let start = place?["startLine"]?.intValue, end = place?["endLine"]?.intValue
+        let lines = start.map { $0...max($0, end ?? $0) }
+        deliver(ChatQuote(source: path, kind: .markdown, lines: lines, quoted: text,
+                          comment: annotation["annotation"]?.stringValue ?? ""), from: nil)
+        return true
     }
 
     /// The live chat page a viewer's new annotation goes to (``ViewerAnnotationRelay``), by the same
