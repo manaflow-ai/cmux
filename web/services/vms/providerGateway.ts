@@ -84,6 +84,7 @@ export type VmProviderGatewayShape = {
   readonly resume?: (provider: ProviderId, vmId: string, options?: ResumeOptions) => Effect.Effect<VMHandle, VmProviderOperationError>;
   readonly pause?: (provider: ProviderId, vmId: string) => Effect.Effect<void, VmProviderOperationError>;
   readonly setRuntimeBudget?: (provider: ProviderId, vmId: string, remainingSeconds: number | null) => Effect.Effect<void, VmProviderOperationError>;
+  readonly setIdleTimeout?: (provider: ProviderId, vmId: string, seconds: number) => Effect.Effect<void, VmProviderOperationError>;
   readonly snapshot?: (
     provider: ProviderId,
     vmId: string,
@@ -361,6 +362,11 @@ export const VmProviderGatewayLive = Layer.succeed(VmProviderGateway, {
     const driver = getProvider(provider);
     if (!driver.setRuntimeBudget) throw new Error("Provider runtime caps are unavailable");
     await driver.setRuntimeBudget(vmId, remainingSeconds);
+  }),
+  setIdleTimeout: (provider, vmId, seconds) => providerEffect(provider, "setIdleTimeout", async () => {
+    const driver = getProvider(provider);
+    if (!driver.setIdleTimeout) throw new Error("Provider idle timers are unavailable");
+    await driver.setIdleTimeout(vmId, seconds);
   }),
   snapshot: (provider, vmId, name) =>
     providerEffect(provider, "snapshot", () => getProvider(provider).snapshot(vmId, name)),
