@@ -50,9 +50,15 @@ list row a bit towards the end in both chiefs and workspaces lists"):
   UIScrollView's own bounce stops), and the inset springs to a 60 pt slot: the rows rise to rest under
   the wheel, which stays 30 pt under the search field. It turns in the slot's middle, its frame 10 pt
   clear of the first row (its ticks 15 pt).
-- The refresh ends once its read has answered, and no sooner than 0.7 s after the lift.
+- The refresh ends once its read has answered, no sooner than 0.7 s after the lift, and once the
+  rows are within a point of the slot.
 - Then the slot closes in 0.28 s, easing in and out, with the list at its top every frame: the rows and
   the wheel ride up together while the wheel shrinks away.
+- Every frame of the spring and the close is on whole pixels, with the list a pixel above its top
+  until the last frame. A list a fraction of a point into its rows starts the search drawer
+  collapsing; on Home's SwiftUI list the bar's offset correction then carried that on, a point a
+  frame, until the rows dropped into the slot at once or the drawer shut (the first 2026-12-05 runs).
+  A drawer that gives a point under the slide is pulled back open, not followed.
 - VoiceOver's refresh moves the rows down into the slot (no finger), as `beginRefreshing()` does.
 - Scrolled into the rows, the slot is out of sight above them and nothing moves.
 
@@ -143,8 +149,11 @@ refresh starts).
 Workspaces (light and dark, large type, a dropped link, a read that answers at once) on a simulator. It
 reads the DEBUG ledger (`CMUX_MOBILE_REFRESH_LEDGER=1`), where the control reports each frame the wheel
 turns or shrinks away: `wheelFrames`, `overlapFrames` (the wheel's drawn frame over the first row or
-header, from presentation layers) and `minClearance`, and `lastTurnMs`. It fails on any overlap frame,
-on rows that are not a slot lower while the read is out, and on a turn shorter than the read.
+header, from presentation layers; a section background a list layout stretches up over the pull is
+not a row) and `minClearance`, and `lastTurnMs`, then `trace`: the control's own steps (lift, slot,
+the first frames of each slide, the search drawer's top changing, anything else that moved the list).
+It fails on any overlap frame, on rows that are not a slot lower while the read (6 s in the rig) is
+out, and on a turn shorter than the read.
 
 The regression tests are `WorkspacesPullToRefreshTests` (CmuxMobileWorkspacesTests). In a
 navigation controller with an inline title and a collapsible search drawer, the list's refresh
