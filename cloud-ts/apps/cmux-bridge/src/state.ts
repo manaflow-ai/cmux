@@ -15,7 +15,16 @@ export type SessionRecord = {
   cwd?: string;
   repo?: RepoRef;
   /** The composer's Cloud options for the start (extras.ts): an environment, a snapshot, variables. */
-  start?: { environmentId?: string; snapshot?: string; env?: Record<string, string>; noFolder?: boolean };
+  start?: {
+    environmentId?: string;
+    snapshot?: string;
+    env?: Record<string, string>;
+    envRefs?: Record<string, string>;
+    noFolder?: boolean;
+    /** A machine of the person's picked for the start (machines.ts), and the folder on it to start in. */
+    machineId?: string;
+    machineCwd?: string;
+  };
   /** Set when the chat shows a moved chat's thread (moves.ts): Cloud v2's id for that chat. */
   movedChat?: string;
   createdAt: number;

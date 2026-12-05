@@ -78,7 +78,7 @@ for (const arm of ARMS) {
   });
 }
 
-test("answer arm: short narration before work still folds (Lawrence, 2026-11-19)", () => {
+test("answer arm: short narration before work still folds (Lawrence)", () => {
   withArm("answer");
   const rows = closed(turn("Let me check the docs.", bash(27.5), "drumsd keeps one shared base."));
   expect(texts(rows)).toEqual(["drumsd keeps one shared base."]);

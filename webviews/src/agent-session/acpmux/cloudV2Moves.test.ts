@@ -10,6 +10,7 @@ import {
   splitCloudV2Options,
   type CloudV2Meta,
   type CloudV2MovePort,
+  cloudV2SetPolicy,
 } from "./cloudV2Moves";
 
 /// A pane on `chat`, whose bridge answers each option set from `answers` (a status asked past the list: the last).
@@ -22,6 +23,7 @@ function pane(
   const opened: string[] = [];
   const shown: string[] = [];
   const notices: string[] = [];
+  const reports: [string, string | undefined, string?][] = [];
   let asked = 0;
   const port: CloudV2MovePort = {
     on: () => true,
@@ -38,10 +40,12 @@ function pane(
     },
     show: (sessionId) => void shown.push(sessionId),
     notice: (text) => void notices.push(text),
+    report: (sessionId, move) =>
+      void reports.push(move?.files ? [sessionId, move.state, move.files.join(",")] : [sessionId, move?.state]),
     wait: async () => undefined,
     ...over,
   };
-  return { port, sets, opened, shown, notices };
+  return { port, sets, opened, shown, notices, reports };
 }
 
 test("off, or a move that is not Cloud v2's: nothing is asked and the caller runs the app's move", async () => {
@@ -74,6 +78,14 @@ test("Move to Cloud of a local chat opens a bridge chat in its folder and names 
   ]);
   expect(p.notices).toEqual([]);
   expect(p.shown).toEqual([]);
+  // The move shows on the machine row only: running on the local chat while the bridge chat opens, then on the
+  // bridge chat until it is over.
+  expect(p.reports).toEqual([
+    ["local-1", "moving"],
+    ["local-1", undefined],
+    ["cloud-chat", "moving"],
+    ["cloud-chat", undefined],
+  ]);
 });
 
 test("Bring Back shows the local chat; a conflict is said with its files and the next Bring Back forces", async () => {
@@ -84,7 +96,12 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
   ]);
   expect(await cloudV2Offload("bringBack", refused.port)).toBe(true);
   expect(refused.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here"]);
-  expect(refused.notices).toEqual(["the folder changed here\na.txt"]);
+  // No toast: the failed move, its reason and its files stay on the machine row with Retry.
+  expect(refused.notices).toEqual([]);
+  expect(refused.reports).toEqual([
+    ["cloud-chat", "moving"],
+    ["cloud-chat", "failed", "a.txt"],
+  ]);
   expect(refused.shown).toEqual([]);
 
   const forced = pane(chat, [
@@ -101,6 +118,17 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
   const plain = pane(chat, [undefined, { move: { state: "done", to: "local" } }]);
   await cloudV2Offload("bringBack", plain.port);
   expect(plain.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here"]);
+  // A pane with no row to show it still says it, on one line.
+  const rowless = pane(
+    chat,
+    [
+      undefined,
+      { move: { state: "failed", to: "local", code: "busy", message: "a turn is running", files: ["a.txt"] } },
+    ],
+    { report: undefined },
+  );
+  await cloudV2Offload("bringBack", rowless.port);
+  expect(rowless.notices).toEqual(["a turn is running: a.txt"]);
 });
 
 test("a move the bridge refuses outright is said in its words, and is still Cloud v2's", async () => {
@@ -111,6 +139,25 @@ test("a move the bridge refuses outright is said in its words, and is still Clou
   });
   expect(await cloudV2Offload("move", p.port)).toBe(true);
   expect(p.notices).toEqual(["this chat is working: stop it first"]);
+  // Nothing ran: the row is left with no move.
+  expect(p.reports).toEqual([["cloud-chat", undefined]]);
+});
+
+test("AutoCloud is asked of a bridge chat only, as its policy; a refusal is said", async () => {
+  const local = pane({ sessionId: "c1", harness: "claude" });
+  expect(await cloudV2SetPolicy("auto", local.port)).toBeUndefined();
+  expect(local.sets).toEqual([]);
+  const moved = { local: "c1", place: "cloud", policy: "auto" } as const;
+  const v2 = pane({ sessionId: "b1", harness: CLOUD_V2_HARNESS }, [{ moved }]);
+  expect(await cloudV2SetPolicy("auto", v2.port)).toEqual({ moved });
+  expect(v2.sets).toEqual([[CLOUD_V2_OPTION.policy, "auto"]]);
+  const refused = pane({ sessionId: "b1", harness: CLOUD_V2_HARNESS }, [], {
+    set: async () => {
+      throw new Error("this chat started in Cloud and stays there");
+    },
+  });
+  expect(await cloudV2SetPolicy("auto", refused.port)).toBeUndefined();
+  expect(refused.notices).toEqual(["this chat started in Cloud and stays there"]);
 });
 
 test("the Cloud options of a start become the bridge's options, set on the opened chat rather than held", () => {
@@ -121,15 +168,25 @@ test("the Cloud options of a start become the bridge's options, set on the opene
     snapshot: "snap_1",
     envVars: [
       { name: "API_URL", value: "https://example.test" },
-      // A vault secret by name carries no value: Cloud v2 has no counterpart yet.
-      { name: "TOKEN", secret: "vault-name" },
+      // Picked from the chat's folder: named by reference, the value never leaves the page (the bridge reads it).
+      { name: "MODE", scope: "folder", secretRef: "folder:.env#MODE" },
+      // The app marked it secret, though its name does not look like one: never a plain variable, so left out.
+      { name: "SIGNING_PHRASE", scope: "folder", secretRef: "folder:.env#SIGNING_PHRASE", secret: true },
+      // A credential-shaped name is left out too, by reference or by value.
+      { name: "OPENAI_API_KEY", scope: "folder", secretRef: "folder:.env#OPENAI_API_KEY" },
+      { name: "DB_PASSWORD", scope: "dependency", value: "typed-here" },
+      // A saved environment's variables are that environment's own on Cloud v2: no option of the start.
+      { name: "", scope: "dependency", secretRef: "env:env_1" },
+      { name: "DEP", scope: "dependency", secretRef: "env:env_1" },
     ],
   } as Parameters<typeof cloudV2StartOptions>[0]);
   expect(options).toEqual({
     [CLOUD_V2_OPTION.environment]: "env_1",
     [CLOUD_V2_OPTION.snapshot]: "snap_1",
     [CLOUD_V2_OPTION.env]: JSON.stringify({ API_URL: "https://example.test" }),
+    [CLOUD_V2_OPTION.envRefs]: JSON.stringify({ MODE: "folder:.env#MODE" }),
   });
+  expect(JSON.stringify(options)).not.toMatch(/SIGNING_PHRASE|OPENAI_API_KEY|DB_PASSWORD|typed-here/);
   expect(cloudV2StartOptions({ task: "fix it" } as Parameters<typeof cloudV2StartOptions>[0])).toEqual({});
   expect(splitCloudV2Options({ ...options, effort: "high" })).toEqual({
     held: { effort: "high" },
@@ -137,6 +194,7 @@ test("the Cloud options of a start become the bridge's options, set on the opene
       [CLOUD_V2_OPTION.environment, "env_1"],
       [CLOUD_V2_OPTION.snapshot, "snap_1"],
       [CLOUD_V2_OPTION.env, JSON.stringify({ API_URL: "https://example.test" })],
+      [CLOUD_V2_OPTION.envRefs, JSON.stringify({ MODE: "folder:.env#MODE" })],
     ],
   });
 });
