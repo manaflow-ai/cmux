@@ -175,7 +175,7 @@ impl HubCarrier {
                 }
             })
         };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         // Direct circuits are admitted as this registration's relay circuits are.
         self.direct.set_incoming(&incoming);
         let registration = spawn_relay_daemon_registration(
@@ -295,7 +295,7 @@ impl HubCarrier {
                 }
             })
         };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         match spawn_relay_daemon_registration(
             incoming,
             RelayDaemonConfig {
