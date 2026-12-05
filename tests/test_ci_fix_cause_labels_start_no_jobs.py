@@ -277,6 +277,12 @@ def event(action: str, label: str, state: str = "closed", base: str = "feat-cmux
     }
 
 
+def landing(context: dict[str, Any]) -> dict[str, Any]:
+    """The same event on a pull request carrying `ready-to-land`: risk tier grades only then (RISK_EVIDENCE_AT_LAND)."""
+    context["github"]["event"]["pull_request"]["labels"].append({"name": "ready-to-land"})
+    return context
+
+
 FIX_CAUSE_EVENTS = [
     event(action, label, base=base)
     for action in sorted(LABEL_ACTIONS)
@@ -325,13 +331,36 @@ class FixCauseLabelsStartNoJobs(unittest.TestCase):
         for action in sorted(LABEL_ACTIONS):
             for state in ("open", "closed"):
                 for label in RISK_VERDICT_LABELS:
-                    context = event(action, label, state=state)
+                    context = landing(event(action, label, state=state))
                     self.assertEqual(jobs_started(risk, context), ["evidence"], (action, label, state))
                     self.assertEqual(job_name(risk, "evidence", context), "risk evidence")
                 for label in ("fix-cause:ci-config", "risk:normal", "risk:high", "area:ios"):
-                    context = event(action, label, state=state)
+                    context = landing(event(action, label, state=state))
                     self.assertEqual(jobs_started(risk, context), [], (action, label, state))
                     self.assertEqual(job_name(risk, "evidence", context), "risk evidence label (ignored)")
+
+    def test_risk_tier_grades_only_at_land(self):
+        # Leo, 2026-11-30: "dude stop having the risk evidence gate". The grade holds nothing, so a push, edit or
+        # label on a pull request without `ready-to-land` starts no runner; adding `ready-to-land` grades it under the
+        # check's own name; RISK_EVIDENCE_AT_LAND=0 grades every event as before.
+        risk = label_target_workflows()["risk-tier.yml"]
+        for action in ("opened", "synchronize", "reopened", "ready_for_review"):
+            context = event(action, "", state="open")
+            self.assertEqual(jobs_started(risk, context), [], action)
+            self.assertEqual(jobs_started(risk, landing(event(action, "", state="open"))), ["evidence"], action)
+            context["vars"]["RISK_EVIDENCE_AT_LAND"] = "0"
+            self.assertEqual(jobs_started(risk, context), ["evidence"], action)
+        for label in RISK_VERDICT_LABELS:
+            self.assertEqual(jobs_started(risk, event("labeled", label, state="open")), [], label)
+        land = event("labeled", "ready-to-land", state="open")
+        self.assertEqual(jobs_started(risk, land), ["evidence"])
+        self.assertEqual(job_name(risk, "evidence", land), "risk evidence")
+        off = event("labeled", "ready-to-land", state="open")
+        off["vars"]["RISK_EVIDENCE_AT_LAND"] = "0"
+        self.assertEqual(jobs_started(risk, off), [])
+        self.assertEqual(job_name(risk, "evidence", off), "risk evidence label (ignored)")
+        self.assertEqual(job_name(risk, "evidence", event("synchronize", "", state="open")),
+                         "risk evidence before land (skipped)")
 
     def test_merge_freeze_checks_only_on_freeze_ok(self):
         # Only freeze-ok changes the merge freeze verdict; any other label skips under another name, open or closed.
@@ -343,7 +372,7 @@ class FixCauseLabelsStartNoJobs(unittest.TestCase):
             for state in ("open", "closed"):
                 for own in (False, True):
                     main = event(action, "freeze-ok", state=state, base="main")
-                    feat = event(action, "freeze-ok", state=state)
+                    feat = landing(event(action, "freeze-ok", state=state))
                     if own:
                         main["vars"]["MERGE_FREEZE_OWN_RUNNER"] = feat["vars"]["MERGE_FREEZE_OWN_RUNNER"] = "1"
                     self.assertEqual(jobs_started(freeze, main), ["check"], (action, state, own))
@@ -366,7 +395,7 @@ class FixCauseLabelsStartNoJobs(unittest.TestCase):
         workflows = label_target_workflows()
         freeze, risk = workflows["merge-freeze.yml"], workflows["risk-tier.yml"]
         for action in ("opened", "synchronize", "reopened", "ready_for_review"):
-            feat, main = event(action, "", state="open"), event(action, "", state="open", base="main")
+            feat, main = landing(event(action, "", state="open")), event(action, "", state="open", base="main")
             self.assertEqual(jobs_started(freeze, feat), [], action)
             self.assertEqual(job_name(freeze, "check", feat), "merge freeze (in risk evidence)")
             self.assertEqual(jobs_started(risk, feat), ["evidence"], action)
@@ -388,7 +417,7 @@ class FixCauseLabelsStartNoJobs(unittest.TestCase):
         for changes, runs in (({"title": {"from": "x"}}, False), ({}, False), ({"body": {"from": "x"}}, True),
                               ({"base": {"ref": {"from": "main"}}}, True),
                               ({"title": {"from": "x"}, "body": {"from": "y"}}, True)):
-            context = event("edited", "", state="open")
+            context = landing(event("edited", "", state="open"))
             context["github"]["event"]["changes"] = changes
             self.assertEqual(jobs_started(risk, context), ["evidence"] if runs else [], changes)
             self.assertEqual(job_name(risk, "evidence", context),
@@ -402,7 +431,7 @@ class FixCauseLabelsStartNoJobs(unittest.TestCase):
         for sender, changes, runs in (("cubic-dev-ai[bot]", body, False), ("blacksmith-sh[bot]", body, False),
                                       ("cubic-dev-ai[bot]", base, True), ("cmux-agents-lanes[bot]", body, True),
                                       ("teamleaderleo", body, True), (None, body, True)):
-            context = event("edited", "", state="open")
+            context = landing(event("edited", "", state="open"))
             context["github"]["event"]["changes"] = changes
             if sender:
                 context["github"]["event"]["sender"] = {"login": sender}
@@ -410,7 +439,7 @@ class FixCauseLabelsStartNoJobs(unittest.TestCase):
             self.assertEqual(job_name(risk, "evidence", context),
                              "risk evidence" if runs else "risk evidence review bot edit (ignored)")
         # A bot's push or label is not an edit: a push grades, as from anyone.
-        context = event("synchronize", "", state="open")
+        context = landing(event("synchronize", "", state="open"))
         context["github"]["event"]["sender"] = {"login": "blacksmith-sh[bot]"}
         self.assertEqual(jobs_started(risk, context), ["evidence"])
 
