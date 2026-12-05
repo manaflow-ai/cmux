@@ -13,7 +13,7 @@ import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { unionOf, visibleRects } from "./annotationAnchor";
-import { HALF, spreadMarkers } from "./markerLayout";
+import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import "./annotations.css";
 
 const EDITOR_WIDTH = 294;
@@ -371,17 +371,11 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
               const marker = placed.find((item) => item.id === hovered);
               const comment = annotations.find((item) => item.id === hovered)?.annotation;
               if (!marker || !comment) return null;
-              const above = marker.y - 27 - 32;
-              const maxWidth = Math.min(EDITOR_WIDTH, width - 32);
               return (
                 <Surface
                   role="tooltip"
                   className="cv-annotation-preview"
-                  style={{
-                    left: Math.min(width - 16 - maxWidth / 2, Math.max(16 + maxWidth / 2, marker.x)),
-                    top: above >= 16 ? above : marker.y + 27,
-                    maxWidth,
-                  }}
+                  style={previewPlacement(marker, width, EDITOR_WIDTH)}
                 >
                   {comment}
                 </Surface>

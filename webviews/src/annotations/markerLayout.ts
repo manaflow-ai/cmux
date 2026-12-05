@@ -19,3 +19,22 @@ export function spreadMarkers(markers: { x: number; y: number }[], width: number
     marker.x = Math.min(width - HALF, marker.x);
   });
 }
+
+/** The comment preview's height, and its gap to its marker. */
+const PREVIEW_HEIGHT = 32;
+const PREVIEW_GAP = 6;
+/** The preview keeps this far from the page's edges. */
+const EDGE = 16;
+
+/** Where a marker's comment preview sits: on the marker, never centred on its widest size. Above the marker
+ *  (below it at the page's top), its edge on the marker's edge: its left on a marker in the page's left half,
+ *  its right on one in the right half, so a short comment stays beside its pin (Lucas, 2026-12-04: "floating
+ *  text that is not positioned correctly"). */
+export function previewPlacement(marker: { x: number; y: number }, width: number, widest: number) {
+  const maxWidth = Math.max(0, Math.min(widest, width - EDGE * 2));
+  const above = marker.y - HALF - PREVIEW_GAP - PREVIEW_HEIGHT;
+  const top = above >= EDGE ? above : marker.y + HALF + PREVIEW_GAP;
+  return marker.x <= width / 2
+    ? { left: Math.max(EDGE, marker.x - HALF), top, maxWidth }
+    : { right: Math.max(EDGE, width - marker.x - HALF), top, maxWidth };
+}
