@@ -6,10 +6,12 @@
 /// The map of both paths is cloud-ts/docs/composer-integration.md.
 
 import type { ComposerAttachment } from "./attachments";
+import type { CloudMachine } from "./cloudMachines";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
 import { cloudV2StartOptions } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 import { cloudStartMode } from "./harnessModes";
+import type { StringKey } from "./i18n";
 import { cachedStartMode } from "./startMode";
 
 /// The harness id the bridge's profile carries (cloud-ts/apps/cmux-bridge/src/config.ts `HARNESS_ID`).
@@ -138,12 +140,79 @@ export type CloudV2Meta = {
   stage?: string;
   /// The thread's status as the control plane last said it (`starting`, `running`, `idle`, `paused`).
   status?: string;
+  /// The machine's size (`sm`, `md`, ...) with its vCPUs, memory and disk, as the bridge knows them.
+  size?: CloudV2Size;
   /// The command that opens the machine's shell in a terminal (`cmux-cloud-v2 term --session ID`).
   terminal?: string;
   /// The Cloud browser's route: the proxy on this computer that reaches the machine's localhost
   /// (cloud-ts/apps/cmux-bridge/src/browser.ts), once the thread has a machine.
   browser?: CloudV2Browser;
 };
+
+/// A v2 machine's size as the bridge says it (`size` of its meta): its name (`sm`, `md`, ...) and what that is.
+export type CloudV2Size = { id: string; vcpu?: number; memGiB?: number; diskGiB?: number };
+
+function machineSize(value: unknown): CloudV2Size | undefined {
+  const from = value as Record<string, unknown> | null | undefined;
+  if (!from || typeof from !== "object" || typeof from.id !== "string" || !from.id) return undefined;
+  const size: CloudV2Size = { id: from.id };
+  for (const key of ["vcpu", "memGiB", "diskGiB"] as const) {
+    const n = from[key];
+    if (typeof n === "number" && Number.isInteger(n) && n > 0) size[key] = n;
+  }
+  return size;
+}
+
+/// The size names a person reads; a size the page does not know reads as the bridge spells it.
+const CLOUD_V2_SIZE_KEYS = {
+  sm: "cloudV2.machine.size.sm",
+  md: "cloudV2.machine.size.md",
+  lg: "cloudV2.machine.size.lg",
+  xl: "cloudV2.machine.size.xl",
+  "2xl": "cloudV2.machine.size.2xl",
+} as const satisfies Record<string, StringKey>;
+
+/// A v2 chat's machine as an account's machine record (cloudMachines.ts `CloudMachine`), so the machine card, the
+/// machine row and Session Info say what the chat is on with the rows a v1 Cloud chat has: its size by name
+/// ("Medium") and in numbers (4 vCPU, 8 GB, 32 GB disk), and whether it is awake, asleep or on its way up. None for
+/// any other chat. `fallback` names a machine whose size the bridge has not said (an older bridge): the chip's word.
+export function cloudV2Machine(
+  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  t: (key: StringKey) => string,
+  fallback: string,
+): CloudMachine | undefined {
+  if (!isCloudV2Chat(summary)) return undefined;
+  const meta = summary?.cloudV2;
+  const size = meta?.size;
+  const key = size ? (CLOUD_V2_SIZE_KEYS as Record<string, StringKey | undefined>)[size.id] : undefined;
+  const specs = {
+    ...(size?.vcpu ? { cpu: size.vcpu } : {}),
+    ...(size?.memGiB ? { memoryMb: size.memGiB * 1024 } : {}),
+    ...(size?.diskGiB ? { diskMb: size.diskGiB * 1024 } : {}),
+  };
+  return {
+    id: meta?.machineId ?? meta?.threadId ?? "",
+    name: key ? t(key) : (size?.id ?? fallback),
+    stage: cloudV2Stage(meta),
+    ...(Object.keys(specs).length > 0 ? { size: specs } : {}),
+  };
+}
+
+/// The thread's status as a machine record's stage (machineCardModel.ts): a thread that runs or idles is on a
+/// machine that is up, a paused one's is asleep, a starting one's is on its way; unknown says nothing.
+function cloudV2Stage(meta: CloudV2Meta | undefined): string {
+  switch (meta?.status) {
+    case "running":
+    case "idle":
+      return "ready";
+    case "paused":
+      return "paused";
+    case "starting":
+      return "creating";
+    default:
+      return meta?.stage ? "creating" : "";
+  }
+}
 
 /// A v2 machine's localhost as the app's Cloud browser tab reaches it (`tab.open`'s `machine`,
 /// CmuxNextAgentPane AgentPaneOpenTabMachine.swift).
@@ -177,6 +246,8 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
   }
   const browser = browserRoute(from.browser);
   if (browser) out.browser = browser;
+  const size = machineSize(from.size);
+  if (size) out.size = size;
   return out;
 }
 
@@ -260,6 +331,35 @@ export function cloudV2ModelName(
 export function cloudV2ModelId(id: string): string {
   const agent = cloudV2Agent(id);
   return agent ? id.slice(agent.length + 1) : id;
+}
+
+/// What the composer's model chip draws for a v2 chat whose model is not reported yet (its start is pending, the
+/// bridge's session not open): the picked agent's model and mark, as the New Tab's chip showed them, never the
+/// bridge profile's name and monogram ("CV Cloud V2"). `id` and `name` are the model's when one is known, `name`
+/// the agent's own otherwise, and nothing when even the agent is unknown (the chip then reads its plain "Model").
+/// Undefined for any other chat, or a v2 chat that is not pending: the chip draws what it always drew.
+///
+/// `entries` are the picker's agents (`{ id, name, family }`); `modelName` names a bare model id; `starting` is the
+/// model a new chat on that agent starts on (the remembered pick or its default), if the page knows one.
+export function cloudV2PendingChip(
+  chat: { harness?: string; model?: string } | undefined,
+  pending: boolean,
+  entries: readonly { id: string; name: string; family?: string | undefined }[],
+  modelName: (bare: string) => string | undefined,
+  starting: (agentHarness: string) => { id?: string | undefined; name?: string | undefined } | undefined,
+): { id?: string; name?: string; mark?: string } | undefined {
+  if (!pending || !isCloudV2Chat(chat)) return undefined;
+  const agent = cloudV2Agent(chat?.model);
+  if (!agent || !chat?.model) return {};
+  const bare = cloudV2ModelId(chat.model);
+  if (bare && bare !== "default") {
+    const name = modelName(bare);
+    if (name) return { id: bare, name, mark: agent };
+  }
+  const entry = entries.find((item) => item.id === agent) ?? entries.find((item) => item.family === agent);
+  const start = entry ? starting(entry.id) : undefined;
+  if (start?.name) return { ...(start.id ? { id: start.id } : {}), name: start.name, mark: agent };
+  return { ...(entry?.name ? { name: entry.name } : {}), mark: agent };
 }
 
 /// The model picker's entries while Cloud v2 is on. The bridge is no agent to pick: a new chat's picker never

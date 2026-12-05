@@ -224,6 +224,8 @@ test("the chat's picks ride in the thread's start: agent, model, effort, mode, s
   const t = app.control.getThread((r._meta["cmux.cloud"] as { threadId: string }).threadId)!;
   expect(t).toMatchObject({ agent: "echo", model: "model-b", effort: "high", mode: "plan", repo: { owner: "acme", name: "paint", ref: "main" } });
   expect(app.control.getMachine(t.machineId!)!.size).toBe("md");
+  // The chat's word says what kind of machine it is on, for the page's machine card.
+  expect((r._meta["cmux.cloud"] as { size: unknown }).size).toEqual({ id: "md", vcpu: 4, memGiB: 8, diskGiB: 32 });
   // Once the thread exists its agent and machine size are fixed, and no longer offered.
   const after = await b.peer.request<{ configOptions: { id: string }[] }>("session/load", { sessionId, cwd: "github:acme/paint@main", mcpServers: [] });
   expect(after.configOptions.map((o) => o.id)).toEqual(["effort"]);

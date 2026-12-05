@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
 import {
+  cloudV2Machine,
+  cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
   cloudV2Meta,
@@ -222,4 +224,72 @@ describe("a v2 chat's Cloud browser", () => {
     expect(cloudV2BrowserOpen({ harness: "claude" }, "Cloud")).toBeUndefined();
     expect(cloudV2BrowserOpen(undefined, "Cloud")).toBeUndefined();
   });
+});
+
+test("a pending v2 start's model chip names the picked agent's model, never the bridge profile", () => {
+  const entries = [
+    { id: "cloud-v2", name: "Cloud V2" },
+    { id: "claude-sr2", name: "Claude Code", family: "claude" },
+    { id: "codex", name: "Codex", family: "codex" },
+  ];
+  const named = (bare: string) => (bare === "claude-opus-5-5" ? "Opus 5.5" : undefined);
+  const starting = (agent: string) =>
+    agent === "claude-sr2" ? { id: "claude-opus-5-5", name: "Opus 5.5" } : undefined;
+  // Not a v2 chat, or a v2 chat whose session reports: the chip draws what it always drew.
+  expect(cloudV2PendingChip({ harness: "claude", model: "opus" }, true, entries, named, starting)).toBeUndefined();
+  expect(
+    cloudV2PendingChip({ harness: "cloud-v2", model: "claude/claude-opus-5-5" }, false, entries, named, starting),
+  ).toBeUndefined();
+  // A picked model is named as its agent names it, with the agent's mark.
+  expect(
+    cloudV2PendingChip({ harness: "cloud-v2", model: "claude/claude-opus-5-5" }, true, entries, named, starting),
+  ).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", mark: "claude" });
+  // No model picked (`claude/default`): the model a new chat on that agent starts on, found by its family.
+  expect(cloudV2PendingChip({ harness: "cloud-v2", model: "claude/default" }, true, entries, named, starting)).toEqual({
+    id: "claude-opus-5-5",
+    name: "Opus 5.5",
+    mark: "claude",
+  });
+  // No starting model known: the agent by name. No agent known: nothing of the bridge's, the chip reads "Model".
+  expect(cloudV2PendingChip({ harness: "cloud-v2", model: "codex/default" }, true, entries, named, starting)).toEqual({
+    name: "Codex",
+    mark: "codex",
+  });
+  expect(cloudV2PendingChip({ harness: "cloud-v2" }, true, entries, named, starting)).toEqual({});
+});
+
+test("a v2 chat's machine reads as a machine record: its size by name and numbers, and its state", () => {
+  const t = (key: string) => ({ "cloudV2.machine.size.md": "Medium" })[key] ?? key;
+  expect(cloudV2Machine({ harness: "claude" }, t as never, "Cloud")).toBeUndefined();
+  const meta = cloudV2Meta({
+    "cmux.cloud": {
+      backend: "v2",
+      threadId: "th_1",
+      machineId: "m_1",
+      status: "idle",
+      size: { id: "md", vcpu: 4, memGiB: 8, diskGiB: 32, extra: "x" },
+    },
+  });
+  expect(meta?.size).toEqual({ id: "md", vcpu: 4, memGiB: 8, diskGiB: 32 });
+  expect(cloudV2Machine({ harness: "cloud-v2", cloudV2: meta }, t as never, "Cloud")).toEqual({
+    id: "m_1",
+    name: "Medium",
+    stage: "ready",
+    size: { cpu: 4, memoryMb: 8192, diskMb: 32768 },
+  });
+  // Paused, starting, and a bridge that says no size (an older one): the chip's word, no numbers.
+  const stage = (status?: string, stageName?: string) =>
+    cloudV2Machine(
+      { harness: "cloud-v2", cloudV2: { ...(status ? { status } : {}), ...(stageName ? { stage: stageName } : {}) } },
+      t as never,
+      "Cloud",
+    );
+  expect(stage("paused")).toEqual({ id: "", name: "Cloud", stage: "paused" });
+  expect(stage("starting")?.stage).toBe("creating");
+  expect(stage(undefined, "machine")?.stage).toBe("creating");
+  expect(stage()?.stage).toBe("");
+  // A size the page has no word for reads as the bridge spells it.
+  expect(
+    cloudV2Machine({ harness: "cloud-v2", cloudV2: { size: { id: "4xl", vcpu: 64 } } }, t as never, "Cloud"),
+  ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
 });

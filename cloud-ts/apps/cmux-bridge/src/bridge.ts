@@ -394,6 +394,8 @@ export class Bridge {
         marks: s.thread?.marks ?? null,
         stage: s.stage ?? null,
         status: s.thread?.status ?? null,
+        // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
+        size: { id: s.size, ...SIZES[s.size] },
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
         browser: this.browserRoute(s),
         ...this.extras.meta(s as ExtSession),

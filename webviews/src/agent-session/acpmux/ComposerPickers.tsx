@@ -79,7 +79,15 @@ import {
   pickerOnCloud,
   useCloudFamilies,
 } from "./cloudPickerEntries";
-import { cloudV2ModelName, cloudV2On, cloudV2PickerCatalog, cloudV2PickerEntries, isCloudV2Chat } from "./cloudV2";
+import {
+  cloudV2Agent,
+  cloudV2ModelName,
+  cloudV2On,
+  cloudV2PendingChip,
+  cloudV2PickerCatalog,
+  cloudV2PickerEntries,
+  isCloudV2Chat,
+} from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
 import { catalogRow } from "./catalogRow";
@@ -998,21 +1006,32 @@ export function ComposerPickers({
   // The chip's model and name as one pair, so its logo (provider, chipFace.ts) never names another
   // model than its text. No id: the chip names the harness only.
   const startingPick = starting && chipHarness ? startingId(chipHarness) : undefined;
+  // A Cloud v2 chat whose start is pending names the picked agent's model, as the New Tab's chip did, never the
+  // bridge profile ("CV Cloud V2", cloudV2.ts `cloudV2PendingChip`).
+  const v2Chip = cloudV2PendingChip(
+    { ...(chipHarness ? { harness: chipHarness } : {}), ...(shown ? { model: shown } : {}) },
+    switching || !summary?.sessionId,
+    allEntries,
+    (bare) => kinRows(bare).find((row) => row?.id === bare || row?.release === bare)?.name ?? modelIdName(bare, t),
+    (agent) => ({ id: startingId(agent), name: startingModel(agent) }),
+  );
   const named: { id?: string; name: string | undefined } = listedName
     ? { id: listedModel, name: listedName }
-    : opensListed
-      ? { name: harnessOnly ?? t(PICKER_LABELS.model) }
-      : defaulted || unreported
-        ? starting
-          ? { id: startingPick, name: starting }
-          : resolvedName
-            ? { id: resolvedId, name: resolvedName }
-            : { name: harnessOnly ?? t(PICKER_LABELS.model) }
-        : runningName
-          ? { id: runningModel ?? shown, name: runningName }
-          : starting
+    : v2Chip
+      ? { ...(v2Chip.id ? { id: v2Chip.id } : {}), name: v2Chip.name ?? t(PICKER_LABELS.model) }
+      : opensListed
+        ? { name: harnessOnly ?? t(PICKER_LABELS.model) }
+        : defaulted || unreported
+          ? starting
             ? { id: startingPick, name: starting }
-            : { name: harnessOnly };
+            : resolvedName
+              ? { id: resolvedId, name: resolvedName }
+              : { name: harnessOnly ?? t(PICKER_LABELS.model) }
+          : runningName
+            ? { id: runningModel ?? shown, name: runningName }
+            : starting
+              ? { id: startingPick, name: starting }
+              : { name: harnessOnly };
   const modelName = named.name;
   // Until the session reports options (new chat, agent starting), the effort chip draws what this
   // harness's chats last showed (chipMemory.ts) and the access chip acpmux's start-mode answer
@@ -1580,7 +1599,10 @@ export function ComposerPickers({
     : undefined;
   // The chip's logo, name and effort, made once (chipFace.ts): a held other-harness model with its
   // level; else the model this chat runs or starts on, with this chat's level.
-  const chipMark = chipHarness;
+  // A Cloud v2 chat's mark is its agent's, never the bridge profile's monogram.
+  const chipMark = isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
+    ? (v2Chip?.mark ?? cloudV2Agent(shown))
+    : chipHarness;
   const chipFace = held
     ? faceFor(held.model, heldName ?? held.harness, held.harness, heldDetail ? { detail: heldDetail } : {})
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
