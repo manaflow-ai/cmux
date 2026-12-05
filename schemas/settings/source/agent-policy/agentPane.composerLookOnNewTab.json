@@ -1,0 +1,4 @@
+{
+  "agent": "settable",
+  "why": "Whether the New Tab page draws the composer look: a layout choice a profile or the person's agent may set, like agentPane.composerLook."
+}

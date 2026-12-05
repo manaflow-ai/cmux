@@ -47,7 +47,10 @@ import CmuxNextDesign
 /// cloud autommatically".
 /// `composerLook`: the composer's look in every chat, `auto` (the app's own; the default) or
 /// `studio` (opt-in: the model, effort and access chips in the box, a paperclip and a round Send).
-/// The New Tab page always draws its own (composerLook.ts).
+/// The New Tab page draws its own unless `composerLookOnNewTab` is on (composerLook.ts).
+/// `composerLookOnNewTab`: whether the New Tab page's composer draws `composerLook` too, off by
+/// default (the New Tab page keeps its own, as before); a profile whose reference app starts a new
+/// thread in the same composer turns it on.
 /// `emptyChatComposerPosition`: where a chat with no messages yet sits its composer, `bottom`
 /// (docked, the default) or `center` (the middle of the pane, the hero over it; styles.css).
 /// `composerPlaceholder`: the empty message box's text, empty (the default) for cmux's own; a profile
@@ -77,6 +80,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
     public var sessionWorktrees = Self.sessionWorktreesDefault
     public var newChatsIn = Self.newChatsInDefault
     public var composerLook = Self.composerLookDefault
+    public var composerLookOnNewTab = Self.composerLookOnNewTabDefault
     public var emptyChatComposerPosition = Self.emptyChatComposerPositionDefault
     public var composerPlaceholder = Self.composerPlaceholderDefault
     public var followUpMode = Self.followUpModeDefault
@@ -92,7 +96,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
 
     public static let fallback = AgentPaneComposerSetting()
 
-    /// The page's value (the `composer` host event): `{showContextUsage, composerRing, showDictation, dictationSource, dictationShortcut, spellChecking, composerVimKeys, attachmentView, scrollToBottomOnSend, showMachineLoadWarnings, newChatsIn, composerLook, emptyChatComposerPosition, composerPlaceholder, followUpMode, reasoningSlider, reasoningSliderStyle}`.
+    /// The page's value (the `composer` host event): `{showContextUsage, composerRing, showDictation, dictationSource, dictationShortcut, spellChecking, composerVimKeys, attachmentView, scrollToBottomOnSend, showMachineLoadWarnings, newChatsIn, composerLook, composerLookOnNewTab, emptyChatComposerPosition, composerPlaceholder, followUpMode, reasoningSlider, reasoningSliderStyle}`.
     public var pageValue: JSONValue {
         [
             "showContextUsage": .bool(showContextUsage),
@@ -108,6 +112,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
             "sessionWorktrees": .string(sessionWorktrees.rawValue),
             "newChatsIn": .string(newChatsIn.rawValue),
             "composerLook": .string(composerLook.rawValue),
+            "composerLookOnNewTab": .bool(composerLookOnNewTab),
             "emptyChatComposerPosition": .string(emptyChatComposerPosition.rawValue),
             "composerPlaceholder": .string(composerPlaceholder),
             "followUpMode": .string(followUpMode.rawValue),
@@ -224,6 +229,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
             if descriptor.path == composerVimKeysPath { setting.composerVimKeys = flag }
             if descriptor.path == scrollToBottomOnSendPath { setting.scrollToBottomOnSend = flag }
             if descriptor.path == showMachineLoadWarningsPath { setting.showMachineLoadWarnings = flag }
+            if descriptor.path == composerLookOnNewTabPath { setting.composerLookOnNewTab = flag }
         }
         return setting
     }

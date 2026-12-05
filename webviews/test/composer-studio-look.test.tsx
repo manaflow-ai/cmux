@@ -4,6 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { lookRowInBox, setPreviewComposerLook, useComposerLook } from "../src/agent-session/acpmux/composerLook";
+import { OnNewTab } from "../src/agent-session/acpmux/newTabComposer";
 import {
   DEFAULT_COMPOSER,
   readComposerSettings,
@@ -17,7 +18,7 @@ const currentLook = () => renderToStaticMarkup(<Look />);
 
 afterEach(() => {
   setPreviewComposerLook();
-  setComposerSettings({ composerLook: "auto" });
+  setComposerSettings({ composerLook: "auto", composerLookOnNewTab: false });
 });
 
 test("the setting defaults to auto, reads studio, and reads anything else as auto", () => {
@@ -46,4 +47,29 @@ test("Studio's row sits in the box as the former Codex row; Claude's stays under
   expect(lookRowInBox("studio")).toBe(true);
   expect(lookRowInBox("codex")).toBe(true);
   expect(lookRowInBox("claude")).toBe(false);
+});
+
+const newTabLook = () =>
+  renderToStaticMarkup(
+    <OnNewTab.Provider value={true}>
+      <Look />
+    </OnNewTab.Provider>,
+  );
+
+test("composerLookOnNewTab defaults off and reads only a boolean", () => {
+  expect(DEFAULT_COMPOSER.composerLookOnNewTab).toBe(false);
+  expect(readComposerSettings({}).composerLookOnNewTab).toBe(false);
+  expect(readComposerSettings({ composerLookOnNewTab: true }).composerLookOnNewTab).toBe(true);
+  for (const bad of ["true", 1, null])
+    expect(readComposerSettings({ composerLookOnNewTab: bad }).composerLookOnNewTab).toBe(false);
+});
+
+test("off, New Tab keeps Claude's look under studio; on, New Tab draws Studio's, and auto stays Claude's", () => {
+  setComposerSettings({ composerLook: "studio" });
+  expect(newTabLook()).toBe("<span>claude</span>");
+  setComposerSettings({ composerLookOnNewTab: true });
+  expect(newTabLook()).toBe("<span>studio</span>");
+  expect(currentLook()).toBe("<span>studio</span>");
+  setComposerSettings({ composerLook: "auto" });
+  expect(newTabLook()).toBe("<span>claude</span>");
 });
