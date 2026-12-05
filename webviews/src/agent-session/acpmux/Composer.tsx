@@ -1683,7 +1683,7 @@ function ComposerFrame({
   // Re-read whenever the native action map is installed or replaced (a reconnect), via a
   // subscription, not a render: a drop and reconnect ("Waiting for the agent service") redrew
   // the composer only to run this (Leo, 2026-11-22: "idk if the waiting for agent service
-  // bullshit has anything to do with it").
+  // nonsense has anything to do with it").
   useEffect(() => {
     // A counter object, not a captured `let`: the React Compiler cannot lower `++` on a captured
     // variable and skipped the whole component.
@@ -2240,7 +2240,7 @@ function ComposerFrame({
       return true;
     }
     // A file still attaching (path asked of the host, bytes streaming to the chat's machine) never holds the send: the prompt goes now with a stand-in and reaches the agent once the file is its chip (composer/sendBehind.ts;
-    // Leo, 2026-11-17: "I CAN'T EVEN FUCKING SEND A MESSAGE WHILE THE FUCKING THING LOADS").
+    // Leo, 2026-11-17: "I can't even send a message while the thing loads").
     let wentAhead = false;
     if (pending.length > 0 && !isCommand && onBindSendAhead) {
       const gesture = kept ?? onBindSendAhead();
@@ -3226,7 +3226,7 @@ function ComposerFrame({
       <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
     </button>
   ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
-    // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
+    // One send control in both looks (Leo 2026-10-31: "The two send
     // BUTTONS"): mid-turn the empty prompt's slot is Stop, the first letter makes it Send (does what Return does: steers if the agent steers, else queues).
     // Quiet footer hides Send at rest unless Always Show Composer Buttons is on; its slot sits before the mic (Claude desktop's ↵), so the mic keeps the right edge. Codex's look always draws ↑ after the mic (quietActions off).
     // Right-click or long press opens its menu (composer/SendMenu.tsx).

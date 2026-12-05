@@ -11,7 +11,9 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
     let mut found = discover_harnesses_from(acpx.as_deref(), &which);
     add_uniichat(&mut found, self_argv());
     add_chief(&mut found, self_exe(), &|path| path.is_file());
-    if cloud_v2_enabled() {
+    // Cloud is cloud-ts: the bridge is offered whenever it is here. The `cloud.backend` setting and
+    // the `CMUX_CLOUD_V2` switch that chose the Cloud before it are gone (2026-12-04).
+    {
         let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         let beside =
             self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
@@ -27,12 +29,6 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
 /// (webviews acpmux `cloudV2.ts`), so listing it is what turns Cloud v2 on.
 pub const CLOUD_V2_PROFILE: &str = "cloud-v2";
 
-/// The setting that picks the Cloud backend: `v1` (default) or `v2`.
-pub const CLOUD_BACKEND_SETTING: &str = "cloud.backend";
-
-/// `1` turns Cloud v2 on and `0` off, whatever the setting says.
-pub const CLOUD_V2_SWITCH_ENV: &str = "CMUX_CLOUD_V2";
-
 /// The bridge to run: a program, or a `.ts`/`.js` entry run with `bun`.
 pub const CLOUD_V2_BRIDGE_ENV: &str = "CMUX_CLOUD_V2_BRIDGE";
 
@@ -42,34 +38,6 @@ pub const CLOUD_V2_TOKEN_ENV: &str = "CMUX_CLOUD_V2_TOKEN";
 
 /// The bridge's program name, beside this binary or on PATH.
 pub const CLOUD_V2_BRIDGE_BIN: &str = "cmux-cloud-v2-bridge";
-
-/// Whether Cloud v2 is on for this daemon: [`CLOUD_V2_SWITCH_ENV`], else the
-/// [`CLOUD_BACKEND_SETTING`] setting. Read on each discovery, which a settings change runs again.
-fn cloud_v2_enabled() -> bool {
-    let switch = std::env::var(CLOUD_V2_SWITCH_ENV).ok();
-    // The switch decides alone: the settings file is not read for it.
-    if matches!(switch.as_deref().map(str::trim), Some("0" | "1")) {
-        return cloud_v2_on(switch.as_deref(), None);
-    }
-    let setting = match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => {
-            crate::user_settings::value(&doc, CLOUD_BACKEND_SETTING)
-                .and_then(|v| v.as_str().map(str::to_owned))
-        }
-        _ => None,
-    };
-    cloud_v2_on(None, setting.as_deref())
-}
-
-/// [`cloud_v2_enabled`] over the switch's value and the setting's: the switch wins when it is
-/// `0` or `1`; else only the setting's `v2` turns it on. Nothing set is off.
-pub fn cloud_v2_on(switch: Option<&str>, setting: Option<&str>) -> bool {
-    match switch.map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => setting == Some("v2"),
-    }
-}
 
 /// The bridge's argv: what [`CLOUD_V2_BRIDGE_ENV`] names (a script runs with `bun`), else
 /// `cmux-cloud-v2-bridge` beside this binary, else that name on PATH. None: no bridge here.
@@ -125,6 +93,17 @@ pub fn add_cloud_v2(
             policy: None,
         },
     );
+}
+
+/// Whether `argv` is the Cloud v2 bridge that ships beside this binary, and nothing else: the one
+/// harness this daemon reads a connection's credential for (`hub/permissions.rs`). A bridge
+/// named by [`CLOUD_V2_BRIDGE_ENV`], found on PATH, or set in a profile file is not it.
+pub fn bundled_cloud_v2(argv: &[String]) -> bool {
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    match (argv, beside) {
+        ([program], Some(beside)) => program.as_str() == beside.to_string_lossy().as_ref(),
+        _ => false,
+    }
 }
 
 /// Whether PATH discovery adds a harness `head` names (a profile or a family) once its program is

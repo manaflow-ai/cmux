@@ -2,8 +2,8 @@
 //! "Mac" daemon to a daemon shaped like a personal Cloud VM and back, with the
 //! real CLI, timed per phase.
 //!
-//! Leo: "the ability to offer offloading anything instantly to our fucking
-//! cloud and back and wherever the fuck you want". The goal is a round trip
+//! Leo: "the ability to offer offloading anything instantly to our
+//! cloud and back and wherever the you want". The goal is a round trip
 //! p95 under 5 s; this is the "before" harness, nothing here is tuned.
 //!
 //! One iteration, on the two headless daemons of `journey_support`:
