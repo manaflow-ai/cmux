@@ -51,8 +51,10 @@ public class HomeSheetController: NSViewController {
     public override func loadView() {
         // The sheet's glass fills it, under the stack; the surface re-reads the theme itself.
         let root = NSView(frame: NSRect(x: 0, y: 0, width: Self.sheetWidth, height: 200))
-        surface.frame = root.bounds
-        surface.autoresizingMask = [.width, .height]
+        // Pinned to the sheet's edges by constraints: by its autoresizing mask, set while the sheet was a 200 pt
+        // placeholder, the glass grew past the sheet when the presenter sized it to fit, and the card showed an
+        // empty band above its title (the user, 2026-12-04: "empty top gap").
+        surface.translatesAutoresizingMaskIntoConstraints = false
         // The sheet is a window of its own: the vibrancy fallback blurs the window behind it.
         surface.samplesBehindWindow = true
         root.addSubview(surface)
@@ -96,6 +98,10 @@ public class HomeSheetController: NSViewController {
         if let above = stack.arrangedSubviews.dropLast().last { stack.setCustomSpacing(Metrics.space6, after: above) }
         root.addSubview(stack)
         NSLayoutConstraint.activate([
+            surface.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            surface.topAnchor.constraint(equalTo: root.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             stack.topAnchor.constraint(equalTo: root.topAnchor),
