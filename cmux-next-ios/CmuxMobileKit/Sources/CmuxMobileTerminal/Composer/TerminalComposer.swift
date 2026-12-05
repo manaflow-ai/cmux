@@ -173,9 +173,9 @@ struct TerminalComposer: View {
         } label: {
             ZStack {
                 if model.isUploading {
-                    // The system's activity indicator, in the ink that reads on the fill (Aziz
-                    // 2026-12-04: "the send button's loading state should also use a native
-                    // spinner"); the circle keeps its size, so nothing moves while it sends.
+                    // The system's activity indicator, in the ink that reads on the fill; the circle
+                    // keeps its size, so nothing moves while it sends.
+                    // system-spinner-ok: Aziz 2026-12-04 (#74353), "the send button's loading state should also use a native spinner".
                     // placeholder-ok: a send in flight, which nothing cached can stand in for.
                     ProgressView()
                         .progressViewStyle(.circular)
