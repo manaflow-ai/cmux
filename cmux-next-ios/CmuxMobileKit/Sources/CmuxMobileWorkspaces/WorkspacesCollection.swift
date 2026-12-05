@@ -867,18 +867,29 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // The rows on screen, top first, and where each is laid out on screen.
         var shown: [(id: String, cell: UICollectionViewCell)] = []
         var before: [String: CGFloat] = [:]
+        var placed: [ShownRow] = []
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
-                  let top = laidTop(indexPath) else { continue }
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
             shown.append((id, cell))
-            before[id] = top - offsetBefore
+            before[id] = frame.minY - offsetBefore
+            placed.append(ShownRow(id: id, top: frame.minY - offsetBefore, height: frame.height))
         }
-        // Copies of the rows on screen, when one of them may leave it: the rows on screen are no
+        // Copies of the rows on screen that may leave it, when one may: the rows on screen are no
         // longer one run in the same order, or nothing keeps them in place (the top of the list).
+        // Only those rows (`mayLeave`): a copy is a round trip to the render server, and copying
+        // every row on screen for each new workspace cost the live apply most of its time.
         var copies: [String: UIView] = [:]
         if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
             Self.timed("ws.ls.copies") {
-                for (id, cell) in shown {
+                let kept = anchor?.ids.first(where: { !travelled.contains($0.id) && snapshot.indexOfItem($0.id) != nil })?.id
+                let range = collectionView.contentSize.height + collectionView.adjustedContentInset.top
+                    + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+                let leaving = Self.mayLeave(placed, screen: collectionView.bounds.height, old: old.itemIdentifiers,
+                                            new: snapshot.itemIdentifiers, kept: kept, travelled: travelled,
+                                            nearEnd: offsetBefore + collectionView.adjustedContentInset.top
+                                                > range - collectionView.bounds.height)
+                for (id, cell) in shown where leaving.contains(id) {
                     guard let copy = cell.snapshotView(afterScreenUpdates: false) else { continue }
                     copy.frame = cell.layer.presentation()?.frame ?? cell.frame
                     copy.isUserInteractionEnabled = false
@@ -1034,6 +1045,59 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             last = index
         }
         return false
+    }
+
+    /// A row on screen before a live apply: its top on screen (from the list's bounds) and height.
+    struct ShownRow: Equatable {
+        var id: String
+        var top: CGFloat
+        var height: CGFloat
+    }
+
+    /// The rows on screen (`shown`, top first) that a live apply from `old` to `new` may take off
+    /// the screen (`screen` points tall): each row that goes or travels, and each row that rows
+    /// coming or going between it and the row kept in place (`kept`; nil: the top of the list,
+    /// which stays) may push past an edge. A row that comes counts as `rowBound` tall (half again
+    /// the tallest row on screen); a row that goes, its own height when on screen. `nearEnd`: the
+    /// list shows its end, where the offset that keeps `kept` in place can be clamped, so any row
+    /// may move: all of them (at the top nothing clamps).
+    static func mayLeave(_ shown: [ShownRow], screen: CGFloat, old: [String], new: [String], kept: String?,
+                         travelled: Set<String>, nearEnd: Bool) -> Set<String> {
+        let all = Set(shown.map(\.id))
+        // At the top (no kept row) the offset stays at its least: no clamp moves anything.
+        guard !(nearEnd && kept != nil), let tallest = shown.map(\.height).max(), tallest > 0 else { return all }
+        let rowBound = tallest * 1.5
+        var oldIndex: [String: Int] = [:]
+        for (index, id) in old.enumerated() where oldIndex[id] == nil { oldIndex[id] = index }
+        var newIndex: [String: Int] = [:]
+        for (index, id) in new.enumerated() where newIndex[id] == nil { newIndex[id] = index }
+        func stays(_ id: String) -> Bool { oldIndex[id] != nil && newIndex[id] != nil && !travelled.contains(id) }
+        if let kept, !stays(kept) { return all }
+        let heights = Dictionary(shown.map { ($0.id, $0.height) }, uniquingKeysWith: { first, _ in first })
+        let keptOld = kept.flatMap { oldIndex[$0] } ?? -1
+        let keptNew = kept.flatMap { newIndex[$0] } ?? -1
+        var leaving: Set<String> = []
+        for row in shown {
+            guard stays(row.id), let was = oldIndex[row.id], let now = newIndex[row.id] else {
+                leaving.insert(row.id)
+                continue
+            }
+            if row.id == kept { continue }
+            // Between the kept row and this one: the rows that came push it away from the kept row,
+            // the rows that went pull it toward it.
+            var away: CGFloat = 0
+            let (newFrom, newTo) = now > keptNew ? (keptNew + 1, now) : (now + 1, keptNew)
+            if newFrom < newTo { for index in newFrom..<newTo where !stays(new[index]) { away += rowBound } }
+            var toward: CGFloat = 0
+            let (oldFrom, oldTo) = was > keptOld ? (keptOld + 1, was) : (was + 1, keptOld)
+            if oldFrom < oldTo { for index in oldFrom..<oldTo where !stays(old[index]) { toward += heights[old[index]] ?? rowBound } }
+            // Below the kept row, away is down; above it, up.
+            let below = now > keptNew
+            let down = below ? away : toward
+            let up = below ? toward : away
+            if row.top + down >= screen || row.top + row.height - up <= 0 { leaving.insert(row.id) }
+        }
+        return leaving
     }
 
     /// Reorders applied while the list moved (none: they wait for rest; tests and UI tests).
