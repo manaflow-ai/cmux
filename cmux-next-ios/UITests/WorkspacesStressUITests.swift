@@ -16,10 +16,20 @@ import XCTest
 /// than 30 frames in all or under the finger, or when nothing changed above the reader. Each case
 /// keeps its counts as a `WSSTRESS-<direction>-<speed>` line and an attachment.
 ///
+/// The `Live` cases run the same with the DEV switch `workspaces.liveStructure` on (I40 P1b): no
+/// reorder waits for the scroll to rest (the list's `held=` count stays 0), every structure change
+/// animates, and the row being read still moves only with the finger.
+///
 /// `testAwayAndBack` is the improve loop's tour under 500 busy agents (545 rows): deep in the list,
 /// the person leaves for another tab and comes back, then opens a workspace and goes back, while
 /// rows keep arriving above the one being read. The row being read is where they left it (the
 /// tour saw it move 61.3 pt on 44c957c0: the list kept it in place only while in the window).
+///
+/// `testLandingsLive` lands a finger on the list again and again while live structure changes
+/// animate (a short drag, then a rest, 24 times). With the list's offset animated beside the cells'
+/// own animations, a finger landing dropped the list's animation, or a change mid-animation stacked
+/// it out of step with the cells', and the row being read was drawn up to 57 pt from its place
+/// (2026-12-04, the P1b diag runs); the live list now animates only the rows that move on screen.
 final class WorkspacesStressUITests: XCTestCase {
     override func setUp() {
         // Every case is measured and recorded, also after an assertion fails.
@@ -32,7 +42,15 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testUpSlow() { stress("up", .slow) }
     @MainActor func testUpMedium() { stress("up", .medium) }
     @MainActor func testUpFast() { stress("up", .fast) }
+    @MainActor func testDownSlowLive() { stress("down", .slow, live: true) }
+    @MainActor func testDownMediumLive() { stress("down", .medium, live: true) }
+    @MainActor func testDownFastLive() { stress("down", .fast, live: true) }
+    @MainActor func testUpSlowLive() { stress("up", .slow, live: true) }
+    @MainActor func testUpMediumLive() { stress("up", .medium, live: true) }
+    @MainActor func testUpFastLive() { stress("up", .fast, live: true) }
     @MainActor func testAwayAndBack() { awayAndBack() }
+    @MainActor func testAwayAndBackLive() { awayAndBack(live: true) }
+    @MainActor func testLandingsLive() { landings(live: true) }
 
     enum Speed: String {
         case slow, medium, fast
@@ -65,9 +83,10 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor
     /// `agents` working agents over `rows` workspaces, titles changing `titleHz` a second each, a new
     /// workspace every `addSeconds`.
-    private func launch(agents: Int = 8, rows: Int = 120, titleHz: Int = 3, addSeconds: Int = 1) -> (XCUIApplication, XCUIElement, XCUIElement) {
+    private func launch(agents: Int = 8, rows: Int = 120, titleHz: Int = 3, addSeconds: Int = 1, live: Bool = false) -> (XCUIApplication, XCUIElement, XCUIElement) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        if live { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_STRUCTURE"] = "1" }
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "workspaces"
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
@@ -121,10 +140,10 @@ final class WorkspacesStressUITests: XCTestCase {
     }
 
     @MainActor
-    private func stress(_ direction: String, _ speed: Speed) {
-        let (app, list, watch) = launch()
+    private func stress(_ direction: String, _ speed: Speed, live: Bool = false) {
+        let (app, list, watch) = launch(live: live)
         defer { app.terminate() }
-        let name = "WSSTRESS-\(direction)-\(speed.rawValue)"
+        let name = "WSSTRESS-\(direction)-\(speed.rawValue)" + (live ? "-live" : "")
         let gestures = speed == .slow ? 10 : 6
         for _ in 0..<gestures { scroll(list, deeper: true, speed: speed) }
         if direction == "up" {
@@ -141,9 +160,11 @@ final class WorkspacesStressUITests: XCTestCase {
         let rested = rest(watch, frames: 120, changes: 3, timeout: 20)
         let reading = read(watch)
         edgeShot(app, "\(name)-rested")
+        // The list's own counts (DEBUG): reorders held for rest, applied at rest, applied mid-scroll.
+        let listCounts = (list.value as? String) ?? ""
         let line = "{\"direction\":\"\(direction)\",\"speed\":\"\(speed.rawValue)\",\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),"
             + "\"shifted\":\(reading.shifted),\"maxShift\":\(reading.maxShift),\"above\":\(reading.above),"
-            + "\"afterGestures\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\"}"
+            + "\"afterGestures\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\",\"live\":\(live),\"list\":\"\(listCounts)\"}"
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
         XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
@@ -155,15 +176,51 @@ final class WorkspacesStressUITests: XCTestCase {
         XCTAssertGreaterThan(reading.above, 0, "\(name): nothing changed above the row being read (\(reading.raw))")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
                                  "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
+        if live {
+            // No holds: every reorder showed on the next frame, mid-scroll too.
+            XCTAssertTrue(listCounts.hasPrefix("held=0 "), "\(name): live structure held a reorder for rest (\(listCounts))")
+        }
     }
+
+    /// Deep in the list, a finger lands again and again (`testLandingsLive`).
+    @MainActor
+    private func landings(live: Bool) {
+        let (app, list, watch) = launch(live: live)
+        defer { app.terminate() }
+        let name = "WSSTRESS-landings" + (live ? "-live" : "")
+        for _ in 0..<4 { list.swipeUp(velocity: .fast) }
+        _ = rest(watch, frames: 30, changes: 0, timeout: 10)
+        let start = read(watch)
+        // A finger lands, drags 40 pt (down, then up), and rests on the list for 0.6 s: rows arrive
+        // every second, so many landings come while a change animates.
+        for landing in 0..<24 {
+            let at = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: landing % 2 == 0 ? -40 : 40)),
+                     withVelocity: .slow, thenHoldForDuration: 0.6)
+        }
+        let rested = rest(watch, frames: 60, changes: 1, timeout: 10)
+        let reading = read(watch)
+        edgeShot(app, "\(name)-rested")
+        let line = "{\"case\":\"landings\",\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),\"shifted\":\(reading.shifted),"
+            + "\"maxShift\":\(reading.maxShift),\"above\":\(reading.above),\"live\":\(live),\"raw\":\"\(reading.raw)\"}"
+        edgeNote(line, name)
+        print("WORKSPACES \(name) \(line)")
+        XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
+        XCTAssertTrue(rested, "\(name): at rest, the watch did not see 60 frames and a change above the reader in 10 s (\(reading.raw))")
+        XCTAssertGreaterThanOrEqual(reading.dragged - start.dragged, 30, "\(name): the watch measured few frames under the finger (\(reading.raw))")
+        XCTAssertGreaterThan(reading.above, start.above, "\(name): nothing changed above the row being read (\(reading.raw))")
+        XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
+                                 "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
+    }
+
     /// Deep in the list under 500 busy agents: Home and back, then a workspace opened and back, a new
     /// workspace arriving at the top every 3 s throughout. The watch keeps measuring while the list is
     /// away (its laid-out rows against its offset), and again once it is back.
     @MainActor
-    private func awayAndBack() {
-        let (app, list, watch) = launch(agents: 500, rows: 545, titleHz: 1, addSeconds: 3)
+    private func awayAndBack(live: Bool = false) {
+        let (app, list, watch) = launch(agents: 500, rows: 545, titleHz: 1, addSeconds: 3, live: live)
         defer { app.terminate() }
-        let name = "WSSTRESS-away-and-back"
+        let name = "WSSTRESS-away-and-back" + (live ? "-live" : "")
         for _ in 0..<3 { list.swipeUp(velocity: .fast) }
         // Rest deep in the list until the watch has counted still frames there.
         _ = rest(watch, frames: 30, changes: 0, timeout: 10)
