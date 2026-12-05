@@ -333,10 +333,10 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
               <div className="rows models-rows project-setup-part" data-project-setup-part="overview">
                 <div className="row">
                   <span className="row-main">
-                    <span className="row-label">
-                      <span className="row-title">{t(L.envName)}</span>
-                      {original.is_default && <span className="row-help">{t(L.envDefaultLocked)}</span>}
-                    </span>
+                    <div className="row-label">
+                      <div className="row-title">{t(L.envName)}</div>
+                      {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
+                    </div>
                     <span className="row-control">
                       <Input
                         className="field"
@@ -414,8 +414,7 @@ function EnvironmentRow({
             {row.name}
             {row.is_default && (
               <span className="row-help" data-environment-badge="default">
-                {" · "}
-                {t("settingsPage.cloudEnvironments.default")}
+                {" "}· {t("settingsPage.cloudEnvironments.default")}
               </span>
             )}
           </span>
