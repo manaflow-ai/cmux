@@ -45,6 +45,49 @@ webviews_affected = _load("webviews_affected")
 ci_steps = _load("ci_steps")
 affected_tests = _load("affected_tests")
 
+# affected_tests.plan redoes per-tree work on every call (about 20 s: every Python test's declared reads, and the CI
+# jobs route). The tree does not change between cases, so the reads are read once per process; the CI-jobs list is
+# left out (no case asserts on it: `jobs` asks affected_jobs directly).
+_READS: dict = {}
+_test_reads = affected_tests.focused_tests.test_reads
+
+
+def _cached_reads(root, corpus, modules):
+    if root not in _READS:
+        _READS[root] = _test_reads(root, corpus, modules)
+    return _READS[root]
+
+
+affected_tests.focused_tests.test_reads = _cached_reads
+affected_tests.ci_jobs = lambda root, base, head, files: []
+
+# The rust-workspaces planner (.github/scripts/rust-workspaces.py) reads the tree's manifests and every workspace's
+# literal reads on each call (about 4 s); loaded once here with its Tree and read_paths kept for the process. The
+# plan for each case's files is still computed by the planner's own plan_paths.
+_RUST: list = []
+
+
+def _rust_workspaces(root, files):
+    if not _RUST:
+        spec = importlib.util.spec_from_file_location("cmux_rust_workspaces", ROOT / affected_tests.RUST_WORKSPACES)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tree, reads, plain = module.Tree(ROOT), {}, module.Tree.read_paths
+
+        def read_paths(directories, built_only=frozenset(), inner=frozenset()):
+            key = (frozenset(directories), frozenset(built_only), frozenset(inner))
+            if key not in reads:
+                reads[key] = frozenset(plain(tree, directories, built_only, inner))
+            return set(reads[key])
+
+        tree.read_paths = read_paths
+        module.Tree = lambda repo: tree
+        _RUST.append(module)
+    return {job["root"] for job in _RUST[0].plan_paths(root, files)}
+
+
+affected_tests.rust_workspaces = _rust_workspaces
+
 _TREE = affected_jobs.git_tree.GitTree(ROOT)
 _TABLE = ci_steps.load()
 _GRAPH = json.loads((ROOT / "Packages/macOS/CmuxNext/ci-target-graph.json").read_text())
