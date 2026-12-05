@@ -648,7 +648,8 @@ final class ChatScrollBench: NSObject {
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],
             "traveledPt": num(stats.traveled, 0), "pageEvents": stats.pageEvents,
-            "turns": ["memory": store.turns.count, "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk] as [String: Any],
+            "turns": ["memory": store.turns.count, "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk,
+                      "inOrder": Self.historyInOrder(store.turns), "history": Self.historyCount(store.turns)] as [String: Any],
             "rows": Int(gauges["chat.rows"] ?? 0), "rowsWaiting": Int(gauges["chat.rowsWaiting"] ?? 0),
             "measureMs": num(stats.measureMs, 1), "heldPt": num(stats.heldPt, 1),
             "memMaxMB": num(stats.memMaxMB, 0),
@@ -747,6 +748,22 @@ final class ChatScrollBench: NSObject {
     }
 
     // MARK: The process
+
+    /// The seeded history turns have ids that count up (`StressCodexMac.fixedTurnID`): the number of each held in memory.
+    private static func historyNumbers(_ turns: [AgentTurn]) -> [Int] {
+        turns.compactMap { turn in
+            guard turn.id.hasPrefix("0199c0de-b0b0-7000-8000-") else { return nil }
+            return Int(turn.id.suffix(12), radix: 16)
+        }
+    }
+
+    /// Those in memory are in the chat's order, none twice (paging in either direction keeps it).
+    private static func historyInOrder(_ turns: [AgentTurn]) -> Bool {
+        let numbers = historyNumbers(turns)
+        return zip(numbers, numbers.dropFirst()).allSatisfy { $0 < $1 }
+    }
+
+    private static func historyCount(_ turns: [AgentTurn]) -> Int { historyNumbers(turns).count }
 
     private static func footprintMB() -> Double {
         var info = task_vm_info_data_t()

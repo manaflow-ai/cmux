@@ -1652,7 +1652,8 @@ public final class AgentChatStore {
     public static let newerKeep = 80
     public static let newerTrigger = 120
 
-    /// Newer turns that left memory: a stack with the oldest on top (the one next to the window).
+    /// Newer turns that left memory: a stack like the older one (the newest on top), filled and
+    /// read from its bottom, where the turn next to the window is.
     @ObservationIgnored private(set) var newerSpill: RowSpill<AgentTurn>?
     /// Turns in it.
     public private(set) var newerOnDisk = 0
@@ -1702,8 +1703,8 @@ public final class AgentChatStore {
         let spill = newerSpill ?? makeNewerSpill()
         newerSpill = spill
         let newer = Array(turns[start..<end])
-        // Oldest first: these are older than every turn already there, so they go on top.
-        spill.push(newer)
+        // These are older than every turn already there: they go under them.
+        spill.pushBottom(newer.reversed())
         diffs.forget(newer)
         let entries: [(id: String, completed: Bool)] = newer.map { ($0.id, $0.status == .completed) }
         newerSpilled.insert(contentsOf: entries, at: 0)
@@ -1720,8 +1721,8 @@ public final class AgentChatStore {
         guard newerOnDisk > 0, !isLoadingNewer, !isPoppingEarlier, let newerSpill else { return }
         isLoadingNewer = true
         Task { @MainActor [weak self] in
-            let page = await newerSpill.pop()
-            self?.restoreNewer(page)
+            let page = await newerSpill.popBottom()
+            self?.restoreNewer(page.reversed())
         }
     }
 
@@ -1760,7 +1761,8 @@ public final class AgentChatStore {
 
     /// The reader goes to the newest turn (Jump to bottom, a prompt sent): the window and the
     /// newer turns on disk all become older history, on disk in order, and `turns` is the newest
-    /// turns alone. Nothing is read back: the jump costs the same however much is on disk.
+    /// turns alone. Nothing is read back into memory, and only the smaller of the two spills is
+    /// moved on disk (`joined`): a jump from either end of a long chat moves next to nothing.
     public func collapseToNewest() {
         guard newerOnDisk > 0, let newerSpill, let edge = newerEdge else { return }
         guard !isLoadingNewer, !isLoadingEarlier, gapFiller == nil else {
@@ -1768,12 +1770,9 @@ public final class AgentChatStore {
             collapsesWhenLoaded = isLoadingNewer || isLoadingEarlier
             return
         }
-        let spill = spill ?? makeSpill()
-        self.spill = spill
         let window = Array(turns[..<edge])
         if turnsOnDisk == 0, !sourceHasEarlier { spilledFirstPrompt = window.first?.prompt ?? spilledFirstPrompt }
-        spill.push(window.reversed())
-        spill.adopt(newerSpill)
+        self.spill = joined(older: spill, window: window, newer: newerSpill)
         diffs.forget(window)
         spilledTurns += window.map { ($0.id, $0.status == .completed) }
         spilledTurns += newerSpilled
@@ -1791,14 +1790,29 @@ public final class AgentChatStore {
         refreshDerived()
     }
 
+    /// One spill holding the older turns on disk, then `window`, then the newer turns on disk, in
+    /// order with the newest on top. The larger spill stays where it is and takes the window and
+    /// the other's pages, so the work on disk is the smaller one's size.
+    private func joined(older: RowSpill<AgentTurn>?, window: [AgentTurn], newer: RowSpill<AgentTurn>?) -> RowSpill<AgentTurn> {
+        if let newer, older == nil || newerOnDisk > turnsOnDisk {
+            newer.pushBottom(window.reversed())
+            if let older { newer.absorbBelow(older) }
+            return newer
+        }
+        let base = older ?? makeSpill()
+        base.push(window.reversed())
+        if let newer { base.absorbAbove(newer) }
+        return base
+    }
+
     /// The chat's first turns are on this phone's disk, and none is still on the Mac: a jump to
     /// the top can show them at once (`collapseToOldest`).
     public var oldestOnDisk: Bool { turnsOnDisk > 0 && !sourceHasEarlier }
 
     /// The reader goes to the chat's first turn (Jump to top) while it is on disk: the older
     /// history, then the turns the reader was on, all become newer history on disk in order, and
-    /// the first page comes back. Only that page is read: the jump costs the same however long
-    /// the chat is. Whether it started.
+    /// the first page comes back. Only that page is read (`joined` moves the smaller spill).
+    /// Whether it started.
     @discardableResult
     public func collapseToOldest() -> Bool {
         guard oldestOnDisk, let spill, !isLoadingEarlier, !isLoadingNewer, gapFiller == nil else { return false }
@@ -1814,12 +1828,8 @@ public final class AgentChatStore {
             guard edge < turns.count else { return false }
             liveFirstID = turns[edge].id
         }
-        let newer = newerSpill ?? makeNewerSpill()
-        newerSpill = newer
         let window = Array(turns[..<edge])
-        // Each is older than what the newer spill holds: on top, the chat's first turns last.
-        newer.push(window)
-        newer.adopt(spill)
+        newerSpill = joined(older: spill, window: window, newer: newerSpill)
         diffs.forget(window)
         let entries: [(id: String, completed: Bool)] = window.map { ($0.id, $0.status == .completed) }
         newerSpilled = spilledTurns + entries + newerSpilled
