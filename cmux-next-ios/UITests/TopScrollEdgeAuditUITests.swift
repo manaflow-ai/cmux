@@ -178,8 +178,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         // The system's edge covers the top bar: UIKit's edge effect view on screen reaches past the
         // bar's bottom (on TabsKit's pages it ended above the bar's row: 102 pt on a 17 Pro Max under a
         // bar ending at 112), and under the bar's lower 24 pt, where its controls sit over the content,
-        // the content fades as under a titled navigation bar (Settings, Workspaces: 0.04-0.45 shows;
-        // TabsKit's pages before the fix: 0.95-1.00).
+        // the content fades as under a titled navigation bar (``EdgeProfile/footLimit``).
         guard let bar else {
             XCTFail("\(name): no top bar found\n\(app.debugDescription)")
             return
@@ -391,8 +390,10 @@ struct EdgeProfile {
         return (y + top, max(0, height + bottom - frame[3] - y))
     }
 
-    /// The most of the content that may show under the top bar's lower 24 pt.
-    static let footLimit = 0.6
+    /// The most of the content that may show under the top bar's lower 24 pt: midway between a titled
+    /// navigation bar's edge (Settings, Workspaces, a file preview, light and dark, iPhone 17 Pro Max:
+    /// 0.06-0.53) and an edge that stops above the bar (TabsKit's pages before the fix: 0.95-1.00).
+    static let footLimit = 0.75
 
     static func topEffectBottom(report: String, width: CGFloat, barTop: CGFloat) -> CGFloat? {
         var bottom: CGFloat?
