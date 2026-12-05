@@ -1,5 +1,10 @@
 // The anchored list's height estimate: `layoutConversation` (model.ts) with the caches it reads kept
 // between renders. A class held in state, not refs, so a render reads and writes no ref.
+//
+// A chat shown again in the same page, or measured ahead while the page was idle, takes its rows'
+// heights from the layout kept for it (conversation/keptLayouts.ts), by row id, version and text: its
+// show measures only the rows that changed. A cold open takes them from the page's height cache by
+// content (conversation/turnRenderCache.ts). Both stores are the shipped list's.
 
 import {
   type AcpmuxRow,
@@ -9,11 +14,23 @@ import {
   LayoutBuffers,
   layoutConversation,
 } from "../model";
+import { turnRenderCache } from "../conversation/turnRenderCache";
 import { type NativeRegistry } from "../rows/rowProps";
+import { gridScale } from "../transcriptGrid";
+import { keptLayouts } from "../transcriptKeptLayouts";
 import { rowKind } from "../virtualTranscriptModel";
 
 /// What an estimate is made with besides the rows and their width: another one starts over.
-type EstimateSource = { registry: NativeRegistry; sessionId: string | undefined; look: unknown; attachments: unknown };
+export type EstimateSource = {
+  registry: NativeRegistry;
+  sessionId: string | undefined;
+  look: unknown;
+  attachments: unknown;
+};
+
+/// The look a height in the page's height cache was measured with.
+export const heightLook = (source: Pick<EstimateSource, "look" | "attachments">) =>
+  `${String(source.look)}:${String(source.attachments)}`;
 
 export class ListEstimator {
   /// Prepared text by row (model.ts keeps the most recently measured).
@@ -39,6 +56,13 @@ export class ListEstimator {
       this.heights = new WeakMap();
       this.last = undefined;
       this.source = source;
+      const { sessionId } = source;
+      // Another chat takes the heights it left in this page. The same chat in another look or
+      // registry keeps none: what it left was measured with the old one.
+      if (sessionId !== undefined) {
+        if (before?.sessionId === sessionId) keptLayouts.forget(sessionId);
+        else keptLayouts.show(sessionId, source.look, source.attachments, source.registry, gridScale());
+      }
     }
     const { registry } = source;
     const last = this.last;
@@ -47,7 +71,7 @@ export class ListEstimator {
       width,
       this.prepared,
       (row, measureWidth) => registry[rowKind(row)]?.measure?.(row, measureWidth),
-      this.heights,
+      keptLayouts.seed(source.sessionId, rows, this.heights, gridScale(), { width, lookKey: heightLook(source) }),
       last && last.width === width ? { rows: last.rows, layout: last.layout } : undefined,
       source.sessionId,
       undefined,
@@ -57,5 +81,21 @@ export class ListEstimator {
     );
     this.last = { rows, layout, width };
     return layout;
+  }
+
+  /// Keeps what the last estimate laid out for the chat's next show: references only. Called after a commit.
+  record() {
+    const { source, last } = this;
+    if (!source || source.sessionId === undefined || !last) return;
+    keptLayouts.record(source.sessionId, {
+      // The engine reads a mounted row's drawn height itself, at each mount.
+      drawn: undefined,
+      rows: last.rows,
+      heights: this.heights,
+      look: source.look,
+      view: source.attachments,
+      registry: source.registry,
+    });
+    turnRenderCache.putRowHeights(last.rows, this.heights, last.width, gridScale(), heightLook(source));
   }
 }

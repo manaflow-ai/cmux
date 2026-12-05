@@ -165,8 +165,21 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // MARK: Agent chat
         // ChatRowView.swift:180, a sent turn before its first token (the working row, held).
         Place(id: "chat-first-token", env: runningChat.merging(["CMUX_MOBILE_LIST_LEAVE_NEWEST": "0"]) { $1 }, settle: 6, hold: 4),
-        // AgentChatScreen.swift:727, the jump button's working badge (scrolled away from a running turn).
+        // AgentChatScreen.swift:753, the jump button scrolled away from a running turn: its arrow alone, no
+        // spinner badge (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners").
         Place(id: "chat-jump-running", env: runningChat, settle: 7, hold: 4),
+        // The same circle on the agent chat gallery's running transcript (`jump-running`): a long chat whose
+        // last turn runs a command, read from two screens up. No list rig, so the base's send hang can't stop it.
+        Place(id: "chat-jump-gallery", args: ["-cmux-mobile-agent-chat-gallery", "jump-running"], settle: 1, hold: 4) { app in
+            steps([
+                { wait(any(app, "chatGallery.ready.jump-running"), "gallery jump-running", timeout: 30) },
+                { let list = app.collectionViews.firstMatch
+                  guard list.waitForExistence(timeout: 5) else { return "no transcript" }
+                  for _ in 0..<2 { list.swipeDown(velocity: .fast) }
+                  return nil },
+                { pause(1.2); return wait(app.buttons["Jump to bottom"].firstMatch, "Jump to bottom", timeout: 5) },
+            ])
+        },
         // ToolViews.swift:100 and :345, a turn running its tools (the mock agent's own turn).
         Place(id: "chat-tool-running", args: idleChat, env: agentWait, settle: 6, hold: 5) { app in
             steps([{ chatSend(app, "Summarize the transport layer") }, { pause(1.5); return nil }])

@@ -30,6 +30,9 @@ struct CmuxMobileApp: App {
         ClassicLeftovers.cleanUpIfDue()
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
+        // Predictive echo became off by default (2026-12-04): a stored "on" from before goes once,
+        // before the settings or a terminal read it.
+        CmuxMobilePreferences.migratePredictiveEchoDefault()
         #if !CMUX_MOBILE_PRODUCTION
         // Messages' own + menu and tapback art (ConversationSystemArt). Every shipping
         // build (Production, TestFlight/cmux INTERNAL, AppStore) carries no
@@ -98,7 +101,7 @@ struct CmuxMobileApp: App {
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
-                AgentChatGalleryRoot()
+                AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {

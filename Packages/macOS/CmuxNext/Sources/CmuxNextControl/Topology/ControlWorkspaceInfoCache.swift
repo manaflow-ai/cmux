@@ -58,8 +58,16 @@ public final class ControlWorkspaceInfoCache {
     /// Runs after an entry went stale: cached entries are not re-read by the
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
-    /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish.
-    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.onStale() }
+    /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish
+    /// through the same coalesced hop (``scheduleStaleHop()``).
+    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.scheduleStaleHop() }
+    /// A stale hop is queued and has not run yet: every entry, memo and chat title that goes stale
+    /// before it runs rides on it. One hop per stale mark queued K hops for one batch touching K
+    /// workspaces, and with a CLI read waiting each ran a whole publish (field hang d29608eff0: 2.1 to
+    /// 2.3 s of main thread, cmuxterm-hq#47571).
+    private nonisolated let hopPending = Mutex<Bool>(false)
+    /// Stale hops that ran (``onStale`` calls) since the cache was made (tests read the per-batch delta).
+    private(set) var staleHops = 0
     /// Workspaces a topology pass looked up, rebuilt or applied app facts
     /// to, since the cache was made (tests read the per-publish delta).
     private(set) var workspaceVisits = 0
@@ -110,8 +118,27 @@ public final class ControlWorkspaceInfoCache {
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
         // Runs synchronously inside the mutation; publish after it lands.
+        scheduleStaleHop()
+    }
+
+    /// Queues one main-actor hop that runs ``onStale``, unless one is queued and has not run: any
+    /// number of stale marks before it runs share it. Callable from any thread (tracking callbacks
+    /// run inside the mutation). The flag clears before `onStale` runs, so a mark made during or
+    /// after that publish queues the next hop.
+    nonisolated func scheduleStaleHop() {
+        let first = hopPending.withLock { pending in
+            defer { pending = true }
+            return !pending
+        }
+        guard first else { return }
         // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-        Task { @MainActor [weak self] in self?.onStale() }
+        Task { @MainActor [weak self] in self?.runStaleHop() }
+    }
+
+    private func runStaleHop() {
+        hopPending.withLock { $0 = false }
+        staleHops += 1
+        onStale()
     }
 
     private func forgetEntry(_ entry: Entry) {
@@ -324,8 +351,7 @@ public final class ControlWorkspaceInfoCache {
                 state.stale.insert(generation)
                 return true
             }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            if live { Task { @MainActor [weak self] in self?.onStale() } }
+            if live { self.scheduleStaleHop() }
         }
         memos[slot] = Memo(key: key, value: value, generation: generation)
         return value

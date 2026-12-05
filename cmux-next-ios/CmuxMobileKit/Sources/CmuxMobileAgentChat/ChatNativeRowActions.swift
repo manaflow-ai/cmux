@@ -99,6 +99,12 @@ enum ChatNativeRowActions {
                 }
             }
             return
+        case .worked(let line):
+            // The line opens and closes in place (its state is the row's, a stopped turn's open by default).
+            actions.hit = { hit in
+                if case .toggle(let key) = hit { toggleDisclosure(context.foldHold, key: key, in: disclosures) { disclosures.set(key, !line.open) } }
+            }
+            return
         default:
             break
         }

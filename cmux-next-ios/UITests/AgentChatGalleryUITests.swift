@@ -22,7 +22,8 @@ final class AgentChatGalleryUITests: XCTestCase {
     func testEveryState() {
         let env = ProcessInfo.processInfo.environment
         var ids = scenarioIDs().filter { !$0.hasPrefix("motion-") }
-        if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) }
+        // The Mac display-plan transcripts have their own tests (testMacPlanLight, testMacPlanDark) unless named here.
+        if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) } else { ids = ids.filter { !$0.hasPrefix("mac-") } }
         let sizes = list(env["CMUX_CHAT_GALLERY_SIZES"]) ?? ["default", "ax5"]
         let looks = list(env["CMUX_CHAT_GALLERY_LOOKS"]) ?? ["light", "dark"]
         XCTAssertFalse(ids.isEmpty, "the gallery lists its scenarios")
@@ -30,6 +31,49 @@ final class AgentChatGalleryUITests: XCTestCase {
             for look in looks {
                 XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
                 for id in ids { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
+    /// The Mac's display-plan transcripts (I55, `mac-*`), as the chat opens and with every "Worked
+    /// for" open, light and dark: the bottom of the chat, then a page at a time up to its top, for the
+    /// side-by-side with the Mac pane's captures of the same transcripts. Attachments are named
+    /// `macplan__<scenario>__<appearance>__p<page>` (page 0 is the bottom).
+    /// Light and dark run as two tests, so a launch that times out on a busy host costs one look's
+    /// frames, not both (an XCUIApplication launch failure ends its test).
+    @MainActor
+    func testMacPlanLight() { macPlan(looks: ["light"]) }
+
+    @MainActor
+    func testMacPlanDark() { macPlan(looks: ["dark"]) }
+
+    @MainActor
+    private func macPlan(looks: [String]) {
+        let env = ProcessInfo.processInfo.environment
+        var ids = scenarioIDs().filter { $0.hasPrefix("mac-") }
+        if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) }
+        XCTAssertFalse(ids.isEmpty, "the gallery lists the Mac display-plan transcripts")
+        for look in looks {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            for id in ids {
+                let app = launch(id, size: "default", look: look)
+                guard app.state == .runningForeground else { continue }
+                Thread.sleep(forTimeInterval: 0.6)
+                let chat = app.collectionViews.firstMatch
+                var seen: Data?
+                for page in 0..<14 {
+                    // The list's own pixels say whether the last drag moved it (the clock may not).
+                    let view = chat.exists ? chat.screenshot().pngRepresentation : nil
+                    if page > 0, view == seen { break }
+                    seen = view
+                    shot(app, "macplan__\(id)__\(look)__p\(page)")
+                    guard chat.exists else { break }
+                    // A slow drag of most of a page, so pages overlap and nothing flings past.
+                    chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+                        .press(forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)))
+                    Thread.sleep(forTimeInterval: 0.8)
+                }
+                app.terminate()
             }
         }
     }

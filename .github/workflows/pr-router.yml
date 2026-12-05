@@ -1069,7 +1069,11 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
-      - name: Mint the status token (routing App)
+      # The routing App is granted statuses: read only: asking it for statuses: write was refused with HTTP 422
+      # ("The level of access for permissions requested are not granted to this installation") on every visual
+      # head (cmux#44292, #62655, #73636), and that error led each job log. Its token is a read token here: the
+      # gate's reads use its hour, and the status post moves past its 403 to the next token.
+      - name: Mint the read token (routing App)
         id: route-token
         if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
         continue-on-error: true
@@ -1080,7 +1084,10 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-statuses: read
       - name: Post the verdict
         env:
           T_BOT: ${{ steps.bot-token.outputs.token }}
