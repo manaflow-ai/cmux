@@ -954,12 +954,14 @@ class TabManager: ObservableObject {
         selectedTerminalPanel?.searchState != nil ||
             focusedBrowserPanel?.searchState != nil ||
             focusedMarkdownPanel?.searchState != nil ||
-            focusedTextFilePreviewPanel?.isTextFindBarVisible == true
+            focusedTextFilePreviewPanel?.isTextFindBarVisible == true ||
+            focusedPDFFilePreviewPanel?.pdfSearchState != nil
     }
 
     var canUseSelectionForFind: Bool {
         selectedTerminalPanel?.hasSelection() == true ||
-            focusedTextFilePreviewPanel?.canUseSelectionForFind == true
+            focusedTextFilePreviewPanel?.canUseSelectionForFind == true ||
+            focusedPDFFilePreviewPanel?.canUsePDFSelectionForFind == true
     }
 
     @discardableResult
@@ -995,6 +997,10 @@ class TabManager: ObservableObject {
             markdownPanel.startFind()
             return markdownPanel.searchState != nil
         }
+        if let pdfPanel = focusedPDFFilePreviewPanel {
+            pdfPanel.startPDFFind()
+            return pdfPanel.pdfSearchState != nil
+        }
         guard let filePreviewPanel = focusedTextFilePreviewPanel else { return false }
         return filePreviewPanel.startFind()
     }
@@ -1015,6 +1021,7 @@ class TabManager: ObservableObject {
             return
         }
         focusedTextFilePreviewPanel?.useSelectionForFind()
+        focusedPDFFilePreviewPanel?.usePDFSelectionForFind()
     }
 
     func findNext() {
@@ -1032,6 +1039,7 @@ class TabManager: ObservableObject {
             return
         }
         focusedTextFilePreviewPanel?.findNext()
+        focusedPDFFilePreviewPanel?.findNextPDFMatch()
     }
 
     func findPrevious() {
@@ -1049,6 +1057,7 @@ class TabManager: ObservableObject {
             return
         }
         focusedTextFilePreviewPanel?.findPrevious()
+        focusedPDFFilePreviewPanel?.findPreviousPDFMatch()
     }
 
     @discardableResult
@@ -1192,6 +1201,7 @@ class TabManager: ObservableObject {
             return
         }
         focusedTextFilePreviewPanel?.hideFind()
+        focusedPDFFilePreviewPanel?.hidePDFFind()
     }
 
     func makeWorkspaceForCreation(
