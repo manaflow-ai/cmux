@@ -166,6 +166,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     var onPressChanged: (String?) -> Void = { _ in }
 
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.tabsKitLeadingCorner) private var leadingCorner
     /// A card dragged from its lifted context-menu preview to another slot.
     @State private var dragging: String?
     /// Select Tabs mode and its selection.
@@ -504,6 +505,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     private var selectControls: some View {
         let d = theme.metrics.overviewTopControl
         let y = layout.safeTop + 4 + d / 2
+        let leadingX = ToolbarLayout.topLeading(metrics: theme.metrics, rowY: y - d / 2, corner: leadingCorner)
         let keys = selection.keys(in: source.tabs.map(\.id))
         let links = source.links(for: keys)
         return ZStack(alignment: .topLeading) {
@@ -541,9 +543,10 @@ struct TabOverview<Source: TabsDataSource>: View {
             .padding(.horizontal, 6)
             .glassEffect(.regular.interactive(), in: .capsule)
             .fixedSize()
-            // Leading edge 20 pt in, whatever the group's width at this size.
-            .frame(width: layout.size.width - 40, alignment: .leading)
-            .position(x: layout.size.width / 2, y: y)
+            // Leading edge 20 pt in (past the iPad window controls' corner, as the page's Back),
+            // whatever the group's width at this size.
+            .frame(width: layout.size.width - 20 - leadingX, alignment: .leading)
+            .position(x: (leadingX + layout.size.width - 20) / 2, y: y)
             Button { endSelecting() } label: {
                 Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: d, height: d).contentShape(.circle)

@@ -1,7 +1,7 @@
 //! A host whose daemon never comes back ends once its agent is idle (`SpawnSpec::orphan_exit`),
 //! never while a controller is connected and never mid-turn: hosts outlive their daemon on
 //! purpose (an update, a crash, a restart, the app's Quit), but with nothing to adopt them they
-//! ran forever (Leo, 2026-10-30: "JUST FUCKING REMOVE THE FUCKING OLD DAMEMONS").
+//! ran forever (Leo, 2026-10-30: "Just remove the old damemons").
 
 use super::*;
 

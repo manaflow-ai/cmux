@@ -598,7 +598,7 @@ struct CloudMachineChangeStateTests {
 
     // MARK: The stage
 
-    /// Leo, 2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits". The
+    /// Leo, 2026-11-29: "man what is happening with cmux everything is lagging to absolute bits". The
     /// failed-machine words are read only for a machine whose record says failed: every sidebar pass asks every Cloud
     /// machine its stage, and a localized lookup each was a tenth of his 729-machine NIGHTLY's main thread.
     @Test func theFailureWordsAreReadOnlyForAFailedMachine() {
