@@ -33,12 +33,12 @@ public final class CloudAgentCredentialRefresher {
     public typealias Read = @MainActor (_ connectionID: String) async throws -> CloudAgentCredential
 
     /// How long before an agent's token expires a fresh one is pushed.
-    public static let lead: Duration = .seconds(600)
+    public nonisolated static let lead: Duration = .seconds(600)
     /// How long after a failed read or push it is tried again.
-    public static let retry: Duration = .seconds(60)
+    public nonisolated static let retry: Duration = .seconds(60)
     /// How long past its token's expiry an agent no push reached is still tried (a Mac that slept,
     /// a machine that was down); then it is dropped, as its chat no longer runs on that token.
-    public static let giveUp: Duration = .seconds(86_400)
+    public nonisolated static let giveUp: Duration = .seconds(86_400)
 
     private struct Agent {
         let instance: String?

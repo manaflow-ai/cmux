@@ -25,7 +25,7 @@ type Env = Record<string, string | undefined>;
 
 function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore } {
   const o = optionsFromEnv({ ...env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
-  const client = new CloudClient({ baseUrl: o.baseUrl, token: o.token, team: o.team });
+  const client = new CloudClient({ baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space });
   return {
     client,
     registry: new MoveRegistry(movePaths(o.statePath).registry),
