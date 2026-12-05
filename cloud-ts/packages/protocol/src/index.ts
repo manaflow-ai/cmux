@@ -253,6 +253,8 @@ export type ThreadInfo = {
   createdBy?: string | null;
   projectId?: string | null;
   effort?: Effort | null;
+  /** The environment applied at the start (the hosted backend names it; id and name only, never its values). */
+  environment?: { id: string; name: string } | null;
   mode?: PermissionMode | null;
   repo?: RepoRef | null;
   cwd?: string | null;
