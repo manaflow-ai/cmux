@@ -143,11 +143,15 @@ final class ChatSteadyHeights {
             sizers[key] = cell
         }
         if abs(cell.bounds.width - width) > 0.5 { cell.frame = CGRect(x: 0, y: 0, width: width, height: cell.bounds.height) }
-        let keepsState = row.keepsViewState
+        // Each measure builds the row's views new, never updates the sizer's last row in place:
+        // updated in place, a tool group whose next call starts came back at its height without
+        // the live line, 34 pt short, and went into the list at that (the scroll bench,
+        // 2026-12-05; a second fitting pass in the same turn returned the same short height).
+        let identity = measures
         cell.contentConfiguration = UIHostingConfiguration {
             ChatRowTop {
                 ChatRowView(row: row, context: context)
-                    .id(keepsState ? row.id : "reused")
+                    .id(identity)
             }
             // Measured as it rests: nothing here animates in.
             .transaction { $0.disablesAnimations = true }
@@ -162,17 +166,7 @@ final class ChatSteadyHeights {
                 CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         }
-        var size = fit()
-        // A row that gains a view since the sizer's last measure of its kind (a tool group whose
-        // next call starts: its live line) came back at its height without it, 34 pt short, and
-        // went in at that; measured again it is right (the scroll bench, 2026-12-05). The sizer
-        // is asked until two passes agree.
-        for _ in 0..<2 {
-            let again = fit()
-            if abs(again.height - size.height) < 0.5 { break }
-            ChatPerfSignal.count("chat.sizerSecondPass")
-            size = again
-        }
+        let size = fit()
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
         releaseSizersWhenIdle()
