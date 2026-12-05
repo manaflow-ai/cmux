@@ -173,11 +173,6 @@ lines and variables, any breadcrumb that is not the app's). Same audience gate a
   no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
   the same three types before `appStoreDefaultOn` is turned on (App Store reports are off until the person shares).
 
-## Adding a field
-
-Edit the kind's catalog (`contract/telemetry/<kind>.json`) and emit it; the backend refuses a key the catalog does not
-list. Nothing else in the contract changes.
-
 ## Resources
 
 `CmuxMobileResources` (`CmuxMobileKit`) emits three kinds, started once from `CmuxMobileApp.init`. Nothing runs in the
@@ -299,3 +294,8 @@ A request that ends because the person left (a cancellation) records nothing. Th
 sample (`PhoneSurfaceLatency`, read from the link at most every 5 s); the network is the recorder's. The pure parts
 (`RPCLedger`, `TerminalLatencyMeter`, `StreamQualityTracker`) take an injected clock and a reporter over a recorder the
 test scripts.
+
+## Adding a field
+
+Edit the kind's catalog (`contract/telemetry/<kind>.json`) and emit it; the backend refuses a key the catalog does not
+list. Nothing else in the contract changes.
