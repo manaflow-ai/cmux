@@ -43,6 +43,50 @@ struct AgentHookNotificationPolicyTests {
         #expect(emptyFallback.isFallback == true)
     }
 
+    @Test(arguments: [
+        "No open test failures remain.",
+        "No open test failures remain. The QA failures I hit were fixed and re-verified.",
+        "Finished without errors.",
+        "The build error is now fixed.",
+    ])
+    func successMentioningFailuresIsNotAnError(_ message: String) {
+        #expect(classify(message).status != .error)
+    }
+
+    @Test(arguments: [
+        "Build failed: exit 1",
+        "2 tests failed, no retries left.",
+        "No tests ran because the build failed.",
+        "TypeError: cannot read properties of undefined",
+        "2 tests failed and I fixed one",
+        "Command exited with code 0 but tests failed.",
+    ])
+    func realFailureIsStillAnError(_ message: String) {
+        #expect(classify(message).status == .error)
+    }
+
+    @Test func failureSignalAndCompletionCueStillWin() {
+        let signaled = AgentHookNotificationClassifier.classify(
+            displayName: "Grok",
+            signal: "error",
+            message: "No open test failures remain.",
+            isFallback: false
+        )
+        #expect(signaled.status == .error)
+
+        let signaledFixed = AgentHookNotificationClassifier.classify(
+            displayName: "Grok",
+            signal: "error",
+            message: "The issue is now fixed.",
+            isFallback: false
+        )
+        #expect(signaledFixed.status == .error)
+
+        let done = classify("Done. No errors, all tests pass.")
+        #expect(done.status == .idle)
+        #expect(done.notifyCategory == .turnComplete)
+    }
+
     @Test func dedupeFingerprintTable() {
         let first = fingerprint(status: .needsInput, body: "waiting for input")
         let same = fingerprint(status: .needsInput, body: "waiting for input")
