@@ -228,6 +228,7 @@ export class Bridge {
           this.bindThread(s as Session, thread);
           return this.replay(s as Session, from);
         },
+        announce: (s) => this.announce(s as Session),
         // A moved chat's login is the local chat's own connection, read as a start reads it.
         login: (key, agent, model) => this.logins.forStart(key, agent, model),
       },
