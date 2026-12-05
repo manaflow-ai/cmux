@@ -65,7 +65,7 @@ public final class NewChatPicker {
 
     /// The start the first message runs with (``AgentNewChatChoices/start(_:)``): nothing of the
     /// phone's when nothing was picked.
-    public var start: AgentChatStart { choices?.start(picks) ?? picks }
+    public var chatStart: AgentChatStart { choices?.start(picks) ?? picks }
 
     /// A pick (`setModel`, `setMode`, `setConfigOption`); false for any other intent, or before the
     /// Mac's choices showed (there is nothing to pick from).

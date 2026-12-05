@@ -245,7 +245,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             setPhase(.starting)
             let result: AppTabStartResult
             do {
-                result = try await hooks.startWith(homeConfirmed, picker?.start ?? AgentChatStart())
+                result = try await hooks.startWith(homeConfirmed, picker?.chatStart ?? AgentChatStart())
             } catch {
                 startLog.error("start refused: \(UserFacingError.message(error), privacy: .public)")
                 giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
