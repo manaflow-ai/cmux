@@ -40,6 +40,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
         let dock = try terminalDock(app, "terminal-reconnect-\(look)")
         let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the quiet bound\n\(app.debugDescription)")
+        pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "terminal-reconnect-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "terminal reconnect \(look)")
         // VoiceOver reads the line's words: with a button the banner is a container, so the words
@@ -64,6 +65,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
         let dock = try terminalDock(app, "terminal-offline-\(look)")
         let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the offline line shows\n\(app.debugDescription)")
+        pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "terminal-offline-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "terminal offline \(look)")
         XCTAssertTrue(app.staticTexts["Demo Mac is offline"].firstMatch.exists, "\(look): in plain words")
@@ -86,6 +88,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
         let dock = try agentDock(app, "agent-connection-\(look)")
         let line = app.descendants(matching: .any)["agentChat.connectionLine"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the chat's connection line shows past the quiet bound\n\(app.debugDescription)")
+        pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "agent-connection-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "agent connection \(look)")
         XCTAssertTrue(gone(line, within: 20), "\(look): the line goes once the Mac is back")
