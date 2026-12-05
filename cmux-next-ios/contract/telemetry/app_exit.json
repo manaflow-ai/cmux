@@ -17,7 +17,9 @@
         "abnormal",
         "unknown_unclean",
         "os_update",
-        "app_update"
+        "app_update",
+        "cpu_limit",
+        "locked_file"
       ]
     },
     "source": {
@@ -38,6 +40,9 @@
     },
     "prev_version": {
       "type": "code"
+    },
+    "count": {
+      "type": "number"
     }
   }
 }

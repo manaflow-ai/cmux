@@ -31,6 +31,7 @@ let package = Package(
         .library(name: "CmuxMobileRealtime", targets: ["CmuxMobileRealtime"]),
         .library(name: "CmuxMobileNotifications", targets: ["CmuxMobileNotifications"]),
         .library(name: "CmuxMobileScreenSharing", targets: ["CmuxMobileScreenSharing"]),
+        .library(name: "CmuxMobileResources", targets: ["CmuxMobileResources"]),
     ],
     dependencies: [
         .package(path: "../../Packages/Shared/CmuxEgress"),
@@ -45,6 +46,8 @@ let package = Package(
         // The iPhone's telemetry uplink: disk outbox, upload to the mobile API (docs/OBSERVABILITY.md).
         .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
+        // The record shape and the one `submit` every observability lane writes to (docs/OBSERVABILITY.md).
+        .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
         // Safari-style tabs (workspaces) and the Messages-style conversation (Chief).
         .package(path: "../../Packages/iOS/CmuxTabsKit"),
@@ -267,6 +270,14 @@ let package = Package(
                 .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             ]
         ),
+        // Memory, thermal, power and disk samples, the unclean-exit sentinel and MetricKit's daily aggregates, as
+        // telemetry records (docs/OBSERVABILITY.md, "Resources"). Foundation only; MetricKit and UIKit sit behind
+        // `#if os(iOS)`. Not in the Linux projection: the uplink package imports `os`.
+        .target(name: "CmuxMobileResources", dependencies: [.product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
+        .testTarget(name: "CmuxMobileResourcesTests", dependencies: [
+            "CmuxMobileResources",
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
+        ]),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [

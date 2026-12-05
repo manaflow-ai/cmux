@@ -232,6 +232,8 @@ targets:
       - package: CmuxMobileKit
         product: CmuxMobileModel
       - package: CmuxMobileKit
+        product: CmuxMobileResources
+      - package: CmuxMobileKit
         product: CmuxMobileTerminal
       - package: CmuxMobileKit
         product: CmuxMobileVoice
