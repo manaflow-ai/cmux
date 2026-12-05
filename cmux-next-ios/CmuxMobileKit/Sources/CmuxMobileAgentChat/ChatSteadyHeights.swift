@@ -130,8 +130,8 @@ final class ChatSteadyHeights {
     /// Rows measured on the main thread, and the time it took (the dashboard's counters).
     private(set) var measures = 0
     #if DEBUG
-    /// The scroll bench compares ways of measuring (each costs a measure): off outside it.
-    static let probes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PROBE"] == "1"
+    /// The scroll bench keeps each row's last noted heights.
+    static let probes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1"
     #endif
 
     func attach(to view: UIView) {
@@ -157,15 +157,11 @@ final class ChatSteadyHeights {
             sizers[key] = cell
         }
         if abs(cell.bounds.width - width) > 0.5 { cell.frame = CGRect(x: 0, y: 0, width: width, height: cell.bounds.height) }
-        // Each measure builds the row's views new, never updates the sizer's last row in place:
-        // updated in place, a tool group whose next call starts came back at its height without
-        // the live line, 34 pt short, and went into the list at that (the scroll bench,
-        // 2026-12-05; a second fitting pass in the same turn returned the same short height).
-        let identity = measures
+        let keepsState = row.keepsViewState
         cell.contentConfiguration = UIHostingConfiguration {
             ChatRowTop {
                 ChatRowView(row: row, context: context)
-                    .id(identity)
+                    .id(keepsState ? row.id : "reused")
             }
             // Measured as it rests: nothing here animates in.
             .transaction { $0.disablesAnimations = true }
@@ -181,21 +177,6 @@ final class ChatSteadyHeights {
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         }
         let size = fit()
-        #if DEBUG
-        if Self.probes {
-            // Which way of asking returns the row's real height when the first pass is stale.
-            let config = cell.contentConfiguration
-            cell.contentConfiguration = config
-            let sameAgain = fit().height
-            let controller = UIHostingController(rootView: ChatRowTop { ChatRowView(row: row, context: context) })
-            let alone = controller.sizeThatFits(in: CGSize(width: width - 40, height: .greatestFiniteMagnitude)).height
-            CATransaction.flush()
-            let flushed = fit().height
-            if abs(sameAgain - size.height) > 0.5 || abs(alone - size.height) > 0.5 || abs(flushed - size.height) > 0.5 {
-                ChatPerfSignal.event("chat.sizerProbe", "\(row.id.prefix(12))|first \(size.height)|sameAgain \(sameAgain)|alone \(alone)|flushed \(flushed)")
-            }
-        }
-        #endif
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
         releaseSizersWhenIdle()
