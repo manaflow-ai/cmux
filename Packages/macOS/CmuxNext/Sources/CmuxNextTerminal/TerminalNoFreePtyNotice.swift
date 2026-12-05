@@ -18,7 +18,7 @@ struct PtyTableUsage: Equatable {
     }
 
     /// `ttys` and three or more digits: the legacy `ttys0`..`ttysf` nodes do not count against the limit.
-    static func isPtyNode(_ name: String) -> Bool {
+    nonisolated static func isPtyNode(_ name: String) -> Bool {
         guard name.hasPrefix("ttys") else { return false }
         let digits = name.dropFirst(4)
         return digits.count >= 3 && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber)
