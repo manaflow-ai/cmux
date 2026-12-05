@@ -24,6 +24,12 @@ export const MARKDOWN_EDITED_OP = "cmux.markdown.edited";
 export const MARKDOWN_FLUSH_OP = "cmux.markdown.flush";
 /** Host to page: selection `{text, startLine?, endLine?}`, or null (viewer comment, viewer-comments-DESIGN.md). */
 export const MARKDOWN_SELECTION_OP = "cmux.markdown.selection";
+/** Page to host: `{change}`, a change to one of the page's annotations (`{op: "put", annotation}`,
+ *  `{op: "remove", id}`, `{op: "send", annotation}`) for the chat that holds it, a new one for the chat
+ *  that opened the file. */
+export const MARKDOWN_ANNOTATE_OP = "cmux.markdown.annotate";
+/** Host to page: `{annotations}`, the chats' annotations made in the shown file, at once and after each change. */
+export const MARKDOWN_ANNOTATIONS_STREAM = "cmux.markdown.annotations";
 /** Page to host: `{path, id}` deletes one viewer comment; the host re-sends the list. */
 export const MARKDOWN_DELETE_COMMENT_OP = "cmux.markdown.deleteComment";
 export const MARKDOWN_OPEN_LINK_OP = "cmux.markdown.openLink";
