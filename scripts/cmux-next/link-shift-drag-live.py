@@ -349,7 +349,7 @@ def geometry(tab):
     if page_index is None:
         return None
     rects = page_eval(tab, "Object.fromEntries(['link','blocked','custom','lib','pic','text','urltext','zone','sortA','pdnd'].map(i => {"
-                           "const r = document.getElementById(i).getBoundingClientRect(); return [i, [r.left + 8, r.top + r.height / 2, r.width]]; }))") or {}
+                           "const r = document.getElementById(i).getBoundingClientRect(); return [i, [r.left + (i === 'zone' ? r.width / 2 : 8), r.top + r.height / 2, r.width]]; }))") or {}
     el = {k: (v[0] + off[0], v[1] + off[1]) for k, v in rects.items()}
     others = [c for i, c in enumerate(cells) if i != page_index]
     return {"bounds": b, "panes": cells, "page": cells[page_index], "terminal": others[0], "off": off, "el": el}
@@ -371,6 +371,20 @@ def page_log(tab):
     return {"count": len(rows), "signature": [list(k) for k in sig],
             "zone_dropped": page_eval(tab, "document.getElementById('zone').dataset.dropped || ''"),
             "lib_moved": page_eval(tab, "document.getElementById('lib').dataset.moved || ''")}
+
+
+def triple_click(p):
+    """A real triple click: it selects the paragraph under `p` as a person does (a script's selection gave Chromium
+    no text drag: 2026-12-04 runs, the URL and text selection cases logged no page event)."""
+    mouse(5, *p)
+    for n in (1, 2, 3):
+        for kind in (1, 2):
+            e = cg.CGEventCreateMouseEvent(None, kind, P(*p), 0)
+            cg.CGEventSetIntegerValueField(e, 1, n)  # kCGMouseEventClickState
+            cg.CGEventPost(0, e)
+            cg.CFRelease(e)
+            time.sleep(0.03)  # sleep-ok: a real click's press and release
+    time.sleep(0.6)  # sleep-ok: past the double-click interval, so the next press starts a drag, not a 4th click
 
 
 def select(tab, element):
@@ -416,7 +430,7 @@ def run_case(name, plan, expect):
             select(tab, plan["select"])
         reset_log(tab)
         if plan.get("select"):
-            select(tab, plan["select"])
+            triple_click(src)
         to = {"terminal": term_pane, "page": page_pane}[plan.get("pane", "terminal")]
         dest = plan.get("point") and plan["point"](g) or (edge(to, plan.get("side", "right")) if plan.get("side") != "zone" else g["el"]["zone"])
         mid = (src[0] + 60, src[1] + 40)
