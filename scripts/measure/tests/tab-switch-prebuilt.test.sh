@@ -10,8 +10,6 @@ app="$tmp/cmux DEV tab rerender.app"
 sha=0123456789abcdef0123456789abcdef01234567
 mkdir -p "$repo/scripts/measure" "$tmp/bin" "$tmp/home" "$app/Contents/MacOS"
 cp "$here/../tab-switch.sh" "$repo/scripts/measure/tab-switch.sh"
-# tab-switch.sh sources it (#66919, measure_remove_scratch).
-cp "$here/../remove-scratch.sh" "$repo/scripts/measure/remove-scratch.sh"
 git_fixture_init "$repo"
 python3 - "$app" "$sha" <<'PY'
 import pathlib, plistlib, sys
