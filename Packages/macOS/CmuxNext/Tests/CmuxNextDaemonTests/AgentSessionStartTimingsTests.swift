@@ -39,4 +39,15 @@ struct AgentSessionStartTimingsTests {
         #expect(AgentSessionAttachClient.machineTimings(timings) ==
             "session_new 5200 ms, total 9000 ms, agent_home 2900 ms, acpmux_started no, session_new_warm no")
     }
+
+    /// acpmux's create phases inside `session_new` reach the stages answer as `session_new_<phase>`, so a warm start's
+    /// slow `session_new` names its phase (goal `cloud-instant-start`, the 2026-11-29T21:37Z row).
+    @Test func theCreatePhasesInsideSessionNewReadForTheStagesAnswer() throws {
+        let data = Data(#"{"session_new": 7532, "session_new_claim": 4, "session_new_spawn": 7100, "session_new_warm": true}"#.utf8)
+        let timings = try JSONSerialization.jsonObject(with: data)
+        #expect(AgentSessionAttachClient.machinePhases(timings) ==
+            ["session_new": 7532, "session_new_claim": 4, "session_new_spawn": 7100, "session_new_warm": 1])
+        #expect(AgentSessionAttachClient.machineTimings(timings) ==
+            "session_new 7532 ms, session_new_claim 4 ms, session_new_spawn 7100 ms, session_new_warm yes")
+    }
 }
