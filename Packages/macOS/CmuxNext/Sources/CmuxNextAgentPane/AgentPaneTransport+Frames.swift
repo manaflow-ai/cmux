@@ -350,11 +350,24 @@ extension AgentPaneTransport {
     }
 
     /// The main actor's part of one frame: small values only (the frame stays in its box).
+    /// cmux#74936: `_acpmux/permission_respond` with non-empty `answers` for a permission the daemon
+    /// sent this pane as a question (never a folder trust or chat move card) is the person's reply,
+    /// like a Send (cmux-agent-pane-policy `Facts::question_answer`).
+    private func isQuestionAnswer(_ facts: Facts, _ box: FrameBox) -> Bool {
+        guard facts.method == "_acpmux/permission_respond", let permission = box.param("permissionId"),
+              permissionOptions.questionKeys(permissionId: permission) != nil else { return false }
+        return box.withParam("answers") { ($0 as? [String: Any]).map { !$0.isEmpty } ?? false }
+    }
+
     private func decide(_ facts: Facts, _ box: FrameBox, connection id: Int, socket: AcpmuxPaneSocket, ids: AcpmuxRequestIds) async -> Step {
         // The pane reconnected while the frame was read off the main actor: it goes nowhere, and it
         // spends nothing, so the person's send ticket it names stays for the prompt on the next
         // connection (``AgentPaneUserGestures/carrySendTickets(to:)``).
         guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+        // The check reports a question's answer (`question_answer`), but the app links a prebuilt
+        // FFI that may predate that fact: the same rule is read here too, so it holds either way.
+        var facts = facts
+        facts.questionAnswer = facts.questionAnswer || isQuestionAnswer(facts, box)
         // A start or open while a Sandboxed send runs is refused before it spends the gesture or
         // leaves a start credit (the count below still decides).
         if socket.refusesPageFrame(method: facts.method) {
