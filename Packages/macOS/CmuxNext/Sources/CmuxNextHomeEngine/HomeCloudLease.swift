@@ -142,12 +142,10 @@ public final class HomeCloudLease {
             let token = try await tokens.accessToken(forceRefresh: forceRefresh)
             try Task.checkCancellation()
             // The token must be the account asked for: the user may have switched while it was read.
-            let check = try? HomeRules.call("cloud.lease_check", LeaseCheckRequest(
-                token: token, expectedUserId: expectedUserID, apiBaseUrl: apiBaseURL.absoluteString, nowMs: Self.nowMs(Date()))) as LeaseCheck
-            guard let check, check.kind != "noOrigin" else { throw Refusal.noOrigin }
-            guard check.kind == "lease", let origin = check.origin, let subject = check.subject, let expiresAt = check.expiresAt else {
-                throw Refusal.otherAccount
-            }
+            let check = try? HomeRules.call("cloud.lease_check", HomeRules.CloudLeaseCheckRequest(
+                token: token, expectedUserId: expectedUserID, apiBaseUrl: apiBaseURL.absoluteString, nowMs: Self.nowMs(Date()))) as HomeRules.CloudLeaseCheckReply
+            guard let check, check != .noOrigin else { throw Refusal.noOrigin }
+            guard case let .lease(origin, subject, expiresAt) = check else { throw Refusal.otherAccount }
             _ = try await sessions.setSession(CloudSessionSetRequest(apiBaseURL: origin, accessToken: token, expiresAt: expiresAt,
                                                                      clientVersion: clientVersion))
             return .leased(subject: subject, expiresAt: expiresAt)
@@ -186,8 +184,8 @@ public final class HomeCloudLease {
     /// An IPv6 host (a tailnet `fd7a:115c:a1e0::/48` address) keeps its brackets.
     /// The rule is cmux-home-rules' `cloud.origin`.
     public nonisolated static func origin(_ url: URL) -> String? {
-        let reply = try? HomeRules.call("cloud.origin", ["url": url.absoluteString]) as OriginReply
-        return reply?.origin
+        let reply = try? HomeRules.call("cloud.origin", ["url": url.absoluteString]) as [String: String?]
+        return reply?["origin"] ?? nil
     }
 
     /// The `exp` claim of a JWT access token, as Unix milliseconds. Read
@@ -195,8 +193,7 @@ public final class HomeCloudLease {
     /// A claim that is not finite, or later than 30 days from `now`, reads
     /// as missing (the lease then uses `fallbackExpiry`); `cloud.jwt_claims`.
     public nonisolated static func expiry(ofJWT token: String, now: Date = Date()) -> UInt64? {
-        let reply = try? HomeRules.call("cloud.jwt_claims", ClaimsRequest(token: token, nowMs: nowMs(now))) as ClaimsReply
-        return reply?.expiresAt
+        claims(token, now: now)?.expiresAt
     }
 
     /// A token without a readable `exp` is leased for five minutes, so the
@@ -205,26 +202,9 @@ public final class HomeCloudLease {
         UInt64((now.timeIntervalSince1970 + 300) * 1000)
     }
 
+    nonisolated private static func claims(_ token: String, now: Date) -> HomeRules.CloudJWTClaimsReply? {
+        try? HomeRules.call("cloud.jwt_claims", HomeRules.CloudJWTClaimsRequest(token: token, nowMs: nowMs(now)))
+    }
+
     nonisolated private static func nowMs(_ now: Date) -> Double { now.timeIntervalSince1970 * 1000 }
-
-    private nonisolated struct LeaseCheckRequest: Encodable {
-        let token: String, expectedUserId: String, apiBaseUrl: String, nowMs: Double
-    }
-
-    private nonisolated struct LeaseCheck: Decodable {
-        let kind: String
-        let origin: String?, subject: String?, expiresAt: UInt64?
-    }
-
-    private nonisolated struct ClaimsRequest: Encodable {
-        let token: String, nowMs: Double
-    }
-
-    private nonisolated struct ClaimsReply: Decodable {
-        let expiresAt: UInt64?
-    }
-
-    private nonisolated struct OriginReply: Decodable {
-        let origin: String?
-    }
 }
