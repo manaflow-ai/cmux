@@ -230,6 +230,9 @@ pub(super) fn run(
         return super::failure("try.no_app", &text, global.output);
     }
     let side = job.side.as_str();
+    if action == Action::Run && !dry_run {
+        super::side::reap_expired_best_effort();
+    }
     let mut process = Process::new("python3");
     process.args(engine_args(action, &job, &from, dry_run, pick)).current_dir(&job.repo);
     if let Some(path) =
@@ -280,6 +283,7 @@ pub(super) fn run(
         }
         Action::Run if code == NEEDS_BUILD => needs_build(global, &job, &result),
         Action::Run if code == 0 && !result.is_null() => {
+            super::side::spawn_watchdog(side);
             // The golden copy the engine took (`from` in its result), which `--pick` may have moved off the NIGHTLY.
             let from = result.get_str("from").map_or_else(|| from.clone(), PathBuf::from);
             let text = running(&result, &from, tree_arg);
