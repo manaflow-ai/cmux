@@ -296,6 +296,34 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   return entry;
 }
 
+/**
+ * Builds, a few rows at a time, the search text a search of this state would build on its first
+ * key: each searchable row's own fields and its value's text. Each call to the returned step
+ * prepares up to `rows` more rows and says whether any are left. Rows already prepared cost a
+ * cache lookup, so running it again for a new state only formats the values that changed.
+ */
+export function searchTextPreparation({
+  valueOf,
+  devBuild = false,
+  scope = "user",
+  revision = 0,
+}: Omit<ListFilter, "query" | "within">): (rows: number) => boolean {
+  const context = { scope, revision };
+  const searchable = visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
+    groups.flatMap((group) => group.rows.filter((row) => !UNLISTED.has(row.key))),
+  );
+  let next = 0;
+  return (rows) => {
+    const end = Math.min(searchable.length, next + rows);
+    for (; next < end; next += 1) {
+      const row = searchable[next]!;
+      staticSearchFields(row);
+      valueEntry(row, valueOf(row.key), context);
+    }
+    return next < searchable.length;
+  };
+}
+
 function matchWordScore(words: readonly string[], term: string, exactScore: number, prefixScore: number): number {
   let best = 0;
   for (const word of words) {
