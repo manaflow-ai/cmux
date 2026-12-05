@@ -67,7 +67,7 @@ class NewestOfWorkflowTests(unittest.TestCase):
 
     PATH = ".github/workflows/cmux-next-tab-switch.yml"
 
-    def run(self, **over):
+    def tab_run(self, **over):
         r = {
             "id": 47496884625, "status": "queued", "run_attempt": 1, "event": "push",
             "head_branch": "feat-cmux-next", "head_sha": "ba3166b796", "name": "cmux-next tab switch (advisory)",
@@ -78,16 +78,16 @@ class NewestOfWorkflowTests(unittest.TestCase):
         return r
 
     def test_newest_run_of_a_workflow_is_kept_when_the_tip_moved(self):
-        r = self.run()
-        other = self.run(id=r["id"] + 9, path=".github/workflows/cmux-next.yml", created_at="2026-12-05T08:15:00Z")
+        r = self.tab_run()
+        other = self.tab_run(id=r["id"] + 9, path=".github/workflows/cmux-next.yml", created_at="2026-12-05T08:15:00Z")
         self.assertEqual(shed.verdict(r, "manaflow-ai/cmux", {"feat-cmux-next": "newer-tip"},
                                       newest=shed.newest_base_runs([r, other])), "keep:newest-of-workflow")
         picks, _ = shed.plan([r, other], "manaflow-ai/cmux", {"feat-cmux-next": "newer-tip"}, 10)
         self.assertNotIn(r["id"], [p["id"] for p, _ in picks])
 
     def test_older_run_behind_a_newer_run_of_its_workflow_is_shed(self):
-        r = self.run()
-        later = self.run(id=r["id"] + 1, head_sha="c0ffee", created_at="2026-12-05T08:15:00Z")
+        r = self.tab_run()
+        later = self.tab_run(id=r["id"] + 1, head_sha="c0ffee", created_at="2026-12-05T08:15:00Z")
         picks, _ = shed.plan([r, later], "manaflow-ai/cmux", {"feat-cmux-next": "c0ffee"}, 10)
         self.assertEqual([(p["id"], why) for p, why in picks], [(r["id"], "superseded-base")])
 
