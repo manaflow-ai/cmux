@@ -381,6 +381,7 @@
         "CmuxNextErrorJournal",
         "CmuxNextFavicons",
         "CmuxNextFeedClient",
+        "CmuxNextFeedback",
         "CmuxNextFiles",
         "CmuxNextFilesUI",
         "CmuxNextFloating",
@@ -1441,6 +1442,27 @@
         "CmuxNextWakeups"
       ],
       "packages": []
+    },
+    "CmuxNextFeedback": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFeedback",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextIcons"
+      ],
+      "packages": [
+        "CmuxEgress"
+      ]
+    },
+    "CmuxNextFeedbackTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextFeedbackTests",
+      "targets": [
+        "CmuxNextFeedback"
+      ],
+      "packages": [],
+      "reads": []
     },
     "CmuxNextFileGrid": {
       "kind": "regular",

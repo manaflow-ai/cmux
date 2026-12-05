@@ -2104,6 +2104,10 @@ name = "swift:CmuxNextFeedClient"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedClient/**"]
 
 [[unit]]
+name = "swift:CmuxNextFeedback"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/**"]
+
+[[unit]]
 name = "swift:CmuxNextFileGrid"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFileGrid/**"]
 

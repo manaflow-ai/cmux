@@ -39,7 +39,11 @@ enum SettingsHandlers {
         registry.bind("palette.toggleSetting", run: { invocation in try toggleSetting(invocation, context) })
         registry.bind("browser.defaultEngine.chromium", run: { _ in try setDefaultEngine(.chromium, context) })
         registry.bind("browser.defaultEngine.webkit", run: { _ in try setDefaultEngine(.webkit, context) })
-        registry.bind("sendFeedback", run: { _ in try context.open(StaticURL.feedback.url) })
+        // Help > Send Feedback: cmux Classic's composer (email, message, images), posted to cmux.com's feedback route.
+        registry.bindEffect("sendFeedback", effect: { [weak services = context.services] _ in
+            if let services { SendFeedbackPresenter.present(services) }
+            return .done
+        })
         registry.bind("help.showCrashLogs", run: { _ in context.services.crashRecovery.showCrashLogs() })
         // The menu bar menu's and the Help menu's community and support links (user 2026-10-27).
         let links: [(ActionID, StaticURL)] = [("help.troubleshooting", .support), ("help.discord", .discord), ("help.followOnX", .x), ("help.github", .github)]
