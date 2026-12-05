@@ -121,11 +121,29 @@ struct AcpmuxRecords {
             guard let promptID = msg["promptId"]?.stringValue else { return [] }
             // acpmux's inbox notice is no queued prompt of the person's (Leo, 2026-11-05: "Why is the
             // thing still queued? ... don't show these kinds of things"): it goes in by itself.
-            if msg["_meta"]?["provenance"]?["kind"]?.stringValue == "inbox_notice" { return [] }
+            // Nor is acpmux's own next attempt at a cut turn (`auto_resume`; a restart queues it
+            // first): its words are for the agent, and the Mac draws it apart from the person's
+            // prompts (direct/queue.ts `ACPMUX_KINDS`). It runs as the turn it continues.
+            let origin = msg["_meta"]?["provenance"]?["kind"]?.stringValue
+            if origin == "inbox_notice" || origin == "auto_resume" { return [] }
             return [.queued(text: msg["text"]?.stringValue ?? "", promptId: promptID, position: Int(msg["position"]?.numberValue ?? 0))]
-        case "dequeued":
+        case "dequeued",
+             // Taken out of the queue without running (the X, a withdrawn agent message, a Stop's
+             // drop: hub/queue.rs `removed_record`), or a guest's prompt the owner declined
+             // (hub/queue_approve.rs): its row goes, as the Mac's does (direct.ts). Until these
+             // were read, a removed prompt stayed "Queued" here for good.
+             "queue_removed", "queue_declined":
             guard let promptID = msg["promptId"]?.stringValue else { return [] }
             return [.dequeued(promptId: promptID)]
+        case "steer_withdrawn":
+            // A steer taken back before the agent read it (hub/steer_end.rs): its bubble goes.
+            guard let promptID = msg["promptId"]?.stringValue else { return [] }
+            return [.steerWithdrawn(promptId: promptID)]
+        case "message_superseded":
+            // The harness retried its model request and sent the message again under a new id
+            // (hub/stream.rs, written before the new message's first chunk): the old row goes.
+            guard let old = msg["oldMessageId"]?.stringValue, !old.isEmpty else { return [] }
+            return [.messageSuperseded(messageId: old)]
         case "queue_updated":
             guard let promptID = msg["promptId"]?.stringValue else { return [] }
             return [.queueUpdated(promptId: promptID, text: msg["text"]?.stringValue ?? "")]
