@@ -3577,6 +3577,16 @@
       "title" : "Tint with Desktop Wallpaper",
       "type" : "boolean"
     },
+    "browser.addressBarLayout" : {
+      "default" : "separate",
+      "description" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.",
+      "enum" : [
+        "separate",
+        "compact"
+      ],
+      "title" : "Search Bar Layout",
+      "type" : "string"
+    },
     "browser.agentMouse.maxMoveMs" : {
       "default" : 350,
       "description" : "The longest time one agent pointer move takes with human motion. Short moves take less.",
@@ -4190,16 +4200,6 @@
       "description" : "Auto runs a new chat on this Mac when it has room, else on a Cloud machine.",
       "title" : "Auto Places Chats in Cloud",
       "type" : "boolean"
-    },
-    "cloud.backend" : {
-      "default" : "v1",
-      "description" : "Which Cloud new Cloud chats start on. Cloud v2 is experimental.",
-      "enum" : [
-        "v1",
-        "v2"
-      ],
-      "title" : "Cloud Backend",
-      "type" : "string"
     },
     "cloud.defaultImage" : {
       "default" : "auto",

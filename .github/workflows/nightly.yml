@@ -1040,12 +1040,25 @@ jobs:
         run: bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
       - &checkout-build-ref
         name: Checkout build ref
+        id: checkout-build-ref
         if: steps.nightly-source.outputs.ok != 'true'
+        # A failed checkout gets one clean retry below: on 2026-12-05 an xfs stall on the runner work disk made git
+        # exit 128 ("unable to write new index file") in the nightly App Store shelf job.
+        continue-on-error: true
         uses: *a-checkout
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
+      - &checkout-build-ref-retry
+        name: Checkout build ref (once more, in a clean tree)
+        if: steps.checkout-build-ref.outcome == 'failure'
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: false
+          clean: true
 
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -2561,6 +2574,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref
+      - *checkout-build-ref-retry
       - *restore-pinned-bun
 
       - &setup-pinned-bun
@@ -2790,6 +2804,8 @@ jobs:
       - *nightly-source-unpack
       - &checkout-build-ref-2
         name: Checkout build ref
+        id: checkout-build-ref
+        continue-on-error: true
         if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
         with:
@@ -2797,6 +2813,7 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-3.md
           submodules: false
+      - *checkout-build-ref-retry
 
 
       - *wait-through-github-api-rate-l
@@ -3018,6 +3035,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref-2
+      - *checkout-build-ref-retry
 
 
       - *wait-through-github-api-rate-l
@@ -3768,6 +3786,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref
+      - *checkout-build-ref-retry
 
       - *legacy-route-shared-5
       - *select-xcode
@@ -3864,6 +3883,7 @@ jobs:
       - *nightly-source-download
       - *nightly-source-unpack
       - *checkout-build-ref
+      - *checkout-build-ref-retry
 
       - &checkout-publication-tooling-a
         name: Checkout publication tooling at the workflow commit

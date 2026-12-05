@@ -139,7 +139,9 @@ import { goalHatPlace } from "./goalHat.experiment";
 import { jumpLatestPlace } from "./jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
+import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
+import { cloudV2MachinesCall } from "./cloudV2Machines";
 import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -275,6 +277,7 @@ import { chatCloudMachine, createStopWaiter } from "./cloudMachineMenu";
 import { autoCloudOn } from "./autoCloud";
 import {
   refreshCloudMachines,
+  routeCloudMachines,
   useCloudMachines,
   useCloudPlan,
   useCloudSignedIn,
@@ -375,7 +378,7 @@ import {
 } from "./subagents/runningTray";
 import { lingeringTrayItems, trayItemEnd, useTrayLinger, TRAY_LINGER_MS } from "./subagents/trayLinger";
 import { useSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
-import { SelectionReplyChip } from "./conversation/SelectionReply";
+import { AnnotationLayer } from "./annotations/AnnotationLayer";
 import { setQuoteReplySink } from "./conversation/selectionReplyModel";
 import { agentTone, agentTones } from "./subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
@@ -607,7 +610,15 @@ import {
   cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
-import { CLOUD_V2_OPTION, cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
+import {
+  CLOUD_V2_OPTION,
+  cloudV2Meta,
+  cloudV2Offload,
+  cloudV2SetPolicy,
+  splitCloudV2Options,
+  type CloudV2MovePort,
+} from "./cloudV2Moves";
+import { setCloudV2Chat, setCloudV2Move, setCloudV2Mover } from "./cloudV2Place";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -2202,7 +2213,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // The read keeps its identity across drops and reconnects: a new `read` is a new selection to
   // useSessionAuth, which drops its answer and reads "Checking…" (authBlock), drawing the composer
-  // twice with Send disabled (Leo, 2026-11-22: "idk if the waiting for agent service bullshit has anything to do with it").
+  // twice with Send disabled (Leo, 2026-11-22: "idk if the waiting for agent service nonsense has anything to do with it").
   // With no connection the read fails, keeping the chat's answer; the reconnect rereads it
   // (`authObservation`) and replaces it only if it differs.
   const authConnected = useRef(connected);
@@ -4607,6 +4618,46 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Move to Cloud and Bring Back Local report their own progress and failures as the app's toasts;
   // the pane's toast says why the app did not start the move (its reason: "Send a first message, then
   // move this chat."), or that it did not when it gave none (turned off).
+  /// Cloud v2's moves, asked of the bridge for the chat on screen (cloudV2Moves.ts). A move's state goes to
+  /// Session Info's machine row (cloudV2Place.ts), never a toast or a card (cmux#74299).
+  const cloudV2MovePort = (): CloudV2MovePort => ({
+    on: () => cloudV2On(catalogRef.current),
+    chat: () => {
+      const summary = snapshotRef.current?.summary;
+      return { sessionId: directClient.current?.selectedSession, harness: summary?.harness, cwd: summary?.cwd };
+    },
+    open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
+    set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+    show: (sessionId) => void directClient.current?.select(sessionId),
+    notice: notices.transient,
+    report: setCloudV2Move,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  });
+  const cloudV2MovePortLatest = useSyncedRef(cloudV2MovePort);
+  // Session Info's machine row moves the chat through the same port (cloudV2Place.ts): only the chat on screen,
+  // as the bridge is asked through it.
+  useEffect(() => {
+    const shownIs = (session: string) => directClient.current?.selectedSession === session;
+    setCloudV2Mover({
+      on: () => cloudV2On(catalogRef.current),
+      move: (kind, session) =>
+        shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
+      policy: async (session, policy) => {
+        if (!shownIs(session)) return;
+        const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
+        if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+      },
+    });
+    return () => setCloudV2Mover(undefined);
+  }, [cloudV2MovePortLatest]);
+  // What the row reads of the chat on screen: whether it is the bridge's, and the bridge's word of a moved chat.
+  const cloudV2PlaceSession = snapshot.summary?.sessionId;
+  const cloudV2PlaceOnBridge = snapshot.summary?.harness === CLOUD_V2_HARNESS;
+  const cloudV2PlaceMoved = snapshot.summary?.cloudV2?.moved;
+  useEffect(() => {
+    if (cloudV2PlaceSession)
+      setCloudV2Chat(cloudV2PlaceSession, { onBridge: cloudV2PlaceOnBridge, moved: cloudV2PlaceMoved });
+  }, [cloudV2PlaceSession, cloudV2PlaceOnBridge, cloudV2PlaceMoved]);
   /// `session`, when given (the title menu), binds the move to the chat whose menu offered it: the
   /// host runs it only while the tab still shows that chat (AgentPaneModel+Actions.swift).
   const offloadChat = (kind: OffloadKind, session?: string) => {
@@ -4621,18 +4672,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Cloud v2 (cloudV2Moves.ts): the bridge moves the chat; a move that is not its own runs as before.
     // The fetched catalog: the client's own snapshot never carries one, so v2's move never ran.
     if (cloudV2On(catalogRef.current)) {
-      void cloudV2Offload(kind, {
-        on: () => true,
-        chat: () => {
-          const summary = snapshotRef.current?.summary;
-          return { sessionId: directClient.current?.selectedSession, harness: summary?.harness, cwd: summary?.cwd };
-        },
-        open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
-        set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
-        show: (sessionId) => void directClient.current?.select(sessionId),
-        notice: notices.transient,
-        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      }).then((took) => {
+      void cloudV2Offload(kind, cloudV2MovePort()).then((took) => {
         if (took) return;
         void callNative("action.run", {
           id: CONNECT_ACTIONS[kind],
@@ -4809,7 +4849,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
   // Auto row and a remembered Auto pick falls back to the chat's own Where.
   const autoCloudLab = useAutoCloudLab();
-  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage;
+  // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
+  // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
+  const autoOffered = autoCloudLab && cloudOfferable && !onOtherMachinePage && !cloudV2On(catalog);
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);
@@ -5101,6 +5143,38 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     );
     return () => routeGitHubPicker(undefined);
   }, []);
+  /// Cloud v2 behind the Cloud options' snapshot list (cloudV2Catalog.ts). Environments stay the app's own calls.
+  useEffect(() => {
+    routeCloudCatalog(
+      cloudV2CatalogCall(
+        {
+          on: () => cloudV2On(catalogRef.current),
+          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+        },
+        postNative,
+      ),
+    );
+    return () => routeCloudCatalog(undefined);
+  }, []);
+  /// Cloud v2 behind the machine list (cloudV2Machines.ts): the person's v2 machines, and Resume, Pause and Delete.
+  useEffect(() => {
+    routeCloudMachines(
+      cloudV2MachinesCall(
+        {
+          on: () => cloudV2On(catalogRef.current),
+          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
+          ask: (value) =>
+            directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.machines, value) ??
+            Promise.reject(new Error("")), // l10n-allow: never shown.
+          // The current Cloud's Delete asks in a sheet of the app's; this machine is not the app's to ask about.
+          confirmDelete: (machine) =>
+            window.confirm(translate("cloudV2.machine.deleteConfirm", { name: machine.name })),
+        },
+        postNative,
+      ),
+    );
+    return () => routeCloudMachines(undefined);
+  }, []);
   /// Cloud v2 (cloudV2.ts), on only while acpmux lists the `cloud-v2` harness: the start then opens a chat on that
   /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.
   const [startCloudOrV2] = useState(() =>
@@ -5109,6 +5183,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // was never on in the app.
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
+      admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
       open: async (harness, folder, picks, prompt) => {
         // The bridge's own start options (environment, snapshot, variables, repository) go to the
         // opened chat as given: it lists none of them.
@@ -6685,12 +6760,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (quick || (previews.byTool.size === 0 && !previews.latest)) return undefined;
       return {
         ...previews,
-        open: (preview) =>
+        open: (preview) => {
+          // A Cloud v2 chat's page is on its machine: the Cloud browser (a tab here whose localhost is the
+          // machine's, cloudV2.ts `cloudV2BrowserOpen`) opens it. The current Cloud's preview knows no v2 machine.
+          const v2 = cloudV2BrowserOpen(snapshotRef.current?.summary, cloudV2Label);
+          if (v2 === "starting") return notices.transient(t("runElsewhere.disconnected"));
           void (
-            cloudPreviewChat
-              ? postNative("cloud.preview.open", { port: preview.port })
-              : callNative("pane.action", { id: HEADER_ACTIONS.preview, url: preview.url, mode: "open" })
-          ).catch(() => undefined),
+            v2
+              ? callNative("tab.open", { ...v2, text: `http://localhost:${preview.port}` })
+              : cloudPreviewChat
+                ? postNative("cloud.preview.open", { port: preview.port })
+                : callNative("pane.action", { id: HEADER_ACTIONS.preview, url: preview.url, mode: "open" })
+          ).catch(() => undefined);
+        },
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `previews` is new on every process update; its key is not
@@ -6699,7 +6781,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // "Run on a bigger machine" on this chat's slow commands (conversation/RunElsewhere.tsx): only for a
   // chat on this machine (a Cloud chat's commands already run on its machine; Quick Chat has no rows).
   // One store per chat, so other chats' runs never show here.
-  // Off by default (theme `runElsewhere`): Leo, 2026-11-30, "STOP FUCKING SHOWING THIS LINE IT'S NOT USEFUL".
+  // Off by default (theme `runElsewhere`): Leo, 2026-11-30, "Stop showing this line it's not useful".
   const runChat = snapshot.sessionId;
   const runElsewhereOn = useRunElsewhereOn();
   const runElsewhere = useMemo<RunElsewhere | undefined>(() => {
@@ -8233,7 +8315,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Keeps the chat list across a reconnect: the new client's snapshots hold none until it reads one
   // (`listedSessions` unset), so the list went empty and back twice in a slow reattach, each redrawing
   // the composer (Leo, 2026-11-22: "idk if the
-  // waiting for agent service bullshit has anything to do with it"). The same chat keeps its list.
+  // waiting for agent service nonsense has anything to do with it"). The same chat keeps its list.
   const heldList = useRef<{ sessionId: string; sessions: AcpmuxSnapshot["sessions"] } | undefined>(undefined);
   const listUnread =
     snapshot.sessions.length === 0 &&
@@ -9086,7 +9168,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   // The account's machine a Cloud chat runs on, for the menu's Pause and Resume; the account's
   // list is read when such a chat shows (and after each pick), never on a timer.
-  const chatMachine = chatCloudMachine(summary, accountMachines);
+  // A Cloud v2 chat's machine is the one the bridge names (its id), never one guessed by name.
+  const v2MachineId = isCloudV2Chat(summary) ? (summary?.cloudV2?.machineId ?? undefined) : undefined;
+  const chatMachine = v2MachineId
+    ? accountMachines.find((machine) => machine.id === v2MachineId)
+    : chatCloudMachine(summary, accountMachines);
   // Leo, 2026-11-04: "as the user's selected cloud/is typing in it… that's when we can do an
   // optimistic resume". A keystroke in a Cloud chat whose machine reads paused wakes it with that
   // key's gesture (its scope credit; the sending Enter keeps its own), once per sleep.
@@ -9886,7 +9972,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // first row says "Starting Claude Code…"). When that start fails before any chat opened, the
   // page comes back with the failure said in place (Retry, Details) and the prompt in its field.
   // Before, the chat view's empty-chat hero stayed ("What should we build?", No folder, Needs you)
-  // under a "couldn't start" card: Leo, 2026-11-17, "this is an old ass deprecated view. this
+  // under a "couldn't start" card: Leo, 2026-11-17, "this is an old bad deprecated view. this
   // should not have been shown." (test/new-tab-start-frames.test.ts).
   const failedSwitch = switchView.intent?.phase === "failed" ? switchView.intent : undefined;
   /// Every New Tab start leaves its page this way (the screen's `leave`, Classic's `chatFromNewTab`):
@@ -10954,7 +11040,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 sessionId={shownSessionId}
                                                               />
                                                             )}
-                                                            <SelectionReplyChip />
+                                                            <AnnotationLayer sessionId={shownSessionId} />
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
                                                       </SubsessionNamesProvider>

@@ -269,7 +269,7 @@ APPSTORE_BUNDLE_ID = "com.cmux.app"
 # Each lane's shipping configuration and the bundle its binary must carry: the
 # appstore lane is the public app, the internal lane TestFlight's cmux INTERNAL.
 # internal-submission is cmux INTERNAL's build judged as an App Store
-# submission (Leo, 2026-11-22: "i NEED this shit on THE FUCKING APP STORE"):
+# submission (Leo, 2026-11-22: "i NEED this stuff on the app store"):
 # the TestFlight configuration and bundle, held to the appstore lane's
 # strictness (configuration and bundle in project.yml, signed entitlements,
 # the VPN API, asc validate). The ordinary internal lane stays as it was.

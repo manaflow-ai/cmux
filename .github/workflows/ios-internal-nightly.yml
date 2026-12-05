@@ -32,7 +32,7 @@ on:
         type: string
       # Off for every nightly (ios-internal-nightly-trigger.yml never sets it):
       # their builds stay internal-only. A person sets it to build cmux INTERNAL
-      # for App Review (Leo, 2026-11-22: "esp cuz i NEED this shit on THE FUCKING
+      # for App Review (Leo, 2026-11-22: "esp cuz i NEED this stuff on THE
       # APP STORE"): the upload leaves out --internal-only, the version must be
       # above the record's last approved App Store version, the build is attached
       # to that App Store version, and the App Review gate judges the exact IPA as
@@ -58,6 +58,53 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  # The plain cmux record's twin (com.cmux.app, the AppStore configuration, internal TestFlight testers only):
+  # every INTERNAL build, however it started (the trigger's plan, a person's or an agent's dispatch, iPhone
+  # YOLO), starts .github/workflows/ios-cmux-testflight.yml for the same sha and base. Never for App Review
+  # (`submittable`). INTERNAL's head rules on the twin's own runs (ios_internal_builder.py twin): a head it
+  # already built, is building or failed under 6 h ago is not started again. Never fails this run: the cmux lane
+  # never turns INTERNAL red. Repository variable IOS_CMUX_TESTFLIGHT=0 turns it off. Aziz, 2026-12-05: "make
+  # sure it has the latest one and that CI for it is set up just exactly like INTERNAL ios".
+  cmux-testflight:
+    name: Start the cmux (com.cmux.app) TestFlight build of this commit
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' && inputs.submittable != true && format('{0}', vars.IOS_CMUX_TESTFLIGHT) != '0'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    timeout-minutes: 25
+    continue-on-error: true
+    # The bot App key, as the trigger's dispatch reads it; the workflow token is the fallback.
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout the builder branch (trusted script)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Mint the dispatch token
+        id: app-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+
+      - name: Start the cmux TestFlight build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_FALLBACK_TOKEN: ${{ steps.app-token.outputs.token }}
+          SHA: ${{ inputs.sha }}
+          BASE: ${{ inputs.base }}
+        run: python3 scripts/ci/ios_internal_builder.py twin --sha "$SHA" --base "$BASE"
+
   # The archive prefers the dedicated minis (vars.CI_IOS_INTERNAL_RUNNER: one or
   # more glaeda-runner-<runner name> labels, preferred first, each a machine that
   # runs no PR code, warm caches) but never waits on them: this job hands on the

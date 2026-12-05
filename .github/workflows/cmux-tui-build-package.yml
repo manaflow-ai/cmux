@@ -173,7 +173,7 @@ on:
       # codegen units each, thin LTO kept, so the acpmux lib is no longer one rustc thread for 12 of its
       # build's 13 minutes (867 s -> 288 s cold on a 128-thread host; the stripped x86_64 acpmux grows
       # 79 -> 99 MB, its turn overhead bench does not move). Leo, 2026-12-01: "cant we get builds faster
-      # too?"; "ok well idrc dev build or nightly build we just have to unfuck the situation".
+      # too?"; "ok well idrc dev build or nightly build we just have to fix the situation".
       # cmux-tui-artifacts.yml passes `nightly` everywhere but main and rc/**
       # (scripts/cmux-next/cmux-tui-build-profiles.json). lto: thin legs ignore it.
       release_profile:
@@ -283,7 +283,7 @@ jobs:
           # more (cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
           # The tree legs had waited about 40 min for one of the 4 cmux-gcp-build-jit-x64 VMs (cmux-tui-artifacts run
           # 46557752975, queued 02:01Z, started 02:40-02:46Z) while the nightly's signer waited on that tree. Leo: "STOP
-          # FUCKING CONSTANLY ROUTING TO FUCKINGGCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
+          # constanly routing to GCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
           # Before: the thin legs took cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the

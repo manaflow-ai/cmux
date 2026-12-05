@@ -143,7 +143,12 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
       });
     } else {
       if (!entry.secretRef) continue;
-      kept.set(`folder:${name}`, { name, scope: "folder", secretRef: entry.secretRef });
+      kept.set(`folder:${name}`, {
+        name,
+        scope: "folder",
+        secretRef: entry.secretRef,
+        ...(entry.secret ? { secret: true as const } : {}),
+      });
     }
   }
   return [...kept.values()];
