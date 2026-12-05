@@ -158,12 +158,14 @@ fn claude_wrapper_hook_commands_match_the_installed_hooks_or_fall_back_to_emit()
     )
     .unwrap();
     let command = emit["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap();
+    // `--deadline-ms` follows the event, sized to the hook's timeout (cmux-tui-hooks).
     assert!(
         command.starts_with(
-            "'/opt/cmux tui/cmux-tui' agent hook emit --source 'claude' --event 'Stop' >/dev/null 2>&1||:;echo {};"
+            "'/opt/cmux tui/cmux-tui' agent hook emit --source 'claude' --event 'Stop' --deadline-ms "
         ),
         "{command}"
     );
+    assert!(command.contains(" >/dev/null 2>&1||:;echo {};"), "{command}");
     assert_eq!(
         emit["hooks"].as_object().unwrap().keys().collect::<Vec<_>>(),
         installed["hooks"].as_object().unwrap().keys().collect::<Vec<_>>()
