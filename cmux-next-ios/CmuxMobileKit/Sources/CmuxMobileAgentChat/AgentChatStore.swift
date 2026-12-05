@@ -591,6 +591,10 @@ public final class AgentChatStore {
     public private(set) var newChatHarness: String?
     /// The Mac has not answered with the new chat's choices yet: the picker shows it loads.
     public private(set) var newChatPickerLoading = false
+    /// Every agent the chat's Mac lists, with its models (``AgentSessionEvent/harnessChoices(_:)``,
+    /// or read for a started chat by its tab, ``AgentChatTabActions/agents``): the composer's picker
+    /// offers the others below the chat's own, as the Mac's picker lists every harness.
+    public internal(set) var harnessChoices: [AgentHarnessChoice] = []
 
     // MARK: Intents
 
@@ -868,10 +872,13 @@ public final class AgentChatStore {
     /// The models Retry with another model offers (the Mac shows it only with two or more).
     public var retryModels: [ACPModelInfo] { models.count > 1 ? models : [] }
     public func setMode(_ id: String) { source.send(.setMode(id)) }
+    /// Another agent's model picked before the first message (nil: that agent's own start model):
+    /// the first message starts that agent on it.
+    public func setHarness(_ id: String, model: String?) { source.send(.setHarness(id, model: model)) }
     /// A pick made in the chat this one took the place of (``NewChatPicker/pickIntents``).
     public func replayPick(_ intent: AgentClientIntent) {
         switch intent {
-        case .setModel, .setMode, .setConfigOption: source.send(intent)
+        case .setHarness, .setModel, .setMode, .setConfigOption: source.send(intent)
         default: break
         }
     }
@@ -1233,6 +1240,8 @@ public final class AgentChatStore {
         case .newChatPicker(let harness, let loading):
             if newChatHarness != harness { newChatHarness = harness }
             if newChatPickerLoading != loading { newChatPickerLoading = loading }
+        case .harnessChoices(let harnesses):
+            if harnessChoices != harnesses { harnessChoices = harnesses }
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
             refreshEarlierHistory()
