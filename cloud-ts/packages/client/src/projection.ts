@@ -3,8 +3,8 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import { lstat, readdir } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_NS, PROJECTION_FORGOT_PATHS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionBulk, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_NS, PROJECTION_BULK_FILE_BYTES, PROJECTION_BULK_FILES, PROJECTION_FORGOT_PATHS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
 // This computer's half of a projected folder (protocol/src/ext/folder.ts): a folder too big to
@@ -116,7 +116,7 @@ export class ProjectionSource {
   readonly root: string;
   readonly name: string;
   /** Counted for the log: listings, directories listed, reads, bytes read. */
-  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0 };
+  readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0, bulks: 0 };
   /** Credential-named files that were listed after all, by full path: git tracks them. */
   private readonly shown = new Set<string>();
   /** Set to hear of every listing (`CMUX_CLOUD_V2_PROJECTION_TRACE`). */
@@ -506,15 +506,50 @@ export class ProjectionSource {
       }
       this.stats.reads++;
       this.stats.bytes += got;
+      this.trace?.(`read ${path} off=${off} len=${got}`);
       return got === want ? buf : buf.subarray(0, got);
     } finally {
       closeSync(fd);
     }
   }
 
-  async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing } | { bytes: Uint8Array }> {
+  /**
+   * Many small files at once (`ProjectionFetch` `bulk`): each by the same rules as `read`, so nothing comes this
+   * way that a read would refuse. A file that cannot be read is left out, and so is everything past the answer's size.
+   */
+  bulk(paths: string[]): ProjectionBulk {
+    const files: Record<string, string> = {};
+    let total = 0;
+    let read = 0;
+    for (const path of paths.slice(0, PROJECTION_BULK_FILES)) {
+      if (typeof path !== "string" || !path) continue;
+      const before = { reads: this.stats.reads, bytes: this.stats.bytes };
+      const trace = this.trace;
+      this.trace = undefined; // one line for the question, not one per file
+      try {
+        const bytes = this.read(path, 0, PROJECTION_BULK_FILE_BYTES);
+        if (total + bytes.length > PROJECTION_READ_BYTES) {
+          Object.assign(this.stats, before);
+          break;
+        }
+        total += bytes.length;
+        read++;
+        files[path] = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      } catch {
+        // Gone, hidden, or not a file: the machine asks for it by itself if something reads it.
+      } finally {
+        this.trace = trace;
+      }
+    }
+    this.stats.bulks++;
+    this.trace?.(`bulk ${paths.length} asked -> ${read} files, ${total} bytes (first ${paths[0] ?? "-"})`);
+    return { files };
+  }
+
+  async answer(ask: ProjectionFetch): Promise<{ json: ProjectionListing | ProjectionBulk } | { bytes: Uint8Array }> {
     if (ask.op === "list") return { json: await this.list(ask.path, undefined, Array.isArray(ask.forgot) ? ask.forgot : [], ask.walk) };
     if (ask.op === "read") return { bytes: this.read(ask.path, ask.off, ask.len) };
+    if (ask.op === "bulk" && Array.isArray(ask.paths)) return { json: this.bulk(ask.paths) };
     throw new ProjectionError("EIO");
   }
 }
@@ -542,7 +577,7 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     if (socket && sources.size) socket.send({ op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [...sources.keys()] } });
     // What each folder was asked for since the last line, for the log.
     for (const [id, src] of sources) {
-      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes), ${src.stats.refused} refused`;
+      const line = `${src.stats.lists} listings (${src.stats.dirs} directories, ${src.stats.ready} ready before asked), ${src.stats.reads} reads (${src.stats.bytes} bytes, ${src.stats.bulks} questions for many), ${src.stats.refused} refused`;
       if (said.get(id) !== line && src.stats.lists + src.stats.reads > 0) o.log?.(`projection ${src.name} ${id}: ${line}`);
       said.set(id, line);
     }

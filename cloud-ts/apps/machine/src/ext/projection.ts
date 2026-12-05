@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
-import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionBulk, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_BULK_FILE_BYTES, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
@@ -57,6 +57,43 @@ const AHEAD_FILE_BYTES = 256 * 1024;
 const AHEAD_DIR_BYTES = 8 * 1024 * 1024;
 
 /**
+ * Files fetched before anything reads them, the moment a listing names them: what git and an agent read, one
+ * after another, the first time they look at a folder. A repository with thousands of branches keeps a file
+ * of 41 bytes for each; read one at a time through the person's computer they held a chat's first answer back
+ * for most of a minute. They come many to a question (`bulk`).
+ */
+const EAGER_NAMES = new Set(["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "SKILL.md", ".gitignore", ".gitattributes", ".gitmodules", ".ignore", ".rgignore", ".mcp.json"]);
+/** An agent's own directories in a folder: its settings, commands, rules and skills. */
+const EAGER_DIRS = new Set([".claude", ".codex", ".agents", ".cursor"]);
+/** In a git directory: everything small but these (objects are read by offset, logs and hooks are not read at all). */
+const GIT_NOT_EAGER = new Set(["objects", "logs", "lfs", "hooks", "rr-cache", "svn"]);
+/** Where no file is fetched ahead: dependency and build output, read only by what asks for it. */
+const EAGER_SKIP = new Set(["node_modules", "target", "dist", "build", "out", ".next", ".turbo", ".cache", "DerivedData", "Pods", ".build", ".venv", "venv", "__pycache__", ".gradle"]);
+const EAGER_GIT_FILE_BYTES = 64 * 1024;
+/** No more than this is fetched ahead for one folder, whatever it holds. */
+const EAGER_MAX_FILES = 40_000;
+const EAGER_MAX_BYTES = 96 * 1024 * 1024;
+/** One `bulk` question: this many files and about this many bytes at most (the answer is capped at `PROJECTION_READ_BYTES`). */
+const BULK_FILES = Math.min(1500, PROJECTION_BULK_FILES);
+const BULK_BYTES = Math.floor(PROJECTION_READ_BYTES * 0.7);
+/** `bulk` questions for files nothing asked for yet, in flight at once: the rest of the slots stay for what is being read. */
+const EAGER_PARALLEL = 3;
+
+/** Whether a file at `dir` (its parts from the folder) named `name` is one to fetch before it is read. */
+export function eagerFile(dir: readonly string[], name: string, size: number): boolean {
+  if (size <= 0 || size > PROJECTION_BULK_FILE_BYTES) return false;
+  const git = dir.indexOf(".git");
+  if (git >= 0) {
+    for (let i = git + 1; i < dir.length; i++) if (GIT_NOT_EAGER.has(dir[i]!)) return false;
+    return size <= EAGER_GIT_FILE_BYTES;
+  }
+  for (const d of dir) if (EAGER_SKIP.has(d)) return false;
+  if (EAGER_NAMES.has(name)) return true;
+  for (const d of dir) if (EAGER_DIRS.has(d)) return true;
+  return false;
+}
+
+/**
  * Entries of the folder held in memory at most (`CLOUD_TS_PROJECTION_NODES`; otherwise by the machine's
  * memory, about a twelfth of it), plus what the newest answer brought. A walk of a folder of millions of files (`find`, `du`) passes
  * every one of them through here: past this, the directories read longest ago are forgotten,
@@ -94,7 +131,7 @@ export class ProjectedTree implements P9Tree {
   private fetching = new Map<string, Promise<void>>();
   private running = 0;
   private waiters: (() => void)[] = [];
-  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0 };
+  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, bulks: 0, bulkFiles: 0, eager: 0 };
   /** Why the last question that failed did, in the control plane's words (for a start that fails, and the log). */
   lastFailure = "";
   /** Directories whose entries are held, the one used longest ago first. */
@@ -180,6 +217,7 @@ export class ProjectedTree implements P9Tree {
     }
     dir.kids = kids;
     dir.lower = undefined;
+    this.eager(dir, kids);
     this.stats.nodes += kids.size;
     dir.batch = this.batch;
     this.held.set(dir, true);
@@ -390,7 +428,114 @@ export class ProjectedTree implements P9Tree {
   }
 
   private block(n: Node, i: number): Promise<void> {
-    return n.blocks?.has(i) ? Promise.resolve() : (this.fetching.get(`${n.ino}:${i}`) ?? this.run(n, i, 1));
+    if (n.blocks?.has(i)) return Promise.resolve();
+    const coming = this.fetching.get(`${n.ino}:${i}`);
+    if (!coming) return this.run(n, i, 1);
+    // A question for many files may come back without this one (it was full, or the file could not be read then): asked for by itself.
+    return coming.then(
+      () => (n.blocks?.has(i) ? undefined : this.run(n, i, 1)),
+      () => (n.blocks?.has(i) ? undefined : this.run(n, i, 1)),
+    );
+  }
+
+  /** The computer does not know `bulk` (an older one), or the control plane between does not pass it: one `read` per file, as before. */
+  private bulkOff = false;
+  private bulkRefused = 0;
+  private eagerQueue: Node[] = [];
+  private eagerTimer: ReturnType<typeof setTimeout> | null = null;
+  private eagerRunning = 0;
+  private eagerFiles = 0;
+  private eagerBytes = 0;
+
+  /** The files of a listing just taken in that are fetched before anything reads them (`eagerFile`). */
+  private eager(dir: Node, kids: Map<string, Node>) {
+    if (this.bulkOff || this.eagerFiles >= EAGER_MAX_FILES || this.eagerBytes >= EAGER_MAX_BYTES) return;
+    let parts: string[] | undefined;
+    for (const k of kids.values()) {
+      if (k.t !== "f" || k.blocks || !k.size || k.size > PROJECTION_BULK_FILE_BYTES) continue;
+      parts ??= this.pathOf(dir).split("/").filter(Boolean);
+      if (!eagerFile(parts, k.name, k.size)) continue;
+      if (this.eagerFiles >= EAGER_MAX_FILES || this.eagerBytes + k.size > EAGER_MAX_BYTES) break;
+      this.eagerFiles++;
+      this.eagerBytes += k.size;
+      this.eagerQueue.push(k);
+    }
+    // One answer brings many directories: they are all in before the questions go.
+    if (this.eagerQueue.length && !this.eagerTimer) this.eagerTimer = setTimeout(() => this.eagerFlush(), 2);
+  }
+
+  private eagerFlush() {
+    this.eagerTimer = null;
+    while (this.eagerQueue.length && this.eagerRunning < EAGER_PARALLEL && !this.bulkOff) {
+      const batch: Node[] = [];
+      let bytes = 0;
+      while (this.eagerQueue.length && batch.length < BULK_FILES) {
+        const n = this.eagerQueue[0]!;
+        if (batch.length && bytes + n.size > BULK_BYTES) break;
+        this.eagerQueue.shift();
+        if (n.blocks || this.fetching.has(`${n.ino}:0`)) continue;
+        batch.push(n);
+        bytes += n.size;
+      }
+      if (!batch.length) continue;
+      this.eagerRunning++;
+      this.stats.eager += batch.length;
+      this.bulk(batch)
+        .catch(() => {})
+        .finally(() => {
+          this.eagerRunning--;
+          this.eagerFlush();
+        });
+    }
+    if (this.bulkOff) this.eagerQueue = [];
+  }
+
+  /** Nothing is being fetched ahead any more (for tests, and a start that waits for what it prefetches). */
+  async settled(): Promise<void> {
+    while (this.eagerTimer || this.eagerRunning || this.eagerQueue.length) await new Promise((r) => setTimeout(r, 5));
+  }
+
+  /**
+   * `files` (each no bigger than a block, none held or on its way) in one question. Each is kept as its first
+   * block; what the answer leaves out stays unfetched. False: the computer does not answer such questions.
+   */
+  private bulk(files: Node[]): Promise<boolean> {
+    if (this.bulkOff || !files.length) return Promise.resolve(false);
+    const byPath = new Map<string, Node>();
+    for (const n of files) byPath.set(this.pathOf(n), n);
+    const p = (async () => {
+      let answer: ProjectionBulk;
+      try {
+        const r = await this.ask({ op: "bulk", path: "", paths: [...byPath.keys()] });
+        answer = JSON.parse(Buffer.from(unpacked(new Uint8Array(await r.arrayBuffer()))).toString("utf8")) as ProjectionBulk;
+        if (!answer || typeof answer.files !== "object" || answer.files === null) throw new Error("not a bulk answer");
+      } catch {
+        // Not known there (an older computer, or control plane): after a second refusal with no answer ever, each
+        // file is asked for by itself from here on. One that has answered before only lost this question.
+        if (!this.stats.bulks && ++this.bulkRefused >= 2) this.bulkOff = true;
+        return false;
+      }
+      this.stats.bulks++;
+      for (const [path, b64] of Object.entries(answer.files)) {
+        const n = byPath.get(path);
+        if (!n || n.blocks?.has(0) || typeof b64 !== "string") continue;
+        const data = Buffer.from(b64, "base64");
+        // A file that grew past a block since it was listed is not whole here: left to `read`.
+        if (n.size > BLOCK) continue;
+        this.withCache(n, (fd) => data.length && writeSync(fd, data, 0, Math.min(data.length, BLOCK), 0));
+        n.blocks!.add(0);
+        this.stats.bulkFiles++;
+        this.stats.bytes += data.length;
+      }
+      return true;
+    })();
+    const done = p.then(() => {});
+    for (const n of files) {
+      const key = `${n.ino}:0`;
+      this.fetching.set(key, done);
+      done.finally(() => this.fetching.get(key) === done && this.fetching.delete(key)).catch(() => {});
+    }
+    return p;
   }
 
   /** Blocks `i`..`i + count - 1` in one question to the computer. */
@@ -441,10 +586,21 @@ export class ProjectedTree implements P9Tree {
     if (dir.readHere < 2) return;
     dir.swept = true;
     let budget = AHEAD_DIR_BYTES;
+    const rest: Node[] = [];
     for (const k of dir.kids.values()) {
       if (k === n || k.t !== "f" || k.blocks || !k.size || k.size > AHEAD_FILE_BYTES || (budget -= k.size) < 0) continue;
+      if (this.fetching.has(`${k.ino}:0`)) continue;
       this.stats.ahead++;
-      this.block(k, 0).catch(() => {});
+      rest.push(k);
+    }
+    const each = (files: Node[]) => { for (const k of files) this.block(k, 0).catch(() => {}); }; // prettier-ignore
+    if (this.bulkOff || rest.length < 2) return each(rest);
+    // Many to a question; a computer that does not answer such questions is asked for each, as before.
+    for (let i = 0; i < rest.length; ) {
+      const batch: Node[] = [];
+      let bytes = 0;
+      while (i < rest.length && batch.length < BULK_FILES && (!batch.length || bytes + rest[i]!.size <= BULK_BYTES)) bytes += rest[i]!.size, batch.push(rest[i++]!);
+      void this.bulk(batch).then((ok) => { if (!ok) each(batch.filter((k) => !k.blocks?.has(0))); }); // prettier-ignore
     }
   }
 
