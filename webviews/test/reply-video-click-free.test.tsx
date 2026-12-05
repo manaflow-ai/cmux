@@ -49,7 +49,7 @@ type Call = { method: string; params: Record<string, unknown> };
 
 async function render(
   markdown: string,
-  options: { sources?: string[]; declineAuto?: boolean; failClick?: boolean } = {},
+  options: { sources?: string[]; declineAuto?: string; failClick?: boolean } = {},
 ) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
@@ -68,9 +68,13 @@ async function render(
     calls.push({ method, params });
     if (method !== "media.load") return {};
     const src = String(params.src);
-    if (params.auto === true)
-      return !options.declineAuto && sources.some((prefix) => src.startsWith(prefix)) ? { src: MEDIA } : undefined;
-    return options.failClick ? undefined : { src: MEDIA };
+    // A refusal arrives as the native bridge's error, with the host's code (AgentPaneReplyError).
+    const refuse = (code: string) => Promise.reject(Object.assign(new Error("refused"), { code }));
+    if (params.auto === true) {
+      if (options.declineAuto) return refuse(options.declineAuto);
+      return sources.some((prefix) => src.startsWith(prefix)) ? { src: MEDIA } : refuse("link.gesture_required");
+    }
+    return options.failClick ? refuse("link.media_refused") : { src: MEDIA };
   });
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
@@ -157,8 +161,8 @@ describe("any other site keeps the click, as one compact row", () => {
     await page.unmount();
   });
 
-  test("a click-free load the host declines (too large, refused) falls back to the row with Load", async () => {
-    const page = await render(`The [clip](${PR_CLIP}) shows it.`, { declineAuto: true });
+  test("a click-free load the host declines (too large to fetch with no click) falls back to the row with Load", async () => {
+    const page = await render(`The [clip](${PR_CLIP}) shows it.`, { declineAuto: "link.image_too_large" });
     expect(page.loads()).toEqual([{ src: PR_CLIP, auto: true }]);
     const row = page.container.querySelector(".cv-media.is-remote")!;
     expect(row.hasAttribute("data-reserve")).toBe(false);
@@ -168,6 +172,15 @@ describe("any other site keeps the click, as one compact row", () => {
     await page.settle();
     expect(page.loads()).toEqual([{ src: PR_CLIP, auto: true }, { src: PR_CLIP }]);
     expect(page.container.querySelector("video")?.getAttribute("src")).toBe(MEDIA);
+    await page.unmount();
+  });
+
+  test("a click-free load that fails (gone, refused) says so at once and keeps the link, not a bare Load", async () => {
+    const page = await render(`The [clip](${PR_CLIP}) shows it.`, { declineAuto: "link.image_failed" });
+    const row = page.container.querySelector(".cv-media.is-remote")!;
+    expect(row.getAttribute("data-failed")).toBe("true");
+    expect(row.querySelector(".cv-image-placeholder__note")).not.toBeNull();
+    expect(row.querySelector(`a[href="${PR_CLIP}"]`)).not.toBeNull();
     await page.unmount();
   });
 

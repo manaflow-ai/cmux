@@ -1,4 +1,4 @@
-import { callChipHost } from "./host";
+import { callChipHostWithCode } from "./host";
 import { isDeniedPath, linkPath } from "./paths";
 import { mediaKind } from "./mediaKind";
 import type { ReplyPolicy } from "./linkStore";
@@ -67,16 +67,30 @@ export function formatDuration(seconds: number): string | undefined {
 /// always`); the host then spends no click the person made for something else, and declines a
 /// source it does not load by itself.
 export async function loadPlayableMedia(source: string, auto = false): Promise<string | undefined> {
+  return (await loadPlayableMediaOutcome(source, auto)).src;
+}
+
+/// Host refusals of a load with no click that a click gets past: not a click-free source after all,
+/// or larger than a load with no click may fetch. Anything else (gone, refused, not a video) failed.
+const NEEDS_CLICK = new Set(["link.gesture_required", "link.image_too_large"]);
+
+/// ``loadPlayableMedia``, and whether a load with no click was only declined (`NEEDS_CLICK`): the
+/// page then waits for Load and does not say the media is unavailable.
+export async function loadPlayableMediaOutcome(
+  source: string,
+  auto = false,
+): Promise<{ src?: string; declined?: boolean }> {
   const web = webURL(source) !== undefined;
   const known = web ? webGranted.get(source) : undefined;
-  if (known) return known;
-  const reply = await callChipHost("media.load", web && auto ? { src: source, auto: true } : { src: source });
+  if (known) return { src: known };
+  const asked = web && auto;
+  const { reply, code } = await callChipHostWithCode("media.load", asked ? { src: source, auto: true } : { src: source });
   const url = (reply as { src?: unknown } | undefined)?.src;
   // The gallery's fixture answers a data URL; the page's CSP plays only its own media URLs, on the
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).
-  if (typeof url !== "string" || !GRANTED_MEDIA.test(url)) return undefined;
+  if (typeof url !== "string" || !GRANTED_MEDIA.test(url)) return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
   if (web) webGranted.set(source, url);
-  return url;
+  return { src: url };
 }
 
 /// A URL the host grants: a `__media/` path on one of the agent page's two origins, or the gallery's data URL.

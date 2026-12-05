@@ -40,6 +40,23 @@ final class AgentPaneMediaGrants {
         links[link]
     }
 
+    /// Web fetches running now, by link and by whether each is held to click-free hops: the same
+    /// clip named twice in a reply, in several replies or in two panes downloads once.
+    private var running: [String: Task<Result<String, AgentPaneReplyError>, Never>] = [:]
+
+    /// The answer of the fetch of `link` already running with the same hold, else of `fetch`.
+    func once(
+        _ link: URL, held: Bool, _ fetch: @escaping @MainActor @Sendable () async -> Result<String, AgentPaneReplyError>
+    ) async -> Result<String, AgentPaneReplyError> {
+        let key = (held ? "held " : "any ") + link.absoluteString
+        if let task = running[key] { return await task.value }
+        let task = Task { await fetch() }
+        running[key] = task
+        let result = await task.value
+        running[key] = nil
+        return result
+    }
+
     /// Grants the copy of web `link` at `file`.
     func grant(_ file: URL, for link: URL) -> String {
         let src = grant(file)
@@ -231,19 +248,22 @@ extension AgentPaneModel {
             guard let free = AgentPaneSafeFetch.clickFreeMediaHops(src) else { return Self.replyFailure(.gestureRequired) }
             hops = free
         }
-        let fetched = if let hops {
-            await replyLinks.mediaFetcher.fetch(url, within: hops)
-        } else {
-            await replyLinks.mediaFetcher.fetch(url)
-        }
-        switch fetched {
-        case .failure(let error):
-            return Self.replyFailure(error)
-        case .success(let data):
-            guard let ext = AgentPaneMediaGrants.sniff(data), let file = await grants.store(data, ext: ext) else {
-                return Self.replyFailure(.mediaRefused)
+        let fetcher = replyLinks.mediaFetcher
+        let granted = await grants.once(url, held: hops != nil) {
+            let fetched = if let hops { await fetcher.fetch(url, within: hops) } else { await fetcher.fetch(url) }
+            switch fetched {
+            case .failure(let error):
+                return .failure(error)
+            case .success(let data):
+                guard let ext = AgentPaneMediaGrants.sniff(data), let file = await grants.store(data, ext: ext) else {
+                    return .failure(.mediaRefused)
+                }
+                return .success(grants.grant(file, for: url))
             }
-            return mediaReply(grants.grant(file, for: url))
+        }
+        switch granted {
+        case .failure(let error): return Self.replyFailure(error)
+        case .success(let src): return mediaReply(src)
         }
     }
 }

@@ -216,6 +216,60 @@ struct AgentPaneWebVideoClickFreeTests {
     /// A screen recording on the Desktop (or in /tmp) named in a chat is placed as `media.load`
     /// reads it, with the image roots, so it plays inline as a screenshot there shows; before, it
     /// was `outside` and the page never asked for it.
+    /// Holds every fetch until `open()`, and counts them.
+    private nonisolated final class HeldFetches: AgentPaneImageFetching, @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private var opened = false
+        let body: Data
+        init(body: Data) { self.body = body }
+        var started: Int { lock.withLock { count } }
+        func open() {
+            let resumed = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                opened = true
+                defer { waiting = [] }
+                return waiting
+            }
+            for each in resumed { each.resume() }
+        }
+        private func hold() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                let now = lock.withLock { () -> Bool in
+                    count += 1
+                    if opened { return true }
+                    waiting.append(next)
+                    return false
+                }
+                if now { next.resume() }
+            }
+        }
+        func fetch(_ url: URL) async -> Result<Data, AgentPaneReplyError> { await hold(); return .success(body) }
+        func fetch(_ url: URL, within hosts: Set<String>) async -> Result<Data, AgentPaneReplyError> {
+            await hold()
+            return .success(body)
+        }
+    }
+
+    /// The same PR clip named twice on screen (in a sentence and alone on its line, or in two
+    /// panes) asks twice at once: it downloads once, and both play the one copy.
+    @Test func aClipAskedTwiceAtOnceDownloadsOnce() async throws {
+        let pane = try Self.pane()
+        let held = HeldFetches(body: Self.mp4)
+        pane.model.replyLinks.mediaFetcher = held
+        let clip = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/\(UUID().uuidString).mp4"
+        async let first = Self.ask(pane, "media.load", ["src": clip, "auto": true])
+        async let second = Self.ask(pane, "media.load", ["src": clip, "auto": true])
+        // The first download is held open while the second ask reaches the host (a second download
+        // would start in these turns); a passing run never depends on how many it takes.
+        while held.started == 0 { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        held.open()
+        let replies = await [first, second]
+        #expect(held.started == 1)
+        #expect(Self.src(replies[0]) != nil && Self.src(replies[0]) == Self.src(replies[1]), "\(replies)")
+    }
+
     @Test func aRecordingOnTheDesktopNamedInAChatIsPlacedWhereItPlays() async throws {
         let pane = try Self.pane()
         let home = pane.project.deletingLastPathComponent().appendingPathComponent("home", isDirectory: true)
@@ -232,5 +286,9 @@ struct AgentPaneWebVideoClickFreeTests {
         // A video is a root by the image roots; any other file there stays outside.
         #expect(places == [clip.path: "root", notes.path: "outside"], "\(places)")
         #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
+        // Reveal and a drag agree with that place: the recording is handed out, the text file is not.
+        #expect(AgentPaneImageCopies.shownFile(clip.path, in: pane.model)?.lastPathComponent == clip.lastPathComponent)
+        #expect(AgentPaneImageCopies.draggedFile(clip.path, in: pane.model) != nil)
+        #expect(AgentPaneImageCopies.shownFile(notes.path, in: pane.model) == nil)
     }
 }

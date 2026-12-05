@@ -36,7 +36,7 @@ import {
   loadsMediaWithoutClick,
   mediaOpenRequest,
   formatDuration,
-  loadPlayableMedia,
+  loadPlayableMediaOutcome,
   webGranted,
   watchPlaybackStall,
 } from "./replyMediaModel";
@@ -45,19 +45,20 @@ import { useScrimClose } from "../../../ui/scrimClose";
 import { CompareViewer, PlaybackBar, type CompareItem } from "./VideoPlayback";
 import { onPlaybackKeyDown } from "./videoPlaybackKeys";
 /// Asks the host for the URL `source` plays by: at once when `auto`, else on `load()` (a click). A
-/// web load the page started by itself that the host declines (not a click-free source after all,
-/// too large to fetch without a click) is `declined`: it waits for Load, and never says it failed.
+/// web load the page started by itself that the host declines only for want of a click (not a
+/// click-free source after all, too large to fetch without one) is `declined`: it waits for Load and
+/// never says it failed; any other refusal (gone, refused, not a video) is `failed`.
 function useMediaLoad(source: string, auto: boolean) {
   const [src, setSrc] = useState(() => (webURL(source) ? webGranted.get(source) : undefined));
   const [state, setState] = useState<"idle" | "loading" | "declined" | "failed">("idle");
   const ask = useCallback(
     (byClick: boolean) => {
       setState("loading");
-      void loadPlayableMedia(source, !byClick).then((url) => {
+      void loadPlayableMediaOutcome(source, !byClick).then(({ src: url, declined }) => {
         if (url) {
           setSrc(url);
           setState("idle");
-        } else setState(!byClick && webURL(source) ? "declined" : "failed");
+        } else setState(declined ? "declined" : "failed");
       });
     },
     [source],
@@ -145,7 +146,7 @@ function HostRemoteMedia({ url, alt, fallback }: { url: string; alt: string; fal
         className="cv-media is-video is-remote"
         data-reserve=""
         role="img"
-        aria-busy="true"
+        aria-busy={state === "loading" || undefined}
         aria-label={name}
       >
         <span className="ui-glass cv-media__play" aria-hidden="true">
@@ -159,8 +160,14 @@ function HostRemoteMedia({ url, alt, fallback }: { url: string; alt: string; fal
   const failed = state === "failed";
   return (
     <span ref={setFrame} className={`cv-media is-${kind} is-remote`} data-failed={failed || undefined}>
-      <PlayTriangle size={12} className="cv-chip__icon" />
-      {failed && fallback ? fallback : <span className="cv-media__label">{name}</span>}
+      {failed && fallback ? (
+        fallback
+      ) : (
+        <>
+          <PlayTriangle size={12} className="cv-chip__icon" />
+          <span className="cv-media__label">{name}</span>
+        </>
+      )}
       {host && <span className="cv-media__host">{host}</span>}
       {failed && <span className="cv-image-placeholder__note">{t("image.unavailable")}</span>}
       <button type="button" className="cv-image-placeholder__load" disabled={state === "loading"} onClick={load}>

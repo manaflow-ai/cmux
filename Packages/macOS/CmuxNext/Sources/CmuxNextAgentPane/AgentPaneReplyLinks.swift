@@ -210,8 +210,7 @@ extension AgentPaneModel {
                 // A video is placed as `media.load` reads it: with the image roots (a screen
                 // recording on the Desktop or in /tmp plays inline, as a screenshot there shows).
                 let resolved: AgentPaneReplyPaths.Resolved? = if let resolver {
-                    image ? resolver.resolveImage(path)
-                        : AgentPaneReplyPaths.isVideoPath(path) ? resolver.resolveVideo(path) : resolver.resolve(path)
+                    resolver.resolveShown(path)
                 } else {
                     remoteChat && image ? AgentPaneReplyPaths.Resolved(place: .root, path: path, isFolder: false) : nil
                 }
@@ -291,7 +290,7 @@ extension AgentPaneModel {
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
         guard !chatIsElsewhere else { return await openMachinePath(text) }
         let paths = replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(text) ? paths.resolveImage(text) : paths.resolve(text)
+        let resolved = paths.resolveShown(text)
         guard let resolved else { return .failure(.pathInvalid) }
         switch resolved.place {
         case .denied: return .failure(.pathDenied)
