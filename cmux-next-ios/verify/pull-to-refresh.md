@@ -41,9 +41,39 @@ always-shown drawer variant): 8 ticks, 30 pt across, that fill in clockwise as t
 pulled, and a refresh at 186 pt of pull. VoiceOver's three-finger scroll at the top still
 refreshes.
 
-The refresh never moves the rows. Once it starts, the wheel turns `overlayCenter` (30 pt) under the
-search field, over the rows. When the finger lifts, the rows spring back to their own top under it.
-It stays there while the list scrolls, then shrinks away where it is.
+Once the refresh starts, the list does what `UIRefreshControl` does in a list, and what Mail does
+(Aziz, 2026-12-05, two recordings: "compare mail app pull to refresh to ours. the duration over their
+refresh is graceful even without new content. also, our pull to refresh spinner overlays over the first
+list row a bit towards the end in both chiefs and workspaces lists"):
+
+- When the finger lifts, the gap it left becomes the list's top inset (the list is at its top, so
+  UIScrollView's own bounce stops), and the inset springs to a 60 pt slot: the rows rise to rest under
+  the wheel, which stays 30 pt under the search field. It turns in the slot's middle, its frame 10 pt
+  clear of the first row (its ticks 15 pt).
+- The refresh ends once its read has answered, and no sooner than 0.7 s after the lift.
+- Then the slot closes in 0.28 s, easing in and out, with the list at its top every frame: the rows and
+  the wheel ride up together while the wheel shrinks away.
+- VoiceOver's refresh moves the rows down into the slot (no finger), as `beginRefreshing()` does.
+- Scrolled into the rows, the slot is out of sight above them and nothing moves.
+
+Mail, measured on Aziz's recording (iOS 27, 60 fps, the large title's top at 3x, two refreshes):
+
+| Moment | Mail | Here |
+| --- | --- | --- |
+| The rows rest under the wheel | 182 px at 3x: 60 pt | `slotHeight` 60 pt |
+| Lift to 90% of the way into the slot | 0.25, 0.27 s | critically damped, ω 15: 0.26 s |
+| Lift to the slot starting to close | 0.67, 0.70 s (with no new mail) | `holdAfterLift` 0.7 s, or the read, whichever is longer |
+| The slot closing | 0.28 s, slow at both ends | `closeDuration` 0.28 s, smoothstep |
+
+Mail closes its wheel on time even while its subtitle goes on with "Checking for Mail…". These screens
+keep their status in the top toast (#75191), and a pull shows only its wheel (#74996), so the wheel
+holds until the read answers instead.
+
+From 2026-12-03 (#74180) to 2026-12-05 the refresh opened no slot: the rows sprang back to their top
+under the wheel, which turned 30 pt under the field, over the first row (Aziz's recording, DEV of
+`cmux-next-ios-2`, the Chief row on Home and "Pinned / Browser Dogfood" on Workspaces), and a read that
+answered at once ended 0.7 s after the arm, while the rows were still moving. Before #74180, the slot
+was held open with a jump: the rows dropped 60 pt in one frame when the finger lifted.
 
 The wheel is all it draws, as `UIRefreshControl`: no glass, blur, fill or shadow behind it, pulled,
 turning or shrinking. Until 2026-12-04 a 40 pt Liquid Glass circle (`UIGlassEffect`) faded in under
@@ -104,14 +134,22 @@ xcrun simctl spawn "$UDID" log show --last 1m --info --predicate 'category == "f
 
 Pass: `search=` never changes during a pull or a refresh, the wheel's centre is below the field
 (field top + field height + 30 while refreshing), and the list's top inset (`inset=`) is the same
-before, during and after the refresh. In the recording, no frame has anything but the ticks
+before and after the refresh (60 pt more while the rows rest in the slot). In the recording, no frame has anything but the ticks
 around the wheel (crop the wheel's 40 pt and compare each frame with the last frame before the
 refresh starts).
+
+`PullToRefreshSlotUITests` pulls Home (eight rows and one, light and dark, a dropped link) and
+Workspaces (light and dark, large type, a dropped link, a read that answers at once) on a simulator. It
+reads the DEBUG ledger (`CMUX_MOBILE_REFRESH_LEDGER=1`), where the control reports each frame the wheel
+turns or shrinks away: `wheelFrames`, `overlapFrames` (the wheel's drawn frame over the first row or
+header, from presentation layers) and `minClearance`, and `lastTurnMs`. It fails on any overlap frame,
+on rows that are not a slot lower while the read is out, and on a turn shorter than the read.
 
 The regression tests are `WorkspacesPullToRefreshTests` (CmuxMobileWorkspacesTests). In a
 navigation controller with an inline title and a collapsible search drawer, the list's refresh
 UI is in the list and none of it is in the navigation bar. A refresh never changes the list's
-inset or offset. The wheel stays at one place on screen while the rows spring back under it. Nothing draws behind
+inset or offset until the finger lifts. The rows rest in the slot, never under the wheel, and ride up with it at
+the end, at Mail's timing. Nothing draws behind
 the wheel at the start of a pull, at the threshold, while it turns, while it shrinks away, after a
 cancelled pull, or on a second pull. One held pull starts one refresh.
 `HomePullToRefreshUITests` checks the same on Home's Chiefs list.
