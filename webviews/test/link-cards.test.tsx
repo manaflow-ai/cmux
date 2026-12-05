@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture addresses, not shipped UI.
-// Leo 2026-10-20, "did we fix this bullshit yet": an agent's bare http://127.0.0.1:47811?token=… drew a
+// Leo 2026-10-20, "did we fix this nonsense yet": an agent's bare http://127.0.0.1:47811?token=… drew a
 // full-width card (globe, the raw address with its token, Open in tab, Open in, then a ~300px empty
 // see-through box around Load preview). A link in a reply now reads as text: no globe, a secret
 // query value as •••, the real href kept; a site's title and favicon only in the hover card; a local

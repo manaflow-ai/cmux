@@ -282,7 +282,7 @@ enum SidebarStyle {
     /// The header's name: its rows' own face, size and regular weight (`titleFont`, which follows `sidebar.textSize`);
     /// the bar's color sets the group apart, not a heavier face (Lawrence 2026-11-05: "group fonts should not be bold").
     /// It was 11 pt medium in the bare system face on the compact bar, smaller than the rows under it (Leo 2026-11-05:
-    /// "this strange f***ing font of the group on the side ... it just looks sad").
+    /// "this strange font of the group on the side ... it just looks sad").
     /// `barHeight` is kept for callers; the name no longer scales with the bar.
     static func groupHeaderFont(barHeight _: CGFloat) -> NSFont {
         Typography.system(.default, size: titleFont.pointSize, weight: TypeScale.regular)
