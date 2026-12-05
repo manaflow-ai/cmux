@@ -1366,7 +1366,8 @@ export function ModelPicker(given: ModelPickerProps) {
           for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
       }
       const seen = new Set<ModelChoice>();
-      const rows = found.flatMap(({ model: match, entry }) => {
+      const text = words.join(" ");
+      const rows = found.flatMap(({ model: match, entry, at }) => {
         const model = groupOf.get(match) ?? match;
         if (seen.has(model)) return [];
         seen.add(model);
@@ -1384,7 +1385,9 @@ export function ModelPicker(given: ModelPickerProps) {
             ...(setup ? { setupNote: setup } : {}),
             ...(effort ? { effort } : {}),
             ...(typed.fast ? { fast: true } : {}),
-            match: matchStrength(model.name, words),
+            // As the full picker ranks (ModelSearchIndex.find): a match only by letters in order or
+            // a typo comes after every match that holds the typed words.
+            match: index.holdsWords(at, text) ? matchStrength(model.name, words) : 4,
           },
         ];
       });

@@ -4,24 +4,27 @@
 //     objects that say the same reuse every prepared field (`SearchIndex.build` `previous`);
 //   - the field shows each key at once and the results follow at a lower priority
 //     (`useDeferredValue`): a key typed while the list draws is not held behind the draw.
-import { useDeferredValue, useMemo, useRef } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { SearchIndex, type SearchConfig, type SearchHit } from "./engine";
 
+type Held<T> = { items: readonly T[]; config: SearchConfig<T>; index: SearchIndex<T> };
+
 /** The index of `items`, made again only when an item's key or fields changed (or one came or went).
- * `config` is read when the index is made; pass a module constant or a memoized value. */
+ * `config` is read when the index is made; pass a module constant or a memoized value. The index is
+ * state set during render (React's "information from previous renders"), not a ref, so the React
+ * Compiler still compiles the component. */
 export function useSearchIndex<T>(items: readonly T[], config: SearchConfig<T>): SearchIndex<T> {
-  const held = useRef<{ items: readonly T[]; config: SearchConfig<T>; index: SearchIndex<T> }>(undefined);
-  const current = held.current;
+  const [held, setHeld] = useState<Held<T>>(() => ({ items, config, index: SearchIndex.build(items, config) }));
   // The same items, in the same array or a new one (the usual parent render): the same index, its
   // recent answers kept. One pointer test per item.
-  if (current && current.config === config && (current.items === items || sameItems(current.items, items)))
-    return current.index;
+  if (held.config === config && (held.items === items || sameItems(held.items, items))) return held.index;
   // Anything else is a new index over these items, so hits are these objects and boosts are read
   // again; it reuses the prepared fields of every item whose key and fields did not change, so new
-  // objects that say the same cost one key and one join each, no folding.
-  const index = SearchIndex.build(items, config, current?.index);
-  held.current = { items, config, index };
-  return index;
+  // objects that say the same cost one key and one join each, no folding. React renders again at
+  // once with it held.
+  const next = { items, config, index: SearchIndex.build(items, config, held.index) };
+  setHeld(next);
+  return next.index;
 }
 
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {

@@ -68,21 +68,31 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     return this.findWaiting(query).rows;
   }
 
+  /** Whether each word of `text` is in the row at `at` (`SearchRow.at`) as typed, not only by letters
+   * in order or a typo. */
+  holdsWords(at: number, text: string): boolean {
+    return this.text.holdsWords(at, text);
+  }
+
   /** Whether `query` found nothing and its effort or fast words still being typed waited (the rows
    * `find` gives are those the rest of the query finds). */
   waited(query: ParsedQuery): boolean {
-    return query.typing !== undefined && query.typing.length > 0 && this.findExact(query).rows.length === 0;
+    return query.typing !== undefined && query.typing.length > 0 && this.findExact(query, true).rows.length === 0;
   }
 
   private findWaiting(query: ParsedQuery): Result<M, E> {
-    const result = this.findExact(query);
-    if (result.rows.length > 0 || !query.typing) return result;
+    if (!query.typing || query.typing.length === 0) return this.findExact(query, false);
+    // A word still being typed waits before any typo is tried: "sonnet me" on the way to "medium"
+    // keeps Sonnet's rows, not a near miss of "sonnet" that holds "me".
+    const result = this.findExact(query, true);
+    if (result.rows.length > 0) return result;
     const { typing, ...rest } = query;
-    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) });
+    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) }, false);
   }
 
-  private findExact(query: ParsedQuery): Result<M, E> {
-    const key = queryKey(query);
+  /** `strict`: no typo pass. */
+  private findExact(query: ParsedQuery, strict: boolean): Result<M, E> {
+    const key = `${strict ? 1 : 0}\u0000${queryKey(query)}`;
     const kept = this.history.get(key);
     if (kept) {
       this.history.delete(key);
@@ -91,7 +101,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     }
     const start = performance.now();
     const words = query.words;
-    const matched = this.text.filter(words.join(" "));
+    const matched = this.text.filter(words.join(" "), strict);
 
     const rows =
       query.effort || query.fast

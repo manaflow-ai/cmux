@@ -131,15 +131,19 @@ function prepareField(text: string): { field: Field; mask: number; startMask: nu
   let startMask = 0;
   let previousAlnum = false;
   let previousDigit = false;
+  let previousUpper = false;
   for (let at = 0; at < length;) {
     const code = folded.codePointAt(at)!;
     const size = code > 0xffff ? 2 : 1;
     const alnum = isAlnum(code);
+    // Changed by folding: an upper-case letter in the original (compared by code point, so a letter
+    // past U+FFFF counts too; folding keeps every offset, find/fold.ts).
+    const upper = text.codePointAt(at) !== code;
     if (alnum) {
       const digit = code >= 48 && code <= 57;
       // A word starts after a non-letter, at a letter-digit change ("gpt5": "5"), and at a case
-      // change in the original ("camelCase": "C"; folding keeps every offset, find/fold.ts).
-      if (!previousAlnum || digit !== previousDigit || (text[at] !== folded[at] && text[at - 1] === folded[at - 1])) {
+      // change in the original ("camelCase": "C").
+      if (!previousAlnum || digit !== previousDigit || (upper && !previousUpper)) {
         starts[at] = 1;
         startMask |= bit(code);
         word += 1;
@@ -154,6 +158,7 @@ function prepareField(text: string): { field: Field; mask: number; startMask: nu
       previousDigit = digit;
     }
     previousAlnum = alnum;
+    previousUpper = upper;
     at += size;
   }
   const flat = parts.join("");
@@ -176,11 +181,9 @@ function parse(text: string): Query {
   }
   // Longer words first: they reject sooner.
   words.sort((a, b) => b.text.length - a.text.length);
-  return {
-    key: words.map((word) => word.text).join(" "),
-    words,
-    phrase: words.length > 1 ? folded.replace(/\s+/g, " ") : "",
-  };
+  const phrase = words.length > 1 ? folded.replace(/\s+/g, " ") : "";
+  // The phrase is in the key: "opus 5" and "5 opus" have the same words and rank apart.
+  return { key: `${words.map((word) => word.text).join(" ")}\u0001${phrase}`, words, phrase };
 }
 
 /** Whether every match of `next` is a match of `previous`: each earlier word starts a word typed now.
@@ -275,10 +278,13 @@ function inOrderRun(word: string, field: Field, path: boolean): { score: number;
     const slot = index * length + at;
     if (runSeen[slot] === runStamp) return runBest[slot]!;
     const letter = word[index + 1]!;
+    // The second half of a letter past U+FFFF follows its first half, never another letter's.
+    const half = letter >= "\udc00" && letter <= "\udfff";
     let best = NO_RUN;
     let choice = -1;
     let sameWordTried = false;
     for (let next = flat.indexOf(letter, at + 1); next >= 0; next = flat.indexOf(letter, next + 1)) {
+      if (half && next !== at + 1) break;
       const start = starts[flatAt[next]!] === 1;
       const same = wordOf[next] === wordOf[at];
       // Later in the same word: only the first (a later one leaves less room and a longer gap).
@@ -468,11 +474,13 @@ export class SearchIndex<T> {
     return this.ranked(this.answer(query));
   }
 
-  /** The matching items in list order (no ranking): for a caller that orders them itself. */
-  filter(text: string): readonly T[] {
+  /** The matching items in list order (no ranking): for a caller that orders them itself.
+   * `strict`: no typo pass, for a caller that tries a shorter query before a typo (a word still
+   * being typed that it may drop). */
+  filter(text: string, strict = false): readonly T[] {
     const query = this.parsed(text);
     if (query.words.length === 0) return this.items;
-    const { rows } = this.answer(query);
+    const { rows } = strict ? this.pass(query, false) : this.answer(query);
     return Array.from(rows, (row) => this.items[row]!);
   }
 
