@@ -200,7 +200,8 @@ test("a small answer is filled with the folders beside the asked one, another sp
   const late = new ProjectionSource(f);
   const order = new ProjectedTree(
     late.projection(),
-    async (ask) => {
+    async (q) => {
+      const ask = q as { path?: string };
       if (ask.path === "") return Response.json({ dirs: { "": (await late.list("", 1)).dirs[""], "src/b/inner": [{ n: "x.ts", t: "f", m: 0o644, s: 2, mt: 1 }] } });
       if (ask.path === "src") return Response.json({ dirs: { src: (await late.list("src", 1)).dirs.src, "src/b": (await late.list("src/b", 1)).dirs["src/b"] } });
       throw new Error(`asked again: ${ask.path}`);
@@ -467,6 +468,19 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
   expect(listing.dirs[""]!.map((e) => e.n)).toContain("a.txt");
   expect(listing.dirs[""]!.map((e) => e.n)).not.toContain(".env");
   expect(await (await ask({ op: "read", path: "a.txt", off: 0, len: 100 })).text()).toBe("hello\n");
+  // What changed on the computer since the machine last asked goes the same way: the first answer cannot say, the next names the folder.
+  const began = (await (await ask({ op: "changes", since: "" })).json()) as { at: string; all?: boolean };
+  expect([typeof began.at, began.all]).toEqual(["string", true]);
+  await Bun.sleep(500);
+  writeFileSync(join(f, "made-later.txt"), "later\n");
+  const named = await until(async () => {
+    const c = (await (await ask({ op: "changes", since: began.at })).json()) as { at: string; dirs?: string[]; all?: boolean };
+    return c.dirs?.includes("") ? c : null;
+  });
+  expect(named.all).toBeUndefined();
+  const again = (await (await ask({ op: "list", path: "", only: true })).json()) as ProjectionListing;
+  expect([Object.keys(again.dirs), again.dirs[""]!.map((e) => e.n).includes("made-later.txt")]).toEqual([[""], true]);
+  expect((await ask({ op: "changes", since: "x".repeat(100) })).status).toBe(200); // a `since` too long is asked as none
   const missing = await ask({ op: "read", path: "nope", off: 0, len: 1 });
   expect([missing.status, ((await missing.json()) as { code: string }).code]).toEqual([404, "ENOENT"]);
   expect((await ask({ op: "read", path: "../outside.txt", off: 0, len: 10 })).status).toBe(400);
@@ -483,6 +497,22 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
     await until(() => app.control.getThread(t.id)?.status === "error");
     expect(JSON.stringify(app.control.events(t.id, 0))).toContain("needs a Linux machine");
   }
+  void turn;
+}, 60_000);
+
+test("through the bridge: CMUX_CLOUD_V2_PROJECTION=always links a folder small enough to copy, and nothing of it is uploaded", async () => {
+  const f = join(dir, "little");
+  mkdirSync(f, { recursive: true });
+  writeFileSync(join(f, "only.txt"), "small\n");
+  const b = bridge({ CMUX_CLOUD_V2_PROJECTION: "always" });
+  await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
+  const turn = b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Reply with exactly: here" }] }).catch((e) => e);
+  const row = await until(() => app.sql.get<{ id: string; machine_id: string }>("SELECT id, machine_id FROM folder_projections WHERE name = 'little'"));
+  await until(() => b.logs.find((l) => l.includes("little") && l.includes("projected")));
+  const token = app.control.machineToken(row.machine_id)!;
+  const r = await fetch(`${app.url}/v1/folders/machine/${row.id}/fetch?machine=${row.machine_id}&token=${token}`, { method: "POST", body: JSON.stringify({ op: "read", path: "only.txt", off: 0, len: 100 }) });
+  expect(await r.text()).toBe("small\n");
   void turn;
 }, 60_000);
 

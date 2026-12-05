@@ -37,6 +37,9 @@ export type FolderStart = { id: string; name: string; projected?: boolean };
 // plane hands the question to the computer (Ext `fetch`), and the computer answers over HTTP
 // (`POST /v1/folders/:id/answers/:req`). While the computer is away, what the machine already
 // holds still reads; anything else fails with an I/O error within `PROJECTION_FETCH_MS`.
+//
+// The folder stays the computer's: what changes there after the start shows on the machine (`changes`
+// below). The other way never happens by itself: the machine's writes stay in its own layer.
 
 /** How long one question to the person's computer may take before the read fails. */
 export const PROJECTION_FETCH_MS = 15_000;
@@ -67,7 +70,34 @@ export const PROJECTION_FORGOT_PATHS = 2000;
  */
 export type ProjectionWalk = "deep" | "wide";
 
-export type ProjectionFetch = { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk } | { op: "read"; path: string; off: number; len: number };
+/**
+ * `only`: the asked directory's entries as they are now and nothing else: how the machine reads again a
+ * directory it holds, after the computer said something changed in it.
+ *
+ * `changes`: which directories the machine was sent have changed on the computer since the answer that
+ * gave `since` ("" the first time). The computer keeps watch over the folder; the machine asks while the
+ * folder is in use and reads those directories again, so what a person changes on their computer shows on
+ * the machine within a few seconds: a new file, an edit, a rename, a delete.
+ */
+export type ProjectionFetch =
+  | { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk; only?: boolean }
+  | { op: "read"; path: string; off: number; len: number }
+  | { op: "changes"; since: string };
+/**
+ * The computer also says when something changed, without being asked (Ext `changed`, ns "folder", body
+ * `ProjectionChanged`, over its live socket): the control plane passes it to the folder's machine (Ext
+ * `changed`, body `{ id }`), which then asks `changes`. Nothing is carried but the folder's id: a word that is
+ * lost costs nothing, since the machine asks by itself while the folder is in use.
+ */
+export type ProjectionChanged = { ids: string[] };
+/** The most directories one `changes` answer names; past it the answer says `all`. */
+export const PROJECTION_CHANGED_DIRS = 2000;
+/**
+ * A `changes` answer. `at`: what to ask `since` next. `dirs`: the directories, by their path from the folder
+ * ("" for the folder), in which a name came, went or changed. `all`: the computer cannot say which (it was
+ * not watching since `since`: it started again, or too much changed), so any of them may have.
+ */
+export type ProjectionChanges = { at: string; dirs?: string[]; all?: true };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
 /** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */

@@ -14,7 +14,12 @@ import { type ProjectionServer, serveProjections } from "../../../packages/clien
 // A folder over the copy's caps is not refused: it is projected (packages/client/src/projection.ts).
 // Nothing of it is sent up front; the machine shows it and this bridge answers for each
 // directory and file as the agent reads them, for as long as a bridge of this computer runs.
-// `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words instead, as before.
+// `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words instead, as before; `always` projects
+// every folder, small ones too (nothing is copied: the folder is linked, and stays the computer's).
+//
+// A projected folder is live: this computer watches it and tells the machine which directories changed,
+// so a file made, edited, renamed or deleted here shows there within a few seconds. A copied folder is
+// the folder as it was at the start; what changes here afterwards does not reach the machine.
 
 /** Whether chats started in `cwd` bring it along. `CMUX_CLOUD_V2_FOLDERS=off` names the GitHub remote to clone instead. */
 export function bringsFolder(cwd: string | undefined, env: Record<string, string | undefined>): cwd is string {
@@ -86,6 +91,11 @@ export async function folderStart(
   o: { statePath?: string; env?: Record<string, string | undefined> } = {},
 ): Promise<{ field: FolderStart; send(): Promise<void> }> {
   const t0 = performance.now();
+  // `always`: every folder is linked, never copied: the machine reads it from here as it goes, and what changes here shows there.
+  if ((o.env ?? process.env).CMUX_CLOUD_V2_PROJECTION === "always") {
+    log(`folder ${cwd}: projected (CMUX_CLOUD_V2_PROJECTION=always)`);
+    return projectedStart(client, cwd, log, o.statePath, 0, "asked for");
+  }
   let prepared: Awaited<ReturnType<typeof prepareFolder>>;
   try {
     prepared = await prepareFolder(cwd);
@@ -116,7 +126,7 @@ export async function folderStart(
 }
 
 /** A folder over the caps: served from here as the machine reads it. */
-function projectedStart(client: CloudClient, cwd: string, log: (line: string) => void, statePath: string | undefined, measuredMs: number) {
+function projectedStart(client: CloudClient, cwd: string, log: (line: string) => void, statePath: string | undefined, measuredMs: number, why = `over the copy's caps (found in ${measuredMs} ms)`) {
   const id = newId("fd");
   const src = serving(client, log).add(id, cwd);
   if (statePath) remember(statePath, id, src.root);
@@ -129,7 +139,7 @@ function projectedStart(client: CloudClient, cwd: string, log: (line: string) =>
         () => {
           // Said when the folder was added, before the control plane knew of its start: said again now that it does.
           serving(client, log).announce();
-          log(`folder ${src.name}: over the copy's caps (found in ${measuredMs} ms), projected: the machine reads it from here as it goes`);
+          log(`folder ${src.name}: ${why}, projected: the machine reads it from here as it goes`);
         },
         (e) => log(`folder ${src.name}: ${(e as Error).message}`),
       );
