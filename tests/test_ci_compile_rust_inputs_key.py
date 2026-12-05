@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""compile (changed cmux-tui crates) reuses a green compile of the same inputs, not only of the same merged tree.
+"""Compile receipts identify the source inputs and the base-relative changes judged by Clippy.
 
 scripts/ci/compile_rust_inputs_key.py hashes what the compile reads: the selected crates, the crates they reach by
-path, the workspace files, the submodules and the job's own files. A base commit that touches none of them keeps the
-key (a base merge, a land-tier label event on a newer base: no second compile); one that touches any of them changes
-it. The workflow computes it only on a pull request, and every step after the reuse is skipped only on a hit.
+path, the workspace files, the submodules and the job's own files. Both keys include the change against the base,
+which determines which lines can fail a pull request. A base update outside those inputs keeps the selected-input key.
 """
 from __future__ import annotations
 
@@ -70,9 +69,9 @@ class Repo:
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "x")
 
-    def key(self, names: list[str]) -> str:
+    def key(self, names: list[str], base: str = "HEAD") -> str:
         with git_tree.GitTree(self.root) as tree:
-            return inputs_key.key(tree, names, WS)
+            return inputs_key.key(tree, names, WS, inputs_key.change_id(self.root, base, "HEAD"))
 
 
 class InputsKeyTest(unittest.TestCase):
@@ -83,12 +82,26 @@ class InputsKeyTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_a_base_commit_outside_the_inputs_keeps_the_key(self):
+    def test_repository_cargo_config_changes_the_key(self):
         before = self.repo.key(["a"])
+        self.repo.write(".cargo/config.toml", '[build]\nrustflags = ["-Dwarnings"]\n')
+        self.repo.commit()
+        self.assertNotEqual(self.repo.key(["a"]), before)
+
+    def test_a_base_commit_outside_the_inputs_keeps_the_key(self):
+        base = git(self.repo.root, "rev-parse", "HEAD")
+        git(self.repo.root, "checkout", "-b", "pr")
+        self.repo.write("cmux-tui/crates/a/src/lib.rs", "pub fn a_pr() {}\n")
+        self.repo.commit()
+        before = self.repo.key(["a"], base)
+        git(self.repo.root, "checkout", "main")
         self.repo.write("cmux-tui/crates/c/src/lib.rs", "pub fn c() { let _ = 1; }\n")
         self.repo.write("docs/notes.md", "unrelated\n")
         self.repo.commit()
-        self.assertEqual(self.repo.key(["a"]), before)
+        new_base = git(self.repo.root, "rev-parse", "HEAD")
+        git(self.repo.root, "checkout", "pr")
+        git(self.repo.root, "merge", "--no-edit", new_base)
+        self.assertEqual(self.repo.key(["a"], new_base), before)
 
     def test_a_change_to_a_path_dependency_changes_the_key(self):
         before = self.repo.key(["a"])
@@ -116,19 +129,69 @@ class InputsKeyTest(unittest.TestCase):
         self.repo.commit()
         self.assertNotEqual(self.repo.key(["a"]), before)
 
-    def test_an_unknown_package_is_no_key(self):
-        names = Path(self.tmp.name) / "names"
-        names.write_text("nope\n", encoding="utf-8")
+    def run_key(self, *args: str, scope: str = "a" * 64, toolchain: str = "b" * 64) -> tuple[str, str]:
+        # Use files outside the fixture repository so Git never includes them in the change.
+        with tempfile.TemporaryDirectory() as output_dir:
+            out = Path(output_dir) / "github_output"
+            out.touch()
+            done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/compile_rust_inputs_key.py"),
+                                   "--repo", self.tmp.name, "--scope", scope, "--toolchain", toolchain, *args],
+                                  capture_output=True, text=True,
+                                  env={**os.environ, "GITHUB_OUTPUT": str(out)})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return out.read_text(encoding="utf-8"), done.stderr
+
+    def test_same_merged_tree_with_different_pr_lines_has_different_keys(self):
         self.repo.write("scripts/ci/affected-jobs.json", '{"workspace_inputs": []}\n')
         self.repo.commit()
-        out = Path(self.tmp.name) / "github_output"
-        out.write_text("", encoding="utf-8")
-        done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/compile_rust_inputs_key.py"), "--names",
-                               str(names), "--repo", self.tmp.name], capture_output=True, text=True,
-                              env={**os.environ, "GITHUB_OUTPUT": str(out)})
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("no key", done.stderr)
-        self.assertNotIn("key=", out.read_text(encoding="utf-8"))
+        before_base_change = git(self.repo.root, "rev-parse", "HEAD")
+        source = "cmux-tui/crates/a/src/lib.rs"
+        self.repo.write(source, "pub fn base_line() {}\n")
+        self.repo.commit()
+        after_base_change = git(self.repo.root, "rev-parse", "HEAD")
+        self.repo.write(source, "pub fn base_line() {}\npub fn pr_line() {}\n")
+        self.repo.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            names = Path(directory) / "names"
+            names.write_text("a\n", encoding="utf-8")
+            for scope in (("--merged-tree",), ("--names", str(names))):
+                with self.subTest(scope=scope):
+                    before, _ = self.run_key(*scope, "--base", before_base_change)
+                    after, _ = self.run_key(*scope, "--base", after_base_change)
+                    self.assertTrue(before.startswith("key="), before)
+                    self.assertTrue(after.startswith("key="), after)
+                    self.assertNotEqual(before, after)
+
+    def test_missing_base_is_no_key(self):
+        key, diagnostic = self.run_key("--merged-tree", "--base", "refs/heads/missing")
+        self.assertEqual(key, "")
+        self.assertIn("no key", diagnostic)
+
+    def test_scope_and_toolchain_are_required_inputs_for_both_keys(self):
+        self.repo.write("scripts/ci/affected-jobs.json", '{"workspace_inputs": []}\n')
+        self.repo.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            names = Path(directory) / "names"
+            names.write_text("a\n", encoding="utf-8")
+            for mode in (("--merged-tree",), ("--names", str(names))):
+                with self.subTest(mode=mode):
+                    args = (*mode, "--base", "HEAD")
+                    before, _ = self.run_key(*args)
+                    self.assertTrue(before.startswith("key="), before)
+                    self.assertNotEqual(before, self.run_key(*args, scope="c" * 64)[0])
+                    self.assertNotEqual(before, self.run_key(*args, toolchain="c" * 64)[0])
+                    self.assertEqual(self.run_key(*args, scope="")[0], "")
+                    self.assertEqual(self.run_key(*args, toolchain="")[0], "")
+
+    def test_an_unknown_package_is_no_key(self):
+        self.repo.write("scripts/ci/affected-jobs.json", '{"workspace_inputs": []}\n')
+        self.repo.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            names = Path(directory) / "names"
+            names.write_text("nope\n", encoding="utf-8")
+            key, diagnostic = self.run_key("--names", str(names), "--base", "HEAD")
+        self.assertEqual(key, "")
+        self.assertIn("no key", diagnostic)
 
 
 class WorkflowTest(unittest.TestCase):
@@ -139,7 +202,15 @@ class WorkflowTest(unittest.TestCase):
         at = ids.index("inputs-key")
         self.assertEqual(ids[at + 1], "inputs")
         self.assertLess(names.index("Set up pinned Rust"), at)
-        self.assertIn("github.event_name == 'pull_request'", steps[at]["if"])
+        for name in ("Install Linux build dependencies", "Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)",
+                     "Install zig"):
+            self.assertGreater(names.index(name), at + 1)
+        tree_key = steps[ids.index("tree-key")]
+        self.assertLess(ids.index("compile-size"), ids.index("tree-key"))
+        self.assertIn(' --merged-tree --base "$(git rev-parse HEAD^1)"', tree_key["run"])
+        self.assertIn("github.event_name == 'pull_request'", tree_key["if"])
+        self.assertIn(' --names "$names" --base "$(git rev-parse HEAD^1)"', steps[at]["run"])
+        self.assertIn("steps.tree-key.outputs.key != ''", steps[at]["if"])
         self.assertEqual(steps[at + 1]["with"]["job"], "compile-rust-inputs")
         for step in steps[at + 2:]:
             cond = step.get("if", "")
@@ -151,7 +222,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(s["with"]["job"] for s in saves), ["compile-rust", "compile-rust-inputs"])
         for save in saves:
             self.assertIn("steps.compile.outcome == 'success'", save["if"])
-            self.assertIn("github.event_name == 'pull_request'", save["if"])
+            self.assertIn("steps.compile.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope", save["if"])
+            self.assertIn("steps.compile-serial.outputs.receipt_scope == steps.compile-size.outputs.receipt_scope", save["if"])
+        for step in (compile_step, steps[ids.index("compile-serial")]):
+            self.assertIn("--receipt-scope", step["run"])
+            self.assertEqual(step["env"]["CMUX_CLIPPY_BASE_VERDICT"],
+                             steps[ids.index("compile-size")]["env"]["CMUX_CLIPPY_BASE_VERDICT"])
 
 
 if __name__ == "__main__":
