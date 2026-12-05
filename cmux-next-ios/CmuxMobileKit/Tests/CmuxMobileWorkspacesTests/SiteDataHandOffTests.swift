@@ -62,7 +62,8 @@ import WebKit
             Cookie(name: "d", value: "4", domain: "notgithub.com"),
             Cookie(name: "", value: "5", domain: "github.com"),
         ])
-        let bounded = try #require(handOff.bounded(pageURL: try #require(URL(string: "https://github.com/")), now: now))
+        let page = try #require(URL(string: "https://github.com/"))
+        let bounded = try #require(handOff.bounded(pageURL: page, now: now))
         #expect(bounded.cookies.map(\.name) == ["a", "b"])
     }
 
@@ -73,7 +74,8 @@ import WebKit
             Cookie(name: "session", value: "1", domain: "example.com"),
             Cookie(name: "expired", value: "1", domain: "example.com", expiresMs: nowMs - 1),
         ])
-        let bounded = try #require(handOff.bounded(pageURL: try #require(URL(string: "https://example.com/")), now: now))
+        let page = try #require(URL(string: "https://example.com/"))
+        let bounded = try #require(handOff.bounded(pageURL: page, now: now))
         let byName = Dictionary(uniqueKeysWithValues: bounded.cookies.map { ($0.name, $0) })
         #expect(byName["month"]?.expiresMs == nowMs + day, "capped at 24 hours")
         #expect(byName["hour"]?.expiresMs == nowMs + day / 24, "a shorter life is kept")
@@ -88,7 +90,8 @@ import WebKit
             .init(origin: "https://other.com", items: [["k", "v"]]),
             .init(origin: "file:///example.com", items: [["k", "v"]]),
         ])
-        let bounded = try #require(handOff.bounded(pageURL: try #require(URL(string: "https://example.com/")), now: now))
+        let page = try #require(URL(string: "https://example.com/"))
+        let bounded = try #require(handOff.bounded(pageURL: page, now: now))
         #expect(bounded.localStorage.map(\.origin) == ["https://example.com", "https://app.example.com"])
         #expect(bounded.localStorage[0].items == [["theme", "dark"]], "only key-value pairs")
     }

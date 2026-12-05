@@ -52,7 +52,7 @@ public struct BrowserSignInDemoRoot: View {
                     .tabsKitTheme(.mobile)
                     .tint(CmuxMobileTheme.standard.colors.label.color)
                     .overlay(alignment: .top) { caption }
-                    .overlay(alignment: .bottom) { toast }
+                    .overlay(alignment: .top) { toast }
             }
         }
         .preferredColorScheme(colorScheme)
@@ -80,17 +80,26 @@ public struct BrowserSignInDemoRoot: View {
         .accessibilityIdentifier("browser.signin.caption")
     }
 
-    /// The workspace toast (`WorkspaceScreen` draws it in the app).
+    /// The workspace toast as `WorkspaceScreen` draws it in the app (the same row, glass and type),
+    /// at the top under the bar and this demo's caption.
     @ViewBuilder private var toast: some View {
         if let text = fixture.source.toastText {
-            Text(text)
-                .font(.footnote)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: .capsule)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 120)
-                .accessibilityIdentifier("browser.signin.toast")
+            let theme = CmuxMobileTheme.standard
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label.color)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 40)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("browser.signin.toast")
+            .padding(.horizontal, 20)
+            .padding(.top, 112)
         }
     }
 }
