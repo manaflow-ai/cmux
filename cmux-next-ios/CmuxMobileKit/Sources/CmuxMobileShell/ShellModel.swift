@@ -531,6 +531,8 @@ final class ShellModel {
             // Tab ids repeat across Macs: every call names the tab's Mac, and
             // its session uses that Mac's link only.
             terminalTabs.reconnect = { [weak live] macID in live?.retry(macID: macID) }
+            // A chat's connection toast takes the same Retry (AgentChatStore.reconnect).
+            AgentSessionDirectory.shared.reconnect = { [weak live] macID in live?.retry(macID: macID) }
             terminalTabs.sessionProvider = { [weak live] tab, macID in
                 live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID)
             }
@@ -618,6 +620,7 @@ final class ShellModel {
             FeedRouting.shared.markAllNotificationsRead = nil
             FeedRouting.shared.replyToTerminal = nil
             terminalTabs.reconnect = nil
+            AgentSessionDirectory.shared.reconnect = nil
             terminalTabs.sessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
