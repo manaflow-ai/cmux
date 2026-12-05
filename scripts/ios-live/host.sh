@@ -254,7 +254,7 @@ tui_client_env() {
   [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
-simctl() { xcrun simctl --set "$sims" "$@"; }
+simctl() { pick_xcode; xcrun simctl --set "$sims" "$@"; }
 state_get() { python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))
 except Exception: print("")' "$root/state.json" "$1"; }
@@ -389,9 +389,103 @@ sys.exit(4 if passed else 3)
 }
 
 # --- checkout, toolchain, device ---------------------------------------------------------------
+# pick_xcode: match the installed CoreSimulator.framework version when xcode-select lags behind it.
+# On macOS hosts where xcode-select lags behind CoreSimulator.framework (2026-12-05), bare
+# EXPECTED_VERSION=1051.55) while CoreSimulator.framework was 1174.21 (Xcode_27.2), so every bare
+# `xcrun simctl` triggered `xcodebuild -runFirstLaunch` and hung supervise-host.sh for 23-78 min.
 pick_xcode() {
   [[ -n "${DEVELOPER_DIR:-}" ]] && return 0
-  DEVELOPER_DIR="$(xcode-select -p)"; export DEVELOPER_DIR
+  local d cur exp cand cexp
+  d="$(xcode-select -p 2>/dev/null || true)"
+  local cs_plist="${IOS_LIVE_CORESIM_PLIST:-/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/Info.plist}"
+  if [[ -n "$d" && -f "$cs_plist" && -x /usr/libexec/PlistBuddy ]]; then
+    cur="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$cs_plist" 2>/dev/null || true)"
+    exp="$(sed -n 's/^EXPECTED_VERSION="\([^"]*\)".*/\1/p' "$d/usr/bin/simctl" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$cur" && -n "$exp" && "$exp" != "$cur" ]]; then
+      for cand in ${IOS_LIVE_XCODE_APPS:-/Applications/Xcode*.app}; do
+        cand="$cand/Contents/Developer"
+        [[ -f "$cand/usr/bin/simctl" ]] || continue
+        cexp="$(sed -n 's/^EXPECTED_VERSION="\([^"]*\)".*/\1/p' "$cand/usr/bin/simctl" 2>/dev/null | head -n 1 || true)"
+        if [[ "$cexp" == "$cur" ]]; then
+          d="$cand"
+          break
+        fi
+      done
+    fi
+  fi
+  [[ -z "$d" ]] || { DEVELOPER_DIR="$d"; export DEVELOPER_DIR; }
+}
+
+# sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
+# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
+# boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
+# (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
+sim_boot_and_wait() {
+  pick_xcode
+  local set_dir="${1:-}" udid="${2:?}" boot_to="${3:-0}" wait_to="${4:-0}"
+  local slots="${CMUX_IOS_SIM_BOOT_SLOTS:-1}"
+  [[ "$slots" =~ ^[1-9][0-9]?$ ]] || slots=1
+  python3 -I - "${CMUX_IOS_SIM_BOOT_LOCK_DIR:-/tmp/cmux-ios-sim-boot.d}" "$slots" "${CMUX_IOS_SIM_BOOT_WAIT_S:-300}" "$set_dir" "$udid" "$boot_to" "$wait_to" <<'PYBOOT'
+import fcntl, os, subprocess, sys, time
+lock_dir, slots, lock_wait = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+set_dir, udid = sys.argv[4], sys.argv[5]
+boot_to = float(sys.argv[6]) if float(sys.argv[6]) > 0 else None
+wait_to = float(sys.argv[7]) if float(sys.argv[7]) > 0 else None
+old_umask = os.umask(0)
+try:
+    os.makedirs(lock_dir, mode=0o1777, exist_ok=True)
+    try: os.chmod(lock_dir, 0o1777)
+    except OSError: pass
+finally:
+    os.umask(old_umask)
+t0 = time.monotonic()
+held = None
+warned = False
+while held is None:
+    for i in range(1, slots + 1):
+        path = os.path.join(lock_dir, f"boot.{i}.lock")
+        old_u = os.umask(0)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+        except OSError:
+            continue
+        finally:
+            os.umask(old_u)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = fd
+            break
+        except OSError:
+            os.close(fd)
+    if held is not None:
+        break
+    if time.monotonic() - t0 >= lock_wait:
+        sys.stderr.write(f"ios-live: sim boot lock wait exceeded {int(lock_wait)}s; proceeding\n")
+        sys.stderr.flush()
+        break
+    if not warned:
+        sys.stderr.write(f"ios-live: waiting for host simulator boot slot (max {slots} concurrent)\n")
+        sys.stderr.flush()
+        warned = True
+    time.sleep(1.0)
+base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])
+rc = 0
+try:
+    try:
+        subprocess.run(base + ["boot", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=boot_to)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        rc = subprocess.run(base + ["bootstatus", udid, "-b"], stdout=subprocess.DEVNULL, timeout=wait_to).returncode
+    except subprocess.TimeoutExpired:
+        rc = 124
+finally:
+    if held is not None:
+        try: os.close(held)
+        except OSError: pass
+sys.exit(rc)
+PYBOOT
 }
 
 # ensure_axe: `axe` on PATH, the host's own when it has one, else the pinned release under tools_root.
@@ -922,8 +1016,7 @@ print(t[-1])')"
     [[ -z "$pooled" ]] || slim_device
   fi
   if ! simctl list devices | grep -F "$udid" | grep -q Booted; then
-    simctl boot "$udid"
-    simctl bootstatus "$udid" -b >/dev/null
+    sim_boot_and_wait "$sims" "$udid"
     simctl ui "$udid" appearance dark >/dev/null 2>&1 || true
     keyboard_intro_off
     [[ -z "$pooled" ]] || animations_off
@@ -1116,14 +1209,14 @@ kill_device_tree() {
   kill -TERM $pids 2>/dev/null || true; sleep 2; kill -KILL $pids 2>/dev/null || true
 }
 boot_once() {
-  bounded 90 xcrun simctl --set "$sims" boot "$udid" >/dev/null 2>&1 || true  # "current state: Booting" is fine
-  bounded 120 xcrun simctl --set "$sims" bootstatus "$udid" -b >/dev/null 2>&1 || return 1
+  sim_boot_and_wait "$sims" "$udid" 90 120 >/dev/null 2>&1 || return 1
   simctl ui "$udid" appearance dark >/dev/null 2>&1 || true
   animations_off
 }
 # recover_device: Booted again, the gentlest way that works; sets how. Never erases, never touches
 # another device, never quits Simulator.
 recover_device() {
+  pick_xcode
   how=boot; boot_once && return 0
   how="shutdown, boot"; bounded 60 xcrun simctl --set "$sims" shutdown "$udid" >/dev/null 2>&1 || true; boot_once && return 0
   how="killed its launchd_sim, boot"; kill_device_tree
@@ -1195,13 +1288,25 @@ supervise_all() {
     disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
-  # A slot the disk cap holds has no driver: it is left alone.
+  pick_xcode
+  # Held slots stay up. Slots held by the disk cap, or unleased/expired slots above warm_cap_slots,
+  # have their idle booted simulators shut down so capped/unleased slots do not accumulate launchd_sim
+  # trees for 20+ hours (macOS simulator hosts, 2026-12-05).
   for d in "$base_root"/slots/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9][0-9]?$ ]] || continue
-    python3 -I -c 'import json, sys, time
-o = json.load(open(sys.argv[1]))
-sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] else 1)' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || continue
+    slot_state="$(python3 -I -c 'import json, sys, time
+try: o = json.load(open(sys.argv[1]))
+except Exception: print("free"); raise SystemExit
+if o.get("until", 0) <= time.time(): print("free")
+elif o.get("owner") == sys.argv[2]: print("cap")
+else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free)"
+    if [[ "$slot_state" != held ]]; then
+      if [[ "$slot_state" == cap || "$n" -gt "$warm_cap_slots" ]] && [[ -d "$d/sims" ]]           && pgrep -f "$d/sims/" >/dev/null 2>&1           && ! lock_busy "$d/lease/drive.lock" && ! lock_busy "$d/lease/test.lock"; then
+        (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" _shutdown-idle)           && echo "ios-live supervise: $(date -u +%FT%TZ) slot $n ($slot_state): shut down idle simulator" || true
+      fi
+      continue
+    fi
     disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
@@ -1520,7 +1625,9 @@ sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 60 else 1)' "$tipf" 
   fi
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
   app_cache_entry "$tip" >/dev/null || return 0
-  for ((n = 1; n <= slot_count; n++)); do
+  # Only fill unleased slots up to warm_cap_slots; never boot slots held by ios-live-disk-cap
+  # or excess slots beyond warm_cap_slots.
+  for ((n = 1; n <= warm_cap_slots && n <= slot_count; n++)); do
     d="$base_root/slots/$n"
     base="$(python3 -I -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("base",""))
@@ -1532,8 +1639,8 @@ sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 600 else 1)' "$d/log
 try: o = json.load(open(sys.argv[1]))
 except Exception: o = {}
 print(o.get("owner", "") if o.get("until", 0) > time.time() else "")' "$d/lease/owner.json" 2>/dev/null)"
-    [[ -z "$who" || "$who" == "$cap_owner" ]] || continue
-    detach "$base_root/logs/fill.log" bash "$self" _fill-one "$n" "$tip" "${who:-ios-live-warm}"
+    [[ -z "$who" ]] || continue
+    detach "$base_root/logs/fill.log" bash "$self" _fill-one "$n" "$tip" "ios-live-warm"
     return 0
   done
 }
@@ -1549,7 +1656,10 @@ plist_label=com.cmux.ios-live.supervise
 # are renewed before each slot's supervise-one, the trim says why it keeps a finished run, 8: the app cache: fill_tick
 # brings free slots up at the tip from it, the warm keeper keeps its slots' own DerivedData at the tip, host.own.conf
 # build_slots and cold_slot_gib).
-supervisor_version=8
+# 9: pick_xcode matches CoreSimulator.framework so supervise never triggers Xcode_26.6 -runFirstLaunch,
+# host-wide sim boot lock (sim_boot_and_wait) serializes simulator boots, and supervise shuts down idle
+# simulators on disk-cap or unleased slots above warm_cap_slots (fill_tick skips disk-cap slots).
+supervisor_version=9
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -1753,6 +1863,9 @@ except Exception: print(0)' "$root/state.json")" ;;
     ps -A -o command= | grep -c '[l]aunchd_sim ' || true ;;
 
   supervise) supervise_all ;;
+  _shutdown-idle)
+    pick_xcode
+    bounded 60 xcrun simctl --set "$sims" shutdown all >/dev/null 2>&1 || true ;;
   supervise-one) supervise_one ;;
   supervise-install) supervise_install ;;
   _launch)  # the app launched again from its last build, with the slot's launch env (supervise)
