@@ -366,13 +366,6 @@ pub(in crate::mux) fn in_lazy_scope() -> bool {
     LAZY_SCOPES.with(std::cell::Cell::get) > 0
 }
 
-/// A scope around one request that leaves the lazy start choice as it is:
-/// a tab the request made without a PTY (any verb that creates one) is
-/// parked when it ends ([`LazyCreateScope`]).
-pub(crate) fn request_scope(mux: &Arc<Mux>) -> LazyCreateScope {
-    lazy_create_scope(mux, LAZY_CREATE.with(std::cell::Cell::get))
-}
-
 /// While it lives, a terminal this thread creates may start lazily
 /// (`allow`); the handler decided it is a plain shell from a creator that
 /// is not showing it. When it ends, after the request placed its tabs, it
@@ -421,6 +414,14 @@ pub(crate) fn actor_shows_what_it_creates(actor: &Actor) -> bool {
 }
 
 impl Mux {
+    /// A scope around one request (`server/command_dispatch.rs`) that leaves
+    /// the lazy start choice as it is: a tab the request made without a PTY
+    /// (any verb that creates one) is parked when it ends
+    /// ([`LazyCreateScope`]).
+    pub(crate) fn lazy_request_scope(self: &Arc<Self>) -> LazyCreateScope {
+        lazy_create_scope(self, LAZY_CREATE.with(std::cell::Cell::get))
+    }
+
     /// Whether a `new-tab` in `pane` may start lazily, so its creation
     /// launches no host ahead of its commit (`server/terminal_create.rs`):
     /// lazy start is on and no client shows the pane's workspace. The

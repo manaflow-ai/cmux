@@ -149,7 +149,7 @@ impl Mux {
             // free PTY keeps its tab (below); a command's caller waits for
             // its program, so it gets the error.
             let keeps_tab_without_pty = prelaunched.is_none()
-                && !super::detached_terminals::is_detached_key(workspace_key)
+                && !detached_terminals::is_detached_key(workspace_key)
                 && opts
                     .command
                     .as_deref()
@@ -223,7 +223,7 @@ impl Mux {
                         #[cfg(unix)]
                         if keeps_tab_without_pty
                             && !incognito
-                            && super::terminal_respawn::lazy::in_lazy_scope()
+                            && terminal_respawn::lazy::in_lazy_scope()
                         {
                             return self.create_terminal_without_pty(
                                 id,

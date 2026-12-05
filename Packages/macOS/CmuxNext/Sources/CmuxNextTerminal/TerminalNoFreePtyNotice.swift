@@ -114,3 +114,65 @@ final class TerminalNoFreePtyNotice: NSView {
         return "\(table)\n\(todo)"
     }
 }
+
+/// The no-free-PTY notice of one terminal host: built the first time its shell finds no free PTY, with this Mac's
+/// table read when the notice appears and when cmux's count changes, not on every status update (it lists `/dev`).
+@MainActor
+final class TerminalNoFreePtyChrome {
+    private(set) var notice: TerminalNoFreePtyNotice?
+    /// How many terminals cmux has open on this Mac (nil: another machine's terminal).
+    private(set) var cmuxTerminals: Int?
+    private var table: PtyTableUsage?
+    private var tableCount: Int?
+
+    var isShown: Bool { notice?.isHidden == false }
+    var shownText: String? { isShown ? notice?.shownText : nil }
+
+    /// Sets cmux's count; returns whether it changed.
+    func setCmuxTerminals(_ count: Int?) -> Bool {
+        guard count != cmuxTerminals else { return false }
+        cmuxTerminals = count
+        return true
+    }
+
+    /// Shows the notice (`showing`) or hides it; `install` adds it to the host the first time. Returns whether it
+    /// changed.
+    @discardableResult
+    func sync(showing: Bool, install: (NSView) -> Void) -> Bool {
+        guard showing else {
+            guard let notice, !notice.isHidden else { return false }
+            notice.isHidden = true
+            return true
+        }
+        let notice = self.notice ?? {
+            let made = TerminalNoFreePtyNotice()
+            self.notice = made
+            install(made)
+            return made
+        }()
+        // The table is this Mac's: read only for a terminal of this Mac (the App sets the count for those only).
+        let local = cmuxTerminals != nil
+        if notice.isHidden || tableCount != cmuxTerminals {
+            table = local ? PtyTableUsage.read() : nil
+            tableCount = cmuxTerminals
+        }
+        return notice.show(local: local, usage: table, cmuxTerminals: cmuxTerminals)
+    }
+
+    /// Lays the shown notice out in the middle of the terminal's `area`, the `buttons` (Try Again) under it, with the
+    /// host's `place`; false while it is hidden.
+    func layout(in area: CGRect, width: CGFloat, buttons: [NSView],
+                place: (NSView, CGFloat, (CGSize) -> CGPoint) -> CGRect) -> Bool {
+        guard let notice, !notice.isHidden else { return false }
+        let below = buttons.map { $0.fittingSize.height + Metrics.space4 }.max() ?? 0
+        let frame = place(notice, max(0, area.width - 48)) { size in
+            CGPoint(x: (width - size.width) / 2, y: area.midY - (size.height - below) / 2)
+        }
+        for button in buttons {
+            _ = place(button, width) { size in
+                CGPoint(x: (width - size.width) / 2, y: frame.minY - Metrics.space4 - size.height)
+            }
+        }
+        return true
+    }
+}

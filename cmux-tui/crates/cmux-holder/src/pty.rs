@@ -234,7 +234,10 @@ impl PtyTable {
     /// Whether the table has room left: both parts were read and the open
     /// PTYs are clearly under the limit. A table not read counts as full.
     fn has_room(&self) -> bool {
-        matches!((self.open, self.limit), (Some(open), Some(limit)) if open + PTY_TABLE_SLACK < limit)
+        match (self.open, self.limit) {
+            (Some(open), Some(limit)) => open + PTY_TABLE_SLACK < limit,
+            _ => false,
+        }
     }
 }
 

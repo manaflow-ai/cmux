@@ -117,7 +117,7 @@ final class TerminalLinkWatch {
         let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
         session?.hostLossCause = loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause)
         // This Mac ran out of PTYs: the notice in the terminal says how many of them cmux's terminals hold.
-        session?.noFreePtyCmuxTerminals = loss == .restartFailedNoFreeTerminal && local
+        session?.view.noFreePtyCmuxTerminals = loss == .restartFailedNoFreeTerminal && local
             ? store?.liveTabs.count(where: { $0.kind == .pty && !$0.dead }) : nil
         session?.hostLoss = loss
     }
