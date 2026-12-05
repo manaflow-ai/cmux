@@ -982,28 +982,8 @@ where
     }
     match joined::resolve(selector, sources) {
         Some(found) => found.map(Route::Joined),
-        None => first.map_err(|error| cloud_word_hint(selector, error)),
+        None => first.map_err(|error| agent_cloud::cloud_word_hint(selector, error)),
     }
-}
-
-/// An unknown device named like a Cloud start (`--on new`, `--on new-vm`) says the selector that
-/// starts one (cmux#74706: a Chief tried `--on new` and read only `unknown_device`). Any other
-/// refusal is unchanged.
-pub(super) fn cloud_word_hint(selector: &str, mut error: Value) -> Value {
-    let word = selector.trim().to_ascii_lowercase();
-    let cloudy = matches!(word.as_str(), "new" | "new-vm" | "newvm" | "vm-new" | "cloud:new");
-    if !cloudy || error.get_str("code") != Some("chat_target.unknown_device") {
-        return error;
-    }
-    let next =
-        "a Cloud chat is --on cloud, --on vm:new for a new VM, or --on vm:ID|NAME for one you have";
-    if let Some(map) = error.as_object_mut() {
-        map.insert("message".to_owned(), json!(format!("no device is named {selector}; {next}")));
-        if let Some(details) = map.get_mut("details").and_then(Value::as_object_mut) {
-            details.insert("next".to_owned(), json!(next));
-        }
-    }
-    error
 }
 
 fn run(global: &GlobalArgs, mut start: Start) -> i32 {
@@ -1492,36 +1472,11 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
         }
     }
     // The chat's name, apart from the machine's (`--on vm:NAME` is `--name` there).
-    if let Some(name) = start.name.as_deref().and_then(session_name_of) {
-        words.extend(["--chat-name".to_owned(), name]);
-    }
+    words.extend(agent_cloud::chat_name_words(start.name.as_deref()));
     if start.force {
         words.push("--force".to_owned());
     }
     Ok(words)
-}
-
-/// A Cloud chat's session name for `name` (`cloud start-chat --chat-name`, which takes only
-/// acpmux's session names): `name` itself when it is one, else its words joined by `-`
-/// (`#123: fix the build` is `123-fix-the-build`), at most 80 characters. A chat here takes any
-/// name (`agents chat new --name`), so `agents chat new --on cloud --name "#123: short words"`
-/// was refused before anything started (cmux#74706). None when nothing of it is left.
-pub(super) fn session_name_of(name: &str) -> Option<String> {
-    if acpmux::session_name::validate(name).is_ok() {
-        return Some(name.to_owned());
-    }
-    let mut slug = String::new();
-    for character in name.chars() {
-        if character.is_ascii_alphanumeric() || matches!(character, '_' | '.') {
-            slug.push(character);
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    let slug = slug.trim_start_matches(['.', '-']);
-    let slug: String = slug.chars().take(80).collect();
-    let slug = slug.trim_end_matches('-');
-    acpmux::session_name::validate(slug).is_ok().then(|| slug.to_owned())
 }
 
 pub(super) fn read_stdin() -> Result<String, String> {
@@ -1537,6 +1492,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
     super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
 }
 
+mod agent_cloud;
 mod auto_place;
 mod dry_run;
 pub(super) mod hybrid_start;
@@ -1544,7 +1500,3 @@ pub(super) mod joined;
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[path = "chat_start/agent_cloud_tests.rs"]
-mod agent_cloud_tests;
