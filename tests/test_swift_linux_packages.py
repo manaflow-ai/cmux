@@ -5,7 +5,7 @@ The fleet controller sends a `package-test-lane.sh suite` step to Linux only for
 names, and the script on Linux runs only those packages and test targets, without an Xcode or a macOS
 SDK. This test keeps the list honest:
   - every row names a package directory whose manifest declares each listed test target, and an ENV
-    key the manifest reads;
+    key the manifest reads, and every system library its build reaches has its module map;
   - .github/workflows/swift-linux-packages.yml (the receipt) runs every row through the script on
     Linux, on every change to a package, the list or the script;
   - the script, run as on Linux with an xcrun that fails, runs a listed package without it, and
@@ -82,10 +82,36 @@ def check_rows(failures: list[str]) -> None:
         if static.returncode != 0:
             failures.append(f"{dir_}: a listed test target compiles no test: {static.stderr.strip()}")
         reach = manifest_reach(manifest)
+        check_system_libraries(dir_, reach, failures)
         for pair in envs:
             key = pair.split("=", 1)[0]
             if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*", pair) or not any(key in m.read_text() for m in reach):
                 failures.append(f"{dir_}: ENV {pair} is malformed or neither its manifest nor a `.package(path:)` one it reaches reads {key}")
+
+
+SYSTEM_LIBRARY = re.compile(r"\.systemLibrary\(([^()]*(?:\([^()]*\)[^()]*)*)\)", re.S)
+
+
+def check_system_libraries(dir_: str, reach: list[Path], failures: list[str]) -> None:
+    """Every `.systemLibrary` target the row's build reaches has its module map in git: SwiftPM refuses the
+    whole package without it ("Source files for target SQLite3 should be located under 'Sources/SQLite3'").
+    #73277 deleted CmuxConversation's Sources/SQLite3 and #73745 restored the manifest's Linux block that
+    declares it, so the row failed on Linux before it built (step 54d1b63a, 2026-12-05)."""
+    tracked = set(subprocess.run(["git", "ls-files", "-z", "--", "*module.modulemap"], cwd=ROOT,
+                                 capture_output=True, text=True, check=True).stdout.split("\0"))
+    for manifest in reach:
+        for args in SYSTEM_LIBRARY.findall(manifest.read_text()):
+            name = re.search(r'name:\s*"([^"]+)"', args)
+            path = re.search(r'path:\s*"([^"]+)"', args)
+            if not name:
+                continue
+            folder = manifest.parent / (path.group(1) if path else f"Sources/{name.group(1)}")
+            modulemap = (folder / "module.modulemap").resolve().relative_to(ROOT).as_posix()
+            # A module map a build step writes (CmuxNext's LinuxAppFFI, scripts/ci/app_ffi_linux.py) is ignored there.
+            generated = subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", modulemap], cwd=ROOT).returncode == 0
+            if modulemap not in tracked and not generated:
+                failures.append(f"{dir_}: {manifest.relative_to(ROOT)} declares system library {name.group(1)}, "
+                                f"and git tracks no {modulemap}")
 
 
 def manifest_reach(manifest: Path) -> list[Path]:
