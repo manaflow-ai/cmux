@@ -1301,8 +1301,8 @@ import Testing
         // one token the terminal printed.
         let token = "sk-ant-oat01-ABCdef_0123-456789xyz"
         let pasted = "  sk-ant-oat01-ABCdef_0123\n   -456789\u{200B}xyz \r\n\t"
-        #expect(SettingsModels.withoutWhitespace(pasted) == token)
-        #expect(SettingsModels.isClaudeToken(SettingsModels.withoutWhitespace(pasted)))
+        #expect(SettingsModels.secret(pasted).clean == token)
+        #expect(SettingsModels.secret(pasted).claudeToken)
         let daemon = Daemon()
         let keys = Keys()
         let models = make(daemon: daemon, keys: keys)
