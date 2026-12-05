@@ -109,7 +109,7 @@ public final class CmuxToastView: NSView {
         self.toast = toast
         let style = style ?? toast.style ?? .standard
         self.style = style
-        var look = style.look
+        var look = style.resolvedLook
         if let corner { look.corner = corner }
         self.look = look
         // A solid toast draws on the opaque surface, as under Reduce Transparency, and fits its text to it.
@@ -118,7 +118,7 @@ public final class CmuxToastView: NSView {
         let hover = Self.hoverLook(for: look)
         hoverLook = hover
         // glass-opaque-allow: the Solid style is a look the person picks in the Toast Playground on purpose, and the hover surface's solid looks are the default Leo named (2026-11-24 "wack ass glass").
-        self.reduceTransparency = style.look.solid || hover != nil ? .alwaysOpaque : reduceTransparency
+        self.reduceTransparency = look.solid || hover != nil ? .alwaysOpaque : reduceTransparency
         self.tuning = tuning
         geometry = Self.geometry(look: look, tuning: tuning)
         super.init(frame: .zero)

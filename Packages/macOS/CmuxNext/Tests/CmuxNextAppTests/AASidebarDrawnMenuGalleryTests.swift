@@ -30,18 +30,18 @@ import Testing
         let registry = ActionRegistry.standard()
         for id in actions(registry.contextMenuEntries(for: .workspaceRow)) { registry.bind(id, invoke: { _ in }) }
         let menu = registry.makeContextMenu(for: .workspaceRow, target: target)
-        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace", drawn: drawn)
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
         return menu
     }
 
-    /// A row a GlassMenu draws for each row of the system menu: drawn, the header is not installed, so Rename… and the
-    /// color submenu stay rows instead of a row view the GlassMenu would drop.
+    /// A row a GlassMenu draws for each row of the system menu, and the same name-and-colors header on top (Lawrence
+    /// 2026-12-03: "we should make them all reuse same thing"): the GlassMenu hosts the header item's parts over its rows.
     @Test func theDrawnMenuKeepsEveryRow() throws {
         let system = Self.rowMenu(drawn: false), drawn = Self.rowMenu(drawn: true)
         #expect(system.items.first?.view is MenuIdentityHeaderView, "the system menu keeps its name and swatches header")
-        #expect(drawn.items.allSatisfy { $0.view == nil }, "the drawn menu has no row view")
+        #expect(drawn.items.first?.view is MenuIdentityHeaderView, "the drawn menu has the same header")
         let rows = GlassMenuRow.rows(of: drawn).compactMap(\.item)
-        #expect(rows.contains { ActionRegistry.menuRun(of: $0)?.id == "renameWorkspace" }, "Rename… is a row")
+        #expect(rows.allSatisfy { $0.view == nil }, "the header is not a row")
         #expect(rows.contains { $0.submenu != nil }, "the submenus are rows")
         let titles = Set(rows.map(\.title))
         let systemRows = system.items.filter { !$0.isSeparatorItem && !$0.isHidden && $0.view == nil }

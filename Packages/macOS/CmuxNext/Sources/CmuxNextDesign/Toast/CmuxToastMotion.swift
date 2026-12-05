@@ -17,6 +17,8 @@ struct CmuxToastMotion {
     /// center, or slides in from the trailing edge.
     static func appear(_ toast: CmuxToastView, rise: CGFloat) {
         guard let layer = layer(of: toast) else { return }
+        // Like menus: in its slot, whole, on its first frame.
+        guard toast.tuning.motion == .style else { return }
         Motion.overlays.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
         switch toast.look.entrance {
         case .rise:
@@ -48,6 +50,8 @@ struct CmuxToastMotion {
     static func move(_ toast: CmuxToastView, _ relayout: () -> Void) {
         let before = toast.convert(toast.bounds, to: nil).minY
         relayout()
+        // Like menus: the new slot in one frame.
+        guard toast.tuning.motion == .style else { return }
         let after = toast.convert(toast.bounds, to: nil).minY
         guard abs(after - before) > 0.5, let layer = layer(of: toast) else { return }
         // Window space is y-up; the layer's translation follows its view's flip.
@@ -63,6 +67,12 @@ struct CmuxToastMotion {
         toast.onHover = nil
         CATransaction.begin()
         CATransaction.setMainCompletion(remove)
+        guard toast.tuning.motion == .style else {
+            // Like menus: opacity only, the measured macOS menu curve (MenuDismissMotion), in place.
+            layer.add(MenuDismissMotion.fadeAnimation(), forKey: "toastDismiss")
+            CATransaction.commit()
+            return
+        }
         Motion.overlays.set(layer, "opacity", to: Float(0), fade: .fadeOut)
         // Quieter than the entrance: a small nudge the way it came, in the fade's time.
         switch toast.look.entrance {
