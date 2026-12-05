@@ -21,6 +21,8 @@ final class ChipTabMenuUITests: XCTestCase {
     @MainActor func testChipMenuDark() { walk("dark") }
     /// With the quick slide off (no hold on the strip), the same taps.
     @MainActor func testChipMenuQuickSlideOff() { walk("light", quickSlide: "off") }
+    /// The drawer turned sideways: a readable width, centered on the chip, clear of the notch.
+    @MainActor func testChipMenuLandscape() { walk("dark", landscape: true) }
 
     /// The mock `ws-strip`'s first pane: agents, a terminal and a web page.
     static let kinds: [(id: String, kind: String)] = [
@@ -28,9 +30,11 @@ final class ChipTabMenuUITests: XCTestCase {
     ]
 
     @MainActor
-    private func walk(_ appearance: String, quickSlide: String? = nil) {
-        // Names the screenshots and messages: "light", "dark", "light-quick-off".
-        let a = quickSlide.map { "\(appearance)-quick-\($0)" } ?? appearance
+    private func walk(_ appearance: String, quickSlide: String? = nil, landscape: Bool = false) {
+        // Names the screenshots and messages: "light", "dark", "light-quick-off", "dark-landscape".
+        let a = quickSlide.map { "\(appearance)-quick-\($0)" } ?? (landscape ? "\(appearance)-landscape" : appearance)
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -81,7 +85,8 @@ final class ChipTabMenuUITests: XCTestCase {
             pause(0.6)
             shot(app, "\(a)-\(kind)-2-menu")
             // Away: a tap outside the menu closes it and the page is as it was.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            // Above the card (the status bar's strip): a tall menu fills the screen below it.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).tap()
             pause(0.8)
             XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): a tap outside closes the menu")
             // Open again and close with its own close button.
