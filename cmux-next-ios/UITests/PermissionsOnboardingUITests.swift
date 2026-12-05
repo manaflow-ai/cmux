@@ -319,7 +319,11 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
                          { C.wait(C.any(app, "permissions.recommended.detail-text.macFolders"), "folders' details") }])
             },
             Scene(group: g, id: "recommended-details-ax-text", args: Self.demo("recommended", Self.axText), signedIn: false) { app in
-                C.steps([{ C.tap(app.buttons["permissions.recommended.details.macFolders"], "folders' disclosure") },
+                // At accessibility sizes the row starts under the bottom buttons: scrolled clear first, so the tap
+                // opens it instead of landing on Use Recommended.
+                C.steps([{ self.reveal(app, app.buttons["permissions.recommended.details.macFolders"],
+                                       above: app.buttons["permissions.recommended.use"], "folders' disclosure") },
+                         { C.tap(app.buttons["permissions.recommended.details.macFolders"], "folders' disclosure") },
                          { C.wait(C.any(app, "permissions.recommended.detail-text.macFolders"), "folders' details") }])
             },
             Scene(group: g, id: "recommended-customize", args: Self.demo("recommended"), signedIn: false) { app in
@@ -362,6 +366,19 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
     }
 
     // MARK: - Helpers
+
+    /// Scrolls the page a little at a time until `element` sits wholly above `bar` (the bottom buttons).
+    @MainActor
+    private func reveal(_ app: XCUIApplication, _ element: XCUIElement, above bar: XCUIElement, _ what: String) -> String? {
+        guard element.waitForExistence(timeout: 20), bar.waitForExistence(timeout: 5) else { return "no \(what)" }
+        for _ in 0..<8 {
+            if C.onScreen(element), element.frame.maxY <= bar.frame.minY - 4 { return nil }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+            Self.pause(0.4)
+        }
+        return "\(what) stays under the bottom buttons"
+    }
 
     /// A capture step's pause for a card's slide to finish (two cards are on screen while it runs).
     private func settled() -> String? {
