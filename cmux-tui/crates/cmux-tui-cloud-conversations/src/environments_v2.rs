@@ -34,7 +34,11 @@ fn read_cloud_backend_setting() -> Option<String> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+        })?;
     let folder = if cfg!(target_os = "macos") { "cmux-next" } else { "cmux" };
     let text = std::fs::read_to_string(base.join(folder).join("settings.json")).ok()?;
     let doc: Value = serde_json::from_str(&text).ok()?;
@@ -113,10 +117,10 @@ pub(super) fn v2_create_body(env_obj: &Map<String, Value>) -> Value {
     if let Some(name) = env_obj.get("name").and_then(Value::as_str) {
         body.insert("name".into(), Value::String(name.to_owned()));
     }
-    if let Some(repo) = repo_spec_from_ui(env_obj) {
-        if !repo.is_null() {
-            body.insert("repo".into(), repo);
-        }
+    if let Some(repo) = repo_spec_from_ui(env_obj)
+        && !repo.is_null()
+    {
+        body.insert("repo".into(), repo);
     }
     if let Some(setup) = env_obj.get("setup_script").and_then(Value::as_str) {
         body.insert("setup".into(), Value::String(setup.to_owned()));
@@ -163,11 +167,8 @@ pub(super) fn v2_to_ui(env: &Value) -> Value {
     let Some(obj) = env.as_object() else { return Value::Null };
     let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
     let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
-    let scope = if obj.get("teamId").and_then(Value::as_str).is_some() {
-        "team"
-    } else {
-        "personal"
-    };
+    let scope =
+        if obj.get("teamId").and_then(Value::as_str).is_some() { "team" } else { "personal" };
     let setup = obj.get("setup").and_then(Value::as_str).unwrap_or("");
     let updated_at = obj.get("updatedAt").and_then(Value::as_i64).unwrap_or(0);
     let created_at = obj.get("createdAt").and_then(Value::as_i64).unwrap_or(0);
@@ -185,7 +186,8 @@ pub(super) fn v2_to_ui(env: &Value) -> Value {
             } else {
                 None
             };
-            let rf = r.get("ref").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+            let rf =
+                r.get("ref").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
             (label, rf)
         }
         None => (None, None),
@@ -255,11 +257,9 @@ pub(super) fn dispatch(
             Ok(v2_to_ui(reply.body.get("environment").unwrap_or(&reply.body)))
         }
         "create" if params.len() == 1 => {
-            let env_obj = params.get("environment").and_then(Value::as_object).ok_or_else(invalid)?;
-            if env_obj
-                .get("name")
-                .and_then(Value::as_str)
-                .is_none_or(|name| name.trim().is_empty())
+            let env_obj =
+                params.get("environment").and_then(Value::as_object).ok_or_else(invalid)?;
+            if env_obj.get("name").and_then(Value::as_str).is_none_or(|name| name.trim().is_empty())
             {
                 return Err(invalid());
             }
