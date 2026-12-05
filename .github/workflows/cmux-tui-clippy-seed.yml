@@ -306,7 +306,8 @@ jobs:
           set -euo pipefail
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
           python3 -I scripts/ci/cargo_target_strip.py "$CARGO_TARGET_DIR" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
-          rm -rf "$REGISTRY/src"
+          # registry/src stays: the seed's CARGO_HOME is one fixed path the box's runner slots share
+          # (clippy-base-seed.sh), and deleting it pulled sources out from under another slot's running cargo.
 
       - name: Save the dependency entry to R2
         if: ${{ steps.strip.outcome == 'success' }}

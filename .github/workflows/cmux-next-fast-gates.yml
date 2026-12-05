@@ -1432,7 +1432,12 @@ jobs:
       # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
+      # The seed's CARGO_HOME is one fixed path on every runner (/var/tmp/cmux-clippy-seed-cargo-home), not one inside
+      # the checkout: on elastic runner slots (checkout /cache/work/elastic/wN/...) the seed missed and
+      # 822 units rebuilt (job 143940268756, 1,339 s). The box's slots share it, so a registry it already holds is
+      # used as it is (registry-warm) rather than swapped under another slot's cargo by the R2 restore below.
       - name: Build under the clippy seed's CARGO_HOME
+        id: seed-cargo-home
         if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
@@ -1446,6 +1451,7 @@ jobs:
             if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "registry-warm=$(bash scripts/ci/clippy-base-seed.sh registry-warm)" >> "$GITHUB_OUTPUT"
           echo "CARGO_HOME=$want (was $have)"
 
       # The GitHub cache is over its 10 GB cap and holds no cmux-tui-pr-clippy entry, and the pool's warm target is
@@ -1512,7 +1518,7 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
 
       - name: Restore the cargo registry from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.seed-cargo-home.outputs.registry-warm != 'true') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
