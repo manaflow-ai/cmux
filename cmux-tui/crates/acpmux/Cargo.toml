@@ -50,7 +50,7 @@ name = "log_volume"
 harness = false
 
 [features]
-default = ["build-id"]
+default = ["build-id", "mimalloc-gnu"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.
 # The cmux-tui binary and the shipped standalone acpmux (acpmux-standalone)
 # turn it off and install the same value at start, so a new stamp does not
