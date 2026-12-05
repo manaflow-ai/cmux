@@ -156,7 +156,8 @@ test("unreachable and subagent states remain factual with custom verbs", () => {
   expect(container.querySelector("[data-retrying]")).not.toBeNull();
   expect(container.textContent).not.toContain("Imagining");
   act(() => root!.render(<Thinking liveState="subagents" liveAgents={2} />));
-  expect(container.querySelector(".acpmux-live-count")?.getAttribute("aria-label")).toBe("Waiting on 2 subagents");
+  expect(container.querySelector("output.cv-thinking")?.textContent).toBe("Waiting on 2 subagents");
+  expect(container.querySelector(".acpmux-live-count")).toBeNull();
   expect(container.textContent).not.toContain("Imagining");
 });
 
@@ -170,9 +171,10 @@ test("waiting on a subagent times the wait, not the whole turn (Leo, 2026-11-20:
     ),
   );
   const line = container.querySelector(".cv-worked")!;
-  // The wait is the mark and its count (Leo, 2026-11-23: ""running" doesn't need text"), named on hover.
-  expect(line.textContent).not.toContain("Waiting");
-  expect(line.querySelector(".acpmux-live-count")?.getAttribute("title")).toBe("Waiting on 1 subagent");
+  // The wait says what it waits on in words, then its time (Leo, 2026-12-04: "wtf is this? waiting on one
+  // subagent? waiting on 2 subagents?"), never a bare mark and number.
+  expect(line.textContent).toContain("Waiting on 1 subagent");
+  expect(line.querySelector(".acpmux-live-count")).toBeNull();
   // The default look shows one clock: the wait's, never the turn's 7m 39s.
   expect(line.textContent).not.toContain("7m 39s");
   expect(container.querySelector(".cv-worked__time")?.textContent).toBe("2m");
@@ -479,4 +481,16 @@ test("a link on its way counts its time and an ended one counts down to the app'
   expect(failed.getAttribute("title")).toBe("The machine's connection isn't ready yet");
   expect(line.querySelector(".is-shimmer")).toBeNull();
   expect(line.querySelector("button")).toBeNull();
+});
+
+test("the subagent wait's hover lists the subagents by name", () => {
+  act(() =>
+    root!.render(
+      <Thinking since={0} now={() => 5_000} liveState="subagents" liveAgents={2} liveAgentNames={["lint", "tests"]} />,
+    ),
+  );
+  const output = container.querySelector("output.cv-thinking")!;
+  expect(output.textContent).toBe("Waiting on subagents lint and tests");
+  expect(output.getAttribute("title")).toBe("lint\ntests");
+  expect(container.querySelector(".cv-worked__time")?.getAttribute("title")).toBe("lint\ntests");
 });
