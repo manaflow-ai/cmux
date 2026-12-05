@@ -312,7 +312,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         guard text.length > 0 else { return nil }
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin).textFrame?.width ?? 0, height: .greatestFiniteMagnitude))
+        let container = NSTextContainer(size: CGSize(width: layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins).textFrame?.width ?? 0, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
@@ -431,10 +431,11 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             let centerY = composerContainer.convert(CGPoint(x: 0, y: composerContainer.bounds.midY), to: view).y - 4
             bar.frame = CGRect(x: 0, y: centerY - size / 2, width: width, height: size)
             bar.autoresizingMask = [.flexibleWidth]
-            let inset = Self.selectionButtonCenterInset - size / 2
-            trash.frame = CGRect(x: inset, y: 0, width: size, height: size)
-            forward.frame = CGRect(x: width - inset - size, y: 0, width: size, height: size)
-            forward.autoresizingMask = [.flexibleLeftMargin]
+            bar.leadingButton = trash
+            bar.trailingButton = forward
+            bar.buttonSize = size
+            bar.centerInset = Self.selectionButtonCenterInset
+            bar.placeButtons(safe: transcriptSafeSides)
             // Without a New Message to hand the draft to, there is no Forward.
             forward.isHidden = onForward == nil
             bar.addSubview(trash)
@@ -522,7 +523,30 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
 }
 
 /// Lets touches between the two select-mode circles reach the transcript.
+/// Places them from its own safe area, each inside its own side (a Duo's
+/// vertical system bar is on one side only, and can move while it shows).
 private final class SelectionToolbarView: UIView {
+    weak var leadingButton: UIView?
+    weak var trailingButton: UIView?
+    var buttonSize: CGFloat = 0
+    var centerInset: CGFloat = 0
+
+    func placeButtons(safe: ConversationSideInsets) {
+        let frames = ConversationSelectionBarGeometry.buttonFrames(width: bounds.width, size: buttonSize, centerInset: centerInset, safe: safe)
+        leadingButton?.frame = frames.leading
+        trailingButton?.frame = frames.trailing
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeButtons(safe: ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right))
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let view = super.hitTest(point, with: event)
         return view === self ? nil : view
@@ -546,7 +570,7 @@ extension MessageCell {
             circle.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
             circle.tintColor = selected ? .systemBlue : .tertiaryLabel
             let frame = self.liftedContentFrame
-            circle.frame = CGRect(x: selecting ? 10 : -30, y: frame.midY - 13, width: 26, height: 26)
+            circle.frame = CGRect(x: ConversationTranscriptColumns.selectionCircleX(selecting: selecting, safeLeft: self.safeSides.left), y: frame.midY - 13, width: 26, height: 26)
             circle.alpha = selecting ? 1 : 0
             let isOutgoing = self.model?.isOutgoing ?? false
             // Incoming content makes room for the circle; outgoing stays put.
