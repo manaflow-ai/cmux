@@ -59,6 +59,9 @@ jobs:
     # needs no secret or write token, so use the shared Linux runner pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
+    env:
+      # gh_http gives up loudly before the job's timeout cancels it mid-wait.
+      GH_HTTP_DEADLINE_S: "840"
     permissions:
       actions: read
       contents: read
@@ -127,6 +130,9 @@ jobs:
     if: ${{ needs.analyze.outputs.state == 'red' || needs.analyze.outputs.state == 'green' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: attribution must follow a failed compile within a minute
     timeout-minutes: 10
+    env:
+      # gh_http gives up loudly before the job's timeout cancels it mid-wait.
+      GH_HTTP_DEADLINE_S: "540"
     permissions:
       actions: write # dispatches main-compile-probe.yml
       contents: read

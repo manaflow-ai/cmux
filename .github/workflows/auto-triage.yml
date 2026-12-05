@@ -37,6 +37,9 @@ jobs:
     if: github.event_name == 'issues'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
+    env:
+      # gh_http gives up loudly before the job's timeout cancels it mid-wait.
+      GH_HTTP_DEADLINE_S: "240"
     steps:
       - name: Check out trusted triage code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

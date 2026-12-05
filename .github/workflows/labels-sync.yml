@@ -26,6 +26,9 @@ jobs:
   apply:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
+    env:
+      # gh_http gives up loudly before the job's timeout cancels it mid-wait.
+      GH_HTTP_DEADLINE_S: "240"
     permissions:
       contents: read
       issues: write
