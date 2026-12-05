@@ -8,8 +8,13 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
+import { preparedSearchOptions } from "./preparedSearch";
 import { SettingsStore } from "./store";
 import { setLocale } from "./strings";
+
+// A page drawn here rehearses no search after its text is ready (SearchRehearsal): a test that is
+// not about it would see its rows come and go. searchRehearsal.test turns it on.
+preparedSearchOptions.rehearse = false;
 
 // React DOM decides once, when its module first evaluates, whether it runs in a DOM (native
 // `input` events drive onChange). bun runs all test files in one process with one module

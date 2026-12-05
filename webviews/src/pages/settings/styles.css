@@ -179,6 +179,8 @@ mark {
   height: 100%;
   overflow: hidden;
   visibility: hidden;
+  /* A descendant that sets visibility: visible would paint through visibility alone. */
+  opacity: 0;
   pointer-events: none;
   contain: strict;
 }

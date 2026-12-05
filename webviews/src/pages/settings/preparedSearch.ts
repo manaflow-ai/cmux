@@ -10,10 +10,16 @@ const ROWS_PER_SLICE = 16;
 const IDLE_RESERVE_MS = 2;
 /** An idle callback runs by this time (ms) even on a page that is never idle, one slice at a time. */
 const IDLE_TIMEOUT_MS = 2000;
-/** Without idle callbacks (WebKit has none by default), the work starts once the state has rested
- * `restMs`: not in the startup burst, not between the writes of a burst. Tests set it to 0, so they
- * wait for the work itself, not for the wall clock. */
-export const preparedSearchTiming = { restMs: 200 };
+/**
+ * - `restMs`: without idle callbacks (WebKit has none by default), the work starts once the state has
+ *   rested this long: not in the startup burst, not between the writes of a burst.
+ * - `holdBoundMs`: the longest the rehearsal (SearchRehearsal) stays when no frame comes (a window
+ *   hidden meanwhile).
+ * - `rehearse`: whether a finished preparation rehearses a search (SettingsApp).
+ * Tests set them: a rest of 0 so they wait for the work, not the wall clock (searchPrepared.test),
+ * and no rehearsal in a page that is not about it (testing.tsx).
+ */
+export const preparedSearchOptions = { restMs: 200, holdBoundMs: 250, rehearse: true };
 
 /**
  * Prepares the search text for the page's rows in idle moments, after the page loads and after each
@@ -69,7 +75,7 @@ export function usePreparedSearch(state: SettingsState, onPrepared?: () => void)
         cancel = () => view.clearTimeout(id);
       }
     };
-    schedule(preparedSearchTiming.restMs);
+    schedule(preparedSearchOptions.restMs);
     return () => cancel();
   }, [loaded, rows, revision, devBuild, activeLocale]);
 }

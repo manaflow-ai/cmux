@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { preparedSearchOptions } from "../preparedSearch";
 import type { SettingsState } from "../store";
 import { buildSidebarSearch, SidebarSearchResults } from "./SidebarSearchResults";
 
@@ -6,8 +7,6 @@ import { buildSidebarSearch, SidebarSearchResults } from "./SidebarSearchResults
 const SAMPLE = "s";
 /** How long the drawn rows stay: two frames, so their style and layout run. */
 const HOLD_FRAMES = 2;
-/** The longest they stay when no frame comes (a window hidden meanwhile). */
-const HOLD_BOUND_MS = 250;
 const ignore = () => {};
 
 /**
@@ -19,18 +18,9 @@ const ignore = () => {};
 export function SearchRehearsal({ state, onDone }: { state: SettingsState; onDone: () => void }) {
   // The page state of the moment it starts: a change meanwhile needs no second rehearsal.
   const [model] = useState(() => buildSidebarSearch(SAMPLE, state));
-  useEffect(() => {
-    const pending = { frame: 0 };
-    const hold = (frames: number) => {
-      pending.frame = requestAnimationFrame(() => (frames > 1 ? hold(frames - 1) : onDone()));
-    };
-    hold(HOLD_FRAMES);
-    const bound = setTimeout(onDone, HOLD_BOUND_MS);
-    return () => {
-      cancelAnimationFrame(pending.frame);
-      clearTimeout(bound);
-    };
-  }, [onDone]);
+  useFrameHold(HOLD_FRAMES, onDone);
+  // A sample that finds nothing draws only the empty state: nothing to warm.
+  if (model.sections.length === 0) return null;
   return (
     <div className="sidebar-search-rehearsal" aria-hidden="true" inert data-search-rehearsal="">
       <SidebarSearchResults
@@ -44,4 +34,20 @@ export function SearchRehearsal({ state, onDone }: { state: SettingsState; onDon
       />
     </div>
   );
+}
+
+/** Calls `onDone` after `frames` frames, or after the options' bound when no frame comes. */
+function useFrameHold(frames: number, onDone: () => void): void {
+  useEffect(() => {
+    const pending = { frame: 0 };
+    const hold = (left: number) => {
+      pending.frame = requestAnimationFrame(() => (left > 1 ? hold(left - 1) : onDone()));
+    };
+    hold(frames);
+    const bound = setTimeout(onDone, preparedSearchOptions.holdBoundMs);
+    return () => {
+      cancelAnimationFrame(pending.frame);
+      clearTimeout(bound);
+    };
+  }, [frames, onDone]);
 }

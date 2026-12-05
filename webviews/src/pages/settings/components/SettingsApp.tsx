@@ -8,7 +8,7 @@ import { homes, shownSection } from "../categories";
 import { modelConnectionFocus } from "../sectionQueries";
 import { rowsByKey } from "../schema";
 import { placeCategory, visibleRowSection } from "../search";
-import { usePreparedSearch } from "../preparedSearch";
+import { preparedSearchOptions, usePreparedSearch } from "../preparedSearch";
 import { managedOf } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
@@ -37,17 +37,6 @@ export function SettingsApp() {
   const router = useSettingsRouter();
   const store = useStore();
   const state = useSettingsState();
-  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test),
-  // then one search is rehearsed unseen, unless the person searched first (searchRehearsal.test).
-  const warmed = useRef(false);
-  const [rehearsing, setRehearsing] = useState(false);
-  const rehearse = useCallback(() => {
-    if (warmed.current) return;
-    warmed.current = true;
-    setRehearsing(true);
-  }, []);
-  const endRehearsal = useCallback(() => setRehearsing(false), []);
-  usePreparedSearch(state, rehearse);
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
   // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
   // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
@@ -69,6 +58,18 @@ export function SettingsApp() {
   const [query, setFieldQuery] = useState(location.query);
   const written = useRef(location.query);
   const typed = useRef(location.query);
+  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test),
+  // then one search is rehearsed unseen, unless a search already ran: the person's, or the one a
+  // route with a query opened (searchRehearsal.test).
+  const warmed = useRef(false);
+  const [rehearsing, setRehearsing] = useState(false);
+  const rehearse = useCallback(() => {
+    if (warmed.current) return;
+    warmed.current = true;
+    if (typed.current === "" && preparedSearchOptions.rehearse) setRehearsing(true);
+  }, []);
+  const endRehearsal = useCallback(() => setRehearsing(false), []);
+  usePreparedSearch(state, rehearse);
   const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
   const routed = useRef(place);
   useEffect(() => {
@@ -90,9 +91,10 @@ export function SettingsApp() {
   );
   const setQuery = (next: string) => {
     typed.current = next;
-    // A search of the person's own warms the code; a rehearsal not ended yet goes with this key.
+    // A search of the person's own warms the code. A rehearsal queued or drawn goes: this update
+    // follows any queued one, and the rehearsal never draws beside a query (below).
     warmed.current = true;
-    if (rehearsing) setRehearsing(false);
+    setRehearsing(false);
     setFieldQuery(next);
   };
   const keepSearch = useCallback(() => {
@@ -269,7 +271,7 @@ export function SettingsApp() {
               otherwise mount every category link again (searchKeepsList.test). */}
           <SectionList current={section} onSelect={selectSection} hidden={searching} />
         </ScrollArea>
-        {rehearsing && <SearchRehearsal state={state} onDone={endRehearsal} />}
+        {rehearsing && query === "" && shownQuery === "" && <SearchRehearsal state={state} onDone={endRehearsal} />}
       </aside>
       <main className="content" ref={content}>
         <div className="column">

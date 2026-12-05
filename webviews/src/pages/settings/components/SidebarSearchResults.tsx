@@ -355,8 +355,10 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                     "data-search-index": headerIndex,
                     "data-page-hit": header.id === "page:cloudModels" ? "cloudModels" : header.section,
                   })}
-                  data-active={headerActive ? "" : undefined}
-                  data-selected-hit={headerSelected ? "" : undefined}
+                  {...marks({
+                    "data-active": headerActive ? "" : undefined,
+                    "data-selected-hit": headerSelected ? "" : undefined,
+                  })}
                   onMouseEnter={() => onHover(headerIndex)}
                   onClick={() => onSelect(header, headerIndex)}
                 >
@@ -379,8 +381,10 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                         "data-search-index": index,
                         "data-row-key": item.key,
                       })}
-                      data-active={isActive ? "" : undefined}
-                      data-selected-hit={isSelected ? "" : undefined}
+                      {...marks({
+                        "data-active": isActive ? "" : undefined,
+                        "data-selected-hit": isSelected ? "" : undefined,
+                      })}
                       onMouseEnter={() => onHover(index)}
                       onClick={() => onSelect(item, index)}
                     >

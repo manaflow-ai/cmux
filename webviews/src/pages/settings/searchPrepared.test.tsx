@@ -12,8 +12,8 @@ const restore = installDom();
 afterAll(() => restore());
 const { renderPage, settle, changeValue, run } = await import("./testing");
 const { searchTextBuilds } = await import("./search");
-const { preparedSearchTiming } = await import("./preparedSearch");
-preparedSearchTiming.restMs = 0;
+const { preparedSearchOptions } = await import("./preparedSearch");
+preparedSearchOptions.restMs = 0;
 
 let page: Rendered | null = null;
 let undoIdle: (() => void) | null = null;
