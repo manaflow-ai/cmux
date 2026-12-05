@@ -42,8 +42,10 @@ final class ComposerNoticesToastUITests: XCTestCase {
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the quiet bound\n\(app.debugDescription)")
         shot(app, "terminal-reconnect-\(look)-1-showing")
         assertTopToast(app, line, above: dock, "terminal reconnect \(look)")
-        // VoiceOver reads the line's words, as the banner it is.
-        XCTAssertTrue(line.label.contains("Reconnecting to Demo Mac"), "\(look): VoiceOver reads the line: \(line.label)")
+        // VoiceOver reads the line's words: with a button the banner is a container, so the words
+        // are its text element's, beside Retry.
+        let words = line.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Reconnecting to Demo Mac")).firstMatch
+        XCTAssertTrue(words.exists, "\(look): VoiceOver reads the line's words\n\(line.debugDescription)")
         let retry = app.buttons["terminal.retry"].firstMatch
         XCTAssertTrue(retry.exists, "\(look): Retry is the toast's button")
         XCTAssertLessThan(retry.frame.maxY, dock.control.minY, "\(look): Retry sits in the toast, not the dock")
@@ -129,17 +131,26 @@ final class ComposerNoticesToastUITests: XCTestCase {
         return Dock(control: control.frame, field: field.frame)
     }
 
-    /// The agent tab's dock: its composer (the field, or its collapsed reply button).
+    /// The agent tab's composer, whichever it shows: the field, or its collapsed reply button.
+    @MainActor private func agentComposer(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["chat.composer.field", "agentChat.composer.collapsed"])).firstMatch
+    }
+
+    /// The agent tab's dock once it settled: a cold launch may show the field and then fold it to
+    /// the reply button, so its frame is read once it holds still.
     @MainActor private func agentDock(_ app: XCUIApplication, _ name: String) throws -> Dock {
-        let field = app.textViews["chat.composer.field"].firstMatch
-        let collapsed = app.buttons["agentChat.composer.collapsed"].firstMatch
-        let deadline = Date().addingTimeInterval(25)
-        while !field.exists, !collapsed.exists, Date() < deadline { pause(0.2) }
-        let composer = field.exists ? field : collapsed
-        XCTAssertTrue(composer.exists, "\(name): the chat's composer\n\(app.debugDescription)")
-        pause(0.8)
+        let composer = agentComposer(app)
+        XCTAssertTrue(composer.waitForExistence(timeout: 25), "\(name): the chat's composer\n\(app.debugDescription)")
+        var place = composer.exists ? composer.frame : .zero
+        for _ in 0..<12 {
+            pause(0.5)
+            let now = composer.exists ? composer.frame : .zero
+            if now == place, now != .zero { break }
+            place = now
+        }
         shot(app, "\(name)-0-before")
-        return Dock(control: composer.frame, field: composer.frame)
+        return Dock(control: place, field: place)
     }
 
     /// `notice` is the top toast: above the dock, in the screen's top third, and the dock where it was.
@@ -163,9 +174,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
                            "\(what): the composer kept its place")
             return
         }
-        let field = app.textViews["chat.composer.field"].firstMatch
-        let collapsed = app.buttons["agentChat.composer.collapsed"].firstMatch
-        let composer = field.exists ? field : collapsed
+        let composer = agentComposer(app)
         guard composer.exists else { return }
         XCTAssertEqual(composer.frame.maxY, dock.field.maxY, accuracy: 0.5, "\(what): the composer kept its place")
         XCTAssertEqual(composer.frame.height, dock.field.height, accuracy: 0.5, "\(what): the composer kept its height")
