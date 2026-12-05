@@ -30,6 +30,10 @@ on:
       - Packages/**
       - vendor/stack-auth-swift-sdk-prerelease/**
       - cmux-next-ios/CmuxMobileKit/**
+      # The app's other sources: CmuxSpinner's NoSystemSpinnerTests reads them (swift_linux_reach.py EXTRA_INPUTS).
+      - cmux-next-ios/App/**
+      - cmux-next-ios/NotificationContent/**
+      - cmux-next-ios/NotificationService/**
       # Files outside the kit its listed test targets read (scripts/ci/swift_linux_reach.py EXTRA_INPUTS).
       - cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
       - cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
