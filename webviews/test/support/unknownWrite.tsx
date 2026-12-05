@@ -108,11 +108,13 @@ export function useDom() {
   const added: string[] = [];
   let root: Root | undefined;
   let host: HTMLElement | undefined;
+  let page: { close(): void } | undefined;
   // The first render imports the pane's modules, which takes seconds cold.
   setDefaultTimeout(30_000);
 
   beforeAll(() => {
     const { window } = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true });
+    page = window;
     Object.assign(scope, {
       window,
       document: window.document,
@@ -145,6 +147,10 @@ export function useDom() {
   });
 
   afterAll(() => {
+    // A visual jsdom keeps running animation frames: one that fires after the globals below are
+    // gone throws "requestAnimationFrame is not defined" (the list engine asks for its next one).
+    page?.close();
+    page = undefined;
     for (const key of added) delete scope[key];
     for (const [key, had, value] of saved) {
       if (had) scope[key] = value;
