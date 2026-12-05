@@ -39,6 +39,8 @@ export type PromptHeads = {
   /// Each prompt's reply head (`PromptHead.reply`) the same way, when any prompt has one; an empty one is none.
   readonly replies?: string;
   readonly replyStarts?: Uint32Array;
+  /// Some prompts carry no text yet (direct.ts `shedHeld`): the rail asks the client to name them (`loadPromptIndex`).
+  readonly unnamed?: true;
 };
 
 function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
