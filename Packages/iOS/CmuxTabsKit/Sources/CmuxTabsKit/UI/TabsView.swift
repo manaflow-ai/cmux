@@ -367,6 +367,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // closed) is offered as a static card too, so it rides the reflow
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
+            // A tab the New Tab menu just made (its own field may already hold the keyboard).
+            let madeByNewTab = old != nil && old == newTabPickedFrom
             if let new {
                 let viewID = tabs.first { $0.id == new }?.viewID ?? new
                 StripProbe.note { log, now in
@@ -384,7 +386,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
             if parkedOnNewTab { leaveNewTabPage() }
             // A new browser tab opens with its address field up, as Safari's does.
-            if let new, zoomState.phase == .page, source.takeAddressEditingRequest(for: new) { beginEditing() }
+            let opensAddress = new.map { zoomState.phase == .page && source.takeAddressEditingRequest(for: $0) } ?? false
+            // Another tab is the page now: the keyboard of the one that left goes with it, by
+            // every route (a swipe, a chip, the quick slide, a link or notification that opens a
+            // tab), as Safari's does (`TabSwitchKeyboard`). A tab the New Tab menu made keeps the
+            // keyboard its own field raises (I24); the page left then lets its own go (a streamed
+            // page that is no longer the active one).
+            if TabSwitchKeyboard.leavingPageLetsGo(hadActive: old != nil, onPage: zoomState.phase == .page,
+                                                   editingAddress: chrome.editing, opensAddress: opensAddress,
+                                                   madeByNewTab: madeByNewTab) {
+                endPageEditing()
+            }
+            if opensAddress { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
