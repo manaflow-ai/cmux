@@ -33,6 +33,9 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Browser: the machine whose localhost the tab reaches through a proxy on this Mac (a Cloud v2 chat's Cloud
     /// browser, ``AgentPaneOpenTabMachine``); nil for every other open.
     public var machine: AgentPaneOpenTabMachine?
+    /// Terminal: the name of the Cloud machine whose shell `text` opens (a Cloud v2 chat's Terminal); the tab wears
+    /// the cloud, as a Cloud machine's own terminal does. Nil for every other open.
+    public var cloudTerminal: String?
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {

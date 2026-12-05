@@ -187,7 +187,7 @@ final class AgentTabStore {
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
-    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats() // and the Cloud chats Mac tabs show in place (cmux#47677)
+    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats(); let cloudTerminals = CloudTerminalMarks() // and the Cloud chats Mac tabs show in place (cmux#47677), and the Cloud v2 terminals beside them
     /// Tabs a live tree has listed: only those can be gone from it.
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
