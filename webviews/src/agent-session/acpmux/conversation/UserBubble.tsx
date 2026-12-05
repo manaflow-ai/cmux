@@ -16,6 +16,14 @@
 // A Cloud chat's prompt whose turn has a machine checkpoint taken before it ran adds Back to before
 // this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
+  parseAnnotatedPrompt,
+  rememberSentAnnotations,
+  withoutAnnotationsBlock,
+  withoutAnnotationsRow,
+  withRequest,
+} from "../annotations/annotationModel";
+import { AnnotationChip } from "../annotations/AnnotationChip";
+import {
   Fragment,
   memo,
   useCallback,
@@ -26,6 +34,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useEffect,
 } from "react";
 import type { AcpmuxRow, PromptContentPart, PromptImage } from "../model";
 import { useT } from "../i18n";
@@ -78,14 +87,27 @@ export function UserBubble({
   // Only a skill in the chat's list reads so (skillWords.ts).
   const skills = useContext(SkillWordsContext);
   // A linked file's note ("Attached file: …") went to the agent only too (userBubbleModel.ts).
-  const row = useMemo(() => shownSkills(withoutFileNotes(withoutVideoFrames(given)), skills), [given, skills]);
+  // Response annotations went before the words as one block (annotations/annotationModel.ts): the
+  // bubble draws the person's words and, over them, the annotations' chip.
+  const annotated = useMemo(() => parseAnnotatedPrompt(given.text ?? givenText), [given.text, givenText]);
+  useEffect(() => {
+    if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
+  }, [annotated]);
+  const row = useMemo(
+    () => shownSkills(withoutFileNotes(withoutVideoFrames(withoutAnnotationsRow(given))), skills),
+    [given, skills],
+  );
   // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
   const videos = useMemo(() => sentVideosOf(given), [given]);
   const text = useMemo(
     () =>
       withoutSkillDollars(
         withoutAttachedFileNotes(
-          withoutFramesNotes(givenText, frameTextOf(rowImageNames(given)), !given.pasted?.length),
+          withoutFramesNotes(
+            withoutAnnotationsBlock(givenText),
+            frameTextOf(rowImageNames(given)),
+            !given.pasted?.length,
+          ),
         ),
         skills,
       ),
@@ -193,7 +215,11 @@ export function UserBubble({
         onSend={async (value) => {
           if (!edit || through === undefined) return;
           // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
-          const sent = withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills));
+          // A prompt that went with response annotations goes again with them (annotationModel.ts).
+          const sent = withRequest(
+            given.text ?? givenText,
+            withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills)),
+          );
           if (await edit.send(row.id, through, sent)) setEditing(false);
         }}
       />
@@ -221,7 +247,7 @@ export function UserBubble({
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
   const showsLegacyFiles = legacyBands && Boolean(files?.length);
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
-  // once it goes (Leo, 2026-11-01: "then the stupid ass layout shift").
+  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift").
   const footer = (!row.failed || resendsItself(row.delivery)) && Boolean(text || hasAttachment || pending);
   // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
   // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
@@ -259,6 +285,11 @@ export function UserBubble({
   );
   return (
     <>
+      {annotated?.annotations.length ? (
+        <div className="cv-user__annotations">
+          <AnnotationChip annotations={annotated.annotations} readOnly />
+        </div>
+      ) : null}
       {!legacyInBubble && legacyAttachments}
       {looseImages.length > 0 && <SentImages images={looseImages} />}
       {stripMedia.length > 0 && (

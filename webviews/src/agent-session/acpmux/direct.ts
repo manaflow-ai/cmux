@@ -257,7 +257,7 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
-import { cloudV2Meta, type CloudV2Meta } from "./cloudV2";
+import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -954,7 +954,7 @@ function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
   );
 }
 /// One bounded page per older read, shown on arrival so long turns never block (Leo
-/// 2026-10-29: "I can't fucking scroll up past the current fucking turn after restarting").
+/// 2026-10-29: "I can't scroll up past the current turn after restarting").
 /// `readOlderAhead` serves repeats; `readWindow` lands whole.
 const OLDER_PAGES_PER_ASK = 1;
 /// The most big pages (OLDER_PAGE_BYTES) an older ask reads to bring a cut turn whole (`fetchOlder`):
@@ -4606,7 +4606,7 @@ export class AcpmuxDirectClient {
     // A chat drawn from the row store: its attach is the hold, which streams no transcript record
     // (rows/holdKinds.ts), so `lastSeq` stays where the attach left it and every record the turn
     // writes reads as missed. Reconnecting rebuilt the whole chat, again each quiet check, show or
-    // slow send (Leo, 2026-11-30: "keeps bouncing fucking reloading the entire fucking stack ovf
+    // slow send (Leo, 2026-11-30: "keeps bouncing reloading the entire stack ovf
     // messages above"). The store's own sub says when it ends (`chatRows.fell`).
     if (this.chatRows.holds(sessionId)) return done?.(false);
     const paneSeq = this.lastSeq;
@@ -4823,7 +4823,7 @@ export class AcpmuxDirectClient {
 
   /// Early attach's row (`askEarly`) when it beats the list for this chat and machine: the open
   /// skips the list. Busy acpmux paces it (hub/list_guard.rs, up to 15 s): cold opens waited 3-30 s
-  /// on a sub-second attach (Leo, 2026-10-30: "WHY DID IT TAKE 30 FUCKING SECONDS TO LOAD YOUR CHAT").
+  /// on a sub-second attach (Leo, 2026-10-30: "Why did it take 30 seconds to load your chat").
   /// List settles after (`listAfterOpen`). Undefined: list first or attach failed/mismatched.
   /// Remote wires wait for the list (`tab`).
   private async attachedBeforeList(early: EarlyAttach, listRead: Promise<unknown>): Promise<Session | undefined> {
@@ -16773,7 +16773,7 @@ export class AcpmuxDirectClient {
   }
   /// A pick of another harness's model (forkHold.ts; Leo 2026-11-11: "if i switch to a
   /// different model in a chat, it should just be able to seamlesly within the same pane do stuff
-  /// and stop asking so much bullshit"): acpmux forks the open chat as now onto `harness`, started
+  /// and stop asking so much nonsense"): acpmux forks the open chat as now onto `harness`, started
   /// on `model` (caller sets effort after), history shown by reference and carried with the first
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
@@ -17061,6 +17061,31 @@ export class AcpmuxDirectClient {
     } finally {
       this.discard(sessionId);
     }
+  }
+  /// Whether Cloud let chat `sessionId`'s start in (cloudV2.ts `cloudV2Admission`): the bridge says so on the chat
+  /// as soon as it asked Cloud's plan gates, before anything else of the start. The refusal, or undefined once it
+  /// is let in, the chat has gone, or `waitMs` is over (the chat then says what happened, as before). Read from
+  /// the journal: needs no gesture.
+  async cloudV2Admitted(sessionId: string, waitMs = 8000): Promise<CloudV2Refusal | undefined> {
+    for (const end = Date.now() + waitMs; Date.now() < end && !this.closed;) {
+      const page = await this.typed("_acpmux/events", {
+        sessionId,
+        beforeSeq: Number.MAX_SAFE_INTEGER,
+        limit: 8,
+        kinds: [SESSION_INFO_KIND],
+      }).catch(() => null);
+      if (page === null) return undefined;
+      // Newest first: a refusal stands until the chat's next prompt, so the latest word is the answer.
+      const said = records(page?.events)
+        .map((event) => ({ seq: Number(event.seq) || 0, meta: cloudV2Meta(sessionUpdate(event)?._meta) }))
+        .sort((left, right) => right.seq - left.seq)
+        .map((entry) => cloudV2Admission(entry.meta))
+        .find((entry) => entry !== undefined);
+      if (said === true) return undefined;
+      if (said) return said;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    return undefined;
   }
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
