@@ -2233,13 +2233,8 @@ fn send_prompt(
         )
     };
     let before = if then_wait.is_empty() { "history" } else { "before" };
-    // The history before the send, printed as its section and kept in `$h` for the send's own wait
-    // ([`sent_turn_wait_script`]), which tells the sent turn from it.
-    let read_before = format!(
-        "h=$(\"$c\" acp history {} --json -n 1 2>&1); printf '%s\\n' \"$h\";",
-        shell_quote(session)
-    );
-    // The uploaded prompt's file words, when the prompt went to a file.
+    let read_before = read_before(session);
+    // The uploaded prompt's file, when the prompt went to a file.
     let mut uploaded = None;
     let send = if quoted.len() <= INLINE_PROMPT_BYTES {
         format!(
@@ -3522,7 +3517,7 @@ pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
 mod wait_script;
-use wait_script::sent_turn_wait_script;
+use wait_script::{read_before, sent_turn_wait_script};
 pub(super) use wait_script::{turn_wait_script, waited_for_start};
 mod make_room;
 use link_send::{link_send_landed, send_over_link};
