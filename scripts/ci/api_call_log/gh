@@ -199,7 +199,13 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
             used=$(printf '%s' "$b" | cut -f1)
             limit=$((used + $(printf '%s' "$b" | cut -f2)))
             reset=$(printf '%s' "$b" | cut -f3)
+            # A spent hour (remaining 0) that resets past this wait: sleeping cannot make the call succeed, it only
+            # holds the runner. The call fails at once and its caller moves to another token or parks. In 24 h to
+            # 12-01 23Z every cmux ios verify (auto) wait read was on a spent token (used=5000 or 12500, remaining 0):
+            # the request job's 5 waits ran into its 10 min bound (147 jobs cancelled, 1,489 runner-min) and the
+            # verify job's "Check the pull request" slept 120 s on 392 runs (804 min).
             due=$(awk -v u="$used" -v l="$limit" -v r="$reset" -v n="$now" -v left="$left" -v seed="$$" 'BEGIN {
+              if (l - u <= 0 && r - n > left) { print 0; exit }
               srand(seed + n); share = (n - (r - 3600)) / 3600; if (share < 0) share = 0; if (share > 1) share = 1
               allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
               if (a <= 0 || l <= 0) { print 0; exit }
