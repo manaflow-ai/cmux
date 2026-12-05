@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -29,9 +28,9 @@ struct FolderAccessPage: View {
                 Text("Every Mac without a choice of its own below shows its folders on this iPhone without asking.")
             }
             Section {
-                if macs.isEmpty, store.awaitsAccountData {
-                    CmuxSpinner(label: Text("Loading Macs…"))
-                } else if macs.isEmpty {
+                // While the account's Macs are on their way the section stays empty (last-known
+                // state or nothing, ios-placeholder-bounds): not "No Macs.", and no spinner.
+                if macs.isEmpty, !store.awaitsAccountData {
                     Text("No Macs.")
                         .foregroundStyle(theme.colors.label2)
                         .accessibilityIdentifier("settings.folders.none")
