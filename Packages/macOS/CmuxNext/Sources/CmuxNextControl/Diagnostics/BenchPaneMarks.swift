@@ -12,19 +12,38 @@ import Foundation
 /// no room. The tick after is never early; it is one refresh late when the bench's clock ran first.
 @MainActor
 public final class BenchPaneMarks {
+    /// What the window shows of the new (focused) pane now.
+    public struct Pane: Sendable {
+        /// The pane is the window's and shown: its presence is visible and no ancestor of its view is hidden.
+        public var shown: Bool
+        /// The width of its last frame inside the screen, in points (`LayoutRootView.shownWidth`).
+        public var width: Double
+        /// It hosts its content, a terminal that shows its own picture.
+        public var content: Bool
+
+        public init(shown: Bool, width: Double, content: Bool) {
+            self.shown = shown
+            self.width = width
+            self.content = content
+        }
+
+        /// Any of its pixels are on screen: shown, with at least 1 pt of it inside the screen.
+        var showsPixels: Bool { shown && width >= 1 }
+    }
+
     private let watchesPane: Bool
-    private let shows: (_ content: Bool) -> Bool
+    private let probe: () -> Pane?
     private let isConfirmed: () -> Bool
     private var pane: Double?
     private var content: Double?
     private var confirmed: Double?
     private var held = (pane: false, content: false)
 
-    /// `watchesPane`: the command makes a new pane, so its pixel marks are read. `shows(false)`: any of the new pane's
-    /// pixels are on screen; `shows(true)`: its content's own picture is. Each check reads the window now.
-    public init(watchesPane: Bool, shows: @escaping (_ content: Bool) -> Bool, confirmed: @escaping () -> Bool) {
+    /// `watchesPane`: the command makes a new pane, so its pixel marks are read from `pane` (nil: no focused pane).
+    /// Each check reads the window now.
+    public init(watchesPane: Bool, pane: @escaping () -> Pane?, confirmed: @escaping () -> Bool) {
         self.watchesPane = watchesPane
-        self.shows = shows
+        self.probe = pane
         self.isConfirmed = confirmed
     }
 
@@ -53,7 +72,9 @@ public final class BenchPaneMarks {
     private func note(at ms: Double) -> Bool {
         noteConfirmed(at: ms)
         if watchesPane {
-            let now = (pane: shows(false), content: shows(true))
+            let shown = probe()
+            let pixels = shown?.showsPixels ?? false
+            let now = (pane: pixels, content: pixels && shown?.content == true)
             if pane == nil, now.pane, held.pane { pane = ms }
             if content == nil, now.content, held.content { content = ms }
             held = now

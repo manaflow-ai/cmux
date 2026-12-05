@@ -42,20 +42,7 @@ private typealias JSON = CmuxNextSettings.JSONValue
 enum DebugInstantCreateBench {
     private static let frames = BenchFrames()
 
-    enum Command: String, CaseIterable {
-        case newWorkspace = "new_workspace", newTab = "new_tab", newTerminal = "new_terminal", splitRight = "split_right", splitDown = "split_down", newBrowser = "new_browser", linkRight = "link_right", githubRight = "github_right", diffRight = "diff_right", splitBrowser = "split_browser", dockRespawn = "dock_respawn", headerTerminal = "header_terminal", newTabURL = "newtab_url", newColumn = "new_column", newRow = "new_row"
-
-        var key: (String, [String]) {
-            switch self {
-            case .newWorkspace: ("n", ["command"])
-            case .newTab: ("t", ["command"])
-            case .newTerminal: ("`", ["control"])
-            case .splitRight: ("d", ["command"])
-            case .splitDown, .newColumn, .newRow: self == .splitDown ? ("d", ["command", "shift"]) : ("x", self == .newRow ? ["control", "shift", "command"] : ["control", "command"])
-            case .newBrowser, .linkRight, .githubRight, .diffRight, .splitBrowser, .dockRespawn, .headerTerminal, .newTabURL: ("l", ["command", "shift"])
-            }
-        }
-    }
+    typealias Command = BenchCreateCommand // its key and wire name (CmuxNextControl)
 
     static func run(_ params: [String: CmuxNextSettings.JSONValue], _ controller: WindowController, _ services: AppServices) async -> CmuxNextSettings.JSONValue {
         guard let command = params["command"]?.stringValue.flatMap(Command.init(rawValue:)) else {
@@ -128,7 +115,7 @@ enum DebugInstantCreateBench {
         let opensNewTab = visible != nil && (command == .newWorkspace || command == .newTab), shownAt = OSAllocatedUnfairLock<Double?>(initialState: nil) // Cmd-N, Cmd-T: `shown_ms`, the first frame showing the page's empty state (its pixels or its picture) with nothing kept over it; `ready_ms` also counts a page held away or under the ground
         let ready = !opensNewTab ? nil : await frames.settled(until: { if shownAt.withLock({ $0 == nil }), Probe.newTabShown(controller) { shownAt.withLock { $0 = BenchSpans.ms(.now - start) } }; return Probe(controller).newTabReady(services) }, start: start, window: 0, deadline: 5_000)
         var shown = opensNewTab ? shownAt.withLock({ $0 }) : nil; if opensNewTab, shown == nil { shown = await frames.settled(until: { Probe.newTabShown(controller) }, start: start, window: 0, deadline: 5_000) }
-        let (paneOnScreen, paneContent, confirmed) = await BenchPaneMarks(watchesPane: [Command.splitRight, .splitDown, .newColumn, .newRow].contains(command), shows: { Probe.newPaneShows(controller, content: $0) }, confirmed: { Probe(controller).confirmed(command) }).read(visible: visible, frames: frames, start: start)
+        let (paneOnScreen, paneContent, confirmed) = await BenchPaneMarks(watchesPane: command.makesPane, pane: { Probe.newPane(controller) }, confirmed: { Probe(controller).confirmed(command) }).read(visible: visible, frames: frames, start: start)
         let spans = BenchSpans.end(), stats = frames.stop()
         let refresh = { if case .object(let fields) = stats, let value = fields["refresh_ms"]?.doubleValue, value > 0 { return value }; return 1_000.0 / 60 }()
         return .object([
@@ -182,7 +169,13 @@ enum DebugInstantCreateBench {
             return services.cache.cef.benchMarks.firstPaints[browser.tab.id.rawValue] != nil
         }
         @MainActor static func newTabShown(_ c: WindowController) -> Bool { guard c.root.paintHold.kept == nil, let pane = c.content?.focusedPane, pane.view.paintHold.kept == nil, pane.view.window != nil, !pane.view.isHiddenOrHasHiddenAncestor, case .agent(let view) = pane.currentContent else { return false }; return view.debugPageOnScreen || pane.view.launchImageView != nil } // the focused pane shows its page's own pixels (``AgentPaneView/debugPageOnScreen``) or its picture; neither the window nor the pane keeps what showed before
-        @MainActor static func newPaneShows(_ c: WindowController, content: Bool) -> Bool { guard let pane = c.content?.focusedPane, let layout = c.content?.layoutView, pane.presence == .visible, !pane.view.isHiddenOrHasHiddenAncestor, layout.shownWidth(of: pane.layoutPaneID) >= 1 else { return false }; guard content else { return true }; if case .terminal(let entry) = pane.currentContent { return pane.view.hostsContent && entry.session.showsContent }; return false } // the focused (new) pane's pixels on screen: its host shown, at least 1 pt of its last frame inside the screen (`LayoutRootView.shownWidth`); with `content`, showing its terminal's own picture
+        /// The focused (new) pane as the bench's pixel marks read it (``BenchPaneMarks/Pane``); nil: no focused pane.
+        @MainActor static func newPane(_ c: WindowController) -> BenchPaneMarks.Pane? {
+            guard let pane = c.content?.focusedPane, let layout = c.content?.layoutView else { return nil }
+            let terminalShows = if case .terminal(let entry) = pane.currentContent { entry.session.showsContent } else { false }
+            let shown = pane.presence == .visible && !pane.view.isHiddenOrHasHiddenAncestor
+            return BenchPaneMarks.Pane(shown: shown, width: Double(layout.shownWidth(of: pane.layoutPaneID)), content: pane.view.hostsContent && terminalShows)
+        }
         @MainActor func newTabReady(_ services: AppServices) -> Bool { tab.map { selected == $0 && (LocalPageTab.page(of: $0) == .nativeNewTab || services.agentTabs.existingView($0)?.isShownReady == true) } ?? false }
 
         func changed(_ command: Command, _ now: Probe) -> Bool {
