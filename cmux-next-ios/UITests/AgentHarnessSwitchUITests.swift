@@ -59,14 +59,16 @@ final class AgentHarnessSwitchUITests: XCTestCase {
 
         picker().tap()
         let codex = app.buttons["agentChat.composer.agent.codex"].firstMatch
-        XCTAssertTrue(codex.waitForExistence(timeout: 5), "the picker lists Codex, another harness of the Mac\n\(app.debugDescription)")
+        let listed = codex.waitForExistence(timeout: 5)
+        pause(0.6)
+        attach(app, "empty-\(look)-2-menu-other-agents")
+        XCTAssertTrue(listed, "the picker lists Codex, another harness of the Mac\n\(app.debugDescription)")
         let cursor = app.buttons["agentChat.composer.agent.cursor"].firstMatch
         XCTAssertTrue(cursor.exists, "Cursor is listed too")
         XCTAssertFalse(cursor.isEnabled, "a harness a phone can't start shows disabled")
         XCTAssertTrue(cursor.label.contains(Self.cursorReason), "with the Mac's reason: \(cursor.label)")
         XCTAssertTrue(app.buttons["agentChat.composer.agent.antigravity"].firstMatch.exists, "Antigravity is listed")
         XCTAssertFalse(app.buttons["agentChat.composer.agent.claude"].firstMatch.exists, "the chat's own harness is not listed twice")
-        attach(app, "empty-\(look)-2-menu-other-agents")
 
         codex.tap()
         let luna = app.buttons["GPT-6 Luna"].firstMatch
@@ -111,13 +113,15 @@ final class AgentHarnessSwitchUITests: XCTestCase {
 
         openPicker(app)
         let codex = app.buttons["agentChat.composer.agent.codex"].firstMatch
-        XCTAssertTrue(codex.waitForExistence(timeout: 5), "the picker lists Codex\n\(app.debugDescription)")
+        let listed = codex.waitForExistence(timeout: 5)
+        pause(0.6)
+        attach(app, "started-\(look)-2-menu")
+        XCTAssertTrue(listed, "the picker lists Codex\n\(app.debugDescription)")
         XCTAssertTrue(codex.label.contains("Opens a new chat"), "a pick opens a new chat: \(codex.label)")
         let cursor = app.buttons["agentChat.composer.agent.cursor"].firstMatch
         XCTAssertTrue(cursor.exists && !cursor.isEnabled, "Cursor shows disabled")
         XCTAssertTrue(cursor.label.contains(Self.cursorReason), "with the Mac's reason: \(cursor.label)")
         XCTAssertTrue(app.buttons["agentChat.composer.fork"].firstMatch.exists, "Fork Conversation… is in the menu")
-        attach(app, "started-\(look)-2-menu")
 
         codex.tap()
         let luna = app.buttons["GPT-6 Luna"].firstMatch
@@ -147,8 +151,10 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         let before = chips(app)
         openPicker(app)
         let row = app.buttons["agentChat.composer.fork"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Fork Conversation… in the picker's menu\n\(app.debugDescription)")
+        let listed = row.waitForExistence(timeout: 5)
+        pause(0.6)
         attach(app, "\(name)-\(look)-1-menu")
+        XCTAssertTrue(listed, "Fork Conversation… in the picker's menu\n\(app.debugDescription)")
         row.tap()
         let newTab = app.buttons["In a New Tab"].firstMatch
         XCTAssertTrue(newTab.waitForExistence(timeout: 5), "where the copy opens\n\(app.debugDescription)")
