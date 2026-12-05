@@ -17,7 +17,14 @@ export type Capabilities = {
   surface: string;
   teamId: string | null;
   /** `cloud`: the plan has Cloud machines. `enforced` false: this server gates nothing by plan. */
-  plan: { cloud: boolean; enforced: boolean; planId?: string; upgrade: string | null };
+  plan: {
+    cloud: boolean;
+    enforced: boolean;
+    planId?: string;
+    upgrade: string | null;
+    /** The plan's machine cap and the machines held against it now (paused ones count). Null or absent: no cap known. */
+    machines?: { max: number; held: number } | null;
+  };
   sizes: CapabilitySize[];
   /** The size a start gets when it names none. */
   defaultSize: MachineSize;
