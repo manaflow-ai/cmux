@@ -37,7 +37,7 @@ final class MacFolderAccessUITests: XCTestCase {
 
         // Hidden items: .ssh shows, locked.
         element(app, "folders.more").tap()
-        let hidden = element(app, "folders.showHidden")
+        let hidden = menuItem(app, "folders.showHidden", "Show Hidden Items")
         XCTAssertTrue(hidden.waitForExistence(timeout: 5), "\(look): Show Hidden Items\n\(app.debugDescription)")
         hidden.tap()
         XCTAssertTrue(element(app, "folders.locked..ssh").waitForExistence(timeout: 10), "\(look): .ssh shows locked\n\(app.debugDescription)")
@@ -80,8 +80,8 @@ final class MacFolderAccessUITests: XCTestCase {
         expectAlert(app, look: look).buttons["Don't Allow"].firstMatch.tap()
         XCTAssertFalse(element(app, "folders.sheet").waitForExistence(timeout: 2), "\(look): Don't Allow opens nothing")
         openMenu(app)
-        XCTAssertTrue(element(app, "workspaces.openFolder").waitForExistence(timeout: 5), "\(look): Open Folder… stays\n\(app.debugDescription)")
-        XCTAssertFalse(element(app, "workspaces.browseFolders").exists, "\(look): Browse Folders… leaves the menu after Don't Allow")
+        XCTAssertTrue(menuItem(app, "workspaces.openFolder", "Open Folder…").waitForExistence(timeout: 5), "\(look): Open Folder… stays\n\(app.debugDescription)")
+        XCTAssertFalse(menuItem(app, "workspaces.browseFolders", "Browse Folders…").exists, "\(look): Browse Folders… leaves the menu after Don't Allow")
         attach(app, "7-menu-after-dont-allow-\(look)")
         app.terminate()
 
@@ -161,8 +161,8 @@ final class MacFolderAccessUITests: XCTestCase {
     func testAnOlderMacKeepsTodaysMenu() {
         let app = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-older"], look: "light")
         openMenu(app)
-        XCTAssertTrue(element(app, "workspaces.openFolder").waitForExistence(timeout: 5), "Open Folder… stays\n\(app.debugDescription)")
-        XCTAssertFalse(element(app, "workspaces.browseFolders").exists, "a Mac from before folder browsing offers no Browse Folders…")
+        XCTAssertTrue(menuItem(app, "workspaces.openFolder", "Open Folder…").waitForExistence(timeout: 5), "Open Folder… stays\n\(app.debugDescription)")
+        XCTAssertFalse(menuItem(app, "workspaces.browseFolders", "Browse Folders…").exists, "a Mac from before folder browsing offers no Browse Folders…")
         attach(app, "12-older-mac-menu-light")
         app.terminate()
     }
@@ -194,7 +194,7 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     private func openBrowseFolders(_ app: XCUIApplication, look: String, capture: String? = nil) {
         openMenu(app)
-        let browse = element(app, "workspaces.browseFolders")
+        let browse = menuItem(app, "workspaces.browseFolders", "Browse Folders…")
         XCTAssertTrue(browse.waitForExistence(timeout: 5), "\(look): Browse Folders… in the menu\n\(app.debugDescription)")
         if let capture { attach(app, capture) }
         browse.tap()
@@ -213,6 +213,13 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
+    }
+
+    /// An item of a SwiftUI `Menu`: iOS draws it as a UIKit menu, which drops the item's
+    /// accessibility identifier, so it is found by its identifier or its title.
+    @MainActor
+    private func menuItem(_ app: XCUIApplication, _ id: String, _ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR label == %@", id, title)).firstMatch
     }
 
     @MainActor
