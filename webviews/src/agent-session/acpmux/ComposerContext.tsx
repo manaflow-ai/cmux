@@ -53,7 +53,7 @@ import type { UnavailableGroup } from "./environmentPickerModel";
 import { BranchGlyph } from "./BranchGlyph";
 import { FolderPopover } from "./FolderPopover";
 import { isGitHubLocation } from "./folderRows";
-import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
+import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder, cloudV2ChipFolder } from "./sourcePickerModel";
 import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
 import { githubFolderRepo, useGitHubPicker, type GitHubPicker, isGitURLFolder } from "./githubRepos";
 import { ExtraFolderList } from "./ExtraFolderList";
@@ -172,6 +172,7 @@ export function ComposerContext({
   onFolderPicked,
   projectChoices,
   pickedBefore,
+  cloudV2 = false,
   machineFolders,
   onBrowseProject,
   onNewWorktree,
@@ -248,6 +249,9 @@ export function ComposerContext({
   projectChoices?: Project[];
   /// A folder picked before (New Tab's Cloud default): with Cloud picked it shows on the chip, as a pick here does (cmux#53226).
   pickedBefore?: string | undefined;
+  /// Cloud v2 is the Cloud here: with Cloud picked the chip names the chat's folder of this Mac as itself, picked
+  /// here or not (sourcePickerModel.ts cloudV2ChipFolder).
+  cloudV2?: boolean;
   /// A chat on another machine: that machine's own folders (`project.list`), listed while it is picked; a pick is this chat's folder.
   machineFolders?: Project[];
   onBrowseProject?(request?: BrowseRequest): Promise<BrowseResult> | BrowseResult | void;
@@ -645,7 +649,9 @@ export function ComposerContext({
           localOnCloud &&
           pickedFolder !== undefined &&
           pickedRepo === undefined &&
-          (pickedFolder === pickedHere || pickedFolder === pickedBefore)
+          (pickedFolder === pickedHere ||
+            pickedFolder === pickedBefore ||
+            cloudV2ChipFolder(cloudV2, pickedFolder) !== undefined)
           ? pickedFolder
           : cloudRepositoryPick(
               pickedFolder,
@@ -691,6 +697,7 @@ export function ComposerContext({
     onThisMac: selectedComputer === "local" && !routeElsewhere,
     localChoices: projectChoices !== undefined,
     cloudMachine: cloudSide || machineOnCloud || summaryOnCloud,
+    cloudListsThisMac,
   });
   const branch = summary?.branch;
   // The folder control names the repository (projectRepos.ts) and, with no branch control, a worktree's branch: "cmux · issue-22273".
