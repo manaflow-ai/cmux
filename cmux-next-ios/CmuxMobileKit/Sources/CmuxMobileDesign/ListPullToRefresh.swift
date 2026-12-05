@@ -115,6 +115,7 @@ public final class ListPullToRefresh {
     /// The trace's last list top without the slot, and how many outside moves it has noted this turn.
     private var tracedTop: CGFloat = 0
     private var tracedMoves = 0
+    private var tracedTops = 0
     #endif
 
     public convenience init(scrollView: UIScrollView, action: @escaping () async -> Void) {
@@ -242,6 +243,7 @@ public final class ListPullToRefresh {
         #if DEBUG
         turnStarted = now
         tracedMoves = 0
+        tracedTops = 0
         startWatching()
         #endif
         trace("B", scrollView)
@@ -370,7 +372,8 @@ public final class ListPullToRefresh {
 
         var kind: Kind
         var start: CFTimeInterval
-        /// The list's top inset without this control's: the list rests at `-(top + held)`.
+        /// The list's top inset without this control's: the list rests at `-(top + held)`. It only
+        /// grows during a slide (the search drawer opening further), never shrinks.
         var top: CGFloat
         var fromHeld: CGFloat
         var toHeld: CGFloat
@@ -427,7 +430,10 @@ public final class ListPullToRefresh {
             trace("Xtrack", scrollView)
             return stopMotion()
         }
-        guard abs(scrollView.contentOffset.y - motion.written) < 0.5 else {
+        // Moved and now in its rows: something else scrolled it. A move that leaves it at its top is
+        // UIKit keeping the rows still while the search drawer's height changed under the bar.
+        let liveTop = scrollView.adjustedContentInset.top
+        if abs(scrollView.contentOffset.y - motion.written) >= 0.5, scrollView.contentOffset.y > -liveTop + 0.5 {
             trace("Xmoved\(Int(motion.written))", scrollView)
             stopMotion()
             // The rest of it goes with the list left where it is (an inset moves no row).
@@ -435,9 +441,18 @@ public final class ListPullToRefresh {
             if case .settle = motion.kind { waitToEnd() }
             return
         }
+        // The top under the bar, never lower than at the slide's start: a drawer that gave a point
+        // under the slide is pulled back open, not followed down.
+        motion.top = max(motion.top, liveTop - held)
         let (progress, done) = motion.progress(now - motion.start)
-        setHeld(motion.fromHeld + (motion.toHeld - motion.fromHeld) * progress, in: scrollView, pinToTop: false)
-        scrollView.contentOffset.y = -(motion.top + held)
+        // On whole pixels, and a pixel above the list's top while it moves, never into its rows: a list
+        // a fraction of a point into its rows starts the search drawer collapsing, and under Home's
+        // SwiftUI list the bar's own offset correction then carried that on, a point a step, until the
+        // drawer was shut (the 2026-12-05 runs, `T` steps in the ledger's trace). At rest, at its top.
+        let scale = max(scrollView.traitCollection.displayScale, 1)
+        let value = motion.fromHeld + (motion.toHeld - motion.fromHeld) * progress
+        setHeld(done ? motion.toHeld : (value * scale).rounded() / scale, in: scrollView, pinToTop: false)
+        scrollView.contentOffset.y = -(motion.top + held) - (done ? 0 : 1 / scale)
         motion.written = scrollView.contentOffset.y
         motion.frames += 1
         self.motion = motion
@@ -496,7 +511,9 @@ public final class ListPullToRefresh {
         guard RefreshLedger.isWatching else { return }
         let top = scrollView.adjustedContentInset.top - held
         if abs(top - tracedTop) > 0.5 {
-            trace("T\(Int(tracedTop))", scrollView)
+            // The first dozen in a turn: a drawer that runs away steps a point at a time.
+            if tracedTops < 12 { trace("T\(Int(tracedTop))", scrollView) }
+            tracedTops += 1
             tracedTop = top
         }
         if held != 0, motion == nil, !scrollView.isTracking, tracedMoves < 6 {

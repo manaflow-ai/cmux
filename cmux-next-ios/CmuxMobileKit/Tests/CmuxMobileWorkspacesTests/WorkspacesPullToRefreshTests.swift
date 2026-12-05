@@ -139,12 +139,19 @@ import UIKit
         host.window.isHidden = true
     }
 
-    /// A scroll view whose finger and coasting the test decides.
+    /// A scroll view whose finger and coasting the test decides. `bar` is the height of the bars above
+    /// it (navigation bar and search drawer), which UIKit adds to the content inset.
     final class FingerScrollView: UIScrollView {
         var fingerDown = false
         var coasting = false
+        var bar: CGFloat = 0
         override var isDragging: Bool { fingerDown }
         override var isDecelerating: Bool { coasting }
+        override var adjustedContentInset: UIEdgeInsets {
+            var inset = super.adjustedContentInset
+            inset.top += bar
+            return inset
+        }
     }
 
     /// A list under no bars (top inset 0) in a window. `armed`, when given, counts the arm haptic
@@ -353,7 +360,8 @@ import UIKit
             let held = list.contentInset.top
             steps.append(last - held)
             last = held
-            #expect(abs(list.contentOffset.y + held) < 0.5, "the list left its top while the slot closed")
+            // At its top, or a pixel above it while the slot moves (never into its rows).
+            #expect(list.contentOffset.y + held <= 0.001 && list.contentOffset.y + held >= -0.51, "the list left its top while the slot closed")
             if !spinning.isHidden { #expect(clearance(spinning) >= 9.5, "the wheel is over the first row at \(held) pt") }
             if clock - start > 1 { break }
         }
@@ -365,6 +373,55 @@ import UIKit
         #expect(abs(list.contentOffset.y) < 0.5)
         await frames { spinning.isHidden }
         #expect(spinning.isHidden)
+        window.isHidden = true
+    }
+
+    /// The 2026-12-05 runs on Home's SwiftUI list: while the slot moved, the list was a fraction of a
+    /// point into its rows, so the search drawer started to collapse; the bar's own correction moved
+    /// the list a point with it, a point a step, and the slide stopped and dropped the rows into the
+    /// slot in one frame (or the drawer shut). Now each frame of a slide keeps the list a pixel above
+    /// its top on whole pixels, and a drawer that gives a point under it is pulled back, not followed.
+    @Test func theSlideNeverScrollsIntoTheRowsAndPullsAGivingDrawerBackOpen() async throws {
+        let gate = Gate()
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .zero,
+                                                 refresh: { await gate.run() })
+        let bar: CGFloat = 170
+        list.bar = bar
+        var clock: CFTimeInterval = 0
+        refresh.steppedClock = { clock }
+        list.fingerDown = true
+        let pulled = ListPullToRefresh.triggerDistance + 40
+        list.contentOffset.y = -(bar + pulled)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        list.fingerDown = false
+        refresh.lifted()
+        let scale = max(list.traitCollection.displayScale, 1)
+        var frame = 0
+        while refresh.isSliding, frame < 120 {
+            clock += 1.0 / 60
+            frame += 1
+            if frame == 4 {
+                // The drawer gives a point; UIKit keeps the rows still, so the list moves with it.
+                list.bar = bar - 1
+                list.contentOffset.y += 1
+            }
+            refresh.stepMotion()
+            let intoRows = list.contentOffset.y + list.adjustedContentInset.top
+            #expect(intoRows <= 0.001, "frame \(frame): the list was \(intoRows) pt into its rows")
+            let held = list.contentInset.top
+            #expect(abs(held * scale - (held * scale).rounded()) < 0.001, "frame \(frame): the slot is \(held) pt, off the pixels")
+            if frame >= 4, refresh.isSliding {
+                // Pulled back to where the drawer was open, not followed down.
+                #expect(abs(list.contentOffset.y + bar + held + 1 / scale) < 0.001, "frame \(frame): the slide followed the drawer down")
+            }
+        }
+        #expect(frame > 4, "the slide ended before the drawer gave")
+        #expect(!refresh.isSliding, "the slide never ended")
+        #expect(abs(list.contentInset.top - ListPullToRefresh.slotHeight) < 0.001, "the rows are not in the slot")
+        #expect(abs(list.contentOffset.y + bar + ListPullToRefresh.slotHeight) < 0.001, "the list is not at rest in the slot")
+        gate.finish()
+        await frames { !refresh.isRefreshing }
         window.isHidden = true
     }
 
