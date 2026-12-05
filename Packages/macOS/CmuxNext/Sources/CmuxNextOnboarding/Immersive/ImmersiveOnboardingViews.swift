@@ -2,6 +2,7 @@ public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import QuartzCore
 
 // MARK: - Shared Splash Opening Terminal Window + 240ms Ease-Out Launch Curtain
@@ -518,11 +519,15 @@ final class ImmersiveBackdropContainerView: NSView {
         guard abs(size.width - lastAuroraSize.width) > 1 || abs(size.height - lastAuroraSize.height) > 1 else { return }
         lastAuroraSize = size
         let scale: CGFloat = 1.0
-        if let cg = TourAuroraRenderer.render(size: size) {
+        Task { [weak self] in
+            let cg = await Task.detached(priority: .userInitiated) {
+                TourAuroraRenderer.render(size: size)
+            }.value
+            guard let self, let cg, abs(self.lastAuroraSize.width - size.width) <= 1, abs(self.lastAuroraSize.height - size.height) <= 1 else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            auroraView.layer?.contentsScale = scale
-            auroraView.layer?.contents = cg
+            self.auroraView.layer?.contentsScale = scale
+            self.auroraView.layer?.contents = cg
             CATransaction.commit()
         }
     }
@@ -605,7 +610,7 @@ private final class SplashStudioBackdropNSView: NSView {
         ctx.fill(bounds)
 
         func drawRadial(stops: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)], center: CGPoint, startR: CGFloat, endR: CGFloat) {
-            let colors = stops.map { CGColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: $0.3) } as CFArray
+            let colors = stops.map { CGColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: $0.3) } as CFArray // colour-allow: approved immersive onboarding studio palette
             let locs = stops.map(\.4)
             guard let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) else { return }
             ctx.drawRadialGradient(grad, startCenter: center, startRadius: startR, endCenter: center, endRadius: endR, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
@@ -654,7 +659,7 @@ private final class SplashStudioBackdropNSView: NSView {
 }
 
 /// CoreGraphics + CoreImage renderer for the static Sequoia Dark faceted Tour aurora backdrop.
-private enum TourAuroraRenderer {
+private nonisolated enum TourAuroraRenderer {
     private struct RayBand {
         let a0: Double
         let a1: Double
@@ -673,7 +678,7 @@ private enum TourAuroraRenderer {
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
 
         func makeColor(_ rgb: (CGFloat, CGFloat, CGFloat), alpha: CGFloat = 1.0) -> CGColor {
-            CGColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha)
+            CGColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha) // colour-allow: approved immersive onboarding studio palette
         }
 
         // Pass 1: draw rays + sheen lines in flipped (top-down) coordinates, then apply 7.5px Gaussian blur
@@ -741,10 +746,10 @@ private enum TourAuroraRenderer {
         }
 
         var blurredRays = rayCtx.makeImage()
-        if let rawRays = blurredRays, let blur = CIFilter(name: "CIGaussianBlur") {
-            let ciInput = CIImage(cgImage: rawRays).clampedToExtent()
-            blur.setValue(ciInput, forKey: kCIInputImageKey)
-            blur.setValue(7.5, forKey: kCIInputRadiusKey)
+        if let rawRays = blurredRays {
+            let blur = CIFilter.gaussianBlur()
+            blur.inputImage = CIImage(cgImage: rawRays).clampedToExtent()
+            blur.radius = 7.5
             if let out = blur.outputImage {
                 let ciCtx = CIContext(options: [.useSoftwareRenderer: false])
                 blurredRays = ciCtx.createCGImage(out, from: CGRect(x: 0, y: 0, width: w, height: h)) ?? rawRays

@@ -3058,7 +3058,7 @@ private final class OmnibarCoachmarkCardNSView: NSView {
         let btnW: CGFloat = 96
         let btnH: CGFloat = 28
         actionButton.frame = NSRect(x: cardRect.maxX - 16 - btnW, y: cardY + 7 + (cardH - 7 - btnH) * 0.5, width: btnW, height: btnH)
-        actionButton.layer?.cornerRadius = btnH * 0.5
+        actionButton.layer?.cornerRadius = btnH * 0.5 // radius-allow: full-pill onboarding coachmark CTA
     }
 
     private static func bubblePath(in rect: CGRect, cornerRadius: CGFloat, caretWidth: CGFloat, caretHeight: CGFloat) -> CGPath {
