@@ -563,11 +563,11 @@ public final class TerminalSession {
         case .resize(let columns, let rows):
             guard columns > 0, rows > 0 else { return }
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
-        case .exited:
-            model.hasExited = true
+        case .exited: // An ended process (or none: no free PTY) takes no input: no cursor (TerminalOutputLane.hideCursor).
+            surfaceHasContent = (!model.hasExited && surfaceView.lane?.hideCursor() == true) || surfaceHasContent; model.hasExited = true
         case .status(let status):
             model.connection = status
-            model.hasExited = status == .exited
+            surfaceHasContent = (status == .exited && !model.hasExited && surfaceView.lane?.hideCursor() == true) || surfaceHasContent; model.hasExited = status == .exited
             surfaceView.updateReflowPreview()
             view.showStatus(status)
             view.showSizedFor(sizing.linkChanged(connected: status == .connected))

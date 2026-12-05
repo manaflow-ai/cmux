@@ -64,6 +64,15 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         self.queue = DispatchQueue(label: label, qos: .userInteractive)
     }
 
+    /// A terminal whose process ended, or that never got one (no free PTY), takes no input, so its surface draws
+    /// no cursor: Ghostty draws it from the terminal's state and has no switch of its own, so the surface takes
+    /// DECTCEM off. True: the session then counts the surface as written, so a later replay (a revived terminal)
+    /// goes into a new surface with the program's own cursor; a snapshot restore brings the owner's cursor state.
+    func hideCursor() -> Bool {
+        processOutput(Data("\u{1b}[?25l".utf8))
+        return true
+    }
+
     /// Bytes queued but not parsed yet.
     var pendingBytes: Int { backlog.withLock { $0.bytes } }
 
