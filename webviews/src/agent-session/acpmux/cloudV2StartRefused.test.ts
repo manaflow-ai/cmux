@@ -41,6 +41,9 @@ test("a plan limit reached while the machine was placed draws its own state too"
     refusal: { code: "cloud_size_locked", message: "too big", details: { needed: "xl", allowed: "lg" } },
   })!;
   expect(ended).toMatchObject({ state: "failed", code: "cloud_size_locked", retryable: true });
+  // A size the person picked: the card speaks of the plan, never of a folder (this chat may have none).
+  expect(ended?.message).toBe("Your plan does not include machines with 16 vCPU and 32 GB memory.");
+  expect(ended?.sizeLocked?.picked).toBe(true);
 });
 
 test("nothing changes without a refusal, without a card, or for a card that already ended", () => {
