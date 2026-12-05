@@ -189,7 +189,7 @@ public final class AgentPriorityChats {
     /// A menu bar chat row's harness mark (the sidebar's), the sidebar's person mark for an unknown harness.
     public static func menuBarImage(harness: String?) -> NSImage? {
         let side = NSFont.menuFont(ofSize: 0).pointSize + 2
-        if let brand = AgentBrandCatalog.brand(for: harness), let image = AgentBrandCatalog.templateImage(brand: brand.rawValue, size: side) {
+        if let brand = AgentBrandCatalog.brand(for: harness), let image = AgentBrandCatalog.brandImage(brand: brand.rawValue, size: side) {
             return image
         }
         let image = NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: harness)
