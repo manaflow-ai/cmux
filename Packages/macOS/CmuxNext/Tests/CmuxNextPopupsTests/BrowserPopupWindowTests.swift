@@ -431,9 +431,9 @@ import Testing
     @Test func becomeKeyFocusesPageWhenAddressBarIsNotFocused() {
         let (popups, tab, window, _) = open("https://example.com")
         defer { popups.closeAll() }
-        tab.commands.removeAll()
+        let before = tab.commands.count
         window.becomeKey()
-        #expect(tab.commands.last == .focus(true), "becoming key must forward keyboard focus to the popup page")
+        #expect(tab.commands.dropFirst(before).last == .focus(true), "becoming key must forward keyboard focus to the popup page")
     }
 
     @Test func aPopupsOwnPopupIsAnotherPopupWindowOfTheSameOpenerTab() throws {
