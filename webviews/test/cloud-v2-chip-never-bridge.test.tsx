@@ -69,6 +69,7 @@ afterEach(() => {
   root = undefined;
   host.replaceChildren();
   dom.window.localStorage.clear();
+  for (const popup of dom.window.document.querySelectorAll(".acpmux-cols")) popup.remove();
 });
 
 afterAll(async () => {
@@ -93,7 +94,16 @@ async function mountBridgeChat(summary: Record<string, unknown> | undefined, mor
       family: entry.families[0],
       models: entry.models.map((model) => ({ id: model.id, name: model.name })),
     })),
-    { id: "cloud-v2", name: "Cloud V2", models: [] },
+    {
+      id: "cloud-v2",
+      name: "Cloud V2",
+      // The bridge profile lists every agent's models (bridge.ts `sessionState`, before a thread exists).
+      models: [
+        { id: OPUS, name: OPUS },
+        { id: "claude/claude-fable-5-2", name: "claude/claude-fable-5-2" },
+        { id: "codex/default", name: "Codex default" },
+      ],
+    },
   ] as Snapshot["catalog"];
   const snapshot = {
     type: "snapshot",
@@ -119,6 +129,7 @@ async function mountBridgeChat(summary: Record<string, unknown> | undefined, mor
         onEffort={() => undefined}
         onHarness={() => undefined}
         showPlan={false}
+        harnessesListed
       />
     );
   }
@@ -199,4 +210,62 @@ test("a running bridge chat names its model as its agent does", async () => {
   });
   expect(chip()).toContain("Opus 5.5");
   neverBridge();
+});
+
+const menu = () => dom.window.document.querySelector<HTMLElement>(".acpmux-cols");
+const nextFrame = () =>
+  act(async () => {
+    await new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+  });
+/// A mouse click as WebKit delivers it (model-button-opens.test.tsx).
+async function click(button: HTMLElement) {
+  const View = dom.window as unknown as { PointerEvent?: typeof MouseEvent; MouseEvent: typeof MouseEvent };
+  const pointer = (type: string) => {
+    const event = new (View.PointerEvent ?? View.MouseEvent)(type, { bubbles: true, cancelable: true, button: 0 });
+    for (const [key, value] of Object.entries({ pointerType: "mouse", pointerId: 1, isPrimary: true }))
+      Object.defineProperty(event, key, { value });
+    return event;
+  };
+  const mouse = (type: string, detail = 0) =>
+    new View.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail });
+  await act(async () => void button.dispatchEvent(pointer("pointerdown")));
+  await act(async () => void button.dispatchEvent(mouse("mousedown")));
+  await act(async () => void button.dispatchEvent(pointer("pointerup")));
+  await act(async () => void button.dispatchEvent(mouse("mouseup")));
+  await act(async () => void button.dispatchEvent(mouse("click", 1)));
+  await nextFrame();
+}
+
+// The person's screenshot (2026-12-05): a running Claude chat's model menu drew the bridge's "CV" on the
+// account's corner, a "C" tab with no mark, and "Codex default" among Claude's models.
+test("a running bridge chat's model menu is its agent's: no bridge mark or name, no other agent's models", async () => {
+  await mountBridgeChat({
+    sessionId: "s-menu",
+    model: OPUS,
+    turnCount: 2,
+    configOptions: [
+      {
+        id: "effort",
+        name: "Effort",
+        category: "thought_level",
+        currentValue: "medium",
+        options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+      },
+    ],
+  });
+  await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+  const open = menu();
+  expect(open).not.toBeNull();
+  const text = [
+    open!.textContent ?? "",
+    ...[...open!.querySelectorAll("[title],[aria-label]")].map(
+      (node) => `${node.getAttribute("title") ?? ""} ${node.getAttribute("aria-label") ?? ""}`,
+    ),
+  ].join("\n");
+  expect(text).toContain("Opus 5.5");
+  expect(text).toContain("Fable 5.2");
+  expect(text).not.toContain("Codex");
+  expect(text).not.toContain("Cloud V2");
+  expect(text).not.toMatch(/\bCV\b/);
 });

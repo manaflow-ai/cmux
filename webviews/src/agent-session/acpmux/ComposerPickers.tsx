@@ -83,6 +83,7 @@ import {
   cloudV2Agent,
   cloudV2ModelName,
   cloudV2On,
+  cloudV2OwnModels,
   cloudV2LastModel,
   cloudV2PendingChip,
   rememberCloudV2Model,
@@ -268,10 +269,16 @@ export function ComposerPickers({
   acpmuxPerf.render("composer:pickers");
   const reasoningMenu = useComposerContribution(modelPickerLayoutFrom, undefined);
   const t = useT();
+  // The agent a Cloud v2 chat runs: its model's, else the one this chat last showed. Its picker is that agent's
+  // (cloudV2.ts `cloudV2PickerEntries`): its name, mark and models, none of the bridge's or another agent's.
+  const v2Session = snapshot.summary?.sessionId || undefined;
+  const v2Agent = isCloudV2Chat(snapshot.summary)
+    ? (cloudV2Agent(snapshot.summary?.model) ?? cloudV2Agent(loadChatChips(v2Session)?.model))
+    : undefined;
   // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
   const pickerCatalog = useMemo(
-    () => pickerCatalogIn && cloudV2PickerCatalog(pickerCatalogIn, (bare) => modelIdName(bare, t)),
-    [pickerCatalogIn, t],
+    () => pickerCatalogIn && cloudV2PickerCatalog(pickerCatalogIn, (bare) => modelIdName(bare, t), v2Agent),
+    [pickerCatalogIn, t, v2Agent],
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
@@ -326,7 +333,12 @@ export function ComposerPickers({
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
   const v2 = cloudV2On(snapshot.catalog);
   const v2Entries = v2
-    ? cloudV2PickerEntries(allEntries, summary, (agent) => allEntries.find((entry) => entry.id === agent)?.name)
+    ? cloudV2PickerEntries(
+        allEntries,
+        summary,
+        (agent) => (agent ? allEntries.find((entry) => entry.id === agent)?.name : t("composer.cloud")),
+        v2Agent ?? cloudV2Agent(cloudV2LastModel()),
+      )
     : allEntries;
   const legacyCloud = onCloud && !cloudServed && !v2;
   // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
@@ -343,7 +355,11 @@ export function ComposerPickers({
   const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
   const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
-  const profiles = pickerCatalog && !onCloud ? catalogProfiles(snapshot.catalog, pickerCatalog.harnesses) : undefined;
+  // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
+  const profiles =
+    pickerCatalog && !onCloud && !isCloudV2Chat(summary)
+      ? catalogProfiles(snapshot.catalog, pickerCatalog.harnesses)
+      : undefined;
   const switchHarness = cloudSwitch
     ? (picked: string, pickedModel?: string) => {
         if (picked === summary?.harness) return;
@@ -364,7 +380,7 @@ export function ComposerPickers({
   // Its last row opens Settings > Cloud for more ways to reach Cloud models.
   const addAgent = onCloud ? () => openCloudSettings() : onAddAgent;
   // An agent's own default is an internal sentinel; the picker omits it rather than show a "Default" row.
-  const models: Choice[] = sessionModels(snapshot.catalog, summary);
+  const models: Choice[] = cloudV2OwnModels(sessionModels(snapshot.catalog, summary), v2Agent);
   // The harness's own mode menu (harnessModes.ts): Claude Code's and Codex's labels, descriptions and order; other harnesses' modes as reported.
   const modeMenu = harnessModeMenu(
     summary?.family,
@@ -1501,7 +1517,14 @@ export function ComposerPickers({
         : undefined;
   // Accounts are this Mac's acpmux routes: another machine's chat has none here.
   const quickAccount: QuickMenuExtras["account"] =
-    menuAccountRow && chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud" && !onCloud
+    menuAccountRow &&
+    chatAccounts &&
+    summary?.sessionId &&
+    !summary.host &&
+    summary.hostKind !== "cloud" &&
+    !onCloud &&
+    // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
+    !isCloudV2Chat(summary)
       ? { sessionId: summary.sessionId, accounts: chatAccounts }
       : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
