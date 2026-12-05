@@ -37,19 +37,16 @@ enum WorkspaceMetadataHandlers {
             let pinned = try invocation["pinned"]?.boolValue ?? !commands.isWorkspacePinned(context.workspace(invocation).model)
             try commands.setWorkspacesPinned(WindowMembershipHandlers.rowTargets(invocation, context).map(\.id), pinned: pinned, origin: invocation.origin)
         })
-        // The workspace menu reads Pin Workspace or Unpin Workspace for the right-clicked row.
-        ActionTargetTitles.set("palette.toggleWorkspacePin", in: registry) { invocation in
+        // Pin Workspace or Unpin Workspace for the right-clicked row (menu) or the focused one (palette); Pin Workspaces on one of several selected rows.
+        ActionTargetTitles.setToggle("palette.toggleWorkspacePin", in: registry) { invocation in
             guard let workspace = try? context.workspace(invocation).model else { return nil }
-            return PinCommands(context: context).isWorkspacePinned(workspace) ? PinStrings.unpinWorkspace : PinStrings.pinWorkspace
+            let pins = !PinCommands(context: context).isWorkspacePinned(workspace), rows = (try? WindowMembershipHandlers.rowTargets(invocation, context).count) ?? 1
+            return rows > 1 ? NSMenu.workspaceSelectionTitle("palette.toggleWorkspacePin", pins: pins, mutes: false) : pins ? PinStrings.pinWorkspace : PinStrings.unpinWorkspace
         }
-        // Add to Top / Remove from Top on the workspace row (P1): the same layout path as `sidebar.item.add`.
+        // Add to Top / Remove from Top for the CLI (no menu row since Leo 2026-11-22): the same layout path as `sidebar.item.add`.
         registry.bind("workspace.toggleTop", unavailable: { context.services.sidebarDoc.layoutUnavailableReason(context.services.sidebarLayout) }, run: { invocation in
             try PinCommands(context: context).toggleWorkspaceOnTop(try context.workspace(invocation).model.id, origin: invocation.origin)
         })
-        ActionTargetTitles.set("workspace.toggleTop", in: registry) { invocation in
-            guard let workspace = try? context.workspace(invocation).model else { return nil }
-            return PinCommands(context: context).isWorkspaceOnTopRows(workspace.id) ? PinStrings.removeFromTop : PinStrings.addToTop
-        }
         registry.bind("palette.resetWorkspaceColor", requires: DaemonCapability.workspaceMetadata.rawValue, daemon: context.services.activeDaemon, run: { invocation in try setColor(nil, invocation, context) })
         registry.bind("workspace.removeAllColors", requires: DaemonCapability.workspaceMetadata.rawValue, daemon: context.services.activeDaemon, run: { _ in
             try removeAllColors(context)

@@ -2,8 +2,10 @@ import AppKit
 
 // Target-aware context menu titles: a toggle reads as the change it makes
 // on the right-clicked target ("Pin Tab" or "Unpin Tab", Chrome parity,
-// PINNED-ITEMS-END-TO-END) while the palette, the CLI and MCP keep the
-// catalog title and id. A separate type keeps ActionRegistry within its
+// PINNED-ITEMS-END-TO-END) while the CLI, MCP and Keyboard Shortcuts keep the
+// catalog title ("Pin/Unpin Workspace") and id. A toggle set with
+// ``ActionTargetTitles/setToggle(_:in:_:)`` reads the same way in the palette,
+// for the focused object. A separate type keeps ActionRegistry within its
 // size budget (as ActionTargetReasons does).
 // lint:allow namespace-type — stateless action title helpers are intentionally a namespace.
 @MainActor
@@ -12,6 +14,18 @@ public enum ActionTargetTitles {
     public static func set(_ id: ActionID, in registry: ActionRegistry, _ title: @escaping @MainActor (ActionInvocation) -> String?) {
         guard var action = registry.action(for: id) else { return }
         action.targetTitle = title
+        registry.register(action)
+    }
+
+    /// Sets the title a toggle reads as the change it makes: the context menu's for each target, and the palette
+    /// row's for the focused object (an invocation with no target, as the palette runs it). Cmd-Shift-P read
+    /// "Pin/Unpin Workspace" while the row menu read "Pin Workspace" (Lawrence 2026-12-03: "how can we make this
+    /// more intuitive?"). `title` must not refuse without a target (the palette reads it while it builds its rows);
+    /// nil keeps the catalog title. The CLI, MCP and Keyboard Shortcuts have no object to read and keep it.
+    public static func setToggle(_ id: ActionID, in registry: ActionRegistry, _ title: @escaping @MainActor (ActionInvocation) -> String?) {
+        guard var action = registry.action(for: id) else { return }
+        action.targetTitle = title
+        action.paletteTitle = { title(ActionInvocation()) }
         registry.register(action)
     }
 
