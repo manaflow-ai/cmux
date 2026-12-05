@@ -59,6 +59,10 @@ public struct OverlayOptions: Equatable, Sendable {
     /// A dialog that stays at its transparent first frame until ``OverlayHandle/beginEntrance()``: its
     /// content draws in the panel first (a web page paints its card), then fades in drawn.
     public var holdsEntrance = false
+    /// The content keeps its own `alphaValue` from the first frame (a card that waits clear until it
+    /// measured itself, then fades itself in). Off: it shows at full opacity, also when it is presented
+    /// again while its close was fading out.
+    public var keepsContentAlpha = false
 
     public var effectiveLayer: OverlayLayer { layer ?? (kind == .dialog ? .modal : .window) }
 
@@ -113,7 +117,16 @@ public final class OverlayHandle {
         self.host = host
     }
 
-    /// Moves the overlay to a new anchor (window coordinates).
+    /// Whether the overlay still shows over `window`, so a caller can move or refill it in place instead of dismissing
+    /// and presenting it again: not dismissed, presented by `window`'s own host, and its content in either backend of
+    /// that host, on the window itself (in-tree pages, ``WindowOverlayHost/isRootInWindow``) or in the host's panel
+    /// above it. A check for the panel alone (`content.window?.parent === window`) is false in-window, and the omnibar's
+    /// suggestion card was presented again, fading in from clear, on every typed key.
+    public func isShown(over window: NSWindow) -> Bool {
+        guard !isDismissed, host?.window === window, let shownIn = content.window else { return false }
+        return shownIn === window || shownIn.parent === window
+    }
+
     /// A held dialog's content has drawn: it fades in now. Nothing for one that did not hold or ended.
     public func beginEntrance() {
         guard heldEntrance.waiting, !isDismissed else { return }
@@ -122,22 +135,10 @@ public final class OverlayHandle {
         host?.animateIn(content, scrim: scrim)
     }
 
+    /// Moves the overlay to a new anchor (window coordinates).
     public func update(anchor: NSRect) {
         options.anchor = anchor
         host?.layout(self)
-    }
-
-    /// Where the overlay takes clicks (window coordinates), when that is less than its frame: a
-    /// transparent page that draws small things over the window (the toast stack) takes clicks only
-    /// on them, and the window under the rest stays usable. Nil: its whole visible frame.
-    public private(set) var hitRegions: [NSRect]?
-
-    /// Sets ``hitRegions`` (nil: the whole frame again).
-    public func update(hitRegions regions: [NSRect]?) {
-        guard regions != hitRegions else { return }
-        hitRegions = regions
-        host?.cachedRegions = nil
-        host?.updateMouseRouting()
     }
 
     /// Moves the overlay and its blocked region (a tab dialog after a tab resize), and where it takes clicks.

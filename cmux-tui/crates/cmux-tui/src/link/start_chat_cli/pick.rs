@@ -1,107 +1,63 @@
-//! The local pins of a Cloud first send. The platform chooses a project's
-//! default machine and may share it across workspaces (`claim_project`).
-//! The fallback create path gives a new workspace its own machine (`claim`)
-//! and never picks an arbitrary fleet VM or teammate's machine. A retry
-//! stays on the machine its first send took, preserving its tab key.
+//! Which Cloud machine a Cloud send runs on. A retry of the same send stays on
+//! the machine its first try took, preserving its tab key. A new send always
+//! makes a new machine (the user, 2026-11-29: "never reuse any machines ...
+//! always make new ones"): reusing the person's own made a chat wait on an old
+//! paused machine's resume (about 70 s) and then on an image the carrier
+//! refuses (409 cloud.carrier.image_unsupported), never connecting. The person
+//! still picks a machine of theirs by name (`--on vm:NAME`, the UI's picker).
 
 use std::collections::BTreeSet;
 
 use super::ledger::{Ledger, Send};
 
-/// One Cloud machine as the App lists it.
+/// One Cloud machine as the App lists it (`start_chat_plan_entry`): a pin to
+/// one is kept while it is listed, a new send reuses the person's own
+/// ([`reuse`]), and their titles keep a new machine's name unique.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub(crate) struct Candidate {
     pub(crate) id: String,
     #[serde(default)]
     pub(crate) title: String,
+    /// The machine's disk in MB as the App's list knows it (`disk_mb`); None for a list that names none.
+    #[serde(default)]
+    pub(crate) disk_mb: Option<i64>,
+    #[serde(default)]
+    pub(crate) environment: Option<String>,
+    #[serde(default)]
+    pub(crate) claude_ready: bool,
     #[serde(default)]
     pub(crate) slug: Option<String>,
-    /// The person who created it, when the server says.
+    /// The person who made it, when the server says.
     #[serde(default)]
     pub(crate) created_by: Option<String>,
-    /// The server's status: `provisioning`, `running`, `paused`, `failed`, ...
+    /// The shown status: `running`, `paused`, `starting`, `failed`, ...
     #[serde(default)]
     pub(crate) status: String,
-    /// Whether this app's link to its daemon is up.
+    /// Whether this App's link to its daemon is up.
     #[serde(default)]
     pub(crate) connected: bool,
-    /// The server's tags for it, when it names any (`fleet`, `infra`, ...).
-    #[serde(default)]
-    pub(crate) tags: Vec<String>,
-}
-
-impl Candidate {
-    /// Its daemon can be reached, or soon will be (`CloudMachine.Status.isLive`).
-    fn is_live(&self) -> bool {
-        matches!(self.status.as_str(), "running" | "provisioning" | "starting")
-    }
-
-    /// The server failed it or is removing it, even while a stale link to it
-    /// still reads as connected.
-    fn is_gone(&self) -> bool {
-        matches!(self.status.as_str(), "failed" | "deleting" | "deleted" | "destroyed")
-    }
-
-    /// Can take work now or after a resume: connected, live (resuming
-    /// included), or paused or pausing (by a person or the idle timer), and
-    /// not gone.
-    fn is_usable(&self) -> bool {
-        !self.is_gone()
-            && (self.connected
-                || self.is_live()
-                || matches!(self.status.as_str(), "paused" | "pausing"))
-    }
-
-    fn names(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.title.as_str()).chain(self.slug.as_deref())
-    }
+    /// This send's automatic pick took it and it could not connect (the plan's `unreachable`): never taken
+    /// again by the same send, so it falls back to another machine or a new one.
+    #[serde(skip)]
+    pub(crate) unreachable: bool,
 }
 
 /// The name a machine made for chats gets.
 pub(crate) const CHATS_NAME: &str = "cloud-chats";
 
-/// A lane-pool VM's name: `fs-lane-N` or `lane-vm-N` (leo-workspace machines/lane-vms.md).
-pub(crate) fn is_lane_pool(name: &str) -> bool {
-    let name = name.to_lowercase();
-    ["fs-lane-", "lane-vm-"].iter().any(|prefix| {
-        name.strip_prefix(prefix)
-            .is_some_and(|number| !number.is_empty() && number.chars().all(char::is_numeric))
-    })
-}
-
-/// Name prefixes of the machines fleet tooling makes (lanes, peers, probes):
-/// `fs-lane-N`, `fs-peer-N`, `fs-firstsend-...`, `sr2-tunnel-probe`, `lane-vm-N`.
-/// Until every such machine carries a fleet tag, its name marks it.
-const FLEET_PREFIXES: [&str; 3] = ["fs-", "sr2-", "lane-vm-"];
-
-/// Tags that mark a machine as fleet or infrastructure.
-const FLEET_TAGS: [&str; 2] = ["fleet", "infra"];
-
-/// A fleet or infrastructure machine: tagged `fleet` or `infra`, or named
-/// (title or slug) for the lane pool or under a fleet prefix. A chat never
-/// lands on one by itself: a fleet VM made under the person's account (Leo's
-/// `sr2-tunnel-probe`) runs fleet sign-ins, not the person's own (#29959).
-pub(crate) fn is_fleet(machine: &Candidate) -> bool {
-    machine.tags.iter().any(|tag| FLEET_TAGS.contains(&tag.trim().to_lowercase().as_str()))
-        || machine.names().any(|name| {
-            let name = name.trim().to_lowercase();
-            is_lane_pool(&name) || FLEET_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
-        })
-}
-
-/// This person's: they created it, or, when the server names no creator, an
-/// earlier send of this account ran there (`used`).
-fn is_mine(machine: &Candidate, user: &str, used: &BTreeSet<String>) -> bool {
-    match &machine.created_by {
-        Some(creator) => creator == user,
-        None => used.contains(&machine.id),
+/// The name a new machine for chats gets: the chat's repo or folder name (`local`, "cmux", then
+/// "cmux 2"; cmux-cloud-machine `rules::folder_default_name`), else [`CHATS_NAME`], else
+/// `cloud-chats-N` from 2, unique among `taken` (trimmed, in any case). Leo, 2026-12-03, on a
+/// machine named by a number: "why is it called cloud machine 7 anyways".
+pub(crate) fn new_machine_name<'a>(
+    taken: impl IntoIterator<Item = &'a str>,
+    local: Option<&str>,
+) -> String {
+    let taken: Vec<String> = taken.into_iter().map(str::to_owned).collect();
+    if let Some(base) = local.and_then(cmux_cloud_machine::folder_name::read) {
+        return cmux_cloud_machine::rules::folder_default_name(&taken, &base);
     }
-}
-
-/// The name a new machine for chats gets: [`CHATS_NAME`], else
-/// `cloud-chats-N` from 2, unique among `taken` (trimmed, in any case).
-pub(crate) fn new_machine_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
-    let used: BTreeSet<String> = taken.into_iter().map(|name| name.trim().to_lowercase()).collect();
+    let used: BTreeSet<String> = taken.iter().map(|name| name.trim().to_lowercase()).collect();
     if !used.contains(CHATS_NAME) {
         return CHATS_NAME.to_string();
     }
@@ -116,55 +72,73 @@ pub(crate) fn new_machine_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> 
 pub(crate) enum Destination {
     Machine(String),
     New,
+    EnvironmentMismatch,
 }
 
 /// Where `send` goes: the machine its first try took while that machine
 /// exists (listed, or `stored`: in the App's store but not yet in its list,
-/// one made since; before the App's list is `loaded`, it is kept). Then, for
-/// a send from the Mac workspace `workspace`, the machine that workspace
-/// already has ([`workspace_machine`]). Otherwise a new machine: a workspace
-/// with no machine, or a send from no workspace, never reuses an existing
-/// one locally. The caller asks the platform to resolve the project before creating.
-/// Drops a pin to a machine that is gone, which holds no tab of this send.
-#[allow(clippy::too_many_arguments)]
+/// one made since; before the App's list is `loaded`, it is kept). Otherwise
+/// `New`: a new send never takes another machine of the person's. Drops a pin
+/// to a machine that is gone, which holds no tab of this send.
 pub(crate) fn destination(
     send: &Send,
-    account: &str,
-    workspace: Option<&str>,
     pins: &mut Ledger,
     candidates: &[Candidate],
     stored: &[String],
-    user: Option<&str>,
     loaded: bool,
+    environment: Option<&str>,
 ) -> Destination {
     if let Some(pinned) = pins.machine(send) {
         if !loaded
             || candidates.iter().any(|machine| machine.id == pinned)
             || stored.contains(&pinned)
         {
+            if candidates
+                .iter()
+                .any(|vm| vm.id == pinned && vm.conflicts_with_environment(environment))
+            {
+                return Destination::EnvironmentMismatch;
+            }
             return Destination::Machine(pinned);
         }
         pins.forget(send);
     }
-    if let Some(workspace) = workspace
-        && let Some(own) =
-            workspace_machine(workspace, account, pins, candidates, stored, user, loaded)
-    {
-        return Destination::Machine(own);
-    }
     Destination::New
+}
+
+impl Candidate {
+    pub(super) fn preflight_machine(&self) -> super::preflight::Machine<'_> {
+        super::preflight::Machine {
+            id: &self.id,
+            title: &self.title,
+            disk_bytes: self
+                .disk_mb
+                .and_then(|mb| u64::try_from(mb).ok())
+                .map(|mb| mb.saturating_mul(1024 * 1024)),
+        }
+    }
+
+    /// A pin can predate environment metadata. The app verifies it before copying.
+    pub(crate) fn conflicts_with_environment(&self, selected: Option<&str>) -> bool {
+        matches!((selected, self.environment.as_deref()), (Some(selected), Some(actual)) if selected != actual)
+    }
+
+    pub(crate) fn matches_environment(&self, selected: Option<&str>) -> bool {
+        selected.is_none_or(|id| self.environment.as_deref() == Some(id))
+    }
 }
 
 /// Makes `machine` the workspace `workspace`'s own in `account` when the
 /// workspace has none yet and no other workspace of the account has it (a
-/// machine serves one workspace for now). Answers whether it is the
+/// machine serves one workspace). Answers whether it is the
 /// workspace's now.
 ///
 /// The first machine a workspace gets stays its own: a retry of an older send
 /// never takes the workspace back, and when two first sends of one workspace
 /// race (both planned `New` before either pinned), the first pin wins and the
-/// later machine keeps only its own send's chat. A machine that is gone was
-/// already dropped by [`destination`], so the workspace's next one binds.
+/// later machine keeps only its own send's chat. The binding only records
+/// which machine a workspace's first send made (a repick moves it, see
+/// `pin`); [`destination`] never hands it to a later send.
 pub(crate) fn claim(pins: &mut Ledger, workspace: &str, account: &str, machine: &str) -> bool {
     if let Some(own) = pins.workspace_machine(workspace, account) {
         return own == machine;
@@ -176,47 +150,6 @@ pub(crate) fn claim(pins: &mut Ledger, workspace: &str, account: &str, machine: 
     true
 }
 
-/// A platform ensure has already authorized this project's machine for the workspace.
-/// It may serve other workspaces; a racing older send still cannot replace this workspace's pin.
-pub(crate) fn claim_project(
-    pins: &mut Ledger,
-    workspace: &str,
-    account: &str,
-    machine: &str,
-) -> bool {
-    if let Some(own) = pins.workspace_machine(workspace, account) {
-        return own == machine;
-    }
-    pins.bind(workspace, account, machine);
-    true
-}
-
-/// The machine the workspace `workspace` has, while it is listed, this
-/// person's and usable (one made since, `stored`, or before the App's list is
-/// `loaded`, it is kept). Drops the workspace's machine when it is gone, a
-/// teammate's, a fleet VM or failed, so its next send makes a new one.
-fn workspace_machine(
-    workspace: &str,
-    account: &str,
-    pins: &mut Ledger,
-    candidates: &[Candidate],
-    stored: &[String],
-    user: Option<&str>,
-    loaded: bool,
-) -> Option<String> {
-    let own = pins.workspace_machine(workspace, account)?;
-    let keep = match candidates.iter().find(|machine| machine.id == own) {
-        Some(machine) => {
-            let used = pins.machines_of(account);
-            user.is_some_and(|user| is_mine(machine, user, &used))
-                && machine.is_usable()
-                && !is_fleet(machine)
-        }
-        None => !loaded || stored.contains(&own),
-    };
-    if keep {
-        return Some(own);
-    }
-    pins.unbind(workspace, account);
-    None
-}
+#[cfg(test)]
+#[path = "pick_tests.rs"]
+mod tests;

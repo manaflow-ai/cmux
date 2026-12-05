@@ -25,7 +25,9 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-sar-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(project(&dir));
+    fs::create_dir_all(project(&dir)).unwrap();
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -44,9 +46,35 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// Where the CLI with home `dir` dials its daemon, for a fixture that stands in for it: the
+/// CLI's own rule (`cmux_agent_pane_policy::environment::socket_path`), which moves a socket
+/// whose path would be 96 bytes or longer to `/tmp/acpmux-<uid>/`. Bound at `dir/acpmux.sock`
+/// instead, a fixture whose scratch path was long (a long test tag, a host's long `TMPDIR`) was
+/// never dialed: the CLI started a daemon of its own in `dir`, which knew no session.
+fn fixture_socket(dir: &Path) -> PathBuf {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let socket = PathBuf::from(cmux_agent_pane_policy::environment::socket_path(None, dir, uid));
+    if let Some(parent) = socket.parent().filter(|p| *p != dir) {
+        // The CLI trusts only a private alias folder (`config.rs` `socket_path_for`).
+        fs::create_dir_all(parent).unwrap();
+        fs::set_permissions(parent, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let _ = fs::remove_file(&socket);
+    }
+    socket
+}
+
+/// The chats' folder for the home `dir`: beside it, never inside it (the CLI refuses acpmux's own
+/// state folder as a place for a session).
+fn project(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_owned();
+    name.push("-p");
+    dir.with_file_name(name)
+}
+
 fn cli_command(dir: &Path, args: &[&str]) -> std::process::Command {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(project(dir));
     cmd
 }
 
@@ -91,7 +119,7 @@ fn start_custom_daemon_on(dir: &Path, listen: &str, extra: &[&str]) -> CustomDae
         .args(extra)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .current_dir(project(dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -111,6 +139,7 @@ impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
         let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
         let _ = fs::remove_dir_all(self.0);
+        let _ = fs::remove_dir_all(project(self.0));
     }
 }
 
@@ -505,7 +534,7 @@ fn a_thought_after_the_reply_does_not_print_the_reply_twice() {
 fn no_wait_lost_acceptance_keeps_the_generated_recovery_identity() {
     let dir = scratch("outbox-close");
     std::os::unix::fs::symlink(dir.join("outside"), dir.join("daemon.log")).unwrap();
-    let listener = std::os::unix::net::UnixListener::bind(dir.join("acpmux.sock")).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(fixture_socket(&dir)).unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -652,7 +681,7 @@ async fn assert_full_call_deadline(phase: &'static str, mode: &'static str) {
     };
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let dir = scratch(&format!("deadline-{phase}-{mode}"));
-    let listener = tokio::net::UnixListener::bind(dir.join("acpmux.sock")).unwrap();
+    let listener = tokio::net::UnixListener::bind(fixture_socket(&dir)).unwrap();
     let cancels = Arc::new(AtomicUsize::new(0));
     let observed_cancels = cancels.clone();
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -829,7 +858,7 @@ async fn restart_wire_case(phase: &'static str, quiet: bool) -> (Output, usize, 
     };
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let dir = scratch(&format!("wire-{phase}-{quiet}"));
-    let listener = tokio::net::UnixListener::bind(dir.join("acpmux.sock")).unwrap();
+    let listener = tokio::net::UnixListener::bind(fixture_socket(&dir)).unwrap();
     let prompts = Arc::new(AtomicUsize::new(0));
     let count = prompts.clone();
     let server = tokio::spawn(async move {
@@ -933,4 +962,157 @@ fn collected_reply_survives_an_active_turn_restart() {
     assert!(out.status.success(), "{}", text(&out));
     let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["reply"], "before-gateafter-gate");
+}
+
+/// An `acpmux run --ephemeral` whose turn runs while its daemon restarts gets its turn's reply,
+/// and the restart leaves no session behind once the run ends. A lane host, 2026-12-01 07:19Z: a
+/// self-update restarted the daemon with 21 turns in flight, and the two whose client was an
+/// `acpmux run --ephemeral` were cut and left idle. The stop closed their connection, and the
+/// daemon purged the sessions that connection owned (`server/ephemeral.rs`): the purge recorded
+/// a Stop of the turn and ended its agent, so the next daemon neither adopted nor continued it.
+#[test]
+fn an_ephemeral_run_mid_turn_gets_its_reply_across_a_daemon_restart() {
+    let dir = scratch("eph-restart");
+    let _shutdown = Shutdown(&dir);
+    let mut daemon = start_custom_daemon(&dir, &[]);
+    let gate = dir.join("gate");
+    let gate_c = std::ffi::CString::new(gate.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the C string is valid and this test owns the new path.
+    assert_eq!(unsafe { libc::mkfifo(gate_c.as_ptr(), 0o600) }, 0);
+    // The turn waits on the gate until the next daemon serves, so it is mid-turn at the stop.
+    let gate_writer = fs::OpenOptions::new().read(true).write(true).open(&gate).unwrap();
+    let prompt = format!("gate: {}", gate.display());
+    let run =
+        cli_command(&dir, &["run", "--ephemeral", "--timeout", "60", "--stall", "0", &prompt])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+    let start = Instant::now();
+    loop {
+        let ls = cli(&dir, &["--json", "ls"]);
+        let v: serde_json::Value = serde_json::from_slice(&ls.stdout).unwrap_or_default();
+        let running = v["sessions"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| row["status"] == "running" && row["ephemeral"] == true)
+        });
+        if running {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the run's turn never started: {}",
+            text(&ls)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The restart: the service manager's SIGTERM (an update's swap), then the next daemon.
+    daemon.stop();
+    let started = cli(&dir, &["daemon", "start"]);
+    assert!(started.status.success(), "replacement: {}", text(&started));
+    drop(gate_writer);
+
+    let out = run.wait_with_output().unwrap();
+    assert!(out.status.success(), "the run lost its turn across the restart: {}", text(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "before-gateafter-gate",
+        "{}",
+        text(&out)
+    );
+    // Its client purged it after the reply, as without a restart.
+    let start = Instant::now();
+    loop {
+        let ls = cli(&dir, &["--json", "ls"]);
+        let v: serde_json::Value = serde_json::from_slice(&ls.stdout).unwrap_or_default();
+        if v["sessions"].as_array().is_some_and(Vec::is_empty) {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "the ephemeral session stayed: {}",
+            text(&ls)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Under duress: `ACPMUX_DURESS_RESTARTS` restarts (default 20), each with `ACPMUX_DURESS_TURNS`
+/// (default 3) `acpmux run --ephemeral` turns in flight, as a rollout restarts a lane host's daemon
+/// under its helpers' runs. Counts the turns that did not get their reply; the bar is 0.
+/// `cargo test -p acpmux --test send_across_restart -- --ignored restarts_under_live_ephemeral_runs --nocapture`
+#[test]
+#[ignore = "duress: about 10 s a restart"]
+fn restarts_under_live_ephemeral_runs_cut_no_turn() {
+    let env_n = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (restarts, turns) = (env_n("ACPMUX_DURESS_RESTARTS", 20), env_n("ACPMUX_DURESS_TURNS", 3));
+    let dir = scratch("duress");
+    let _shutdown = Shutdown(&dir);
+    let started = cli(&dir, &["daemon", "start"]);
+    assert!(started.status.success(), "start: {}", text(&started));
+    let mut cut = Vec::new();
+    for round in 0..restarts {
+        let mut runs = Vec::new();
+        for i in 0..turns {
+            let gate = dir.join(format!("gate-{round}-{i}"));
+            let gate_c = std::ffi::CString::new(gate.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: the C string is valid and this test owns the new path.
+            assert_eq!(unsafe { libc::mkfifo(gate_c.as_ptr(), 0o600) }, 0);
+            let writer = fs::OpenOptions::new().read(true).write(true).open(&gate).unwrap();
+            let prompt = format!("gate: {}", gate.display());
+            let run = cli_command(
+                &dir,
+                &["run", "--ephemeral", "--timeout", "90", "--stall", "0", &prompt],
+            )
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+            runs.push((run, writer));
+        }
+        let start = Instant::now();
+        loop {
+            let ls = cli(&dir, &["--json", "ls"]);
+            let v: serde_json::Value = serde_json::from_slice(&ls.stdout).unwrap_or_default();
+            let running = v["sessions"].as_array().map_or(0, |rows| {
+                rows.iter().filter(|r| r["status"] == "running" && r["ephemeral"] == true).count()
+            });
+            if running >= turns {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "round {round}: {running}/{turns} turns started"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // The restart an update's swap asks for (`cli: daemon restart`), agents handed on.
+        let restarted = cli(&dir, &["daemon", "restart"]);
+        assert!(restarted.status.success(), "round {round}: restart: {}", text(&restarted));
+        for (i, (run, writer)) in runs.into_iter().enumerate() {
+            drop(writer);
+            let out = run.wait_with_output().unwrap();
+            let reply = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !out.status.success() || reply != "before-gateafter-gate" {
+                cut.push(format!("round {round} turn {i}: {}", text(&out)));
+            }
+        }
+    }
+    // Every run purged its session after its reply, through the daemon the restart left.
+    let start = Instant::now();
+    let left = loop {
+        let ls = cli(&dir, &["--json", "ls"]);
+        let v: serde_json::Value = serde_json::from_slice(&ls.stdout).unwrap_or_default();
+        let left = v["sessions"].as_array().map_or(0, Vec::len);
+        if left == 0 || start.elapsed() > Duration::from_secs(15) {
+            break left;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    eprintln!(
+        "duress: {restarts} restarts, {} turns in flight, {} cut, {left} sessions left behind",
+        restarts * turns,
+        cut.len()
+    );
+    assert_eq!(left, 0, "ephemeral sessions left behind after their runs");
+    assert!(cut.is_empty(), "{} of {} turns cut:\n{}", cut.len(), restarts * turns, cut.join("\n"));
 }

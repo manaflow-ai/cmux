@@ -14,11 +14,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityStrings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityTunables.swift:AgentActivityTunables
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneFileOpen.swift:AgentPaneFileOpen
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneReply.swift:AgentPaneReply
-Packages/macOS/CmuxNext/Sources/CmuxNextAppPermissions/Install/AppDefaultInstalls.swift:AppDefaultInstalls
-Packages/macOS/CmuxNext/Sources/CmuxNextAppPermissions/Install/AppPresenceFilter.swift:AppPresenceFilter
-Packages/macOS/CmuxNext/Sources/CmuxNextAppPermissions/Install/AppStateReducer.swift:AppStateReducer
-Packages/macOS/CmuxNext/Sources/CmuxNextAppPermissions/Policy/AppGrantReducer.swift:AppGrantReducer
-Packages/macOS/CmuxNext/Sources/CmuxNextAppPermissions/Policy/AppPermissionPolicy.swift:AppPermissionPolicy
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/AppPlatformResources.swift:AppPlatformResources
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/AppsTunables.swift:AppsTunables
 Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/BookmarkStrings.swift:BookmarkStrings
@@ -48,6 +43,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudStrings.swift:CloudSt
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/RefusalStrings.swift:RefusalStrings
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Motion/MotionMarquee.swift:MotionMarquee
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/StatusIndicator/StatusIndicatorTunables.swift:StatusIndicatorTunables
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/BrowserChromeTuning.swift:HeliumClose
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/ChromeTunables.swift:ChromeTunables
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/ChromeTunables.swift:DesignTunables
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift:MetricTunables
@@ -62,9 +58,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/Tunables/TunableFile.swift:
 Packages/macOS/CmuxNext/Sources/CmuxNextDiff/DiffLanguagePack.swift:DiffLanguagePack
 Packages/macOS/CmuxNext/Sources/CmuxNextDiff/DiffPageStrings.swift:DiffPageStrings
 Packages/macOS/CmuxNext/Sources/CmuxNextDiff/DiffPrefs.swift:DiffPrefKey
-Packages/macOS/CmuxNext/Sources/CmuxNextFeed/FeedOrder.swift:FeedOrder
-Packages/macOS/CmuxNext/Sources/CmuxNextFeed/FeedTunables.swift:FeedTunables
-Packages/macOS/CmuxNext/Sources/CmuxNextFeed/Model/FeedChoiceValidation.swift:FeedChoiceValidation
 Packages/macOS/CmuxNext/Sources/CmuxNextFocusUI/WhichKey/WhichKeyRow.swift:WhichKeyStrings
 Packages/macOS/CmuxNext/Sources/CmuxNextHistory/AgentSession.swift:AgentResume
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefAppLinks.swift:ChiefAppLinks
@@ -89,7 +82,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Geometry/SplitRoom.swift:SplitRoo
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Geometry/StripScrollbarGeometry.swift:StripScrollbarGeometry
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/ColumnWidthPreset.swift:SplitRatio
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/NewColumnWidth.swift:NewColumnWidth
-Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Scroll/ColumnViewOffset.swift:ColumnViewOffset
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/DropOverlay/DropOverlayGeometry.swift:DropOverlayGeometry
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/DropOverlay/DropOverlayTunables.swift:DropOverlayTunables
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/DropOverlay/DropOverlayTunables.swift:LayoutTunables

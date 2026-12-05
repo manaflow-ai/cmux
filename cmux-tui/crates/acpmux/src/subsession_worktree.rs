@@ -137,9 +137,85 @@ fn git<'a>(dir: impl Into<Dir<'a>>, args: &[&str]) -> Result<String, String> {
     run(hardened(dir.into()), args)
 }
 
+/// [`git`] for a command that changes the repository's shared state: its `.git/config` (a
+/// branch's `cmuxBase`, `branch -D`, which drops the branch's section) and its worktree list
+/// (`worktree add`, `worktree remove`). Git does neither safely twice at once: it takes
+/// `config.lock` without waiting ("could not lock config file"), and a `worktree add` reads the
+/// other worktrees' half-made folders ("failed to read .git/worktrees/<name>/commondir"). The
+/// two candidates of one model race hit both. Writers in this process wait for each other per
+/// repository; a config lock that another process holds (the app's `git.worktree.create`, an
+/// agent's `git push -u`, the person's own git) is tried again a few times with a short backoff.
+fn git_repo_write<'a>(dir: impl Into<Dir<'a>>, args: &[&str]) -> Result<String, String> {
+    let dir = dir.into();
+    with_repo_lock(dir, || {
+        let mut backoff = std::time::Duration::from_millis(20);
+        for _ in 0..CONFIG_LOCK_RETRIES {
+            match git(dir, args) {
+                Err(e) if e.contains("could not lock config file") => {
+                    // A bounded wait for another process's config.lock, not a poll for a state.
+                    std::thread::sleep(backoff);
+                    backoff = backoff.saturating_mul(2).min(std::time::Duration::from_millis(200));
+                }
+                done => return done,
+            }
+        }
+        git(dir, args)
+    })
+}
+
+/// Runs `f` while this process changes nothing else in `dir`'s repository ([`git_repo_write`]).
+/// `f` must not call [`git_repo_write`] or [`git_repo_write_by`]: the lock is not reentrant.
+fn with_repo_lock<T>(dir: Dir<'_>, f: impl FnOnce() -> T) -> T {
+    let repository = git(dir, &COMMON_DIR).map_or_else(|_| dir.path.to_path_buf(), PathBuf::from);
+    locked(&repository, f)
+}
+
+/// [`with_repo_lock`] for a caller with a deadline: the key is read by `by` too, and a key that
+/// cannot be read is an error (any other key would exclude nothing).
+fn with_repo_lock_by<T>(
+    dir: &Path,
+    by: Instant,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let repository = PathBuf::from(git_by(dir, &COMMON_DIR, by)?);
+    locked(&repository, f)
+}
+
+/// Every worktree of a repository shares its common git folder's config and worktree list: the
+/// lock's key, as an absolute path with links resolved.
+const COMMON_DIR: [&str; 3] = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+
+fn locked<T>(repository: &Path, f: impl FnOnce() -> T) -> T {
+    let lock = repo_lock(repository);
+    // A std mutex, not an actor: the callers are synchronous (blocking threads), and it is held
+    // for one short git run or file removal on one repository.
+    let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f()
+}
+
+/// How often [`git_repo_write`] tries again when another process holds `config.lock`
+/// (about half a second in all).
+const CONFIG_LOCK_RETRIES: usize = 5;
+
+/// One [`git_repo_write`] at a time per repository (its common git folder) in this process.
+fn repo_lock(repository: &Path) -> Lock {
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Lock>>> =
+        std::sync::OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    locks.entry(repository.to_path_buf()).or_default().clone()
+}
+
 /// Git that runs nothing from the repository at `dir` ([`hardened`]), ended at `by`.
 pub(crate) fn git_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
     run_by(hardened(dir.into()), args, Some(by))
+}
+
+/// [`git_by`] for a command that changes the repository's worktree list (`worktree add`,
+/// `move`, `remove`, `prune`): under the same per-repository lock as [`git_repo_write`], so a
+/// revive and a model race's adds in this process never run at once (an add reads the other
+/// worktrees' admin folders, and one half made fails it).
+pub(crate) fn git_repo_write_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
+    with_repo_lock_by(dir, by, || git_by(dir, args, by))
 }
 
 /// `cmd`'s output, `input` on its stdin. With `by`, it runs in a process group of its own,
@@ -233,6 +309,7 @@ pub(crate) fn add_without_config(
     by: Instant,
 ) -> Result<(), String> {
     let git = |args: &[&str]| git_by(common, args, by);
+    let write = |args: &[&str]| git_repo_write_by(common, args, by);
     let path = ["rev-parse", "--path-format=absolute", "--git-path", "objects"];
     let objects = PathBuf::from(git(&path)?);
     let format = git(&["rev-parse", "--show-object-format"])?;
@@ -243,7 +320,7 @@ pub(crate) fn add_without_config(
         .into_iter()
         .chain(add.iter().map(|arg| if *arg == destination { stage.as_ref() } else { *arg }))
         .collect();
-    git(&args)?;
+    write(&args)?;
     let filled = git_by(&staged, &["rev-parse", "HEAD"], by)
         .and_then(|actual| {
             (actual == commit).then_some(()).ok_or_else(|| "branch advanced during recovery".into())
@@ -256,7 +333,7 @@ pub(crate) fn add_without_config(
         .and_then(|actual| {
             (actual == commit).then_some(()).ok_or_else(|| "branch advanced during recovery".into())
         })
-        .and_then(|()| git(&["worktree", "move", &stage, &destination]).map(drop))
+        .and_then(|()| write(&["worktree", "move", &stage, &destination]).map(drop))
         .and_then(|()| {
             if root.join(staged.file_name().unwrap_or_default()).exists()
                 || !root.join(".git").is_file()
@@ -267,14 +344,14 @@ pub(crate) fn add_without_config(
             }
         });
     if filled.is_err() {
-        let cleanup_by = Instant::now() + std::time::Duration::from_secs(5);
+        let cleanup = std::time::Duration::from_secs(5);
         let nested = root.join(staged.file_name().unwrap_or_default());
         for path in [&staged, &nested] {
-            let _ = git_by(
-                common,
-                &["worktree", "remove", "--force", &path.to_string_lossy()],
-                cleanup_by,
-            );
+            let remove = ["worktree", "remove", "--force", &path.to_string_lossy()];
+            // Its own time starts once the lock is held: a wait for the lock never skips it.
+            let _ = with_repo_lock_by(common, Instant::now() + cleanup, || {
+                git_by(common, &remove, Instant::now() + cleanup)
+            });
         }
     }
     filled
@@ -375,7 +452,7 @@ pub(crate) fn numstat_without_config(
             )
         };
         std::fs::write(scratch.join("config"), config).map_err(|e| e.to_string())?;
-        std::fs::write(info.join("alternates"), format!("{}\n", objects.display()))
+        crate::home_fs::write(info.join("alternates"), format!("{}\n", objects.display()))
             .map_err(|e| e.to_string())?;
         let scratch_index = scratch.join("index");
         let isolated = || {
@@ -388,7 +465,7 @@ pub(crate) fn numstat_without_config(
         };
         // The worktree's index spares hashing every file again (its stat data); one this git
         // cannot use alone (a split index) is replaced by `from`'s tree.
-        let copied = std::fs::copy(&index, &scratch_index).is_ok();
+        let copied = crate::home_fs::copy(&index, &scratch_index).is_ok();
         let staged = copied && run_by(isolated(), &["add", "-A"], Some(by)).is_ok();
         if !staged {
             let _ = std::fs::remove_file(&scratch_index);
@@ -505,12 +582,14 @@ pub fn remove_worktree(folder: Dir<'_>, worktree: &Worktree) {
             tracing::warn!(root = %worktree.root.display(), "worktree registration kept: not found as its own");
             return;
         };
-        if let Err(e) = registration.remove() {
+        // Under the repository's lock: a `worktree add` or `branch -D` in this process lists the
+        // worktrees and fails on a registration half removed.
+        if let Err(e) = with_repo_lock(folder, || registration.remove()) {
             tracing::warn!(registration = %registration.path.display(), "worktree registration kept: {e}");
             return;
         }
-        if git(folder, &["branch", "-D", &worktree.branch]).is_ok() {
-            let _ = git(
+        if git_repo_write(folder, &["branch", "-D", &worktree.branch]).is_ok() {
+            let _ = git_repo_write(
                 folder,
                 &["config", "--unset", &format!("branch.{}.cmuxBase", worktree.branch)],
             );
@@ -518,13 +597,16 @@ pub fn remove_worktree(folder: Dir<'_>, worktree: &Worktree) {
         #[cfg(test)]
         before_root_rmdir(&worktree.root);
         // Last, and only an empty folder: one that took its place keeps its files.
-        let _ = std::fs::remove_dir(&worktree.root);
+        let _ = crate::home_fs::remove_dir(&worktree.root);
         return;
     }
     let root = worktree.root.to_string_lossy();
-    let _ = git(folder, &["worktree", "remove", "--force", &root]);
-    let _ = git(folder, &["branch", "-D", &worktree.branch]);
-    let _ = git(folder, &["config", "--unset", &format!("branch.{}.cmuxBase", worktree.branch)]);
+    let _ = git_repo_write(folder, &["worktree", "remove", "--force", &root]);
+    let _ = git_repo_write(folder, &["branch", "-D", &worktree.branch]);
+    let _ = git_repo_write(
+        folder,
+        &["config", "--unset", &format!("branch.{}.cmuxBase", worktree.branch)],
+    );
 }
 
 /// The administrative folder the `.git` file in the open worktree folder `dir` names, read
@@ -699,9 +781,49 @@ pub fn slug(text: &str) -> String {
 /// A new worktree of `folder`'s repository at `~/.cmux/worktrees/<project>/<name>`
 /// on a new branch `cmux/<name>` from the current branch (else HEAD), its
 /// base recorded as `branch.<branch>.cmuxBase`, as `git.worktree.create`
-/// makes one. A taken name gets the next free suffix.
+/// makes one. A taken name gets the next free suffix. `worktrees.location`
+/// and `worktrees.branchPrefix` name another folder and prefix ([`Names`]).
 pub fn make_worktree(folder: Dir<'_>, title: &str) -> Result<Worktree, String> {
-    make_worktree_under(folder, title, &home()?)
+    make_worktree_in(folder, title, &home()?, &Names::read())
+}
+
+/// The settings that place and name the worktrees made here, as
+/// `git.worktree.create` reads them (`cmux_config::worktree_names`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Names {
+    /// `worktrees.location`: None for `~/.cmux/worktrees`.
+    pub location: Option<serde_json::Value>,
+    /// `worktrees.branchPrefix`, default `cmux/`.
+    pub branch_prefix: String,
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        Self {
+            location: None,
+            branch_prefix: cmux_config::worktree_names::DEFAULT_BRANCH_PREFIX.to_owned(),
+        }
+    }
+}
+
+impl Names {
+    /// The settings file's values now; the defaults when it is missing or unreadable.
+    pub fn read() -> Self {
+        match crate::user_settings::read() {
+            crate::user_settings::Settings::Parsed(doc) => Self::from_settings(&doc),
+            _ => Self::default(),
+        }
+    }
+
+    /// The values of the settings document `doc`.
+    pub fn from_settings(doc: &serde_json::Value) -> Self {
+        use cmux_config::worktree_names::{BRANCH_PREFIX_KEY, LOCATION_KEY, branch_prefix};
+        let value = |key: &str| crate::user_settings::value(doc, key);
+        Self {
+            location: value(LOCATION_KEY),
+            branch_prefix: branch_prefix(value(BRANCH_PREFIX_KEY).as_ref()),
+        }
+    }
 }
 
 fn home() -> Result<PathBuf, String> {
@@ -714,11 +836,13 @@ struct Layout {
     /// The started-from folder's place in the repository (`rev-parse --show-prefix`).
     prefix: String,
     format: String,
-    /// `~/.cmux/worktrees/<project>`.
+    /// `~/.cmux/worktrees/<project>` (or `<worktrees.location>/<project>`).
     parent: PathBuf,
+    /// `worktrees.branchPrefix`.
+    branch_prefix: String,
 }
 
-fn layout(folder: Dir<'_>, home: &Path) -> Result<Layout, String> {
+fn layout(folder: Dir<'_>, home: &Path, names: &Names) -> Result<Layout, String> {
     let common =
         PathBuf::from(git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
     let objects = PathBuf::from(git(
@@ -743,10 +867,15 @@ fn layout(folder: Dir<'_>, home: &Path) -> Result<Layout, String> {
         .unwrap_or_else(|| "repository".into());
     // The app's `git.worktree.create` root (`git_ops/worktree.rs`), so its
     // Apply and Remove find these: the person's worktrees, not build state.
-    let parent = cmux_git::worktree_root::worktree_root(home)
-        .map_err(|e| format!("cannot prepare ~/.cmux/worktrees: {e}"))?
-        .join(project);
-    Ok(Layout { objects, prefix, format, parent })
+    let parent = match cmux_config::worktree_names::location(names.location.as_ref(), home) {
+        // Made with the worktree's own folder (`home_fs::create_dirs`).
+        Some(root) => root,
+        None => cmux_git::worktree_root::worktree_root(home)
+            .map_err(|e| format!("cannot prepare ~/.cmux/worktrees: {e}"))?,
+    }
+    .join(project);
+    let branch_prefix = names.branch_prefix.clone();
+    Ok(Layout { objects, prefix, format, parent, branch_prefix })
 }
 
 /// Fills the worktree git just added at `made.root` with `commit`'s files
@@ -768,12 +897,13 @@ fn fill(
     let filled = check_out_without_config(&layout.objects, &layout.format, at, commit, None)
         .and_then(|()| git(at, &["read-tree", commit]).map(drop))
         .and_then(|()| {
-            git(folder, &["config", &format!("branch.{}.cmuxBase", made.branch), &made.base])
-                .map(drop)
+            let key = format!("branch.{}.cmuxBase", made.branch);
+            git_repo_write(folder, &["config", &key, &made.base]).map(drop)
         });
     if let Err(e) = filled {
         if kept_branch {
-            let _ = git(folder, &["worktree", "remove", "--force", &root.to_string_lossy()]);
+            let remove = ["worktree", "remove", "--force", &root.to_string_lossy()];
+            let _ = git_repo_write(folder, &remove);
         } else {
             remove_worktree(folder, &made);
         }
@@ -787,9 +917,21 @@ fn fill(
     Ok(made)
 }
 
-/// [`make_worktree`] with `home` as the home folder.
+/// [`make_worktree`] with `home` as the home folder and the default [`Names`].
+#[cfg(test)]
 fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Worktree, String> {
-    let layout = layout(folder, home)?;
+    make_worktree_in(folder, title, home, &Names::default())
+}
+
+/// [`make_worktree`] with `home` as the home folder and `names`.
+fn make_worktree_in(
+    folder: Dir<'_>,
+    title: &str,
+    home: &Path,
+    names: &Names,
+) -> Result<Worktree, String> {
+    let layout = layout(folder, home, names)?;
+    let branch_prefix = layout.branch_prefix.as_str();
     let parent = layout.parent.clone();
     // The commit is resolved once; a branch name that reads as an option
     // (`-x`) is recorded as that commit instead.
@@ -797,9 +939,10 @@ fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Work
     let base = current_base(folder, &commit);
     let name = Some(slug(title)).filter(|n| !n.is_empty()).unwrap_or_else(|| "task".into());
     let free = |candidate: &str| {
-        !parent.join(candidate).exists() && !has_branch_ref(folder, &format!("cmux/{candidate}"))
+        !parent.join(candidate).exists()
+            && !has_branch_ref(folder, &format!("{branch_prefix}{candidate}"))
     };
-    std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    crate::home_fs::create_dirs(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     // Another start may take a free name before this one adds it: git then
     // says it already exists, and the next name is tried.
     for chosen in std::iter::once(name.clone()).chain((2..=99).map(|n| format!("{name}-{n}"))) {
@@ -813,7 +956,7 @@ fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Work
         // The worktree's folder is made here, empty, and its identity read before git fills it
         // (git adds into an empty folder): the folder at its path afterwards must be this one,
         // whatever took the path while git ran.
-        match std::fs::create_dir(&root) {
+        match crate::home_fs::create_dir(&root, 0o777) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(format!("{}: {e}", root.display())),
@@ -830,12 +973,12 @@ fn make_worktree_under(folder: Dir<'_>, title: &str, home: &Path) -> Result<Work
         };
         #[cfg(not(unix))]
         let (root_pin, root_held) = (None, None);
-        let branch = format!("cmux/{chosen}");
+        let branch = format!("{branch_prefix}{chosen}");
         let add =
             ["worktree", "add", "--no-checkout", "-b", &branch, &root.to_string_lossy(), &commit];
-        if let Err(e) = git(folder, &add) {
+        if let Err(e) = git_repo_write(folder, &add) {
             // Only an empty folder goes: never one something else filled.
-            let _ = std::fs::remove_dir(&root);
+            let _ = crate::home_fs::remove_dir(&root);
             if taken(&e) {
                 continue;
             }
@@ -1049,7 +1192,7 @@ pub struct Ensured {
 /// Running it again with the same name gives the same worktree, so a
 /// launcher that runs twice does not make two.
 pub fn ensure_worktree(folder: &Path, name: &str, base: Option<&str>) -> Result<Ensured, String> {
-    ensure_worktree_under(folder, name, base, &home()?, None)
+    ensure_worktree_in(folder, name, base, &home()?, None, &Names::read())
 }
 
 /// Ensure a worktree while preserving a caller-provided branch name.
@@ -1062,7 +1205,7 @@ pub fn ensure_worktree_with_branch(
     if branch.is_empty() || branch.starts_with('-') || branch.ends_with('/') {
         return Err("the branch must be a non-empty git branch name".into());
     }
-    ensure_worktree_under(folder, name, base, &home()?, Some(branch))
+    ensure_worktree_in(folder, name, base, &home()?, Some(branch), &Names::read())
 }
 
 type Lock = std::sync::Arc<std::sync::Mutex<()>>;
@@ -1077,12 +1220,24 @@ fn name_lock(root: &Path) -> Lock {
     locks.entry(root.to_path_buf()).or_default().clone()
 }
 
+#[cfg(test)]
 fn ensure_worktree_under(
     folder: &Path,
     name: &str,
     base: Option<&str>,
     home: &Path,
     explicit_branch: Option<&str>,
+) -> Result<Ensured, String> {
+    ensure_worktree_in(folder, name, base, home, explicit_branch, &Names::default())
+}
+
+fn ensure_worktree_in(
+    folder: &Path,
+    name: &str,
+    base: Option<&str>,
+    home: &Path,
+    explicit_branch: Option<&str>,
+    names: &Names,
 ) -> Result<Ensured, String> {
     let chosen = slug(name);
     if chosen.is_empty() {
@@ -1091,15 +1246,19 @@ fn ensure_worktree_under(
     if base.is_some_and(|b| b.is_empty() || b.starts_with('-')) {
         return Err("the base must be a ref or commit, not an option".into());
     }
-    let layout = layout(folder.into(), home)?;
+    let layout = layout(folder.into(), home, names)?;
     let root = layout.parent.join(&chosen);
-    let branch = explicit_branch.map(str::to_owned).unwrap_or_else(|| format!("cmux/{chosen}"));
+    let branch = explicit_branch
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{}{chosen}", layout.branch_prefix));
     let lock = name_lock(&root);
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
     // A second pass covers another process adding it meanwhile.
     for _ in 0..2 {
         if root.exists() {
-            let listed = listed_worktree(folder, &root).ok_or_else(|| {
+            // Under the repository's lock: another worktree half added fails the listing.
+            let listed = with_repo_lock(folder.into(), || listed_worktree(folder, &root));
+            let listed = listed.ok_or_else(|| {
                 format!("{} exists but is not a worktree of this repository", root.display())
             })?;
             if let Some(requested) = explicit_branch
@@ -1122,7 +1281,7 @@ fn ensure_worktree_under(
                 Worktree { root: root.clone(), branch, base, cwd, root_pin: None, root_held: None };
             return Ok(Ensured { worktree, reused: Some("worktree") });
         }
-        std::fs::create_dir_all(&layout.parent)
+        crate::home_fs::create_dirs(&layout.parent)
             .map_err(|e| format!("{}: {e}", layout.parent.display()))?;
         let path = root.to_string_lossy().into_owned();
         let (added, commit, base, reused) = if has_branch_ref(folder.into(), &branch) {
@@ -1132,7 +1291,8 @@ fn ensure_worktree_under(
             )?;
             let base = git(folder, &["config", &format!("branch.{branch}.cmuxBase")])
                 .unwrap_or_else(|_| commit.clone());
-            let added = git(folder, &["worktree", "add", "--no-checkout", &path, &branch]);
+            let added =
+                git_repo_write(folder, &["worktree", "add", "--no-checkout", &path, &branch]);
             (added, commit, base, Some("branch"))
         } else {
             let commit = match base {
@@ -1146,8 +1306,8 @@ fn ensure_worktree_under(
                 .filter(|b| *b != "HEAD")
                 .map(str::to_owned)
                 .unwrap_or_else(|| current_base(folder.into(), &commit));
-            let added =
-                git(folder, &["worktree", "add", "--no-checkout", "-b", &branch, &path, &commit]);
+            let add = ["worktree", "add", "--no-checkout", "-b", &branch, &path, &commit];
+            let added = git_repo_write(folder, &add);
             (added, commit, label, None)
         };
         match added {
@@ -1171,7 +1331,10 @@ fn ensure_worktree_under(
         let worktree = fill(folder.into(), &layout, made, &commit, reused.is_some())?;
         return Ok(Ensured { worktree, reused });
     }
-    Err(format!("{} was added and removed while this ran; run it again", root.display()))
+    Err(format!(
+        "{} kept being added and removed while this ran (another process makes worktrees there)",
+        root.display()
+    ))
 }
 
 /// `root` as a worktree of `folder`'s repository: Some(its branch, None
@@ -1193,7 +1356,11 @@ fn listed_worktree(folder: &Path, root: &Path) -> Option<Option<String>> {
     found.then_some(None)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subsession_worktree_tests.rs"]
+mod base_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
@@ -1605,6 +1772,32 @@ mod tests {
         assert_eq!(verify_made(repo.as_path().into(), &made, at), Ok(()));
     }
 
+    /// A revive's worktree add waits while this process changes the same repository (a model
+    /// race's add holds its lock), so two worktree changes never run at once in one repository.
+    #[test]
+    fn a_revive_add_waits_for_the_repository_lock() {
+        let (_scratch, repo, home) = repo();
+        let root = home.join("revived");
+        let at = sh(&repo, &["rev-parse", "HEAD"]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        with_repo_lock(repo.as_path().into(), || {
+            let (common, target, at) = (repo.join(".git"), root.clone(), at.clone());
+            std::thread::spawn(move || {
+                let by = Instant::now() + std::time::Duration::from_secs(60);
+                let place = target.to_string_lossy().into_owned();
+                let args = ["--detach", place.as_str(), at.as_str()];
+                let _ = tx.send(add_without_config(&common, &args, &target, &at, by));
+            });
+            // Waits for what must not happen: the add finishing while the lock is held.
+            let early = rx.recv_timeout(std::time::Duration::from_secs(5));
+            assert!(early.is_err(), "the revive changed the repository under its lock: {early:?}");
+            assert!(!root.exists());
+        });
+        let added = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the revive ran");
+        assert_eq!(added, Ok(()));
+        assert!(root.join(".git").is_file());
+    }
+
     #[test]
     fn recovery_does_not_nest_a_worktree_in_a_reappeared_destination() {
         let (_scratch, repo, home) = repo();
@@ -1672,5 +1865,35 @@ mod tests {
         let e = ensure_worktree_under(&repo, "y", None, &home, None).err().unwrap();
         assert!(e.contains("checked out in another worktree") && e.contains("elsewhere"), "{e}");
         assert!(ensure_worktree_under(&repo, "//", None, &home, None).is_err());
+    }
+
+    /// `worktrees.location` and `worktrees.branchPrefix` from the settings file: the shared
+    /// folder and the prefix of every worktree made here, a lane's and a chat's.
+    #[test]
+    fn the_worktree_folder_and_branch_prefix_settings_place_and_name_worktrees() {
+        let (_scratch, repo, home) = repo();
+        let shared = home.join("elsewhere/wt");
+        let doc = serde_json::json!({
+            "worktrees": {"location": shared.to_string_lossy(), "branchPrefix": "me/"}
+        });
+        let names = Names::from_settings(&doc);
+        assert_eq!(names.branch_prefix, "me/");
+
+        let lane = ensure_worktree_in(&repo, "Lane One", None, &home, None, &names).unwrap();
+        assert_eq!(lane.worktree.root, shared.join("proj/lane-one"));
+        assert_eq!(lane.worktree.branch, "me/lane-one");
+        sh(&repo, &["rev-parse", "me/lane-one"]);
+
+        let chat = make_worktree_in(repo.as_path().into(), "Task", &home, &names).unwrap();
+        assert_eq!(chat.root, shared.join("proj/task"));
+        assert_eq!(chat.branch, "me/task");
+        assert!(!home.join(".cmux/worktrees/proj").exists());
+
+        // A `~/` location is the home folder's; an unusable prefix is the default.
+        let doc = serde_json::json!({"worktrees.location": "~/wt", "worktrees.branchPrefix": "-x"});
+        let names = Names::from_settings(&doc);
+        assert_eq!(names.branch_prefix, "cmux/");
+        let chat = make_worktree_in(repo.as_path().into(), "Next", &home, &names).unwrap();
+        assert_eq!(chat.root, home.join("wt/proj/next"));
     }
 }

@@ -54,6 +54,8 @@ public struct NotificationRoute: Equatable, Sendable {
     /// Reads `userInfo["cmuxMobile"]`; nil for anything else.
     init?(userInfo: [AnyHashable: Any]) {
         if let cloud = CloudChatAttention(userInfo: userInfo) {
+            // No Cloud on the iPhone for now (CloudGate): a Cloud push routes nowhere.
+            guard CloudGate.enabled else { return nil }
             self.init(kind: "cloud", cloud: cloud)
             return
         }
@@ -228,15 +230,18 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         guard BuildCapabilities.current.push else { return }
         Task { @MainActor in
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            if APNsRegistrationDecision.shouldRegister(push: true, authorization: status) {
+            let registers = APNsRegistrationDecision.shouldRegister(push: true, authorization: status)
+            log.info("APNs: authorization \(status.rawValue, privacy: .public), asks for a token: \(registers, privacy: .public)")
+            if registers {
                 UIApplication.shared.registerForRemoteNotifications()
             }
         }
     }
 
-    /// Portrait everywhere but a Mac's shared screen, which turns with the phone.
+    /// Portrait on a phone's screen everywhere but a Mac's shared screen, which turns with the
+    /// phone; an unfolded foldable's screen turns everywhere.
     public func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        ScreenSharingOrientation.shared.allowed
+        ScreenSharingOrientation.shared.allowed(in: window)
     }
 
     public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -285,7 +290,7 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         if let cloud = CloudChatAttention(userInfo: userInfo) {
             let opens = response.actionIdentifier == UNNotificationDefaultActionIdentifier
             Task { @MainActor in
-                if opens { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
+                if opens, CloudGate.enabled { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
                 completionHandler()
             }
             return
@@ -380,11 +385,6 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
 
     func removeThisPhoneFromMacs() async {
         await live?.removeThisPhoneFromMacs()
-    }
-
-    func openPairingCode(_ text: String) -> Bool {
-        guard let live, let invite = PairInvite(text: text) else { return false }
-        return live.accept(invite)
     }
 }
 #endif

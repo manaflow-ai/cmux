@@ -1,10 +1,10 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Whether this launch sends crash reports, and how they are labeled.
 ///
-/// The consent rule is the main app's (`TelemetrySettings` +
-/// `MacSentryStartupPolicy`): the user's `sendAnonymousTelemetry` choice
-/// (on until the user turns it off), the `DisableTelemetry` managed policy
+/// The consent rule: the person's `sendAnonymousTelemetry` choice (off until
+/// the person turns it on: a fresh install sends nothing), the `DisableTelemetry` managed policy
 /// winning over it, read once per launch, never inside a test process, and
 /// only for a build that identifies as cmux (forks keep the public source
 /// and its DSN; their reports must not reach us).
@@ -72,7 +72,8 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         isDebugBuild: Bool,
         telemetryOptIn: Bool,
         managedDisablesTelemetry: Bool,
-        processEnvironment: [String: String]
+        processEnvironment: [String: String],
+        processName: String
     ) {
         let identity = Self.identity(bundleID: bundleID, isDebugBuild: isDebugBuild)
         channel = identity?.channel
@@ -81,12 +82,15 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         dist = build
         let devAllowed = identity?.channel != .dev || processEnvironment[Self.devOptInKey] == "1"
         shouldStart = identity != nil && devAllowed && telemetryOptIn && !managedDisablesTelemetry
-            && !Self.isTestProcess(processEnvironment)
+            && !Self.isTestProcess(processEnvironment, processName: processName)
     }
 
-    /// The user's choice in `defaults`: on until the user turns it off.
+    /// The person's choice in `defaults`: off until the person turns it on (Settings > Privacy and
+    /// Security > Send Crash Reports and Analytics writes it, `AnonymousTelemetryConsent`). A
+    /// fresh install, with the key unset, sends nothing (Leo, 2026-11-24: "whatever we do, we need
+    /// to make sure it's opt out by defautl i assume?").
     public static func telemetryOptIn(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: telemetryKey) == nil ? true : defaults.bool(forKey: telemetryKey)
+        (defaults.object(forKey: telemetryKey) as? Bool) ?? false
     }
 
     /// The channel and tag of a cmux bundle, or nil for a foreign build.
@@ -105,19 +109,18 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         }
     }
 
-    /// The main app's test-process rule (`MacSentryStartupPolicy`): XCTest, UI and E2E test
-    /// launches, `CMUX_TEST_PROCESS=1`, unless `CMUX_TEST_SENTRY_ENABLED=1`. Opt-in hang reports
-    /// use the same rule, so no test run of a NIGHTLY bundle sends one.
+    /// The shared test-process rule (``TestProcess``: the `swift test` runners, XCTest, UI and E2E test
+    /// launches, `CMUX_TEST_PROCESS=1`), unless `CMUX_TEST_SENTRY_ENABLED=1`, which lets a test that
+    /// means to send do so. Opt-in hang reports use the same rule, so no test run of a NIGHTLY bundle
+    /// sends one.
     ///
-    /// - Parameter environment: The process environment.
+    /// - Parameters:
+    ///   - environment: The process environment.
+    ///   - processName: The process name (`ProcessInfo.processName`), this process's by default.
     /// - Returns: Whether this is a test process.
-    public static func isTestProcess(_ environment: [String: String]) -> Bool {
+    public static func isTestProcess(_ environment: [String: String],
+                                     processName: String = ProcessInfo.processInfo.processName) -> Bool {
         if environment["CMUX_TEST_SENTRY_ENABLED"] == "1" { return false }
-        if environment["CMUX_TEST_PROCESS"] == "1" { return true }
-        let keys = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier",
-                    "XCInjectBundle", "XCInjectBundleInto"]
-        if keys.contains(where: { environment[$0] != nil }) { return true }
-        if environment["DYLD_INSERT_LIBRARIES"]?.contains("libXCTest") == true { return true }
-        return environment.keys.contains { $0.hasPrefix("CMUX_UI_TEST_") }
+        return TestProcess(processName: processName, environment: environment).matches
     }
 }

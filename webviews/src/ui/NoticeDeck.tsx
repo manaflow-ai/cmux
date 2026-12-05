@@ -28,7 +28,7 @@
 // newest card last, a top deck first. Gathered, only the front card can be reached, and focusing it
 // spreads the deck. Tab leaving the deck goes to the nearest control on screen that way
 // (tabReach.ts), never to one with no box or to a transcript row drawn past the viewport's edge.
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   anchorPoint,
   createDrag,
@@ -40,6 +40,7 @@ import {
   type Point,
 } from "./anchors";
 import type { NoticeEntry } from "./NoticeStack";
+import { watchPress } from "./pressRelease";
 import { leaveLayerOnScreen } from "./tabReach";
 
 export type DeckAlign = "center" | "end";
@@ -164,6 +165,7 @@ export function NoticeDeck({
   edge = "bottom",
   drag,
   flights,
+  onHold,
 }: {
   entries: readonly NoticeEntry[];
   /** Spread whatever the pointer does. Otherwise it spreads while the pointer or focus is in it. */
@@ -175,6 +177,10 @@ export function NoticeDeck({
   drag?: DeckDrag;
   /** Shared by the stack's decks: a card dropped here from another deck flies in from there. */
   flights?: Flights;
+  /** Whether the pointer, focus or a drag is in this deck: the stack's time stops while any is.
+   *  The deck owns it because it may be drawn in another host (the top anchors), outside the
+   *  stack's own element. */
+  onHold?(held: boolean): void;
 }) {
   // Newest first; drawn in screen order (below).
   const [cards, setCards] = useState<Card[]>(() =>
@@ -242,6 +248,19 @@ export function NoticeDeck({
     const key = (event: KeyboardEvent) => leaveLayerOnScreen(element, event);
     element.addEventListener("keydown", key);
     return () => element.removeEventListener("keydown", key);
+  }, []);
+
+  const holding = hovered || focused || held !== undefined;
+  useEffect(() => {
+    onHold?.(holding);
+  }, [holding, onHold]);
+  // Unmounted: it holds nothing.
+  useEffect(() => () => onHold?.(false), [onHold]);
+  // Stops following the cards' presses: a deck gone mid-drag leaves no listener behind.
+  const presses = useRef(new Set<() => void>());
+  useEffect(() => {
+    const live = presses.current;
+    return () => live.forEach((stop) => stop());
   }, []);
 
   // Natural heights, read once per change of the cards or of the deck's width.
@@ -356,13 +375,12 @@ export function NoticeDeck({
         drag.hold(true, now);
       }
     };
-    const end = (last: PointerEvent, cancelled: boolean) => {
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerup", up);
-      element.removeEventListener("pointercancel", cancel);
-      const result = cancelled
-        ? ({ kind: "click" } as const)
-        : moving.release({ x: last.clientX, y: last.clientY }, last.timeStamp, drag.box());
+    const end = (last: PointerEvent | undefined, cancelled: boolean) => {
+      presses.current.delete(stop);
+      const result =
+        cancelled || !last
+          ? ({ kind: "click" } as const)
+          : moving.release({ x: last.clientX, y: last.clientY }, last.timeStamp, drag.box());
       const wasDragging = element.dataset.dragging !== undefined;
       delete element.dataset.dragging;
       setHeld(undefined);
@@ -393,11 +411,14 @@ export function NoticeDeck({
       }
       drag.release(id, result);
     };
-    const up = (last: PointerEvent) => end(last, false);
-    const cancel = (last: PointerEvent) => end(last, true);
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerup", up);
-    element.addEventListener("pointercancel", cancel);
+    // Only its pointerup drops or flings the card; any other end (cancelled, the window's blur, or a
+    // release the page never heard) puts it back, as a click does.
+    const stop = watchPress(element.ownerDocument, {
+      pointerId: event.pointerId,
+      move,
+      end: (how, last) => end(last, how !== "up"),
+    });
+    presses.current.add(stop);
   };
 
   const staying = shown.filter((card) => card.phase !== "leaving");

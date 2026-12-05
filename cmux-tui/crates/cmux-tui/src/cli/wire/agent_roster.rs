@@ -5,10 +5,10 @@
 //! `cmux_tui_core::AgentStatus`) that `terminal list --agents` and the TUI
 //! show. `done` is a finished turn nobody has viewed (the terminal's unread
 //! notification). The daemon's own `state` says `done` for a session that
-//! ended, which has `status: null` and counts as `ended`; the printed
-//! `state` is a deprecated alias of `status` (`ended` there), so a row has
-//! one word (W5-Q). An ended agent of a closed terminal is left out unless
-//! `--state ended` asks for it.
+//! ended, which has `status: "ended"` (the send receipt's word); the printed
+//! `state` is a deprecated alias of `status`, so a row has one word (W5-Q).
+//! An ended agent of a closed terminal is left out unless `--state ended`
+//! asks for it; `hidden_ended` counts them and the text output says so.
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -28,7 +28,7 @@ use super::{append_table_row, human_cell, sanitize_human_cell};
 /// attention order), then `ended` for a session that ended.
 const STATUSES: [&str; 6] = ["blocked", "done", "working", "idle", "unknown", "ended"];
 
-/// The status word of a row whose session ended (`status: null`).
+/// The status word of a row whose session ended.
 const ENDED: &str = "ended";
 
 /// The daemon `state` that `agent list --state <status>` asks for; the CLI
@@ -127,6 +127,29 @@ pub(super) fn with_terminals(
     roster
 }
 
+/// `where` of a row on this machine.
+const HERE: &str = "this machine";
+
+/// Where an acpmux chat runs: [`HERE`], `cloud` (another of the person's Cloud machines, as
+/// the hub's book says) or `device` (another of their own computers: a hub or ssh peer).
+fn where_of(session: &Value) -> &'static str {
+    match session.get("peer").and_then(Value::as_str).filter(|peer| !peer.is_empty()) {
+        None => HERE,
+        Some(_) if session.get("where").and_then(Value::as_str) == Some("cloud") => "cloud",
+        Some(_) => "device",
+    }
+}
+
+/// The WHERE cell: `this machine`, or the machine's name, with `(Cloud)` for a Cloud machine.
+fn where_cell(agent: &Value) -> String {
+    let machine = agent.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty());
+    match (machine, agent.get("where").and_then(Value::as_str)) {
+        (Some(machine), Some("cloud")) => format!("{} (Cloud)", sanitize_human_cell(machine)),
+        (Some(machine), _) => sanitize_human_cell(machine),
+        (None, _) => HERE.to_owned(),
+    }
+}
+
 /// The session route of `plan`'s request, for the reads that join it.
 fn route_of(plan: &RequestPlan) -> Map<String, Value> {
     plan.params.as_object().map(super::super::resolve::route).unwrap_or_default()
@@ -152,13 +175,18 @@ fn workspace_key(value: &str) -> String {
 /// Whether the acpmux chat `session` runs in one of `workspaces`: the
 /// workspace it was created from (`createdBy.workspace`; the app names its
 /// pane's workspace, an agent's chat its creator's). `None` takes every chat.
+/// A chat on another of the person's machines (`peer`: an ssh peer or a hub machine, among them
+/// their Cloud machines) is always in it: it has no workspace here, and seeing it is how agents
+/// find each other (Leo, 2026-12-01: "how are you going to get your agents to be able to
+/// recognize and talk to each other through the VMs").
 fn chat_in_scope(session: &Value, workspaces: Option<&HashSet<String>>) -> bool {
-    workspaces.is_none_or(|keys| {
-        session
-            .pointer("/createdBy/workspace")
-            .and_then(Value::as_str)
-            .is_some_and(|workspace| keys.contains(&workspace_key(workspace)))
-    })
+    session.get("peer").and_then(Value::as_str).is_some_and(|peer| !peer.is_empty())
+        || workspaces.is_none_or(|keys| {
+            session
+                .pointer("/createdBy/workspace")
+                .and_then(Value::as_str)
+                .is_some_and(|workspace| keys.contains(&workspace_key(workspace)))
+        })
 }
 
 /// Add the address and delivery metadata shared by terminal and acpmux rows.
@@ -185,6 +213,7 @@ fn merge_sources(
         if let Some(object) = row.as_object_mut() {
             object.insert("address".into(), Value::String(address.clone()));
             object.insert("kind".into(), json!("terminal"));
+            object.insert("where".into(), json!(HERE));
             object.insert(
                 "queued_messages".into(),
                 json!(queued.get(&address).copied().unwrap_or(0)),
@@ -215,6 +244,8 @@ fn merge_sources(
             "agent_session_id": session.get("agentSessionId").cloned().unwrap_or(Value::Null),
             "updated_at_ms": session.get("updatedAt").cloned().unwrap_or(json!(0)),
             "queued_messages": queued.get(&address).copied().unwrap_or(0),
+            "where": where_of(session),
+            "machine": session.get("peer").cloned().unwrap_or(Value::Null),
         }));
     }
     Value::Array(rows)
@@ -272,7 +303,8 @@ pub(in crate::cli) fn across(
 
 /// What a machine-readable mode prints. `--json` stays the bare ranked
 /// array that scripts already read; `--json --counts` is the whole
-/// `{"agents","counts"}` roster. `--jsonl` prints one agent per line.
+/// `{"agents","counts","hidden_ended"}` roster. `--jsonl` prints one agent
+/// per line.
 pub(super) fn machine_view<'a>(
     plan: &RequestPlan,
     result: &'a Value,
@@ -304,16 +336,16 @@ fn unix_ms() -> u64 {
         .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// The printed roster: `{"agents":[...],"counts":{...}}`. Each agent keeps
-/// every daemon field but `state`, which becomes an alias of its `status`
-/// (`ended` for a session that ended), and gains `status` (its terminal is in `unseen` when
-/// it has an unread notification), `age_ms` (since its `updated_at_ms`)
-/// and, when its terminal is in `terminals`, that terminal's `title` and
-/// `cwd`. `view.status` keeps only the agents with that status word;
-/// without it, an ended agent of a terminal not in `terminals` is left out
-/// (when `terminals` is not empty).
-/// `counts` (by status word) covers every listed agent, before
-/// `view.limit`.
+/// The printed roster: `{"agents":[...],"counts":{...},"hidden_ended":N}`.
+/// Each agent keeps every daemon field but `state`, which becomes an alias
+/// of its `status`, and gains `status` (`ended` for a session that ended;
+/// its terminal is in `unseen` when it has an unread notification),
+/// `age_ms` (since its `updated_at_ms`) and, when its terminal is in
+/// `terminals`, that terminal's `title` and `cwd`. `view.status` keeps only
+/// the agents with that status word; without it, an ended agent of a
+/// terminal not in `terminals` is left out (when `terminals` is not empty)
+/// and counted in `hidden_ended`. `counts` (by status word) covers every
+/// listed agent, before `view.limit`.
 pub(super) fn shape(
     rows: Value,
     terminals: &[Value],
@@ -326,14 +358,15 @@ pub(super) fn shape(
         other => return other,
     };
     for agent in &mut agents {
-        let status = status_of(agent, unseen).map(AgentStatus::as_str);
+        let status = status_of(agent, unseen).map_or(ENDED, AgentStatus::as_str);
         if let Some(object) = agent.as_object_mut() {
             object.insert("status".into(), json!(status));
-            // `state` is a deprecated alias of `status` (`ended` for a
-            // session that ended): one word per agent (W5-Q).
-            object.insert("state".into(), json!(status.unwrap_or(ENDED)));
+            // `state` is a deprecated alias of `status`: one word per agent
+            // (W5-Q).
+            object.insert("state".into(), json!(status));
         }
     }
+    let listed = agents.len();
     if let Some(wanted) = view.status {
         agents.retain(|agent| status_word(agent) == wanted);
     } else if !terminals.is_empty() {
@@ -352,6 +385,7 @@ pub(super) fn shape(
                     .is_none_or(|terminal| open.contains(terminal))
         });
     }
+    let hidden_ended = if view.status.is_none() { listed.saturating_sub(agents.len()) } else { 0 };
     let mut counts = Map::new();
     for status in STATUSES {
         let count = agents.iter().filter(|agent| status_word(agent) == status).count();
@@ -392,7 +426,7 @@ pub(super) fn shape(
             }
         }
     }
-    json!({"agents": agents, "counts": counts})
+    json!({"agents": agents, "counts": counts, "hidden_ended": hidden_ended})
 }
 
 /// Adds each terminal agent's `name` (W5-Q): its tab's name when that is an
@@ -429,9 +463,22 @@ pub(super) fn add_names(result: &mut Value, _terminals: &[Value], _tabs: &[Value
     }
 }
 
-/// The human roster: a counts line, then one row per agent. `home` is
-/// shown as `~` in FOLDER.
+/// The human roster: a counts line, then one row per agent, then a line
+/// for the ended agents of closed terminals it left out. `home` is shown as
+/// `~` in FOLDER.
 pub(super) fn human(result: &Value, home: Option<&str>) -> String {
+    let mut output = roster_text(result, home);
+    let hidden = result.get("hidden_ended").and_then(Value::as_u64).unwrap_or(0);
+    if hidden > 0 {
+        let line = crate::localization::catalog().pane_cli.agent_list_hidden_ended;
+        output.push_str(&line.replace("{count}", &hidden.to_string()));
+        output.push('\n');
+    }
+    output
+}
+
+/// [`human`] without the line for the rows it left out.
+fn roster_text(result: &Value, home: Option<&str>) -> String {
     let agents = result["agents"].as_array().map(Vec::as_slice).unwrap_or_default();
     let count = |key: &str| result["counts"][key].as_u64().unwrap_or(0);
     let total = count("total");
@@ -451,12 +498,16 @@ pub(super) fn human(result: &Value, home: Option<&str>) -> String {
 
     let sessions = agents.iter().any(|agent| agent.get("session").is_some());
     let names = agents.iter().any(|agent| agent.get("name").and_then(Value::as_str).is_some());
+    let elsewhere = agents.iter().any(|agent| agent.get("machine").is_some_and(Value::is_string));
     let mut header = Vec::new();
     if sessions {
         header.push("SESSION");
     }
     if names {
         header.push("NAME");
+    }
+    if elsewhere {
+        header.push("WHERE");
     }
     header.extend(["STATE", "AGE", "AGENT", "TITLE", "FOLDER", "TERMINAL"]);
     let rows = agents
@@ -468,6 +519,9 @@ pub(super) fn human(result: &Value, home: Option<&str>) -> String {
             }
             if names {
                 row.push(cell(agent.get("name").filter(|name| !name.is_null())));
+            }
+            if elsewhere {
+                row.push(where_cell(agent));
             }
             row.push(status_word(agent).to_owned());
             row.push(agent["age_ms"].as_u64().map_or_else(|| "-".to_owned(), age_text));
@@ -535,7 +589,7 @@ fn status_of(agent: &Value, unseen: &HashSet<&str>) -> Option<AgentStatus> {
     AgentStatus::from_state_str(state, unseen)
 }
 
-/// The row's status word ([`shape`] set it): `ended` for `status: null`.
+/// The row's status word ([`shape`] set it; `ended` for a row without one).
 fn status_word(agent: &Value) -> &str {
     agent.get("status").and_then(Value::as_str).unwrap_or(ENDED)
 }

@@ -9,21 +9,22 @@ public struct ProcessResult: Sendable {
     public var stderr: Data
 }
 
-/// Runs a child process off the main actor with a deadline on an injected
-/// clock. Output goes to unlinked temp files rather than pipes: a chatty
-/// child cannot fill a pipe and deadlock, and a grandchild that keeps the
-/// descriptor (an agent started from a shell rc file) cannot hold an EOF wait
-/// open forever.
+/// Runs a child process off the main actor (`@concurrent`: a main-actor caller's
+/// launch, stdin and waits never run on the main thread) with a deadline on an injected
+/// clock. Output goes through pipes drained on their own threads (``PipeOutput``): a chatty child cannot fill a
+/// pipe and deadlock, a grandchild that keeps the descriptor (an agent started from a shell rc file) cannot hold
+/// the wait open past ``PipeOutput/exitGrace`` after the child's exit, and no temp file (a new path fseventsd
+/// records) is made per child.
 ///
-/// `progressIdle`: the child also fails when its stdout stays silent that
-/// long. A child that reports progress on stdout (`server ensure --restore-progress`
-/// while the owner restores) is bounded by its own progress, not by a fixed
+/// `progressIdle`: the child also fails when both its stdout and its stderr stay silent that
+/// long. A child that reports progress on either stream (`server ensure --restore-progress`
+/// on stdout, the cloud move CLI on stderr) is bounded by its own progress, not by a fixed
 /// timeout shorter than the work. `timeout` stays the hard cap when supplied; nil selects an
 /// idle-only deadline when `progressIdle` is set. With neither, wait for the child's exit or
 /// caller cancellation, including while a live child is starved of CPU.
 public struct ProcessRunner {
     public init() {}
-    public static func run(
+    @concurrent public static func run(
         executable: URL,
         arguments: [String],
         environment: [String: String]?,
@@ -36,44 +37,56 @@ public struct ProcessRunner {
         // Each stderr line as the child writes it (a CLI's progress lines), on a queue of its own;
         // the last one once the child exits. Nil reads stderr only after exit, as before.
         stderrLine: (@Sendable (String) -> Void)? = nil,
+        // Each stdout write while `progressIdle` watches it (a restore progress event), on the watch's queue.
+        // Stderr writes still hold the idle bound but are not reported here: a refused replace's JSON
+        // error on stderr read as the new owner's restore (ReplaceHealthTests, after #55157).
+        progressed: (@Sendable () -> Void)? = nil,
+        // Each stdout line the same way (`server ensure --restore-progress`'s progress lines). The
+        // reply is still in the result's `stdout`; the progress count above is unchanged.
+        stdoutLine: (@Sendable (String) -> Void)? = nil,
         clock: any Clock<Duration>
     ) async throws -> ProcessResult {
         if let outputTailBytes, outputTailBytes <= 0 { throw DaemonError.launchFailed("output tail must be positive") }
         // A caller cancelled before the child starts gets no child (its `onCancel` runs at once,
         // before anything launched).
         try Task.checkCancellation()
-        let stdoutFile = try TempOutput()
-        let stderrFile = try TempOutput()
+        // Each stdout or stderr read is a progress event for `progressIdle`.
+        let progress: ProgressCount? = progressIdle == nil ? nil : ProgressCount(onWrite: progressed)
+        let noteStdout: (@Sendable () -> Void)? = progress.map { counter in { @Sendable in counter.note(reported: true) } }
+        let noteStderr: (@Sendable () -> Void)? = progress.map { counter in { @Sendable in counter.note(reported: false) } }
+        let stdoutPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stdout", onLine: stdoutLine,
+                                        onWrite: noteStdout)
+        let stderrPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stderr", onLine: stderrLine,
+                                        onWrite: noteStderr)
+        let readCount: (@Sendable () -> Int)? = progress.map { counter in { @Sendable in counter.count } }
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         if let environment { process.environment = environment }
-        // `stdin` (the install key) goes through a pipe, never argv or env.
-        // It is far below the pipe buffer, so it is written before launch
-        // and the write end closes: the child reads it to end of file.
+        // `stdin` (the install key) goes through a pipe, never argv or env. It is
+        // fed after launch on the feed's own queue (``PipeFeed``), never written here:
+        // even a few bytes can wait in `write` (the kernel's pipe memory used up), and
+        // this ran on the main thread for 391 s (NIGHTLY, 2026-11-09).
         let input = stdin.map { _ in Pipe() }
-        if let input, let stdin {
+        if let input {
             // Close-on-exec on both ends: no other child this app starts
             // inherits a readable copy (Process dup2s the read end into the
             // child's stdin, which clears the flag there only).
             _ = fcntl(input.fileHandleForReading.fileDescriptor, F_SETFD, FD_CLOEXEC)
             _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
-            try input.fileHandleForWriting.write(contentsOf: stdin)
-            try input.fileHandleForWriting.close()
             process.standardInput = input
         } else {
             process.standardInput = FileHandle.nullDevice
         }
+        let feed = input.map { PipeFeed($0.fileHandleForWriting) }
+        // No child (a cancel first, a failed launch): the queued close still ends the write end.
+        defer { feed?.close() }
         defer { try? input?.fileHandleForReading.close() }
-        process.standardOutput = stdoutFile.handle
-        process.standardError = stderrFile.handle
-        // Each stdout write is a progress event (a vnode event on the temp
-        // file; the child's writes land on the same file).
-        let progress = progressIdle.map { _ in StdoutProgress(watching: stdoutFile.handle.fileDescriptor) }
-        defer { progress?.cancel() }
-        // Stops at the child's exit (`finish`, below) or when this throws (`cancel`).
-        let lines = stderrLine.map { StderrLines(watching: stderrFile.handle.fileDescriptor, onLine: $0) }
-        defer { lines?.cancel() }
+        process.standardOutput = stdoutPipe.writer
+        process.standardError = stderrPipe.writer
+        // No child (a cancel first, a failed launch): nothing drains, so the pipes close here.
+        var started = false
+        defer { if !started { stdoutPipe.abandon(); stderrPipe.abandon() } }
 
         let box = ProcessBox(process)
         // A cancelled caller kills the child, so the waiter below ends now
@@ -83,6 +96,8 @@ public struct ProcessRunner {
                 group.addTask {
                     await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
                         box.process.terminationHandler = { process in
+                            stdoutPipe.exited()
+                            stderrPipe.exited()
                             continuation.resume(returning: process.terminationStatus)
                         }
                         do {
@@ -91,6 +106,16 @@ public struct ProcessRunner {
                                 box.process.terminationHandler = nil
                                 continuation.resume(returning: nil)
                                 return
+                            }
+                            stdoutPipe.launched()
+                            stderrPipe.launched()
+                            if let feed, let stdin {
+                                // The child holds its own read end now: drop ours, so a child that
+                                // ends without reading fails the feed's write (EPIPE) instead of
+                                // leaving it waiting. Then the bytes, then end of file.
+                                try? input?.fileHandleForReading.close()
+                                feed.write(stdin)
+                                feed.close()
                             }
                             if Task.isCancelled { box.kill() }
                         } catch {
@@ -102,7 +127,7 @@ public struct ProcessRunner {
                 if timeout != nil || progressIdle != nil {
                     group.addTask {
                         try await waitForDeadline(timeout: timeout, progressIdle: progressIdle, clock: clock,
-                                                  progress: progress.map { counter in { @Sendable in counter.count } })
+                                                  progress: readCount)
                         return Int32.min
                     }
                 }
@@ -123,8 +148,8 @@ public struct ProcessRunner {
         } onCancel: {
             box.cancel()
         }
-        lines?.finish()
-        return ProcessResult(status: status, stdout: stdoutFile.contents(tailBytes: outputTailBytes), stderr: stderrFile.contents(tailBytes: outputTailBytes))
+        started = true
+        return ProcessResult(status: status, stdout: await stdoutPipe.contents(), stderr: await stderrPipe.contents())
     }
 
     /// The production watchdog, shared with deterministic clock/progress regressions. Returning
@@ -170,6 +195,7 @@ final class ProcessBox: @unchecked Sendable {
     func launch() throws -> Bool {
         try cancelled.withLock { cancelled in
             if cancelled { return false }
+            OpenDescriptors.noteBudgetSoon(launching: process)  // every child launch: a leak shows in the log as it passes the bound
             try process.run()
             return true
         }
@@ -195,26 +221,19 @@ final class ProcessBox: @unchecked Sendable {
     }
 }
 
-/// Counts writes to a child's stdout file (`ProcessRunner.run(progressIdle:)`).
-/// The watch has its own duplicate of the descriptor, closed by the cancel
-/// handler, so the caller may close its file at any time.
-final class StdoutProgress: Sendable {
+/// Counts reads of a child's stdout and stderr (`ProcessRunner.run(progressIdle:)`): each is a progress event.
+final class ProgressCount: Sendable {
     private let writes = Mutex<Int>(0)
-    private let source = Mutex<(any DispatchSourceFileSystemObject)?>(nil)
-    private let queue = DispatchQueue(label: "com.cmuxterm.next.process-progress")
+    private let onWrite: (@Sendable () -> Void)?
 
-    init(watching fd: Int32) {
-        let watched = fcntl(fd, F_DUPFD_CLOEXEC, 0)
-        guard watched >= 0 else { return }
-        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: watched, eventMask: [.write, .extend],
-                                                              queue: queue)
-        watch.setEventHandler { [weak self] in self?.writes.withLock { $0 += 1 } }
-        watch.setCancelHandler { close(watched) }
-        watch.activate()
-        source.withLock { $0 = watch }
+    init(onWrite: (@Sendable () -> Void)? = nil) { self.onWrite = onWrite }
+
+    /// One read. `reported`: stdout's reads reach `onWrite` (a restore progress event); stderr's only hold the idle
+    /// bound (a refused replace's JSON error on stderr read as the new owner's restore, ReplaceHealthTests).
+    func note(reported: Bool) {
+        writes.withLock { $0 += 1 }
+        if reported { onWrite?() }
     }
 
     var count: Int { writes.withLock { $0 } }
-
-    func cancel() { source.withLock { $0?.cancel() } }
 }

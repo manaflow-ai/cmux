@@ -9,10 +9,21 @@ struct TerminalFrameOwnership {
     var embedderPresents = false
     /// The frame the host wants now.
     var wanted: CGRect?
+    /// The wanted size is a key press's: its host drew it ahead for the press (``TerminalHostView`` `aheadOfKeyResize`)
+    /// when its placement asked it. A press whose snap shows while the last press's frame still waits for its program
+    /// keeps its grid and its hold when that frame lands (review of f7d99d41: they went with the host's mark). It stays
+    /// after the landing, so it counts only for a size asked and not shown (``followsKeyResize(hostMark:)``).
+    var keyResize = false
     /// The edge a kept frame rides while the host's area moves.
     var anchor: PaneMotionAnchor = .top
     /// The size asked of Ghostty and not shown yet (one at a time).
     var inFlight: CGSize?
+    /// A key resize drives the size: the host's mark with a size drawn ahead or asked, or a key press's wanted size
+    /// asked and not shown. Not a mark left from a landed key resize: a split's, close's or zoom's size drawn ahead is
+    /// render only, its grid at its landing (review of 0851aa7d, finding 1; m58, review of #38125 finding 1).
+    func followsKeyResize(hostMark: Bool) -> Bool {
+        (hostMark && (ahead != nil || inFlight != nil)) || (keyResize && inFlight != nil)
+    }
     /// The view takes the size Ghostty already has: no new size goes to Ghostty, and the cursor box follows after the
     /// Core Animation lock (``TerminalSurfaceView/frameDidLand()``).
     var landing = false
@@ -25,6 +36,14 @@ struct TerminalFrameOwnership {
     var ahead: CGSize?
     /// The draw-ahead size the presenter gives Ghostty after this turn's pass (``TerminalFramePresenter/drawAhead(_:)``).
     var pendingAhead: CGSize?
+    /// The presenter's refresh in which `ahead` and its grid went (``TerminalFramePresenter/currentEpoch``): the hold for
+    /// the program's redraw at that grid counts from it (RESIZE P0 12).
+    var aheadSentEpoch: UInt64?
+    /// The presenter's refresh in which this view's last grid went to the PTY owner (``TerminalGridReporter``): a grid
+    /// the coalescer held to a later refresh than its request's starts the hold's bound there (RESIZE P0 23).
+    var gridSentEpoch: UInt64?
+    /// What waits for the frame drawn at the size a reveal gave it (``TerminalSurfaceView/whenRedrawn(_:)``).
+    var revealWaiters: [() -> Void] = []
 }
 
 /// FRAME OWNER REFACTOR S4, cmux-ad m18, m19 (no switch) and m26 (draw ahead): a terminal's bounds change only in the
@@ -49,10 +68,10 @@ extension TerminalSurfaceView {
                 applyHeldScale()
             }
             if self.frame != frame { self.frame = frame }
-            // After the bounds it takes: a drag grid that waited for the cancelled size goes as these bounds' grid.
-            if cancels { reportGridAfterCancel() }
             return
         }
+        // A new wanted size is a key press's when its host drew it ahead for it (the host's mark goes after this).
+        if frameOwnership.wanted?.size != frame.size { frameOwnership.keyResize = keyPressPlacement }
         frameOwnership.wanted = frame
         frameOwnership.anchor = anchor
         guard frameOwnership.inFlight == nil else { return keepOrigin() }
@@ -77,7 +96,7 @@ extension TerminalSurfaceView {
             if ahead == frame.size, let presenter = framePresenter {
                 frameOwnership.inFlight = ahead
                 keepOrigin()
-                presenter.request(self)
+                presenter.request(self, holdTicks: programHoldTicks, sentEpoch: frameOwnership.aheadSentEpoch)
                 return
             }
         }
@@ -102,7 +121,28 @@ extension TerminalSurfaceView {
         // `ghostty_surface_set_size` at the asked size, and the grid report as for any new size.
         updateSurfaceSize()
         keepOrigin()
-        presenter.request(self)
+        presenter.request(self, holdTicks: programHoldTicks)
+    }
+
+    /// Refreshes a new size of this view waits for the program's redraw at its grid (``TerminalFramePresenter``,
+    /// RESIZE P0 12): a key resize's or a divider drag's grid goes to the program with the size asked of Ghostty
+    /// (``followsKeyResize``, ``isFollowingResizeGesture``), so its frame waits for the program's, at most
+    /// ``TerminalFramePresenter/resizeHoldTicks``. A split's, close's, zoom's or unzoom's size holds to its motion's end
+    /// instead (``TerminalFramePresenter/ridesCommitMotion(_:)``).
+    ///
+    /// Only a program-drawn screen waits (RESIZE P0 15, design item 1): a full-screen program (Ghostty's alternate
+    /// screen: vim, htop, less, tmux, Claude Code) repaints its whole screen at a new grid, and until it does, Ghostty
+    /// can show only its last picture clipped or padded (m55: a fail). A primary-screen terminal (a shell prompt, a
+    /// program's scrolling output) is Ghostty's own reflow at the new grid, which is the right picture in the first
+    /// frame (T-KEYS 3): nothing redraws it, so a hold there is only lag. Each request has its own bound: a program that
+    /// missed one is held again at the next size (no latch, design item 2).
+    ///
+    /// A key press's snap (Reduce Motion, pane animations off) holds the same way at its placement: it shows at the
+    /// next frame tick and waits for no program (the user's rule, 2026-11-28, superseding RESIZE P0 20 and 21), so a
+    /// program that has not redrawn by then trails its pane with its last picture at the old size, top-left.
+    var programHoldTicks: UInt64 {
+        guard followsKeyResize || isFollowingResizeGesture, lane?.showsAlternateScreen == true else { return 0 }
+        return TerminalFramePresenter.resizeHoldTicks
     }
 
     /// Its pane's spring gives this view `size` at the next refresh (``TerminalHostView`` `drawAhead(nextHostSize:)`): the
@@ -113,6 +153,8 @@ extension TerminalSurfaceView {
         frameOwnership.pendingAhead = size
         presenter.drawAhead(self)
     }
+
+    private var keyPressPlacement: Bool { (superview as? TerminalHostView)?.aheadOfKeyResize == true }
 
     /// After this turn's pass (``TerminalFramePresenter``): the draw-ahead size goes to Ghostty (its reflow preview
     /// re-wraps the text at it) and its grid to the PTY through the coalescer, so the program redraws at it before the
@@ -129,6 +171,7 @@ extension TerminalSurfaceView {
         // ahead again), and that size's frame will not show.
         let replacing = frameOwnership.ahead != nil
         frameOwnership.ahead = size
+        frameOwnership.aheadSentEpoch = framePresenter?.currentEpoch
         updateSurfaceSize(drawingAhead: true, replacingAhead: replacing)
     }
 
@@ -185,7 +228,7 @@ extension TerminalSurfaceView {
     /// The commit that changed the shown size is done: frames at that size go to the screen off the main thread again.
     func hostFrameCommitted() { if let surface, frameOwnership.embedderPresents { ghostty_surface_host_frame_committed(surface) } }
 
-    /// A window change: a size that waits takes its bounds now, through the usual path (its drag grid goes), and a held
+    /// A window change: a size that waits takes its bounds now, through the usual path, and a held
     /// scale goes to the layer.
     func releaseFrameOwnership() {
         guard frameOwnership.embedderPresents else { return }
@@ -193,18 +236,11 @@ extension TerminalSurfaceView {
         applyHeldScale()
         frameOwnership.ahead = nil
         frameOwnership.pendingAhead = nil
-        defer { reportGridAfterCancel() } // after the bounds it takes (below), a waiting drag grid goes as their grid
+        // Epochs are the old window's presenter's: the next hold counts from a send in the new window.
+        frameOwnership.gridSentEpoch = nil
         guard frameOwnership.inFlight != nil, let wanted = frameOwnership.wanted else { return }
         frameOwnership.inFlight = nil
         if frame != wanted { frame = wanted }
-    }
-
-    /// The presenter cancelled a size in flight and the view took its new bounds: a drag grid that waited for that size
-    /// goes as the grid of these bounds (``TerminalGridReporter/shownCancelled(_:live:)``), never the stored grid. Not
-    /// shown: its grid is measured when it shows, and goes then unless the PTY has it (``cancelGridReport()``'s resend).
-    private func reportGridAfterCancel() {
-        let taken = isShown ? fittedGrid : nil
-        if gridReports.shownCancelled(taken, live: isFollowingResizeGesture), taken == nil { resendsShownGrid = true }
     }
 
     /// A new display scale `backing` while its window's commit owns this terminal's frame, and its layer shows a
@@ -233,7 +269,7 @@ extension TerminalSurfaceView {
         guard isShown, let presenter = framePresenter else { return applyHeldScale() }
         guard !presenter.isWaiting(self) else { return }
         switch hostFrame(present: false) {
-        case GHOSTTY_HOST_FRAME_READY, GHOSTTY_HOST_FRAME_PENDING, GHOSTTY_HOST_FRAME_HELD:
+        case GHOSTTY_HOST_FRAME_READY, GHOSTTY_HOST_FRAME_READY_PROGRAM, GHOSTTY_HOST_FRAME_PENDING, GHOSTTY_HOST_FRAME_HELD:
             presenter.request(self)
         default:
             applyHeldScale()
@@ -242,12 +278,18 @@ extension TerminalSurfaceView {
 
     /// After the presenter landed this terminal's frame, outside the Core Animation lock: the copy-mode cursor box
     /// follows the new size (it reads Ghostty under the terminal's lock, so never inside the lock span), the grid that size
-    /// fits goes to the PTY owner unless it has it (`updateSurfaceSize`: a key spring's size drawn ahead reported its grid
-    /// when it went to Ghostty), and a drag's grid that waited for this size to show goes (``TerminalGridReporter/shown(_:live:)``).
+    /// fits goes to the PTY owner unless it has it (`updateSurfaceSize`: a key spring's or a drag's size reported its grid
+    /// when it went to Ghostty).
     func frameDidLand() {
         copyMode.syncCursor()
         updateSurfaceSize()
-        gridReports.shown(fittedGrid, live: isFollowingResizeGesture)
+        resolveRevealRedraws()
+    }
+
+    /// A size went to Ghostty whose frame has not shown yet: its window's commit waits for it (``place(_:anchor:)``,
+    /// ``requestPresentIfNeeded()``).
+    var awaitsSizedFrame: Bool {
+        isShown && (frameOwnership.inFlight != nil || framePresenter?.isWaiting(self) == true)
     }
 
     /// Shown again while Ghostty leaves new sizes to cmux: its commit is reported once its frame shows.

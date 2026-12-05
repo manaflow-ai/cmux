@@ -379,7 +379,10 @@ async fn a_hub_that_ends_by_itself_restarts_after_a_fresh_read() {
         assert!(tokio::time::Instant::now() < deadline, "a second hub in time");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(rig.vm.requests("/signed/tunnel").len(), 1);
+    // The crash counts as a failure, so the restarted hub may read once more
+    // on the retry backoff (milliseconds here); a read loop would pass 2.
+    let reads = rig.vm.requests("/signed/tunnel").len();
+    assert!((1..=2).contains(&reads), "a fresh read before the restart, no loop: {reads}");
     assert_eq!(rig.platform.requests("/attach").len(), 2, "no re-attach for a crash");
     handle.stop().await;
 }
@@ -691,5 +694,203 @@ async fn a_stop_before_hub_ready_kills_a_hub_that_ignores_sigterm() {
     while unsafe { libc::kill(pid, 0) } == 0 {
         assert!(tokio::time::Instant::now() < deadline, "the abandoned hub was not killed");
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A child whose exit-event wait fails: it records what the owner did.
+struct NoEventChild {
+    log: Arc<Mutex<Vec<&'static str>>>,
+    /// The errno of the failed waits.
+    errno: i32,
+    /// Whether `try_wait` fails too (it runs when the owner is asked to stop).
+    try_wait_fails: bool,
+}
+
+impl HubChild for NoEventChild {
+    fn id(&self) -> u32 {
+        0
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        if !self.try_wait_fails {
+            return Ok(None);
+        }
+        self.log.lock().unwrap().push("try_wait");
+        Err(std::io::Error::from_raw_os_error(self.errno))
+    }
+    fn wait_timeout(&mut self, _: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.log.lock().unwrap().push("wait_timeout");
+        Err(std::io::Error::from_raw_os_error(self.errno))
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.log.lock().unwrap().push("kill");
+        Ok(())
+    }
+    fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.log.lock().unwrap().push("wait");
+        use std::os::unix::process::ExitStatusExt as _;
+        Ok(std::process::ExitStatus::from_raw(libc::SIGKILL))
+    }
+}
+
+#[test]
+fn a_failed_exit_wait_kills_and_reaps_the_hub_before_it_is_ended() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (requests, asked) = std::sync::mpsc::channel();
+    let (done, mut ended) = watch::channel(None);
+    let child = NoEventChild { log: Arc::clone(&log), errno: libc::EMFILE, try_wait_fails: false };
+    std::thread::spawn(move || own_hub(child, asked, done, Duration::from_secs(5))).join().unwrap();
+    drop(requests);
+    assert_eq!(*log.lock().unwrap(), ["wait_timeout", "kill", "wait"]);
+    let why = ended.borrow_and_update().clone().expect("ended after the reap");
+    assert!(why.contains("after"), "{why}");
+}
+
+/// `ECHILD`: the hub was reaped elsewhere, so its pid may be another
+/// process's by now. The owner reports it ended and never signals it, from
+/// the exit-event wait or from a stop's `try_wait`.
+#[test]
+fn a_hub_reaped_elsewhere_is_ended_without_a_signal() {
+    for try_wait_fails in [false, true] {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (requests, asked) = std::sync::mpsc::channel();
+        // A dropped sender is a stop: the owner's `try_wait` runs first.
+        let kept = (!try_wait_fails).then_some(requests);
+        let (done, mut ended) = watch::channel(None);
+        let child = NoEventChild { log: Arc::clone(&log), errno: libc::ECHILD, try_wait_fails };
+        std::thread::spawn(move || own_hub(child, asked, done, Duration::from_secs(5)))
+            .join()
+            .unwrap();
+        drop(kept);
+        let first = if try_wait_fails { "try_wait" } else { "wait_timeout" };
+        assert_eq!(*log.lock().unwrap(), [first], "no kill, no wait");
+        let why = ended.borrow_and_update().clone().expect("ended");
+        assert!(why.contains("reaped elsewhere"), "{why}");
+    }
+}
+
+/// The VM API and platform the person names pass the egress gate in enforce mode once the
+/// origin check accepts them; a refused origin, a host nobody named and an empty flag name
+/// nothing.
+#[test]
+fn the_named_vm_api_and_platform_pass_the_gate() {
+    use super::super::tunnel_cli::{named_origin, secure_named};
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let (flag, env) = ("vm-api-flag-tunnel-test.org", "vm-api-env-tunnel-test.org");
+    assert!(cmux_egress::check(flag, "test").is_err());
+    assert!(cmux_egress::check(env, "test").is_err());
+    let picked = named_origin(None, Some(format!("https://{env}"))).unwrap();
+    assert_eq!(picked, "https://vm-api-env-tunnel-test.org");
+    assert!(cmux_egress::check(env, "test").is_err(), "named, not yet checked");
+    assert_eq!(secure_named(&picked).as_deref(), Ok("https://vm-api-env-tunnel-test.org"));
+    assert!(cmux_egress::check(env, "test").is_ok());
+    let picked =
+        named_origin(Some(format!("https://{flag}")), Some("https://ignored.example".into()));
+    assert_eq!(picked.as_deref(), Some("https://vm-api-flag-tunnel-test.org"));
+    assert!(secure_named(&picked.unwrap()).is_ok());
+    assert!(cmux_egress::check(flag, "test").is_ok());
+    assert_eq!(named_origin(Some(" ".into()), None), None);
+    let refused = "refused-vm-api-tunnel-test.org";
+    assert!(secure_named(&format!("http://{refused}")).is_err());
+    assert!(cmux_egress::check(refused, "test").is_err());
+    assert!(cmux_egress::check("unrelated-vm-api-tunnel-test.org", "test").is_err());
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): the platform's carrier calls
+/// (`cmux_tui::carrier::answer`) carry the person's bearer only in `Authorization`, the team
+/// only in its header, and a command or key only in the body that asks for it.
+/// tests/egress_seeded.json names this test for `cmux_tui::carrier::answer`.
+#[tokio::test]
+async fn the_carrier_source_sends_its_bearer_and_team_only_in_their_headers() {
+    use crate::carrier::answer::CarrierSource as _;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let bearer = "SEEDcarrierBearer-9d41";
+    let team = "SEEDcarrierTeam-27fe";
+    let machine = "vm_seededcarrier0000001";
+    let command = "echo SEEDcarrierCommand-b602";
+    let ssh_key = "ssh-ed25519 SEEDcarrierSshKey-4c1d";
+    let source = HttpSource::new(
+        "https://cloud-api.cmux.dev".into(),
+        Credential::Value(Zeroizing::new(bearer.into())),
+        Some(team.into()),
+    )
+    .unwrap();
+    let _ = source.fetch(machine, Some(&[9u8; 32])).await;
+    let _ = source.ssh_endpoint(machine, ssh_key).await;
+    let _ = source.exec(machine, command, Duration::from_secs(5)).await;
+    let _ = source.machine_status(machine).await;
+
+    let sent: Vec<_> = cmux_egress::capture::requests_to("cloud-api.cmux.dev")
+        .into_iter()
+        .filter(|r| {
+            r.target.contains(machine) || String::from_utf8_lossy(&r.body).contains(machine)
+        })
+        .collect();
+    let targets: Vec<_> = sent.iter().map(|r| format!("{} {}", r.method, r.target)).collect();
+    assert_eq!(
+        targets,
+        [
+            format!("POST /v1/cloud/machines/{machine}/carrier"),
+            format!("POST /v1/cloud/machines/{machine}/ssh-endpoint"),
+            format!("POST /v1/cloud/machines/{machine}/exec"),
+            "POST /v1/read".to_owned(),
+        ]
+    );
+    let places = cmux_egress::capture::leaks(bearer);
+    assert_eq!(places.len(), 4, "{places:?}");
+    assert!(places.iter().all(|p| p.ends_with(": header authorization")), "{places:?}");
+    let places = cmux_egress::capture::leaks(team);
+    assert_eq!(places.len(), 4, "{places:?}");
+    assert!(places.iter().all(|p| p.ends_with(": header x-cmux-team")), "{places:?}");
+    assert_eq!(
+        cmux_egress::capture::leaks(command),
+        [format!("cloud-api.cmux.dev POST /v1/cloud/machines/{machine}/exec: body")]
+    );
+    assert_eq!(
+        cmux_egress::capture::leaks(ssh_key),
+        [format!("cloud-api.cmux.dev POST /v1/cloud/machines/{machine}/ssh-endpoint: body")]
+    );
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): the tunnel's own reads
+/// (`cmux_tui::carrier::tunnel`) go to the VM API with only the signed proof: no bearer, no
+/// device name, machine id or WireGuard private key. tests/egress_seeded.json names this test
+/// for `cmux_tui::carrier::tunnel`.
+#[tokio::test]
+async fn the_tunnel_read_carries_only_its_signed_proof() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let mut timing = quick();
+    timing.refresh_every = Duration::from_millis(20);
+    let mut rig = rig("seeded", timing).await;
+    rig.platform.answer("/attach", vec![mesh_only(), enrolled(&rig.wg_public, "gw.example:51820")]);
+    let mut plan = rig.plan.take().unwrap();
+    // A listed host: the gate sends it to the capture server, which answers `{}` (no tunnel),
+    // so the reads fail up to the bound.
+    plan.vm_api = "https://cloud-api-staging.cmux.dev".into();
+    let handle = start(plan).unwrap();
+    let last = tokio::time::timeout(Duration::from_secs(10), handle.finished()).await.unwrap();
+    assert!(matches!(last, TunnelStatus::Failed(_)), "{last:?}");
+
+    let target = format!("/v1/devices/{DEVICE}/signed/tunnel");
+    let reads: Vec<_> = cmux_egress::capture::requests_to("cloud-api-staging.cmux.dev")
+        .into_iter()
+        .filter(|r| r.target == target)
+        .collect();
+    assert_eq!(reads.len(), quick().max_failures as usize, "{reads:?}");
+    for read in &reads {
+        assert_eq!(read.method, "POST");
+        assert!(
+            read.headers.iter().all(|(name, _)| !name.eq_ignore_ascii_case("authorization")),
+            "{read:?}"
+        );
+        let proof: Value = serde_json::from_slice(&read.body).unwrap();
+        assert!(signed(&rig, &proof, ["tunnel", DEVICE, "", ""]), "{proof}");
+    }
+    let ours = |secret: &str| -> Vec<String> {
+        cmux_egress::capture::leaks(secret).into_iter().filter(|p| p.contains(&target)).collect()
+    };
+    for secret in ["leo-mac", "machine_1", &STANDARD.encode([7u8; 32]), MESH] {
+        assert_eq!(ours(secret), Vec::<String>::new(), "{secret}");
     }
 }

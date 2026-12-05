@@ -137,6 +137,15 @@ final class ConversationHeaderView: UIView {
         // The buttons sit on the navigation bar's layout margin (16 or 20 pt).
         preservesSuperviewLayoutMargins = true
         addSubview(trailingGlass)
+        if #available(iOS 26.0, *) {
+            // The page menu grows out of the button and its glass and closes back into them, and that
+            // morph shapes its glass by their corner configuration, not by `layer.cornerRadius` or a
+            // menu preview: without one the menu closed into a 44 pt square that held until the morph
+            // ended (Aziz, 2026-12-04, Chief's "…": "theres a brief moment where top right more button
+            // becomes a square as it morphs back from becoming a menu").
+            trailingGlass.cornerConfiguration = .capsule()
+            trailingButton.cornerConfiguration = .capsule()
+        }
         trailingGlass.contentView.addSubview(trailingButton)
         trailingButton.tintColor = .label
         trailingButton.addAction(UIAction { [weak self] _ in self?.onTrailing?() }, for: .touchUpInside)
@@ -182,6 +191,7 @@ final class ConversationHeaderView: UIView {
 
     func setConnectionStatus(_ text: String?) {
         statusLabel.text = text
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25) { self.statusLabel.alpha = text == nil ? 0 : 1 }
     }
 
@@ -204,15 +214,18 @@ final class ConversationHeaderView: UIView {
         }
         guard animated else { apply(); return }
         guard delay > 0 else {
+            // motion: allow crossfade, the Reduce Motion form
             UIView.transition(with: trailingButton, duration: duration, options: .transitionCrossDissolve, animations: apply)
             return
         }
         // A delayed change fades the old glyph out and the new one in.
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.05, delay: delay, options: [.beginFromCurrentState]) {
             self.trailingButton.alpha = 0
         } completion: { _ in
             guard self.trailingMode == mode else { return }
             apply()
+            // motion: allow crossfade, the Reduce Motion form
             UIView.animate(withDuration: duration) { self.trailingButton.alpha = 1 }
         }
     }
@@ -368,6 +381,7 @@ final class ConversationHeaderView: UIView {
         backGlass.isUserInteractionEnabled = !hidden
         backGlass.accessibilityElementsHidden = hidden
         guard animated else { apply(); return }
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: duration, delay: delay, options: [.beginFromCurrentState], animations: apply)
     }
 

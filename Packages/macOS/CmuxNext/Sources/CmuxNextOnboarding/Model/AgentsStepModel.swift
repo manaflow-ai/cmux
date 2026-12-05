@@ -44,6 +44,9 @@ public protocol AgentSignInSource: AnyObject {
     /// The agent CLIs installed on this Mac with their sign-in (`recheck`: acpmux checks
     /// again). Empty when acpmux is not here or did not answer.
     func agentSignIns(recheck: Bool) async -> [OnboardingAgent]
+    /// acpmux looks for the agent CLIs again (its profiles and PATH): an install made outside cmux, such as the
+    /// `curl … | bash` the terminal's `claude` hint prints, is listed only after this (first-run findings N5).
+    func reloadAgents() async
     /// Types `id`'s login into a new terminal tab; false when no tab could open.
     func signInAgent(_ id: String) async -> Bool
     /// Installs `id`'s CLI through its vendor's official installer (`acpmux harness install`),
@@ -51,6 +54,20 @@ public protocol AgentSignInSource: AnyObject {
     func installAgent(_ id: String) async -> String?
     /// The agent's mark at `side` points, nil for the generic glyph.
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage?
+    /// Chief answers through a configured Claude route (CodeRouter, subrouter) rather than the person's own
+    /// Claude Code, so a missing or signed-out Claude Code does not stop it (optchat-chief `default_harness`).
+    var chiefUsesRoute: Bool { get }
+    /// The Agents step's in-place sign-in (``OnboardingSignIn``); nil keeps the step as before.
+    var onboardingSignIn: OnboardingSignIn? { get }
+}
+
+extension AgentSignInSource {
+    /// Nothing to reload by default: a source that reads the CLIs itself sees an install at once.
+    public func reloadAgents() async {}
+    /// No route by default: Chief answers through the person's own Claude Code.
+    public var chiefUsesRoute: Bool { false }
+    /// No in-place sign-in by default.
+    public var onboardingSignIn: OnboardingSignIn? { nil }
 }
 
 /// The first-run Agents step: each installed agent CLI with its sign-in and a Sign In that
@@ -80,9 +97,22 @@ public final class AgentsStepModel {
     public private(set) var signingIn: String?
     /// Sign In could not open its terminal tab.
     public private(set) var signInFailed = false
+    /// Agents whose login opened in a terminal tab here. Opening it proves nothing: the login may be cancelled.
+    public private(set) var loginsOpened: Set<String> = []
+    /// Agents whose login opened here and that the person then said are signed in (``confirmLogin(_:)``).
+    public private(set) var confirmedLogins: Set<String> = []
     @ObservationIgnored let source: (any AgentSignInSource)?
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    /// The folders agent installers write their command into: Claude Code's own installer (`~/.local/bin`) and
+    /// Homebrew's. While an agent waits to be installed they are watched (``InstallFolderWatch``), so an install made
+    /// anywhere (the `curl … | bash` the terminal's `claude` hint prints, Settings) turns its Install into Sign In
+    /// with no click (first-run findings N5: Chief's card said Install Claude Code until clicked).
+    @ObservationIgnored var installFolders = [FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin"),
+                                              URL(filePath: "/opt/homebrew/bin"), URL(filePath: "/usr/local/bin")]
+    @ObservationIgnored private var installWatch: InstallFolderWatch?
+    /// The agents whose install the folders are watched for: the one Chief answers through.
+    @ObservationIgnored var watchedInstalls: Set<String> = ["claude"]
 
     init(source: (any AgentSignInSource)?) {
         self.source = source
@@ -94,14 +124,16 @@ public final class AgentsStepModel {
         refresh(recheck: false)
     }
 
-    /// Reads the agents again (`recheck`: acpmux checks each sign-in again). The newest read wins.
-    public func refresh(recheck: Bool) {
+    /// Reads the agents again (`recheck`: acpmux checks each sign-in again; `reload`: acpmux first looks for the CLIs
+    /// again, for an install made outside cmux). The newest read wins.
+    public func refresh(recheck: Bool, reload: Bool = false) {
         read?.cancel()
         generation += 1
         let mine = generation
         loading = true
         // task-owner: one acpmux read for the shown step; a newer read or stop() cancels it.
         read = Task { [weak self, source] in
+            if reload { await source?.reloadAgents() }
             let fresh = await source?.agentSignIns(recheck: recheck) ?? []
             guard let self, !Task.isCancelled, mine == generation else { return }
             show(fresh)
@@ -110,13 +142,58 @@ public final class AgentsStepModel {
             loading = false
             loaded = true
             read = nil
+            finishInstall()
+            readFolderChangeSeenDuringRead()
         }
+    }
+
+    /// A watched folder changed while a read was in flight; read again once it lands.
+    @ObservationIgnored private var folderChangedDuringRead = false
+
+    private func readFolderChangeSeenDuringRead() {
+        guard folderChangedDuringRead else { return }
+        folderChangedDuringRead = false
+        // The read just shown found the agent (the watch ended with it): nothing is waiting to be installed.
+        if installWatch != nil { installFolderChanged() }
+    }
+
+    /// The install whose read has not landed yet: the next read that lands (the install's own, or one
+    /// that superseded it, such as another card's focus refresh) ends it with the agent's Sign In.
+    @ObservationIgnored private var installAwaitingRead: String?
+
+    /// Ends ``installAwaitingRead`` from the read just shown: its Sign In runs when the agent is found,
+    /// else the failure stays beside its button.
+    private func finishInstall() {
+        guard let id = installAwaitingRead else { return }
+        installAwaitingRead = nil
+        // The installer finished but acpmux does not find the agent yet: say so beside the button.
+        guard agents.contains(where: { $0.id == id }) else {
+            return installs[id] = .failed("installed, but cmux does not find it yet; reopen cmux to look again")
+        }
+        installs[id] = nil
+        signIn(id)
     }
 
     private func show(_ fresh: [OnboardingAgent]) {
         agents = fresh.filter(\.installed)
         installable = fresh.filter { !$0.installed && $0.installPage != nil }
+        // Only while an agent the watch is for is missing: a Codex nobody installs must not keep a watch (and a
+        // full sign-in recheck on every `brew upgrade` write) for the whole launch.
+        if !installable.contains(where: { watchedInstalls.contains($0.id) }) {
+            installWatch = nil
+        } else if installWatch == nil {
+            installWatch = InstallFolderWatch(folders: installFolders) { [weak self] in self?.installFolderChanged() }
+        }
     }
+
+    /// A watched folder changed: acpmux looks for the CLIs again, then the agents are read. One read at a time: a
+    /// change during a read is read once after it (a burst of writes, such as an installer's or Homebrew's, is one
+    /// more read, not one per entry, and not none).
+    func installFolderChanged() {
+        guard !loading else { return folderChangedDuringRead = true }
+        refresh(recheck: true, reload: true)
+    }
+
 
     /// The window became key again: after a Sign In, acpmux checks the sign-ins again.
     public func cameBack() {
@@ -132,9 +209,30 @@ public final class AgentsStepModel {
         // task-owner: one sign-in the person asked for; it only opens the terminal tab.
         Task { [weak self, source] in
             let opened = await source?.signInAgent(id) ?? false
-            guard let self, signingIn == id else { return }
+            guard let self else { return }
+            if opened { loginsOpened.insert(id) }
+            guard signingIn == id else { return }
             signInFailed = !opened
         }
+    }
+
+    /// Signed in, or unknown with its login confirmed by the person (``confirmedLogins``). Claude Code's Keychain
+    /// login reads as unknown until a session proves it, so the person's word is the only completion it has.
+    public func countsAsSignedIn(_ agent: OnboardingAgent) -> Bool {
+        agent.auth == .signedIn || agent.auth == .unknown && confirmedLogins.contains(agent.id)
+    }
+
+    /// A login opened here whose sign-in reads as unknown, not yet confirmed: the person finishes it in its
+    /// terminal tab and says so, or signs in again.
+    public func awaitsConfirmation(_ agent: OnboardingAgent) -> Bool {
+        agent.auth == .unknown && loginsOpened.contains(agent.id) && !confirmedLogins.contains(agent.id)
+    }
+
+    /// The person says the login that opened here finished. Only for an agent whose login opened here and whose
+    /// sign-in reads as unknown; a known signed-out agent stays signed out.
+    public func confirmLogin(_ id: String) {
+        guard let agent = agents.first(where: { $0.id == id }), awaitsConfirmation(agent) else { return }
+        confirmedLogins.insert(id)
     }
 
     /// Install: the agent's vendor installer, then its row reads again and its Sign In runs,
@@ -151,28 +249,28 @@ public final class AgentsStepModel {
                 installs[id] = .failed(failure)
                 return
             }
-            // The read after the install wins over any read in flight from before it.
+            // The read after the install wins over any read in flight from before it. A newer read (another
+            // card's focus refresh) may supersede this one; whichever lands first ends the install.
+            installAwaitingRead = id
             read?.cancel()
             read = nil
             generation += 1
             let mine = generation
             let fresh = await source?.agentSignIns(recheck: true) ?? []
-            guard mine == generation else { return installs[id] = nil }
+            guard mine == generation else { return }
             show(fresh)
             loading = false
             loaded = true
-            // The installer finished but acpmux does not find the agent yet: say so beside the button.
-            guard agents.contains(where: { $0.id == id }) else {
-                return installs[id] = .failed("installed, but cmux does not find it yet; reopen cmux to look again")
-            }
-            installs[id] = nil
-            signIn(id)
+            finishInstall()
+            readFolderChangeSeenDuringRead()
         }
     }
 
     func stop() {
         read?.cancel()
         read = nil
+        installWatch = nil
+        folderChangedDuringRead = false
         loading = false
     }
 }

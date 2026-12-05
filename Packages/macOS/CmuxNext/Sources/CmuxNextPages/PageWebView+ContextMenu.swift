@@ -5,8 +5,11 @@ extension PageWebView {
     /// default (Copy on a selection, ``PageWKWebView/keepDesktopItems(in:)``); a host that offers
     /// its own items (the agent pane's Copy Message) sets it and keeps the menu desktop-like itself.
     public var contextMenuEditor: (@MainActor (NSMenu) -> Void)? {
-        get { webView.contextMenuEditor }
-        set { webView.contextMenuEditor = newValue }
+        get { webViewIfLoaded?.contextMenuEditor ?? storedContextMenuEditor }
+        set {
+            storedContextMenuEditor = newValue
+            webViewIfLoaded?.contextMenuEditor = newValue
+        }
     }
 
     /// Keeps WebKit's desktop default items in `menu` (Copy on a selection): what a page without a
@@ -17,7 +20,12 @@ extension PageWebView {
 
     /// The title of Copy in a Chromium page's menu (WebKit titles its own).
     public static var copyTitle: String {
-        String(localized: "pages.chromiumMenu.copy", defaultValue: "Copy", bundle: .module)
+        String(localized: "pages.chromiumMenu.copy", defaultValue: "Copy", bundle: .localizedModule)
+    }
+
+    /// The title of Copy Link in a Chromium page's menu (WebKit titles its own).
+    public static var copyLinkTitle: String {
+        String(localized: "pages.chromiumMenu.copyLink", defaultValue: "Copy Link", bundle: .localizedModule)
     }
 
     /// Ends `menu` with Inspect Element (``PageDeveloperTools``), in either engine. A page that
