@@ -73,9 +73,12 @@ pub(crate) fn holding_a_restart(hub: &Hub) -> Vec<String> {
     methods
 }
 
-/// `_acpmux/status`'s answer: the hub's status, its pending update, and [`REQUESTS_IN_FLIGHT`].
-pub(crate) async fn status(hub: &Hub) -> Value {
-    let mut status = crate::update_pending::with(hub.status().await).await;
+/// `_acpmux/status`'s answer: the hub's status and its pending update, shared by every ask of
+/// the last `hub::status_share::STATUS_REUSE` unless `params` say `{"fresh": true}`
+/// (`Hub::status_ask`), and [`REQUESTS_IN_FLIGHT`], read anew for each ask so an updater never
+/// restarts the daemon on a shared answer's old list.
+pub(crate) async fn status(hub: &Hub, params: &Value) -> Value {
+    let mut status = hub.status_ask(params).await;
     if let Some(fields) = status.as_object_mut() {
         fields.insert(REQUESTS_IN_FLIGHT.to_owned(), json!(holding_a_restart(hub)));
     }

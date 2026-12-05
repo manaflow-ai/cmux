@@ -158,7 +158,7 @@ async fn a_hunk_is_summarized_once_and_kept_by_its_content() {
     let other = json!({"path": "src/b.rs", "patch": PATCH, "harness": "mine"});
     let reply = call(&hub, Origin::Local, other).await.expect("mine");
     assert_eq!(reply["harness"], "mine");
-    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().last(), Some("mine hunk"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().next_back(), Some("mine hunk"));
 
     // A chat that is gone is no chat: the default answers.
     let gone = json!({"path": "src/c.rs", "patch": PATCH, "sessionId": "no-such-chat"});
