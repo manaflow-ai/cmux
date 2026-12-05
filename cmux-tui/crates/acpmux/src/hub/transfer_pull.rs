@@ -86,27 +86,49 @@ const MOVED_LISTED_WAIT: std::time::Duration = std::time::Duration::from_secs(5)
 // timeout: past this the entry goes; a late ask answers `listed: null`.
 const LISTING_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The listings [`Hub::list_on_mesh_after`] started, by transfer id: the heartbeat's ms once taken.
-type Listings = std::collections::HashMap<String, tokio::sync::watch::Receiver<Option<u64>>>;
+#[derive(Clone, Copy)]
+struct MeshListing {
+    listed: bool,
+    elapsed_ms: u64,
+}
+
+impl MeshListing {
+    async fn wait(beat: &crate::server::mesh_relay::Beat) -> Self {
+        let started = tokio::time::Instant::now();
+        let listed = beat.now(MOVED_LISTED_WAIT).await;
+        Self { listed, elapsed_ms: started.elapsed().as_millis() as u64 }
+    }
+}
+
+/// The listings [`Hub::list_on_mesh_after`] started, by transfer id.
+type ListingReceiver = tokio::sync::watch::Receiver<Option<MeshListing>>;
+type Listings = std::collections::HashMap<String, ListingReceiver>;
 
 fn pending_listings() -> std::sync::MutexGuard<'static, Listings> {
     static LISTINGS: std::sync::OnceLock<std::sync::Mutex<Listings>> = std::sync::OnceLock::new();
     LISTINGS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+async fn wait_for_listing(mut wait: ListingReceiver) -> Option<MeshListing> {
+    // The task publishes both outcomes when its bounded heartbeat wait finishes.
+    wait.wait_for(Option::is_some).await.ok().and_then(|result| *result)
+}
+
 /// The target's side of a pre-copied move that answered `listPending` over its circuit: once
-/// the heartbeat [`Hub::list_on_mesh_after`] started lists the chat (at most
-/// [`MOVED_LISTED_WAIT`]), `listed {transferId, listed, listedMs}` on that circuit, so the
+/// the heartbeat [`Hub::list_on_mesh_after`] started is acknowledged or times out, send
+/// the listing outcome on that circuit, so the
 /// source's `listed` ask is answered without the hub's legs. A source before it refuses the
 /// method; its ask goes over the hub as before.
 pub(super) async fn tell_listed(pages: &mut dyn PageSource, transfer_id: &str) {
     let wait = pending_listings().get(transfer_id).cloned();
-    let Some(mut wait) = wait else { return };
-    let ms = tokio::time::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
-        .await
-        .ok()
-        .and_then(|r| r.ok().and_then(|ms| *ms));
-    let told = json!({"transferId": transfer_id, "listed": ms.is_some(), "listedMs": ms});
+    let Some(wait) = wait else { return };
+    let Some(listing) = wait_for_listing(wait).await else { return };
+    let told = json!({
+        "transferId": transfer_id,
+        "listed": listing.listed,
+        "listingAcknowledged": listing.listed,
+        "listedMs": listing.elapsed_ms,
+    });
     if let Err(e) = pages.call("listed", told).await {
         tracing::debug!(transfer_id, "a listing told over its circuit: {}", e.message);
     }
@@ -550,14 +572,11 @@ impl Hub {
         // team's one mesh object, 130 to 700 ms, which held the chat frozen for no turn's sake
         // (super-highway, 2026-11-28: listedMs about 45% of every freeze).
         let list_after = body.get("listAfter") == Some(&Value::Bool(true));
-        let listing = std::time::Instant::now();
-        let (listed, pending) = if list_after {
-            let pending = self.list_on_mesh_after(transfer_id);
-            (false, pending)
+        let (listing, pending) = if list_after {
+            (None, self.list_on_mesh_after(transfer_id))
         } else {
-            (self.list_on_mesh_now(MOVED_LISTED_WAIT).await, false)
+            (self.list_on_mesh_now().await, false)
         };
-        let listed_ms = listing.elapsed().as_millis() as u64;
         let finish_steps = moved.get("finishSteps").cloned();
         let secrets_set = moved.get(super::transfer_secrets::SET_FIELD).cloned();
         let mut moved =
@@ -577,7 +596,8 @@ impl Hub {
             json!({"dialMs": dial_ms, "pages": page_count, "pageBytes": page_bytes,
                    "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
-                   "listedMs": listed.then_some(listed_ms),
+                   "listingAcknowledged": listing.map(|outcome| outcome.listed),
+                   "listedMs": listing.map(|outcome| outcome.elapsed_ms),
                    "guardMs": guard_ms, "folderMs": folder_ms, "envMs": env_ms,
                    "receiveMs": receive_ms,
                    "targetMs": target_started.elapsed().as_millis() as u64,
@@ -586,15 +606,10 @@ impl Hub {
         Ok(answer(moved))
     }
 
-    /// A mesh heartbeat now, listing this daemon's sessions, waited for at most `within`:
-    /// false when no mesh relay runs here. The hub routes `HOST/NAME` only to a session a
-    /// heartbeat listed (`mesh.unknown_recipient` otherwise), so a chat moved in through it is
-    /// listed before the move answers, as a start through it is (`server/mesh_relay.rs`).
-    pub(crate) async fn list_on_mesh_now(&self, within: std::time::Duration) -> bool {
-        let beat = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
-        let Some(beat) = beat else { return false };
-        beat.now(within).await;
-        true
+    /// Request a heartbeat listing this daemon's sessions. No outcome if the relay is absent.
+    async fn list_on_mesh_now(&self) -> Option<MeshListing> {
+        let beat = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        Some(MeshListing::wait(&beat).await)
     }
 
     /// A mesh heartbeat started now for the chat move `transfer_id` landed here, not waited for:
@@ -607,9 +622,8 @@ impl Hub {
         let key = transfer_id.to_owned();
         pending_listings().insert(key.clone(), wait);
         runtime.spawn(async move {
-            let listing = std::time::Instant::now();
-            beat.now(MOVED_LISTED_WAIT).await;
-            let _ = done.send(Some(listing.elapsed().as_millis() as u64));
+            let listing = MeshListing::wait(&beat).await;
+            let _ = done.send(Some(listing));
             // timeout: a source that never asks (its client gone) leaves no entry behind.
             tokio::time::sleep(LISTING_KEPT).await;
             pending_listings().remove(&key);
@@ -619,17 +633,18 @@ impl Hub {
 
     /// Op `move` with `{listed: TRANSFER_ID}`: waits (at most [`MOVED_LISTED_WAIT`]) for the
     /// heartbeat [`Self::list_on_mesh_after`] started for that move, and answers
-    /// `{listed, listedMs}`; `{listed: null}` for a move this daemon holds no listing of.
+    /// Returns the acknowledgement and elapsed time on success or timeout.
     pub(super) async fn transfer_pull_listed(&self, body: &Value) -> Result<Value, RpcError> {
         let id = body.get("listed").and_then(Value::as_str).unwrap_or("");
         let wait = pending_listings().get(id).cloned();
-        let Some(mut wait) = wait else { return Ok(json!({"listed": Value::Null})) };
-        let ms = tokio::time::timeout(MOVED_LISTED_WAIT, wait.wait_for(Option::is_some))
-            .await
-            .ok()
-            .and_then(|r| r.ok().and_then(|ms| *ms));
+        let Some(wait) = wait else { return Ok(json!({"listed": Value::Null})) };
+        let listing = wait_for_listing(wait).await;
         pending_listings().remove(id);
-        Ok(json!({"listed": ms.is_some(), "listedMs": ms}))
+        Ok(json!({
+            "listed": listing.map(|outcome| outcome.listed),
+            "listingAcknowledged": listing.map(|outcome| outcome.listed),
+            "listedMs": listing.map(|outcome| outcome.elapsed_ms),
+        }))
     }
 
     /// The source's ask, after its commit, for the listing of the chat move `transfer_id` landed
@@ -670,7 +685,9 @@ impl Hub {
         if let Some(beat) = beat
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn(async move { beat.now(MOVED_LISTED_WAIT).await });
+            runtime.spawn(async move {
+                beat.now(MOVED_LISTED_WAIT).await;
+            });
         }
     }
 
@@ -1038,7 +1055,7 @@ impl Hub {
                 tokio::select! {
                     biased;
                     m = &mut read => m,
-                    () = beat.now(FIRST_BOOK_READ_WAIT) => read.await,
+                    _ = beat.now(FIRST_BOOK_READ_WAIT) => read.await,
                 }
             }
             // A just-started daemon whose relay is not up yet still waits for it, the rest of
