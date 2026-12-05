@@ -764,3 +764,83 @@ async fn a_capacity_wait_cut_by_a_daemon_restart_resumes_once_at_its_deadline() 
     assert_eq!(after["lastTurn"]["status"], "completed", "{after}");
     assert_eq!(after["retry"], Value::Null, "{after}");
 }
+
+/// Auto-resume's own pre-continuation `/compact` turn (`compact_first`) succeeding must NOT
+/// clear `rate_hold.strikes`: otherwise a chat whose `/compact` succeeds while its follow-up
+/// turn keeps hitting 429 stays at strike 1 forever and never parks (2026-12-04).
+#[tokio::test]
+async fn a_compaction_before_resume_does_not_clear_rate_limit_strikes() {
+    let home = tempfile::tempdir().unwrap();
+    let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
+    {
+        let mut config = hub.config.write().await;
+        config.auto_resume_delays_ms = Some(vec![20; 6]);
+        let fake = config.harnesses.get_mut("fake").unwrap();
+        fake.family = Some("claude".into());
+        fake.env.insert("CLAUDE_CONFIG_DIR".into(), home.path().display().to_string());
+    }
+    let id = new_session(&mut c, "compact-strikes").await;
+    let sid = hub.resolve(&id).unwrap().meta().agent_session_id.unwrap();
+    let projects = home.path().join("projects/p");
+    std::fs::create_dir_all(&projects).unwrap();
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let usage = json!({"input_tokens": 3, "cache_creation_input_tokens": 1000,
+        "cache_read_input_tokens": 250_000, "output_tokens": 50});
+    let call = json!({"type": "assistant", "sessionId": sid, "timestamp": at, "message": {
+        "id": "msg_big", "model": "claude-opus-5-5", "role": "assistant", "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": "ok"}], "usage": usage}});
+    std::fs::write(projects.join(format!("{sid}.jsonl")), format!("{call}\n")).unwrap();
+
+    // Seed the transcript tracker so `context_past_compact_line` sees >200K.
+    for _ in 0..50 {
+        let info = c.request(method::MUX_INFO, json!({"sessionId": id})).await.unwrap();
+        if info["usageStats"]["contextTokens"] == 251_003 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // `/compact` succeeds on fake_agent while each real turn fails with 429.
+    let r = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({
+                "sessionId": id,
+                "prompt": [{"type": "text", "text": format!("rate-fail-n:6:{LIMIT}")}],
+                "_meta": {"acpmux": {"promptId": "p-compact-strikes"}}
+            }),
+        )
+        .await;
+    assert!(r.is_err());
+
+    let k = until(&hub, &id, |k| k.iter().any(|k| k == "rate_limit_parked")).await;
+    let messages = user_messages(&hub, &id);
+    assert!(
+        messages.iter().any(|m| m["text"] == "/compact"),
+        "expected compact_first to run /compact: {messages:?}"
+    );
+    assert_eq!(hub.resolve(&id).unwrap().rate_hold_strikes(), 6, "{k:?}");
+}
+
+/// When live `meta.usage` already carries a post-compaction `compactionDerived` count under
+/// 200K, resuming a held chat must not run `/compact` again even if the transcript tracker
+/// still reflects the pre-compaction context.
+#[tokio::test]
+async fn a_compacted_chat_with_compaction_derived_usage_does_not_recompact() {
+    let (hub, _c, id, reset, _home) = held_claude_chat(260_003).await;
+    hub.resolve(&id).unwrap().edit_meta_for_test(|m| {
+        m.usage = Some(json!({
+            "sessionUpdate": "usage_update",
+            "used": 15_450,
+            "size": 1_000_000,
+            "_meta": {"acpmux": {"compactionDerived": true}}
+        }));
+    });
+    let k = until(&hub, &id, |k| k.iter().filter(|k| *k == "turn_result").count() >= 2).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let started = of_kind(&hub, &id, "turn_started");
+    assert_eq!(started.len(), 2, "resumed directly without /compact: {k:?}");
+    assert!(started[1].at >= reset, "it started at the reset: {} < {reset}", started[1].at);
+    let messages = user_messages(&hub, &id);
+    assert!(!messages.iter().any(|m| m["text"] == "/compact"), "{messages:?}");
+}

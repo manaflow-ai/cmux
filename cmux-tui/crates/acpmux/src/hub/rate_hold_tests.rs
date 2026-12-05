@@ -27,3 +27,12 @@ fn the_park_line_says_how_to_go_on() {
              or the person's own prompt sends it on now."
     );
 }
+
+#[test]
+fn compaction_prompt_id_matches_only_compact_first_ids() {
+    assert!(Hub::is_compaction_prompt_id("p-cut~compact-1"));
+    assert!(Hub::is_compaction_prompt_id("p-cut~resume-2~compact-3"));
+    assert!(!Hub::is_compaction_prompt_id("my~compact-note"));
+    assert!(!Hub::is_compaction_prompt_id("~compact-1"));
+    assert!(!Hub::is_compaction_prompt_id("p-cut~compact-1~resume-1"));
+}
