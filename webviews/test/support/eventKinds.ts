@@ -6,8 +6,9 @@
 // (#69264), so the page drew a whole ended turn that never ended.
 
 /** A predicate over records for the `kinds` param of one `_acpmux/events` read. */
-export function eventKindsFilter(kinds: unknown): (record: { kind?: unknown }) => boolean {
+export function eventKindsFilter(kinds: unknown): (record: { dir?: unknown; kind?: unknown }) => boolean {
   if (!Array.isArray(kinds) || kinds.includes("transcript")) return () => true;
   const named = new Set(kinds.filter((kind): kind is string => typeof kind === "string"));
-  return (record) => typeof record.kind === "string" && named.has(record.kind);
+  return (record) =>
+    (named.has("mux") && record.dir === "mux") || (typeof record.kind === "string" && named.has(record.kind));
 }

@@ -14,7 +14,13 @@
 // showing the rendered appearance and the bare interactivity or whatever and then gradually loading
 // the rest in but still doing that asap"). Shared by the boot script and the bundle, so it imports
 // only modules that import nothing (attachParams.ts, initializeParams.ts).
-import { HOLD_ATTACH_CAPABILITY, OPEN_PAGE_BYTES, SETTLED_ATTACH_CAPABILITY, plainAttach } from "../attachParams";
+import {
+  FIRST_PAGE_BYTES,
+  FIRST_PAGE_RECORDS,
+  HOLD_ATTACH_CAPABILITY,
+  SETTLED_ATTACH_CAPABILITY,
+  plainAttach,
+} from "../attachParams";
 import { initializeParams } from "../initializeParams";
 
 /// The global the boot script sets: the early asks and whether the bundle took them.
@@ -228,7 +234,8 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
               // direct.ts `readerHere`: the page shows; the reader counts as here until two idle minutes pass.
               visible: typeof document === "undefined" || document.visibilityState !== "hidden",
               local: meta?.origin === "local",
-              maxBytes: OPEN_PAGE_BYTES,
+              maxBytes: FIRST_PAGE_BYTES,
+              limit: FIRST_PAGE_RECORDS,
             }) as unknown as Record<string, unknown>,
           });
         }

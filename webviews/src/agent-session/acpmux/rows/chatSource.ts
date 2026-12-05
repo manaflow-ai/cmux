@@ -65,9 +65,27 @@ export const KEPT_WINDOWS = 20;
 /// `SWITCH_HOLD_MS`); 6d's measurement of the first window sets the number.
 export const FIRST_WINDOW_MS = 1_500;
 
+export type ChatFreshness = {
+  createdAt?: unknown;
+  seq?: number;
+  turnCount?: number;
+};
+
+function freshnessStale(kept: ChatFreshness | undefined, now: ChatFreshness | undefined): boolean {
+  if (!kept || !now) return false;
+  if (typeof kept.createdAt === "number" && typeof now.createdAt === "number" && kept.createdAt !== now.createdAt)
+    return true;
+  // Detect both advances and journal rewinds.
+  if (kept.seq !== undefined && now.seq !== undefined && now.seq !== kept.seq) return true;
+  if (kept.turnCount !== undefined && now.turnCount !== undefined && now.turnCount !== kept.turnCount) return true;
+  return false;
+}
+
 export type ChatSourceHooks = {
   /// The page's context for a chat's adapter (adapter.ts `ChatRowsContext`).
   context(chat: string): ChatRowsContext;
+  /// Current listed freshness of `chat`, so a kept window is not flashed when the chat ran on while away.
+  freshness?(chat: string): ChatFreshness | undefined;
   /// The chat on screen has new rows: one call a batch.
   rows(chat: string): void;
   /// The chat on screen fell to v1 (`chat.rows.limit`, the host's sub ended): it attaches as v1.
@@ -85,7 +103,7 @@ type Shown = {
 };
 /// An open out: its answer is every choose of its chat's until it settles.
 type Opening = { chat: string; answer?: Promise<boolean> };
-type Kept = { snapshot: ChatRowsSnapshot; adapter: ChatAdapter; view?: AdaptedChat };
+type Kept = { snapshot: ChatRowsSnapshot; adapter: ChatAdapter; view?: AdaptedChat; freshness?: ChatFreshness };
 
 export class ChatSource {
   readonly host: ChatRowsHost;
@@ -156,11 +174,19 @@ export class ChatSource {
     return this.shown?.chat === chat;
   }
 
-  /// Draws the chat's kept window, if it has one: true when it did. The window stays its until the
-  /// store's first one, or until it falls to v1.
+  /// Draws the chat's kept window, if it has one and the chat has not moved on since: true when it did.
+  /// The window stays its until the store's first one, or until it falls to v1.
   drawKept(chat: string, capabilities: ReadonlySet<string> | undefined): boolean {
     const kept = this.kept.get(chat);
-    if (!kept || !this.asks(capabilities)) return false;
+    if (!kept || !this.asks(capabilities)) {
+      if (this.drawing?.chat === chat) this.drawing = undefined;
+      return false;
+    }
+    if (freshnessStale(kept.freshness, this.hooks.freshness?.(chat))) {
+      this.kept.delete(chat);
+      if (this.drawing?.chat === chat) this.drawing = undefined;
+      return false;
+    }
     this.drawing = { chat, kept };
     return true;
   }
@@ -314,6 +340,7 @@ export class ChatSource {
         bodies: new Map(),
       },
       adapter,
+      freshness: this.hooks.freshness?.(chat),
     });
     for (const old of this.kept.keys()) {
       if (this.kept.size <= KEPT_WINDOWS) break;

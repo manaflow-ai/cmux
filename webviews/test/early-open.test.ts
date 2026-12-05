@@ -14,7 +14,7 @@ import {
   EARLY_RPC_ID,
   askEarlyOpen,
 } from "../src/agent-session/acpmux/chatSnapshot/earlyOpen";
-import { OPEN_PAGE_BYTES, plainAttach } from "../src/agent-session/acpmux/attachParams";
+import { FIRST_PAGE_BYTES, FIRST_PAGE_RECORDS, plainAttach } from "../src/agent-session/acpmux/attachParams";
 import { initializeParams } from "../src/agent-session/acpmux/initializeParams";
 
 const scope = globalThis as Record<string, unknown>;
@@ -189,7 +189,13 @@ const request = (id: number, method: string, params: unknown) => JSON.stringify(
 /// What the boot reads as `visible` here (direct.ts `readerHere`).
 const shown = typeof document === "undefined" || document.visibilityState !== "hidden";
 const attachOf = (sessionId: string, visible = shown) =>
-  plainAttach(sessionId, { settled: false, visible, local: true, maxBytes: OPEN_PAGE_BYTES });
+  plainAttach(sessionId, {
+    settled: false,
+    visible,
+    local: true,
+    maxBytes: FIRST_PAGE_BYTES,
+    limit: FIRST_PAGE_RECORDS,
+  });
 const INIT = { protocolVersion: 1, _meta: { acpmux: { origin: "local" } } };
 
 /// The boot's requests sent and answered (initialize, the attach of "chat", its draft read), with a live
