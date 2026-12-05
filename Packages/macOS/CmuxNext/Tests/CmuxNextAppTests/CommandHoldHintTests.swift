@@ -25,7 +25,8 @@ struct CommandHoldHintTests {
         return tree
     }
 
-    /// One window, one pane with two tabs, its strip and sidebar laid out.
+    /// One window, one pane with two tabs, its strip and sidebar laid out (the sidebar list draws its
+    /// rows only after a reload, as in ShortcutHintScrollTests).
     private static func window() async throws -> WindowController {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
@@ -38,13 +39,19 @@ struct CommandHoldHintTests {
         store.apply(snapshot: tree())
         let controller = try #require(services.windows.openWindow(workspaces: ["cmd-hold-ws"], frame: CGRect(x: 200, y: 200, width: 1200, height: 760)))
         let hints = try #require(controller.shortcutHints)
+        let sidebar = controller.sidebar.container.sidebarView
         func tabChips() -> Int { hints.hints(held: [.control]).filter { $0.target?.hasPrefix("tab:") == true }.count }
-        for _ in 0..<300 where tabChips() < 2 {
+        func workspaceChips() -> Int { hints.hints(held: [.command]).filter { $0.target?.hasPrefix("workspace:") == true }.count }
+        for _ in 0..<300 where tabChips() < 2 || workspaceChips() < 1 {
             controller.root.layoutSubtreeIfNeeded()
             controller.workspaceContent?.contentView.layoutSubtreeIfNeeded()
+            sidebar.layoutSubtreeIfNeeded()
+            sidebar.list.reload(animated: false)
+            sidebar.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(tabChips() == 2, "a Control hold never showed the two tabs' chips: \(hints.hints(held: [.control]).map(\.text))")
+        try #require(workspaceChips() >= 1, "the sidebar never showed a row to put a chip on")
         return controller
     }
 
@@ -60,8 +67,9 @@ struct CommandHoldHintTests {
         let command = try Self.chips(controller, held: [.command], prefix: "tab:")
         #expect(command == control, "holding ⌘ shows \(command) on the tabs, not their ⌃ keys \(control)")
         let workspaces = try Self.chips(controller, held: [.command], prefix: "workspace:")
-        #expect(workspaces.first == Shortcut("1", modifiers: [.command]).displayString,
-                "holding ⌘ still shows the sidebar's own ⌘1: \(workspaces)")
+        // The sidebar keeps its own ⌘ digits (a Home row, when shown, takes ⌘1 first).
+        #expect(!workspaces.isEmpty && workspaces.allSatisfy { $0.hasPrefix("⌘") },
+                "holding ⌘ still shows the sidebar's own ⌘ digits: \(workspaces)")
     }
 
     /// The Control keys a Command hold adds never put a Ctrl-- chip on the titlebar's Back / Forward:
