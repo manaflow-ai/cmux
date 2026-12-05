@@ -350,6 +350,17 @@ pub const CAPABILITIES: &[Capability] = &[
         id: "machine-consent-v1",
         wire: &[method::MUX_MACHINE_CONSENT_SET, method::MUX_MACHINE_CONSENT_GET],
     },
+    // Another of the person's machines reads one folder here; a read no grant covers, or a call
+    // only the owner may allow, asks the person here as a card (`server/read_grant.rs`).
+    Capability {
+        id: "read-grants-v1",
+        wire: &[
+            method::MUX_READ_GRANTS_GET,
+            method::MUX_READ_GRANT_SET,
+            method::MUX_READ_GRANT_ANSWER,
+            method::MUX_READ_GRANT_REVOKE,
+        ],
+    },
     // Control and Screen switched from the owner's app on another machine, by a grant a key
     // pinned here signed (`cli/consent_grant.rs`).
     Capability {
