@@ -60,6 +60,10 @@ pub mod view;
 #[cfg(test)]
 mod host_group_tests;
 #[cfg(test)]
+mod machine_forget_tests;
+#[cfg(test)]
+mod unbounded_tests;
+#[cfg(test)]
 mod nested_group_tests;
 
 pub use doc::Doc;

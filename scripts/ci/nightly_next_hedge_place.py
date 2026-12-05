@@ -2,7 +2,7 @@
 """Place the hedge compile (nightly.yml nightly-next-hedge) on a signer Mac the build (nightly-next-one) did not take.
 
 Why: since cmux#70704 nightly-next-one takes any glaeda-trusted-next-signing runner (Leo, 2026-11-30: "just stop
-fuking only f***ing havbing one bottleneck"), while the hedge kept the pin pick-nightly-next-signer chose as "the
+only havbing one bottleneck"), while the hedge kept the pin pick-nightly-next-signer chose as "the
 OTHER signer Mac": other than a pick nightly-next-one no longer follows. Both jobs were created in the same second,
 so the hedge, a signal that never gates publishing, sometimes took the Mac the build needed:
 
