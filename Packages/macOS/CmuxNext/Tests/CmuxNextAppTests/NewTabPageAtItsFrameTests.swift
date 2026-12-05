@@ -134,6 +134,19 @@ struct NewTabPageAtItsFrameTests {
             + "strip height \(pane.view.stripHeight), kept is a New Tab page \(kept.map { $0.model.newTab != nil } ?? false), kept painted \(kept?.model.hasPainted ?? false)"
     }
 
+    /// The omnibar rows a cold page's picture lookup can read, for a picture row's log after its frame: the main screen's
+    /// backing scale (or none), the pane window's, the shown page's row on the main screen's pixels (what a page out of a
+    /// window measured before the lookup passed the host's scale: its fallback scale, 2 with no main screen), on the
+    /// window's pixels (the lookup's row now), its row in the window after install, and the stored look's row.
+    static func rowLine(_ pane: PaneController, stored: AgentPaneNewTabFrame.Look) -> String {
+        let host = pane.view.contentHost, size = host.bounds.size, page = pane.view.content as? AgentPaneView
+        let main = NSScreen.main?.backingScaleFactor, window = host.window?.backingScaleFactor
+        return "main screen scale \(main.map { "\($0)" } ?? "no main screen"), window scale \(window.map { "\($0)" } ?? "no window"), "
+            + "row on the main screen's pixels \(page.map { $0.newTabRow(in: size, scale: main ?? 2) } ?? -1), "
+            + "row on the window's pixels \(page.map { $0.newTabRow(in: size, scale: window) } ?? -1), "
+            + "row after install \(page.map { $0.newTabRow(in: size) } ?? -1), stored look row \(stored.row), page shown \(page != nil)"
+    }
+
     /// What the pane shows just before a picture row's Cmd-T, for a failure message: its content view, whether that is a
     /// New Tab page and has painted, and whether a picture (`launchImageView`) shows.
     static func contentState(_ pane: PaneController) -> (view: NSView?, words: String) {
@@ -280,6 +293,7 @@ struct NewTabPageAtItsFrameTests {
             let had = Set(pane.stripModel.tabs.map(\.id.rawValue)), sizeAtKey = host.bounds.size, before = Self.contentState(pane)
             try Self.cmdT(services, pane)
             await Self.frame(services)
+            print("row-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture-from-terminal: \(Self.rowLine(pane, stored: look))")
             try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
             #expect(new != nil, "the pane does not show the new tab at its frame")
@@ -316,6 +330,7 @@ struct NewTabPageAtItsFrameTests {
             let had = Set(pane.stripModel.tabs.map(\.id.rawValue)), keptBefore = pane.view.paintHold.kept, sizeAtKey = host.bounds.size, before = Self.contentState(pane)
             try Self.cmdT(services, pane)
             await Self.frame(services)
+            print("row-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture: \(Self.rowLine(pane, stored: look))")
             try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
             #expect(new != nil, "the pane does not show the new tab at its frame")
