@@ -41553,6 +41553,138 @@
         }
       }
     },
+    "agentPane.chatPerf.recent": {
+      "comment": "A composer-marks count that is not a whole number from 1 to the ring's size (`cmux app chat perf --recent --last`).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent must be a whole number from 1 to %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent は 1 から %lld までの整数にしてください"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يجب أن تكون قيمة recent عددًا صحيحًا من 1 إلى %lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent mora biti cijeli broj od 1 do %lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent skal være et helt tal fra 1 til %lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent muss eine ganze Zahl von 1 bis %lld sein"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent debe ser un número entero de 1 a %lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent doit être un nombre entier de 1 à %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent deve essere un numero intero da 1 a %lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent ត្រូវតែជាចំនួនគត់ពី 1 ដល់ %lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent는 1에서 %lld까지의 정수여야 합니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent må være et helt tall fra 1 til %lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent musi być liczbą całkowitą od 1 do %lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent deve ser um número inteiro de 1 a %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent должно быть целым числом от 1 до %lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง %lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent 1 ile %lld arasında bir tam sayı olmalıdır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent має бути цілим числом від 1 до %lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent phải là số nguyên từ 1 đến %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent 必须是 1 到 %lld 之间的整数"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recent 必須是 1 到 %lld 之間的整數"
+          }
+        }
+      }
+    },
     "agentPane.chatPerf.seconds": {
       "comment": "A capture length that is not a whole number of seconds from 1 to the maximum (`cmux app chat perf --seconds`).",
       "extractionState": "manual",

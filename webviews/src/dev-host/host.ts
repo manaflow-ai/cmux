@@ -254,6 +254,7 @@ export function devHostReply(host: DevHostParams, request: Request): DevHostRepl
     case "pane.clientReady":
     case "pane.renderRate":
     case "pane.inputEchoed":
+    case "pane.composerMark":
     case "pane.launchSettle":
     case "pane.tabRowTools":
     case "newTab.remember":

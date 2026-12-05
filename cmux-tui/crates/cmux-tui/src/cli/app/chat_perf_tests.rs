@@ -215,3 +215,66 @@ fn summary_lists_rerenders_and_sampled_layout_shifts() {
     let ja = human(&sampled, &crate::localization::catalog_for_locale("ja_JP.UTF-8").app_control);
     assert!(!ja.contains('{'), "{ja}");
 }
+
+fn marks() -> serde_json::Value {
+    json!({
+        "capacity": 500,
+        "recent": [
+            {"kind": "send", "ms": 30.0, "drawn": true, "count": 0, "bytes": 0, "via": "other", "send_enabled": false, "at_epoch_ms": 99_000.0},
+            {"kind": "send", "ms": 50.0, "drawn": true, "count": 0, "bytes": 0, "via": "other", "send_enabled": false, "at_epoch_ms": 98_000.0},
+            {"kind": "send", "ms": 5000.0, "drawn": false, "count": 0, "bytes": 0, "via": "other", "send_enabled": false, "at_epoch_ms": 97_000.0},
+            {"kind": "attach", "ms": 20.5, "drawn": true, "count": 2, "bytes": 4096, "via": "drop", "send_enabled": true, "at_epoch_ms": 96_000.0},
+            {"kind": "attach", "ms": 40.0, "drawn": true, "count": 1, "bytes": 10, "via": "paste", "send_enabled": false, "at_epoch_ms": 95_000.0}
+        ]
+    })
+}
+
+/// `--recent [--last N]` reads the composer marks with no tab; a tab, window or bad count is refused.
+#[test]
+fn app_chat_perf_recent_parses_with_no_tab() {
+    assert_eq!(
+        parse(&args(&["app", "chat", "perf", "--recent"])).unwrap().unwrap(),
+        AppCommand::ChatPerfRecent { params: json!({"recent": 50}) }
+    );
+    assert_eq!(
+        parse(&args(&["app", "chat", "perf", "--recent", "--last", "500"])).unwrap().unwrap(),
+        AppCommand::ChatPerfRecent { params: json!({"recent": 500}) }
+    );
+    for bad in [
+        &["app", "chat", "perf", "--recent", "--last", "0"][..],
+        &["app", "chat", "perf", "--recent", "--last", "501"],
+        &["app", "chat", "perf", "--recent", "--tab", "tab_1"],
+        &["app", "chat", "perf", "--recent", "--seconds", "5"],
+        &["app", "chat", "perf", "--recent", "--page-source"],
+        &["app", "chat", "perf", "--tab", "tab_1", "--last", "5"],
+    ] {
+        assert!(parse(&args(bad)).is_err(), "{bad:?} should be refused");
+    }
+}
+
+/// p50 and p95 are nearest-rank over the marks that drew; an undrawn one is counted apart.
+#[test]
+fn recent_summary_is_nearest_rank_over_drawn_marks() {
+    let summary = super::recent_summary(&marks());
+    assert_eq!(summary["send"]["count"], 3);
+    assert_eq!(summary["send"]["undrawn"], 1);
+    assert_eq!(summary["send"]["p50_ms"], 30.0);
+    assert_eq!(summary["send"]["p95_ms"], 50.0);
+    assert_eq!(summary["attach"]["p50_ms"], 20.5);
+    assert_eq!(summary["attach"]["p95_ms"], 40.0);
+    assert_eq!(summary["attach"]["send_enabled"], 1);
+}
+
+#[test]
+fn recent_human_prints_summary_rows_and_no_content() {
+    let text = super::recent_human(&marks(), 100_000.0, &english().app_control);
+    assert!(text.contains("p50 30 ms, p95 50 ms"), "{text}");
+    assert!(text.contains("Send enabled at once in 1"), "{text}");
+    assert!(text.contains("1 s ago  send    30 ms"), "{text}");
+    assert!(text.contains("2 files, 4096 bytes, by drop, Send enabled: yes"), "{text}");
+    assert!(text.contains("(never drew)"), "{text}");
+    let empty = super::recent_human(&json!({"recent": []}), 0.0, &english().app_control);
+    assert!(empty.contains("No composer marks yet"), "{empty}");
+    let old = super::recent_human(&json!({}), 0.0, &english().app_control);
+    assert!(old.contains("does not record composer marks"), "{old}");
+}

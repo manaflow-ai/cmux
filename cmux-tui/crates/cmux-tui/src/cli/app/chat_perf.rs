@@ -7,6 +7,14 @@
 //! capture's own frame loop (the display's rate); `owners` names the page code that asked for
 //! frames, frame-paced timers and animations meanwhile, by source file (webviews frameOwners.ts).
 //!
+//! `cmux app chat perf --recent [--last <1-500>]`: what the composer's real use cost, read from the
+//! app's ring of marks (ComposerMarkLog.swift) with `agent.chat.perf {"recent": N}`: for each typed
+//! send, the send action to the sent bubble's first drawn frame; for each file dropped, pasted or
+//! picked, the drop to the frame drawing its chip and whether Send was enabled in that frame. The
+//! page measures its own frames during real use, so no tab, no capture, no focus: nothing here
+//! drives or shows the app. Counts, sizes and timings only (never text or file names). The p50 and
+//! p95 per kind are computed here, over the marks that drew.
+//!
 //! `cmux app chat perf --page-source`: the app's count of how each chat page made since launch got
 //! its page (AgentPageSourceCounts.swift: the warm spare, a kept page, or a cold build and why), read
 //! with `agent.chat.perf {"page_source": true}`, and `pages`: the chat and New Tab pages built now,
@@ -27,6 +35,9 @@ use crate::localization::AppControlMessages;
 pub(super) const METHOD: &str = "agent.chat.perf";
 pub(super) const MAX_SECONDS: u64 = 60;
 pub(super) const DEFAULT_SECONDS: u64 = 5;
+/// `--recent`: marks printed by default, and the most the app keeps (ComposerMarkLog.capacity).
+const DEFAULT_RECENT: u64 = 50;
+const MAX_RECENT: u64 = 500;
 /// The app answers within the capture plus 15 s; the CLI waits a little longer.
 const MARGIN: Duration = Duration::from_secs(20);
 
@@ -36,8 +47,32 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     if rest.get(1).map(String::as_str) != Some("perf") {
         return Err(UsageError::new(messages.usage));
     }
-    let options =
-        Options::parse(rest.get(2..).unwrap_or_default(), &["tab", "seconds"], &["page-source"])?;
+    let options = Options::parse(
+        rest.get(2..).unwrap_or_default(),
+        &["tab", "seconds", "last"],
+        &["page-source", "recent"],
+    )?;
+    if options.flag("recent") {
+        // The marks are the app's, taken during real use: a tab, a window or the page-source read is a mistake.
+        if options.flag("page-source")
+            || options.value("tab").is_some()
+            || options.value("seconds").is_some()
+        {
+            return Err(UsageError::new(messages.usage));
+        }
+        let last = match options.value("last") {
+            None => DEFAULT_RECENT,
+            Some(value) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|last| (1..=MAX_RECENT).contains(last))
+                .ok_or_else(|| UsageError::new(messages.recent_last))?,
+        };
+        return Ok(AppCommand::ChatPerfRecent { params: json!({ "recent": last }) });
+    }
+    if options.value("last").is_some() {
+        return Err(UsageError::new(messages.usage));
+    }
     if options.flag("page-source") {
         // The counts are the app's, not a tab's, and nothing is sampled: a tab or a window is a mistake.
         if options.value("tab").is_some() || options.value("seconds").is_some() {
@@ -109,6 +144,163 @@ pub(super) fn run_page_source(global: &GlobalArgs, stream: &mut UnixStream, para
         }
         Err(error) => super::super::wire::print_local_error(&error, global.output, 3),
     }
+}
+
+/// Calls `agent.chat.perf {"recent": N}` and prints the marks with p50 and p95 per kind (`--json`: the
+/// app's marks and the same summary).
+pub(super) fn run_recent(global: &GlobalArgs, stream: &mut UnixStream, params: Value) -> i32 {
+    match super::wait::request(global, stream, METHOD, &params, Some(PAGE_SOURCE_TIMEOUT)) {
+        Ok(Ok(mut report)) => match global.output {
+            OutputMode::Human => {
+                print!(
+                    "{}",
+                    recent_human(&report, now_ms(), &crate::localization::catalog().app_control)
+                );
+                0
+            }
+            _ => {
+                let summary = recent_summary(&report);
+                if let Some(object) = report.as_object_mut() {
+                    object.insert("summary".into(), summary);
+                }
+                super::super::wire::print_local_success(&report, global.output)
+            }
+        },
+        Ok(Err(mut error)) => {
+            if super::error_code(&error) == Some("method_not_found") {
+                super::skew::annotate(stream, METHOD, &mut error);
+            }
+            super::super::wire::print_local_error(&error, global.output, 1)
+        }
+        Err(error) => super::super::wire::print_local_error(&error, global.output, 3),
+    }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1_000.0)
+}
+
+/// Nearest-rank percentile of an ascending list (0 when empty).
+fn percentile(sorted: &[f64], percent: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let rank = ((percent / 100.0) * sorted.len() as f64).ceil() as usize;
+    sorted[rank.clamp(1, sorted.len()) - 1]
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+/// Per kind (`send`, `attach`): how many marks, how many never drew, p50, p95 and max of those that
+/// drew, and for `attach` how many had Send enabled in the frame that drew the chip.
+pub(super) fn recent_summary(report: &Value) -> Value {
+    let marks = report["recent"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut out = serde_json::Map::new();
+    for kind in ["send", "attach"] {
+        let of_kind: Vec<&Value> = marks.iter().filter(|mark| mark["kind"] == kind).collect();
+        let mut times: Vec<f64> = of_kind
+            .iter()
+            .filter(|mark| mark["drawn"].as_bool().unwrap_or(true))
+            .filter_map(|mark| mark["ms"].as_f64())
+            .collect();
+        times.sort_by(f64::total_cmp);
+        let enabled = of_kind
+            .iter()
+            .filter(|mark| mark["drawn"].as_bool().unwrap_or(true) && mark["send_enabled"] == true)
+            .count();
+        out.insert(
+            kind.into(),
+            json!({
+                "count": of_kind.len(),
+                "undrawn": of_kind.len() - times.len(),
+                "p50_ms": round1(percentile(&times, 50.0)),
+                "p95_ms": round1(percentile(&times, 95.0)),
+                "max_ms": round1(times.last().copied().unwrap_or(0.0)),
+                "send_enabled": enabled,
+            }),
+        );
+    }
+    Value::Object(out)
+}
+
+/// The summary `cmux app chat perf --recent` prints without `--json`: p50 and p95 per kind, then the
+/// marks, oldest first. `now` is the epoch ms the marks' ages count from.
+pub(super) fn recent_human(report: &Value, now: f64, catalog: &AppControlMessages) -> String {
+    let messages = &catalog.chat_perf;
+    let mut out = String::new();
+    let Some(marks) = report["recent"].as_array() else {
+        let _ = writeln!(out, "{}", messages.recent_unsupported);
+        return out;
+    };
+    if marks.is_empty() {
+        let _ = writeln!(out, "{}", messages.recent_none);
+        return out;
+    }
+    let summary = recent_summary(report);
+    let _ = writeln!(
+        out,
+        "{}",
+        fill(
+            messages.recent_header,
+            &[("count", marks.len().to_string()), ("capacity", number(report, &["capacity"]))],
+        )
+    );
+    for kind in ["send", "attach"] {
+        let line = &summary[kind];
+        if line["count"].as_u64() == Some(0) {
+            continue;
+        }
+        let template = if kind == "send" {
+            messages.recent_summary_send
+        } else {
+            messages.recent_summary_attach
+        };
+        let _ = writeln!(
+            out,
+            "{}",
+            fill(
+                template,
+                &[
+                    ("count", number(line, &["count"])),
+                    ("undrawn", number(line, &["undrawn"])),
+                    ("p50", number(line, &["p50_ms"])),
+                    ("p95", number(line, &["p95_ms"])),
+                    ("max", number(line, &["max_ms"])),
+                    ("enabled", number(line, &["send_enabled"])),
+                ],
+            )
+        );
+    }
+    for mark in marks {
+        let template = if mark["kind"] == "send" {
+            messages.recent_row_send
+        } else {
+            messages.recent_row_attach
+        };
+        let ago = mark["at_epoch_ms"].as_f64().map_or(0.0, |at| ((now - at) / 1_000.0).max(0.0));
+        let yes_no =
+            if mark["send_enabled"] == true { messages.recent_yes } else { messages.recent_no };
+        let mut row = fill(
+            template,
+            &[
+                ("ago", format!("{ago:.0}")),
+                ("ms", number(mark, &["ms"])),
+                ("count", number(mark, &["count"])),
+                ("bytes", number(mark, &["bytes"])),
+                ("via", number(mark, &["via"])),
+                ("enabled", yes_no.to_owned()),
+            ],
+        );
+        if mark["drawn"] == false {
+            row.push_str(messages.recent_undrawn);
+        }
+        let _ = writeln!(out, "{row}");
+    }
+    out
 }
 
 /// `reason count, reason count` from a `{reason: count}` map, the largest first (then by name), or

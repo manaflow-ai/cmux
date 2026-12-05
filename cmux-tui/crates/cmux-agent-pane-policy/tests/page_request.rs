@@ -96,6 +96,21 @@ fn pane_flags_and_numbers() {
         json!({"case": "inputEchoed", "epochMs": 1500.0})
     );
     refused("pane.inputEchoed", json!({}));
+    // The composer's marks: timings and counts only; a name or text in the params is never read.
+    assert_eq!(
+        ask(
+            "pane.composerMark",
+            json!({"kind": "attach", "ms": 21.5, "drawn": true, "count": 2, "bytes": 4096, "via": "drop", "sendEnabled": true, "name": "secret.png"})
+        ),
+        json!({"case": "composerMark", "kind": "attach", "ms": 21.5, "drawn": true, "count": 2.0, "bytes": 4096.0, "via": "drop", "sendEnabled": true})
+    );
+    assert_eq!(
+        ask("pane.composerMark", json!({"kind": "send", "ms": 12})),
+        json!({"case": "composerMark", "kind": "send", "ms": 12.0, "drawn": true, "count": 0.0, "bytes": 0.0, "via": "other", "sendEnabled": false})
+    );
+    refused("pane.composerMark", json!({"kind": "other", "ms": 1}));
+    refused("pane.composerMark", json!({"kind": "send", "ms": -1}));
+    refused("pane.composerMark", json!({"kind": "send"}));
     assert_eq!(
         ask("pane.launchSettle", json!({"settledEpochMs": 10, "maxMovePx": 2.5, "shifts": 3.9})),
         json!({"case": "launchSettle", "epochMs": 10.0, "maxMovePx": 2.5, "element": "other", "shifts": 3})
