@@ -92,7 +92,7 @@ fn legacy_pin_in_group(doc: &mut Doc, id: &str) {
 
 #[test]
 fn pin_in_a_group_moves_the_workspace_to_the_pinned_band() {
-    // Leo 2026-11-23 (ask-b5d3e0efb6): "these aren't pinned. they're in a fucking group".
+    // Leo 2026-11-23 (ask-b5d3e0efb6): "these aren't pinned. they're in a group".
     let mut doc = fixture();
     run(&mut doc, vec![Op::Pin { items: vec![item_id("w3")] }]);
     let item = doc.item(&item_id("w3")).unwrap();
