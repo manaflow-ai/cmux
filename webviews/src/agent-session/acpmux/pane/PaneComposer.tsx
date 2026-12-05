@@ -50,7 +50,7 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
 import { AutoResumeNotice } from "../AutoResumeNotice";
-import { MoveDock, AutoSizeDock } from "../place/PlaceMounts";
+import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
 import { RulesNotice } from "../RulesNotice";
 import { composerShell, shellContextAttachments, type ShellRuns } from "../shell/shellRuns";
@@ -885,14 +885,8 @@ export function drawPaneComposer({
             {!showNewTab && <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />}
             {!showNewTab && !quick && (
               <>
-                <MoveDock
-                  session={snapshot.sessionId}
-                  say={notices.transient}
-                  claims={held("move.claims", () => ({
-                    queued: snapshot.queue.length,
-                    hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-                  }))}
-                />
+                {/* No move card over the composer: a move's state shows in Session Info only (SessionInfoCloud).
+                    Leo, 2026-12-04: "let's have only the context menu selection thing and put it in session info only". */}
                 <AutoSizeDock say={notices.transient} />
               </>
             )}
@@ -1082,6 +1076,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1112,6 +1107,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1357,7 +1353,7 @@ export function drawPaneComposer({
               // A held pick of another harness's model (forkHold.ts; Leo 2026-11-06: "it should only
               // need to necessarily fork when you enter a message on that new model"; Leo 2026-11-11:
               // "it should just be able to seamlesly within the same pane do stuff and stop asking so
-              // much bullshit"): this message forks the chat onto that harness and model in this pane and goes to
+              // much nonsense"): this message forks the chat onto that harness and model in this pane and goes to
               // the fork with attachments (`chat.switchModel`). If the fork or send fails, the composer keeps the
               // message and the pick.
               if (snapshot.sessionId && surfaceRef.current !== "quick") {

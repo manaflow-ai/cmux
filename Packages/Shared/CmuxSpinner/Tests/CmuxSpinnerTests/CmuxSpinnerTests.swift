@@ -63,8 +63,8 @@ import Testing
             #expect(animation.repeatCount == .infinity)
             #expect(animation.duration > 0 && animation.duration <= CmuxSpinnerPeriod().seconds)
         }
-        // The arc and the classic arc turn once per period; the spokes step; dots and chevron don't turn.
-        #expect((running[CmuxSpinnerLayer.turnKey] != nil) == (style == .arc || style == .classic))
+        // The classic arc turns once per period; the spokes step; dots and chevron don't turn.
+        #expect((running[CmuxSpinnerLayer.turnKey] != nil) == (style == .classic))
         layer.animate(false)
         #expect(!layer.isTurning)
     }
@@ -88,25 +88,13 @@ import Testing
     /// Changing the style while it moves keeps it moving, in the new style.
     @Test func styleChangeKeepsMoving() {
         let layer = CmuxSpinnerLayer()
-        layer.spinnerStyle = .arc
+        layer.spinnerStyle = .classic
         layer.animate(true)
+        #expect(Self.animations(in: layer)[CmuxSpinnerLayer.turnKey] != nil)
         layer.spinnerStyle = .dots
         let running = Self.animations(in: layer)
         #expect(running["cmux.spinner.dots"] != nil)
         #expect(running[CmuxSpinnerLayer.turnKey] == nil)
-    }
-
-    /// The arc's head and tail each run one lap per cycle on the two-lap path, so the loop's seam
-    /// draws the same arc it began with: no jump.
-    @Test func arcLoopHasNoSeam() throws {
-        let loop = CmuxSpinnerLayer.loop(style: .arc, period: CmuxSpinnerPeriod())
-        let group = try #require(loop.first { $0.1 == "cmux.spinner.arc" }?.2 as? CAAnimationGroup)
-        let frames = try #require(group.animations as? [CAKeyframeAnimation])
-        let head = try #require(frames.first { $0.keyPath == "strokeEnd" }?.values as? [Double])
-        let tail = try #require(frames.first { $0.keyPath == "strokeStart" }?.values as? [Double])
-        #expect(abs((head.last! - head.first!) - 0.5) < 1e-9)
-        #expect(abs((tail.last! - tail.first!) - 0.5) < 1e-9)
-        #expect(head.max()! <= 1)
     }
 
     /// The spokes step a spoke at a time, a turn a second, clockwise, as UIActivityIndicatorView and
@@ -159,23 +147,27 @@ import Testing
 
 @Suite struct CmuxSpinnerStyleTests {
     /// Each role's style on the phone (the usage rule), and the classic arc for every role on the Mac.
+    /// On the phone: spokes everywhere but an agent at work, which draws dots (Aziz, 2026-12-04: the
+    /// arc is "too heavy"; the button and connecting roles moved from it to spokes).
     @Test func eachRoleHasItsStyle() {
         #if os(macOS)
         #expect(CmuxSpinnerRole.allCases.allSatisfy { $0.standard == .classic })
         #else
         #expect(CmuxSpinnerRole.page.standard == .spokes)
         #expect(CmuxSpinnerRole.inline.standard == .spokes)
-        #expect(CmuxSpinnerRole.button.standard == .arc)
+        #expect(CmuxSpinnerRole.button.standard == .spokes)
         #expect(CmuxSpinnerRole.thinking.standard == .dots)
-        #expect(CmuxSpinnerRole.connecting.standard == .arc)
+        #expect(CmuxSpinnerRole.connecting.standard == .spokes)
+        #expect(CmuxSpinnerRole.allCases.allSatisfy { [.spokes, .dots].contains($0.standard) })
         #endif
     }
 
     /// `ui.spinner` naming a style wins for every role; `auto`, nothing or an unknown value leaves
     /// each role to its own switch, and an unknown role value to the role's standard.
     @Test func resolveOrder() {
-        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: "dots", roleValue: "arc") == .dots)
-        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: "auto", roleValue: "arc") == .arc)
+        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: "dots", roleValue: "classic") == .dots)
+        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: "auto", roleValue: "dots") == .dots)
+        #expect(CmuxSpinnerStyle.resolve(role: .button, everywhere: nil, roleValue: "classic") == .classic)
         #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: nil, roleValue: "chevron") == .chevron)
         #expect(CmuxSpinnerStyle.resolve(role: .thinking, everywhere: "nope", roleValue: nil) == CmuxSpinnerRole.thinking.standard)
         #expect(CmuxSpinnerStyle.resolve(role: .button, everywhere: nil, roleValue: "nope") == CmuxSpinnerRole.button.standard)
