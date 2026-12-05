@@ -14,7 +14,8 @@ import Foundation
 ///   (a `term_…` id, as `terminal.input` names it; without it, the focused terminal of the front
 ///   window). Only a terminal a window shows draws them. `text` (1-12 characters, one line) draws a
 ///   value beside the cursor, such as a combo count, that rises and fades; each app has one value
-///   per window, so the next call with `text` replaces it and a counter reads as one number.
+///   per window, so the next call with `text` replaces it and a counter reads as one number. It
+///   shares the sparks rate: a call the rate refuses does not change the value.
 /// - `effect.shake {intensity?}`: nudges the front window's content (sidebar and title bar too)
 ///   a few points and back, about a quarter of a second, only while cmux is the active app.
 ///
@@ -117,12 +118,12 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     /// The most characters `effect.sparks` `text` draws: a count or a short word, never a sentence.
     static let textLimit = 12
 
-    /// The `text` to draw beside the cursor (1 to ``textLimit`` characters, no line breaks or other
-    /// control characters), or nil when the call names none.
+    /// The `text` to draw beside the cursor (1 to ``textLimit`` characters, no line or paragraph
+    /// breaks and no control characters; emoji joiners are fine), or nil when the call names none.
     static func text(_ request: AppHostCapabilityRequest) throws(AppHostCapabilityError) -> String? {
         guard let value = request.params["text"], value != .null else { return nil }
         guard let text = value.stringValue, (1...textLimit).contains(text.count),
-              !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+              !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0) }) else {
             throw AppHostCapabilityError(code: "invalid_params", message: "effect.sparks text is 1 to \(textLimit) characters on one line")
         }
         return text
@@ -252,17 +253,18 @@ enum EffectRenderer {
     /// The layer name of `app`'s value beside the cursor (`effect.sparks` `text`).
     static func labelName(_ app: String) -> String { "cmux.effect.label.\(app)" }
     private static let labelEnd = "cmux.effect.label.end"
+    private static let labelGeneration = "cmux.effect.label.generation"
     static let labelFontSize: CGFloat = 13
-    /// How long a value stays: held, then faded over the last half.
-    static let labelLife: CFTimeInterval = 0.9
 
     /// Draws `text` beside the cursor at `point` of `host` (above and to the right, clear of the
-    /// typed text) and starts its rise and fade. `app` has one value per host: a later call sets the
-    /// text of the same layer and starts its fade again, so a counter never stacks copies. The layer
-    /// leaves when its last fade has run its length (a fade a newer call replaced ends early and
-    /// leaves it). False when `host` has no layer.
+    /// typed text) and starts its rise and fade (``MotionGate/effectValueAnimation(rise:)``). `app`
+    /// has one value per host: a later call sets the text of the same layer and starts its fade
+    /// again, so a counter never stacks copies. The layer leaves when the newest fade has run its
+    /// length; a fade a newer call replaced ends early and leaves it. False when `host` has no layer
+    /// or the motion settings stop it.
     static func label(_ text: String, in host: NSView, at point: CGPoint, color: UInt32?, app: String) -> Bool {
-        guard let root = host.layer else { return false }
+        let up: CGFloat = host.isFlipped ? -1 : 1
+        guard let root = host.layer, let life = Motion.appScenes.effectValueAnimation(rise: 10 * up) else { return false }
         let name = labelName(app)
         let layer: CATextLayer
         if let existing = root.sublayers?.first(where: { $0.name == name }) as? CATextLayer {
@@ -283,8 +285,8 @@ enum EffectRenderer {
                     blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
         } ?? AppSceneParticlesNSView.defaultColors(.embers).first
         let size = (text as NSString).size(withAttributes: [.font: font])
-        let up: CGFloat = host.isFlipped ? -1 : 1
-        let end = CACurrentMediaTime() + labelLife
+        let end = CACurrentMediaTime() + life.duration
+        let generation = ((layer.value(forKey: labelGeneration) as? Int) ?? 0) + 1
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -292,24 +294,18 @@ enum EffectRenderer {
         layer.font = font
         layer.fontSize = labelFontSize
         layer.foregroundColor = fill
-        layer.contentsScale = host.window?.backingScaleFactor ?? 2
+        layer.contentsScale = host.window?.backingScaleFactor ?? root.contentsScale
         let width = ceil(size.width) + 2, height = ceil(size.height)
         layer.frame = CGRect(x: point.x + 6, y: up > 0 ? point.y + 4 : point.y - 4 - height, width: width, height: height)
         layer.opacity = 0
         layer.setValue(end, forKey: labelEnd)
+        layer.setValue(generation, forKey: labelGeneration)
         layer.removeAnimation(forKey: "effect.label")
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [1, 1, 0]
-        fade.keyTimes = [0, 0.5, 1]
-        let rise = CABasicAnimation(keyPath: "position.y")
-        rise.fromValue = 0
-        rise.toValue = 10 * up
-        rise.isAdditive = true
-        let life = CAAnimationGroup()
-        life.animations = [fade, rise]
-        life.duration = labelLife
+        // Only the newest fade removes the layer, and only once it has run: a replaced fade ends
+        // early, and so does a commit with no render server behind it (a host outside any window).
         CATransaction.setMainCompletion { [weak layer] in
-            guard let layer, let last = layer.value(forKey: labelEnd) as? CFTimeInterval,
+            guard let layer, layer.value(forKey: labelGeneration) as? Int == generation,
+                  let last = layer.value(forKey: labelEnd) as? CFTimeInterval,
                   CACurrentMediaTime() >= last - 0.05 else { return }
             layer.removeFromSuperlayer()
         }

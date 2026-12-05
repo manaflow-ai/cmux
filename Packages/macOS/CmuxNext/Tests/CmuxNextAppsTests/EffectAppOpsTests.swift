@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextApps
+import CmuxNextDesign
 import Foundation
 import Testing
 
@@ -82,6 +83,7 @@ struct EffectAppOpsTests {
             ("effect.sparks", ["text": ""]),
             ("effect.sparks", ["text": "1234567890123"]),
             ("effect.sparks", ["text": "x\n2"]),
+            ("effect.sparks", ["text": "x\u{2028}2"]),
             ("effect.sparks", ["text": 12]),
             ("effect.shake", ["intensity": 1.5]),
         ]
@@ -116,6 +118,10 @@ struct EffectAppOpsTests {
     /// cursor but not draw a value there (a combo count). `text` draws it beside the cursor, and a
     /// counter that updates with each keystroke reads as one value: the next call replaces it.
     @Test func sparksTextDrawsOneValueBesideTheCursorThatTheNextCallReplaces() async throws {
+        // The value's rise and fade follow the app-scene loop gate; pin Reduce Motion off (some CI
+        // Macs have it on), as ReduceMotionLoopTests does.
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
         let host = Host()
         let cursor = CGPoint(x: 50, y: 60)
         let ops = EffectAppOps(
