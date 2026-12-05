@@ -18,8 +18,9 @@ use super::grants::Grant;
 use super::host::{Exit, HostProcess};
 use super::mirror::Origin;
 use super::supervisor::{
-    ApiError, Host, HostKey, HostState, Inner, MAX_CRASHES, Mount, MountKey, Out, Supervisor,
+    ApiError, HostKey, HostState, Inner, MAX_CRASHES, Mount, MountKey, Out, Responder, Supervisor,
 };
+use super::timer::TimerId;
 use crate::backoff::Backoff;
 use cmux_json::JsonSet as _;
 
@@ -374,6 +375,7 @@ impl Supervisor {
         host.state = HostState::Starting;
         host.grant = grant;
         host.subs.clear();
+        host.streams.clear();
         host.ready_at = None;
         host.inflight = 0;
         host.print = print;
@@ -449,6 +451,7 @@ impl Supervisor {
             || !host.runs.is_empty()
             || !host.queued_runs.is_empty()
             || host.inflight > 0
+            || !host.streams.is_empty()
             || host.idle.is_some()
         {
             return vec![];
@@ -479,6 +482,7 @@ impl Supervisor {
             && !busy
             && host.runs.is_empty()
             && host.inflight == 0
+            && host.streams.is_empty()
         {
             self.stop_host_locked(&mut inner, key);
         }
@@ -529,6 +533,7 @@ impl Supervisor {
         outs.extend(self.cancel_page_calls_locked(inner, Some(app), reason));
         if let Some(host) = inner.hosts.get_mut(&key) {
             host.grant = Grant { revoked: true, ..Grant::default() };
+            host.streams.clear();
             outs.extend(host.queued_runs.drain(..).map(|run| run.refuse("apps.disabled", reason)));
             for (_, respond) in host.runs.drain() {
                 outs.push(Out::Respond(respond, Err(ApiError::new("apps.disabled", reason))));
@@ -548,6 +553,8 @@ impl Supervisor {
         let mut outs = self.cancel_page_calls_locked(inner, Some(app), "grants_changed");
         let Some(host) = inner.hosts.get_mut(&key) else { return outs };
         host.grant = grant;
+        // A stream opened under the old grant does not outlive it.
+        host.streams.clear();
         if let Some(timer) = host.idle.take() {
             self.timers.cancel(timer);
         }
@@ -634,10 +641,16 @@ impl Supervisor {
                 vec![]
             }
             FromHost::Unsubscribe { sub } => {
-                inner.hosts.get_mut(key).expect("host").subs.remove(&sub);
+                let host = inner.hosts.get_mut(key).expect("host");
+                host.subs.remove(&sub);
+                host.streams.remove(&sub);
                 // An `onEvent` host with no subscription left may idle out.
                 self.idle_check_locked(inner, key)
             }
+            FromHost::Open { cb, sub, name, params, options } => {
+                self.open_stream_locked(inner, key, cb, sub, name, params, options)
+            }
+            FromHost::Consumed { sub } => Self::stream_consumed_locked(inner, key, sub),
             FromHost::Log { level, message } => self.log_locked(inner, &key.app, &level, message),
             FromHost::State { values } => {
                 // The host caps it; checked again because the VM is untrusted.
@@ -751,6 +764,7 @@ impl Supervisor {
                 return;
             };
             host.process = None;
+            host.streams.clear();
             self.signals_host_gone(key);
             if let Some(timer) = host.idle.take() {
                 self.timers.cancel(timer);
@@ -899,6 +913,44 @@ impl Supervisor {
     }
 }
 
+/// One app's host record: its current process and what that process holds.
+pub(super) struct Host {
+    pub generation: u64,
+    pub process: Option<Arc<HostProcess>>,
+    pub state: HostState,
+    pub grant: Grant,
+    pub subs: HashMap<u64, String>,
+    pub runs: HashMap<u64, Responder>,
+    /// The gesture token of each run that has one, revoked at its `done`.
+    pub run_gestures: HashMap<u64, String>,
+    /// Unsent runs for the replacement, separate from the outgoing process's responders.
+    pub queued_runs: Vec<super::runs::PendingRun>,
+    pub next_cb: u64,
+    pub idle: Option<TimerId>,
+    pub backoff: Backoff,
+    pub crashes: u32,
+    /// When the current process answered `ready`; a crash after a long
+    /// healthy run starts the backoff over.
+    pub ready_at: Option<Instant>,
+    /// App calls being worked on (at most the VM's 64; the supervisor checks
+    /// again because the VM is untrusted).
+    pub inflight: usize,
+    /// A local app's folder fingerprint when this process loaded it: a
+    /// mount without an error keeps those files as the last good version
+    /// (`rollback.rs`). `None` for other apps.
+    pub print: Option<u64>,
+    /// Kept up by the manifest's `activation` (`activation.rs`): stopped
+    /// when the app may no longer run in the background.
+    pub background: bool,
+    /// The last `state` the host sent (`cmux.state`), in memory only. A
+    /// restart of this record (a local reload, a grant change) hands it to
+    /// the next host's `init`; a crash drops it, and it goes with the record
+    /// when the app stops, is removed or idles out.
+    pub kept_state: Option<Value>,
+    /// Streams the app opened (`streams.rs`), by sub; dropping one closes it.
+    pub streams: HashMap<u64, super::streams::OpenStream>,
+}
+
 pub(super) fn new_host() -> Host {
     Host {
         generation: 0,
@@ -918,6 +970,7 @@ pub(super) fn new_host() -> Host {
         print: None,
         background: false,
         kept_state: None,
+        streams: HashMap::new(),
     }
 }
 

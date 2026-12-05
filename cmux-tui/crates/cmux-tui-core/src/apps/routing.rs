@@ -174,6 +174,28 @@ impl OpRouter for MuxRouter {
         .map(|_| ())
         .map_err(|refusal| super::supervisor::ApiError::new("apps.setting", refusal.to_string()))
     }
+
+    /// The one stream op apps may open (`streams.rs`): a watching `terminal.attach`.
+    fn open_stream(
+        &self,
+        app: &str,
+        op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        let mux = self
+            .mux
+            .upgrade()
+            .ok_or_else(|| error("operation.failed", "the daemon is shutting down"))?;
+        match op {
+            "terminal.attach" => {
+                crate::server::resource_attach::app_terminal_attach::open_app_terminal_attach(
+                    &mux, app, params, sink,
+                )
+            }
+            _ => Err(error("operation.unsupported", format!("{op} cannot stream to apps"))),
+        }
+    }
 }
 
 /// The first App Store chat read (scope `agent_chat:read`), kept for the apps and templates

@@ -1196,7 +1196,7 @@ impl State {
             self.continued = Some(Continued { prompt, notice: end.clone() });
         }
         self.stopping = false;
-        out.row(&end);
+        out.row(&user::ended(end, status, self.group.as_ref()));
         if !status.is_empty()
             && let Some(group) = &mut self.group
             && group.field("status", status)

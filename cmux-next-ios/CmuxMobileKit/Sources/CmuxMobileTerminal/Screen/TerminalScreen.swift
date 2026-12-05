@@ -25,12 +25,7 @@ public struct TerminalScreen: View {
         TerminalControllerView(model: model)
             .ignoresSafeArea()
             .background(Color.black)
-            .overlay {
-                if !model.connectionState.isAttached {
-                    TerminalConnectingView(lastFrame: model.coldFrame, showsPlaceholder: !model.connectionState.keepsWarmFrame)
-                        .transition(.opacity)
-                }
-            }
+            // Not attached: the controller draws the page's cover under its dock (`TerminalPageCover`).
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {

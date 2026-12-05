@@ -797,6 +797,7 @@ fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
 const FAKE_AGENT_CLI: &str = r#"#!/usr/bin/env python3
 import os, subprocess, sys, time
 hook = os.environ["CMUX_TUI_HOOK"]
+# Words after the sixth are the flags the CLI was started with: unused.
 source, start, end, start_payload, end_payload, go = sys.argv[1:7]
 subprocess.run([hook, source, start], input=start_payload.encode(), stdout=subprocess.DEVNULL)
 print("cli-started", flush=True)
@@ -951,3 +952,6 @@ fn a_cursor_session_is_in_the_ledger_and_resumes_with_cursor_agent_resume() {
         &["cursor-agent", "--resume", "cur-0d1e2f3a"],
     );
 }
+
+#[path = "program_resume_model.rs"]
+mod model;
