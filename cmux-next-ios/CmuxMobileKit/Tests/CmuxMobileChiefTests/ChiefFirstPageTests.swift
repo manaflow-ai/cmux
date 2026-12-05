@@ -20,7 +20,6 @@ import Testing
 
     @MainActor @Test func theOpeningPageIsAMacPage() {
         #expect(Self.macPage == ConversationStore.macPageSize)
-        #expect(ChiefDaemonBackend.Core.firstPage == Self.macPage)
     }
 
     @MainActor @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {

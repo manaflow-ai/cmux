@@ -1134,8 +1134,12 @@ extension LiveCoordinator {
                 Task { await MacHomeFeed.shared.connect(link: link, macID: macID) }
             }
             let conversations = (object?["data"] as? [String: Any])?["conversations"] as? [[String: Any]] ?? []
-            // The list read here names Chief, so the backend does not read it again (one round trip fewer).
-            guard let chiefConversation = ChiefDaemonBackend.chiefConversation(in: conversations) else {
+            let identity = ChiefIdentity.standard
+            let hasChief = conversations.contains { summary in
+                let ids = (summary["participants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+                return ids.contains(identity.chiefID) && ids.contains(identity.meID)
+            }
+            guard hasChief else {
                 await channel.close(code: "eof", reason: "chief not started")
                 offline(ChiefDaemonBackend.notStarted)
                 return
@@ -1148,7 +1152,7 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
+            session.use(ChiefDaemonBackend(client: client))
             chiefLive = true
             chiefStatus = nil
         } catch {
