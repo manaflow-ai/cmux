@@ -89,6 +89,13 @@ public struct TelemetryRecord: Sendable, Equatable, Codable {
     public var windowMs: Int?
     public var fields: [String: Field]
 
+    /// The wire and outbox names (OBSERVABILITY.md "Wire"): `window_ms`, the rest as declared.
+    enum CodingKeys: String, CodingKey {
+        case id, kind, at
+        case windowMs = "window_ms"
+        case fields
+    }
+
     public init(id: UUID = UUID(), kind: Kind, at: Date = Date(), windowMs: Int? = nil, fields: [String: Field] = [:]) {
         self.id = id
         self.kind = kind
