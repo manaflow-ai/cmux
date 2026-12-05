@@ -110,3 +110,19 @@ fn a_chat_clear_ended_is_never_picked_again() {
     let none = still_listed(&sessions, &[]);
     assert_eq!(pick_idle(&mut rng, &closed_or_busy(&[false; 3], &none)), None);
 }
+
+/// `run --churn` opens each new seat past every index given before, a retired one's too, so a
+/// name is never given twice in one run.
+#[test]
+fn a_churned_seat_never_takes_a_retired_seats_index() {
+    let mut made = seats(5, 3, 1);
+    assert_eq!(next_index(&made, 0), 5);
+    // The highest is retired: the floor churn saved keeps its index given out.
+    made.retain(|s| s.index != 4);
+    assert_eq!(next_index(&made, 5), 5);
+    assert_eq!(next_index(&[], 7), 7);
+    let fresh = seat_at(5, 3, "k".into());
+    assert_eq!((fresh.index, fresh.key.as_str(), fresh.session.as_deref()), (5, "k", None));
+    let seeded = seats(6, 3, 1).remove(5);
+    assert_eq!(fresh, Seat { key: "k".into(), ..seeded }, "named as a seed names it");
+}
