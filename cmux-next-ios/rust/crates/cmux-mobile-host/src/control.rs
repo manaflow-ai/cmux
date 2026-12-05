@@ -34,6 +34,11 @@
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
 //!
+//! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
+//!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
+//!   answers): a phone's `daemon` channel waits for `ready` and hears each step
+//!   (`daemon_ready.rs`). An app that never sends it is ready from the start.
+//!
 //! End of stdin means the app is gone: the process exits.
 //!
 //! stdout carries one JSON event per line for the app (logs go to stderr);
@@ -335,6 +340,9 @@ pub enum Inbound {
         request: u64,
         reason: String,
     },
+    /// The app's own cmux-tui daemon: starting, restoring or ready (`daemon_ready.rs`). An app
+    /// that never sends it is ready from the start.
+    Daemon(crate::daemon_ready::Readiness),
 }
 
 impl Inbound {
@@ -609,6 +617,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::SurfaceFailed { request, reason }) => surfaces.answer(request, Err(reason)),
                 Some(Inbound::SurfaceGone { tab }) => surfaces.gone(&tab),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
+                Some(Inbound::Daemon(readiness)) => crate::daemon_ready::set(readiness),
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));
@@ -763,6 +772,17 @@ mod tests {
             Some(Inbound::BrowserGone { tab: "s4".into() })
         );
         assert_eq!(Inbound::parse(r#"{"type":"network_changed"}"#), Some(Inbound::NetworkChanged));
+        assert_eq!(
+            Inbound::parse(r#"{"type":"daemon","state":"restoring","waited_ms":5000}"#),
+            Some(Inbound::Daemon(crate::daemon_ready::Readiness {
+                state: crate::daemon_ready::State::Restoring,
+                waited_ms: Some(5000),
+            }))
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"daemon","state":"ready"}"#),
+            Some(Inbound::Daemon(crate::daemon_ready::Readiness::default()))
+        );
         assert_eq!(
             Inbound::parse(
                 r#"{"type":"cloud_links","request":7,"links":[{"machine_id":"m","team_id":"t","name":"Cloud","socket":"/tmp/s","owner":true}]}"#
