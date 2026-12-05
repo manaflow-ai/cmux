@@ -96,6 +96,18 @@ fn a_pause_asks_again_only_while_indeterminate_and_within_its_attempts() {
 }
 
 #[test]
+fn a_start_still_indeterminate_after_its_tries_is_pending_not_failed() {
+    assert!(power_pending(START_OP, INDETERMINATE), "the start is still on its way");
+    assert!(
+        !power_pending("cloud.machine.pause", INDETERMINATE),
+        "a pause's answer frees the active slot: it stays a failure"
+    );
+    for code in ["cloud.quota.exceeded", "cmux.cloud.not_paused", "cmux.cloud.failed", ""] {
+        assert!(!power_pending(START_OP, code), "a refused start is a failure: {code}");
+    }
+}
+
+#[test]
 fn a_create_that_passed_over_every_spare_says_why_by_reason_and_count() {
     let answer = json!({
         "machine": {"id": "vm_01HXYZabc9", "title": "box"},
