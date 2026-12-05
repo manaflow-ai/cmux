@@ -63,11 +63,12 @@ enum TiledBubble {
     /// cmux (CMUX-2276): a long text row's lines drawn into one context, as its live cell shows them in tiles
     /// (`TiledBody.update`): folded, the first and last 40 lines with the "Show all N lines" band between them;
     /// expanded, every line and the "Show less" band. A copy of the row drawn once (`RowDraw.drawStatic`: the thread
-    /// view's row) drew the balloon only. Only the blocks under the context's clip are drawn, and nothing is measured
-    /// here (this runs in a canvas's draw, on main): a block not measured yet, or no longer cached, is measured off main
-    /// (`LongTextLayout.measureQueue`) and the layout published (`LongTextCenter`), and the copy is drawn again then
-    /// (`MessagesWindowView.redrawThreadLongText`). As `TiledBody.update`, a block draws only its exact line count.
-    static func drawWhole(_ spec: RowSpec, row p: PartRow, body: CGRect, in ctx: CGContext) {
+    /// view's row) drew the balloon only. Only the lines under the context's clip and in `visible` (the rows a viewer
+    /// can reach soon; nil: all) are drawn, and nothing is measured here (this runs in a canvas's draw, on main): a block
+    /// not measured yet is asked of the measure queue (`require`, which skips one in flight), one measured but no longer
+    /// cached is measured again off main and its layout published (`LongTextCenter`), and the copy is drawn again on the
+    /// publish (`MessagesWindowView.redrawThreadLongText`). As `TiledBody.update`, a block draws only its exact line count.
+    static func drawWhole(_ spec: RowSpec, row p: PartRow, body: CGRect, in ctx: CGContext, visible: ClosedRange<CGFloat>? = nil) {
         guard case let .text(t, _) = p.part else { return }
         let layout = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
         guard layout.index.ready, layout.blockCount > 0 else { return }
@@ -84,9 +85,11 @@ enum TiledBubble {
                         (tailFirst..<total, CGFloat(LongTextFold.headLines - tailFirst) * lh + LongTextFold.bandHeight,
                          CGRect(x: body.minX, y: tailTop, width: body.width, height: max(0, body.maxY - tailTop)))]
         }
-        let shown = ctx.boundingBoxOfClipPath
+        var shown = ctx.boundingBoxOfClipPath
+        if let visible { shown = shown.intersection(CGRect(x: shown.minX, y: visible.lowerBound, width: shown.width, height: visible.upperBound - visible.lowerBound)) }
+        guard !shown.isNull, !shown.isEmpty else { return }
         let n = linesPerTile
-        var missing: [Int] = []
+        var unmeasured: [Int] = [], evicted: [Int] = []
         for seg in segments where !seg.lines.isEmpty {
             func segLine(_ y: CGFloat) -> Int { CrashGuard.int(floor((y - seg.shift - textTop) / lh), in: CrashGuard.countRange) } // no trap on NaN
             let a = max(seg.lines.lowerBound, segLine(shown.minY - overflow)), b = min(seg.lines.upperBound, segLine(shown.maxY + overflow) + 1)
@@ -98,7 +101,7 @@ enum TiledBubble {
                 let first = layout.firstLine(ofBlock: blk)
                 if first >= b { break }
                 guard layout.isExact(blk), let bl = layout.cachedBlockLayout(blk) else {
-                    if !missing.contains(blk) { missing.append(blk) }
+                    if !layout.isExact(blk) { unmeasured.append(blk) } else if !evicted.contains(blk) { evicted.append(blk) }
                     blk += 1
                     continue
                 }
@@ -115,12 +118,14 @@ enum TiledBubble {
             }
             ctx.restoreGState()
         }
-        if !missing.isEmpty {
-            // Off main: an unmeasured block reports its count (a publish); a measured one evicted from the cache is cached
-            // again, and the publish below draws the copy again with it.
-            LongTextLayout.measureQueue.addOperation { [missing] in
+        // Off main: an unmeasured block reports its count when measured (a publish); a measured one evicted from the cache
+        // is cached again, and the publish below draws the copy again with it (the blocks a reachable range holds: no
+        // more than the cache keeps, so a draw does not evict what it asks for).
+        if let lo = unmeasured.min(), let hi = unmeasured.max() { layout.require(blocks: lo..<(hi + 1)) }
+        if !evicted.isEmpty {
+            LongTextLayout.measureQueue.addOperation { [evicted] in
                 guard !layout.retired else { return }
-                for blk in missing { _ = layout.blockLayout(blk) }
+                for blk in evicted { _ = layout.blockLayout(blk) }
                 LongTextCenter.schedule(layout)
             }
         }

@@ -150,6 +150,9 @@ import Testing
         #expect(light(rows, headEnd, bandEnd) >= 40, "the thread view's root draws no \"Show all 265 lines\" band")
     }
 
+    /// The expanded root is many screens tall: its copy draws every line the scroll can reach soon
+    /// (`MessagesWindowView.threadReach`) and none far outside it (a draw on main stays bounded), at the open (the newest
+    /// end) and after a scroll back to its first line, which marks the copy for drawing again (no timer).
     @Test func anExpandedLongRootShowsEveryLineInTheThreadView() async throws {
         let (r, root) = try await rig()
         defer { r.stop() }
@@ -157,14 +160,31 @@ import Testing
         defer { LongTextFold.collapse(root) }
         let demo = try openThread(r, root: root)
         await drain(r)
-        let (v, spec) = try rootCopy(demo, root: root)
-        let layout = layoutOf(spec)
-        #expect(!LongTextFold.isFolded(root, layout))
-        let rows = try lightRows(v)
-        let body = RowDraw.bodyRect(spec)
-        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
-        let blank = (0..<layout.totalLines).filter { light(rows, textTop + CGFloat($0) * lh, textTop + CGFloat($0 + 1) * lh) < 40 }
-        #expect(blank.isEmpty, "the expanded root draws no text at \(blank.count) of \(layout.totalLines) lines (first: \(blank.prefix(6).map { $0 + 1 }))")
+        let lh = Fixture.lineHeight
+        for step in ["at the open", "scrolled to the root's first line"] {
+            let open = step == "at the open"
+            if !open { #expect(demo.scrollThread(by: demo.threadScrollRange), "the thread view does not scroll") }
+            // The display cycle draws the copy if it is marked (it asks for the blocks it lacks), then they land.
+            try rootCopy(demo, root: root).0.layer.displayIfNeeded()
+            await drain(r)
+            let (v, spec) = try rootCopy(demo, root: root)
+            let layout = layoutOf(spec)
+            #expect(!LongTextFold.isFolded(root, layout))
+            let reach = try #require(demo.threadReach(v), "the expanded root's copy is more than 4 spaces tall (else this test checks no bound)")
+            let rows = try lightRows(v, redraw: open)
+            let textTop = RowDraw.bodyRect(spec).minY + Fixture.bubblePadY
+            let lines = (0..<layout.totalLines).map { (n: $0 + 1, top: textTop + CGFloat($0) * lh) }
+            let reached = lines.filter { reach.contains($0.top) && reach.contains($0.top + lh) }
+            let blank = reached.filter { light(rows, $0.top, $0.top + lh) < 40 }.map { $0.n }
+            #expect(!reached.isEmpty && blank.isEmpty,
+                    "\(step): the expanded root draws no text at \(blank.count) of the \(reached.count) lines the scroll reaches (first: \(blank.prefix(6)))")
+            // A tile draws whole (16 lines): past a tile and its overflow from the reach, no line draws.
+            let pad = CGFloat(TiledBubble.linesPerTile + 1) * lh + TiledBubble.overflow
+            let far = lines.filter { $0.top > reach.upperBound + pad || $0.top + lh < reach.lowerBound - pad }
+            let drawn = far.filter { light(rows, $0.top, $0.top + lh) >= 40 }.map { $0.n }
+            #expect(!far.isEmpty && drawn.isEmpty, "\(step): the copy draws \(drawn.count) of the \(far.count) lines far out of the scroll's reach (first: \(drawn.prefix(6)))")
+            if !open { #expect(reached.first?.n == 1, "scrolled to the top, the reach starts at line \(reached.first?.n ?? 0)") }
+        }
     }
 
     /// The second half of the recording: under the long thread, a short message of mine and three Chief replies
@@ -203,6 +223,9 @@ import Testing
         let (r, root) = try await rig(salt: salt)
         defer { r.stop() }
         let demo = try openThread(r, root: root)
+        // The engine's wakes (the rig's scheduler runs none): a landing during the open's flight asks for one.
+        var wakes: [Double] = []
+        demo.requestWake = { wakes.append($0) }
         let (v0, spec0) = try rootCopy(demo, root: root)
         try #require(!layoutOf(spec0).index.ready, "the scan is held, so the root is still a placeholder at the open")
         let atOpen = try lightRows(v0)
@@ -216,9 +239,21 @@ import Testing
         }
         for _ in 0..<4 { r.frame() }
         await drain(r)
+        // On the landing the copy drew again: its first line shows text (in place while the view flies open, at the
+        // placeholder's height; its rows are derived again when the flight ends, at the wake it asked for).
+        let (v1, spec1) = try rootCopy(demo, root: root)
+        let top1 = RowDraw.bodyRect(spec1).minY + Fixture.bubblePadY
+        #expect(light(try lightRows(v1, redraw: false), top1, top1 + Fixture.lineHeight) >= 40, "after the scan landed, the root's first line is blank")
+        if let wake = wakes.max() { demo.settle(at: wake) }
+        try expectFoldedText(demo, root: root, wakes.isEmpty ? "after the scan landed" : "after the open's flight")
+    }
+
+    /// The root's folded copy, read only as the display cycle draws it (a copy nothing marked keeps its pixels): its
+    /// head and tail lines draw text, and its band draws.
+    private func expectFoldedText(_ demo: MessagesWindowView, root: ID, _ step: String) throws {
         let (v, spec) = try rootCopy(demo, root: root)
         let layout = layoutOf(spec)
-        try #require(layout.index.ready, "the scan landed")
+        try #require(layout.index.ready, "\(step): the scan landed")
         try #require(LongTextFold.isFolded(root, layout))
         let rows = try lightRows(v, redraw: false)
         let body = RowDraw.bodyRect(spec)
@@ -232,13 +267,13 @@ import Testing
         for i in 0..<LongTextFold.tailLines where light(rows, bandEnd + CGFloat(i) * lh, bandEnd + CGFloat(i + 1) * lh) < 40 {
             blank.append("tail line \(Self.lines - LongTextFold.tailLines + i + 1)")
         }
-        #expect(blank.isEmpty, "after the scan landed, the thread view's root is blank at \(blank.count) of 80 lines: \(blank.prefix(6))")
-        #expect(light(rows, headEnd, bandEnd) >= 40, "after the scan landed, the thread view's root draws no \"Show all\" band")
+        #expect(blank.isEmpty, "\(step): the thread view's root is blank at \(blank.count) of 80 lines: \(blank.prefix(6))")
+        #expect(light(rows, headEnd, bandEnd) >= 40, "\(step): the thread view's root draws no \"Show all\" band")
     }
 
     /// The clip's first and last frames: under "3 Replies", a Chief bubble ("Starting a new agent on it...") ran
-    /// under the message box. That bubble is a thread reply (optchat 61194, `reply_to` 61193), shown inline under its
-    /// root as Messages does; the chat held newer messages below it (61212-61214), so the transcript was scrolled up
+    /// under the message box. That bubble is a thread reply (its `reply_to` the short message), shown inline under its
+    /// root as Messages does; the chat held newer messages below it, so the transcript was scrolled up
     /// and the rows under the box were the rest of the transcript. The Chief's turn streamed that reply in the
     /// transcript and posted it in the thread under the turn's key: at the newest row it shows once, inline, and ends
     /// above the message box.
@@ -253,7 +288,7 @@ import Testing
         let root = try #require(r.store.transcript(for: HomeChatRig.conversation).first { $0.plainText == ask }?.messageID)
         for _ in 0..<4 { r.frame() }
         let words = "\(HomeChatRig.tag) Starting a new agent on it: it merges every open PR from your prompts into one draft PR."
-        let turn = IdempotencyKey("turn:optchat:61194:1")
+        let turn = IdempotencyKey("turn:long-root-stream:1")
         r.delta(turn.rawValue, seq: 0, words)
         for _ in 0..<4 { r.frame() }
         #expect(r.bubbles().contains(words), "the turn streams in the transcript")
@@ -274,8 +309,8 @@ import Testing
         #expect(under.isEmpty, "rows end under the message box (top \(demo.fieldTop)): \(under)")
     }
 
-    /// The window server composites the GUI host's window (`CMUX_WINDOW_CAPTURE` set: cmux-lawrence-2 through
-    /// nx-remote `--needs gui`); elsewhere no picture shows what a person sees with a thread open.
+    /// The window server composites the GUI host's window (`CMUX_WINDOW_CAPTURE` set on a Mac with a
+    /// logged-in screen); elsewhere no picture shows what a person sees with a thread open.
     static let windowCapture = ProcessInfo.processInfo.environment["CMUX_WINDOW_CAPTURE"] != nil
 
     /// The pane, the transcript and then the open thread, into `.build/long-thread-root-shots/` (the before and after
@@ -372,10 +407,11 @@ import Testing
     /// Frames until the tile queue has drawn the transcript's visible tiles (an offscreen window has no display link).
     private func settle(_ r: HomeChatRig) async throws {
         await drain(r)
-        for _ in 0..<12 {
-            r.frame()
-            // Justification: the tile queue draws off main; a bounded wait lets its tiles land (shots only).
-            try await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<4 {
+            // The tiles drawn off main land on main (their completions): the queue finishes, then main runs them.
+            TiledBubble.tileQueue.waitUntilAllOperationsAreFinished()
+            for _ in 0..<4 { await Task.yield(); r.frame() }
+            await drain(r)
         }
     }
 

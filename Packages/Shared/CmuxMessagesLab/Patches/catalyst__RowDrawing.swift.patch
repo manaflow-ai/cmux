@@ -71,7 +71,17 @@
          case let .custom(c): return CustomRows.needsFill(c, outgoing: true)
          default: return false
          }
-@@ -196,9 +202,9 @@
+@@ -182,7 +188,8 @@
+ 
+     /// Everything a row draws. `windowY = .nan` leaves the outgoing bubble
+     /// fill to the cell's gradient layer.
+-    static func drawStatic(_ spec: RowSpec, _ ctx: CGContext, windowY: CGFloat, highlight: Bool = false) {
++    /// cmux: `visible`, the rows of the context a viewer can reach soon (a long text draws only its lines there).
++    static func drawStatic(_ spec: RowSpec, _ ctx: CGContext, windowY: CGFloat, highlight: Bool = false, visible: ClosedRange<CGFloat>? = nil) {
+         let top = margin
+         let m = spec.metrics
+         switch spec.kind {
+@@ -196,9 +203,9 @@
              }
          case let .notice(s):
              // As the unsent notice below (ask 9, HostHooks.swift).
@@ -84,7 +94,7 @@
          case let .unsent(outgoing):
              let s = outgoing ? Strings.unsentMine : Strings.unsentTheirs
              let f = HomeFonts.system(ofSize: 11) // HomeFonts (cx-qpqs)
-@@ -207,19 +213,28 @@
+@@ -207,19 +214,28 @@
          case let .label(text, outgoing, color):
              let f = HomeFonts.system(ofSize: 10, weight: .medium) // HomeFonts (cx-qpqs)
              let c: UIColor = color == .failure ? UIColor(red: 1, green: 0.27, blue: 0.23, alpha: 1)
@@ -110,7 +120,7 @@
 +            PartRenderer.draw(ctx, row: p, body: body, windowY: windowY, highlight: highlight)
 +            // cmux (CMUX-2276): a long text's lines and band. A live cell shows them as tiles (TiledBody); a copy drawn
 +            // here (the thread view's row) drew the balloon only, a tall bubble with no text.
-+            if TiledBubble.applies(spec) { TiledBubble.drawWhole(spec, row: p, body: body, in: ctx) }
++            if TiledBubble.applies(spec) { TiledBubble.drawWhole(spec, row: p, body: body, in: ctx, visible: visible) }
 +            // cmux: a group chat's sender avatar beside the last bubble of their run.
 +            if !p.outgoing, let avatar = p.cmuxAvatar { avatar.draw(in: ctx, rect: SenderAvatar.rect(beside: body)) }
 +        case let .senderName(name):
@@ -120,7 +130,7 @@
          case let .receipt(bold, rest):
              drawReceipt(ctx, bold, rest, receiptRight: m.receiptRight, top: top)
          case .typing:
-@@ -233,7 +248,7 @@
+@@ -233,7 +249,7 @@
              if pv.outgoing {
                  PartRenderer.drawOutgoingThreadPreview(ctx, pv, top: top, rightEdge: m.rightEdge)
              } else {
@@ -129,7 +139,7 @@
              }
          }
      }
-@@ -258,6 +273,12 @@
+@@ -258,6 +274,12 @@
      /// as a layer whose top RowCell snaps to a whole device pixel (tools/evidence/ANIMATIONS.md section 6,
      /// cx-3cb typing-pixels; before: 20.14, 4.31, 43.69 x 27.19 from a capsule fit with a blur bias).
      static let typingBubble = CGRect(x: 20, y: margin + 4.335, width: 44, height: 27)
@@ -142,7 +152,7 @@
      /// The point the typing bubble grows from (row coordinates): Messages' fitted scale centre,
      /// 19.1 pt left of and 8.7 pt above the bubble's centre (tools/evidence/ANIMATIONS.md section 6).
      static var typingAnchor: CGPoint { CGPoint(x: typingBubble.midX - 19.07, y: typingBubble.midY - 8.71) }
-@@ -295,8 +316,7 @@
+@@ -295,8 +317,7 @@
                  ctx.drawLinearGradient(Fixture.outgoingGradient, start: CGPoint(x: 0, y: -windowY),
                                         end: CGPoint(x: 0, y: Fixture.gradientHeight - windowY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
              } else {
@@ -152,7 +162,7 @@
              }
              ctx.restoreGState()
              _ = lines
-@@ -347,8 +367,7 @@
+@@ -347,8 +368,7 @@
              if p.outgoing, SoftBalloon.clip(ctx, frame: body, row: p) {
                  ctx.fill(ctx.boundingBoxOfClipPath)
              } else {
@@ -162,7 +172,7 @@
              }
              ctx.restoreGState()
          }
-@@ -365,13 +384,16 @@
+@@ -365,13 +385,16 @@
      static func drawText(_ ctx: CGContext, _ tl: TextLayout, in body: CGRect, outgoing: Bool) {
          let color = outgoing ? Fixture.outgoingText : Fixture.incomingText
          // An outgoing link is the bubble's text colour (white; a themed host's own colour).
@@ -181,7 +191,7 @@
              CTLineDraw(l, ctx)
              ctx.restoreGState()
          }
-@@ -410,12 +432,20 @@
+@@ -410,12 +433,20 @@
          case "image", "video":
              ctx.saveGState()
              shape.addClip()
@@ -203,7 +213,7 @@
              }
              ctx.restoreGState()
              if a.kind == "video" {
-@@ -430,11 +460,11 @@
+@@ -430,11 +461,11 @@
                  UIColor(white: 1, alpha: 0.85).setFill()
                  tri.fill()
              }
@@ -218,7 +228,7 @@
              fg.setFill()
              UIBezierPath(ovalIn: CGRect(x: body.minX + 8, y: body.midY - 11, width: 22, height: 22)).fill()
              let tri = UIBezierPath()
-@@ -455,8 +485,10 @@
+@@ -455,8 +486,10 @@
              TextDraw.line(d, font: HomeFonts.monospacedDigit(ofSize: 11, weight: .regular), color: fg, x: body.maxX - 36, // HomeFonts (cx-qpqs)
                            baseline: body.midY + 4, in: ctx)
          default:
@@ -230,7 +240,7 @@
              let icon = CGRect(x: body.minX + 10, y: body.minY + 10, width: 28, height: 36)
              if a.kind == "contact" {
                  UIColor(white: 0.55, alpha: 1).setFill()
-@@ -547,137 +579,141 @@
+@@ -547,137 +580,141 @@
          TextDraw.line(sub, font: HomeFonts.system(ofSize: 11), color: fg.withAlphaComponent(0.6), x: x, baseline: body.minY + 58.5, in: ctx) // HomeFonts (cx-qpqs)
      }
  
@@ -477,7 +487,7 @@
      }
  
      private static func fillBubble(_ ctx: CGContext, _ shape: UIBezierPath, outgoing: Bool, windowY: CGFloat) {
-@@ -889,7 +925,12 @@
+@@ -889,7 +926,12 @@
      static let shared = RowBitmaps()
      /// `space`: the colour space the bitmap is drawn in (WideBitmap.drawSpace; AppKit: the window's display space,
      /// process-wide). Bitmaps of another display stay cached for a move back (cx-3cb scale-redraw).
@@ -491,7 +501,7 @@
      private var cache: [Key: CGImage] = [:]
      private var order: [Key] = []
      private var waiters: [Key: [(CGImage) -> Void]] = [:]
-@@ -908,11 +949,12 @@
+@@ -908,11 +950,12 @@
      /// (RowDraw.widthInvariant), so a divider drag or live resize shows the bitmap drawn at the
      /// previous width instead of drawing the same pixels again (the visible rows' bitmaps were
      /// about 6 % of main in a divider drag).
@@ -507,7 +517,7 @@
      }
      func image(for spec: RowSpec, scale: CGFloat = Fixture.renderScale) -> CGImage? { cache.value(for: RowBitmaps.key(spec, scale: scale)) } // dictionary read
      func has(_ spec: RowSpec, scale: CGFloat = Fixture.renderScale) -> Bool {
-@@ -929,16 +971,18 @@
+@@ -929,16 +972,18 @@
          if waiters[w] != nil { if let done { waiters[w]?.append(done) }; return } // no force unwrap
          waiters[w] = done.map { [$0] } ?? []
          let gen = Fixture.paletteGeneration
@@ -528,7 +538,7 @@
          let asked = CACurrentMediaTime()
          let spec = w.spec
          let op = BlockOperation {
-@@ -948,18 +992,18 @@
+@@ -948,18 +993,18 @@
                  DispatchQueue.main.async {
                      RowBitmaps.skipped += 1
                      // A cell may have asked again meanwhile: render for it, else forget the waiters.
@@ -550,7 +560,7 @@
          }
          op.queuePriority = .veryHigh
          queue.addOperation(op)
-@@ -980,11 +1024,11 @@
+@@ -980,11 +1025,11 @@
      /// Finished bitmaps reach the main thread in batches: one main-queue
      /// block applies everything rendered since the last one.
      private let pendingLock = NSLock()
@@ -565,7 +575,7 @@
          pendingLock.unlock()
          guard first else { return }
          DispatchQueue.main.async {
-@@ -1002,7 +1046,8 @@
+@@ -1002,7 +1047,8 @@
      /// holds them during each page slide, so rows slide in without text and the bench's empty-row
      /// check must find them.
      static var testHold = false
@@ -575,7 +585,7 @@
      func releaseHeld() {
          guard !held.isEmpty else { return }
          let batch = held
-@@ -1010,24 +1055,26 @@
+@@ -1010,24 +1056,26 @@
          apply(batch)
      }
  
@@ -611,7 +621,7 @@
          if let old = cache[spec] { bytes -= old.bytesPerRow * old.height } else { order.append(spec) }
          cache.updateValue(img, forKey: spec) // dictionary write
          bytes += img.bytesPerRow * img.height
-@@ -1065,8 +1112,8 @@
+@@ -1065,8 +1113,8 @@
      /// drawn at (off main, before this call); a palette or colour space change since drops them (they are drawn again
      /// when asked).
      func insert(_ items: [(RowSpec, CGImage)], scale: CGFloat = Fixture.renderScale, generation: Int = Fixture.paletteGeneration) {
@@ -622,7 +632,7 @@
      }
  
      /// Test hook (`--scroller-control`): no bitmaps rendered ahead (pager prerender, scroll
-@@ -1146,7 +1193,11 @@
+@@ -1146,7 +1194,11 @@
  enum BubbleView {
      static func drawBubble(_ ctx: CGContext, body: CGRect, lines: [String], outgoing: Bool, tail: Bool, windowY: CGFloat = 0,
                             cornersOf frame: CGSize? = nil, circularEnds: Bool = false) {
@@ -635,7 +645,7 @@
          if outgoing {
              if windowY.isNaN { return }     // filled by the row's gradient layer
              ctx.saveGState()
-@@ -1161,18 +1212,9 @@
+@@ -1161,18 +1213,9 @@
      }
  }
  

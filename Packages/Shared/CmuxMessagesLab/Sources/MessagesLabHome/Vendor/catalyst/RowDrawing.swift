@@ -188,7 +188,8 @@ enum RowDraw {
 
     /// Everything a row draws. `windowY = .nan` leaves the outgoing bubble
     /// fill to the cell's gradient layer.
-    static func drawStatic(_ spec: RowSpec, _ ctx: CGContext, windowY: CGFloat, highlight: Bool = false) {
+    /// cmux: `visible`, the rows of the context a viewer can reach soon (a long text draws only its lines there).
+    static func drawStatic(_ spec: RowSpec, _ ctx: CGContext, windowY: CGFloat, highlight: Bool = false, visible: ClosedRange<CGFloat>? = nil) {
         let top = margin
         let m = spec.metrics
         switch spec.kind {
@@ -228,7 +229,7 @@ enum RowDraw {
             PartRenderer.draw(ctx, row: p, body: body, windowY: windowY, highlight: highlight)
             // cmux (CMUX-2276): a long text's lines and band. A live cell shows them as tiles (TiledBody); a copy drawn
             // here (the thread view's row) drew the balloon only, a tall bubble with no text.
-            if TiledBubble.applies(spec) { TiledBubble.drawWhole(spec, row: p, body: body, in: ctx) }
+            if TiledBubble.applies(spec) { TiledBubble.drawWhole(spec, row: p, body: body, in: ctx, visible: visible) }
             // cmux: a group chat's sender avatar beside the last bubble of their run.
             if !p.outgoing, let avatar = p.cmuxAvatar { avatar.draw(in: ctx, rect: SenderAvatar.rect(beside: body)) }
         case let .senderName(name):

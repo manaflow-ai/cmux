@@ -75,6 +75,11 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     private var sheetClosing = 0
     /// The next rebuild of the open thread view redraws even when its rows did not change.
     private var threadForceRebuild = false
+    /// cmux (CMUX-2276): when the open's flight ends (engine time; a long text's landing that moves rows waits for it,
+    /// `redrawThreadLongText`), the texts whose landing waits, and the scroll offset a long copy was last drawn at.
+    private var threadFlightEnd = -Double.infinity
+    private var threadLongTextPending = Set<Int>()
+    private var threadDrawnBack: CGFloat = 0
     /// cmux: how far an open thread view taller than its space is scrolled back from its newest row (0: that
     /// row ends above the field), and the most it can be (0: the view fits and stays centered).
     private(set) var threadScrollBack: CGFloat = 0
@@ -136,10 +141,12 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         collection = MessagesWindowView.useRecycler ? RowRecycler(frame: cvFrame, layout: layout)
             : UICollectionView(frame: cvFrame, collectionViewLayout: layout)
         super.init(frame: CGRect(origin: .zero, size: Fixture.windowSize))
-        LongTextCenter.handler = { [weak self] lineages, apply in
-            if let self { self.applyLongTextHeights(lineages, apply) } else { apply() }
-            // cmux (CMUX-2276): then every pane's open thread view (the handler is one for all panes, the newest one's).
-            for v in MessagesWindowView.live.allObjects { v.redrawThreadLongText(lineages) }
+        // cmux (CMUX-2276): the handler is one for all panes (the newest one's): every pane's transcript takes the new
+        // heights (the measurements apply once), then every pane's open thread view.
+        LongTextCenter.handler = { lineages, apply in
+            let views = MessagesWindowView.live.allObjects
+            MessagesWindowView.applyLongTextHeights(views[...], lineages, apply)
+            for v in views { v.redrawThreadLongText(lineages) }
         }
         (collection as? RowRecycler)?.clock = { [weak self] in self?.clock() ?? 0 }
         MessagesWindowView.live.add(self)
@@ -2227,6 +2234,12 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         }
         if !ledger.isEmpty || model.hasGhosts || !morphs.isEmpty || !fadingMorphs.isEmpty { requestWake(t + 0.5) }
         if let next = deferredReveals.values.filter(\.isFinite).min() { requestWake(max(t, next - 1.0 / 60)) }
+        // cmux (CMUX-2276): the long texts that landed while the thread view flew open.
+        if !threadLongTextPending.isEmpty, t >= threadFlightEnd {
+            let pending = threadLongTextPending
+            threadLongTextPending = []
+            redrawThreadLongText(pending)
+        }
     }
 
     /// The landing: one owner change for the sent bubble, atomic. In one
@@ -2616,15 +2629,19 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         }
         placeThreadHeader(header, top: y, fade: (!wasOpen || drilled) && !still)
         y += headerHeight
+        threadDrawnBack = threadScrollBack
         threadViews = rows.map { spec in
             let top = y + spec.gap - RowDraw.margin
             y += spec.total
-            // Drawn at this view's scale (weak: the canvas is this view's subview).
-            let v = CanvasView(frame: CGRect(x: 0, y: top, width: bounds.width, height: spec.height + 2 * RowDraw.margin)) { [weak self] ctx, _ in
+            let v = CanvasView(frame: CGRect(x: 0, y: top, width: bounds.width, height: spec.height + 2 * RowDraw.margin))
+            // Drawn at this view's scale (weak: the canvas is this view's subview). cmux (CMUX-2276): a copy many
+            // screens tall draws only the rows the scroll can reach soon (`threadReach`; drawn again as it scrolls).
+            v.drawer = { [weak self, weak v] ctx, _ in
+                let reach = v.flatMap { v in self?.threadReach(v) }
                 PaletteScope.with(self?.palette) { Fixture.withRenderScale(self?.renderScale ?? 0) {
                     Fixture.elevated = true
                     // A just-sent reply is crisp in its copy too, until it is delivered (RowCell.crispEdge).
-                    SoftBalloon.withCrispCopy(self?.crispSends[spec.key] != nil) { RowDraw.drawStatic(spec, ctx, windowY: top) }
+                    SoftBalloon.withCrispCopy(self?.crispSends[spec.key] != nil) { RowDraw.drawStatic(spec, ctx, windowY: top, visible: reach) }
                     Fixture.elevated = false
                 } }
             }
@@ -2659,6 +2676,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             }
         }
         if !wasOpen { threadBackdrop.animate(open: true, instant: still) }
+        // cmux (CMUX-2276): the open's flight, or the glide of the rows that stay, ends then.
+        threadFlightEnd = still ? -.infinity : t + (wasOpen ? 0 : ThreadBackdrop.openDelay) + MessagesWindowView.threadOpenTau * 6
+        if !wasOpen { threadLongTextPending = [] }
     }
 
     private func closeThreadView() {
@@ -2721,7 +2741,22 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         if let hv = threadHeaderView { hv.frame.origin.y += d }
         threadHeaderHits = threadHeaderHits.map { ($0.0.offsetBy(dx: 0, dy: d), $0.1) }
         CATransaction.commit()
+        // cmux (CMUX-2276): a copy that draws only its reachable rows draws again before the scroll leaves them.
+        if abs(threadScrollBack - threadDrawnBack) > threadArea.height / 2 {
+            threadDrawnBack = threadScrollBack
+            for v in threadViews where threadReach(v) != nil { v.setNeedsDisplay() }
+        }
         return true
+    }
+
+    /// cmux (CMUX-2276): for a thread copy more than 4 spaces tall (``threadArea``), the rows of its canvas the scroll can
+    /// reach soon: the space and 1.5 spaces on each side (a long text draws only its lines there, `TiledBubble.drawWhole`;
+    /// `scrollThread` draws it again after half a space). nil: a shorter copy draws whole.
+    func threadReach(_ v: CanvasView) -> ClosedRange<CGFloat>? {
+        let area = threadArea
+        guard v.frame.height > 4 * area.height else { return nil }
+        let margin = 1.5 * area.height
+        return (area.minY - v.frame.minY - margin)...(area.maxY - v.frame.minY + margin)
     }
 
     /// cmux: Reduce Motion (the host's pin or the system setting): the thread view and a reply sent in it change at once.
@@ -3401,6 +3436,9 @@ extension MessagesWindowView {
     /// When a scan or a measurement of a text the view shows lands (`LongTextCenter.publish`, after the transcript's
     /// `applyLongTextHeights`), the rows are derived again: a changed height rebuilds the view (`rebuildThread`: the rows
     /// that stay glide); the same rows redraw only those copies, in place, so a copy still flying open keeps its flight.
+    /// While the view flies open (or its rows glide), a new height would end the flight at once (the rebuilt rows start
+    /// from their final frames): the copies redraw in place now, and the rows are derived again when the flight ends
+    /// (`requestWake`, then `settle(at:)`).
     func redrawThreadLongText(_ lineages: Set<Int>) {
         guard threadOpen, threadClosing == 0, !threadSpecs.isEmpty else { return }
         func shows(_ spec: RowSpec) -> Bool {
@@ -3409,10 +3447,25 @@ extension MessagesWindowView {
             return lineages.contains(lin)
         }
         guard threadSpecs.contains(where: shows) else { return }
+        if clock() < threadFlightEnd {
+            threadLongTextPending.formUnion(lineages)
+            for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { v.setNeedsDisplay() }
+            requestWake(threadFlightEnd)
+            return
+        }
         let before = threadSpecs
         rebuildThread(store.state, at: clock())
         guard threadSpecs == before else { return }
         for (v, spec) in zip(threadViews, threadSpecs) where shows(spec) { v.setNeedsDisplay() }
+    }
+}
+
+extension MessagesWindowView {
+    /// cmux (CMUX-2276): measured long text heights into every pane's transcript (`applyLongTextHeights`). Each pane reads
+    /// its anchor before the measurements apply and places its rows after: nested, so `apply` runs once, innermost.
+    static func applyLongTextHeights(_ views: ArraySlice<MessagesWindowView>, _ lineages: Set<Int>, _ apply: () -> Void) {
+        guard let v = views.first else { apply(); return }
+        v.applyLongTextHeights(lineages) { applyLongTextHeights(views.dropFirst(), lineages, apply) }
     }
 }
 
