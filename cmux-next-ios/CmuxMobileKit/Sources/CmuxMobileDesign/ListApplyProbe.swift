@@ -11,6 +11,12 @@ public final class ListApplyProbe {
     /// Set by the rig; nil (no cost but the check) otherwise.
     public var onApply: (@MainActor (_ list: String) -> Void)?
 
+    /// A list shows another count of pages (`WorkspacesListPages`): the workspaces it may show now,
+    /// and whether it left some out. Set by the performance monitor.
+    public var onPage: (@MainActor (_ list: String, _ limit: Int, _ more: Bool) -> Void)?
+    /// Each list's page limit now (0: it shows every row it has).
+    public var pageLimit: [String: Int] = [:]
+
     /// The rig scrolls the lists from code, which sets no dragging flag: while it runs, a list
     /// that moved in the last few frames counts as scrolling.
     public var codeDrivenScroll = false

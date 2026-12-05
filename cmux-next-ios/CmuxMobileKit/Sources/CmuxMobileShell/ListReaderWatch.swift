@@ -45,6 +45,9 @@ struct ListReaderWatch: Equatable {
         case still
         case dragging(CGFloat)
         case moving
+        /// UIKit's coast after a fling, inside the list's bounds: `frames` display frames since the
+        /// last one (more than one when frames were missed), each `decay` times the one before.
+        case coasting(frames: Int, decay: CGFloat)
     }
 
     /// Over this, a frame moved the reader (acceptance SB).
@@ -80,6 +83,23 @@ struct ListReaderWatch: Equatable {
     private var quiet = 0
     /// Frames since the list was last at its top (no reader); `Int.max` when it never was.
     private var sinceTop = Int.max
+    /// While the list coasts: how far the coast alone moves the offset in the next display frame
+    /// (nil before a coast's second frame).
+    private var coastUnit: CGFloat?
+    /// Coasting frames in which the layout moved the row being read (rows came, went or were
+    /// sized above it), measured against the coast (`coasted`).
+    private(set) var coastSamples = 0
+
+    /// A coasting frame may be off the coast by this share of its own travel, and by this much at
+    /// least, before it counts: the coast is UIKit's own curve, known here only by its last frame.
+    static let coastSlack: CGFloat = 0.5
+    static let coastBar: CGFloat = 2
+
+    /// The offset's travel over `frames` display frames of a coast, as a multiple of its first
+    /// frame's: 1 + decay + decay² + ...
+    static func coastSpan(_ frames: Int, decay: CGFloat) -> CGFloat {
+        (0..<max(1, frames)).reduce(CGFloat(0)) { $0 + pow(decay, CGFloat($1)) }
+    }
 
     /// One display frame. `offset`: the content offset now. `order`: the list's rows in order now.
     /// `reader`: the row being read now (nil at the top of the list, where a new row shows at the
@@ -100,7 +120,7 @@ struct ListReaderWatch: Equatable {
             finger = quiet > Self.quietFrames ? 0 : nil
         case .dragging(let delta):
             finger = delta
-        case .moving:
+        case .moving, .coasting:
             quiet = 0
             finger = nil
         }
@@ -129,7 +149,7 @@ struct ListReaderWatch: Equatable {
                 switch motion {
                 case .still: how = "still"
                 case .dragging(let delta): how = "drag\(Int(delta * 10))"
-                case .moving: how = "moving"
+                case .moving, .coasting: how = "moving"
                 }
                 let drawn = slide(id).map { "\(Int($0 * 10))" } ?? "nil"
                 // Tenths of a point: on screen vs the finger, the offset's change, drawn vs laid out.
@@ -144,12 +164,17 @@ struct ListReaderWatch: Equatable {
                 switch motion {
                 case .still: how = "still"
                 case .dragging: how = "drag"
-                case .moving: how = "moving"
+                case .moving, .coasting: how = "moving"
                 }
                 lastShiftDetail = "\(how)|\(id)|\(said)"
                 if shiftLog.count < 64 { shiftLog.append("n\(samples):\(Int(shift * 10)):\(said)") }
             }
             if let index = place[id], aboveKey(index) != lastAbove { aboveChanges += 1 }
+        }
+        if case .coasting(let frames, let decay) = motion {
+            coasted(frames: frames, decay: decay, offset: offset, place: place, laid: laid, detail: detail)
+        } else {
+            coastUnit = nil
         }
         if let reader, let index = place[reader] {
             let low = max(0, index - Self.around)
@@ -165,6 +190,41 @@ struct ListReaderWatch: Equatable {
         lastOffset = offset
     }
 
+    /// A coasting frame. The finger is off the list, so the offset moves by UIKit's coast, which no
+    /// one tells the app: it is taken from the frame before (a coast only slows, by `decay` a
+    /// frame). When the layout moved the row being read in this frame (a row came, went or was
+    /// sized above it), the offset must have moved by the coast and by that much more; what is left
+    /// over is the row jumping on screen under a moving list. Frames the layout left alone only
+    /// teach the coast's speed: a missed frame is longer travel, never a shift.
+    private mutating func coasted(frames: Int, decay: CGFloat, offset: CGFloat, place: [String: Int],
+                                  laid: (String) -> CGFloat?, detail: (String) -> String) {
+        let moved = offset - lastOffset
+        let span = Self.coastSpan(frames, decay: decay)
+        guard let measured = keptRow(place), let now = laid(measured.id) else {
+            coastUnit = nil
+            return
+        }
+        let relaid = now - measured.y
+        guard abs(relaid) > Self.shiftBar else {
+            // The coast alone: its next single frame is this one's last, slowed once more.
+            coastUnit = moved / span * pow(decay, CGFloat(max(1, frames)))
+            return
+        }
+        guard let unit = coastUnit else { return }
+        let coast = unit * span
+        coastUnit = unit * pow(decay, CGFloat(max(1, frames)))
+        coastSamples += 1
+        samples += 1
+        let shift = abs(relaid - (moved - coast))
+        guard shift > max(Self.coastBar, Self.coastSlack * abs(coast)) else { return }
+        maxShift = max(maxShift, shift)
+        lastShift = shift
+        shiftedFrames += 1
+        // Tenths of a point: the layout's move of the row, the offset's, and the coast's share.
+        lastShiftDetail = "coast|\(measured.id)|re\(Int(relaid * 10))|do\(Int(moved * 10))|co\(Int(coast * 10))|\(detail(measured.id))"
+        if shiftLog.count < 64 { shiftLog.append("n\(samples):\(Int(shift * 10)):coast") }
+    }
+
     /// The list left the screen (another tab, a pushed page): the first frame back measures nothing
     /// against where the rows were before, and the finger's quiet frames count again.
     mutating func away() {
@@ -172,6 +232,7 @@ struct ListReaderWatch: Equatable {
         lastY = [:]
         quiet = 0
         lastShift = 0
+        coastUnit = nil
     }
 
     /// The row measured this frame and where it was laid out last frame: the first of the last
@@ -576,7 +637,9 @@ final class ListReaderWatchProbe: NSObject {
         // The pace: flings, the list's speed, and frames missed while it moves.
         let stamp = link?.timestamp ?? CACurrentMediaTime()
         let moving = list.isDragging || list.isDecelerating
-        pace.frame(at: stamp, interval: lastStamp.map { stamp - $0 }, frame: link?.duration ?? 1.0 / 60,
+        let interval = lastStamp.map { stamp - $0 }
+        let wasDecelerating = lastDecelerating
+        pace.frame(at: stamp, interval: interval, frame: link?.duration ?? 1.0 / 60,
                    moving: moving || lastMoving, coasting: list.isDecelerating, coasted: lastDecelerating,
                    moved: lastPaceOffset.map { list.contentOffset.y - $0 } ?? 0)
         lastStamp = stamp
@@ -594,8 +657,14 @@ final class ListReaderWatchProbe: NSObject {
         let codeMoved = codeScrolls && lastCodeOffset.map { abs($0 - offset) > 0.01 } ?? false
         lastCodeOffset = offset
         let motion: ListReaderWatch.Motion
-        if codeMoved || insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
-            // UIKit's own moves: a coast, a bounce or rubber band, the bars or the search drawer.
+        if !codeMoved, !insetChanged, list.isDecelerating, wasDecelerating, inBounds, lastInBounds,
+           state != .began, state != .changed, let interval {
+            // A coast inside the list's bounds, the finger off it: measured against the coast itself.
+            let frame = link?.duration ?? 1.0 / 60
+            motion = .coasting(frames: max(1, Int((interval / frame).rounded())),
+                               decay: CGFloat(pow(Double(list.decelerationRate.rawValue), frame * 1000)))
+        } else if codeMoved || insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
+            // UIKit's own moves: a coast's first frame, a bounce or rubber band, the bars or the search drawer.
             motion = .moving
         } else if state == .changed, lastPanState == .changed {
             motion = .dragging(translation - lastTranslation)

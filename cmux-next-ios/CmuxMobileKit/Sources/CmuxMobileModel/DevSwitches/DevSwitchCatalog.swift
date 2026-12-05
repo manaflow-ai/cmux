@@ -41,5 +41,6 @@ extension DevSwitches {
         .browserKeybar,
         .perfMonitor,
         .workspacesFirstList,
+        .workspacesPaging,
     ]
 }

@@ -97,6 +97,17 @@ final class PerfMonitor: NSObject {
             applyMaxMs = max(applyMaxMs, ms)
         }
 
+        // The list's pages: each time it shows more workspaces, or its first page again.
+        ListApplyProbe.shared.onPage = { [weak self] list, limit, more in
+            guard list == "workspaces", let self else { return }
+            let before = listLimit
+            listLimit = limit
+            guard before != limit else { return }
+            let rows = store?.workspaces.count ?? 0
+            event("page", value: Double(limit), detail: (limit > before ? "more: " : "back to the first: ")
+                + "the list shows up to \(limit) of \(rows) workspaces" + (more ? "" : " (all of them)"))
+        }
+
         // What the main thread was running each time it was held (`PerfStallSampler`).
         PerfStallSampler.shared.start { [weak self] ms, stack in self?.event("stack", value: ms, detail: stack) }
 
@@ -127,6 +138,7 @@ final class PerfMonitor: NSObject {
         timer?.invalidate()
         timer = nil
         PerfStallSampler.shared.stop()
+        ListApplyProbe.shared.onPage = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil
@@ -153,6 +165,9 @@ final class PerfMonitor: NSObject {
         }
         event("stall", value: ms, detail: "\(place) [\(parts)]")
     }
+
+    /// Workspaces the list's pages show at most (`ListApplyProbe.onPage`; 0 before the first).
+    private var listLimit = 0
 
     private func noteShift(_ shift: CGFloat, detail: String) {
         shifts += 1
@@ -197,6 +212,7 @@ final class PerfMonitor: NSObject {
         sample.cpuMain = Self.round1(cpu.main)
         sample.memMB = Self.round1(PerfReader.footprintMB())
         sample.availMB = Self.round1(PerfReader.availableMB())
+        sample.heapMB = Self.round1(PerfReader.heapMB())
         // A jump in one second is an event of its own: the stacks beside it say what was running.
         if let before = lastMemMB, sample.memMB - before >= Self.memoryJumpMB {
             event("memory", value: sample.memMB, detail: "+\(Int((sample.memMB - before).rounded())) MB in one second")
@@ -212,7 +228,12 @@ final class PerfMonitor: NSObject {
         sample.rows = store?.workspaces.count ?? 0
         if let list = ListApplyProbe.shared.listView["workspaces"]?() as? UICollectionView {
             sample.listRows = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+            sample.listViews = list.subviews.count
+            if list.window != nil, list.bounds.height > 0 {
+                sample.listScreens = Self.round1(Double((list.contentOffset.y + list.adjustedContentInset.top) / list.bounds.height))
+            }
         }
+        sample.listLimit = ListApplyProbe.shared.pageLimit["workspaces"] ?? 0
         sample.applies = applies
         sample.applyMs = Self.round1(applyMs)
         sample.applyMaxMs = Self.round1(applyMaxMs)

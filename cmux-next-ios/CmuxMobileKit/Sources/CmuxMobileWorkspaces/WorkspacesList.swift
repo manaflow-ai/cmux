@@ -96,6 +96,11 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// How many workspaces the list shows (`WorkspacesListPages`): one page, and a page more each
+    /// time the list nears its end; one page again at rest at the top.
+    @State private var listLimit = WorkspacesListPages.size
+    /// Developer switch `workspaces.paging`: `off` shows every workspace at once.
+    @AppStorage("devswitch.workspaces.paging") private var pagingSwitch = ""
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -386,6 +391,24 @@ public struct WorkspacesList: View {
         terminal?.letGoAttachAhead()
     }
 
+    /// The list asks for another count of workspaces (`WorkspacesListController.askForPages`): more
+    /// near its end, one page at rest at the top.
+    func showListPages(_ limit: Int) {
+        let limit = max(WorkspacesListPages.size, limit)
+        if listLimit != limit { listLimit = limit }
+    }
+
+    /// The list's workspaces in the order it shows them (`buildListModel`), for
+    /// `WorkspacesListPages.limit(toShow:in:)`.
+    private func listRuns(_ inbox: WorkspaceInbox) -> [[Workspace]] {
+        var runs = [inbox.needsYou, inbox.pinned]
+        runs += WorkspaceListGrouping.arrange(inbox.recentSections, by: grouping).map(\.workspaces)
+        for fold in inbox.folds where fold.isForcedOpen || unfolded.contains(fold.mac.id) {
+            runs.append(fold.workspaces)
+        }
+        return runs
+    }
+
     /// The placeholder rows show while the team loads (`firstLoad`) and then while the Macs'
     /// lists load (`showsPlaceholderRows`). Both phases draw this one view in one place, so the
     /// hand-off between them keeps it: two copies were two views, and the second started
@@ -533,6 +556,8 @@ public struct WorkspacesList: View {
         /// listed Mac's groups as it lists them (a group made or deleted on the Mac), in Mac order only.
         var groupsRevision: Int
         var macGroups: [String: [MacWorkspaceGroup]]
+        /// How many workspaces the list shows (`WorkspacesListPages`; nil: all of them).
+        var limit: Int?
     }
 
     /// Sections and items for the collection, built once per change of their input.
@@ -559,7 +584,8 @@ public struct WorkspacesList: View {
                                    pending: store.pendingWorkspaceIDs, tracks: store.tracksMacData, compact: compactList,
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
-                                   groupsRevision: creator.groupsRevision, macGroups: macGroups)
+                                   groupsRevision: creator.groupsRevision, macGroups: macGroups,
+                                   limit: pagingSwitch == "off" ? nil : listLimit)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -643,16 +669,22 @@ public struct WorkspacesList: View {
             model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
             for (id, item) in entries where model.items[id] == nil { model.items[id] = item }
         }
+        // The pages shown: the first workspace they have no room for ends the list there.
+        var pages = WorkspacesListPages(limit: input.limit)
         func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
-            list.map { ws in
+            pages.take(list).map { ws in
                 let mac = rights[ws.macID] ?? .none
                 return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
             }
         }
         if inbox.allAsleep && !input.searching { add("asleep", [("asleep", .asleep)]) }
-        if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
-        if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
-        if !inbox.recent.isEmpty {
+        if !inbox.needsYou.isEmpty, pages.opens(inbox.needsYou.count) {
+            add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou))
+        }
+        if !inbox.pinned.isEmpty, pages.opens(inbox.pinned.count) {
+            add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned))
+        }
+        if !inbox.recent.isEmpty, pages.opens(inbox.recent.count) {
             var entries: [(String, WorkspacesListItem)] = []
             if !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
@@ -681,6 +713,8 @@ public struct WorkspacesList: View {
                 }
             }
             for section in sections {
+                // A header never draws over rows the pages have no room for.
+                guard pages.opens(section.workspaces.count) else { break }
                 if let bucket = section.folder {
                     entries.append(("folder.\(section.macID).\(bucket)", .folder(WorkspaceFolderHeaderModel(folder: bucket, count: section.workspaces.count))))
                     entries += rows(section.workspaces)
@@ -690,7 +724,8 @@ public struct WorkspacesList: View {
                         ?? (rights[section.macID]?.group == true)
                     entries.append(("group.\(section.id)", .group(WorkspaceGroupHeaderModel(group: group, macID: section.macID,
                                                                                               count: section.workspaces.count, canEdit: canEdit))))
-                    if !group.isCollapsed { entries += rows(section.workspaces) }
+                    // A collapsed group's workspaces count toward the page, though none draws.
+                    if group.isCollapsed { pages.count(section.workspaces.count) } else { entries += rows(section.workspaces) }
                 } else {
                     entries += rows(section.workspaces)
                 }
@@ -699,6 +734,8 @@ public struct WorkspacesList: View {
         }
         for fold in inbox.folds {
             let isOpen = fold.isForcedOpen || input.unfolded.contains(fold.mac.id)
+            // A closed fold's line costs nothing; an open one starts where there is room for a row.
+            guard pages.opens(isOpen ? fold.workspaces.count : 0) else { break }
             var entries: [(String, WorkspacesListItem)] = []
             // Filtered to this Mac: its rows alone; the navigation subtitle already says when it was last seen.
             if input.scopeMacID != fold.mac.id {
@@ -711,7 +748,9 @@ public struct WorkspacesList: View {
         }
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
-        if inbox.isLoading, !inbox.folds.isEmpty { add("loading", [("loading", .loading)]) }
+        if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
+        model.pageLimit = input.limit
+        model.hasMore = pages.cut
         return model
     }
 
@@ -725,7 +764,8 @@ public struct WorkspacesList: View {
             menu: { _, item in host.menu(item) },
             swipe: { _, item in host.swipeActions(item) },
             refresh: refresh,
-            scrollBegan: { host.listScrollBegan() }
+            scrollBegan: { host.listScrollBegan() },
+            page: { limit in host.showListPages(limit) }
         )
     }
 
@@ -861,6 +901,11 @@ public struct WorkspacesList: View {
         Task { @MainActor in
             // The list applies a filter or fold change on the next turn; the row exists then.
             await Task.yield()
+            // A row past the pages shown: the pages through it show first, then one more turn.
+            if let limit = WorkspacesListPages.limit(toShow: ws.id, in: listRuns(inbox)), limit > listLimit {
+                listLimit = limit
+                await Task.yield()
+            }
             listControl.reveal(WorkspacesListModel.rowID(ws.id))
         }
     }

@@ -9,7 +9,9 @@ import Testing
 @Suite struct PerfStallSamplerTests {
     private typealias Frame = PerfStallSampler.Frame
 
-    private func system(_ symbol: String, _ image: String = "UIKitCore") -> Frame { Frame(image: image, symbol: symbol, own: false) }
+    private func system(_ symbol: String, _ image: String = "UIKitCore", at offset: UInt = 0x10, past: UInt = 8) -> Frame {
+        Frame(image: image, symbol: symbol, own: false, offset: offset, past: past)
+    }
     private func own(_ symbol: String) -> Frame { Frame(image: "CmuxMobileApp.debug.dylib", symbol: symbol, own: true) }
 
     /// The sampler's own frames go, the innermost frames stay whatever image they are in, and
@@ -20,8 +22,20 @@ import Testing
                       own("WorkspaceInbox.patch(_:)"), system("-[UICollectionView reloadData]"),
                       system("CA::Transaction::commit()", "QuartzCore"), own("WorkspacesListController.apply(_:)"),
                       system("UIApplicationMain"), own("main")]
-        #expect(PerfStallSampler.line(frames) == "swift_retain (libswiftCore.dylib) ← Array.append (libswiftCore.dylib) ← "
-            + "WorkspaceInbox.patch(_:) ← -[UICollectionView reloadData] (UIKitCore) ← WorkspacesListController.apply(_:) ← main")
+        #expect(PerfStallSampler.line(frames) == "swift_retain (libswiftCore.dylib+0x10) ← Array.append (libswiftCore.dylib+0x10) ← "
+            + "WorkspaceInbox.patch(_:) ← -[UICollectionView reloadData] (UIKitCore+0x10) ← CA::Transaction::commit() (QuartzCore+0x10) ← "
+            + "WorkspacesListController.apply(_:) ← UIApplicationMain (UIKitCore+0x10) ← main")
+    }
+
+    /// On a phone the signal trampoline has no name, and most of a system library's functions are
+    /// not exported: the frame is its library and its place in it, which a Mac's copy of the phone's
+    /// symbols names. The nearest exported name is kept only where it is the function's own (the
+    /// first stacks from a phone named `_UIBarsUseNewPadHeights` for every UIKit frame, 2026-12-04).
+    @Test func aSystemFrameWithNoNameOfItsOwnIsItsPlaceInItsLibrary() {
+        let frames = [own("closure #2 in PerfStallSampler.start"), system("<redacted>", "libsystem_platform.dylib"),
+                      system("<redacted>", at: 0x1a2b3c), system("_UIBarsUseNewPadHeights", at: 0x9f00, past: 700_000),
+                      system("objc_msgSend", "libobjc.A.dylib", at: 0x40, past: 0x20), own("main")]
+        #expect(PerfStallSampler.line(frames) == "UIKitCore+0x1a2b3c ← UIKitCore+0x9f00 ← objc_msgSend (libobjc.A.dylib+0x40) ← main")
     }
 
     /// A deep stack of the app's own frames is cut, innermost kept.
@@ -30,6 +44,7 @@ import Testing
         let kept = PerfStallSampler.line(frames).components(separatedBy: " ← ")
         #expect(kept.first == "f0")
         #expect(kept.count == max(PerfStallSampler.leafFrames, PerfStallSampler.appFrames))
+        #expect(kept.last == "f\(max(PerfStallSampler.leafFrames, PerfStallSampler.appFrames) - 1)")
     }
 
     @Test func noFramesIsSaid() {

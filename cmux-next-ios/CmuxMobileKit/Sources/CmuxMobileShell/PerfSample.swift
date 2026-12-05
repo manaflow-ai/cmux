@@ -17,6 +17,9 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// before iOS ends it (`os_proc_available_memory`), in MB.
     var memMB: Double = 0
     var availMB: Double = 0
+    /// Of the footprint, what the app's own allocations hold (malloc, in use), in MB: the rest is
+    /// mostly what is drawn (layers, images, the GPU's share) and the app's code and tables.
+    var heapMB: Double = 0
     /// Frames the main thread drew this second, the time past one frame of every late frame
     /// (ms per second), the longest frame (ms), and frames over 1.5 frames long.
     var fps: Double = 0
@@ -31,6 +34,11 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// Workspaces in the store, and rows the Workspaces list holds.
     var rows = 0
     var listRows = 0
+    /// Workspaces the list's pages show at most (0: no paging), how far the list is scrolled (in
+    /// screens from its top), and the views the list holds (cells in use and kept for reuse).
+    var listLimit = 0
+    var listScreens: Double = 0
+    var listViews = 0
     /// The Workspaces list this second: apply passes, their main-thread ms (sum, max), cells filled,
     /// heights measured by SwiftUI, inbox and list-model builds (whole, patched), row bodies run.
     var applies = 0
@@ -130,6 +138,13 @@ struct PerfReader {
         }
         guard result == KERN_SUCCESS else { return 0 }
         return Double(info.phys_footprint) / 1_048_576
+    }
+
+    /// What the app's own allocations hold: every malloc zone's bytes in use, in MB.
+    static func heapMB() -> Double {
+        var stats = malloc_statistics_t()
+        malloc_zone_statistics(nil, &stats)
+        return Double(stats.size_in_use) / 1_048_576
     }
 
     /// What the process may still allocate before iOS ends it, in MB (0 on a simulator).

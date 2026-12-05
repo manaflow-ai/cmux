@@ -20,8 +20,11 @@ final class PerfStallSampler: Sendable {
     /// A hold longer than this is the app suspended, not the main thread busy.
     static let ceiling: Double = 10_000
     /// Frames kept of one stack: the innermost, then the app's own.
-    static let leafFrames = 4
+    static let leafFrames = 14
     static let appFrames = 10
+    /// A system function's name is kept only this near its start: past it, the nearest name the
+    /// library exports is another function's (most of UIKit's are not exported at all).
+    static let nameReach: UInt = 4096
 
     private static let depth: Int32 = 128
     nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 128)
@@ -119,11 +122,14 @@ final class PerfStallSampler: Sendable {
         }
     }
 
-    /// One frame: the image it is in, its function, and whether the image is the app's own.
+    /// One frame: the image it is in, its function, whether the image is the app's own, where it
+    /// is in the image, and how far past the named function's start.
     struct Frame: Equatable {
         var image: String
         var symbol: String
         var own: Bool
+        var offset: UInt = 0
+        var past: UInt = 0
     }
 
     private static func frame(_ address: UnsafeMutableRawPointer, app: String) -> Frame {
@@ -134,12 +140,17 @@ final class PerfStallSampler: Sendable {
         let symbol = info.dli_sname.map { demangle(String(cString: $0)) } ?? "?"
         // The app's own code: its executable, its debug dylib and the frameworks it carries
         // (never a system image, which lives outside the bundle).
-        return Frame(image: image, symbol: symbol, own: path.contains(app))
+        let at = UInt(bitPattern: address)
+        return Frame(image: image, symbol: symbol, own: path.contains(app),
+                     offset: info.dli_fbase.map { at &- UInt(bitPattern: $0) } ?? 0,
+                     past: info.dli_saddr.map { at &- UInt(bitPattern: $0) } ?? .max)
     }
 
     /// The stack as one line, innermost first: the frames under the signal handler dropped, the
     /// innermost `leafFrames` (what was running), then the app's own frames up to `appFrames`
-    /// (who asked for it).
+    /// (who asked for it). A system frame is its library and its place in it (`UIKitCore+0x1a2b`),
+    /// which the phone's symbol files on a Mac turn into a name (`atos -offset`); a phone knows the
+    /// names of the functions a library exports only.
     static func describe(_ addresses: [UnsafeMutableRawPointer]) -> String {
         // By the bundle's own folder name: the path's lead differs between `/var` and `/private/var`.
         let app = "/\(Bundle.main.bundleURL.lastPathComponent)/"
@@ -148,8 +159,9 @@ final class PerfStallSampler: Sendable {
 
     static func line(_ all: [Frame]) -> String {
         // The handler and the signal trampoline are the sampler's, not the stall's.
+        // (On a phone the trampoline has no name: it is the innermost frame of libsystem_platform.)
         var frames = all
-        if let trampoline = frames.firstIndex(where: { $0.symbol == "_sigtramp" }) {
+        if let trampoline = frames.prefix(4).firstIndex(where: { $0.symbol == "_sigtramp" || $0.image == "libsystem_platform.dylib" }) {
             frames.removeFirst(trampoline + 1)
         }
         var kept: [String] = []
@@ -158,9 +170,18 @@ final class PerfStallSampler: Sendable {
             let leaf = index < leafFrames
             guard leaf || (frame.own && own < appFrames) else { continue }
             if frame.own { own += 1 }
-            kept.append(frame.own ? short(frame.symbol) : "\(short(frame.symbol)) (\(frame.image))")
+            kept.append(name(frame))
         }
         return kept.isEmpty ? "no stack" : kept.joined(separator: " ← ")
+    }
+
+    /// One frame as text: the app's own function by name; a system one by its library and place,
+    /// with its name when the library exports it.
+    static func name(_ frame: Frame) -> String {
+        if frame.own { return short(frame.symbol) }
+        let place = "\(frame.image)+0x\(String(frame.offset, radix: 16))"
+        let named = frame.past <= nameReach && frame.symbol != "?" && !frame.symbol.hasPrefix("<")
+        return named ? "\(short(frame.symbol)) (\(place))" : place
     }
 
     /// A demangled name without its generic and closure detail, cut to a readable length.

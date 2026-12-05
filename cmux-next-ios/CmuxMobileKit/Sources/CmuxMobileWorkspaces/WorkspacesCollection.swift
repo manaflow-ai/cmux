@@ -72,6 +72,10 @@ struct WorkspacesListModel: Equatable {
     var patchedItems: Set<String> = []
     /// Of a patched model: the items that moved within their section (the rest kept their order).
     var patchedMoves: Set<String> = []
+    /// How many workspaces the list was asked to show (`WorkspacesListPages`; nil: all of them),
+    /// and whether it left some out.
+    var pageLimit: Int?
+    var hasMore = false
 
     static func == (a: Self, b: Self) -> Bool { a.sections == b.sections && a.items == b.items }
 
@@ -97,6 +101,9 @@ struct WorkspacesCollectionActions {
     var refresh: (() async -> Void)?
     /// A finger began to scroll the list (a pressed row's warm ahead lets go).
     var scrollBegan: (() -> Void)? = nil
+    /// Show this many workspaces (`WorkspacesListPages`): a page more near the list's end, the
+    /// first pages again at rest at the top.
+    var page: ((Int) -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -493,7 +500,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         view.delegate = self
         view.accessibilityIdentifier = "workspaces.list"
         view.didLayout = { [weak self] in
-            guard let self, self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
+            guard let self else { return }
+            // After every pass: the content's length is the layout's then (an apply, a row sized).
+            self.askForPages()
+            guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
             self.settleShownCells(inLayout: true)
         }
 
@@ -628,6 +638,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         heights.textSize = collectionView?.traitCollection.preferredContentSizeCategory ?? .large
         guard let next = pending, let dataSource else { return }
         pending = nil
+        #if DEBUG
+        ListApplyProbe.shared.pageLimit["workspaces"] = next.pageLimit ?? 0
+        if pageLimit != next.pageLimit || hasMore != next.hasMore, let limit = next.pageLimit {
+            ListApplyProbe.shared.onPage?("workspaces", limit, next.hasMore)
+        }
+        #endif
+        pageLimit = next.pageLimit
+        hasMore = next.hasMore
         let changedItems = pendingItems
         let movedItems = pendingMoves
         lastMovedCount = movedItems.count
@@ -1136,6 +1154,45 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         applyOrder(target, plan: plan, moved: nil, animated: animated, resting: true)
     }
 
+    // MARK: Pages
+
+    /// The shown model's pages (`WorkspacesListPages`): how many workspaces it was asked to show
+    /// (nil: all of them), and whether it left some out.
+    private(set) var pageLimit: Int?
+    private(set) var hasMore = false
+    /// The limit the list already asked to change: one ask a model.
+    private var pagesAskedAt: Int?
+    /// The most workspaces the list asked for from its top: what fills the screen there (a page
+    /// of collapsed groups draws a few headers), so the list never goes back to fewer.
+    private var fillLimit = WorkspacesListPages.size
+    /// Screens of rows kept under the visible area: nearer the end than this, the next page comes.
+    static let pageAhead: CGFloat = 2
+
+    /// Asks the owner for the next page when the list nears its end (after each layout pass), and
+    /// for the first pages again when a scroll ends at its top (`ended`): rows far under the screen
+    /// go, and nothing on screen moves. Only a scroll's end gives pages back: a list brought to a
+    /// row from its top (Reveal Workspace in List) is at its top when that row's pages arrive.
+    func askForPages(ended: Bool = false) {
+        guard let collectionView, collectionView.window != nil, pending == nil,
+              let limit = pageLimit, pagesAskedAt != limit, actions?.page != nil else { return }
+        let top = isAtRestAtTop()
+        var wanted = limit
+        if hasMore {
+            let below = collectionView.contentSize.height - collectionView.contentOffset.y - collectionView.bounds.height
+            if below < collectionView.bounds.height * Self.pageAhead {
+                wanted = limit + WorkspacesListPages.size
+                if top { fillLimit = max(fillLimit, wanted) }
+            }
+        }
+        if wanted == limit, ended, top, limit > fillLimit { wanted = fillLimit }
+        guard wanted != limit else { return }
+        pagesAskedAt = limit
+        // On the next turn: this runs inside a layout pass, and the ask changes the owner's state.
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.actions?.page?(wanted) }
+        }
+    }
+
     /// At the top of the list (nothing scrolled under the bars) and on screen.
     private func isAtRestAtTop() -> Bool {
         guard let collectionView, collectionView.window != nil else { return false }
@@ -1465,14 +1522,23 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         applyDeferredOrder(ended: true)
+        askForPages(ended: true)
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { applyDeferredOrder(ended: true) }
+        guard !decelerate else { return }
+        applyDeferredOrder(ended: true)
+        askForPages(ended: true)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         applyDeferredOrder(ended: true)
+        askForPages(ended: true)
+    }
+
+    /// A tap on the status bar brought the list to its top.
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        askForPages(ended: true)
     }
 
     // MARK: Rows

@@ -118,7 +118,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
-<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, memory jumps and warnings, bench starts and stops; newest first</span></h2>
+<h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages, memory jumps and warnings, bench starts and stops; newest first</span></h2>
 <div class="scroll" id="events"></div>
 </main>
 
@@ -131,7 +131,7 @@ const S = { samples: [], events: [], state: null, seq: 0, eventSeq: 0, range: 30
 
 const CHARTS = [
   { id: "cpu", title: "CPU", unit: "% of one core", soft: 100, series: [["cpu", "Whole app"], ["cpuMain", "Main thread"]] },
-  { id: "mem", title: "Memory", unit: "MB", fit: true, series: [["memMB", "Footprint"]] },
+  { id: "mem", title: "Memory", unit: "MB", fit: true, series: [["memMB", "Footprint"], ["heapMB", "The app's own allocations"]] },
   { id: "fps", title: "Frames drawn", unit: "per second", soft: 60, series: [["fps", "Frames"]] },
   { id: "hitch", title: "Late-frame time", unit: "ms per second", soft: 20, limit: 10, series: [["hitchMs", "Late-frame time"]] },
   { id: "frame", title: "Longest frame", unit: "ms", soft: 50, limit: 100, series: [["worstFrameMs", "Longest frame"]] },
@@ -139,7 +139,9 @@ const CHARTS = [
   { id: "apply", title: "List apply time", unit: "ms of main thread per second", soft: 20, series: [["applyMs", "Apply time"]] },
   { id: "churn", title: "List changes", unit: "per second", soft: 10, series: [["applies", "List applies"], ["writes", "Store writes (bench)"], ["cells", "Cells filled"]] },
   { id: "wait", title: "Change to screen", unit: "ms, p95 (bench)", soft: 100, limit: 250, series: [["writeToApplyP95", "Wait for the list"]] },
-  { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "In the list"]] },
+  { id: "rows", title: "Workspaces", unit: "rows", soft: 100, series: [["rows", "In the store"], ["listRows", "Rows in the list"], ["listLimit", "The list's pages (workspaces at most)"]] },
+  { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
+  { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"]] },
 ];
 const THERMAL = ["Nominal", "Fair", "Serious", "Critical"];
 const NS = "http://www.w3.org/2000/svg";
@@ -298,11 +300,11 @@ function drawTiles(view) {
   const shiftText = !shown.length ? `<span class="sub">–</span>` : shifts === 0 ? `<span class="ok">✓ None</span>` : `<span class="bad">✕ ${fmt(shifts)}</span>`;
   $("tiles").innerHTML = [
     tile("CPU", fmt(last.cpu), "%", `main thread ${fmt(last.cpuMain)}%`),
-    tile("Memory", fmt(last.memMB), "MB", `peak ${fmt(peak)} · ${last.availMB > 0 ? fmt(last.availMB) + " left" : "limit unknown"}`),
+    tile("Memory", fmt(last.memMB), "MB", `peak ${fmt(peak)} · own ${fmt(last.heapMB || 0)} · ${last.availMB > 0 ? fmt(last.availMB) + " left" : "limit unknown"}`),
     tile("Frames", fmt(last.fps), "fps", `longest frame ${fmt(last.worstFrameMs)} ms`),
     tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
     tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
-    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}`),
+    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · pages show ${fmt(Math.min(last.listLimit, last.rows))}` : ""}`),
     tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
     tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
   ].join("");
@@ -325,7 +327,7 @@ function drawRuns() {
 function drawEvents() {
   const events = S.events.slice(-200).reverse();
   if (!events.length) { $("events").innerHTML = `<div class="empty">Nothing yet.</div>`; return; }
-  const unit = { stall: "ms", stack: "ms", shift: "pt", memory: "MB" };
+  const unit = { stall: "ms", stack: "ms", shift: "pt", memory: "MB", page: "workspaces" };
   $("events").innerHTML = `<table><thead><tr><th>Time</th><th>Event</th><th class="n">Size</th><th>Detail</th></tr></thead><tbody>`
     + events.map((e) => `<tr><td class="num">${clock(e.t)}</td><td><span class="kind ${e.kind === "shift" ? "bad" : ""}">${esc(e.kind)}</span></td>
       <td class="n">${e.value ? fmt(e.value, 1) + " " + (unit[e.kind] || "") : ""}</td><td>${esc(e.detail)}</td></tr>`).join("") + "</tbody></table>";
@@ -428,9 +430,11 @@ function simulate() {
     const t = now - i, bench = i < 200 && (i > 80 || demoMode === "running") ? "aziz-1" : "", busy = bench ? 1 : 0, wave = Math.sin(i / 9);
     mem += busy ? 0.25 : -0.05; if (bench && rows < 545) rows = 545; if (!bench && i <= 80) rows = 96; if (bench) rows += i % 3 === 0 ? 1 : 0;
     const shift = bench && (i === 150 || i === 121) ? (i === 150 ? 3.5 : 1) : 0;
-    samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem,
+    const limit = bench ? (i > 160 ? 100 : i > 130 ? 200 : i > 100 ? 300 : 100) : 100, screens = bench ? (i > 160 ? 0.4 : i > 130 ? 9 : i > 100 ? 21 : 0) : 0;
+    samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem, heapMB: mem * 0.42,
+      listLimit: limit, listScreens: screens, listViews: 18 + busy * 4,
       fps: 60 - busy * (2 + (i % 11 === 0 ? 9 : 0)), hitchMs: busy * (4 + (i % 11 === 0 ? 22 : 0)), worstFrameMs: 17 + busy * (i % 11 === 0 ? 58 : 6), lateFrames: busy,
-      stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: rows, applies: busy * 8, applyMs: busy * (11 + wave * 3),
+      stalls: busy && i % 11 === 0 ? 1 : 0, stallMs: busy && i % 11 === 0 ? 46 : 0, thermal: 0, rows, listRows: Math.min(rows, limit) + 3, applies: busy * 8, applyMs: busy * (11 + wave * 3),
       applyMaxMs: busy * 4, cells: busy * 22, measures: busy * 3, inboxWhole: 0, inboxPatch: busy * 8, modelWhole: 0, modelPatch: busy * 8, rowBodies: busy * 22,
       shifts: shift ? 1 : 0, maxShift: shift, listShown: true, moving: i % 20 < 8 ? 0.6 : 0, bench, writes: busy * 80, writeToApplyP95: busy * (60 + wave * 20) });
     if (shift) events.push({ seq: events.length + 1, t, kind: "shift", value: shift, detail: "at rest: row rig-ws-41 moved without the finger" });
