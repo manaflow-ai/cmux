@@ -64,6 +64,8 @@ import Testing
                                       workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: "k1", index: 0)])
         store.apply(snapshot: tree)
         let id = try #require(store.workspaces.first?.id)
+        // The app's only window that lists from a launch snapshot is the launch window (LaunchSnapshotWindow).
+        services.windows.launchWindowID = "rename-window"
         services.windows.registry.provisional["rename-window"] = ["k1"]
         let controller = services.windows.makeController(for: WindowRegistry.Window(id: "rename-window"))
         services.windows.select("k1", in: controller.state)
