@@ -58,6 +58,13 @@ fn count(field: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(scale)
 }
 
+/// Whether `ports` is critical on its own ([`CRITICAL`]). The one judge of the line:
+/// [`crate::level_for`] and the verdict's `launchd_ports_critical` (which the app reads)
+/// both ask it.
+pub fn is_critical(ports: u64) -> bool {
+    ports >= CRITICAL
+}
+
 /// The phrase the verdict's `over` gets.
 pub fn reason(ports: u64) -> String {
     format!("launchd Mach ports {ports} >= {OVER} (macOS panics at {PORT_CAP})")

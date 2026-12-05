@@ -49,6 +49,10 @@ public struct HostBudgetVerdict: Codable, Equatable, Sendable {
     /// One gauge per pressure the verdict carries (cmux-host-budget `gauges.rs`, RFD 0182 B10), in
     /// its order; absent from an older daemon's verdict.
     public var gauges: [HostPressureGauge]?
+    /// acpmux's answer to whether launchd holds so many Mach ports that the level is critical on its
+    /// own (cmux-host-budget `launchd_ports::is_critical`; macOS panics at the cap). Rust owns the
+    /// line: the app reads this, never a copy of the number. Absent from a local or older verdict.
+    public var launchdPortsCritical: Bool?
 
     enum CodingKeys: String, CodingKey {
         case host, cores, load1, pressure, over, ok, top, formula, gauges
@@ -58,6 +62,7 @@ public struct HostBudgetVerdict: Codable, Equatable, Sendable {
         case swapMBPerMin = "swap_mb_per_min"
         case localTurns = "local_turns"
         case backgroundProcesses = "background_processes"
+        case launchdPortsCritical = "launchd_ports_critical"
     }
 
     /// `formula.pressure` of a verdict: the highest memory pressure within budget.
