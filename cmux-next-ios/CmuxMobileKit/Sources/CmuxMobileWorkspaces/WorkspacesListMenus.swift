@@ -281,7 +281,8 @@ extension WorkspacesList {
     /// The Mac's group Options folder: Collapse Others, Collapse All Groups, Expand All Groups,
     /// and Remove All Workspace Colors.
     private func groupOptions(_ group: MacWorkspaceGroup, macID: String) -> UIMenu? {
-        let groups = creator.shownGroups(on: macID)
+        // Empty groups' headers fold too, so they count here as well.
+        let groups = creator.foldableGroups(on: macID)
         var items: [UIMenuElement] = []
         if groups.count > 1, creator.canCollapseOthers(keeping: group, on: macID) {
             items.append(action("Collapse Others", "arrow.down.forward.and.arrow.up.backward") {
