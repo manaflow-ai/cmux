@@ -1,0 +1,118 @@
+name: Break-glass verbs (staging)
+
+# A person's break-glass verbs (cmux-tui cli/breakglass.rs: vm pin, vm keep-warm, vm stop --all, move --all --to
+# here) on staging, each --dry-run and then --yes, through the cmux-tui this commit builds and its own daemon, read
+# back (machine state, cloud.usage.current, the audit rows where a read serves them):
+# scripts/cmux-next/breakglass-staging.ts. Leo, 2026-11-29: "likewise, i suppose the user can also have a few break
+# glass in case of emergency type things if they want to, too."
+#
+# The run's machine is cmux-test-bg-<run>, deleted in the script's finally path; leftovers older than 3 h are swept by
+# the next run. `vm stop --all` runs for real only when that machine is the shared test account's one running machine.
+# Secrets: the staging agent test account in cmux-next-vm-image-dev. Same-repo pull requests and dispatch only; nothing
+# gates on it.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [feat-cmux-next]
+    paths:
+      - cmux-tui/crates/cmux-tui/src/cli/breakglass*.rs
+      - scripts/cmux-next/breakglass-staging.ts
+      - .github/workflows/breakglass-staging.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: breakglass-staging-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    if: github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: cmux-linux # frozen-label: credentialed job, as cloud-harness-matrix.yml
+    timeout-minutes: 60
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install Linux cmux-tui build dependencies
+        run: |
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then echo "already installed"; else sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config; fi
+      - name: Set up cmux-tui Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Resolve Ghostty Zig version
+        id: ghostty-zig-version
+        env:
+          GHOSTTY_ZIG_SOURCE: ghostty-next
+        run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Restore the Zig global cache (feat-cmux-next pushes save it)
+        uses: ./.github/actions/zig-global-cache
+      - name: Build the Linux cmux CLI
+        id: build
+        working-directory: cmux-tui
+        env:
+          CARGO_NET_RETRY: "10"
+          CARGO_HTTP_TIMEOUT: "120"
+          GHOSTTY_ZIG_SOURCE: ghostty-next
+          CMUX_GHOSTTY_SRC: ""
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          # The verbs run through the Cloud app, so the daemon needs cmux-app-host next to it.
+          cargo build -p cmux-tui --bin cmux-tui -p cmux-app-host --bin cmux-app-host --locked
+          test -x "${CARGO_TARGET_DIR:-$PWD/target}/debug/cmux-app-host"
+          bin="${CARGO_TARGET_DIR:-$PWD/target}/debug/cmux-tui"
+          case "$bin" in /*) ;; *) bin="$PWD/$bin" ;; esac
+          test -x "$bin"
+          # The Cloud app's server is cmux-tui itself under this name (FOLDED_HOSTS),
+          # found next to cmux-app-host.
+          ln -sf cmux-tui "$(dirname "$bin")/cmux-cloud-plugin"
+          # The daemon lists the Cloud app only from a first-party folder; a debug
+          # standalone build reads it from CMUX_APPS_FIRST_PARTY_DIR.
+          fp="$RUNNER_TEMP/first-party"
+          mkdir -p "$fp/cloud"
+          cp "$GITHUB_WORKSPACE/first-party-apps/cloud/cmux-app.v2.json" "$fp/cloud/"
+          if [[ -d "$GITHUB_WORKSPACE/first-party-apps/cloud/catalog" ]]; then
+            cp -R "$GITHUB_WORKSPACE/first-party-apps/cloud/catalog" "$fp/cloud/"
+          fi
+          echo "path=$bin" >> "$GITHUB_OUTPUT"
+          echo "first_party=$fp" >> "$GITHUB_OUTPUT"
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+      - name: Break-glass verbs on staging
+        timeout-minutes: 25
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_APPS_FIRST_PARTY_DIR: ${{ steps.build.outputs.first_party }}
+        run: |
+          set -euo pipefail
+          bun scripts/cmux-next/breakglass-staging.ts --backend staging --cmux "${{ steps.build.outputs.path }}" \
+            --out "$RUNNER_TEMP/breakglass" --run "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Summary
+        if: always()
+        run: cat "$RUNNER_TEMP/breakglass/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no summary" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the step table
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: breakglass-staging-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/breakglass/breakglass.json
+            ${{ runner.temp }}/breakglass/summary.md
+          if-no-files-found: warn
+          retention-days: 7
