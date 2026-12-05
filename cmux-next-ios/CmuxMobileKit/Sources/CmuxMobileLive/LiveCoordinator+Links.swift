@@ -1368,34 +1368,34 @@ extension LiveCoordinator {
             do { try await clock.sleep(for: wait) } catch { return }
             guard let self, let session else { return }
             self.updateTerminalsOffline(session)
-            // The redial quiet (``reconnectQuiet``) ends on the same bound: the header line and
-            // the banner say it now if the link is still down.
-            self.updateLinkStatus()
-            self.updateBanner(session)
         }
     }
 
-    /// How long a redial of a Mac this phone was linked to shows nothing: no "Reconnecting…"
-    /// banner, and its header keeps "Connected". The bound after which its terminals say it is
-    /// offline (``LinkMachine/Phase/offlineAfter``, T-LIFE-13), so every surface turns at
-    /// once. A redial lands well within it (a dial takes 0.1 to 0.6 s; a standby that answers
-    /// again, 1.25 s), and a phone back from minutes away showed "Reconnecting…" then
-    /// "Connected" on every return (ios-link-stability; hq handbook
-    /// connection-state-with-no-action-or-bound.md). A banner with an action (Retry, Sign in)
-    /// is never held.
-    nonisolated static let reconnectQuiet: Duration = LinkMachine.Phase.offlineAfter
-
-    /// Whether `session`'s link is redialing a Mac it was connected to, down less than
-    /// ``reconnectQuiet``.
-    func inReconnectQuiet(_ session: MacSession, now: ContinuousClock.Instant) -> Bool {
+    /// How much longer a redial of a Mac this phone was linked to keeps its header line at
+    /// "Connected" (zero: not in the quiet). The banner's grace (``LinkNoticeGrace/delay``,
+    /// ``updateBanner(_:)``), so the header and the banner turn together. A redial lands well
+    /// within it (a dial takes 0.1 to 0.6 s; a standby that answers again, 1.25 s); before
+    /// this the header said "Reconnecting…" then "Connected" on every return to the app
+    /// (ios-link-stability).
+    func reconnectQuietLeft(_ session: MacSession, now: ContinuousClock.Instant) -> Duration {
         guard session.link.phase.isRedialing, let macID = session.link.target?.macID, connectedMacIDs.contains(macID),
-              let down = session.linkDownSince.map({ now - $0 }) else { return false }
-        return down < Self.reconnectQuiet
+              let since = session.linkDownSince else { return .zero }
+        return LinkNoticeGrace.remaining(downFor: now - since)
     }
 
-    private func updateLinkStatus() {
+    /// Every Mac's header line, and a look again when the first redial quiet ends.
+    func updateLinkStatus() {
         let status = statusLines()
         if status != store.macLinkStatus { store.macLinkStatus = status }
+        linkStatusTask?.cancel()
+        linkStatusTask = nil
+        let now = instants.now()
+        let next = sessions.values.map { reconnectQuietLeft($0, now: now) }.filter { $0 > .zero }.min()
+        guard let next else { return }
+        linkStatusTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: next) } catch { return }
+            self?.updateLinkStatus()
+        }
     }
 
     /// One line per linked Mac for its section header and Settings.
@@ -1408,8 +1408,8 @@ extension LiveCoordinator {
             // (``QuietStatusGate/threshold``); before that the line is the usual one.
             let quietOver = session.linkDownSince.map { now - $0 >= QuietStatusGate.threshold } ?? false
             let block = quietOver ? session.link.networkBlock : nil
-            // A redial of a Mac this phone was linked to keeps its last line for ``reconnectQuiet``.
-            let phase: LinkMachine.Phase = inReconnectQuiet(session, now: now)
+            // A redial of a Mac this phone was linked to keeps its last line for the banner's grace.
+            let phase: LinkMachine.Phase = reconnectQuietLeft(session, now: now) > .zero
                 ? .connected(session.link.transport, .noPath, rttMillis: nil) : session.link.phase
             guard let line = phase.statusLine(macName: target.name, media: session.link.media,
                                               block: block) else { continue }
@@ -1441,23 +1441,30 @@ extension LiveCoordinator {
         workspacesLinkBack(session)
         updateTerminalsOffline(session)
         updateLinkStatus()
-        updateBanner(session)
-    }
-
-    private func updateBanner(_ session: MacSession) {
         // The banner speaks for the focused Mac only: another Mac's link
         // shows in its own section header.
         guard session === focused else { return }
+        updateBanner(session)
+    }
+
+    /// The focused Mac's banner for its link's phase. A reconnect the link keeps trying
+    /// ("Connecting…", "Reconnecting…", ``ConnectionBannerState/waitsOutGrace``) shows only once the
+    /// link has been down for ``LinkNoticeGrace/delay``, so a Mac app restart that links again in
+    /// 2-3 s shows nothing, not even "Connected" (Aziz, 2026-12-04). A hard failure (the Mac offline
+    /// or signed out, a refusal), a banner already up and a Retry the person tapped show at once.
+    func updateBanner(_ session: MacSession) {
         let phase = session.link.phase
         bannerTask?.cancel()
+        bannerTask = nil
         let name = session.link.target?.name ?? "Mac"
+        let next: ConnectionBannerState?
         switch phase {
         case .idle:
-            banner = nil
+            next = nil
         case .macOffline:
-            banner = .macOffline(name, identity: session.macID, why: offlineWhy(session.macID))
+            next = .macOffline(name, identity: session.macID, why: offlineWhy(session.macID))
         case .signedOut:
-            banner = .signedOut
+            next = .signedOut
         case .connected:
             if everConnected, banner != nil, banner != .connected {
                 banner = .connected
@@ -1470,26 +1477,34 @@ extension LiveCoordinator {
             }
             everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
+            return
         case .connecting(_, let attempt):
             if attempt == 1, !everConnected {
-                banner = .connecting(to: name, identity: session.macID)
+                next = .connecting(to: name, identity: session.macID)
             } else {
-                banner = quietReconnecting(.reconnecting(to: name, identity: session.macID), session)
+                next = .reconnecting(to: name, identity: session.macID)
             }
         case .waiting(let transport, let attempt, let reason, _):
-            banner = quietReconnecting(Self.waitingBanner(
+            next = Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
-                relayAvailable: relayAvailable, identity: session.macID, why: offlineWhy(session.macID)), session)
+                relayAvailable: relayAvailable, identity: session.macID, why: offlineWhy(session.macID))
         }
-    }
-
-    /// `next`, or nothing while a redial of a Mac this phone was linked to is in its quiet
-    /// (``reconnectQuiet``) and `next` has no action: the "Connected" that would follow it is
-    /// not shown either.
-    private func quietReconnecting(_ next: ConnectionBannerState, _ session: MacSession) -> ConnectionBannerState? {
-        guard !next.offersRetry, inReconnectQuiet(session, now: instants.now()) else { return next }
-        return nil
+        if let next, next.waitsOutGrace, banner == nil || banner == .connected, let since = session.linkDownSince {
+            let wait = LinkNoticeGrace.remaining(downFor: instants.now() - since)
+            if wait > .zero {
+                // Down for less than the grace: nothing yet (a "Connected" from the last
+                // reconnect goes too); look again when it ends.
+                banner = nil
+                bannerTask = Task { [weak self, weak session, clock] in
+                    do { try await clock.sleep(for: wait) } catch { return }
+                    guard let self, let session, session === self.focused else { return }
+                    self.updateBanner(session)
+                }
+                return
+            }
+        }
+        banner = next
     }
 
     /// The banner's words for an offline Mac that said why it went (``MacOfflineReason``), else nil ("Offline").

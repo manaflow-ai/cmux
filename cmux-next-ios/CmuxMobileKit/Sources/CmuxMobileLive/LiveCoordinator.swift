@@ -229,6 +229,8 @@ public final class LiveCoordinator {
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
     @ObservationIgnored private var teamTask: Task<Void, Never>?
     @ObservationIgnored var bannerTask: Task<Void, Never>?
+    /// Looks at the Macs' header lines again when a redial's quiet ends (``updateLinkStatus()``).
+    @ObservationIgnored var linkStatusTask: Task<Void, Never>?
     /// Per Mac: a dropped list waiting out the shared quiet bound before it says "Offline" (`holdOffline`).
     @ObservationIgnored var offlineHolds: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var everConnected = false

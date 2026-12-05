@@ -23,44 +23,9 @@ struct TerminalComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let notice = model.composerNotice {
-                Label(notice, systemImage: "exclamationmark.arrow.circlepath")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .padding(.leading, TerminalDockMetrics.control + 8)
-                    .accessibilityIdentifier("terminal.composer.notSent")
-            }
-            if let line = model.connectionLine {
-                // The connection's one quiet line, after 10 s of an outage; the
-                // page keeps its last frame meanwhile (no pill over it).
-                HStack(spacing: 6) {
-                    if model.connectionState.isReaching {
-                        TerminalReachingSpinner()
-                    }
-                    Text(verbatim: line)
-                    if model.shellEnded, let restart = model.restartShell {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                        RetryButton(LocalizedStringKey(TerminalModel.restartShellTitle), style: .inline, action: restart)
-                            .accessibilityIdentifier("terminal.restartShell")
-                    } else if !model.shellEnded, let retry = model.reconnect {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                        RetryButton(style: .inline, action: retry)
-                            .accessibilityIdentifier("terminal.retry")
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.leading, TerminalDockMetrics.control + 8)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("terminal.connectionLine")
-            }
-            if let error = model.attachmentError {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.leading, TerminalDockMetrics.control + 8)
-                    .accessibilityIdentifier("terminal.composer.attachmentError")
-            }
+            // Nothing is said in the dock: a send that did not go, a failed attachment and the
+            // connection's line are the page's top toast (``TerminalModel/pageNotice``), so the
+            // key row and this composer keep their height (Aziz, 2026-12-04).
             if !model.attachments.isEmpty, !model.findActive {
                 AttachmentStrip(model: model)
                     .transition(.move(edge: .bottom).combined(with: .opacity))

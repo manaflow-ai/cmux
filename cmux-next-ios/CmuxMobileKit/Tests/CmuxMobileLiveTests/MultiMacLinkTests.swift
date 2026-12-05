@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTerminal
@@ -568,11 +569,10 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             Issue.record("expected retry backoff")
             return
         }
-        // Down past the reconnect quiet (a redial of a Mac this phone was linked to shows no
-        // banner before it): the "Reconnecting…" banner is up.
-        first.linkDownSince = ContinuousClock.now - LiveCoordinator.reconnectQuiet - .seconds(1)
         // Publish the waiting phase synchronously: link observation otherwise
         // runs after this MainActor test yields, which would test the fallback.
+        // The link has been down past the reconnect toast's grace (`LinkNoticeGrace`), so it shows.
+        first.linkDownSince = ContinuousClock.now - .seconds(10)
         live.phaseChanged(first)
         try #require(live.banner?.identity == "m1")
         // The displayed banner still belongs to m1 when focus moves to m2.
@@ -587,9 +587,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
 
     /// ios-link-stability: a redial of a Mac this phone was linked to (back from the background,
     /// a dead path) said "Reconnecting…" at once and "Connected" a second later, on every return to
-    /// the app. Within ``LiveCoordinator/reconnectQuiet`` (the terminals' offline bound) the
-    /// banner stays away and the header keeps "Connected"; past it both say "Reconnecting…", and a
-    /// redial that keeps failing still ends with the banner's Retry (hidden words keep Retry).
+    /// the app. Within the banner's grace (``LinkNoticeGrace/delay``) the banner stays away and the
+    /// header keeps "Connected"; past it both say "Reconnecting…", and a redial that keeps failing
+    /// still ends with the banner's Retry (hidden words keep Retry).
     @Test func aRedialOfALinkedMacIsQuietUntilTheBoundAndThenOffersRetry() async throws {
         let key = "cmuxMobile.live.mac.t-multimac"
         UserDefaults.standard.removeObject(forKey: key)
@@ -618,7 +618,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(live.banner == nil, "none while the retry is within the quiet")
         #expect(store.macLinkStatus["m1"] == "Connected")
         // Past the quiet: the banner and the header say it.
-        session.linkDownSince = ContinuousClock.now - LiveCoordinator.reconnectQuiet - .milliseconds(1)
+        session.linkDownSince = ContinuousClock.now - LinkNoticeGrace.delay - .milliseconds(1)
         live.phaseChanged(session)
         #expect(live.banner?.text == "Reconnecting…")
         #expect(live.banner?.identity == "m1")

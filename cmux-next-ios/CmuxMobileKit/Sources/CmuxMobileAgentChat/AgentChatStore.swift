@@ -325,7 +325,7 @@ public final class AgentChatStore {
     }
     /// Every subagent seen, nested ones included, in start order.
     public private(set) var subagents: [AgentSubagent] = []
-    /// The newest refused intent, shown over the composer until the next send.
+    /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
     /// What the chat says when the Mac refused a send for this phone's Full-access setting
     /// (acpmux `remote.full_access_required`): the mobile host asks for it only for what makes a
@@ -410,32 +410,47 @@ public final class AgentChatStore {
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
 
-    /// Says when a dropped or catching-up chat may show its line (after 10 s);
-    /// its rows stay on screen the whole time.
+    /// Says when a catching-up chat, or a dropped one with nothing to tap, may show its line: the
+    /// shared quiet bound (``QuietStatusGate/threshold``, 10 s). Its rows stay on screen the whole time.
     @ObservationIgnored public let quietStatus: QuietStatusGate
+    /// Says when a dropped chat with Retry (``reconnect``) may show its line: the link's grace
+    /// (``LinkNoticeGrace/delay``, 3.5 s), as the Workspaces toast and a terminal's line do (Aziz,
+    /// 2026-12-04: the top toast "only after a grace period of about 3–4 s").
+    @ObservationIgnored public let linkGrace: QuietStatusGate
+    /// Redials the chat's Mac: the toast's Retry (set by ``AgentSessionDirectory``). Without it (a
+    /// cloud chat) a dropped chat's line is a state the person can do nothing about, so it waits the
+    /// shared quiet bound (docs/handbook/connection-state-with-no-action-or-bound.md in cmuxterm-hq).
+    @ObservationIgnored public var reconnect: (@MainActor () -> Void)?
 
-    /// The chat's one quiet status line by the composer: nil while live and for the first
-    /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
-    /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
-    /// instead (``AgentChatLoadingState``).
+    /// The chat's one quiet status line, in its top toast (``pageNotice``): nil while live; then,
+    /// while the kept rows show, "Connecting to {Mac}…" once the link has been down for its gate
+    /// (``linkGrace`` with Retry, else ``quietStatus``), or "Updating…" once a catch-up has lasted
+    /// the shared quiet bound. A chat with nothing kept shows its loading state instead
+    /// (``AgentChatLoadingState``).
     public var connectionLine: String? {
-        guard quietStatus.isShown, hasTurns else { return nil }
-        if summary.status == .disconnected { return "Connecting to \(summary.macName)…" }
-        return isLoadingHistory ? "Updating…" : nil
+        guard hasTurns else { return nil }
+        if summary.status == .disconnected {
+            return (reconnect == nil ? quietStatus : linkGrace).isShown ? "Connecting to \(summary.macName)…" : nil
+        }
+        return isLoadingHistory && quietStatus.isShown ? "Updating…" : nil
     }
 
-    /// Feeds ``quietStatus`` from the link and history state.
+    /// Feeds ``quietStatus`` and ``linkGrace`` from the link and history state.
     private func updateQuietStatus() {
         quietStatus.update(down: summary.status == .disconnected || isLoadingHistory)
+        linkGrace.update(down: summary.status == .disconnected)
     }
 
-    public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
+    public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
+                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
+        self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
+        linkGrace.update(down: source.summary.status == .disconnected)
         let stream = source.events()
         task = Task { [weak self] in
             for await event in stream {
