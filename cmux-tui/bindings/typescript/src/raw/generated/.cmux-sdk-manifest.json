@@ -17,17 +17,17 @@
     },
     {
       "path": "metadata.ts",
-      "sha256": "b5e92159c7ffa3e6b92016445e73614f5dc452e7daf74658a79d86617ffce0ae",
-      "size": 924618
+      "sha256": "db024bfc4936c9f0f4c5b97d92b0a4755884f11103d528996f653a46266a3d6b",
+      "size": 926852
     },
     {
       "path": "types.ts",
-      "sha256": "3f286337e315d9e155b3339eab4b835e363bef4571769d056c0e7b5d41ff3345",
-      "size": 59563
+      "sha256": "4738774134cc54af929ffd348515324014e6b89ae1880f5518659ce9eee1802f",
+      "size": 60080
     }
   ],
   "format": 1,
-  "ir_sha256": "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580",
+  "ir_sha256": "3ef01d60a7dad8f5687155d131b181a582251fcd75e70242e62f625fe1bcf894",
   "language": "typescript",
   "mux_protocol": 12,
   "schema_version": 2

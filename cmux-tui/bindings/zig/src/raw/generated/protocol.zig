@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580";
+pub const ir_sha256 = "3ef01d60a7dad8f5687155d131b181a582251fcd75e70242e62f625fe1bcf894";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1833,6 +1833,22 @@ pub const PaneSurfaceResult = struct {
         "terminal_resource_id",
         "workspace_id",
     };
+};
+
+pub const PersonalGroup = struct {
+    collapsed: bool,
+    color: wire.Nullable([]const u8),
+    /// The personal group's icon, if set.
+    icon: wire.Nullable([]const u8),
+    id: []const u8,
+    index: u64,
+    name: []const u8,
+    /// A pinned personal group survives when its last workspace closes.
+    pinned: bool,
+    /// Room of this personal group.
+    profile: []const u8,
+    /// The group appears before the loose workspace at this personal index. Null places it after all loose workspaces.
+    top_index: wire.Nullable(u64),
 };
 
 pub const PhoneLinkOfferResult = struct {
