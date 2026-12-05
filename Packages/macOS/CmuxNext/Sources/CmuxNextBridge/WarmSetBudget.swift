@@ -38,8 +38,19 @@ public struct WarmSetBudget: Hashable, Sendable {
         case .warning:
             return WarmSetBudget(terminalCapacity: 6)
         case .normal:
+            if let cap = benchTerminalCap { return WarmSetBudget(terminalCapacity: cap) }
             return WarmSetBudget(terminalCapacity: min(24, max(8, Int((physicalBytes / 64) / terminalCostBytes))))
         }
+    }
+
+    /// Bench builds only: `CMUX_BENCH_WARM_TERMINALS=N` sets the normal-pressure capacity, so a host with
+    /// a lot of RAM (warm set 24) can time the cold revisits a 16 GB Mac (warm set 8) gets (cmux#24569).
+    static var benchTerminalCap: Int? {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        return ProcessInfo.processInfo.environment["CMUX_BENCH_WARM_TERMINALS"].flatMap(Int.init).map { max(0, $0) }
+        #else
+        return nil
+        #endif
     }
 
     public static func current(pressure: MemoryPressureLevel = .normal) -> WarmSetBudget {
