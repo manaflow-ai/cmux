@@ -9,7 +9,7 @@ digest in images.json. A tag that boots a later point release is listed as "tag 
 
 | Release | Boots (build) | Basics | Upgrade | Fuzz (fixed tour, canary) | Notes |
 |---------|---------------|--------|---------|---------------------------|-------|
-| 14.0 | 14.0 (23A339) | PASS; hook: daemon abort (Crash E) | PASS | PASS | Crash E fixed at cause; proved in a 14.0 VM |
+| 14.0 | 14.0 (23A339) | PASS; hook: daemon abort (Crash E). Dev build: PASS, hook PASS | PASS | PASS. Dev build: 1 crash (mute trap, fixed at cause), both canaries PASS | Crash E fixed at cause; proved with the dev build |
 | 14.1 tag | 14.3 (23D56) | PASS | PASS | PASS | |
 | 14.2 | - | - | - | - | no public image |
 | 14.3 tag | 14.4 (23E214) | PASS | PASS | PASS | |
@@ -55,6 +55,19 @@ in v3 (a loaded host), against 250 to 450 elsewhere.
 Renders (render_diff.py over every tour shot): within each major, 0 surfaces differ on 14 and 15; on 26 the only
 two flags are 0-byte shots (a capture that failed, not a frame). Across majors every surface differs by about the
 same amount (wallpaper, Dock, and the tour's own state); no surface is blank on any release.
+
+### Mute a conversation: always refused; a DEV build traps (fixed at cause)
+
+- Found by the fuzz with the PR's dev build (macos-fuzz-v2, DEV, assertions on) on 14.0 (23A339), seed 1, step 282
+  (`home.muteConversation`): SIGTRAP in `HomeComposeRules.call` > `HomeGroupActionsRules.group` >
+  `HomeGroupActions.setMuted`, stderr `home rules op compose.group.muteGate: invalidRequest`. Not a 14.0 bug: every
+  release takes the same path.
+- Cause: aea92a576600 (cmux-agents-lander, 2026-12-01, "HomeGroupActions asks compose.group.* in Rust", #70404) sent
+  `group.muteGate` the book, the conversation and `canMute`, but the Rust op (4dd9e98d2ef8, Leo, 2026-11-26, #57556)
+  decodes it as `GateRequest`, which requires `change`. Every mute failed to decode: a release build answered
+  "refused" and never muted; a DEV build trapped. The Rust test sent `"change": "rename"`, so it never saw it.
+- Fix: `group.muteGate` decodes its own `MuteGateRequest` (no `change`). The test now sends the Swift request; it
+  fails on the old code (`missing field change`) and passes after.
 
 ### Palette bug: a learned pick ran the wrong command for the full title (fixed at cause)
 
