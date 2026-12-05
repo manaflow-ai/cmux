@@ -1584,14 +1584,15 @@ class RawBlockView {
     this.dom.classList.toggle("md-raw-has-preview", !!fragment && this.preview.childNodes.length > 0);
   }
 
-  /** Front matter as a key/value table over its folded source (frontmatter.ts); view only. */
+  /** Front matter as a key and value table over its folded source (frontmatter.ts); view only. */
   private renderFrontmatter(node: ProseNode): void {
     const text = node.textContent;
     if (text === this.html) return;
     this.html = text;
     const rows = frontmatterRows(text);
-    this.preview.replaceChildren(...(rows ? [frontmatterTable(rows)] : []));
-    this.dom.classList.toggle("md-raw-has-preview", !!rows);
+    const table = rows && frontmatterTable(rows);
+    this.preview.replaceChildren(...(table ? [table] : []));
+    this.dom.classList.toggle("md-raw-has-preview", !!table);
   }
 
   update(node: ProseNode): boolean {

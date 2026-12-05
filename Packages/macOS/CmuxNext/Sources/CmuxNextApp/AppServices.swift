@@ -249,6 +249,8 @@ final class AppServices {
         }
         // Restart to Update while a downloaded update waits, in place of Check for Updates… (Lawrence 2026-11-16).
         RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }).install(into: palette, registry: registry)
+        // DEV and NIGHTLY: "Tab/Workspace Color Style: <name>" rows and their galleries (Lawrence 2026-12-04).
+        ColorStylePaletteRows().install(into: palette, registry: registry)
         return palette
     }()  // first read in init (no IUO)
     private(set) lazy var previews: TabPreviewSource = TabPreviewSource(cache: cache, pages: pages, images: launchImages) { [weak self] in self?.madeAgentTabs?.existingView($0) }  // first read in init (no IUO)
@@ -402,7 +404,7 @@ final class AppServices {
     let memoryPressure: MemoryPressureEvents
     /// Sentry's bounded memory-pressure and high-footprint reporter.
     var memoryPressureReporter: MemoryPressureReporter?  // set after the first frame (AppServices+AfterFirstFrame)
-    var memoryPressureReportingObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
+    var memoryPressureObservations: [MainActorHandlerRegistration<MemoryPressureLevel>] = []  // the reporter, the toast (CMUX-1240)
     /// One prewarmed new tab page per window (instant open).
     private(set) lazy var newTabSpares = NewTabSparePool(services: self, memoryPressure: memoryPressure)
     /// The New Tab bar's palette actions, read as background work after the page shows (``NewTabPage/fillPaletteActions(_:)``).
@@ -767,6 +769,10 @@ final class AppServices {
         cache.makeExtensionMenuHandler = { [weak self] key in self.map { ExtensionMenuRouter(services: $0, tabKey: key) } }
         cache.onDevToolsChange = { [weak self] key, state, focused in self?.devToolsDidChange(key, state: state, focused: focused) }
         registry.menuKeyEquivalentGate = { [weak self] id in self?.keyRouter.allowsMenuKeyEquivalent(id) ?? true }
+        // Every tooltip's key (`themedToolTipAction`) and hand-built menu row's key is its action's binding now, read as it
+        // shows: overrides, cleared keys and chords included, with no copy of a binding kept in a control.
+        ActionShortcuts.shared.display = { [weak registry] id in registry?.shortcutDisplay(for: ActionID(rawValue: id)) }
+        ActionShortcuts.shared.showOnMenuItem = { [weak registry] id, item in registry?.showShortcut(of: ActionID(rawValue: id), on: item) }
         let inputDispatch = inputDispatch
         (NSApp as? CmuxApplication)?.inputDispatch = inputDispatch
         registry.dispatchingInputEvent = { inputDispatch.event }
@@ -818,7 +824,7 @@ final class AppServices {
         daemon.onPaneNotReady = { [weak registry] reason in registry?.refuse(reason) }
         _ = palette  // built here, as before
         terminalDelegate.services = self
-        _ = (configActions, uiInspector)  // built here; uiInspector alone hears the chat's Inspect Element row (no monitor until it picks)
+        _ = (configActions, uiInspector)  // built here (uiInspector runs no monitor until it picks)
         updater.attach(sheet: self.updateSheet, services: self, simulating: { SidebarTunables.simulatePendingUpdate.value })  // the sheet is built here, as before
         serverUpdates.start(registry: registry)
         cache.onBrowserReady = { [weak self] key in
@@ -842,7 +848,6 @@ final class AppServices {
             self?.notifications.noteMouseDown(in: event.window, at: event.locationInWindow, left: event.type == .leftMouseDown,
                                               screen: event.type == .leftMouseDown ? app?.mouseDownScreenLocation : nil,
                                               synthetic: app?.currentEventIsSynthetic ?? false)
-            self?.browserHost?.noteInput(event)
             // A click anywhere ends link hints and a waiting chord (it may move the keyboard).
             self?.linkHints.cancel()
             self?.windowHints.cancel()

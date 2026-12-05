@@ -33,7 +33,8 @@ chmod +x "$tmp/bin/curl"
 
 export PATH="$tmp/bin:$PATH" FAKE_BUCKET="$tmp/bucket" FAKE_COUNT="$tmp/count" RUNNER_OS=Linux RUNNER_ARCH=X64
 export CI_CACHE_R2_PUBLIC_URL=https://pub.example CMUX_LAN_CACHE_SOCKET="$tmp/no-socket"
-unset GITHUB_OUTPUT CMUX_HOST_OBJECT_CACHE_MAX_GIB || true
+# A Linux pool runner exports its own CMUX_HOST_OBJECT_CACHE (fast tier on PR 74056, 2026-12-04): case 1 runs without it.
+unset GITHUB_OUTPUT CMUX_HOST_OBJECT_CACHE CMUX_HOST_OBJECT_CACHE_MAX_GIB || true
 
 downloads() { grep -c "/$1" "$FAKE_COUNT" 2>/dev/null || true; }
 fail() { echo "FAIL: $*"; exit 1; }

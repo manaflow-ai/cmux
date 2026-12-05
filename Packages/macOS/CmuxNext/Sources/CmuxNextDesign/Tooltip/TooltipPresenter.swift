@@ -169,14 +169,15 @@ public final class TooltipPresenter {
               let text = tracker.text, let anchor = placed ?? tracker.screenRect else { return }
         let center = NSPoint(x: anchor.midX, y: anchor.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? window.screen ?? NSScreen.main
-        panel.show(text: text, shortcut: tracker.shortcut, scope: view.themeScope.fullStrength,
+        let shortcut = tracker.shortcut
+        panel.show(text: text, shortcut: shortcut, scope: view.themeScope.fullStrength,
                    appearance: view.effectiveAppearance)
         // The surface sits `margin` inside the window (room for its shadow): place the surface.
         let origin = Self.origin(for: panel.surfaceSize, below: anchor, on: screen?.visibleFrame ?? anchor.insetBy(dx: -1000, dy: -1000))
         panel.setFrameOrigin(NSPoint(x: origin.x - TooltipPanel.margin, y: origin.y - TooltipPanel.margin))
         external = nil
         panel.present()
-        shown = (text, tracker.shortcut)
+        shown = (text, shortcut)
         placedAnchor = anchor
         scheduleCheck()
     }

@@ -56,10 +56,31 @@ def step(job: dict, step_id: str) -> dict:
 NAMES = re.compile(r"\b(?:github|vars|needs)\.[\w.-]+")
 
 
-def evaluate(condition: str, values: dict) -> bool:
-    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, cancelled) over VALUES.
+def actions_equal(a: object, b: object) -> bool:
+    """Actions' ==: two strings compare case-insensitively; values of two types compare as numbers."""
+    if isinstance(a, str) and isinstance(b, str):
+        return a.lower() == b.lower()
 
-    A vars or needs name VALUES does not hold reads as '' (an unset repository variable, a skipped job's output)."""
+    def number(v: object) -> float:
+        if v is None:
+            return 0.0
+        if isinstance(v, (int, float)):
+            return float(v)
+        try:
+            return float(v.strip() or 0)
+        except ValueError:
+            return float("nan")
+
+    return number(a) == number(b)
+
+
+def evaluate(condition: str, values: dict) -> bool:
+    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, format, cancelled) over VALUES.
+
+    A needs name VALUES does not hold reads as '' (a skipped job's output). A vars name it does not hold reads as
+    null, as Actions reads an unset repository variable, and == / != compare as Actions does: values of two types
+    compare as numbers (null, '' and '0' are all 0), so a bare `vars.X == '0'` holds while X is unset
+    (tests/test_ci_repo_variable_defaults.py rule 3)."""
     body = condition.strip()
     body = body[3:-2].strip() if body.startswith("${{") else body
     unknown = sorted(n for n in set(NAMES.findall(body)) if n not in values and n.startswith("github."))
@@ -74,17 +95,26 @@ def evaluate(condition: str, values: dict) -> bool:
     py = NAMES.sub(lambda m: f"_val[{m.group(0)!r}]", py)
     py = re.sub(r"\bstartsWith\(", "_starts(", py)
     py = re.sub(r"\bcontains\(", "_contains(", py)
+    py = re.sub(r"\bformat\(", "_format(", py)
     py = py.replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
     py = re.sub(r"!(?!=)", " not ", py)
     scope = {
         "_lit": literals,
-        "_val": {n: values.get(n, "") for n in NAMES.findall(body)},
-        "_starts": lambda a, b: str(a).lower().startswith(str(b).lower()),
-        "_contains": lambda a, b: str(b).lower() in str(a).lower(),
+        "_val": {n: values.get(n, None if n.startswith("vars.") else "") for n in NAMES.findall(body)},
+        "_starts": lambda a, b: str("" if a is None else a).lower().startswith(str("" if b is None else b).lower()),
+        "_contains": lambda a, b: str("" if b is None else b).lower() in str("" if a is None else a).lower(),
+        "_format": lambda template, *args: template.format(*("" if a is None else a for a in args)),
+        "_eq": actions_equal,
     }
     # GitHub compares a number with a string as numbers: github.run_attempt != 1.
     py = re.sub(r"(_val\['github\.run_attempt'\]) (==|!=) (\d+)", r"int(\1) \2 \3", py)
     scope["int"] = int
+    operand = r"(_val\[[^\]]+\]|_lit\[\d+\]|_format\([^()]*\))"
+    py = re.sub(operand + r"\s*==\s*" + operand, r"_eq(\1, \2)", py)
+    py = re.sub(operand + r"\s*!=\s*" + operand, r"(not _eq(\1, \2))", py)
+    # Every other ==/!= would compare with Python's rules, not Actions': fail loudly on a form this does not model.
+    leftover = re.sub(r"int\(_val\['github\.run_attempt'\]\) (?:==|!=) \d+", "", py)
+    assert not re.search(r"[=!]=", leftover), f"an `if:` compares a form this evaluator does not model: {body}"
     return bool(eval(py, {"__builtins__": {}}, scope))  # noqa: S307 (the workflow's own `if:`)
 
 

@@ -1,3 +1,4 @@
+public import CmuxNextDesign
 public import CoreGraphics
 
 /// How a picked workspace color draws on its sidebar row in the `leftRail` style (`workspaceColors.indicatorStyle`):
@@ -30,6 +31,16 @@ public nonisolated struct WorkspaceRailLook: Hashable, Sendable {
         case muted
     }
 
+    /// How a ``wash`` paints the row.
+    public enum WashShape: Hashable, Sendable {
+        /// One flat tint over the whole row.
+        case flat
+        /// The color at the row's leading edge, fading out across it (``ColorStyle/fade``).
+        case fade
+        /// A vivid glass tint, stronger at the top, with a lit top edge (``ColorStyle/glass``).
+        case glass
+    }
+
     /// The bar's width in points; 0 draws no bar.
     public var barWidth: CGFloat
     /// How long the bar runs.
@@ -44,6 +55,14 @@ public nonisolated struct WorkspaceRailLook: Hashable, Sendable {
     public var wash: CGFloat
     /// How far the title's ink moves toward the swatch, 0 (none) to 1; 0 leaves the title in the sidebar's ink.
     public var titleTint: CGFloat
+    /// Where the bar, wash, title and tag take their color from (``ColorStyle/palette``).
+    public var palette: ColorStylePalette = .app
+    /// How the wash paints the row.
+    public var washShape: WashShape = .flat
+    /// The title takes the color, its lightness fitted to 4.5:1 on the row (``ColorStyle/coloredTitle``).
+    public var titleInk = false
+    /// A tag circle after the title, as Finder lists a tagged file (``ColorStyle/finderTag``).
+    public var tag = false
 
     /// Creates a look.
     /// - Parameters:
@@ -67,6 +86,33 @@ public nonisolated struct WorkspaceRailLook: Hashable, Sendable {
 
     /// What the app draws: a 3 pt quiet pill on the title's line, in the row's leading inset.
     public static let standard = WorkspaceRailLook(barWidth: 3, length: .line, lead: 1.5, rounded: true, ink: .quiet)
+
+    /// The look of a non-``ColorStyle/current`` style's workspace rows; nil for ``ColorStyle/current`` and
+    /// ``ColorStyle/dot`` (the row draws ``standard`` or its dot by `workspaceColors.indicatorStyle`).
+    public init?(style: ColorStyle) {
+        switch style {
+        case .current, .dot: return nil
+        case .stripe: self.init(barWidth: 3, length: .row, lead: 1.5, ink: .quiet, palette: .app)
+        case .tintedRow: self.init(wash: 0.14, palette: .app)
+        case .finderTag: self.init(palette: .finder, tag: true)
+        case .glass: self.init(wash: 0.16, palette: .vivid, washShape: .glass)
+        case .pastel: self.init(barWidth: 4, length: .row, lead: 1, ink: .swatch, wash: 0.16, palette: .pastel)
+        case .accessible: self.init(barWidth: 4, length: .row, lead: 0, rounded: false, ink: .swatch, palette: .accessible)
+        case .coloredTitle: self.init(palette: .app, titleInk: true)
+        case .fade: self.init(wash: 0.30, palette: .app, washShape: .fade)
+        }
+    }
+
+    /// The Dot style on a row whose leading slot holds a symbol, emoji or favicon: the dot after the name.
+    static let dotAfterTitle = WorkspaceRailLook(palette: .app, tag: true)
+
+    /// Creates a look with the style fields.
+    init(barWidth: CGFloat = 0, length: Length = .line, lead: CGFloat = 1.5, rounded: Bool = true, ink: Ink = .quiet,
+         wash: CGFloat = 0, titleTint: CGFloat = 0, palette: ColorStylePalette, washShape: WashShape = .flat,
+         titleInk: Bool = false, tag: Bool = false) {
+        self.init(barWidth: barWidth, length: length, lead: lead, rounded: rounded, ink: ink, wash: wash, titleTint: titleTint)
+        (self.palette, self.washShape, self.titleInk, self.tag) = (palette, washShape, titleInk, tag)
+    }
 
     /// The look draws a bar.
     var drawsBar: Bool { barWidth > 0 }

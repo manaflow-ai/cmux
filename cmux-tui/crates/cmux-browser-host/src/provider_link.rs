@@ -21,7 +21,7 @@ mod lease_wire;
 mod tab_table;
 pub use handshake::{ProviderInfo, accept};
 pub use input_wire::{AUTOMATION_INPUT, tee_inputs};
-use lease_wire::{Leases, apply_lease, user_lease_op};
+use lease_wire::{Leases, apply_lease, user_lease_op, wait_for_hand_back};
 pub use tab_table::BROWSER_PAGE;
 use tab_table::TabTable;
 
@@ -51,6 +51,8 @@ pub struct ProviderDriver {
     pub(crate) request_filters: Mutex<HashMap<u64, crate::provider_source::SessionFilter>>,
     /// Downloads the app reported (`download.path` of provider sessions).
     pub(crate) downloads: Arc<crate::provider_downloads::ProviderDownloads>,
+    /// The app's open tab prompts (`dialog.respond` on a `prompt:` id).
+    pub(crate) prompts: Arc<crate::provider_prompts::ProviderPrompts>,
     /// Tabs agent sessions kept (`tab.keep`): deliverables later sessions list.
     pub(crate) kept_tabs: Mutex<std::collections::BTreeSet<String>>,
     /// Tabs any agent session called on since the link came up. Each such call made the app mark
@@ -114,6 +116,8 @@ impl ProviderDriver {
         let cef_tabs: CefTabs = Arc::new(Mutex::new(HashMap::new()));
         let downloads: Arc<crate::provider_downloads::ProviderDownloads> = Arc::default();
         let thread_downloads = downloads.clone();
+        let prompts: Arc<crate::provider_prompts::ProviderPrompts> = Arc::default();
+        let thread_prompts = prompts.clone();
         let writer: SharedWriter = Arc::new(Mutex::new(Box::new(writer)));
         let leases: Leases = Arc::default();
         let (thread_writer, thread_leases) = (writer.clone(), leases.clone());
@@ -127,6 +131,21 @@ impl ProviderDriver {
                     Ok(Some(Frame::Event { name, payload })) => {
                         if name == "download.finished" {
                             thread_downloads.record(&payload);
+                        }
+                        // A tab's prompt reaches the agents as a dialog
+                        // (crate::provider_prompts); a malformed one, none.
+                        let (name, payload) = if name.starts_with("prompt.") {
+                            match thread_prompts.translate(&name, &payload) {
+                                Some(event) => event,
+                                None => continue,
+                            }
+                        } else {
+                            (name, payload)
+                        };
+                        if name == "tab.gone"
+                            && let Some(target_id) = payload.get("targetId").and_then(Value::as_str)
+                        {
+                            thread_prompts.forget_tab(target_id);
                         }
                         thread_tabs
                             .lock()
@@ -192,12 +211,13 @@ impl ProviderDriver {
                         }
                         events(event);
                     }
-                    // A person used a tab: its driving lease pauses.
-                    Ok(Some(Frame::UserInput { target_id })) => {
-                        let op = crate::lease::LeaseOp::UserInput { target: target_id };
-                        let caller = crate::lease::LeaseCaller::default();
-                        let _ = apply_lease(&thread_leases, &thread_writer, &op, &caller);
-                    }
+                    // A person's input never takes a tab from its agent
+                    // (Lawrence 2026-12-03): the app keeps input off a tab an
+                    // agent drives, and only Take over (`lease.user`) moves
+                    // it to the person. An older app's `user.input` (sent on
+                    // any key, click or scroll while the tab had focus,
+                    // wherever the event landed) changes nothing.
+                    Ok(Some(Frame::UserInput { .. })) => {}
                     Ok(Some(Frame::LeaseUser { op, target_id, actor })) => {
                         if let Some(op) = user_lease_op(&op, target_id, actor) {
                             let caller = crate::lease::LeaseCaller {
@@ -236,6 +256,12 @@ impl ProviderDriver {
                 }
             };
             *thread_closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+            // Calls waiting for a hand back wake and see the closed link
+            // (under the table lock, so none misses the signal).
+            {
+                let _table = thread_leases.table.lock().unwrap_or_else(PoisonError::into_inner);
+                thread_leases.changed.notify_all();
+            }
             let relays: Vec<_> =
                 thread_relays.lock().unwrap_or_else(PoisonError::into_inner).drain().collect();
             for (_, relay) in relays {
@@ -261,6 +287,7 @@ impl ProviderDriver {
             attach_lock: Mutex::new(()),
             request_filters: Mutex::new(HashMap::new()),
             downloads,
+            prompts,
             kept_tabs: Mutex::default(),
             agent_tabs,
             leases,
@@ -356,16 +383,29 @@ impl ProviderDriver {
         apply_lease(&self.leases, &self.writer, op, caller)
     }
 
-    /// Adds an event receiver (one per session); returns its id.
+    /// Blocks an agent's call while the person holds `target_id`, until
+    /// they hand it back or stop the agent, the tab or link ends, or
+    /// `deadline` passes ([`lease_wire::wait_for_hand_back`]).
+    pub fn wait_for_hand_back(
+        &self,
+        target_id: &str,
+        caller: &crate::lease::LeaseCaller,
+        deadline: std::time::Instant,
+    ) -> bool {
+        wait_for_hand_back(&self.leases, &self.writer, &self.closed, target_id, caller, deadline)
+    }
+
     /// The lease state of a tab, if it has a lease.
     pub fn lease_state(&self, target_id: &str) -> Option<crate::provider::LeaseState> {
         self.leases
+            .table
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(target_id)
             .map(|record| record.lease.state)
     }
 
+    /// Adds an event receiver (one per session); returns its id.
     pub fn subscribe(&self, sink: EventSink) -> u64 {
         let id = self.next_subscriber.fetch_add(1, Ordering::Relaxed);
         self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).push((id, sink));

@@ -55,6 +55,14 @@ struct WatchedDoneReadTests {
         service.terminalNotificationsEnabled = { true }
         service.desktopPostingEnabled = !showcase
         service.arrive(notification, located: located, visibility: visibility)
+        // The daemon raises the tab's unread marker for every notification it commits and follows with `tree-changed`
+        // (cmux-tui `raise_notification_ring`); the app reads it from there, so the fixture gives it the same. Without
+        // it no tab here ever held an unread marker: a pane only on screen showed no dot and drew no ring, and going
+        // in had nothing to read. A test that passes `marker` keeps its own (an earlier unread ask or error).
+        if marker == nil {
+            located.tab.notification = TabNotification(notification: notification.notification, unread: true,
+                                                       level: notification.level, source: notification.source)
+        }
         return Arrival(service: service, store: store, located: located)
     }
 

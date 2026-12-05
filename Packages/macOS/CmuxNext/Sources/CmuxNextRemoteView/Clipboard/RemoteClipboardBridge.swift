@@ -1,5 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextWakeups
+import ImageIO
 import os
 
 /// The transport's clipboard channel (caps `clipboard.text` and `clipboard.media`): the Rust core
@@ -20,8 +22,11 @@ public protocol RemoteClipboardPasteboard: AnyObject {
     func text() -> String?
     /// The file URLs a copy of files names (Finder), in order; empty for any other copy.
     func fileURLs() -> [URL]
-    /// The copy's image as PNG (TIFF converted), if it has one.
+    /// The copy's image when the copy holds it as PNG; nothing is encoded here.
     func imagePNG() -> Data?
+    /// The copy's image as TIFF when it has no PNG: the bridge encodes it off the main thread
+    /// (a main-actor PNG encode hung NIGHTLY 2.1 s, hang-watch 3cbda935f7).
+    func imageTIFF() -> Data?
     /// Whether the copy's first type is an image (a screenshot, Copy Image), not a text with a
     /// rendered picture after it (an editor, a spreadsheet).
     var imageIsFirst: Bool { get }
@@ -44,11 +49,8 @@ public final class SystemClipboardPasteboard: RemoteClipboardPasteboard {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         return urls ?? []
     }
-    public func imagePNG() -> Data? {
-        if let png = pasteboard.data(forType: .png) { return png }
-        guard let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
-    }
+    public func imagePNG() -> Data? { pasteboard.data(forType: .png) }
+    public func imageTIFF() -> Data? { pasteboard.data(forType: .tiff) }
     public var imageIsFirst: Bool {
         guard let first = pasteboard.types?.first else { return false }
         return Self.imageTypes.contains(first)
@@ -182,12 +184,33 @@ public final class RemoteClipboardBridge {
             }
             return
         }
+        if text == nil || pasteboard.imageIsFirst, pasteboard.imagePNG() == nil, let tiff = pasteboard.imageTIFF() {
+            // A TIFF-only image (an older app's copy) is encoded off the main thread; a newer copy meanwhile wins.
+            let channel = channel
+            pendingRead?.cancel()
+            // task-owner: one copy's TIFF-to-PNG encode; cancelled by the next copy or `stop()`
+            pendingRead = Task { [weak self] in
+                let png = await Task.detached(priority: .userInitiated) { Self.png(tiff: tiff) }.value
+                guard !Task.isCancelled, let self, self.running, self.seenChangeCount == count,
+                      let item = self.imageOrText(text, png: png) else { return }
+                channel.offerClipboard(item)
+            }
+            return
+        }
         if let item = imageOrText(text) { channel.offerClipboard(item) }
     }
 
-    /// The copy's image when it is the copy (its first type, or there is no text), else its text.
-    private func imageOrText(_ text: String?) -> RemoteClipboardItem? {
-        if text == nil || pasteboard.imageIsFirst, let png = pasteboard.imagePNG() {
+    /// A TIFF's first image as PNG (``CGImage/pngData()``), on the calling thread: call it off the main thread.
+    nonisolated static func png(tiff: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return image.pngData()
+    }
+
+    /// The copy's image when it is the copy (its first type, or there is no text), else its text. `png` is the
+    /// copy's image encoded off the main thread; else its PNG as copied.
+    private func imageOrText(_ text: String?, png encoded: Data? = nil) -> RemoteClipboardItem? {
+        if text == nil || pasteboard.imageIsFirst, let png = encoded ?? pasteboard.imagePNG() {
             guard png.count <= RemoteRdClipboard.maxMediaBytes else {
                 Self.logger.info("clipboard image of \(png.count) bytes not sent (over \(RemoteRdClipboard.maxMediaBytes))")
                 return nil

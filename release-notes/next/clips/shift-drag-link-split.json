@@ -1,0 +1,14 @@
+{
+  "caption": "Drag a link and hold Shift: drop it on a pane's edge to open it in a split there.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "New workspace", "cmux": ["workspace", "new", "--name", "Links"]},
+    {"title": "Show it", "cmux": ["workspace", "name:Links", "focus"], "wait": 1.5},
+    {"title": "A page beside the terminal", "cmux": ["browser", "open-split", "https://example.com"], "wait": 4},
+    {"title": "Drag the page's link over the terminal: the hint says Hold Shift", "rpc": {"method": "debug.mouse", "params": {"action": "drag", "x": 330, "y": 300, "by_x": 760, "by_y": 0, "steps": 30}}, "wait": 1.5, "clip": true},
+    {"title": "With Shift, the link opens in a split at the terminal's edge", "rpc": {"method": "debug.mouse", "params": {"action": "drag", "x": 330, "y": 300, "by_x": 760, "by_y": 0, "steps": 30, "modifiers": ["shift"]}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.2, 0.0, 0.8, 0.75]
+}

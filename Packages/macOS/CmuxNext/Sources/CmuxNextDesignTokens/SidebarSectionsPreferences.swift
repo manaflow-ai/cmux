@@ -162,6 +162,10 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// rail (the default, as in classic: Lawrence 2026-11-09, "red dot on left feels weird") or the
     /// whole row's fill. `showColors` off draws none of them.
     public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    /// `appearance.colorStyle` (Debug Settings, DEV and NIGHTLY): the tab and workspace color design being tried.
+    /// ``ColorStyle/current`` draws by ``workspaceColorIndicator``; another style draws its own mark. Not a
+    /// cmux.json setting: the sidebar copies the Debug tunable in as it renders.
+    public var colorStyle: ColorStyle = .current
     /// `sidebar.showLocalMachine`: with more than one machine listed, this Mac's workspace rows
     /// carry its machine mark too. Off by default (Leo 2026-10-20): only another machine's rows
     /// are marked, since that is the news; this Mac is where a row runs unless it says otherwise.

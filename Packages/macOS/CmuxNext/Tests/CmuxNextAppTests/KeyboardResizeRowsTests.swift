@@ -7,7 +7,9 @@ import Testing
 /// source): in a column of two rows (rows-v1, New Row), Ctrl-Shift-J/K and Ctrl-Cmd-Down/Up on the upper row moved
 /// nothing. `PaneResize.change` looked for a vertical split in the row's own tree and then for a column dock band, and
 /// found neither: a row edge was not a key resize target. A press must move the edge next to the pane's row one whole
-/// step (5 % of the column height), or nothing at a row's minimum.
+/// step (5 % of the column height), or nothing at a row's minimum. Pane keys, "One edge" (2026-12-04): the key moves the
+/// row's edge on its side outward, and at the window's top or bottom the row grows across its other edge, so each key
+/// on a row grows it (2026-11-11 to 2026-12-03 the row edge followed the arrow from either row).
 struct KeyboardResizeRowsTests {
     static let viewport = CGSize(width: 1153, height: 857)
 
@@ -39,11 +41,11 @@ struct KeyboardResizeRowsTests {
         return out
     }
 
-    @Test func downAndUpMoveTheRowEdgeOneWholeStepFromEitherRow() throws {
+    @Test func eachKeyGrowsItsRowAcrossTheRowEdgeOneWholeStep() throws {
         let stack = try #require(ScreenGeometry.compute(Self.start, viewport: Self.viewport, style: Self.style).rowStacks["c0"])
         let base = try #require(stack.rows.first?.frame.maxY)
         let step = (stack.frame.height + stack.gap) * CGFloat(PaneResize.step)
-        for (pane, direction, sign) in [("p1", LayoutDirection.down, 1.0), ("p1", .up, -1.0), ("p2", .down, 1.0), ("p2", .up, -1.0)] as [(PaneID, LayoutDirection, CGFloat)] {
+        for (pane, direction, sign) in [("p1", LayoutDirection.down, 1.0), ("p1", .up, 1.0), ("p2", .down, -1.0), ("p2", .up, -1.0)] as [(PaneID, LayoutDirection, CGFloat)] {
             let moved = Self.edges(direction, 3, on: pane)
             var last = base
             for edge in moved {
@@ -55,7 +57,8 @@ struct KeyboardResizeRowsTests {
     }
 
     @Test func aPressAtARowMinimumChangesNothing() {
-        let moved = Self.edges(.up, 30, on: "p1")
+        // Up on the lower row moves the edge up until the upper row is at its minimum.
+        let moved = Self.edges(.up, 30, on: "p2")
         let firstStop = moved.firstIndex(of: nil)
         #expect(firstStop != nil, "the edge never stopped: \(moved)")
         if let firstStop { #expect(moved[firstStop...].allSatisfy { $0 == nil }, "a press after the minimum moved: \(moved)") }

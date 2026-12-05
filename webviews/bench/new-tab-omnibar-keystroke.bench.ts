@@ -83,6 +83,8 @@ const queries = [
   "~/fun/si",
   "cmux.com",
   "claude why is it slow",
+  // A sentence after a path (user 2026-12-04): asks, with the path a row under Ask.
+  "~/.local/bin/yab help me get rid of all but the first space",
 ];
 
 // Warm the JIT as typing does before the measured keys.

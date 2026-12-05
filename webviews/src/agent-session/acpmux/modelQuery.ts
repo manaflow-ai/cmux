@@ -163,24 +163,6 @@ export function fitsQuery(model: QueryModel, harnessName: string, query: ParsedQ
   return fitsKeys(searchKeys(model, harnessName), model, query, queryFlatWords(query));
 }
 
-/// Whether every model `next` fits also fits `previous`, so `next`'s matches are among
-/// `previous`'s: each earlier word is inside the word typed at its place (its letters and digits
-/// too, never none), and the earlier effort and fast mode still hold. Typing on narrows; a deleted
-/// letter or a word that became an effort ("hi") does not.
-export function narrows(previous: ParsedQuery, next: ParsedQuery): boolean {
-  if (next.words.length < previous.words.length) return false;
-  if (previous.effort !== undefined && previous.effort !== next.effort) return false;
-  if (previous.fast && !next.fast) return false;
-  // A family-version word matches by its reversed id too, which a shorter word typed before it
-  // ("astra-6") never did: its matches are not among the earlier's.
-  if (next.words.some((word) => FAMILY_VERSION.test(word))) return false;
-  return previous.words.every((word, index) => {
-    const typed = next.words[index]!;
-    const flat = compact(word);
-    return typed.includes(word) && flat !== "" && compact(typed).includes(flat);
-  });
-}
-
 /// The effort id as the model lists it (its case), for the pick.
 export function modelEffort(model: QueryModel, effort: string | undefined): string | undefined {
   if (!effort) return undefined;

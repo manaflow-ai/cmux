@@ -179,8 +179,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         return teams.compactMap { team in
             guard let item = registry.makeMenuItem(for: action) else { return nil }
             item.title = team.title
-            item.keyEquivalent = ""
-            item.keyEquivalentModifierMask = []
+            registry.hideShortcut(on: item)
             item.image = Self.symbol(team.symbol ?? "person.2", label: team.title)
             item.state = team.value == active ? .on : .off
             item.identifier = NSUserInterfaceItemIdentifier("profileMenu.team")

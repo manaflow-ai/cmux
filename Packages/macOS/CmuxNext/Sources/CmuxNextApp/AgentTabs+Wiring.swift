@@ -565,7 +565,7 @@ extension AgentTabStore {
             var request = NewConversationTabRequest(agentSession: record, pane: target, origin: createOrigin, mutationID: key,
                                                     transaction: transaction)
             request.split = split
-            let response = try await DaemonConnection.retryingLateReplies(NewConversationTabRequest.command, until: DaemonCommandScope.current.map { _ in ContinuousClock.now + AgentSessionWorkspace.firstTabBudget }) { try await connection.request(request) } // keyed: a late reply is asked again; a scripted open waits out a busy daemon, a person's tab (no scope) the 10 s budget
+            let scripted = DaemonCommandScope.current != nil, budget = scripted ? ContinuousClock.now + AgentSessionWorkspace.firstTabBudget : DaemonConnection.lateReplyDeadline(); let response = try await DaemonConnection.retryingLateReplies(NewConversationTabRequest.command, until: budget) { try await scripted ? connection.request(request) : connection.request(request, timeout: min(DaemonConnection.defaultRequestTimeout, max(budget - ContinuousClock.now, .milliseconds(100)))) } // keyed: a late reply is asked again; a scripted open waits out a busy daemon, a person's tab (no scope) gives up at the 10 s budget, its silence deadline too (5b72fdac's 30 s held it 30 s)
             let created = AgentTabCreated(key: response.tabKey, surface: response.surface)
             // Every event the daemon sent before the reply: the provisional tab settles there.
             return (created, await connection.eventSequence())

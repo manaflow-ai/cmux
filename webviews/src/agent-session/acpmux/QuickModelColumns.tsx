@@ -10,10 +10,11 @@
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
 import { HarnessUpdatesSection } from "./HarnessUpdates";
-import React, { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
+import { ListWindow } from "./ListWindow";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
@@ -69,6 +70,7 @@ import {
   type QuickFamily,
   type QuickMenu,
   type QuickModel,
+  type QuickSearchGroup,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import "./quickModelColumns.css";
@@ -85,6 +87,58 @@ const HUES = [250, 160, 30, 300, 200, 90];
 
 /// The Starred tab's id when the picker sends none (nothing starred yet).
 const STARRED_TAB = "\u0000starred";
+/// A models-column heading's and row's height before they are drawn and measured (px).
+const HEADING_ESTIMATE = 24;
+const ROW_ESTIMATE = 28;
+
+type ModelEntry = { key: string; group: QuickSearchGroup } | { key: string; model: QuickModel; row: number };
+
+/// The models column's entries in order (each search group's heading, then its rows), their keys, and
+/// the entry of each row.
+function modelEntries(groups: readonly QuickSearchGroup[] | undefined, rows: readonly QuickModel[]) {
+  const list: ModelEntry[] = [];
+  const ofRow: number[] = [];
+  const add = (model: QuickModel) => {
+    ofRow.push(list.length);
+    list.push({ key: `${model.family}\u0000${model.id}`, model, row: ofRow.length - 1 });
+  };
+  if (groups)
+    for (const group of groups) {
+      list.push({ key: `group\u0000${group.id}`, group });
+      group.rows.forEach(add);
+    }
+  else rows.forEach(add);
+  return { list, keys: list.map((entry) => entry.key), ofRow };
+}
+
+/// A search's groups, kept by its matches: a deleted letter shows a query read before, whose matches
+/// are the same array (the search index's), and groups them once.
+const groupsKept = new WeakMap<
+  readonly QuickModel[],
+  { rail: readonly QuickFamily[]; running: string | undefined; groups: QuickSearchGroup[] }
+>();
+function keptSearchGroups(found: readonly QuickModel[], rail: readonly QuickFamily[], running: string | undefined) {
+  const kept = groupsKept.get(found);
+  if (kept && kept.rail === rail && kept.running === running) return kept.groups;
+  const groups = searchGroups(found, rail, running);
+  groupsKept.set(found, { rail, running, groups });
+  return groups;
+}
+
+/// A search's rows, twin rows and list entries, kept by its groups (themselves kept by its matches): a
+/// key that lists a query read before reads none of its rows again.
+const searchListsKept = new WeakMap<
+  readonly QuickSearchGroup[],
+  { rows: readonly QuickModel[]; twins: Set<QuickModel>; entries: ReturnType<typeof modelEntries> }
+>();
+function keptSearchLists(groups: readonly QuickSearchGroup[]) {
+  const kept = searchListsKept.get(groups);
+  if (kept) return kept;
+  const rows = groups.flatMap((group) => group.rows);
+  const lists = { rows, twins: twinRows(groups), entries: modelEntries(groups, rows) };
+  searchListsKept.set(groups, lists);
+  return lists;
+}
 
 /// What the avatar draws: an account's initial on its own fill, a key for an API key, or a person for
 /// the harness's own login.
@@ -519,6 +573,8 @@ function Columns({
   // Menu width: the person's own (edge drag), else the longest model name of every tab, so it never
   // changes between tabs; a narrower menu wraps a longer name.
   const ownWidth = useModelMenuWidth();
+  // The names' font this open read (the width effect below).
+  const openFont = useRef<string | undefined>(undefined);
   const [natural, setNatural] = useState<{ key: string; width: number; effort?: number; height?: number }>();
   // A drag in progress owns the width: a render meanwhile (a streaming reply) never resets it.
   const dragging = useRef(false);
@@ -674,27 +730,38 @@ function Columns({
       ),
     );
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
-  const found = useMemo(() => (query && search ? search.find(query) : undefined), [query, search]);
+  // A key reads the search's matches (the index's, the same array for a query read before), their
+  // groups and rows once; a render that changes neither (the highlight, a streaming reply) reads none
+  // of the matches again. "o" matches most of a router's catalog.
+  const find = search?.find;
+  const found = useMemo(() => (query && find ? find(query) : undefined), [query, find]);
+  const runningFamily = families.current;
   const groups = useMemo(
-    () => (found ? searchGroups(found, list, families.current) : undefined),
-    [found, list, families],
+    () => (found ? keptSearchGroups(found, list, runningFamily) : undefined),
+    [found, list, runningFamily],
   );
-  // The list: a search's matches under their family's name, else the tab's models, then Legacy ones.
-  const rows: QuickModel[] = groups
-    ? groups.flatMap((group) => group.rows)
-    : shown
-      ? [...shown.models, ...shown.more]
-      : [];
+  const searchLists = useMemo(() => (groups ? keptSearchLists(groups) : undefined), [groups]);
   const isRunning = (model: QuickModel) =>
     model.family === families.current && (model.id === current || runsOffers(model, current));
-  // Only beside other rows: a tab listing none (a harness that picks its own model) keeps its note.
-  if (!query && current && shown?.id && shown.id === families.current && rows.length > 0 && !rows.some(isRunning)) {
-    // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
-    rows.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
-  }
+  const typed = query !== "";
+  // The list: a search's matches under their family's name, else the tab's models, then Legacy ones.
+  const rows = useMemo<readonly QuickModel[]>(() => {
+    if (searchLists) return searchLists.rows;
+    const listed = shown ? [...shown.models, ...shown.more] : [];
+    const runs = (model: QuickModel) =>
+      model.family === runningFamily && (model.id === current || runsOffers(model, current));
+    // Only beside other rows: a tab listing none (a harness that picks its own model) keeps its note.
+    if (!typed && current && shown?.id && shown.id === runningFamily && listed.length > 0 && !listed.some(runs))
+      // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
+      listed.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
+    return listed;
+  }, [searchLists, typed, shown, current, runningFamily, t]);
   // Rows listed twice under one name (two routes of one model) show their model id under the name, so
-  // variants read apart (Lawrence 2026-11-05). One pass; `rows` is rebuilt each render.
-  const twins = twinRows(groups ?? [{ id: "", name: "", rows }]);
+  // variants read apart (Lawrence 2026-11-05).
+  const twins = useMemo(
+    () => searchLists?.twins ?? twinRows([{ id: "", name: "", rows: [...rows] }]),
+    [searchLists, rows],
+  );
   const runningIndex = rows.findIndex(isRunning);
   // A started chat's pick of another harness's model, held for its next message (forkHold.ts): its row is
   // checked and the settings column shows the held effort and Fast.
@@ -818,8 +885,14 @@ function Columns({
   const tuneHasLevels = ladder.length > 0;
   // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
   useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
+    if (!open) {
+      openFont.current = undefined;
+      return;
+    }
+    // The names' font, read once an open has drawn a name (it changes on next open): a key that moves
+    // the highlight reads no style.
+    if (!openFont.current) openFont.current = menuNameFont(modelsList.current) || undefined;
+    const key = `${namesKey}\u0001${effortKey}\u0001${openFont.current ?? ""}`;
     if (natural?.key === key) return;
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
@@ -893,7 +966,7 @@ function Columns({
     ...(fastShown ? [{ kind: "fast" as const }] : []),
   ];
 
-  useRowInView(modelsList, `${tab}:${query}:${hl}`);
+  // The models list's highlighted row is followed by its window (ListWindow `active`).
   useRowInView(railList, tab);
 
   const close = () => finish(false, true);
@@ -937,7 +1010,9 @@ function Columns({
       if (name) name.toggleAttribute("data-tooltip-force", cover === "name");
     }
   }, []);
-  const rowsKey = rows.map((model) => `${model.family}\u0000${model.id}`).join("\u0001");
+  // The rows the window draws (a key, a scroll) get their marks as they are drawn (ListWindow
+  // `onDrawn`); all drawn rows again when the column's width or the checked row changes.
+  const markDrawnRows = useCallback(() => markStarRooms(modelsList.current), [markStarRooms]);
   useLayoutEffect(() => {
     const list = modelsListElement;
     if (!open || !list) return;
@@ -946,7 +1021,7 @@ function Columns({
     const observer = new ResizeObserver(() => markStarRooms(list));
     observer.observe(list);
     return () => observer.disconnect();
-  }, [open, modelsListElement, rowsKey, pending, current, markStarRooms]);
+  }, [open, modelsListElement, pending, current, markStarRooms]);
   // Edge and corner drags share one frame update and pin the sides nearest the chip (ui/popupResizeDrag.ts, as in every composer dropdown).
   const startResize = (event: React.PointerEvent<HTMLDivElement>, axes: PopupResizeAxes) => {
     const popup = popupRef.current;
@@ -1591,26 +1666,36 @@ function Columns({
     );
   };
 
-  let before = 0;
-  const models = groups
-    ? groups.map((group) => {
-        const start = before;
-        before += group.rows.length;
+  // The models column's entries: a search's harness headings and their matches, else the tab's rows.
+  // Only those near the viewport are drawn (ListWindow): "o" matches most of a router's catalog.
+  const entries = useMemo(() => searchLists?.entries ?? modelEntries(undefined, rows), [searchLists, rows]);
+  const activeEntry = hl < 0 ? -1 : (entries.ofRow[hl] ?? -1);
+  const estimateEntry = useCallback(
+    (index: number) => ("group" in entries.list[index]! ? HEADING_ESTIMATE : ROW_ESTIMATE),
+    [entries],
+  );
+  const models = (
+    <ListWindow
+      scroller={modelsListElement}
+      keys={entries.keys}
+      estimate={estimateEntry}
+      active={activeEntry}
+      listKey={`${tab}\u0000${query}`}
+      onDrawn={markDrawnRows}
+      render={(index) => {
+        const entry = entries.list[index]!;
+        if ("model" in entry) return modelRow(entry.model, entry.row);
+        const group = entry.group;
         return (
-          <Fragment key={group.id}>
-            <div className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
-              <AgentMark agent={list.find((family) => family.id === group.rows[0]?.family)?.mark} size={12} />
-              {group.name}
-              {group.note && <span className="acpmux-cols-group-note">{group.note}</span>}
-            </div>
-            {group.rows.map((model, offset) => modelRow(model, start + offset))}
-          </Fragment>
+          <div key={entry.key} className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
+            <AgentMark agent={list.find((family) => family.id === group.rows[0]?.family)?.mark} size={12} />
+            {group.name}
+            {group.note && <span className="acpmux-cols-group-note">{group.note}</span>}
+          </div>
         );
-      })
-    : // One plain list: no caption for the tab or its Legacy models, which follow its models (standup 2026-11-12: "we don't need labels"). The rail's selected tab names the harness.
-      rows.map((model, index) => (
-        <Fragment key={`${model.family}\u0000${model.id}`}>{modelRow(model, index)}</Fragment>
-      ));
+      }}
+    />
+  );
 
   let tuneIndex = -1;
   const tuneRow = (

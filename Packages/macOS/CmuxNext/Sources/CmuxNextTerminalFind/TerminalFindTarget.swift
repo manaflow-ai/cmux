@@ -26,8 +26,9 @@ public protocol TerminalFindTarget: AnyObject {
     /// in the field and not in the terminal.
     func showFindBar()
 
-    /// The daemon's whole-history search for this terminal, nil where there is none (a terminal
-    /// with no daemon): the bar then searches the screen Ghostty holds.
+    /// The daemon's whole-history search for this terminal, which serves a query with a case,
+    /// whole-word or regex toggle on; nil where there is none (a terminal with no daemon): the bar
+    /// then offers no toggles. A plain query is always Ghostty's search of the rows it holds.
     var historyFind: (any TerminalFindHistory)? { get }
     /// Scrolls `match` into view and selects it (the selection is the highlight, and stays on
     /// its text while the view scrolls). `columns` is the daemon terminal's width. False when the

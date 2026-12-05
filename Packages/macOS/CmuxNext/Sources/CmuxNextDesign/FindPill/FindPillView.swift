@@ -128,10 +128,11 @@ public final class FindPillView: NSView {
         isHidden = true
         alphaValue = 0
 
-        for (button, label, id) in [(previous, labels.previous, "previous"), (next, labels.next, "next"),
-                                    (closeButton, labels.close, "close")] {
+        for (button, label, id, action) in [(previous, labels.previous, "previous", labels.previousAction),
+                                            (next, labels.next, "next", labels.nextAction), (closeButton, labels.close, "close", nil)] {
             button.target = self
             button.themedToolTip = label
+            button.themedToolTipAction = action
             button.setAccessibilityLabel(label)
             button.setAccessibilityIdentifier("\(accessibilityPrefix).\(id)")
         }

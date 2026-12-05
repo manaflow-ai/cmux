@@ -41,7 +41,8 @@ final class CmuxToastPlaygroundView: NSView, CmuxToastStyleFollowing {
                 center?.pick($0)
             }
         }
-        corners = CmuxToastPlaygroundCorners(themes: themes, tuning: tuning)
+        // One style alone (to look at it or shoot it): its sheets come first, without the Corner row.
+        corners = focus == .all ? CmuxToastPlaygroundCorners(themes: themes, tuning: tuning) : nil
         build()
         center.styles.follow(self)
         toastStyleDidChange(center.style)

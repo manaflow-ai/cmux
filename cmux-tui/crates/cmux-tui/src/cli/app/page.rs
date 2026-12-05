@@ -298,9 +298,15 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
     })
 }
 
-/// The page methods an agent's input goes through: they take `agent`, the
-/// name its cursor shows.
+/// The page methods an agent's writes go through: they take `agent`, the name
+/// its cursor shows and the app's claim on the tab names (#24413), and lease
+/// the tab on the browser host (`page_lease`).
 const AGENT_METHODS: &[&str] = &[
+    "browser.page.navigate",
+    "browser.page.back",
+    "browser.page.forward",
+    "browser.page.reload",
+    "browser.page.eval",
     "browser.page.passkey",
     "browser.page.click",
     "browser.page.focus",

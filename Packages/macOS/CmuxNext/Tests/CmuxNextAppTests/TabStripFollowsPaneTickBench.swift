@@ -65,7 +65,7 @@ struct TabStripFollowsPaneTickBench {
         var afterCommit: [@MainActor () -> Void] = []
         root.context.afterCommit = { afterCommit.append($0) }
         for press in 0..<presses {
-            #expect(PaneResize.press("p2", press.isMultiple(of: 2) ? .right : .left, model: model, view: root))
+            #expect(PaneResize.press(press.isMultiple(of: 2) ? "p2" : "p3", press.isMultiple(of: 2) ? .right : .left, model: model, view: root))
             var moving = true, frames = 0
             while moving, frames < 240 {
                 let start = CACurrentMediaTime()

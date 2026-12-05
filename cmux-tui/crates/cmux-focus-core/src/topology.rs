@@ -6,7 +6,7 @@
 //! tab indexes, so a lookup by id is O(1) (`Topology::index`).
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The kind of a tab's content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -84,6 +84,17 @@ pub struct Topology {
     /// one column holding `panes` in order.
     #[serde(default)]
     pub screens: Vec<Vec<Column>>,
+    /// Per screen (parallel to `screens`), the panes that exist and are not
+    /// shown: Toggle Pane Zoom shows one pane of a screen alone and hides the
+    /// others, it closes none. A hidden pane is in no column and not in
+    /// `panes`, and it is never a focus target. The focus history keeps it,
+    /// and a close on a zoomed screen picks on that screen
+    /// (plans/cmux-next/close-focus.md, Rules, "Zoom:"). The C topology sends
+    /// a screen's hidden panes as a column flagged `reserved = 1`. Canonical
+    /// (`hiding`): each screen's ids sorted, no trailing empty screen, so the
+    /// order the app sends does not change the value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<Vec<String>>,
     /// Pane id -> index in `panes`; tab id -> (pane index, tab index).
     /// Derived from `panes` by `index`; not part of the value. Build a
     /// topology with `new` (or decode it); after any direct edit of `panes`
@@ -92,6 +103,10 @@ pub struct Topology {
     panes_by_id: HashMap<String, usize>,
     #[serde(skip)]
     tabs_by_id: HashMap<String, (usize, usize)>,
+    /// `hidden` as a set, for one lookup per history entry. Derived like
+    /// the indexes above (`index`, `hiding`); not part of the value.
+    #[serde(skip)]
+    hidden_ids: HashSet<String>,
 }
 
 /// The decoded shape; `From` builds the indexes.
@@ -103,11 +118,13 @@ struct TopologyWire {
     panes: Vec<Pane>,
     #[serde(default)]
     screens: Vec<Vec<Column>>,
+    #[serde(default)]
+    hidden: Vec<Vec<String>>,
 }
 
 impl From<TopologyWire> for Topology {
     fn from(wire: TopologyWire) -> Topology {
-        Topology::new(wire.workspace, wire.panes, wire.screens)
+        Topology::new(wire.workspace, wire.panes, wire.screens).hiding(wire.hidden)
     }
 }
 
@@ -116,6 +133,7 @@ impl PartialEq for Topology {
         self.workspace == other.workspace
             && self.panes == other.panes
             && self.screens == other.screens
+            && self.hidden == other.hidden
     }
 }
 
@@ -127,18 +145,37 @@ impl Topology {
             workspace,
             panes,
             screens,
+            hidden: Vec::new(),
             panes_by_id: HashMap::new(),
             tabs_by_id: HashMap::new(),
+            hidden_ids: HashSet::new(),
         };
         topology.index();
         topology
     }
 
-    /// Rebuilds the id indexes from `panes` (after a decode). The first pane
-    /// or tab with an id wins, as the linear lookups did.
+    /// This topology with `hidden` (per screen) as the panes that exist and
+    /// are not shown, in the canonical form: each screen's ids sorted and
+    /// listed once, no trailing empty screen (none hidden: empty).
+    pub fn hiding(mut self, mut hidden: Vec<Vec<String>>) -> Topology {
+        for ids in &mut hidden {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        while hidden.last().is_some_and(Vec::is_empty) {
+            hidden.pop();
+        }
+        self.hidden = hidden;
+        self.hidden_ids = self.hidden.iter().flatten().cloned().collect();
+        self
+    }
+
+    /// Rebuilds the id indexes from `panes` and `hidden` (after a decode).
+    /// The first pane or tab with an id wins, as the linear lookups did.
     pub fn index(&mut self) {
         self.panes_by_id.clear();
         self.tabs_by_id.clear();
+        self.hidden_ids = self.hidden.iter().flatten().cloned().collect();
         for (p, pane) in self.panes.iter().enumerate() {
             self.panes_by_id.entry(pane.id.clone()).or_insert(p);
             for (t, tab) in pane.tabs.iter().enumerate() {
@@ -185,6 +222,27 @@ impl Topology {
 
     pub fn contains_pane(&self, id: &str) -> bool {
         self.panes_by_id.contains_key(id)
+    }
+
+    /// A pane of the workspace that exists and is not shown (`hidden`).
+    pub fn hides_pane(&self, id: &str) -> bool {
+        self.hidden_ids.contains(id)
+    }
+
+    /// The panes screen `screen` hides (a zoom).
+    pub fn hidden_on(&self, screen: usize) -> &[String] {
+        self.hidden.get(screen).map_or(&[], Vec::as_slice)
+    }
+
+    /// The index of the screen whose columns hold `pane`; 0 for a shown pane
+    /// when there are no screens (one screen of `panes`).
+    pub fn screen_of(&self, pane: &str) -> Option<usize> {
+        if self.screens.is_empty() {
+            return self.contains_pane(pane).then_some(0);
+        }
+        self.screens
+            .iter()
+            .position(|screen| screen.iter().any(|column| column.panes.iter().any(|p| p == pane)))
     }
 
     pub fn contains_tab(&self, id: &str) -> bool {

@@ -6,20 +6,18 @@ import CmuxNextIcons
 
 /// A pinned action's button (`tabs.toolbarButtons`): its symbol, its title and key in the tooltip.
 public struct PaneToolbarItem: Equatable, Sendable {
-    /// The catalog action it runs.
+    /// The catalog action it runs; its tooltip ends in this action's key as bound now (`themedToolTipAction`).
     public let id: String
     public let title: String
     public let symbol: String
-    public let shortcut: String?
     /// On: the zoom button of a zoomed pane.
     public var lit = false
     public var alwaysVisible = false
 
-    public init(id: String, title: String, symbol: String, shortcut: String?, lit: Bool = false, alwaysVisible: Bool = false) {
+    public init(id: String, title: String, symbol: String, lit: Bool = false, alwaysVisible: Bool = false) {
         self.id = id
         self.title = title
         self.symbol = symbol
-        self.shortcut = shortcut
         self.lit = lit
         self.alwaysVisible = alwaysVisible
     }
@@ -114,6 +112,7 @@ public final class PaneToolbarView: NSView {
         zoomButton.setAccessibilityLabel(Strings.exitZoom)
         zoomButton.setAccessibilityIdentifier("cmux.pane.exitZoom")
         zoomButton.themedToolTip = Strings.exitZoom
+        zoomButton.themedToolTipAction = PaneZoomIndicatorView.action
         zoomButton.state = .on
         zoomButton.isHidden = true
         addSubview(zoomButton)
@@ -188,7 +187,7 @@ public final class PaneToolbarView: NSView {
             button.setAccessibilityLabel(item.title)
             button.setAccessibilityIdentifier("cmux.pane.toolbar.\(item.id)")
             button.themedToolTip = item.title
-            button.themedToolTipShortcut = item.shortcut
+            button.themedToolTipAction = item.id
             button.state = item.lit ? .on : .off
             addSubview(button)
             if !item.alwaysVisible { reveal.add(button) }

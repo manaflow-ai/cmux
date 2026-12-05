@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension UpdaterService {
@@ -21,14 +22,33 @@ extension UpdaterService {
     /// Restart to Update with no staged update: the installed build is already on disk, so the app
     /// only has to quit and open again. Returns whether it took the click.
     func relaunchIntoInstalledBuild() -> Bool {
-        guard installedNewerBuild != nil, !hasStagedSparkleUpdate, let relaunchInstalledBuild else { return false }
+        guard installedNewerBuild != nil, !hasStagedSparkleUpdate, relaunchInstalledBuild != nil else { return false }
         // A repeat click starts the relaunch again (a quit that was refused or stalled), never nothing.
         log.append(installClickWaiting ? "restart to update: repeat click; relaunching into the installed build again"
                                        : "restart to update: relaunching into the installed build")
         installClickWaiting = true
-        updaterWillRelaunchApplication()
-        relaunchInstalledBuild()
+        relaunchKeepingSessions()
         return true
+    }
+
+    /// The one relaunch of this bundle (Restart to Update for an installed build, Restart cmux UI): the helper starts,
+    /// the relaunch hook records Keep Sessions and saves the layout (``updaterWillRelaunchApplication()``), and the app
+    /// quits through the normal quit path. A refused quit (an unsaved document's Cancel) ends the helper and brings the
+    /// windows back. The quit starts from a run-loop callout: from inside a main-actor Task (a `DemandTimer` fire) a
+    /// terminate never quit (the quit's reply needs the main queue that Task holds).
+    func relaunchKeepingSessions() {
+        guard let start = relaunchInstalledBuild else { return }
+        guard let helper = start() else {
+            log.append("relaunch: the relaunch helper did not start; cmux keeps running")
+            return
+        }
+        updaterWillRelaunchApplication()
+        onNextQuitRefused?({ [weak self] in
+            if helper.isRunning { helper.terminate() } // our own helper, by its handle: it ends before it opens anything
+            self?.log.append("relaunch: the quit was refused; cmux keeps running")
+            self?.abandonInstall()
+        })
+        NSApplication.terminateFromRunLoop()
     }
 
     /// Whether Sparkle itself holds a downloaded update (its install, not a relaunch, is the click).

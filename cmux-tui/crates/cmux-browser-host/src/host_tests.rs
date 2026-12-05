@@ -124,6 +124,35 @@ fn a_session_without_calls_ends_at_its_idle_deadline() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// An opener may ask for a shorter idle time (`idleTimeoutMs`): the CLI's
+/// session for an agent's page input ends soon after its last input, so its
+/// lease does not hold the person's tab for the host's 30 minutes. It never
+/// gets a longer one than the host's.
+#[test]
+fn an_opener_may_shorten_its_sessions_idle_time_but_never_lengthen_it() {
+    let (host, _engines, ended, root) = idle_host("short", DEFAULT_IDLE_TIMEOUT);
+    let started = std::time::Instant::now();
+    host.dispatch(
+        &mcp(),
+        "browser.repl.open",
+        &json!({"session": "short", "engine": "headless", "idleTimeoutMs": 1000}),
+    )
+    .unwrap();
+    assert_eq!(ended.recv_timeout(Duration::from_secs(10)).as_deref(), Ok("short"));
+    assert!(started.elapsed() >= Duration::from_millis(900), "{:?}", started.elapsed());
+    let _ = std::fs::remove_dir_all(&root);
+
+    let (host, _engines, ended, root) = idle_host("long", Duration::from_millis(200));
+    host.dispatch(
+        &mcp(),
+        "browser.repl.open",
+        &json!({"session": "long", "engine": "headless", "idleTimeoutMs": 600_000}),
+    )
+    .unwrap();
+    assert_eq!(ended.recv_timeout(Duration::from_secs(10)).as_deref(), Ok("long"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Every call resets the deadline, and a call in flight holds it.
 #[test]
 fn calls_hold_the_idle_deadline() {

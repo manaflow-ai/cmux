@@ -58,6 +58,7 @@ extension WebKitTab: BrowserHangAnswering {
         }
         hangLogger.error("ending unresponsive web content process tab=\(self.id.rawValue, privacy: .public)")
         endedByPerson = true
+        hungExit.endIsAsked() // a Reload or Back before the end waits for it (`WebKitTab+HungExit`)
         for pid in pids { kill(pid, SIGKILL) }
     }
 

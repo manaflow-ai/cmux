@@ -215,9 +215,10 @@ import Foundation
 
     /// New Column's overlay (`new-pane-right`, cmux-tui `new_pane_right`): a column holding `leaf`
     /// right after the target's column (right before it for New Column Left, `side: "left"`), at
-    /// the column's width. Every column there keeps its width (R3b). A screen that is still a
-    /// split tree becomes two columns, the tree at full width and the new one, as the daemon wraps
-    /// its root in a viewport split.
+    /// the column's width. Every column there keeps its width on screen (R3b): scrolling columns that end
+    /// short of the window show the last one filling it, so it keeps that width (``filled(_:)``). A screen
+    /// that is still a split tree becomes two columns, the tree at full width and the new one, as the
+    /// daemon wraps its root in a viewport split.
     private static func applyColumn(_ column: ProvisionalColumn, after target: PaneID, leaf: PaneID, daemon: PaneModel?,
                                     provisional: ProvisionalPane, screen: ScreenModel, in store: DaemonStore) -> IntentUndo? {
         var columns = screen.columns
@@ -226,6 +227,7 @@ import Foundation
             guard screen.zoomedPane == nil else { return nil }
             columns = [ColumnSnapshot(id: column.treeHandle, width: 1, layout: screen.layout)]
         }
+        columns = filled(columns)
         // The target's column: its index places the new column, its panes place the new pane.
         guard let index = columns.firstIndex(where: { $0.layout.paneIDs.contains(target) }),
               let anchor = columns[checked: index]?.layout.paneIDs else { return nil }
@@ -245,6 +247,18 @@ import Foundation
         screen.panes.insert(pane, at: min(at, screen.panes.count))
         store.index.insert(pane, in: screen)
         return undo
+    }
+
+    /// `columns` with the last scrolling column widened to the rest of the window when their shares sum under 1:
+    /// the width the strip shows it at (`ColumnStripGeometry.frames`, the strip always fills the window, Lawrence
+    /// 2026-12-03), as the daemon sets it before a new column opens (cmux-tui `fill_strip_before_insert`).
+    static func filled(_ columns: [ColumnSnapshot]) -> [ColumnSnapshot] {
+        let scrolling = columns.indices.filter { columns[$0].dock == nil }
+        let sum = scrolling.reduce(0.0) { $0 + columns[$1].width }
+        guard sum + 1e-3 < 1, let last = scrolling.last else { return columns }
+        var columns = columns
+        columns[last].width = min(columns[last].width + 1 - sum, 1)
+        return columns
     }
 
     /// New Row's overlay (`new-row`, cmux-tui `new_row_with_options_as`): a row holding `leaf` right

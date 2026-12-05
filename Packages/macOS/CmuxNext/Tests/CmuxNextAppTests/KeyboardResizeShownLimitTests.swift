@@ -80,27 +80,29 @@ struct KeyboardResizeShownLimitTests {
         let base = ScreenGeometry.compute(start, viewport: Self.viewport, style: Self.style)
         let available = Self.viewport.width - Self.style.dividerThickness
         let step = available * CGFloat(PaneResize.step)
+        // Each key moves the edge on its side (pane keys, "One edge"): Left on p1 and Right on p0 move the divider.
         let left = Self.presses(.left, 12, on: "p1", from: start, edge: divider)
-        let back = Self.presses(.right, 4, on: "p1", from: left.layout, edge: divider)
+        let back = Self.presses(.right, 4, on: "p0", from: left.layout, edge: divider)
         let lastLeft = left.edges.compactMap { $0 }.last ?? divider(base)
         Self.check(towardLimit: Self.moves(from: divider(base), left.edges), back: Self.moves(from: lastLeft, back.edges), step: step)
         // And the other side: to the maximum and one press back.
-        let right = Self.presses(.right, 12, on: "p1", from: start, edge: divider)
+        let right = Self.presses(.right, 12, on: "p0", from: start, edge: divider)
         let backLeft = Self.presses(.left, 2, on: "p1", from: right.layout, edge: divider)
         let lastRight = right.edges.compactMap { $0 }.last ?? divider(base)
         Self.check(towardLimit: Self.moves(from: divider(base), right.edges), back: Self.moves(from: lastRight, backLeft.edges), step: step)
     }
 
-    /// p1 is the last column: Left shrinks it across its left edge, so c1 narrows to its minimum and c0 takes the width it gives.
+    /// p1 is the last column: Left grows it across its left edge, so c0 narrows to its minimum and gives c1 its width;
+    /// Right on p0 takes it back (pane keys, "One edge").
     @Test func columnPressesStopAtTheColumnMinimumAndComeBackAWholeStep() {
         let start = ScreenLayout.columns([LayoutColumn(id: "c0", width: 0.5, root: .leaf("p0")),
                                           LayoutColumn(id: "c1", width: 0.5, root: .leaf("p1"))])
         let width: (ScreenGeometry) -> CGFloat = { $0.columns["c1"]?.width ?? -1 }
         let base = ScreenGeometry.compute(start, viewport: Self.viewport, style: Self.style)
-        let narrower = Self.presses(.left, 12, on: "p1", from: start, edge: width)
-        let back = Self.presses(.right, 3, on: "p1", from: narrower.layout, edge: width)
+        let wider = Self.presses(.left, 12, on: "p1", from: start, edge: width)
+        let back = Self.presses(.right, 3, on: "p0", from: wider.layout, edge: width)
         let step = (Self.viewport.width - Self.style.stripGap) * CGFloat(PaneResize.step)
-        let last = narrower.edges.compactMap { $0 }.last ?? width(base)
-        Self.check(towardLimit: Self.moves(from: width(base), narrower.edges), back: Self.moves(from: last, back.edges), step: step)
+        let last = wider.edges.compactMap { $0 }.last ?? width(base)
+        Self.check(towardLimit: Self.moves(from: width(base), wider.edges), back: Self.moves(from: last, back.edges), step: step)
     }
 }

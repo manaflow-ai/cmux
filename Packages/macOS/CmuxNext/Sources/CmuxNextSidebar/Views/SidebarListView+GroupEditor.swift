@@ -161,6 +161,12 @@ struct SidebarGroupEditing {
 
     /// `menu` under the group's more button, on its trailing edge; a group drawn as its one row: on that row's.
     private func present(_ menu: NSMenu, for id: GroupID) {
+        // A menu style (or `sidebar.drawnMenus`): the same drawn menu as the workspace row's, under the button.
+        if DesignSettings.shared.drawsSidebarMenus, let view = list.rowViews[.group(id)] as? GroupHeaderRowView, let window = view.window {
+            let anchor = window.convertToScreen(view.convert(view.moreButton.frame, to: nil))
+            GlassMenu(menu: menu).show(at: anchor, in: window, preferred: .below, trailing: true)
+            return
+        }
         guard let view = list.rowViews[.group(id)] as? GroupHeaderRowView else {
             // A group drawn as its one row: on that row's trailing edge.
             guard let row = list.displayed.groupRow(id), let view = list.rowViews[row.key] else { return }

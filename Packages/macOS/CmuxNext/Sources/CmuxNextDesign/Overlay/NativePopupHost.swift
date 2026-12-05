@@ -243,9 +243,23 @@ public final class NativePopupHost {
         pressMonitor = nil
     }
 
-    /// Closes the popup (fading toward its anchor) without calling ``onDismiss``.
-    public func hide() {
+    /// Closes the popup without calling ``onDismiss``: with the system menu's fade (``MenuDismissMotion``),
+    /// or at once when not `animated` (a submenu closing on its own, as the system's does).
+    public func hide(animated: Bool = true) {
         unwatch()
+        if !animated, panel.isVisible {
+            generation += 1
+            isClosing = false
+            if panel.isKeyWindow {
+                panel.makeFirstResponder(nil)
+                if let parent = panel.parent, parent.isVisible { parent.makeKey() }
+            }
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            panel.resetPopupScale()
+            if closesPanelWhenHidden { closePanelNow() }
+            return
+        }
         guard panel.isVisible, !isClosing else {
             if closesPanelWhenHidden, !isClosing { closePanelNow() }
             return

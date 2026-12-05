@@ -35,9 +35,9 @@ struct CloudMoveTests {
         try await Self.withMove("moves") { move in
             if let error = await move.run() { Issue.record("cmux cloud move: \(error.code) \(error.message)") }
             let moved = try await move.read()
-
             let synced = move.workRoot.appendingPathComponent(moved.folderName).path
-            #expect(move.calls(preflight: true).first == ["link", "start-chat", "preflight", "--local", move.project.path], "no preflight before the sync")
+            #expect(move.calls(preflight: true).first == ["link", "agent", "preflight", "--from-socket", moved.macSocket, "--surface",
+                                                          String(moved.surface), "--to-socket", move.vmSocket, "--vm-kind", "none"], "no machine preflight (7684f275) before the sync")
             #expect(moved.calls.first == ["link", "seed", "push", "--socket", move.vmSocket, move.project.path, synced])
             #expect(moved.calls.dropFirst().first == ["link", "agent", "move", "--from-socket", moved.macSocket, "--surface", String(moved.surface),
                                                      "--to-socket", move.vmSocket, "--cwd", synced, "--interrupt",
@@ -724,7 +724,7 @@ struct CloudMoveTests {
         func calls(preflight: Bool = false) -> [[String]] {
             let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
-                .filter { $0.prefix(2) != ["link", "access"] && (preflight || $0.prefix(3) != ["link", "start-chat", "preflight"]) }
+                .filter { $0.prefix(2) != ["link", "access"] && (preflight || $0.dropFirst(2).first != "preflight") } // `link start-chat|agent preflight`
         }
 
         /// Both trees once the machine shows a chat and this Mac's tab is gone (or a minute passed).

@@ -290,6 +290,8 @@ public final class SidebarModel {
     /// `sidebar.showColors` (off: no workspace or group color) and `workspaceColors.indicatorStyle`.
     public var showsColors = true
     public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    /// The Debug tab and workspace color style (`appearance.colorStyle`).
+    public var colorStyle: ColorStyle = .current
     /// This Mac's rows carry its machine mark too (`sidebar.showLocalMachine`, off by default).
     public var showsLocalMachine = false
     /// What a collapsed group header shows beside its loading spinner (`sidebar.groupHeader.*`,
@@ -859,7 +861,7 @@ public final class SidebarModel {
         detailedStatus = preferences.detailedStatusIcons
         (showsTimestamps, relativeTimestamps) = (preferences.showTimestamps, preferences.relativeTimestamps)
         settlesFinished = preferences.settleFinished
-        (showsColors, colorIndicator) = (preferences.showColors, preferences.workspaceColorIndicator)
+        (showsColors, colorIndicator, colorStyle) = (preferences.showColors, preferences.workspaceColorIndicator, preferences.colorStyle)
         showsLocalMachine = preferences.showLocalMachine
         groupHeaderDetails = GroupHeaderDetails(memberCount: preferences.groupHeaderMemberCount,
                                                 unreadCount: preferences.groupHeaderUnreadCount,
@@ -882,7 +884,7 @@ public final class SidebarModel {
         o.expanded = expanded
         o.detailedStatus = detailedStatus
         o.showsTimestamps = showsTimestamps
-        (o.showsColors, o.colorIndicator) = (showsColors, colorIndicator)
+        (o.showsColors, o.colorIndicator, o.colorStyle) = (showsColors, colorIndicator, colorStyle)
         o.flattensMachines = !groupsByComputer
         let listed = sections.compactMap(\.machine)
         if let machines = RustSidebarModel.listMachines(listed, cache: machineMarks, attention: { Strings.attentionStatus($0) != nil },

@@ -236,7 +236,7 @@ TART_VM_LIMIT = 2  # macOS lets one Mac run two macOS guests at a time
 # The legs nightly.yml can place: its runs-on reads vm_host_0 .. vm_host_<VM_LEGS_MAX - 1> by the leg's index (a
 # placement job's output, so the single-host-fallbacks check settles it). A major past it gets no leg, and the
 # aggregator holds the build (no leg reported it). tests/test_nightly_runner_preflight.py keeps images.json within.
-VM_LEGS_MAX = 6
+VM_LEGS_MAX = 8
 
 
 def live_runners(env: dict, *, call=github) -> list[dict] | None:

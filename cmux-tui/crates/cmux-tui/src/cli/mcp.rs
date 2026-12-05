@@ -84,7 +84,7 @@ use super::{GlobalArgs, OutputMode};
 use action_tools::ActionTool;
 use code_mode::computer_use::TERMINAL_AGENT_ENV;
 use transport::Prefix;
-pub(super) use transport::{CallFailure, FailureKind};
+pub(super) use transport::{CallFailure, FailureKind, browser_host_at, browser_host_socket};
 
 /// Runs one daemon request for the agent composite surface. The composite
 /// surface uses the same socket discovery, routing, idempotency and deadline

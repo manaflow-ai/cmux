@@ -144,6 +144,10 @@ impl Mux {
             if reserve_replayed {
                 anyhow::bail!("terminal_create_replayed");
             }
+            // A plain shell (no command, no extra environment) that finds no
+            // free PTY keeps its tab (below).
+            let plain_shell =
+                prelaunched.is_none() && opts.command.is_none() && reservation_env.is_empty();
             let launched =
                 prelaunched.as_ref().map_or(&opts, |prelaunched| prelaunched.launch_opts());
             if !incognito {
@@ -160,10 +164,10 @@ impl Mux {
             }
             let spawned = match prelaunched {
                 Some(prelaunched) => Surface::spawn_prelaunched(
-                    prelaunched.into_host().with_tab_id(tab_id),
+                    prelaunched.into_host().with_tab_id(tab_id.clone()),
                     Arc::downgrade(self),
                 ),
-                None => self.spawn_identity(tab_id, incognito).and_then(|identity| {
+                None => self.spawn_identity(tab_id.clone(), incognito).and_then(|identity| {
                     // Reopen Closed of an archived terminal (ARCHIVE-1).
                     let seed = self.terminal_respawns.take_seed(&terminal_hex).unwrap_or_default();
                     let launch = |standby| {
@@ -206,6 +210,21 @@ impl Mux {
                 Err(error) => {
                     if pty_reclaim::is_pty_exhaustion(&error) {
                         self.note_pty_exhausted();
+                        // As Ghostty keeps a surface whose PTY did not open and
+                        // says why in it: the tab stays, dead, its end names
+                        // the cause, and its next need starts it once a PTY is
+                        // free (`terminal_respawn/lazy.rs`).
+                        #[cfg(unix)]
+                        if plain_shell && !incognito {
+                            return self.create_terminal_without_pty(
+                                id,
+                                opts,
+                                tab_id,
+                                &terminal_hex,
+                                workspace_key,
+                                &error,
+                            );
+                        }
                     }
                     let _ = self.persist_terminal_exit(
                         &terminal_hex,

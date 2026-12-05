@@ -118,6 +118,10 @@ path = "tests/test_ci_bun_cache_warm.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_bun_pin.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cache_restore_receipt.py"
 lane = "linux-guard"
 
@@ -1484,6 +1488,15 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_sparse_checkout_runs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_steps_giant_cargo_mem.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_steps_after_checkout.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_steps_after_checkout.py"
 
 [[test]]
 path = "tests/test_ci_spec_checks.py"

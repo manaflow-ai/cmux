@@ -177,6 +177,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workload_profiles.py
 
+      # Every setup-bun installs webviews/package.json devEngines' bun: a floating one installs the newest bun, and a
+      # literal that differs is a bump that missed a file.
+      - name: Every CI bun is the repository's bun
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_bun_pin.py
+
       - name: Validate shared CAS replay producer and consumers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cas_replay_workflow.py
@@ -1343,6 +1349,10 @@ jobs:
       - name: Validate post-edit formatting touches only the edited file
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_format_post_edit.py
+
+      - name: Validate the agent hook refuses a whole checkout written into a temp folder
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_tree_copy_hook.py
 
       - name: Validate bead auto-close on merged pull requests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3194,6 +3204,14 @@ jobs:
       - name: Validate every nightly step has a pull request counterpart
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_step_coverage.py
+
+      # .github/nightly-publish-gates.json: a new nightly publish gate lands advisory and blocks only after 10 green
+      # real nightly-next runs, counted by scripts/ci/nightly_gate_record.py (the hourly nightly-next watchdog).
+      - name: Validate nightly publish gates land advisory until their record holds
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: |
+          python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_gate_record.py
 
       - name: Dry-run the nightly's tested-DMG gate for the old feed
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

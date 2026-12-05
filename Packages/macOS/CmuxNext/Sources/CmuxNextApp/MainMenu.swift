@@ -9,6 +9,24 @@ import CmuxNextSettingsWindow
 /// standard responder-chain items so text fields (rename, omnibox) work;
 /// the Help menu is in MainMenu+Placements.swift.
 enum MainMenu {
+    /// Keeps the menu bar's keys the bindings as they are now: it is built once, so on each rebind (Settings > Keyboard
+    /// Shortcuts, cmux.json, keybindings.json) its rows draw their new keys with no restart (`refreshShortcuts`).
+    /// task-owner: the app delegate (cancelled when the menu bar is replaced); event-driven (Observation).
+    static func followShortcuts(of menu: NSMenu, registry: ActionRegistry) -> Task<Void, Never> {
+        let bindings = ObservationStream({ [weak registry] () -> ObservationTrigger<Int> in
+            registry?.readBindings()
+            return ObservationTrigger(0)
+        })
+        return Task { [weak menu, weak registry] in
+            // The first value too: a rebind between the build and this task's first read (cmux.json applied at launch)
+            // would be lost if the first were skipped as "the keys the menu was built with".
+            for await _ in bindings {
+                guard let menu, let registry else { return }
+                registry.refreshShortcuts(in: menu)
+            }
+        }
+    }
+
     /// - Parameter customizations: App menu > Customizations (`CustomizationsMenu`), placed under Customize….
     static func make(registry: ActionRegistry, customizations: NSMenuItem? = nil) -> NSMenu {
         let mainMenu = NSMenu()
@@ -76,7 +94,7 @@ enum MainMenu {
         ],
         .file: [
             "newTab", "newBrowserWorkspace", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
-            "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
+            "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "cloudMove", "cloudBringBack", "closeTab", "closeWorkspace", "closeWindow",
             "reopenClosedWorkspace", "reopenClosedBrowserPanel", "home.stopAllAgents",
         ],
         .view: [

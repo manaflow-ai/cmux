@@ -358,7 +358,7 @@ Enable routine hibernation from the command palette (`⌘⇧P` -> Enable Agent H
 
 ## `navigation.history.scope`
 
-What a Go Back / Go Forward step is (the toolbar arrows, Option-Cmd-, and Option-Cmd-., Ctrl-- and Ctrl-Shift--, the palette, `cmux history back` / `forward`).
+What a Go Back / Go Forward step is (the toolbar arrows, Option-Cmd-, and Option-Cmd-., the palette, `cmux history back` / `forward`).
 
 ```json
 {

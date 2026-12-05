@@ -175,14 +175,32 @@ struct AgentPaneCloudSetUpTests {
         #expect(await setup.choose(harness: "claude", model: nil, account: nil) != .setup(family: "claude", model: nil))
     }
 
+    /// OpenRouter and a custom endpoint run in Cloud since #69330 ("all Capy.ai model providers"): with no connection
+    /// that serves them there, the start offers Cloud setup for that family instead of refusing them as local only.
     @Test(arguments: ["openrouter", "providers/custom"])
-    func aLocalOnlyModelGetsARefusalInsteadOfACloudSetupWait(harness: String) async throws {
-        let endpoint = try #require(CloudSetup.Connection(json: ["id": "providers/custom", "kind": "endpoint"]))
+    func anEndpointModelWithNoCloudConnectionOffersSetup(harness: String) async throws {
+        let endpoint = try #require(CloudSetup.Connection(json: ["id": "providers/custom", "kind": "endpoint", "serves_cloud": false]))
         let setup = CloudSetup(read: { .init(personal: [endpoint], organization: []) })
         let start = try #require(AgentPaneCloudStart(params: [
             "task": "held prompt", "key": UUID().uuidString, "home": true, "harness": harness,
         ]))
         let (choice, _) = await setup.launchReadiness(for: start)
+        let reply = try #require(start.connectionRefusalReply(for: choice))
+        #expect(Self.code(reply) == "cloud_setup_required")
+        let details = (reply["error"] as? [String: Any])?["details"] as? [String: Any]
+        #expect(details?["family"] as? String == harness)
+    }
+
+    /// The picker's own connection, able to serve Cloud but with its Cloud use turned off, refuses the start at once
+    /// with words the card shows (local only), never a setup wait.
+    @Test func aChosenConnectionWithCloudUseOffGetsARefusalInsteadOfACloudSetupWait() async throws {
+        let key = CloudSetup.Connection(id: "openrouter-key", families: ["openrouter"], servesCloud: false, canServeCloud: true)
+        let setup = CloudSetup(read: { .init(personal: [key], organization: []) })
+        let start = try #require(AgentPaneCloudStart(params: [
+            "task": "held prompt", "key": UUID().uuidString, "home": true, "harness": "openrouter", "account": "openrouter-key",
+        ]))
+        let (choice, _) = await setup.launchReadiness(for: start)
+        #expect(choice == .localOnly)
         let reply = try #require(start.connectionRefusalReply(for: choice))
         #expect(Self.code(reply) == "cloud_model_local_only")
         let error = try #require(reply["error"] as? [String: Any])

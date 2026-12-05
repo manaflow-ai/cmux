@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextTestSupport
 @testable import CmuxNextDesign
+import CmuxNextDesignTokens
 import Testing
 
 /// Leo 2026-11-21, on the tab hover card: "has a black border... no bueno. no cohesiveness/theme
@@ -11,8 +12,15 @@ import Testing
 struct OverlayThemeEdgeTests {
     private static let clear = ReduceTransparency(system: { false }, changes: NotificationCenter())
 
+    /// On the glass look of the hover surface setting: solid is the default since #53234, and draws no glass.
     @Test func theHoverCardsGlassCarriesTheThemeEdge() throws {
         guard Glass.isLiquidGlassAvailable else { return }
+        let hoverStore = TunableStore.shared
+        hoverStore.register([HoverSurfaceLook.tunable.descriptor])
+        if !hoverStore.isActive { hoverStore.activate(file: nil) }
+        let hoverBefore = hoverStore.overrides[HoverSurfaceLook.tunable.key]
+        hoverStore.set(HoverSurfaceLook.tunable.key, .choice(HoverSurfaceLook.glass.rawValue))
+        defer { hoverStore.set(HoverSurfaceLook.tunable.key, hoverBefore) }
         let panel = HoverCardPanel()
         #expect(panel.glass.material == .liquidGlass)
         let edge = try #require(panel.glass.edgeView, "the hover card shows the glass's own dark outline")

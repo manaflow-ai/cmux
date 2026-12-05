@@ -151746,7 +151746,7 @@
       "section" : "home",
       "summary" : {
         "key" : "settings.app.sendAnonymousTelemetry.summary",
-        "text" : "Off by default. No prompts, files or paths."
+        "text" : "Off by default; the cmux team's NIGHTLY sends crash reports. No prompts, files or paths."
       },
       "surfaces" : {
         "cli" : {

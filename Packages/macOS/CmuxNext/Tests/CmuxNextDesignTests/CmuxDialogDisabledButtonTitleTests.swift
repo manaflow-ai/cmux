@@ -3,8 +3,10 @@ import AppKit
 import Testing
 
 /// A disabled dialog button still shows its title (the Add Server card's Approve while no server is found, Add
-/// Machine's Adding… while it runs): it dims as a whole, and AppKit never repaints the title in the system's
-/// disabled ink, which on the button's own fill read as no title at all (lawrence-2 shots, 2026-11-17).
+/// Machine's Adding… while it runs): AppKit's own disabled ink on the button's fill read as no title at all
+/// (lawrence-2 shots, 2026-11-17). Since e6c6b1c8 (2026-11-21) a disabled button dims in its own colors, fill and
+/// title, with the title held at 3:1 on that fill (`CmuxDialogLightContrastTests`): the title's pixels change, and it
+/// still reads on the button's own ground.
 @MainActor
 struct CmuxDialogDisabledButtonTitleTests {
     @Test(arguments: [NSAppearance.Name.darkAqua, .aqua], [CmuxDialogButton.Role.default, .cancel])
@@ -12,11 +14,8 @@ struct CmuxDialogDisabledButtonTitleTests {
         let enabled = try Self.render(CmuxDialogButton(id: "approve", title: "Approve", role: role), appearance)
         let disabled = try Self.render(CmuxDialogButton(id: "approve", title: "Approve", role: role, isEnabled: false), appearance)
         #expect(enabled.inked > 40, "the title draws")
-        var changed = 0
-        for (lhs, rhs) in zip(enabled.pixels, disabled.pixels) where zip(lhs, rhs).contains(where: { abs(Int($0) - Int($1)) > 48 }) {
-            changed += 1
-        }
-        #expect(changed * 10 < enabled.inked, "\(appearance.rawValue) \(role): \(changed) of \(enabled.inked) title pixels changed ink when disabled")
+        #expect(disabled.inked * 2 > enabled.inked,
+                "\(appearance.rawValue) \(role): \(disabled.inked) of \(enabled.inked) title pixels still read when disabled")
     }
 
     private static func render(_ button: CmuxDialogButton, _ appearance: NSAppearance.Name) throws -> (pixels: [[UInt8]], inked: Int) {

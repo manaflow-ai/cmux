@@ -77,6 +77,10 @@ pub struct CmuxFocusPane {
     pub tab_count: u32,
 }
 
+/// One column of screen `screen`, or with `reserved` 1 not a column of the
+/// layout: the ids of the screen's panes that exist and are not shown (a
+/// zoom hides them; `Topology::hidden`). Those panes are listed only there:
+/// not in `panes`, in no other column. Any other `reserved` is refused.
 #[repr(C)]
 pub struct CmuxFocusColumn {
     pub id: CmuxFocusStr,
@@ -306,6 +310,19 @@ pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
     // SAFETY: guaranteed by the C caller.
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+/// `cmux_focus_topology_features` bit 0: a column with `reserved = 1` lists
+/// the panes a zoom hides on its screen (`Topology::hidden`).
+pub const FOCUS_TOPOLOGY_HIDDEN_COLUMNS: u32 = 1;
+
+/// The focus-topology features this library decodes, as a bit set: the one
+/// place a `CmuxFocusTopology` feature is announced. The app sends a feature
+/// only when its bit is set and ignores bits it does not know; the next
+/// additive focus-topology change adds a bit here (the ABI version stays).
+#[unsafe(no_mangle)]
+pub extern "C" fn cmux_focus_topology_features() -> u32 {
+    FOCUS_TOPOLOGY_HIDDEN_COLUMNS
 }
 
 /// A new focus machine (one per window). Free it with `cmux_focus_free`.

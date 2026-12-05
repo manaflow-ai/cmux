@@ -38,7 +38,7 @@ enum UpdateHandlers {
                 registry.track(result: result(updater.installAnswer(after: baseline)))
             })
         }
-        registry.bind("relaunchKeepSessions", run: { [weak registry] in registry?.track(result: result(updater.relaunchAnswer(ifNewer: $0["ifNewer"]?.boolValue == true))) }) // action-wait-allow: answers at once; the quit follows the reply
+        registry.bind("relaunchKeepSessions", run: { [weak registry] in registry?.track(result: result(updater.relaunchAnswer(ifNewer: $0["ifNewer"]?.boolValue == true, replying: registry?.isCapturingWork == true))) }) // action-wait-allow: answers at once; the quit follows the reply (Restart cmux UI)
         // The update cards' Hide and right-click choices (UPDATE-CARD-CLOSE): the card's menu runs this
         // action, and the palette offers it only while such a card shows (a disabled row is not listed).
         registry.bindEffect("updates.snooze", isEnabled: { updater.showsUpdateCloseMenu }, effect: { invocation in

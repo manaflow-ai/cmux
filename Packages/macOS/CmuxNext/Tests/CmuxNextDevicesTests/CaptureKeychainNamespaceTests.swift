@@ -10,7 +10,10 @@ struct CaptureKeychainNamespaceTests {
         #expect(result == DeviceHubCaptureCleanupResult(ok: false, code: .invalidLease))
     }
 
-    @Test func partialIdentityRefusesPreparation() throws {
+    /// It writes a real item in the login Keychain: a host with no default keychain (a fleet job's `HOME`) refuses
+    /// the write with `errSecNoDefaultKeychain` (-25307) before the namespace check this test is about.
+    @Test(.enabled(if: !LoginKeychain().defaultKeychainMissing(), "needs a login Keychain: it writes a real item"))
+    func partialIdentityRefusesPreparation() throws {
         let loginKeychain = LoginKeychain()
         let bundle = "com.example.capture.\(UUID().uuidString.lowercased())"
         let keychain = DeviceKeychain(service: bundle + ".device-hub", loginKeychain: loginKeychain)

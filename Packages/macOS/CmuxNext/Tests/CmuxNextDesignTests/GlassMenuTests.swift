@@ -36,7 +36,10 @@ import Testing
         let surface = Glass.makeMenuPanel(content: NSView())
         #expect(surface.tintLevel == .menu)
         #expect(surface.cornerRadius == GlassMenuMaterial.cornerRadius)
-        #expect(surface.contentView.subviews.first is GlassMenuVeilView)
+        // The menu style's layer (accent and edge) at the bottom, the veil over it, both under the rows.
+        let layers = surface.contentView.subviews
+        #expect(layers.first is MenuStyleFillView)
+        #expect(layers.dropFirst().first is GlassMenuVeilView)
         #expect(GlassMenuMaterial.veil == 0.4)
     }
 

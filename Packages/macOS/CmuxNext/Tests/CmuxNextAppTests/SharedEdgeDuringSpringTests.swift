@@ -317,9 +317,14 @@ struct SharedEdgeDuringSpringTests {
         defer { rig.window.closeAfterTest() }
         let edges = try rig.sharedEdges()
         // a|b1 and b2|c (column gaps) and b1|b2 (the split's divider gap); top and bottom, a and c beside both of B's
-        // panes and b1/b2 one above the other. The strip does not reach the dock (it fills 90 % of its viewport).
-        let expected: Set<String> = overlap == .regrabVerticalSplitDuringEqualize
-            ? ["a|b1", "a|b2", "b1|c", "b2|c", "b1/b2"] : ["a|b1", "b1|b2", "b2|c"]
+        // panes and b1/b2 one above the other. The right dock's strip widths fill 90 % of its viewport, and the strip
+        // always fills the screen (Lawrence 2026-12-03): its last column, c, reaches the dock, so c|d is shared too and
+        // holds through the dock's drag.
+        let expected: Set<String> = switch overlap {
+        case .regrabVerticalSplitDuringEqualize: ["a|b1", "a|b2", "b1|c", "b2|c", "b1/b2"]
+        case .dockEdgeDragDuringItsGrowth: ["a|b1", "b1|b2", "b2|c", "c|d"]
+        default: ["a|b1", "b1|b2", "b2|c"]
+        }
         try #require(Set(edges.map(\.name)) == expected, "shared edges at rest: \(edges.map(\.name).sorted())")
         let dividerRest: CGFloat = try #require(rig.dividerOffset(), "no split divider")
         rig.dividerRest = dividerRest
@@ -342,11 +347,14 @@ struct SharedEdgeDuringSpringTests {
             rig.land(edges, "landing")
         case .keySpringThenFlingRelease:
             try rig.keySpring(edges)
-            // A Shift drag of the split toward its half, released at 600 pt/s: its release lands on the snap and seeds
-            // the release spring's velocity while A still springs.
+            // A Shift drag of the split toward its half, released at 600 pt/s short of it: its release lands on the snap
+            // and seeds the release spring's velocity while A still springs. The key press kept b2 in place (one edge),
+            // so b1 gave A its width and the split's ratio fell below its half.
             let room = try #require(try rig.screen.geometry.dividers.first { $0.id == "x" }).container.width
-            try rig.drag(.split("x"), dragged: "b1", moves: 4, step: (room * 0.035).rounded(), flags: .shift, releaseSpeed: 600,
-                         edges: edges)
+            let ratio = try #require(rig.model.screens.first?.layout.ratio(of: "x"))
+            try #require(ratio < 0.49, "the key press left the split at \(ratio), not below its half")
+            try rig.drag(.split("x"), dragged: "b1", moves: 4, step: ((0.5 - ratio) * 0.6 * room / 4).rounded(), flags: .shift,
+                         releaseSpeed: 600, edges: edges)
             // The release seeded its fling: the divider starts toward the snap with speed.
             let divider = try #require(try rig.screen.dividerFrames[.split("x")])
             #expect(divider.x.velocity != 0, "the release did not seed the divider's spring")

@@ -332,7 +332,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
-            item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
+            BrowserTabAudio.applyMarks(to: &item, tab: tab.id, state: services.cache.existingBrowser(tab.id)?.tab.state, leases: services.browserHost?.leaseBoard, store: daemon.store)
         }
         // `tabs.shellIconTheme` machine: a shell tab draws its machine's icon (a remote terminal's: the machine it runs on).
         let shellMachine = tab.kind == .remoteTerminal ? tab.remote.flatMap { services.machines.daemon(session: $0.sessionID)?.machineID } : daemon.machineID
@@ -489,12 +489,12 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
         var presented = content
-        CATransaction.begin(); CATransaction.setDisableActions(true) // strip pill + omnibar + content mount atomically in one transaction
+        CATransaction.begin(); CATransaction.setDisableActions(true); if content != nil || view.launchImageView != nil || key.map({ !services.agentTabs.isNewTabPage($0, machine: daemon.machineID) }) ?? true { AgentPaneNewTabFrame.uncover(view.contentHost) } // strip pill + omnibar + content mount atomically in one transaction; a cold New Tab key's picture (`NewTabPage.open`) goes in it too, with what shows next (its own commit before the page was made showed the tab before for a frame), but not while its New Tab page has no view and no picture of its own yet: the pane keeps the picture, never an empty body; the show that brings the page, another tab or none takes it
         if case .browser(let entry) = content {
             let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
             presented = .browser(live)
             (live.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)"))
-            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
+            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state, leaseBoard: services.browserHost?.leaseBoard) }
         }
         let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
         DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
@@ -503,7 +503,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
         if presented == nil, key.map({ services.cache.pendingBrowsers.contains($0) }) == true, let chrome = view.browserChrome.chrome {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
-        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
+        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) }; AgentPaneNewTabFrame.uncover(view.contentHost, keepingPicture: true) } // a picture kept above (no page view yet): the tab before, let go now, has its alpha back
         CATransaction.commit()
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane

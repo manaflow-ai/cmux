@@ -89,6 +89,10 @@ public final class BrowserHostProvider {
     @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
     @ObservationIgnored var observation = 0
     @ObservationIgnored var calledTargets: Set<String> = []
+    // Prompts of the tabs agents drive (`+Prompts`).
+    @ObservationIgnored var promptWatches: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var promptsSent: [String: [UUID: BrowserPrompt]] = [:]
+    @ObservationIgnored var promptsHeld: [String: [BrowserPrompt]] = [:]
     // CDP relays of the current connection (`+Relay`).
     @ObservationIgnored var relays: [String: RelaySession] = [:]
     @ObservationIgnored var relayGeneration = 0
@@ -187,17 +191,6 @@ public final class BrowserHostProvider {
     /// under the tab, an agent's extension grant). O(changed tabs): the push of every tab show and hide.
     public func refreshTabs(_ targetIDs: Set<String>) { readTabs(targetIDs) }
 
-    /// A person pressed a key or clicked in tab `targetID`: when the tab is
-    /// leased, the host pauses the lease. Call only from the app's own event
-    /// dispatch (never from driver or agent input). False when the event
-    /// does not count, the tab has no lease, or the link is down.
-    @discardableResult
-    public func reportUserInput(event: NSEvent, synthetic: Bool = false, targetID: String) -> Bool {
-        guard ProviderUserInput.pausesLease(event, synthetic: synthetic), leases[targetID] != nil, connection != nil else { return false }
-        send(.userInput(targetID: targetID))
-        return true
-    }
-
     /// A person's Take over, Hand back or Stop on tab `targetID` (the
     /// shared lease action path: badge button, palette, menu). Sends
     /// `lease.user`; the host applies it and answers with a `lease` frame.
@@ -295,6 +288,7 @@ public final class BrowserHostProvider {
         accessSent = [:]
         createdWaiting = []
         calledTargets = []
+        for targetID in Array(promptWatches.keys) { stopPrompts(targetID) }
         let ended = leases.keys
         leases = [:]
         for targetID in ended { notifyLease(targetID, nil) }

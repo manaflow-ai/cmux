@@ -301,6 +301,15 @@ impl TabSource for ProviderSource {
         self.0.lease_state(target_id)
     }
 
+    fn wait_for_hand_back(
+        &self,
+        target_id: &str,
+        caller: &LeaseCaller,
+        deadline: std::time::Instant,
+    ) -> bool {
+        self.0.wait_for_hand_back(target_id, caller, deadline)
+    }
+
     fn call(&self, method: &str, params: &Value) -> Result<Value, DriverError> {
         Driver::call(&*self.0, method, params)
     }
@@ -334,6 +343,31 @@ impl TabSource for ProviderSource {
         let mut agent_tabs = self.0.agent_tabs.lock().unwrap_or_else(PoisonError::into_inner);
         agent_tabs.insert(call.target_id.to_owned());
         drop(agent_tabs);
+        // An app prompt (another app, a permission, a sign-in...) is the
+        // app's on either engine: answered there, by the prompts' policy.
+        if call.method == "dialog.respond"
+            && call
+                .params
+                .get("dialogId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(crate::provider_prompts::DIALOG_PREFIX))
+        {
+            let mut params = call.params.clone();
+            params.set("targetId", Value::String(call.target_id.to_owned()));
+            let respond = self.0.prompts.respond(&params)?;
+            let dialog_id = params.get("dialogId").and_then(Value::as_str).unwrap_or("");
+            // Forgotten once the app took the answer (or no longer has the
+            // prompt); a link failure leaves it to answer again.
+            let result = Driver::call(&*self.0, "prompt.respond", &respond);
+            match &result {
+                Ok(_) => self.0.prompts.answered(dialog_id),
+                Err(error) if error.code == crate::protocol::ErrorCode::NotFound => {
+                    self.0.prompts.answered(dialog_id);
+                }
+                Err(_) => {}
+            }
+            return result.map(|_| Reply::Value(Value::Null));
+        }
         if call.engine == "cef"
             && !matches!(call.method, "tabs.close" | "tabs.activate" | "tab.bringToFront")
         {

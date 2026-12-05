@@ -18,6 +18,11 @@
             "type": "command",
             "command": "bash -c 'f=\"${CLAUDE_PROJECT_DIR:-.}/scripts/agent_scan_guard.py\"; [ -f \"$f\" ] || exit 0; command -v python3 >/dev/null || exit 0; exec python3 -I \"$f\"'",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}/scripts/agent-hooks/pre-tool-use-tree-copy.sh\"",
+            "timeout": 10
           }
         ]
       }

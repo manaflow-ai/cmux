@@ -240,45 +240,45 @@ export function foldedTexts<T extends object, F>(list: T, shape: string, fold: (
 /// the last row is what Enter does.
 export function omnibarRows(query: string, kind: TabKind, context: OmnibarContext): OmnibarRow[] {
   const text = query.trim();
-  const tabs = context.tabs.map((tab): OmnibarRow => ({
+  const tabRow = (tab: OmnibarContext["tabs"][number]): OmnibarRow => ({
     type: "tab",
     id: tab.id,
     kind: tab.kind,
     title: tab.title,
     ...(tab.detail || tab.workspace ? { detail: [tab.workspace, tab.detail].filter(Boolean).join(" · ") } : {}),
     ...(tab.icon ? { icon: tab.icon } : {}),
-  }));
-  const workspaces = context.workspaces.map((workspace): OmnibarRow => ({
+  });
+  const workspaceRow = (workspace: OmnibarContext["workspaces"][number]): OmnibarRow => ({
     type: "workspace",
     id: workspace.id,
     title: workspace.name,
     ...(workspace.detail ? { detail: workspace.detail } : {}),
-  }));
-  const sessions = context.sessions.map((session): OmnibarRow => ({
+  });
+  const sessionRow = (session: OmnibarContext["sessions"][number]): OmnibarRow => ({
     type: "session",
     id: session.sessionId,
     title: session.title,
     ...(session.harness ? { harness: session.harness } : {}),
     ...(session.icon ? { sessionIcon: session.icon } : {}),
     ...(session.detail ? { detail: session.detail } : {}),
-  }));
-  const folders = context.folders.map((path): OmnibarRow => ({ type: "folder", path }));
-  const commands = context.commands.map((command): OmnibarRow => ({ type: "command", command }));
-  const history = context.history.map((entry): OmnibarRow => ({
+  });
+  const folderRow = (path: string): OmnibarRow => ({ type: "folder", path });
+  const commandRow = (command: string): OmnibarRow => ({ type: "command", command });
+  const historyRow = (entry: OmnibarContext["history"][number]): OmnibarRow => ({
     type: "history",
     url: entry.url,
     ...(entry.title ? { title: entry.title } : {}),
     ...(entry.icon ? { icon: entry.icon } : {}),
-  }));
+  });
 
   if (!text) {
     return [
-      ...tabs.slice(0, EMPTY_COUNTS.tabs),
-      ...workspaces.slice(0, EMPTY_COUNTS.workspaces),
-      ...sessions.slice(0, EMPTY_COUNTS.sessions),
-      ...folders.slice(0, EMPTY_COUNTS.folders),
-      ...commands.slice(0, EMPTY_COUNTS.commands),
-      ...history.slice(0, EMPTY_COUNTS.history),
+      ...context.tabs.slice(0, EMPTY_COUNTS.tabs).map(tabRow),
+      ...context.workspaces.slice(0, EMPTY_COUNTS.workspaces).map(workspaceRow),
+      ...context.sessions.slice(0, EMPTY_COUNTS.sessions).map(sessionRow),
+      ...context.folders.slice(0, EMPTY_COUNTS.folders).map(folderRow),
+      ...context.commands.slice(0, EMPTY_COUNTS.commands).map(commandRow),
+      ...context.history.slice(0, EMPTY_COUNTS.history).map(historyRow),
     ];
   }
 
@@ -294,16 +294,39 @@ export function omnibarRows(query: string, kind: TabKind, context: OmnibarContex
     open: 0,
     ask: 0,
   };
-  const scored = [...tabs, ...workspaces, ...sessions, ...folders, ...commands, ...history]
-    .map((row) => ({ row, score: matchScore(text, ...rowTexts(row)) }))
-    .filter((entry) => entry.score > 0)
-    .map((entry) => ({ row: entry.row, score: entry.score + weight[entry.row.type] }))
-    .sort((a, b) => b.score - a.score)
-    .map((entry) => entry.row);
+  // Each list's texts (rowTexts) are lowercased once per list (foldedTexts), and a row is made only
+  // for an entry that matches: a key costs one indexOf per text, not a row and a lowercase per entry.
+  const needle = text.toLowerCase();
+  const scored: { row: OmnibarRow; score: number }[] = [];
+  const score = <T,>(list: readonly T[], make: (item: T) => OmnibarRow) => {
+    if (!list.length) return;
+    // The shape names the source too: one array passed as two sources folds once for each.
+    const folded = foldedTexts(list, `omnibarRows:${make(list[0]!).type}`, (items) =>
+      items.map((item) => rowTexts(make(item)).map((value) => value?.toLowerCase())),
+    );
+    list.forEach((item, index) => {
+      let best = 0;
+      for (const hay of folded[index]!) {
+        best = Math.max(best, foldedScore(needle, hay));
+        if (best === 3) break;
+      }
+      if (best > 0) {
+        const row = make(item);
+        scored.push({ row, score: best + weight[row.type] });
+      }
+    });
+  };
+  score(context.tabs, tabRow);
+  score(context.workspaces, workspaceRow);
+  score(context.sessions, sessionRow);
+  score(context.folders, folderRow);
+  score(context.commands, commandRow);
+  score(context.history, historyRow);
+  const ranked = scored.sort((a, b) => b.score - a.score).map((entry) => entry.row);
   const first: OmnibarRow[] =
     kind === "terminal" ? [{ type: "run", text }] : kind === "browser" ? [{ type: "open", text }] : [];
   const last: OmnibarRow = { type: "ask", text };
-  return [...first, ...scored.slice(0, MAX_ROWS - first.length - 1), last];
+  return [...first, ...ranked.slice(0, MAX_ROWS - first.length - 1), last];
 }
 
 /// The selection after Down/Ctrl-N (`step` 1) or Up/Ctrl-P (`step` -1) (Lucas 2026-10-26): Down

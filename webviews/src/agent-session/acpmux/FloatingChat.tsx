@@ -52,7 +52,8 @@ export function FloatingHeader({ floating }: { floating: QuickFloating }) {
           type="button"
           className="acpmux-header-tool"
           aria-label={t("floating.includeContext")}
-          title={`${t("floating.includeContext")} ⌘⇧I`}
+          title={t("floating.includeContext")}
+          data-tooltip-shortcut="⇧⌘I"
           onClick={() => floating.includeContext()}
         >
           <Icon name="composer.mention" size={16} />
@@ -71,7 +72,8 @@ export function FloatingHeader({ floating }: { floating: QuickFloating }) {
           type="button"
           className="acpmux-header-tool"
           aria-label={t("render.collapse")}
-          title={`${t("render.collapse")} ⌘J`}
+          title={t("render.collapse")}
+          data-tooltip-shortcut="⌘J"
           onClick={() => floating.setCollapsed(true)}
         >
           {/* Folds up into the bar: the chevron points up. */}
@@ -81,7 +83,8 @@ export function FloatingHeader({ floating }: { floating: QuickFloating }) {
           type="button"
           className="acpmux-header-tool"
           aria-label={t("floating.moveToTab")}
-          title={`${t("floating.moveToTab")} ⌘↩`}
+          title={t("floating.moveToTab")}
+          data-tooltip-shortcut="⌘↩"
           onClick={() => floating.moveToTab()}
         >
           <Icon name="link.open.newtab" size={16} />

@@ -270,7 +270,7 @@ import QuartzCore
         model.detailedStatus = host.model.detailedStatus
         (model.showsTimestamps, model.relativeTimestamps) = (host.model.showsTimestamps, host.model.relativeTimestamps)
         model.settlesFinished = host.model.settlesFinished
-        (model.showsColors, model.colorIndicator) = (host.model.showsColors, host.model.colorIndicator)
+        (model.showsColors, model.colorIndicator, model.colorStyle) = (host.model.showsColors, host.model.colorIndicator, host.model.colorStyle)
         model.showsLocalMachine = host.model.showsLocalMachine
         model.groupHeaderDetails = host.model.groupHeaderDetails
         model.activeWorkspaceID = host.model.activeWorkspaceID

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextActions
+@testable import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextSettings
 @testable import CmuxNextSidebar
@@ -74,7 +75,22 @@ import Testing
         }
     }
 
-    func make(_ json: String = "{}") async throws -> Harness {
+    /// The local daemon reports `count` spaces: the band offers Show Spaces only from the second (no menu shows
+    /// spaces before the person makes one in the command palette, Lawrence 2026-12-03).
+    static func mirror(spaces count: Int, into services: AppServices) throws {
+        let store = services.machines.local.store
+        let json = #"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1","capabilities":["profiles-v1","personal-mixed-order-v1"]}"#
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(json.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        var tree = DaemonTree(registryID: "s-local", workspaces: [])
+        tree.personal = PersonalState(sessions: [SessionRecord(id: "s-local")],
+                                      profiles: (0..<count).map { ProfileSnapshot(id: ProfileID(rawValue: "space\($0)"), name: "Space \($0)", index: $0) },
+                                      pins: [], workspaces: [])
+        store.apply(snapshot: tree)
+    }
+
+    func make(_ json: String = "{}", spaces: Int = 2) async throws -> Harness {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-band-hide-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -82,6 +98,7 @@ import Testing
         try Data(json.utf8).write(to: url)
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
+        try Self.mirror(spaces: spaces, into: services)
         // The sidebar draws from the settings controller's design settings, as in the app (its own
         // instance here: suites run in parallel, and another sidebar reads the shared one).
         let design = DesignSettings()
@@ -137,6 +154,14 @@ import Testing
         #expect(h.fileParses(), "cmux.json is missing or does not parse")
         #expect(h.saved("showSpaces") == nil, "hidden is the default: sidebar.showSpaces leaves cmux.json")
         #expect(!h.rightClickBand().contains("Show Profile Button"))
+    }
+
+    /// One space (every new person): the band's menu has no Show Spaces. The command palette is the only way in.
+    @Test func oneSpaceOffersNoShowSpacesInTheBand() async throws {
+        let h = try await make(spaces: 1)
+        defer { h.tearDown() }
+        #expect(h.sidebar.profileBar.isHidden)
+        #expect(!h.rightClickBand().contains("Show Spaces"), "the band advertises spaces with one space")
     }
 
     @Test func theProfileButtonHidesFromItsMenuAndTheBandShowsItAgain() async throws {

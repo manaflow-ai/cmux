@@ -23,7 +23,7 @@ struct AgentChatInUnshownPaneTests {
             let shown = window.state.workspaceID
             let key = WorkspaceKey.generate()
             _ = try await WorkspaceCreation.create(key, name: "unshown", on: connection, repair: services.emptyWorkspaces) { workspace in
-                try await connection.createTerminal(in: workspace, cwd: nil)
+                try await WorkspaceCreation.firstTerminal(in: workspace, cwd: nil, on: connection)
             }
             let pane = try #require(await services.daemon.store.firstPane(mirroring: key))
             let workspace = try #require(services.daemon.store.workspaces.first { $0.key == key })

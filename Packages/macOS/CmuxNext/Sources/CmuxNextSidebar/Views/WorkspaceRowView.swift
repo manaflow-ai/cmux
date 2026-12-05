@@ -151,6 +151,8 @@ final class WorkspaceRowView: SidebarRowView {
     var rowColor: (color: GroupColor, style: WorkspaceColorIndicatorStyle)?, colorRail = NSView()
     /// How a `leftRail` row draws its color (`WorkspaceRowContent.railLook`).
     var railLook = WorkspaceRailLook.standard
+    /// A Debug color style's fading or glass wash and its Finder tag (`WorkspaceRowView+Color`), made on first need.
+    var colorWashLayer: CAGradientLayer?, colorTagLayer: CALayer?
     /// Selected but not active (the active row paints the selection fill).
     var isSecondarySelected = false {
         didSet {

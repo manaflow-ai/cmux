@@ -254,13 +254,14 @@ struct TitlebarHistoryMenuSectionsTests {
 }
 
 /// A history palette page never reads "No Results" for an empty query: a read the daemon did not
-/// answer offers Try Again, and an empty Recently Closed says nothing was closed.
+/// answer says so and is read again by itself (#50358: no Try Again row), and an empty Recently
+/// Closed says nothing was closed.
 @MainActor struct HistoryPaletteStatusTests {
-    @Test func anUnansweredReadOffersTryAgain() throws {
+    @Test func anUnansweredReadSaysSoAndIsNoChoice() throws {
         let status = try #require(HistoryRead(entries: [], unavailable: true).status(HistoryQuery(kinds: [.closed])))
         let row = HistoryPalettePages.statusItem(status)
         #expect(row.id == "history.status.unavailable")
-        #expect(row.isEnabled)
+        #expect(!row.isEnabled, "a failed read is read again by itself: its row is no choice")
         #expect(row.primary.togglesInPlace)
     }
 

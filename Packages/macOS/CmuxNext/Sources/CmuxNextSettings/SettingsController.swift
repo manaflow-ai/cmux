@@ -53,7 +53,8 @@ public final class SettingsController {
     @ObservationIgnored public var ghosttyBackgroundBlur: (@MainActor () -> Int)?
     /// Called just before `setSetting` makes a write by the person (`SettingWriter/user`: the
     /// Settings window, a user-origin action, the app's own asks, a call a native confirmation
-    /// approved), with the descriptor and the value (nil: removed). It may return an undo, which
+    /// approved), with the descriptor and the value the person asked for (nil: reset), even when the
+    /// file then stores nothing because it is the default. It may return an undo, which
     /// runs when the file write then fails, so state recorded for the write never outlives it.
     /// A file edit, a synced cmux-next.json or a caller other than the person never calls it, so
     /// the hang reports controller records this Mac's consent from it alone.

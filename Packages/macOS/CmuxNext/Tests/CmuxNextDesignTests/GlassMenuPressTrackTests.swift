@@ -17,8 +17,15 @@ import Testing
         let target: GlassMenuActionTarget
 
         func close() {
-            glass.close()
+            glass.closeWithoutFade()
             window.closeAfterTest()
+        }
+
+        /// A release on a row starts the system menu's blink (``MenuDismissMotion``); this ends it as its
+        /// timer would, so the chain closes and the row runs.
+        func endBlink() {
+            #expect(glass.isBlinking, "a release on a row did not start the blink")
+            glass.finishBlinkNow()
         }
 
         /// The screen centre of row `index` of the root menu, or of its open submenu.
@@ -87,6 +94,7 @@ import Testing
         let settings = try fixture.center(of: 0)
         try fixture.press(.leftMouseDragged, at: settings)
         try fixture.press(.leftMouseUp, at: settings)
+        fixture.endBlink()
         #expect(!fixture.glass.isShown)
         Self.runLoopTurn()
         #expect(fixture.target.ran == ["Settings…"])
@@ -97,10 +105,13 @@ import Testing
         let fixture = try Self.fixture()
         defer { fixture.close() }
         try fixture.press(.leftMouseDragged, at: try fixture.center(of: 3))
+        // The system menu's rest on the row (SubmenuMotion.system), ended now as its timer would.
+        fixture.glass.openPendingSubmenuNow()
         #expect(fixture.glass.child != nil, "dragging over Developers did not open its submenu")
         let inspect = try fixture.center(of: 0, inSubmenu: true)
         try fixture.press(.leftMouseDragged, at: inspect)
         try fixture.press(.leftMouseUp, at: inspect)
+        fixture.endBlink()
         #expect(!fixture.glass.isShown)
         Self.runLoopTurn()
         #expect(fixture.target.ran == ["Inspect Element"])
@@ -126,6 +137,23 @@ import Testing
             try fixture.press(.leftMouseUp, at: point)
             #expect(fixture.glass.isShown, "a release on row \(index) closed the menu")
         }
+        Self.runLoopTurn()
+        #expect(fixture.target.ran.isEmpty)
+    }
+
+    /// The owner closes the menu while a picked row blinks (its workspace went away): the blink ends, the
+    /// menu closes, and the row never runs on a stale target (review of #74143).
+    @Test func closingDuringTheBlinkEndsItAndRunsNothing() throws {
+        let fixture = try Self.fixture()
+        defer { fixture.close() }
+        let settings = try fixture.center(of: 0)
+        try fixture.press(.leftMouseDragged, at: settings)
+        try fixture.press(.leftMouseUp, at: settings)
+        #expect(fixture.glass.isBlinking, "a release on a row did not start the blink")
+        fixture.glass.close()
+        #expect(!fixture.glass.isBlinking)
+        #expect(!fixture.glass.isShown)
+        fixture.glass.finishBlinkNow()
         Self.runLoopTurn()
         #expect(fixture.target.ran.isEmpty)
     }

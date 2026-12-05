@@ -69,6 +69,9 @@ public final class ActionRegistry {
     public internal(set) var keyTierOverrides: [ActionID: ActionKeyTier] = [:]
     /// Features an administrator turned off (`DisabledFeatures`, ActionRegistry+Policy).
     public var disabledFeatures: Set<ActionFeature> = [] { didSet { shortcutIndex = nil } }
+    /// The trailing badges this registry drew for keys a menu item's key equivalent cannot hold (a chord, a numbered
+    /// family), by item, so a refresh clears its own badge and never another one (`ActionRegistry+MenuShortcuts`).
+    @ObservationIgnored let shortcutBadges = NSMapTable<NSMenuItem, NSString>.weakToStrongObjects()
     /// `experiments.menuStyleV2` (prototype; off is today's menus): `makeContextMenu` applies the v2
     /// content rules (ActionRegistry+ContextMenuStyle). The NSMenu stays a real NSMenu.
     @ObservationIgnored public var contextMenuStyleV2 = false
@@ -316,16 +319,13 @@ public final class ActionRegistry {
     /// ``bindUnavailable(_:reason:)`` placeholder is no duplicate; anything else bound twice is.
     public private(set) var duplicateBindings: [ActionID] = []
     private var placeholders: Set<ActionID> = []
+    @ObservationIgnored private var replacedPlaceholder: Action? // a placeholder a real bind replaces now: `register` keeps its rules
     /// Inside ``bindingFallbacks(_:_:)``: each bind is a fallback a later bind replaces, as a placeholder.
     @ObservationIgnored private var bindsFallbacks = false
 
     /// Runs `binds`; when `fallback`, each binding it makes is one a later bind replaces with no duplicate (the
     /// catalog request rows at launch, before the binders the App runs after its first frame).
-    public func bindingFallbacks(_ fallback: Bool, _ binds: () -> Void) {
-        bindsFallbacks = fallback
-        defer { bindsFallbacks = false }
-        binds()
-    }
+    public func bindingFallbacks(_ fallback: Bool, _ binds: () -> Void) { bindsFallbacks = fallback; defer { bindsFallbacks = false }; binds() }
 
     /// Ids a handler tried to bind that the catalog does not have, in bind order: a typo, or an
     /// action the Rust source has that the pinned app FFI release does not carry yet (a Swift
@@ -346,16 +346,14 @@ public final class ActionRegistry {
     /// The descriptor a bind takes for `id`, or nil (noting `id` in ``uncataloguedBindings``)
     /// when the catalog does not have it.
     func bindingDescriptor(for id: ActionID) -> ActionDescriptor? {
-        guard let descriptor = descriptor(for: id) else {
-            uncataloguedBindings.append(id)
-            return nil
-        }
+        guard let descriptor = descriptor(for: id) else { uncataloguedBindings.append(id); return nil }
         return descriptor
     }
 
     func noteBinding(_ id: ActionID, placeholder: Bool) {
         let canonical = canonicalID(for: id)
         if indexByID[canonical] != nil, !placeholders.contains(canonical) { duplicateBindings.append(id) }
+        replacedPlaceholder = !placeholder && !bindsFallbacks && placeholders.contains(canonical) ? action(for: canonical) : nil
         if placeholder || bindsFallbacks { placeholders.insert(canonical) } else { placeholders.remove(canonical) }
     }
 
@@ -364,6 +362,7 @@ public final class ActionRegistry {
     public func register(_ action: Action) {
         let id = canonicalID(for: action.id)
         var stored = id == action.id ? action : action.withID(id)
+        if let replaced = replacedPlaceholder.take(), replaced.id == id { stored = stored.keepingRules(of: replaced) } // the launch fallback's rules
         // Interned here, when bound, so a run's timing looks nothing up (ActionBudgetMonitor).
         stored.timingIndex = runTiming.intern(id)
         if let index = indexByID[id] {

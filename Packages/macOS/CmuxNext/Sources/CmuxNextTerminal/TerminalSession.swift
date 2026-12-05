@@ -33,7 +33,7 @@ public final class TerminalSession {
     public let view: TerminalHostView
     /// The find bar over this terminal and the search it drives.
     public let find = TerminalFindController()
-    /// The daemon's whole-history search for this terminal (set by its owner); nil searches only the screen.
+    /// The daemon's whole-history search (set by its owner) for a toggled query; nil offers no toggles.
     public var historyFind: (any TerminalFindHistory)?
     public weak var delegate: (any TerminalSessionDelegate)? {
         didSet { linkCheck = delegate?.terminalSessionLinkCheck(self) }
@@ -68,6 +68,13 @@ public final class TerminalSession {
     /// Why a dead terminal's host was lost (nil: its process ended, or it runs).
     public var hostLoss: TerminalHostLoss? {
         didSet { if hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
+    }
+
+    /// How many terminals cmux has open on this Mac, set by the App before ``hostLoss`` turns to
+    /// `.restartFailedNoFreeTerminal` for a terminal of this Mac (nil: another machine's), so the notice in the
+    /// terminal can say how much of the full PTY table is cmux's.
+    public var noFreePtyCmuxTerminals: Int? {
+        didSet { if noFreePtyCmuxTerminals != oldValue { view.noFreePtyCmuxTerminals = noFreePtyCmuxTerminals } }
     }
 
     /// What the lost host left as evidence (who signalled it, whether it had
@@ -194,7 +201,7 @@ public final class TerminalSession {
     /// - Parameter localEcho: The app's `terminal.predictiveLocalEcho`, which ``predictsLocalEcho`` starts from and
     ///   follows; nil predicts.
     /// - Parameter blankClock: The clock of the blank-pane check after a reveal; tests pass a manual clock.
-    /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses; nil searches the screen only.
+    /// - Parameter historyFind: The daemon's whole-history search for a Cmd-F query with a toggle on; nil offers none.
     public init(io: any TerminalIO, ownsGeometry: Bool = true, localEcho: TerminalLocalEchoPreference? = nil,
                 blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil) {
         self.io = io

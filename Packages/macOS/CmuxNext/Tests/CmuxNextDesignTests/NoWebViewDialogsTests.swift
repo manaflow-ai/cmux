@@ -21,6 +21,7 @@ struct NoWebViewDialogsTests {
         "CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift": "the sidebar's group editor, an editor popover, no dialog",
         "CmuxNextApp/IconPicker/IconPickerService.swift": "the icon picker, a picker popover, no dialog",
         "CmuxNextServer/ServerPage/ServerPanelPopover.swift": "the menu bar item's server panel, a status popover, no dialog",
+        "CmuxNextPages/GlassParity/GlassParityPlayground.swift": "the glass parity debug window, no dialog",
     ]
 
     /// Cards of a floating web card panel still drawn by a page, each with the work that moves it. Empty: every

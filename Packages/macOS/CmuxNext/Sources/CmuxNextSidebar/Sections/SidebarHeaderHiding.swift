@@ -12,7 +12,7 @@ extension SidebarSectionsPreferences {
             || previous?.detailedStatusIcons != detailedStatusIcons || previous?.showTimestamps != showTimestamps
             || previous?.relativeTimestamps != relativeTimestamps
             || previous?.showLocalMachine != showLocalMachine || previous?.showColors != showColors
-            || previous?.workspaceColorIndicator != workspaceColorIndicator
+            || previous?.workspaceColorIndicator != workspaceColorIndicator || previous?.colorStyle != colorStyle
             || previous?.groupHeaderMemberCount != groupHeaderMemberCount || previous?.groupHeaderUnreadCount != groupHeaderUnreadCount
             || previous?.groupHeaderBackground != groupHeaderBackground || previous?.groupPalette != groupPalette
             || previous?.groupGradient != groupGradient || previous?.settleFinished != settleFinished

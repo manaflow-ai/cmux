@@ -168,6 +168,19 @@ pub struct ColumnSpec {
     pub left: bool,
 }
 
+/// The strip always fills the window (Lawrence 2026-12-03): scrolling columns whose shares sum
+/// under 1 widen the last one to the rest, its width on screen (`ColumnStripGeometry.frames`).
+/// The daemon keeps its widths as `f32`, so a sum within its float slack fills already.
+fn fill_strip(columns: &mut [Column]) {
+    let sum: f64 = columns.iter().filter(|c| c.dock.is_none()).map(|c| c.width).sum();
+    if sum + 1e-3 >= 1.0 {
+        return;
+    }
+    if let Some(last) = columns.iter_mut().rev().find(|c| c.dock.is_none()) {
+        last.width = (last.width + 1.0 - sum).min(1.0);
+    }
+}
+
 /// New Row (`new-row` with client-minted ids).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RowSpec {
@@ -482,7 +495,8 @@ fn split_around_target(
 /// the target's column (before it for New Column Left), at its width; every other column keeps
 /// its width (R3b). A split-tree screen becomes its tree at full width and the new column, as the
 /// daemon wraps its root in a viewport split. A zoomed split-tree screen has nothing to open
-/// beside.
+/// beside. Scrolling columns that end short of the window (shares under 1) are shown filling it,
+/// so the last one keeps that width first, as the daemon does (`fill_strip_before_insert`).
 fn new_column(screen: &Screen, target: u64, leaf: u64, spec: &ColumnSpec) -> Option<Placed> {
     let mut columns = screen.columns.clone();
     if columns.is_empty() {
@@ -491,6 +505,7 @@ fn new_column(screen: &Screen, target: u64, leaf: u64, spec: &ColumnSpec) -> Opt
         }
         columns.push(Column::plain(spec.handle | SIBLING_BIT, 1.0, screen.layout.clone()));
     }
+    fill_strip(&mut columns);
     let index = columns.iter().position(|c| c.layout.contains(target))?;
     let anchor = columns.get(index)?.layout.pane_ids();
     columns.insert(

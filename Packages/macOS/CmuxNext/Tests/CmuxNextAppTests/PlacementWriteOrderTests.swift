@@ -80,7 +80,12 @@ struct PlacementWriteOrderTests {
                 #expect(captured.order == ["k1", "k2", "k3", "k4"])
                 #expect(captured.writes.map(\.workspace_key) == ["k2", "k3", "k4"])
                 #expect(captured.attempts == 4, "the unanswered placement is sent once more")
-                #expect(controller.sidebar.model.selectableWorkspaces.map(\.id.rawValue) == ["k1", "k2", "k3", "k4"])
+                // The rows follow the daemon's last personal-changed, which lands after the queue drained.
+                let rows = { controller.sidebar.model.selectableWorkspaces.map(\.id.rawValue) }
+                try? await ControlDeadline.shared.run(method: "placement rows", deadline: .now + .seconds(10)) { @MainActor in
+                    for await done in ObservationStream({ rows() == ["k1", "k2", "k3", "k4"] }) where done { return }
+                }
+                #expect(rows() == ["k1", "k2", "k3", "k4"])
             } else {
                 let captured = try await connection.request(Report())
                 if mode.isEmpty {

@@ -7,7 +7,9 @@
 // not popovers and keep their own motion.
 // - Every lane: no stylesheet under webviews/src starts an animation on a popup, menu, tooltip or
 //   hover card, draws a starting style for one to enter from, or transitions its opacity, place or
-//   size, in or out (its exit state included). A popup surface is one of the listed classes, any
+//   size, in or out (its exit state included). The one exception is the system menu's close
+//   (Lawrence, 2026-12-03: "only on fade should it disappear with fade opacity"): an exit state
+//   fading opacity alone on --menu-dismiss-duration and --menu-dismiss-easing. A popup surface is one of the listed classes, any
 //   class named like one (`-menu`, `-popover`, `-popup`, `-dropdown`, `-picker`, `-listbox`), or
 //   an ARIA menu or listbox; a tooltip surface is `.ui-tooltip`, `.ui-title-tooltip`, `.ui-card`,
 //   `.ui-hint` or a class ending in `-tooltip` or `-hovercard`.
@@ -168,7 +170,13 @@ function surfaceMotions(source: string): string[] {
       const parts = splitTop(value, /\s/);
       const property = parts.find((part) => /^[a-z-]+$/.test(part) && !/^(ease|linear|step)/.test(part)) ?? "all";
       const time = parts.find((part) => /^(var\(|[\d.]+m?s$)/.test(part));
-      if (SHOWING.test(property) && time && (time.startsWith("var(") || seconds(time) > 0))
+      // The one allowed close: a popup leaving (an exit state) by opacity alone on the system menu's
+      // measured fade (Lawrence, 2026-12-03; MenuDismissMotion.swift, --menu-dismiss-*).
+      const systemDismiss =
+        EXIT_STATE.test(rule.selector) &&
+        property === "opacity" &&
+        value.trim() === "opacity var(--menu-dismiss-duration) var(--menu-dismiss-easing)";
+      if (SHOWING.test(property) && time && (time.startsWith("var(") || seconds(time) > 0) && !systemDismiss)
         found.push(`${where} transitions \`${value}\``);
     }
     const properties = values("transition-property").flatMap((one) => splitTop(one, /,/));

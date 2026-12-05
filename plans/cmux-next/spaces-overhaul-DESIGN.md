@@ -45,7 +45,12 @@ sidebar-owner.md. The reorder-to-first bug belongs to another agent and is not t
    the Home workspace's panes beyond the chat dock are stored per space (the daemon's Home
    workspace keeps the chat tab; each space gets a `kind: home-space` companion workspace pinned to
    that space, which Home's content area shows beside the shared chat). Not built yet (Open).
-6. **Two windows on one space.**
+6. **Two windows on one space.** Superseded 2026-12-03 (Lawrence: "let's decouple spaces from windows. each window
+   should have its own space. should not show spaces UI in sidebar by default. only way user can discover spaces is via
+   cmd shift p new space"): each window lists only its own workspaces and the spaces they are in
+   (`WindowManager.spaces(of:)`); a switch, Next Space or a new workspace in one window never changes another. Only a
+   window opened with Open Space in New Window (rule 4) is a view that lists another window's workspaces
+   (`WindowRegistryStore.views`). The text below is the 2026-11-15 design (ffa55f04c3c2, #44275), kept for the views.
    - Terminals and the Home chat: the same daemon objects, so both windows draw the same state.
    - Browsers: a page has one live renderer. Default picked: only the focused window hosts the
      live page; the other window shows its last snapshot with a "Show here" button that moves the
