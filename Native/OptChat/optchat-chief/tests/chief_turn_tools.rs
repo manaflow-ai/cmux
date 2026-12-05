@@ -895,7 +895,11 @@ fn turn_tools_send_with_files_and_no_text_posts_the_files() {
         ..SendCall::default()
     };
     let answer = run(&mut h, move || sp.send(call)).expect("send answers");
-    assert!(answer.starts_with("outcome: done"), "{answer}");
+    // The upload holds it in the outbox first ("queued"); wait_send sees it posted.
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
     let posted = wait_send(&mut h, "ONLY.pdf");
     assert!(
         posted[0]
