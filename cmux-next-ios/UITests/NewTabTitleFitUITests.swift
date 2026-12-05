@@ -3,9 +3,11 @@ import XCTest
 /// The top bar never shows the New Tab chip's title cut under Tabs (App Store frames, 2026-12-05: "+ Ne"
 /// beside a Codex terminal titled "bakery-site", "+ N" beside "Claude Code"). Beside the current tab, or
 /// held at the trailing edge, the chip is its "+" alone; its title shows once the row brings the whole
-/// chip in (`StripPaging.lastTitleOpacity`). A capture driver for the before and after frames: its notes
-/// say where the chips are, the frames are the proof. Run it at the base and at the head, with `video`,
-/// once per phone (`device=iPhone,17,Pro,Max`, `device=iPhone,17,Pro`, `device=iPhone,16e`):
+/// chip in (`StripPaging.lastTitleOpacity`). Every frame is checked from its pixels: a chip past the strip's
+/// end shows no title ink between its "+" and that end, a chip in view shows its whole title
+/// (`assertTitleWholeOrHidden`; before the fix it fails on "bakery-site", "Claude Code" and "zsh"). The
+/// frames and their notes are the visual proof. Run it at the base and at the head, with `video`, once per
+/// phone (`device=iPhone,17,Pro,Max`, `device=iPhone,17,Pro`, `device=iPhone,16e`):
 ///
 ///     scripts/ios-live/ios-live test --ref SHA test ui=NewTabTitleFitUITests video device=iPhone,17,Pro,Max
 ///
@@ -133,7 +135,8 @@ final class NewTabTitleFitUITests: XCTestCase {
         return chip.exists ? chip.frame : nil
     }
 
-    /// The screen, and where the strip, the current chip, New Tab and Tabs are.
+    /// The screen, and where the strip, the current chip, New Tab and Tabs are; then the check on what it
+    /// shows of New Tab's title (`assertTitleWholeOrHidden`).
     @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let screenshot = app.screenshot()
@@ -146,9 +149,64 @@ final class NewTabTitleFitUITests: XCTestCase {
         let active = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.' AND selected == true")).firstMatch
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        let chip = newTabFrame(app)
         note("\(name)-frames", "strip \(strip.exists ? "\(strip.frame) \(strip.value as? String ?? "-")" : "-"); "
-             + "current \(active.exists ? "\(active.frame)" : "-"); New Tab \(newTabFrame(app).map { "\($0)" } ?? "-"); "
+             + "current \(active.exists ? "\(active.frame)" : "-"); New Tab \(chip.map { "\($0)" } ?? "-"); "
              + "Tabs \(tabs.exists ? "\(tabs.frame)" : "-")")
+        if strip.exists, let chip {
+            assertTitleWholeOrHidden(screenshot, app: app, chip: chip,
+                                     end: min(strip.frame.maxX, tabs.exists ? tabs.frame.minX : .infinity), name)
+        }
+    }
+
+    /// New Tab's title is drawn whole or not at all, read from the screenshot's pixels (the chip's frame is the
+    /// same either way). When the chip runs past the strip's end (`end`), no title may show between its "+" and
+    /// that end: the App Store frames showed "+ Ne" and "+ N" there. When the chip fits, its whole title shows.
+    /// The title starts past `chip.minX + 38` (inset 16, the "+" about 18, gap 7) and is read on its text line.
+    @MainActor
+    private func assertTitleWholeOrHidden(_ shot: XCUIScreenshot, app: XCUIApplication, chip: CGRect, end: CGFloat,
+                                          _ name: String) {
+        let from = chip.minX + 38
+        let fits = chip.maxX <= end
+        let to = fits ? chip.maxX - 16 : end - 1
+        guard to - from >= 4 else { return }
+        let ink = titleInk(shot, app: app, x: from ... to, y: (chip.midY - 7) ... (chip.midY + 7))
+        let place = "x \(Int(from))...\(Int(to)) pt, chip \(chip), strip end \(end)"
+        note("\(name)-title-ink", "\(ink) px of title ink at \(place); \(fits ? "chip fits" : "chip past the end")")
+        if fits {
+            XCTAssertGreaterThanOrEqual(ink, 60, "\(name): New Tab is all in view but its title does not show (\(place))")
+        } else {
+            XCTAssertLessThan(ink, 20, "\(name): New Tab's title shows cut by the strip's end (\(ink) px at \(place))")
+        }
+    }
+
+    /// How many pixels of the screenshot in the rect (points) stand out from its median luminance by a third or
+    /// more: glyph strokes, on a dark terminal, a light page or glass alike.
+    @MainActor
+    private func titleInk(_ shot: XCUIScreenshot, app: XCUIApplication, x: ClosedRange<CGFloat>,
+                          y: ClosedRange<CGFloat>) -> Int {
+        guard let image = shot.image.cgImage, app.frame.width > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return 0
+        }
+        let scale = CGFloat(image.width) / app.frame.width
+        let rect = CGRect(x: x.lowerBound * scale, y: y.lowerBound * scale,
+                          width: (x.upperBound - x.lowerBound) * scale, height: (y.upperBound - y.lowerBound) * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !rect.isEmpty, let crop = image.cropping(to: rect) else { return 0 }
+        let w = crop.width, h = crop.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return 0 }
+        let lum = stride(from: 0, to: px.count, by: 4).map {
+            (0.2126 * Double(px[$0]) + 0.7152 * Double(px[$0 + 1]) + 0.0722 * Double(px[$0 + 2])) / 255
+        }
+        let median = lum.sorted()[lum.count / 2]
+        return lum.filter { abs($0 - median) >= 0.33 }.count
     }
 
     @MainActor
