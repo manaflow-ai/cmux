@@ -12,6 +12,7 @@
 /// The list is what the bridge tells a chat in no folder unasked (as the repository picker is read,
 /// cloudV2GitHub.ts): opening a menu has no press to spend on an ask. An action is a press, and asks.
 /// Off (no `cloud-v2` harness), every call goes to the app as before.
+import { CLOUD_SIZES } from "./cloudPlans";
 import { cloudV2ListSignedIn } from "./cloudV2";
 import { isCloudChatFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
@@ -65,6 +66,26 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
     });
   }
   return rows;
+}
+
+/// The plan as Cloud v2's backend offers sizes to this person (`_meta["cmux.cloud"].machines.sizes`, the control
+/// plane's capabilities `{id, allowed}` rows, as the bridge's list carries them), in the shape of the app's
+/// `cloudMachine.list` `plan` (cloudPlans.ts `cloudPlanFromReply`): the size menu then locks what this backend
+/// refuses, not what the current Cloud's plan says. No size allowed reads as no plan. Undefined when the bridge
+/// says no sizes (an older bridge): the app's own plan stays.
+export function cloudV2Plan(meta: unknown): { state: "active" | "none"; max_size?: string } | undefined {
+  const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
+  const sizes = (cloud as { machines?: { sizes?: unknown } } | undefined)?.machines?.sizes;
+  if (!Array.isArray(sizes) || sizes.length === 0) return undefined;
+  const allowed = new Set(
+    sizes.flatMap((raw) => {
+      const { id, allowed } = (raw ?? {}) as Record<string, unknown>;
+      return typeof id === "string" && allowed === true ? [id] : [];
+    }),
+  );
+  // The largest of the ladder (cloudPlans.ts CLOUD_SIZES) the backend allows.
+  const largest = [...CLOUD_SIZES].reverse().find((size) => allowed.has(size));
+  return largest ? { state: "active", max_size: largest } : { state: "none" };
 }
 
 /// Why the bridge could not read the machine list (no account, a refused team), when its answer says so. A list
@@ -150,6 +171,8 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
   let failed: number | undefined;
   /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
   let listError: string | undefined;
+  /// The sizes Cloud v2 offers, as a plan (`cloudV2Plan`), from the newest list that said them.
+  let plan: ReturnType<typeof cloudV2Plan>;
   const keep = (rows: CloudV2MachineRow[]) => {
     last = { at: now(), rows };
     known = rows;
@@ -167,6 +190,7 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
         if (!rows) return false;
         heardRows = rows;
         listError = cloudV2MachinesError(meta);
+        plan = cloudV2Plan(meta) ?? plan;
         return true;
       })
       .then(
@@ -199,6 +223,8 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
       return {
         ...(own && typeof own === "object" ? own : {}),
         signedIn: cloudV2ListSignedIn(own, listError),
+        // Cloud v2 decides the sizes of a v2 start: its own word replaces the current Cloud's plan.
+        ...(plan ? { plan } : {}),
         loaded: true,
         machines: rows,
         lastSeenAt: undefined,

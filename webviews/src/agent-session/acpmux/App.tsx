@@ -141,8 +141,9 @@ import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
-import { cloudV2MachinesCall } from "./cloudV2Machines";
-import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
+import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
+import { CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
+import { cloneFolderPickKept, githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
@@ -577,6 +578,7 @@ import {
   rememberNewChatPlace,
 } from "./lastNewChatPlace";
 import {
+  cloudStartBegun,
   cloudStartPushed,
   cloudStartStalled,
   heldCloudSetup,
@@ -597,6 +599,8 @@ import {
 } from "./cloudServed";
 import {
   CLOUD_V2_HARNESS,
+  cloudV2Agent,
+  cloudV2Model,
   cloudV2On,
   cloudV2Start,
   cloudV2StartHeld,
@@ -610,6 +614,15 @@ import {
   cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
+import {
+  cloudV2LocalHarness,
+  cloudV2RefusalCarded,
+  cloudV2RefusedCard,
+  cloudV2RefusedConnected,
+  cloudV2RefusedKey,
+  cloudV2StartRefused,
+  cloudV2TurnRefusal,
+} from "./cloudV2StartRefused";
 import {
   CLOUD_V2_OPTION,
   cloudV2Meta,
@@ -1423,6 +1436,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }),
   );
   const [cloudReservation] = useState(() => new CloudComposeReservation(callNative, browserSwitchClock));
+  // Cloud v2: typing in a Cloud draft asks the bridge for a standby machine (cloudV2Prewarm.ts), as the reserve
+  // above does for the first Cloud. `catalogRef` and the client are read when a key is typed.
+  const [cloudV2Prewarm] = useState(
+    () =>
+      new CloudV2Prewarm({
+        on: () => cloudV2On(catalogRef.current),
+        ask: (value) =>
+          directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.prewarm, value) ??
+          Promise.reject(new Error("")), // l10n-allow: never shown.
+      }),
+  );
+  /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
+  /// or one on a machine the person picked.
+  const cloudV2DraftTarget = useRef<false | CloudV2PrewarmTarget>(false);
   /// Whether this compose reserves a machine ahead, and the empty local chat its Send would replace (`emptyLocalChat`); `replaces` undefined: no chat.
   const cloudComposeEligible = useRef<false | { replaces: string | undefined }>(false);
   useEffect(() => {
@@ -1700,6 +1727,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (replaying && snapshot.sessionId !== replaying) setReplaying(undefined);
   // A /btw failure belongs to its chat: another chat drops it.
   if (btwFailure && snapshot.sessionId !== btwFailure.sessionId) setBtwFailure(undefined);
+  /// A Cloud v2 chat's later turn refused by a rule (cloudV2StartRefused.ts `cloudV2TurnRefusal`): a line above the
+  /// composer until dismissed or the chat's next prompt.
+  const [cloudV2TurnDismissed, setCloudV2TurnDismissed] = useState<string | undefined>();
   // A preview follows its source chat; a deliberate Pin keeps an immutable snapshot while browsing, and the original chat stays the only source of new versions.
   // Each Open is a fresh panel (`opened`), starting on its preview.
   const [artifact, setArtifact] = useState<OpenedArtifact>();
@@ -2429,6 +2459,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const lastMarks = useRef<RowMarks | undefined>(undefined);
   const marks = useMemo(() => (lastMarks.current = markRows(snapshot.rows, lastMarks.current)), [snapshot.rows]);
   const promptCount = marks.prompts.length;
+  const cloudV2TurnSaid = cloudV2TurnRefusal(
+    snapshot.sessionId ?? undefined,
+    snapshot.summary,
+    promptCount,
+    snapshot.isWorking,
+  );
+  const cloudV2TurnNotice = cloudV2TurnSaid?.key === cloudV2TurnDismissed ? undefined : cloudV2TurnSaid;
+  const dismissCloudV2TurnNotice = () => setCloudV2TurnDismissed(cloudV2TurnSaid?.key);
   const answersTrust = snapshot.origin !== "remote" || snapshot.answersTrust === true;
   const trustAsk = useFolderTrustAsk(
     trustSource,
@@ -5105,6 +5143,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
   cloudComposeEligible.current =
     cloudPicked && cloudOfferable && !cloudV2On(snapshot.catalog) ? { replaces: cloudReserveReplaces } : false;
+  cloudV2DraftTarget.current =
+    cloudPicked && cloudOfferable && !cloudV2MachinePick()
+      ? (() => {
+          const { size } = cloudOptions.forSend();
+          const harness = heldPick(snapshot).harness ?? switchView.intent?.harness;
+          const agent = cloudV2Agent(
+            cloudV2Model(
+              harness,
+              harness ? catalog.find((entry) => entry.id === harness)?.family : undefined,
+              undefined,
+            ),
+          );
+          return { ...(size ? { size } : {}), ...(agent ? { agent } : {}) };
+        })()
+      : false;
   const cloudPickedNotOffered = cloudPicked && !cloudOffered;
   /// New Tab Run as rows (sandboxRun.ts newTabRunModeRows): Cloud stays this chat's pick once an agent pick opened
   /// its empty session (cmux#45774).
@@ -5185,6 +5238,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
       open: async (harness, folder, picks, prompt) => {
+        // This start takes the draft's standby: the next draft asks for its own.
+        cloudV2Prewarm.sent();
         // The bridge's own start options (environment, snapshot, variables, repository) go to the
         // opened chat as given: it lists none of them.
         const { held, direct } = splitCloudV2Options(picks.options);
@@ -5245,7 +5300,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// draws, so the pane never blanks.
   const cloudStartShown =
     cloudStart !== undefined &&
-    (!snapshot.sessionId || emptyLocalChat || cloudStartWaitsForFirstPage(cloudStart, snapshot));
+    (!snapshot.sessionId ||
+      emptyLocalChat ||
+      cloudStartWaitsForFirstPage(cloudStart, snapshot) ||
+      // A Cloud v2 start refused by a rule: its chat is open already, and the card draws in its place.
+      cloudV2RefusalCarded(cloudStart, snapshot.summary));
   /// The folder the shown start copies (none if folderless): the composer's folder chip names it (cmux#46023).
   const cloudStartFolderShown = cloudStartShown ? cloudStart?.cwd : undefined;
   const cloudStartPickShown = shownCloudStartPick(cloudStartShown, cloudStart, {
@@ -5337,6 +5396,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Same as the native cap card's Run on This Mac: keep the failed Cloud prompt in the composer, change its
   /// destination, send once.
   const runCloudHere = (expectedKey?: string) => {
+    // A refused Cloud v2 chat is over, and no send of it is held: the prompt opens a chat on this Mac instead, in
+    // the same folder, as the start opened its own.
+    if (expectedKey === undefined && cloudV2RefusedCard(cloudStart)) {
+      const { summary } = snapshot;
+      const harness = cloudV2LocalHarness(summary, catalogRef.current);
+      if (!harness) return;
+      const { task } = cloudStart;
+      dismissCloudFailure();
+      void harnessSwitch.switchTo(harness, summary?.cwd || null, {}).catch(() => undefined);
+      harnessSwitch.send(task, [], undefined, undefined, true)?.catch(() => undefined);
+      return;
+    }
     if (expectedKey === undefined && cloudStart?.state === "failed") {
       const previous = lastCloudAttempt.current;
       if (previous?.key === cloudStart.key)
@@ -5365,6 +5436,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setUpCloud = (action: CloudSetupAction) => {
     const need = cloudStart?.state === "failed" ? cloudStart.cloudSetup : undefined;
     if (!need) return;
+    // A Cloud v2 chat refused once its machine was up holds no start to resend: Settings > Cloud opens here, and
+    // the kept prompt goes to the chat again when a connection serves the model.
+    if (cloudV2RefusedCard(cloudStart)) {
+      const { key } = cloudStart;
+      // No start key sent: the host keeps a keyed click only for a pane with no chat yet (AgentPaneCloudStart.swift
+      // `setUpCloud`); the keyless ask waits for the connection just the same.
+      void callNative("cloud.setUp", { action, family: need.family }).then(
+        // Connected, long after the click: opening a tab now is not the person's act, so the card turns to Retry.
+        () => setCloudStart((current) => (current?.key === key ? cloudV2RefusedConnected(current) : current)),
+        () => undefined,
+      );
+      return;
+    }
     // The resend takes the pick at once (`beginCloudSend`); a retry that sent nothing (already out or resumed,
     // edited prompt, reset) leaves none, so a later Sign in signs in.
     void retryWithSetUpPick(cloudSetUpPick, { action, need }, cloudSignInRetry);
@@ -5688,6 +5772,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!autoPicked && sandbox.mode !== "cloud") cloudReservation.abandon();
   }, [autoPicked, sandbox.mode, cloudReservation]);
+  const readShownSummary = useEffectEvent(() => snapshot.summary);
   /// Another place picked after a Cloud start failed: its card goes.
   useEffect(() => {
     if (sandbox.mode !== "cloud") {
@@ -5697,7 +5782,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudPlanStore.reset();
       cancelCloudSignIn();
       cloudSignInRetry.reset();
-      setCloudStart((current) => (current?.state === "failed" ? undefined : current));
+      // A Cloud v2 start refused by a rule keeps its card: the chat that start opened shows here, and a chat that
+      // has a session is no longer "on Cloud" for this picker, so the card went the moment it failed.
+      setCloudStart((current) =>
+        current?.state === "failed" && !cloudV2RefusalCarded(current, readShownSummary()) ? undefined : current,
+      );
       cloudSignInSend.current = () => undefined;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the retry is made once (useState); the cancel reads only refs
@@ -7228,6 +7317,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Retry keeps the start's own folder: a start the too-big card sent without one retries without one
   /// (Codex review F2 on #40957).
   const retryCloudStart = () => {
+    // A Cloud v2 chat refused once its machine was up ended with that machine (Cloud deletes it): the prompt and
+    // folder go to a new Cloud chat, whose Send is a new start. The card closes; the refused chat keeps its words.
+    if (cloudV2RefusedCard(cloudStart)) {
+      const cwd = snapshotRef.current?.summary?.cwd;
+      dismissCloudFailure();
+      void openCloudChatWith({ prompt: cloudStart.task, ...(cwd ? { cwd } : {}) }).catch(() => undefined);
+      return;
+    }
     if (cloudRetryFolder.current) cloudFolderOnce.current = cloudRetryFolder.current;
     sendStartPrompt();
   };
@@ -7787,13 +7884,39 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // the thread's start stages (cloudV2.ts), until the agent runs or the turn ends.
   const cloudV2Thread = baseSnapshot.summary?.cloudV2;
   const cloudV2Starting = cloudV2StartHeld(baseSnapshot.summary, baseSnapshot.isWorking);
+  /// The refusal a card was last made for (chat, prompt, code): a dismissed card is not made again by the chat's
+  /// next state push.
+  const cloudV2RefusalSeen = useRef<string | undefined>(undefined);
+  const readV2FirstPrompt = useEffectEvent(() => {
+    const first = promptCount === 1 ? marks.rows[marks.prompts[0] ?? -1] : undefined;
+    const text = (first as { text?: unknown } | undefined)?.text;
+    return {
+      sessionId: baseSnapshot.sessionId,
+      task: typeof text === "string" ? text : undefined,
+      cwd: baseSnapshot.summary?.cwd,
+    };
+  });
   useEffect(() => {
     if (!cloudV2Thread) return;
+    // A refusal whose card already went (the chat's first rows drew first): a card for the first prompt.
+    const first = cloudV2Thread.refusal ? readV2FirstPrompt() : undefined;
+    const mark = first?.task ? `${first.sessionId}:${cloudV2Thread.refusal?.code}` : undefined;
+    const begin = mark !== undefined && cloudV2RefusalSeen.current !== mark;
+    if (mark !== undefined) cloudV2RefusalSeen.current = mark;
     setCloudStart((current) => {
+      // Refused once its machine was up (no model login reaches it): the card ends as a refusal at the gates does.
+      if (cloudV2Thread.refusal)
+        return cloudV2StartRefused(
+          current,
+          cloudV2Thread,
+          begin && first?.task
+            ? () => cloudStartBegun(cloudV2RefusedKey(first.sessionId), first.task!, first.cwd || undefined)
+            : undefined,
+        );
       const push = current ? cloudV2StartPush(current.key, cloudV2Thread) : undefined;
       return push ? cloudStartPushed(current, push) : current;
     });
-  }, [cloudV2Thread]);
+  }, [cloudV2Thread, promptCount]);
   useEffect(() => {
     if (!cloudStartOpenedNow || cloudV2Starting) return;
     const view = {
@@ -8629,6 +8752,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
 
   const freshRef = useRef(false);
   freshRef.current = freshChat && !snapshot.sessionId;
+  /// No prompt sent yet, with or without a session opened (`freshChat`).
+  const unstartedRef = useRef(false);
+  unstartedRef.current = freshChat;
   /// The tab's own folder (a New Tab's, `~` in a fresh workspace): a terminal's folder, never a new
   /// chat's alone (newChatFolder). Synced after render, not written during it (React Doctor).
   const inheritedFolderRef = useSyncedRef(newTab?.cwd);
@@ -8655,7 +8781,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         setWorktreeCreating(false);
         // The person's pick: a Cloud start in it is Cloud's next default (newtab/startedProject.ts).
         pickedProject.current = cwd;
-        if (freshRef.current) setProjectDraft(cwd);
+        // Also a chat whose local session already opened and is still empty (`emptyLocalChat`): on Cloud its
+        // first Send starts in this repository, so the chip and the start take it. Before, the pick was dropped.
+        if (cloneFolderPickKept(freshRef.current, unstartedRef.current, composerModeNow.current === "cloud"))
+          setProjectDraft(cwd);
         accepted?.(cwd);
         return Promise.resolve();
       }
@@ -8838,6 +8967,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       surface,
       offered: sandboxOffered,
       cloudPickedNotOffered,
+      // The start card (state, code, key) and whether it draws: a Cloud v2 refusal's card is read here by tests.
+      cloudStartCard: cloudStart ? `${cloudStart.state}:${cloudStart.code ?? ""}:${cloudStart.key}` : null,
+      cloudStartShown,
     }),
   };
   const focusComposer = () => composerHandle.current?.focus();
@@ -9176,7 +9308,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Leo, 2026-11-04: "as the user's selected cloud/is typing in it… that's when we can do an
   // optimistic resume". A keystroke in a Cloud chat whose machine reads paused wakes it with that
   // key's gesture (its scope credit; the sending Enter keeps its own), once per sleep.
-  const wakeOnTyping = () => {
+  const wakeOnTyping = (text: string) => {
+    // Every key in a Cloud draft, also in an empty chat whose local session already opened: `onNewChatDraft`
+    // hears only a chat with no session, so such a draft never asked for its standby (CloudV2Prewarm throttles).
+    cloudV2Prewarm.drafted(text, cloudV2DraftTarget.current);
     const chat = cloudTypingWakes({
       ...cloudWakeState,
       asleep: cloudAsleep || cloudRecovery.state === "paused" || chatMachine?.stage === "paused",
@@ -10305,6 +10440,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (text: string) => {
       newChatDraft.typed = text;
       const sent = postNewChatDraft();
+      if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
       if (cloudComposeEligible.current) {
         cloudReservation.typed(text, cloudComposeEligible.current.replaces);
         return sent;
@@ -10315,7 +10451,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       newChatPrewarm.typed(text, target);
       return sent;
     },
-    [newChatPrewarm, cloudReservation],
+    [newChatPrewarm, cloudReservation, cloudV2Prewarm],
   );
   // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
   // machine before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, on; `cloud.openWithoutWake`, on, skips it).
@@ -10362,6 +10498,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         cloudIdentityBound.current ? cloudChatIdentity?.id : undefined,
       );
       if (machineID && handshaken && !reconnectingRef.current) cloudTypingPrewarm.typed(text, { machineID });
+      if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
       if (cloudComposeEligible.current) {
         cloudReservation.typed(text, cloudComposeEligible.current.replaces);
         return;
@@ -10371,7 +10508,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         target?.cwd ? { ...(target.harness ? { harness: target.harness } : {}), cwd: target.cwd } : undefined,
       );
     },
-    [cloudChatIdentity, cloudTypingPrewarm, handshaken, newChatPrewarm, newTabFieldEdited, cloudReservation],
+    [
+      cloudChatIdentity,
+      cloudTypingPrewarm,
+      handshaken,
+      newChatPrewarm,
+      newTabFieldEdited,
+      cloudReservation,
+      cloudV2Prewarm,
+    ],
   );
   const onCloudTyping = useCallback(
     (text: string, sessionId?: string) => {
@@ -11692,6 +11837,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     startInWorktree,
     setWorktreeError,
     btwFailure,
+    cloudV2TurnNotice,
+    dismissCloudV2TurnNotice,
     setBtwFailure,
     sandboxUncheckedNotice,
     sandboxUnchecked,

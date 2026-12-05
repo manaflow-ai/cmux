@@ -1,11 +1,14 @@
 import { beforeEach, expect, test } from "bun:test";
 import { cloudMachinesFromReply } from "./cloudMachines";
+import { cloudSizeRows } from "./cloudOptions/cloudOptionsModel";
+import { cloudPlanFromReply } from "./cloudPlans";
 import { CLOUD_V2_HARNESS, cloudV2Start } from "./cloudV2";
 import {
   cloudV2MachineById,
   cloudV2MachineFolders,
   cloudV2MachineOption,
   cloudV2MachinePick,
+  cloudV2Plan,
   cloudV2MachineRows,
   cloudV2MachinesCall,
   isCloudV2Machine,
@@ -193,4 +196,31 @@ test("a picked machine rides the next Cloud v2 start as the bridge's option, wit
   // No pick: no option.
   await start({ task: "go", harness: "claude" } as never);
   expect(CLOUD_V2_OPTION.machine in opened[2]!.options).toBe(false);
+});
+
+const sizes = (allowed: string[]) =>
+  ["sm", "md", "lg", "xl", "2xl"].map((id) => ({ id, vcpu: 2, memGiB: 4, diskGiB: 32, allowed: allowed.includes(id) }));
+const metaWithSizes = (allowed: string[]) => ({
+  "cmux.cloud": { backend: "v2", machines: { machines: [paint], sizes: sizes(allowed) } },
+});
+
+test("the sizes Cloud v2 offers are the size menu's plan: allowed sizes pick, the rest are locked", async () => {
+  expect(cloudV2Plan(metaWithSizes(["sm", "md", "lg"]))).toEqual({ state: "active", max_size: "lg" });
+  expect(cloudV2Plan(metaWithSizes([]))).toEqual({ state: "none" });
+  // A bridge that says no sizes: the app's own plan stays.
+  expect(cloudV2Plan(meta([paint]))).toBeUndefined();
+  const p = page(metaWithSizes(["sm", "md", "lg"]));
+  const reply = await p.call("cloudMachine.list", {});
+  const plan = cloudPlanFromReply(reply);
+  expect(plan).toEqual({ state: "active", id: null, maxSize: "lg" });
+  expect(cloudSizeRows(plan).map((row) => [row.size, row.locked])).toEqual([
+    ["sm", false],
+    ["md", false],
+    ["lg", false],
+    ["xl", true],
+    ["2xl", true],
+  ]);
+  // Without the bridge's sizes the app's answer is passed as it was (here it names no plan).
+  resetCloudV2MachinesForTest();
+  expect(cloudPlanFromReply(await page(meta([paint])).call("cloudMachine.list", {})).state).toBe("unknown");
 });
