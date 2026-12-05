@@ -203,10 +203,6 @@ const CLOUD_ENVIRONMENT_ID = /^d?env_[0-9a-f]{24}$/;
 /// cmux-next.json only: command rules and presets naming background commands in the running tray
 /// (session-info/commandLabelSettings.ts; Swift CommandLabelsSetting). Not in ChatDisplay.
 export const COMMAND_LABELS_KEY = "agentPane.display.commandLabels";
-/// Settings > Agent Chat > Prompt Coach, on unless false: after a chat that took several corrections,
-/// a card shows how the first prompt could have said it at once (conversation/PromptCoachCard.tsx).
-/// Off, the page asks acpmux for no rewrite and draws no card. Not in ChatDisplay.
-export const PROMPT_COACH_KEY = "agentPane.display.promptCoach";
 /// Settings > Agent Chat > Environment Card, off by default: a floating top-right card with changes,
 /// branch or worktree, Commit or push and Create PR (session-info/EnvironmentCard.tsx), after the Codex
 /// app's Environment panel. A look turns it on. Not in ChatDisplay.
@@ -601,7 +597,6 @@ let autoCloudOn = false;
 let autoCloudLab = false;
 let defaultImage = "auto";
 let commandLabels = "null";
-let promptCoachOn = true;
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
 let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTIONS;
@@ -758,7 +753,6 @@ function showChatDisplay(values: Values): void {
   // Only a Cloud environment id (`env_` or `denv_` plus 24 hex digits, cmux-tui start_chat_cli.rs valid_environment); any other value (e.g. a CLI typo) would fail every Cloud send, so it reads as Auto.
   const image = typeof storedImage === "string" && CLOUD_ENVIRONMENT_ID.test(storedImage) ? storedImage : "auto";
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
-  const coach = raw[PROMPT_COACH_KEY] !== false;
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
@@ -810,7 +804,6 @@ function showChatDisplay(values: Values): void {
     lab === autoCloudLab &&
     image === defaultImage &&
     labels === commandLabels &&
-    coach === promptCoachOn &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
     framesPreview === framesPreviewOn &&
@@ -824,7 +817,6 @@ function showChatDisplay(values: Values): void {
   if (!sameHiddenSections) sessionInfoHidden = hiddenSections.length === 0 ? NO_HIDDEN_SECTIONS : hiddenSections;
   picked = pickedNow;
   commandLabels = labels;
-  promptCoachOn = coach;
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
   framesPreviewOn = framesPreview;
@@ -1002,11 +994,6 @@ export const useAutoCloudLab = (): boolean =>
 /// Settings > Cloud > Default Image (DEFAULT_IMAGE_KEY): "auto" or the environment id a new Cloud chat starts from when it picks none (chatCloudEnvironment.ts).
 export const defaultCloudImage = (): string => defaultImage;
 export const useDefaultCloudImage = (): string => useSyncExternalStore(subscribe, defaultCloudImage, defaultCloudImage);
-/// Whether the prompt coach is on (PROMPT_COACH_KEY): the client checks it before requesting or drawing a rewrite (direct.ts); a drawn card hides when it goes off (rows/PromptCoachRow.tsx).
-export const promptCoachEnabled = (): boolean => promptCoachOn;
-const promptCoachSnapshot = () => promptCoachOn;
-export const usePromptCoachOn = (): boolean =>
-  useSyncExternalStore(subscribe, promptCoachSnapshot, promptCoachSnapshot);
 const renderPipelineSnapshot = () => renderPipelineOn;
 export const useChatRenderPipeline = (): boolean =>
   useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);

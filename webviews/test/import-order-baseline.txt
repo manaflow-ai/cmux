@@ -94,7 +94,6 @@ src/agent-session/acpmux/conversation/NoticeRow.test.tsx
 src/agent-session/acpmux/conversation/PendingAsks.test.tsx
 src/agent-session/acpmux/conversation/PendingSteer.test.tsx
 src/agent-session/acpmux/conversation/PreviewChip.test.tsx
-src/agent-session/acpmux/conversation/PromptCoachCard.test.tsx
 src/agent-session/acpmux/conversation/PromptDelivery.test.tsx
 src/agent-session/acpmux/conversation/RepoRecoveryCardFlow.test.tsx
 src/agent-session/acpmux/conversation/RevealedMarkdown.test.tsx
