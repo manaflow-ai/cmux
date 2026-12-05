@@ -23,4 +23,22 @@ if [ "${RESTORED:-}" = true ] && scripts/cmux-next/build-web-bundles.sh --from w
   echo "installed the web bundles R2 holds for this source key"
   exit 0
 fi
+# An installed adapter may hand off the same directory layout. Keep --from's completeness,
+# inspector and package checks on a cache hit as well as on a newly built entry.
+cache_library="scripts/ci/lib/compile-output-cache.sh"
+if [[ "${CMUX_COMPILE_CACHE_HELPER:-}" == /* && -f "${CMUX_COMPILE_CACHE_HELPER:-}" &&
+      -x "${CMUX_COMPILE_CACHE_HELPER:-}" && -f "$cache_library" ]] &&
+   cache_output="$(mktemp -d "$RUNNER_TEMP/cmux-web-output.XXXXXX")"; then
+  source "$cache_library"
+  if cmux_compile_cache_run web-bundles "$PWD" "$cache_output" \
+    Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane -- \
+    bash scripts/ci/nightly-steps/web-bundles-cache-producer.sh "$cache_output"; then
+    if scripts/cmux-next/build-web-bundles.sh --from "$cache_output"; then
+      exit 0
+    fi
+    echo "::warning title=Web bundles cache::restored bundles failed verification; building them here"
+  else
+    exit "$?"
+  fi
+fi
 scripts/cmux-next/build-web-bundles.sh --force

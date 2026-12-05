@@ -13,6 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WEB = "scripts/ci/nightly-steps/app-build-web-bundles.sh"
 REMOTE = "scripts/ci/nightly-steps/remote-daemon-build-assets.sh"
+LIBRARY = "scripts/ci/lib/compile-output-cache.sh"
+WEB_PRODUCER = "scripts/ci/nightly-steps/web-bundles-cache-producer.sh"
 
 
 class ProducerCacheTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class ProducerCacheTests(unittest.TestCase):
                     "BUILD": "12345", "TRACK": "nightly-next", "RELEASE_TAG": "nightly-next",
                     "GITHUB_REPOSITORY": "example/cmux"}
         Path(self.env["RUNNER_TEMP"]).mkdir()
-        for relative in (WEB, REMOTE):
+        for relative in (WEB, REMOTE, WEB_PRODUCER, LIBRARY, "scripts/ci/timeout.sh"):
             dest = self.root / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, dest)
@@ -38,6 +40,7 @@ class ProducerCacheTests(unittest.TestCase):
 import json,os,pathlib,sys
 with open(os.environ['CALL_LOG'],'a') as f: f.write(json.dumps(['web',*sys.argv[1:]])+'\\n')
 if '--from' in sys.argv:
+    if os.environ.get('VERIFY_FAIL') == '1': sys.exit(24)
     sys.exit(0 if (pathlib.Path(sys.argv[sys.argv.index('--from')+1])/'valid').is_file() else 1)
 if os.environ.get('BUILD_FAIL') == '1': sys.exit(17)
 if '--out-root' in sys.argv:
@@ -49,6 +52,7 @@ with open(os.environ['CALL_LOG'],'a') as f: f.write(json.dumps(['remote',*sys.ar
 if os.environ.get('BUILD_FAIL') == '1': sys.exit(17)
 p=pathlib.Path(sys.argv[sys.argv.index('--output-dir')+1]); p.mkdir(parents=True,exist_ok=True)
 (p/('cmuxd-remote-manifest-'+os.environ['BUILD']+'.json')).write_text('{"valid": true}')
+(p/('cmuxd-remote-THIRD_PARTY_LICENSES-'+os.environ['BUILD']+'.txt')).write_text('notices')
 ''')
         self.write("scripts/verify_remote_daemon_release.py", '''import json,os,pathlib,sys
 with open(os.environ['CALL_LOG'],'a') as f: f.write(json.dumps(['verify',*sys.argv[1:]])+'\\n')
@@ -67,11 +71,14 @@ if args[0]=='restore':
     if os.environ['CACHE_RESULT']=='miss': sys.exit(3)
     output=pathlib.Path(option('--output-dir')); output.mkdir(parents=True,exist_ok=True)
     if option('--recipe')=='web-bundles':
+        (output/option('--required-output')).mkdir(parents=True,exist_ok=True)
         if os.environ['CACHE_RESULT']!='invalid': (output/'valid').write_text('yes')
     else:
         (output/option('--required-output')).write_text(json.dumps({'valid':os.environ['CACHE_RESULT']!='invalid'}))
+        (output/('cmuxd-remote-THIRD_PARTY_LICENSES-'+os.environ['BUILD']+'.txt')).write_text('notices')
 else:
     if not state.is_file(): sys.exit(12)
+    if os.environ.get('PUBLISH_FAIL')=='1': sys.exit(11)
 ''')
         self.env["CMUX_COMPILE_CACHE_HELPER"] = str(helper)
 
@@ -107,8 +114,12 @@ else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertTrue(any(c[0] == producer and "--from" not in c for c in calls), calls)
                     restore = next(c for c in calls if c[:2] == ["cache", "restore"])
-                    publish = next(c for c in calls if c[:2] == ["cache", "publish"])
-                    self.assertEqual(restore[2:], publish[2:])
+                    publishes = [c for c in calls if c[:2] == ["cache", "publish"]]
+                    if status == "invalid":
+                        self.assertEqual(publishes, [])
+                    else:
+                        self.assertEqual(len(publishes), 1)
+                        self.assertEqual(restore[2:], publishes[0][2:])
 
     def test_failed_producer_does_not_publish(self):
         for script in (WEB, REMOTE):
@@ -131,6 +142,19 @@ else:
         result, calls = self.run_script(WEB, HANDOFF_STATUS="0")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, [])
+
+    def test_publication_failure_keeps_successful_build(self):
+        for script in (WEB, REMOTE):
+            with self.subTest(script=script):
+                self.log.unlink(missing_ok=True)
+                result, calls = self.run_script(script, PUBLISH_FAIL="1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(any(c[:2] == ["cache", "publish"] for c in calls), calls)
+
+    def test_new_web_output_must_verify_before_publication(self):
+        result, calls = self.run_script(WEB, VERIFY_FAIL="1")
+        self.assertEqual(result.returncode, 24, result.stderr)
+        self.assertFalse(any(c[:2] == ["cache", "publish"] for c in calls), calls)
 
 
 if __name__ == "__main__":
