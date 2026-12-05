@@ -5,7 +5,7 @@ the fixup patch fixit-compile's push already carries.
     fixit_lint.py run --base BASE --merge MERGE [--lint SCRIPT] [--out DIR] [--seconds N]
 
 Leo, 2026-11-22, on a red that sat on a pull request: "should've been caught and fixed faster. hell, maybe even
-should've been automatic. how are our fixit type things for lint errors and random bullshit?" Compile errors had one
+should've been automatic. how are our fixit type things for lint errors and random nonsense?" Compile errors had one
 (fixit_compile.py, ci-oops 0a); lint errors had none on a pull request. The PR autofix's repair job runs only on a
 re-run that ci-oops act_fixer asks for after a red it classes `mechanical` with fixer cmux-pr-autofix, and only clippy
 is classed so: 0 of 1000 PR autofix runs (2026-11-27 19:32Z-21:31Z) were that re-run, and 985 were skipped whole.

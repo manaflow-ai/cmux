@@ -26,10 +26,20 @@ import Testing
         return chrome
     }
 
+    /// Back, Forward and Reload are a debug switch, off by default (`OmnibarNavigationButtons`): a test that measures
+    /// them turns it on. Nil puts the switch back.
+    static func showNavigation(_ shows: Bool?) {
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register([OmnibarNavigationButtons.setting.descriptor])
+        TunableStore.shared.set(OmnibarNavigationButtons.setting.key, shows.map(TunableValue.bool))
+    }
+
     /// Toolbar buttons are a tab tall, as the tab bar's ⋮ above them (Lawrence 2026-11-23: "all buttons need to have same
     /// derived size, which is same height as the tabs"), and keep the tab's hover shape.
     @Test(arguments: DensityPreset.allCases)
     func toolbarButtonsScaleDefaultsSquareAndHover(preset: DensityPreset) {
+        Self.showNavigation(true)
+        defer { Self.showNavigation(nil) }
         DensityTokens.$scoped.withValue(preset.tokens) {
             let window = window(CGSize(width: 1000, height: 600))
             defer { window.close() }
@@ -38,7 +48,7 @@ import Testing
             let row = Metrics.tabHeight
             #expect(OmnibarStyle.buttonSize == row, "\(preset): the buttons are \(OmnibarStyle.buttonSize), a tab is \(row)")
             // Drawn on the window's pixels: a 1x display draws whole points, and the button stays square
-            // (Spacious's 37.5 pt drew 38 x 37 there before the sizes snapped once, `OmnibarStyle.onPixels`).
+            // (a 37.5 pt button drew 38 x 37 there before the sizes snapped once, `OmnibarStyle.onPixels`).
             let drawn = ((row) * window.backingScaleFactor).rounded() / window.backingScaleFactor
             #expect(reload.width == drawn && reload.height == drawn, "\(preset): the reload button is \(reload.size), want \(drawn) (\(row) at \(window.backingScaleFactor)x)")
             // The hover corner is the buttons' one corner, a tab's (`Metrics.buttonCornerRadius`), and the glyph's ink a
@@ -54,6 +64,8 @@ import Testing
     /// The gap is Default's 3 pt scaled to the nearest Retina pixel.
     @Test(arguments: DensityPreset.allCases)
     func toolbarButtonsScaleDefaultsThreePointGap(preset: DensityPreset) {
+        Self.showNavigation(true)
+        defer { Self.showNavigation(nil) }
         DensityTokens.$scoped.withValue(preset.tokens) {
             let window = window(CGSize(width: 1000, height: 600))
             defer { window.close() }
@@ -61,7 +73,7 @@ import Testing
             let back = chrome.backButton.convert(chrome.backButton.bounds, to: nil)
             let forward = chrome.forwardButton.convert(chrome.forwardButton.bounds, to: nil)
             let reload = chrome.reloadButton.convert(chrome.reloadButton.bounds, to: nil)
-            #expect(!chrome.forwardButton.isHidden)
+            #expect(!chrome.forwardButton.isHiddenOrHasHiddenAncestor, "the debug switch shows the buttons")
             let gap = (3 * CGFloat(preset.omnibarScaleFactor) * 2).rounded() / 2
             #expect(OmnibarStyle.buttonSpacing == gap)
             // One gap between each pair, on the window's pixels (a 1x display drew 2.5 as 2 and 3 pt before).
@@ -72,14 +84,14 @@ import Testing
     }
 
     /// layout-constants.patch: `kLocationBarTrailingIconSize` 18 (Chrome 20),
-    /// `kLocationBarMargin` 6 (twice the base padding). The bar is the chrome row (in place of
-    /// `kLocationBarHeight` 28), with the chip's corner proportional to its own side.
+    /// `kLocationBarMargin` 6 (twice the base padding). The bar is a tab tall (in place of
+    /// `kLocationBarHeight` 28; Lucas 2026-12-04), with the chip's corner proportional to its own side.
     @Test func omnibarKeepsHeliumsLocationBarMetrics() {
         DensityTokens.$scoped.withValue(DensityPreset.cozy.tokens) {
             // 18 pt, or what a short bar leaves (Compact's 20 pt bar: 14).
             #expect(OmnibarStyle.trailingIconSize == Metrics.densityToken("omnibarTrailingIconSize"))
-            // Helium's `kLocationBarHeight` (28 at Default; Lucas 2026-11-14), else a tab's height.
-            #expect(OmnibarStyle.barHeight == (Metrics.densityToken("omnibarHeight") ?? Metrics.tabHeight))
+            // A tab's height in both address bar layouts, not the density's `omnibarHeight` (Chrome's 34 pt at Default).
+            #expect(OmnibarStyle.barHeight == Metrics.tabHeight && OmnibarStyle.barHeight != Metrics.densityToken("omnibarHeight"))
             #expect(OmnibarStyle.chipButtonCornerRadius == (OmnibarStyle.chipSize * 8 / 28 * 2).rounded() / 2)
             #expect(OmnibarStyle.barMargin == 2 * OmnibarStyle.buttonSpacing)
             #expect(OmnibarStyle.buttonSpacing == 2.5, "Compact's 3 pt times 0.9: Default's omnibar is Compact's")

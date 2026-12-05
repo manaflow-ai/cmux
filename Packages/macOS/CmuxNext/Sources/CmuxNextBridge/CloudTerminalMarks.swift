@@ -1,5 +1,5 @@
-import CmuxNextDaemon
-import Observation
+public import CmuxNextDaemon
+public import Observation
 
 /// The terminals of this Mac that are a Cloud v2 machine's shell: the chat's Terminal opens one beside it
 /// (`tab.open {kind: "terminal", machine}`, ``AgentPaneOpenTab/cloudTerminal``), a tab of this Mac's daemon whose

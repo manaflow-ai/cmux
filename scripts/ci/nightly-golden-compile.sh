@@ -41,9 +41,11 @@ if ((${#cache_settings[@]})) && [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1
 fi
 derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
 mkdir -p "$derived"
-# Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there).
+# Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
+# bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
+# knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
 set +e
-env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 \
+env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
   xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
     -destination 'generic/platform=macOS' \

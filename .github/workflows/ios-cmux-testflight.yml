@@ -11,7 +11,8 @@ run-name: ${{ github.event_name == 'push' && 'cmux-next-ios cmux TestFlight buil
 # iPhone YOLO): every ios-internal-nightly.yml run starts this for its own sha and base as its first job
 # (`cmux-testflight`, scripts/ci/ios_internal_builder.py twin: INTERNAL's head rules on this workflow's runs),
 # never for App Review (`submittable`). Both run on the admin-only branch rc/cnx-ios-builder (the `release`
-# environment admits rc/**). Like INTERNAL, job for job: the same archive runner pick and runs-on, the archive
+# environment admits rc/**). Like INTERNAL, job for job: the same archive runner pick and runs-on (its Linux
+# jobs, the pick and the note, take the overflow switch ahead of cmux-linux: INTERNAL's one difference), the archive
 # holds no secret, and the signer (INTERNAL's runs-on) signs with the App Store profiles ("cmux App Store CI",
 # the App Store lane's: asc_ensure_signing.py), validates, uploads, waits for processing, then hands the build
 # to the record's internal TestFlight group (vars.IOS_CMUX_TESTFLIGHT_GROUP, default "cmux-next continuous").
@@ -57,7 +58,10 @@ jobs:
   pick-archive-runner:
     name: Pick the archive runner
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The one runner that differs from INTERNAL's: the overflow switch (vars.CI_OVERFLOW_LINUX, Blacksmith Linux
+    # while it is on) ahead of cmux-linux. On 2026-12-05 this job sat 45+ minutes queued on cmux-linux (GCP pool at
+    # zero, HQ's fast checks on the owned runners) while the archive waited on it.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     # The routing App key, as every other runner picker reads it.
     environment:
@@ -196,7 +200,7 @@ jobs:
     needs: [pick-archive-runner, stamp]
     if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
     # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '' && needs.pick-archive-runner.outputs.dedicated || vars.CI_OVERFLOW_MAC || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '' && needs.pick-archive-runner.outputs.dedicated || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
     env:
       SHA: ${{ inputs.sha }}
@@ -375,7 +379,8 @@ jobs:
   notes:
     name: What to Test (no secrets)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Like pick-archive-runner: the overflow switch ahead of cmux-linux, so the note is not 45 minutes behind the archive.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     continue-on-error: true
     permissions:
