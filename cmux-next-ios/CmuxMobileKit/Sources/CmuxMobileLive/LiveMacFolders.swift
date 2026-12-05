@@ -57,7 +57,7 @@ extension LiveCoordinator {
             group.addTask {
                 try await Task.sleep(for: folderDeadline)
                 await channel.close(code: "timeout", reason: "folders timed out")
-                throw MacFolderError(code: "timeout", message: String(localized: "\(macName) didn't answer. Try again."))
+                throw MacFolderError(code: "timeout", message: String(localized: "Can't reach \(macName) right now. Make sure it's awake and cmux is open, then try again."))
             }
             defer { group.cancelAll() }
             return try await group.next() ?? Data()
