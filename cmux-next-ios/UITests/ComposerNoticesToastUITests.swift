@@ -18,7 +18,8 @@ import XCTest
 /// period of about 3–4 s, so short blips show nothing"): each scene drops its link at an instant
 /// this test picks (`CMUX_MOBILE_DEMO_DROP_AT`), and ``assertGrace`` checks nothing shows for the
 /// first 3 s and the line shows by 5.5 s, with frames at the drop, just before 3 s and once it shows
-/// (`…-grace-2900ms`).
+/// (`…-grace-2900ms`). A run whose looks came too slowly to see the grace's end launches once more
+/// (``throughGrace``).
 final class ComposerNoticesToastUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -41,12 +42,11 @@ final class ComposerNoticesToastUITests: XCTestCase {
     /// "Reconnecting to Demo Mac… · Retry" after the link's grace; Retry attaches and it goes.
     @MainActor private func terminalReconnect(dark: Bool, large: Bool = false) throws {
         let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
-        let dropAt = Self.dropTime()
-        let app = launch("ws-terminal-reattach", dark: dark, large: large, dropAt: dropAt)
+        let (app, dock, line) = try throughGrace("terminal-reconnect-\(look)", line: "terminal.connectionLine",
+                                                 dock: terminalDock) { dropAt in
+            launch("ws-terminal-reattach", dark: dark, large: large, dropAt: dropAt)
+        }
         defer { app.terminate() }
-        let dock = try terminalDock(app, "terminal-reconnect-\(look)")
-        let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
-        assertGrace(app, line, dropAt: dropAt, "terminal-reconnect-\(look)")
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the reconnect line shows past the link's grace\n\(app.debugDescription)")
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "terminal-reconnect-\(look)-1-showing")
@@ -68,12 +68,11 @@ final class ComposerNoticesToastUITests: XCTestCase {
     /// "Demo Mac is offline · Retry", no spinner, after the link's grace; Retry attaches and it goes.
     @MainActor private func terminalOffline(dark: Bool) throws {
         let look = dark ? "dark" : "light"
-        let dropAt = Self.dropTime()
-        let app = launch("page-notice-terminal-offline", dark: dark, dropAt: dropAt)
+        let (app, dock, line) = try throughGrace("terminal-offline-\(look)", line: "terminal.connectionLine",
+                                                 dock: terminalDock) { dropAt in
+            launch("page-notice-terminal-offline", dark: dark, dropAt: dropAt)
+        }
         defer { app.terminate() }
-        let dock = try terminalDock(app, "terminal-offline-\(look)")
-        let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
-        assertGrace(app, line, dropAt: dropAt, "terminal-offline-\(look)")
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the offline line shows\n\(app.debugDescription)")
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "terminal-offline-\(look)-1-showing")
@@ -94,12 +93,11 @@ final class ComposerNoticesToastUITests: XCTestCase {
     /// brings the Mac back and it goes.
     @MainActor private func agentConnection(dark: Bool) throws {
         let look = dark ? "dark" : "light"
-        let dropAt = Self.dropTime()
-        let app = launch("page-notice-agent", dark: dark, env: ["CMUX_MOBILE_DEMO_RECONNECT_SECONDS": "18"], dropAt: dropAt)
+        let (app, dock, line) = try throughGrace("agent-connection-\(look)", line: "agentChat.connectionLine",
+                                                 dock: agentDock) { dropAt in
+            launch("page-notice-agent", dark: dark, env: ["CMUX_MOBILE_DEMO_RECONNECT_SECONDS": "18"], dropAt: dropAt)
+        }
         defer { app.terminate() }
-        let dock = try agentDock(app, "agent-connection-\(look)")
-        let line = app.descendants(matching: .any)["agentChat.connectionLine"].firstMatch
-        assertGrace(app, line, dropAt: dropAt, "agent-connection-\(look)")
         XCTAssertTrue(line.waitForExistence(timeout: 25), "\(look): the chat's connection line shows past the link's grace\n\(app.debugDescription)")
         pause(0.6) // the toast fades in: its frame shows it settled
         shot(app, "agent-connection-\(look)-1-showing")
@@ -212,15 +210,42 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     static func dropTime() -> Date { Date().addingTimeInterval(dropLead) }
 
+    /// Launches a scene that drops its link at an instant this test picks, reads its dock, and checks
+    /// the link's grace (``assertGrace``). A busy host can answer a look so slowly that no look lands
+    /// late in the grace: that run shows neither a blip nor a bug, so the scene launches once more.
+    /// A line seen before 3 s fails at once.
+    @MainActor private func throughGrace(_ name: String, line id: String,
+                                         dock readDock: @MainActor (XCUIApplication, String) throws -> Dock,
+                                         launching: @MainActor (Date) -> XCUIApplication) throws -> (XCUIApplication, Dock, XCUIElement) {
+        var attempt = 1
+        while true {
+            let dropAt = Self.dropTime()
+            let app = launching(dropAt)
+            let dock: Dock
+            do { dock = try readDock(app, name) } catch { app.terminate(); throw error }
+            let line = app.descendants(matching: .any)[id].firstMatch
+            if assertGrace(app, line, dropAt: dropAt, name, attempt: attempt, last: attempt == 2) {
+                return (app, dock, line)
+            }
+            app.terminate()
+            attempt += 1
+        }
+    }
+
     /// The link's grace (Aziz, 2026-12-04: "only after a grace period of about 3–4 s, so short blips
     /// show nothing"): from the drop at `dropAt`, `line` does not show for the first 3 s and shows
     /// by 5.5 s. Looks are quick existence checks; frames only at the drop, just before 3 s and once
     /// it shows (a screenshot takes a second on a large phone). The drop's wall-clock time goes in
     /// the timing note, so the screen recording's clip can be cut from it.
-    @MainActor private func assertGrace(_ app: XCUIApplication, _ line: XCUIElement, dropAt: Date, _ name: String) {
+    ///
+    /// Returns false, failing nothing, when the line showed no sooner than 3 s but no look with
+    /// nothing showing landed from 2.5 s on (the looks came too slowly to see the grace's end) and
+    /// this is not the `last` attempt.
+    @MainActor private func assertGrace(_ app: XCUIApplication, _ line: XCUIElement, dropAt: Date, _ name: String,
+                                        attempt: Int = 1, last: Bool = true) -> Bool {
         guard Date() < dropAt.addingTimeInterval(-0.5) else {
             XCTFail("\(name): the page and its dock came up after the link dropped; raise dropLead (\(Self.dropLead) s)")
-            return
+            return true
         }
         XCTAssertFalse(line.exists, "\(name): nothing before the drop")
         var looks: [String] = []
@@ -238,7 +263,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
                 shot(app, "\(name)-grace-\(Int((Date().timeIntervalSince(dropAt) * 1000).rounded()))ms")
             }
         }
-        let facts = XCTAttachment(string: "\(name): link dropped at \(String(format: "%.3f", dropAt.timeIntervalSince1970)) "
+        let facts = XCTAttachment(string: "\(name): attempt \(attempt): link dropped at \(String(format: "%.3f", dropAt.timeIntervalSince1970)) "
             + "(seconds since 1970); last look with nothing showing \(String(format: "%.2f", lastAbsent)) s after the drop; "
             + (shownAt.map { "first look showing \(String(format: "%.2f", $0)) s" } ?? "not showing by 5.5 s")
             + "; looks: " + looks.joined(separator: ", "))
@@ -247,10 +272,12 @@ final class ComposerNoticesToastUITests: XCTestCase {
         add(facts)
         guard let shownAt else {
             XCTFail("\(name): the line shows by 5.5 s after the drop (the link's grace is about 3-4 s)")
-            return
+            return true
         }
         XCTAssertGreaterThanOrEqual(shownAt, 3.0, "\(name): nothing for the first 3 s after the drop: a blip shows nothing")
+        if shownAt >= 3.0, lastAbsent < 2.5, !last { return false }
         XCTAssertGreaterThanOrEqual(lastAbsent, 2.5, "\(name): looked late in the grace, with nothing showing")
+        return true
     }
 
     @MainActor private func gone(_ element: XCUIElement, within seconds: TimeInterval) -> Bool {
