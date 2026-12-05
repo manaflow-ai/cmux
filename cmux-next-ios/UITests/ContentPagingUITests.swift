@@ -160,9 +160,12 @@ final class ContentPagingUITests: XCTestCase {
         // From the row's scrolling part (its leading keys stay put).
         drag(app, from: 0.4, to: 0.97, y: before.midY, velocity: 600, hold: 0.3)
         pause(1.0)
+        // Back toward its start (how far a drag carries it is the scroll view's deceleration), and
+        // the drag toward the previous tab never paged there.
         let back = escape.exists ? escape.frame : .null
-        check(look, "key-row-back", isActive(app, "t-strip-zsh", title: "zsh") && !back.isNull && abs(back.minX - before.minX) < 4,
-              state(app) + " escape \(Int(before.minX))->\(back.isNull ? "gone" : "\(Int(back.minX))")", app)
+        let returned = !back.isNull && (after.isNull || back.minX > after.minX + 20)
+        check(look, "key-row-back", isActive(app, "t-strip-zsh", title: "zsh") && returned,
+              state(app) + " escape \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")->\(back.isNull ? "gone" : "\(Int(back.minX))")", app)
     }
 
     // MARK: Keyboard
