@@ -48,7 +48,10 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
     /// Find… (the page menu, Cmd-F): shows the bar with the last query.
     func present(terminalHadFocus: Bool) {
         guard let interaction else { return }
-        if !interaction.isFindNavigatorVisible { restoreFocus = terminalHadFocus }
+        if !interaction.isFindNavigatorVisible {
+            restoreFocus = terminalHadFocus
+            presentedAt = CACurrentMediaTime()
+        }
         interaction.presentFindNavigator(showingReplace: false)
     }
 
@@ -72,25 +75,26 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
     /// over the composer, and posts no hide (Aziz's phone, 2026-12-04: "it should just go away").
     /// A bar that never had a soft keyboard (a hardware keyboard) stays.
     func keyboardMoves(visibleHeight: CGFloat) {
-        keyboardMove &+= 1
         guard isActive else { return hadSoftKeyboard = false }
         if visibleHeight >= Self.softKeyboardAtLeast { return hadSoftKeyboard = true }
-        guard hadSoftKeyboard else { return }
-        // Once the keyboard has stayed down: a keyboard that dips while the bar's field takes it
-        // from the terminal comes straight back, and the bar stays.
-        let move = keyboardMove
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
-            guard let self, keyboardMove == move, isActive, hadSoftKeyboard else { return }
-            hadSoftKeyboard = false
-            // The terminal does not take the keyboard back: the person just lowered it.
-            restoreFocus = false
-            interaction?.dismissFindNavigator()
-        }
+        // A keyboard that dips as the bar's field takes it from the terminal comes straight back.
+        guard hadSoftKeyboard, CACurrentMediaTime() - presentedAt > Self.settles else { return }
+        hadSoftKeyboard = false
+        // The terminal does not take the keyboard back: the person just lowered it.
+        restoreFocus = false
+        lowered = true
+        // Now, inside the keyboard's own move: the bar leaves with the keyboard, in one motion
+        // (dismissed after the move, it slid to the bottom of the screen first, then went).
+        interaction?.dismissFindNavigator()
     }
 
-    /// Counts the keyboard's moves: a later one supersedes a pending dismissal.
-    private var keyboardMove = 0
+    /// When the bar was last asked for, and how long its keyboard takes to settle under it.
+    private var presentedAt: CFTimeInterval = 0
+    static let settles: CFTimeInterval = 0.6
+    /// The bar is closing because the keyboard was lowered under it.
+    private var lowered = false
+    /// The bar closed with the lowered keyboard: the keyboard stays down.
+    var keyboardLowered: () -> Void = {}
 
     /// A keyboard this tall on screen is the soft keyboard, not the bar alone (as the key row's
     /// `KeyBarClipping`).
@@ -225,6 +229,10 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         let restore = restoreFocus
         restoreFocus = false
         ended(restore)
+        if lowered {
+            lowered = false
+            keyboardLowered()
+        }
     }
 }
 

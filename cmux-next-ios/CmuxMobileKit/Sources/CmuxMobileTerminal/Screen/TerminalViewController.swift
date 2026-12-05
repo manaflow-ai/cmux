@@ -3402,6 +3402,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         finder.ended = { [weak self] restoreFocus in
             if restoreFocus { self?.focusTerminal() }
         }
+        finder.keyboardLowered = { [weak self] in
+            // The system hands the keyboard back to the field that had it before the bar: the
+            // keyboard the person lowered came up again.
+            self?.hideKeyboard()
+            Task { @MainActor in self?.hideKeyboard() }
+        }
     }
 
     /// Scrolls the shell so `match` shows, a third of the way down the rows, unless it
