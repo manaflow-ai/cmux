@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -144,11 +143,13 @@ struct MacFolderPage: View {
     @ViewBuilder private var content: some View {
         switch load {
         case .loading:
-            CmuxSpinner(label: Text("Loading folders…"))
+            // Nothing until the listing comes (ios-placeholder-bounds: last-known state or
+            // nothing); a folder read again keeps its last listing (`keepReading`).
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("folders.loading")
         case .failed(let error) where MacFolderRetry.isTransient(error) && !quiet.isShown:
-            CmuxSpinner(label: Text("Loading folders…"))
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("folders.loading")
         case .failed(let error):
