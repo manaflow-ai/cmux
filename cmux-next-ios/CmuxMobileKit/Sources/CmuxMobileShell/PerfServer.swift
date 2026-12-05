@@ -109,6 +109,11 @@ final class PerfServer: @unchecked Sendable {
 
     // MARK: One request
 
+    /// A connection carried into the handler's task; only `queue` touches it.
+    private struct Held: @unchecked Sendable {
+        let connection: NWConnection
+    }
+
     private static let requestLimit = 16 * 1024
 
     private func read(_ connection: NWConnection, buffer: Data) {
@@ -144,9 +149,11 @@ final class PerfServer: @unchecked Sendable {
         for item in components?.queryItems ?? [] { query[item.name] = item.value ?? "" }
         let request = Request(method: method, path: components?.path ?? target, query: query)
         let handler = handler
+        let held = Held(connection: connection)
         Task { [weak self] in
             let reply = await handler(request)
-            self?.queue.async { self?.send(connection, reply) }
+            guard let self else { return held.connection.cancel() }
+            queue.async { self.send(held.connection, reply) }
         }
     }
 
@@ -211,7 +218,8 @@ final class PerfServer: @unchecked Sendable {
             guard family == AF_INET || family == AF_INET6 else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let text = String(cString: host).split(separator: "%").first.map(String.init) ?? ""
+            let numeric = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            let text = numeric.split(separator: "%").first.map(String.init) ?? ""
             if family == AF_INET {
                 guard let parsed = IPv4Address(text), isPrivate(v4: [UInt8](parsed.rawValue)), !text.hasPrefix("169.254.") else { continue }
                 found.append((name.hasPrefix("en") ? 0 : 1, text))

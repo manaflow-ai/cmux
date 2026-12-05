@@ -6,7 +6,7 @@ extension SettingsFeatureRows {
     /// Workspaces stress bench (``PerfPage``).
     static let performance: SettingsFeatureRows = {
         #if DEBUG
-        SettingsFeatureRows(id: "performance", placement: .developer, rows: { _ in
+        return SettingsFeatureRows(id: "performance", placement: .developer, rows: { _ in
             AnyView(
                 NavigationLink(value: SettingsRoute.feature("performance")) {
                     SettingsLabel(verbatim: "Performance", symbol: "gauge.with.dots.needle.67percent")
@@ -15,7 +15,7 @@ extension SettingsFeatureRows {
             )
         }, destination: { _ in AnyView(PerfPage()) })
         #else
-        SettingsFeatureRows(id: "performance", placement: .developer) { _ in AnyView(EmptyView()) }
+        return SettingsFeatureRows(id: "performance", placement: .developer) { _ in AnyView(EmptyView()) }
         #endif
     }()
 }
