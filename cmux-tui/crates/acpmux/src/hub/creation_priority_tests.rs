@@ -50,3 +50,29 @@ async fn a_cloud_chat_runs_at_the_class_its_create_asked_for_from_its_first_spaw
     assert!(!script.meta().tags.contains_key(TAG));
     assert_eq!(cold_start_class(&hub, &script), BACKGROUND, "a script's chat stays background");
 }
+
+/// The Chief's turn sessions: the Chief host creates each over the unix socket (a script's
+/// create, no person proven) and names it `optchat-<home>-<n>`, which no rule of
+/// `classify_role` reads as the Chief (it matches a session named `chief`). Without the class
+/// its create asks for, a turn ran `background`, and on 2026-12-04 02:06-02:22 three turns in a
+/// row each waited 300 s on the sr2 gateway's "429 Background budget spent" and were cut. The
+/// Chief now asks `tags.priority: interactive` at create (optchat-chief `acpmux::session_meta`).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chief_turn_runs_interactive_from_its_first_spawn_when_its_create_asks() {
+    let hub = test_hub();
+    let turn = |priority: Option<&str>| NewRequest {
+        name: Some("optchat-7b570b4a-796".to_owned()),
+        cwd: Some(std::env::temp_dir()),
+        created_by: Some(CreatedBy { kind: CreatorKind::Script, workspace: None, session: None }),
+        priority: priority.map(str::to_owned),
+        ..NewRequest::default()
+    };
+    let asked = hub.new_session(turn(Some(INTERACTIVE))).await.unwrap();
+    assert_eq!(cold_start_class(&hub, &asked), INTERACTIVE);
+    let unasked = hub
+        .new_session(NewRequest { name: Some("optchat-7b570b4a-797".to_owned()), ..turn(None) })
+        .await
+        .unwrap();
+    assert_eq!(cold_start_class(&hub, &unasked), BACKGROUND, "the gap the Chief's ask closes");
+}
