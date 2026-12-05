@@ -98,12 +98,16 @@ function key(name: string, extra: KeyboardEventInit = {}) {
   return event;
 }
 
-test("a click opens the comment bubble under the element, focused, with no buttons; the chat gets nothing yet", () => {
+test("a click opens the comment bubble under the element, focused, as a new pick; the chat gets nothing yet", () => {
   click("h1");
   expect(bubbleOpen()).toBe(true);
   expect(root().activeElement).toBe(field());
-  expect(bubble().querySelectorAll("button")).toHaveLength(0);
+  // The chat's editor for a new annotation: its round Add button, and no Delete, Cancel or Save.
+  expect(bubble().getAttribute("data-mode")).toBe("create");
+  expect(bubble().querySelector(".submit")).not.toBeNull();
   expect(api.snapshot().selections).toEqual([]);
+  // Nothing the chat was sent holds the new pick either: it joins the chat on Return.
+  expect(posted.flatMap((message) => message.snapshot?.selections ?? [])).toEqual([]);
   // The pick's pin already shows the number it will take.
   expect(pins()).toEqual(["1"]);
 });

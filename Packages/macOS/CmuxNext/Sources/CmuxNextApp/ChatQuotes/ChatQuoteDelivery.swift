@@ -7,6 +7,8 @@ import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWindowRules
 
+private typealias JSONValue = CmuxNextSettings.JSONValue
+
 /// Puts a viewer quote in its chat's composer as a card (viewer-comments-DESIGN.md), through the
 /// design mode highlight's own paths, so both make the same card: the agent chat that opened the
 /// file gets ``AgentPaneDesignSelection`` chips; else the Chief Home composer of `window` gets the
@@ -25,7 +27,7 @@ struct ChatQuoteDelivery {
         let window = window ?? services.windows.active?.window
         var home = HomeNativeTranscriptView.shown(in: window)
         if home?.canAttach != true, AppActions.showHome(services) { home = HomeNativeTranscriptView.shown(in: window) }
-        guard let home, home.canAttach, let file = try? ChatQuoteFile(folder: Self.folder()).write(quote),
+        guard let home, home.canAttach, let file = try? ChatQuoteFile.temporary().write(quote),
               home.attachFiles(paths: [file.path], via: .drop) == .accepted else {
             services.registry.refuse(RefusalStrings.homeQuoteNoHome)
             return
@@ -64,13 +66,10 @@ struct ChatQuoteDelivery {
             }
             guard let pane, let chat = services.workspaceAgentChat(near: pane), chat.view.model.hasHandshake else { return nil }
             return (chat.view, tabs.session(of: chat.tab.id))
+        case .session(let session):
+            guard let key = tabs.tab(showing: session), let view = tabs.existingView(tabs.resolve(key)), view.model.hasHandshake else { return nil }
+            return (view, session)
         }
-    }
-
-    /// A new folder per quote under the temporary directory, so two quotes of one file never collide.
-    private static func folder() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("cmux-viewer-quotes", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 
     /// The live agent chat a person sent a message to last (``WindowRules/lastPrompted(_:prompt:)``); nil when

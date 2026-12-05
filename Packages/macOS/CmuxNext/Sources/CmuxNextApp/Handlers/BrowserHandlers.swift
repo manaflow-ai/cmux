@@ -58,17 +58,10 @@ enum BrowserHandlers {
         })
         // Classic's Design Mode (plans/cmux-next/design-mode-DESIGN.md): highlights become cards in
         // an agent chat. The toolbar shows the mode (BrowserPageModes); a new document starts with it off.
-        registry.bind("toggleBrowserDesignMode", unavailable: {
-            let alreadyOn = context.services.cache.browsers.values.contains { $0.state.modes.designMode }
-            return BrowserPageTunables.uiPointer.value || alreadyOn ? nil :
-                "UI pointer picker is off. Turn it on in Debug Settings > Browser Page Loading."
-        }, run: { invocation in
+        registry.bindEffect("toggleBrowserDesignMode", requires: nil, effect: { invocation in
             let entry = try context.page(invocation)
-            guard BrowserPageTunables.uiPointer.value || entry.state.modes.designMode else {
-                throw ActionFailure(message: "UI pointer picker is off. Turn it on in Debug Settings > Browser Page Loading.")
-            }
-            guard let key = context.services.cache.key(of: entry.tab) else { return }
-            context.services.designMode.toggle(entry, key: key)
+            if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
+            return .done
         })
         // React Grab (classic parity): the first toggle on a document loads the pinned library into
         // the page world, later toggles flip it. A load failure says so on the page.

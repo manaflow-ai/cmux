@@ -7,7 +7,7 @@ import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
-import { removeAnnotation, clearAnnotations, type ResponseAnnotation } from "./annotationModel";
+import { removeAnnotation, clearAnnotations, annotationHeading, type ResponseAnnotation } from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
 
@@ -177,8 +177,15 @@ export function AnnotationList({
               />
               <span className="cv-annotation-list__number">{t("annotation.number", { number })}</span>
               <span className="cv-annotation-list__content">
-                <span className="cv-annotation-list__heading">{t("annotation.selectedText")}</span>
+                <span className="cv-annotation-list__heading">{t(annotationHeading(annotation))}</span>
                 <span className="cv-annotation-list__value">{annotation.text}</span>
+                {annotation.image ? (
+                  <img
+                    className="cv-annotation-list__shot"
+                    alt=""
+                    src={`data:${annotation.image.mimeType};base64,${annotation.image.data}`}
+                  />
+                ) : null}
                 {annotation.annotation ? (
                   <>
                     <span className="cv-annotation-list__heading cv-annotation-list__heading--comment">

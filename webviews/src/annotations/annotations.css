@@ -466,6 +466,17 @@
   user-select: text;
   pointer-events: auto;
 }
+/* A browser pick's crop of its element, under its words. */
+.cv-annotation-list__shot {
+  display: block;
+  max-width: 100%;
+  max-height: calc(120 * var(--ui-px, 1px));
+  margin-top: calc(8 * var(--ui-px, 1px));
+  border: 1px solid color-mix(in srgb, var(--agent-text) 12%, transparent);
+  border-radius: calc(6 * var(--ui-px, 1px));
+  object-fit: contain;
+  object-position: left top;
+}
 .cv-annotation-list__actions {
   position: relative;
   display: flex;
