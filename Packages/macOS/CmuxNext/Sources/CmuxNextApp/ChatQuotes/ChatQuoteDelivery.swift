@@ -37,7 +37,7 @@ struct ChatQuoteDelivery {
     /// Sends a viewer annotation (`{text, annotation?, where: {kind: "file", path, startLine?, endLine?}}`)
     /// that no live chat holds as a quote with its comment, the way Comment… sends one: the file's
     /// opener when it is live, else Chief. False for an annotation that names no file.
-    func deliver(annotation: JSONValue) -> Bool {
+    func deliver(annotation: CmuxNextSettings.JSONValue) -> Bool {
         let place = annotation["where"]
         guard place?["kind"]?.stringValue == "file", let path = place?["path"]?.stringValue, !path.isEmpty,
               let text = annotation["text"]?.stringValue, !text.isEmpty else { return false }
