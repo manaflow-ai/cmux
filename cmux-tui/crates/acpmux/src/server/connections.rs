@@ -1246,6 +1246,10 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
         }
         state["claude_code_available"] = json!(claude_available);
     }
+    // The Local | Cloud table reads the full list, native sign-ins included.
+    if let Some(connections) = state.get("connections").and_then(Value::as_array) {
+        state["moves"] = json!(moves::rows(connections));
+    }
     state
 }
 
@@ -1260,6 +1264,7 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
 }
 
 mod announce;
+mod moves;
 use announce::announce_if_changed_later;
 pub(crate) use announce::announce_later;
 #[cfg(test)]

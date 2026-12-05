@@ -42,6 +42,11 @@ const chooseAction = async (rendered: Rendered, connection: string, action: stri
   await click(menuItem(action));
 };
 const panel = () => document.querySelector<HTMLElement>("[data-models-dialog]");
+/** A Cloud row's sign-in: Edit, then its Reconnect. */
+const reconnectViaEdit = async (rendered: Rendered, connection: string) => {
+  await chooseAction(rendered, connection, "edit");
+  await click(action(panel()!, "reconnect")!);
+};
 const catalog = () => document.querySelector<HTMLElement>("[data-models-catalog]")!;
 const add = () => document.querySelector<HTMLButtonElement>("[data-models-add]")!;
 const choice = (id: string) => catalog().querySelector<HTMLElement>(`[data-models-choice="${id}"]`)!;
@@ -217,8 +222,7 @@ test("reconnecting a standalone ChatGPT row uses that account", async () => {
     },
     "/settings/cloud",
   );
-  await click(card(rendered).querySelector('[data-menu="connection-chatgpt-2"]')!);
-  await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
+  await reconnectViaEdit(rendered, "chatgpt-2");
   expect(panel()?.textContent).toContain("Signed in as other@example.com");
   await click(action(panel()!, "connectChatGPTDevice")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: second.id, openBrowser: true }]);
@@ -231,7 +235,8 @@ test.each([false, true])(
     const plan = models.personal.connections.find((connection) => connection.kind === "chatgpt-plan")!;
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
-    await chooseAction(rendered, plan.id, "signInAgain");
+    if (cloud) await reconnectViaEdit(rendered, plan.id);
+    else await chooseAction(rendered, plan.id, "signInAgain");
     await click(action(panel()!, "connectChatGPTDevice")!);
     expect(rendered.provider.modelRuns).toEqual([
       { action: "connectChatGPTDevice", id: plan.id, openBrowser: true, ...(cloud && { servesCloud: true }) },
@@ -244,7 +249,7 @@ test("Cloud reauthentication of a disabled ChatGPT plan does not request turning
   const plan = models.personal.connections.find((connection) => connection.kind === "chatgpt-plan")!;
   plan.enabled = false;
   const rendered = await render(models, "/settings/cloud");
-  await chooseAction(rendered, plan.id, "signInAgain");
+  await reconnectViaEdit(rendered, plan.id);
   await click(action(panel()!, "connectChatGPTDevice")!);
   await press(panel()!.querySelector("h2")!, "Escape");
   expect(rendered.provider.modelRuns).toEqual([
@@ -830,93 +835,6 @@ test("Claude signs out from the detected row menu", async () => {
   expect(rendered.provider.modelRuns).toEqual([{ action: "signOutClaude", cloud: false }]);
 });
 
-test("Cloud Claude Connect starts setup with no machine and Escape cancels it", async () => {
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase: "idle", error: null } },
-    "/settings/cloud",
-  );
-  const cloudModels = card(rendered);
-  const trigger = add();
-  expect(cloudModels.textContent).not.toContain("Sign in from your first Cloud chat");
-  await pick("claude");
-  const dialog = panel()!;
-  expect(dialog.textContent).toContain(
-    "Your Cloud machine runs Claude Code with your Claude plan. Sign in with Claude to connect it.",
-  );
-  expect(action(dialog, "connectClaude")?.disabled).toBe(false);
-  await click(action(dialog, "connectClaude")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaude", cloud: true }]);
-  expect(panel()?.querySelector('[data-login="preparing"] output')?.textContent).toBe("Setting up your Cloud machine…");
-  const connecting = action(panel()!, "connectClaude");
-  expect(connecting?.disabled).toBe(true);
-  expect(connecting?.querySelector(".cv-spinner")).not.toBeNull();
-  expect(add()).toBe(trigger);
-  expect(cloudModels.textContent).toContain("No connections yet.");
-  await press(panel()!.querySelector("h2")!, "Escape");
-  expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "cancelClaudeLogin", cloud: true });
-  expect(panel()).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-  expect(rendered.store.getSnapshot().models?.cloudClaudeLogin?.phase).toBe("idle");
-});
-
-test("Cloud Claude setup failure offers Try again", async () => {
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase: "failed", error: "machine_start_failed" } },
-    "/settings/cloud?focus=card.cloudModels&provider=claude",
-  );
-  const dialog = panel()!;
-  expect(dialog.querySelector("[role=alert]")?.textContent).toBe("Your Cloud machine did not start. Try again.");
-  const retry = action(dialog, "connectClaude")!;
-  expect(retry.textContent).toContain("Try again");
-  await click(retry);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaude", cloud: true }]);
-  expect(panel()?.querySelector('[data-login="preparing"]')).not.toBeNull();
-  await act(async () =>
-    rendered.provider.setModels({
-      ...mockModels.empty,
-      cloudClaudeLogin: { phase: "approving", error: null, machineName: "Cloud machine" },
-    }),
-  );
-  expect(panel()?.textContent).toContain("Finish signing in in your browser.");
-});
-
-test("Cloud sign-in clears the fallback code when it is submitted", async () => {
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase: "code", error: null } },
-    "/settings/cloud?focus=card.cloudModels&provider=claude",
-  );
-  const dialog = panel()!;
-  const field = dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
-  expect(action(dialog, "finishClaudeLogin")?.disabled).toBe(true);
-  await changeValue(field, "fixture#code");
-  await click(action(dialog, "finishClaudeLogin")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "finishClaudeLogin", cloud: true, code: "fixture#code" }]);
-  expect(panel()?.querySelector("input")).toBeNull();
-  expect(JSON.stringify(rendered.store.getSnapshot().models)).not.toContain("fixture#code");
-});
-
-test.each([
-  ["approving", null, "Finish signing in in your browser.", true],
-  ["cancelling", null, "Cancelling…", true],
-  ["failed", "expired", "The sign-in expired. Start again.", false],
-  ["failed", "failed", "Sign-in didn't finish. Try again.", false],
-  ["disabled", "cli_missing", "Couldn’t start Claude sign-in.", false],
-  ["disabled", "shared_machine", "Only the machine's owner can connect Claude here", true],
-  ["disabled", "unsupported", "Update", true],
-  ["disabled", "update_claude", "Update Claude Code", false],
-  ["connected", null, "Connected", true],
-] as const)("Claude Cloud shows %s (%s)", async (phase, error, copy, disabled) => {
-  await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase, error } },
-    "/settings/cloud?focus=card.cloudModels&provider=claude",
-  );
-  const dialog = panel()!;
-  expect(dialog.querySelector("h2")?.textContent).toBe("Connect Claude on Cloud");
-  expect(dialog.textContent).toContain(copy);
-  expect(dialog.querySelector("[data-models-claude-form] input")).toBeNull();
-  expect(action(dialog, "connectClaude")?.disabled).toBe(disabled);
-});
-
 test("Claude names the configured API key's precedence", async () => {
   await render(
     { ...mockModels.macOnly, claudeLogin: { phase: "idle", error: null, apiKey: true } },
@@ -925,50 +843,12 @@ test("Claude names the configured API key's precedence", async () => {
   expect(panel()?.textContent).toContain("Claude Code uses its configured API key before your Claude plan.");
 });
 
-test("a legacy Claude row can reconnect with machine sign-in", async () => {
-  const rendered = await render(mockModels.claudeTokenOnly, "/settings/cloud");
-  expect(connectionIds(rendered)).toEqual(["claude-token"]);
-  const row = document.querySelector<HTMLElement>('[data-connection="claude-token"]')!;
-  expect(row.querySelector(".models-connection-name")?.textContent).toBe(
-    mockModels.claudeTokenOnly.personal.connections.find((connection) => connection.id === "claude-token")?.label,
-  );
-  expect(row.querySelector(".models-row-detail")).toBeNull();
-  expect(status(rendered, "claude-token")).toBeFalsy();
-  const reconnect = row.querySelector<HTMLButtonElement>('[data-connection-action="reconnect"]')!;
-  expect(reconnect.textContent).toBe("Reconnect");
-  expect(reconnect.dataset.variant).toBe("solid");
-  await click(reconnect);
-  await click(action(panel()!, "connectClaude")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaude", cloud: true, replace: "claude-token" }]);
-});
-
 test("a local Claude setup token offers Rename and Disconnect without Reauthenticate", async () => {
   const rendered = await render(mockModels.macLogins);
   await click(row(rendered, "claude-token").querySelector('[data-menu="connection-claude-token"]')!);
   expect(Boolean(menuItem("signInAgain"))).toBe(false);
   expect(menuItem("rename")).not.toBeNull();
   expect(menuItem("remove")).not.toBeNull();
-});
-
-test("Reconnect waits for the new Claude result when the previous login was connected", async () => {
-  const initial = { phase: "connected", error: null, completion: "previous-login" } as const;
-  const models = { ...mockModels.claudeTokenOnly, cloudClaudeLogin: initial };
-  const rendered = await render(models, "/settings/cloud");
-  const reconnect = row(rendered, "claude-token").querySelector<HTMLButtonElement>(
-    '[data-connection-action="reconnect"]',
-  )!;
-  await click(reconnect);
-  const held = Promise.withResolvers<void>();
-  rendered.provider.modelsReadHold = held.promise;
-  await click(action(panel()!, "connectClaude")!);
-  expect(panel()).not.toBeNull();
-  await act(async () => rendered.provider.setModels({ ...models, cloudClaudeLogin: { ...initial } }));
-  expect(panel()).not.toBeNull();
-  await act(async () => {
-    rendered.provider.setModels({ ...models, cloudClaudeLogin: { ...initial, completion: "new-login" } });
-    held.resolve();
-  });
-  expect(panel()).toBeNull();
 });
 
 test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous wrong-account error", async (plan) => {
@@ -1003,36 +883,6 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
     openBrowser: true,
     id: target,
   });
-});
-
-test("Cloud Claude Reauthenticate can start a new approval", async () => {
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_b" } },
-    "/settings/cloud",
-  );
-  await chooseAction(rendered, "claude-cloud-login", "signInAgain");
-  const connect = action(panel()!, "connectClaude")!;
-  expect(connect.hasAttribute("disabled")).toBe(false);
-  await click(connect);
-  expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectClaude",
-    cloud: true,
-    replace: "claude-cloud-login",
-    machine: "vm_b",
-  });
-});
-
-test("a Cloud Claude recovery link signs in for the affected chat on its machine", async () => {
-  const rendered = await render(
-    { ...mockModels.claudeTokenOnly, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_a" } },
-    "/settings/cloud?focus=card.cloudModels&provider=claude&machine=vm_b&recoverySession=chat-b&open=1",
-  );
-  const form = panel()!;
-  expect(form.querySelector("[data-models-claude-form]")?.getAttribute("data-login")).toBe("idle");
-  await click(action(form, "connectClaude")!);
-  expect(rendered.provider.modelRuns).toEqual([
-    { action: "connectClaude", cloud: true, machine: "vm_b", recoverySession: "chat-b" },
-  ]);
 });
 
 test.each(["claude-login", "codex-login"])("focus on %s reveals the detected row in Models", async (id) => {
@@ -2026,4 +1876,196 @@ test("Antigravity with no agy on this Mac offers Install and Connect, which inst
   await click(connect);
   await settle();
   expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
+});
+
+/// Cloud Claude connects only with a Claude Code setup token (`claude setup-token`): its Connect
+/// never offers the Cloud machine's browser sign-in ("Sign in with Claude").
+test("Cloud Claude Connect offers only the setup token and Escape cancels its run", async () => {
+  const rendered = await render(
+    { ...mockModels.empty, cloudClaudeLogin: { phase: "idle", error: null } },
+    "/settings/cloud",
+  );
+  await pick("claude");
+  const dialog = panel()!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Connect Claude on Cloud");
+  expect(dialog.querySelector("[data-models-claude-form]")).toBeNull();
+  expect(action(dialog, "connectClaude")).toBeNull();
+  expect(dialog.textContent).not.toContain("Sign in with Claude to connect it");
+  expect(dialog.querySelector("[data-models-claude-paste]")).not.toBeNull();
+  await click(action(dialog, "connectClaudeToken")!);
+  expect(rendered.provider.modelRuns.filter(({ action }) => action !== "checkClaudeLogin")).toEqual([
+    { action: "connectClaudeToken" },
+  ]);
+  await press(panel()!.querySelector("h2")!, "Escape");
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "cancelClaudeToken" });
+  expect(panel()).toBeNull();
+});
+
+/// Every way into Cloud Claude's setup lands on the same token form: a chat's setup or recovery link
+/// for its machine, a CLI link for a new machine name, an environment's link, and a failed setup.
+test.each([
+  ["a chat's machine", "provider=claude&machine=vm_b&open=1", { phase: "idle", error: null, machine: "vm_b" }],
+  ["a recovery", "provider=claude&machine=vm_b&recoverySession=chat-b&open=1", { phase: "idle", error: null }],
+  ["a new machine name", "provider=claude&machineName=New%20Claude&open=cli", { phase: "idle", error: null }],
+  ["an environment", "provider=claude&environment=env_web&open=1", { phase: "idle", error: null }],
+  ["a failed setup", "provider=claude&open=1", { phase: "failed", error: "machine_start_failed" }],
+] as const)("%s link opens Cloud Claude's setup token form", async (_name, query, login) => {
+  const rendered = await render(
+    { ...mockModels.empty, cloudClaudeLogin: login },
+    `/settings/cloud?focus=card.cloudModels&${query}`,
+  );
+  const dialog = panel()!;
+  expect(dialog.dataset.modelsDialog).toBe("claude");
+  expect(dialog.querySelector("[data-models-claude-form]")).toBeNull();
+  await click(action(dialog, "connectClaudeToken")!);
+  const runs = rendered.provider.modelRuns.filter(({ action }) => action !== "checkClaudeLogin");
+  expect(runs).toEqual([{ action: "connectClaudeToken" }]);
+});
+
+/// A saved setup token's row: one Edit holds its token (a new `claude setup-token` run that replaces
+/// this token, so one row stays) and its name; a healthy token shows no Reconnect button.
+test("a Cloud setup token row's Edit renews that token and renames it", async () => {
+  const rendered = await render(mockModels.claudeTokenOnly, "/settings/cloud");
+  expect(row(rendered, "claude-token").querySelector('[data-connection-action="reconnect"]')).toBeNull();
+  await click(menuButton(rendered, "claude-token"));
+  expect(menuItem("edit").textContent).toBe("Edit");
+  for (const item of ["signInAgain", "rename", "replaceClaudeToken"]) expect(menuItem(item)).toBeNull();
+  expect(menuItem("remove").textContent).toBe("Remove");
+  await click(menuItem("edit"));
+  const dialog = panel()!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Edit Claude Code token");
+  expect(dialog.querySelector("[data-models-claude-form]")).toBeNull();
+  expect(action(dialog, "rename")).not.toBeNull();
+  expect(action(dialog, "connectClaudeToken")?.textContent).toBe("Update token");
+  await click(action(dialog, "connectClaudeToken")!);
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({
+    action: "connectClaudeToken",
+    replacement: { id: "claude-token", instance: "fixture-claude-token" },
+  });
+});
+
+test("a Cloud row's Edit saves a new name", async () => {
+  const rendered = await render(mockModels.cloudDuplicates, "/settings/cloud");
+  await chooseAction(rendered, "chatgpt", "edit");
+  await changeValue(inputFor(panel()!, "Name"), "Personal");
+  await click(action(panel()!, "rename")!);
+  expect(rendered.provider.modelRuns.at(-1)).toMatchObject({ action: "rename", id: "chatgpt", name: "Personal" });
+});
+
+/// The reported "Austin Token" row: a saved token with no known expiry is healthy. It reads its state in
+/// words and shows no Reconnect (the base drew one on every Cloud token row, whatever its state).
+test("a healthy Cloud setup token says Saved and shows no button", async () => {
+  const rendered = await render(mockModels.claudeTokenOnly, "/settings/cloud");
+  const tokenRow = row(rendered, "claude-token");
+  expect(detail(rendered, "claude-token")?.textContent).toBe("Setup token · Saved");
+  expect(tokenRow.querySelector("[data-connection-action]")).toBeNull();
+  expect(tokenRow.querySelector(".models-status-slot[data-warning]")).toBeNull();
+});
+
+test("a Cloud setup token near its expiry says when to renew, without a warning", async () => {
+  const models = structuredClone(mockModels.claudeTokenOnly);
+  models.personal.connections[0]!.expiresAt = Math.floor(Date.now() / 1000) + 3 * 24 * 60 * 60;
+  const rendered = await render(models, "/settings/cloud");
+  expect(detail(rendered, "claude-token")?.textContent).toMatch(/^Setup token · Renew by /);
+  expect(row(rendered, "claude-token").querySelector("[data-connection-action]")).toBeNull();
+  expect(row(rendered, "claude-token").querySelector(".models-status-slot[data-warning]")).toBeNull();
+});
+
+test.each([
+  [
+    "expired",
+    "Expired",
+    (c: ModelsState["personal"]["connections"][number]) => (c.expiresAt = Math.floor(Date.now() / 1000) - 60),
+  ],
+  ["signed out", "Sign in needed", (c: ModelsState["personal"]["connections"][number]) => (c.signedIn = false)],
+] as const)("a %s Cloud setup token warns and offers Update token, which edits it", async (_name, words, spoil) => {
+  const models = structuredClone(mockModels.claudeTokenOnly);
+  spoil(models.personal.connections[0]!);
+  const rendered = await render(models, "/settings/cloud");
+  expect(detail(rendered, "claude-token")?.textContent).toBe(`Setup token · ${words}`);
+  expect(row(rendered, "claude-token").querySelector(".models-status-slot[data-warning]")).not.toBeNull();
+  const update = row(rendered, "claude-token").querySelector<HTMLElement>('[data-connection-action="updateToken"]')!;
+  expect(update.textContent).toBe("Update token");
+  await click(update);
+  const dialog = panel()!;
+  expect(dialog.querySelector("h2")?.textContent).toBe("Edit Claude Code token");
+  expect(dialog.querySelector("[data-models-claude-paste]")).not.toBeNull();
+  expect(action(dialog, "connectClaudeToken")?.textContent).toBe("Update token");
+  await click(action(dialog, "connectClaudeToken")!);
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({
+    action: "connectClaudeToken",
+    replacement: { id: "claude-token", instance: "fixture-claude-token" },
+  });
+  expect(rendered.provider.modelRuns.some(({ action }) => action === "connectClaude")).toBe(false);
+});
+
+test("a Cloud machine's Claude login reconnects with a setup token, not its browser sign-in", async () => {
+  const rendered = await render(
+    { ...mockModels.empty, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_b" } },
+    "/settings/cloud",
+  );
+  await reconnectViaEdit(rendered, "claude-cloud-login");
+  expect(panel()?.querySelector("[data-models-claude-form]")).toBeNull();
+  await click(action(panel()!, "connectClaudeToken")!);
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "connectClaudeToken" });
+  expect(rendered.provider.modelRuns.some(({ action }) => action === "connectClaude")).toBe(false);
+});
+
+/// The reported list (cmux-next routes `chatgpt` and `chatgpt-2`): two ChatGPT rows read apart by their
+/// account and which one Cloud chats use first, and each row's menu manages it.
+test("two Cloud ChatGPT rows name their account, the default, and Make Default", async () => {
+  const rendered = await render(mockModels.cloudDuplicates, "/settings/cloud");
+  expect(connectionIds(rendered)).toEqual(["chatgpt-2", "chatgpt", "claude-token"]);
+  expect(row(rendered, "chatgpt-2").textContent).toContain("alex@work.example.com");
+  expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Default · Subscription");
+  expect(detail(rendered, "chatgpt")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "claude-token")?.textContent).toBe("Setup token · Saved");
+  await click(menuButton(rendered, "chatgpt-2"));
+  expect(document.querySelector('[data-value="makeDefault"]')).toBeNull();
+  await press(menuItem("edit"), "Escape");
+  await click(menuButton(rendered, "chatgpt"));
+  for (const item of ["edit", "makeDefault", "remove"]) expect(menuItem(item)).not.toBeNull();
+  await click(menuItem("makeDefault"));
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({
+    action: "order",
+    ids: ["chatgpt", "chatgpt-2", "claude-token"],
+  });
+});
+
+/// Settings > Models' Local | Cloud table draws acpmux's rows (`connections.moves`): what serves each agent on
+/// this Mac and on Cloud, by connection name, and whether its chats move each way, with the reason.
+test("the Local | Cloud table shows each agent's connections and whether its chats move", async () => {
+  const rendered = await render(mockModels.places);
+  const table = rendered.container.querySelector<HTMLElement>("[data-models-places]")!;
+  const place = (family: string) => table.querySelector<HTMLElement>(`[data-models-place="${family}"]`)!;
+  const side = (family: string, which: "mac" | "cloud") =>
+    place(family).querySelector(`[data-models-place-side="${which}"]`)?.textContent;
+  const move = (family: string, to: "toCloud" | "toMac") =>
+    place(family).querySelector<HTMLElement>(`[data-models-move="${to}"]`)!;
+  expect([...table.querySelectorAll<HTMLElement>("[data-models-place]")].map((row) => row.dataset.modelsPlace)).toEqual(
+    ["codex", "claude", "grok", "gemini", "antigravity"],
+  );
+  expect(place("codex").querySelector("th")?.textContent).toBe("Codex");
+  // The app calls gemini "Antigravity" too: two rows of one name read apart by their id.
+  expect(place("gemini").querySelector("th")?.textContent).toBe("Gemini");
+  expect(place("antigravity").querySelector("th")?.textContent).toBe("Antigravity");
+  expect(side("claude", "mac")).toBe("Claude Code loginClaude Code token");
+  expect(side("claude", "cloud")).toBe("Claude Code token");
+  expect(move("claude", "toCloud").textContent).toBe("To Cloud · Keeps working");
+  expect(move("codex", "toCloud").textContent).toBe("To Cloud · Its ChatGPT plan stays on this Mac");
+  expect(move("codex", "toCloud").dataset.ok).toBeUndefined();
+  expect(move("codex", "toMac").dataset.ok).toBe("");
+  expect(side("grok", "cloud")).toBe("Not set up");
+  expect(move("grok", "toCloud").textContent).toBe("To Cloud · Its sign-in works on this Mac only");
+  expect(side("antigravity", "mac")).toBe("Not set up");
+  expect(side("antigravity", "cloud")).toBe("Google AI API key");
+  expect(move("antigravity", "toMac").textContent).toBe("To this Mac · Nothing connected");
+});
+
+test("the Local | Cloud table is absent on an older host and on the Cloud page", async () => {
+  const older = await render(mockModels.macLogins);
+  expect(older.container.querySelector("[data-models-places]")).toBeNull();
+  older.unmount();
+  const onCloud = await render(mockModels.places, "/settings/cloud");
+  expect(onCloud.container.querySelector("[data-models-places]")).toBeNull();
 });

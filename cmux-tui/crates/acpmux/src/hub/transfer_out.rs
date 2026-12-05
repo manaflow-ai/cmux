@@ -588,9 +588,7 @@ impl Hub {
             .map(|profile| crate::config::derive_family(&meta.harness, profile))
             .or_else(|| meta.family.clone())
             .unwrap_or_else(|| meta.harness.clone());
-        if crate::agent_credentials::Family::of_harness(&family)
-            != Some(crate::agent_credentials::Family::Codex)
-        {
+        if !crate::agent_credentials::plan_stays_on_its_mac(&family) {
             return false;
         }
         let (dir, state) = crate::routes::places(&config);

@@ -155,6 +155,18 @@ pub enum Family {
     Grok,
 }
 
+/// A Codex chat whose route is a saved ChatGPT plan cannot move to another machine: a move bundle
+/// carries no plan (`transfer_has_local_chatgpt_plan`). Settings' Local | Cloud table reads the same rule.
+pub(crate) fn plan_stays_on_its_mac(family: &str) -> bool {
+    Family::of_harness(family) == Some(Family::Codex)
+}
+
+/// Only a Claude chat that arrives without its credential may run on the receiving machine's own
+/// login (`prepare_claude_move_without_credential`); any other family needs its connection.
+pub(crate) fn runs_on_the_target_s_login(family: &str) -> bool {
+    family == "claude"
+}
+
 impl Family {
     /// The family of a harness family name (`claude`, `claude-…`, `codex`, `codex-…`).
     pub fn of_harness(family: &str) -> Option<Self> {

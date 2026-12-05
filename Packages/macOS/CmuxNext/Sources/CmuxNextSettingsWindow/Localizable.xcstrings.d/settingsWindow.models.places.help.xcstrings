@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.models.places.help" : {
+      "comment" : "The table's help: what it shows",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما الذي تعمل عليه محادثات كل وكيل هنا وعلى أجهزة السحابة، وهل تستمر المحادثة في العمل عند نقلها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na čemu se razgovori svakog agenta izvršavaju ovdje i na Cloud mašinama, i da li razgovor nastavlja raditi kada se premjesti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvad hver agents chats kører på her og på Cloud-maskiner, og om en chat bliver ved med at virke, når den flyttes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worauf die Chats jedes Agenten hier und auf Cloud-Maschinen laufen und ob ein Chat nach dem Verschieben weiter funktioniert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What each agent's chats run on here and on Cloud machines, and whether a chat keeps working when it moves."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con qué se ejecutan los chats de cada agente aquí y en las máquinas en la nube, y si un chat sigue funcionando al moverlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce qui fait tourner les discussions de chaque agent ici et sur les machines Cloud, et si une discussion continue de fonctionner après un déplacement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su cosa girano le chat di ogni agente qui e sulle macchine Cloud, e se una chat continua a funzionare quando viene spostata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各エージェントのチャットがここやクラウドマシンで何を使って動くか、移動してもチャットが動き続けるかを示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អ្វីដែលការជជែករបស់ភ្នាក់ងារនីមួយៗដំណើរការនៅទីនេះ និងលើម៉ាស៊ីន Cloud ហើយថាតើការជជែកនៅតែដំណើរការនៅពេលផ្លាស់ទី។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "각 에이전트의 채팅이 여기와 클라우드 머신에서 무엇으로 실행되는지, 옮겨도 채팅이 계속 작동하는지 보여 줍니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hva hver agents chatter kjører på her og på Cloud-maskiner, og om en chat fortsetter å virke når den flyttes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na czym działają czaty każdego agenta tutaj i na maszynach w chmurze oraz czy czat działa dalej po przeniesieniu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Com o que os chats de cada agente rodam aqui e nas máquinas na nuvem, e se um chat continua funcionando ao ser movido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На чём работают чаты каждого агента здесь и на облачных машинах и продолжит ли чат работать после переноса."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชตของเอเจนต์แต่ละตัวทำงานด้วยอะไรที่นี่และบนเครื่องคลาวด์ และแชตยังทำงานต่อได้หรือไม่เมื่อย้าย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her aracının sohbetlerinin burada ve Bulut makinelerinde neyle çalıştığı ve bir sohbetin taşındığında çalışmaya devam edip etmediği."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На чому працюють чати кожного агента тут і на хмарних машинах і чи продовжить чат працювати після перенесення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện của mỗi tác tử chạy bằng gì ở đây và trên máy Cloud, và cuộc trò chuyện có tiếp tục hoạt động khi được chuyển hay không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个代理的聊天在此处和云端机器上用什么运行，以及聊天移动后是否仍能继续工作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每個代理的聊天在此處和雲端機器上用什麼執行，以及聊天移動後是否仍能繼續運作。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

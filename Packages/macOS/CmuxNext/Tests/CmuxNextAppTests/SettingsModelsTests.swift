@@ -244,6 +244,19 @@ import Testing
         #expect(models.state["claudeLogin"]?["phase"] == "idle")
     }
 
+    /// The Local | Cloud table is acpmux's: the page gets its rows as sent, and a reply without them (a change's
+    /// reply) keeps the last ones instead of emptying the table.
+    @Test func theLocalCloudTablePassesThroughAndSurvivesAReplyWithoutIt() {
+        let models = make(daemon: Daemon())
+        let row: JSONValue = ["family": "codex", "local": ["chatgpt"], "cloud": ["chatgpt"],
+                              "toCloud": ["ok": false, "reason": "plan_stays"], "toLocal": ["ok": true]]
+        #expect(models.state["moves"] == .array([]))
+        models.apply(["connections": [["id": "chatgpt", "kind": "chatgpt-plan"]], "moves": [row]])
+        #expect(models.state["moves"] == [row])
+        models.apply(["connections": [["id": "chatgpt", "kind": "chatgpt-plan"]]])
+        #expect(models.state["moves"] == [row])
+    }
+
     @Test func disconnectRequiresAndForwardsTheCapturedConnectionInstance() async throws {
         let daemon = Daemon()
         let models = make(daemon: daemon)
@@ -1274,6 +1287,51 @@ import Testing
             Call(method: AcpmuxHarnessMethod.connectionsRemove.rawValue, params: ["id": removedID, "instance": removedInstance]),
         ])
         #expect(keys.deleted.withLock { $0 } == [removedReference])
+    }
+
+    /// Reconnect on a saved Claude token runs the same one click (`claude setup-token`) and the new
+    /// token takes the old one's place: reconnecting never leaves two rows for one Claude plan.
+    @Test func reconnectingAClaudeTokenInOneClickReplacesItInPlace() async throws {
+        let daemon = Daemon()
+        let old = #"{"id":"claude-token","kind":"claude-token","credential_instance":"old"}"#
+        let other = #"{"id":"claude-token-2","kind":"claude-token","credential_instance":"other"}"#
+        let new = #"{"id":"claude-token-3","kind":"claude-token","credential_instance":"new"}"#
+        daemon.modelReplies.withLock {
+            $0 = [AcpmuxHarnessMethod.connections.rawValue: .success(Data(#"{"connections":[\#(old),\#(other)]}"#.utf8))]
+        }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        daemon.modelReplies.withLock {
+            $0 = [
+                AcpmuxHarnessMethod.connections.rawValue: .success(Data(#"{"connections":[\#(old),\#(other),\#(new)]}"#.utf8)),
+                AcpmuxHarnessMethod.claudeTokenBegin.rawValue: .success(Data(#"{"attempt":"ct-1","url":"https://claude.ai/oauth/authorize"}"#.utf8)),
+                AcpmuxHarnessMethod.claudeTokenWait.rawValue: .success(Data(#"{"status":"done","connection":\#(new),"error":null}"#.utf8)),
+                AcpmuxHarnessMethod.connectionsOrderSet.rawValue: .success(Data(#"{"connections":[\#(new),\#(old),\#(other)]}"#.utf8)),
+                AcpmuxHarnessMethod.connectionsRemove.rawValue: .success(Data(#"{"connections":[\#(new),\#(other)]}"#.utf8)),
+            ]
+        }
+        // Only a token this page lists can be replaced.
+        await #expect(throws: PageError.self) {
+            _ = try await models.run(["action": "connectClaudeToken", "replacement": ["id": "claude-token", "instance": "stale"]], context: click)
+        }
+        _ = try await models.run(["action": "connectClaudeToken", "replacement": ["id": "claude-token", "instance": "old"]], context: click)
+        await models.claudeTokenTask?.value
+
+        #expect(models.state["claudeToken"] == ["attempt": .null, "phase": .null, "error": .null, "saved": true])
+        let mutations = daemon.calls.withLock { calls in
+            calls.filter { [AcpmuxHarnessMethod.connectionsOrderSet.rawValue, AcpmuxHarnessMethod.connectionsRemove.rawValue].contains($0.method) }
+        }
+        #expect(mutations == [
+            Call(method: AcpmuxHarnessMethod.connectionsOrderSet.rawValue, params: ["ids": "claude-token-3,claude-token,claude-token-2"]),
+            Call(method: AcpmuxHarnessMethod.connectionsRemove.rawValue, params: ["id": "claude-token", "instance": "old"]),
+        ])
+        #expect(models.connections.compactMap { $0["id"]?.stringValue } == ["claude-token-3", "claude-token-2"])
+
+        // A plain Connect adds a token and replaces nothing.
+        daemon.calls.withLock { $0.removeAll() }
+        _ = try await models.run(["action": "connectClaudeToken"], context: click)
+        await models.claudeTokenTask?.value
+        #expect(!daemon.calls.withLock { $0 }.contains { $0.method == AcpmuxHarnessMethod.connectionsRemove.rawValue })
     }
 
     @Test func aClaudeTokenNeedsItsShape() async throws {

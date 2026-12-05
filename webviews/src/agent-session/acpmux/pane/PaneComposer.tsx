@@ -191,6 +191,8 @@ export type PaneComposerDeps = {
     refusedSignIn: CloudSignIn | undefined;
     localRefusedSignIn: CloudSignIn | undefined;
     healthSignIn: CloudSignIn | undefined;
+    /// Claude refused on an owned Cloud machine: Sign in opens its setup token in Cloud models.
+    refusedSetupToken?: () => void;
   };
   switchLoginCommand: string | undefined;
   /// A failed start that retries by itself (startFailure.ts): no card until it lasts.
@@ -666,6 +668,16 @@ export function drawPaneComposer({
   setComputerUseAsked,
   holdsForComputerUseSetup,
 }: PaneComposerDeps) {
+  // Agent not signed in: elsewhere, sign-in runs there in the card; on this Mac, the in-place card
+  // where acpmux has one, else login in a terminal tab; then Retry (hq#11225; refusedStartSignIn).
+  // Claude on an owned Cloud machine opens its setup token in Cloud models instead.
+  const { setupToken: refusedSetupToken, ...refusedSignIn } = refusedStartSignIn({
+    startsElsewhere,
+    elsewhereCard: chatSignIns.refusedSignIn,
+    localCard: chatSignIns.localRefusedSignIn,
+    loginCommand: switchLoginCommand,
+    setupToken: chatSignIns.refusedSetupToken,
+  });
   // Where the send runs, for `@computer-use` (CMUX-682): a chat off this Mac (Cloud VM, Sandboxed, peer, SSH)
   // has no Computer Use tools (#48541), so its send is held and the chat says so.
   // A fresh chat elsewhere has no summary yet: `startsElsewhere` covers it.
@@ -773,14 +785,7 @@ export function drawPaneComposer({
                   stillTrying={switchFailedByItself}
                   // Install runs the installer in a terminal tab of this Mac: never for a chat elsewhere.
                   installs={!startsElsewhere}
-                  // Agent not signed in: elsewhere, sign-in runs there in the card; on this Mac, the in-place card
-                  // where acpmux has one, else login in a terminal tab; then Retry (hq#11225; refusedStartSignIn).
-                  {...refusedStartSignIn({
-                    startsElsewhere,
-                    elsewhereCard: chatSignIns.refusedSignIn,
-                    localCard: chatSignIns.localRefusedSignIn,
-                    loginCommand: switchLoginCommand,
-                  })}
+                  {...refusedSignIn}
                   onRetry={() => void callNative("chat.harness.retry")}
                   // The refused prompt is back in the composer; a chat elsewhere starts only with a send, so the
                   // share's retry sends again (as Trust's answer does).
@@ -800,6 +805,7 @@ export function drawPaneComposer({
                     }
                     // The refused agent's login, where its sign-in page or code shows; Retry then starts it.
                     if (action === "signIn") {
+                      if (refusedSetupToken) return refusedSetupToken();
                       if (switchLoginCommand && !startsElsewhere) {
                         healthStale.current = true;
                         void callNative("tab.open", {

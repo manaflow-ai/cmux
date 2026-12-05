@@ -31,7 +31,7 @@ import { ModelKeyForm } from "./ModelKeyForm";
 import type { RowAction } from "./ModelConnectionRow";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { ChiefHost } from "../../home-channels/chiefEditing";
-import { markOf, modelEndpointBackend, type Run } from "./modelConnections";
+import { markOf, modelEndpointBackend, type Run, type SetupSelection } from "./modelConnections";
 import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 export function ModelConnectionDialog({
@@ -54,6 +54,7 @@ export function ModelConnectionDialog({
   onClose,
   onDismiss,
   onPickProvider,
+  onReconnect,
   target,
   edit,
   onKeyReplaced,
@@ -79,6 +80,8 @@ export function ModelConnectionDialog({
   onClose(): void;
   onDismiss(): void;
   onPickProvider?(id: string): void;
+  /** Edit's Reconnect: the row's own sign-in, in this dialog. */
+  onReconnect?(selection: SetupSelection): void;
   target?: string;
   edit?: ModelConnection;
   onKeyReplaced?(): void;
@@ -94,6 +97,16 @@ export function ModelConnectionDialog({
   }, []);
   const connection = rowAction?.connection;
   const directClaude = provider?.kind === "claude-login" || (provider?.id === "claude-login" && !target);
+  // Claude on Cloud connects only with a Claude Code setup token (`claude setup-token`), never a
+  // browser sign-in on a Cloud machine: Connect, Reconnect and a chat's setup all land here.
+  const cloudClaude = cloud && directClaude;
+  const tokenRow = models?.personal.connections.find(
+    (row) => row.id === target && row.kind === "claude-token" && !!row.credentialInstance,
+  );
+  const tokenReplacement =
+    tokenRow?.credentialInstance != null
+      ? { id: tokenRow.id, instance: tokenRow.credentialInstance, label: tokenRow.label }
+      : undefined;
   const standaloneChatGPT = models?.personal.connections.some(
     (row) => row.id === target && row.kind === "chatgpt-plan",
   );
@@ -126,7 +139,7 @@ export function ModelConnectionDialog({
   const replacingClaudeToken = rowAction?.kind === "replaceClaudeToken";
   const title = rowAction
     ? t(
-        replacingClaudeToken
+        replacingClaudeToken || rowAction.kind === "edit"
           ? "settingsWindow.models.editTitle"
           : rowAction.kind === "rename"
             ? "settingsWindow.models.renameTitle"
@@ -209,13 +222,11 @@ export function ModelConnectionDialog({
                 )}
               </DialogDescription>
             )}
-            {provider && (
+            {provider && !cloudClaude && (
               <DialogDescription>
                 {t(
                   directClaude
-                    ? cloud
-                      ? "settingsWindow.models.claude.cloudBody"
-                      : "settingsWindow.models.dialog.claude.description"
+                    ? "settingsWindow.models.dialog.claude.description"
                     : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
                       ? "settingsWindow.models.dialog.antigravity.description"
                       : provider.dialog.description,
@@ -243,7 +254,20 @@ export function ModelConnectionDialog({
               onCancel={onDismiss}
             />
           )}
-          {rowAction && !replacingClaudeToken && (
+          {rowAction?.kind === "edit" && (
+            <CloudEditForm
+              action={rowAction}
+              models={models}
+              busy={busy}
+              error={error}
+              setSaving={setSaving}
+              run={run}
+              onClose={onClose}
+              onDismiss={onDismiss}
+              onReconnect={onReconnect}
+            />
+          )}
+          {rowAction && !replacingClaudeToken && rowAction.kind !== "edit" && (
             <ModelRowActionForm
               action={rowAction}
               busy={busy}
@@ -278,7 +302,7 @@ export function ModelConnectionDialog({
                 <ConnectionFooter busy={busy} onClose={dismiss} />
               </form>
             ))}
-          {!accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
+          {!accountFamily && directClaude && !cloudClaude && !(allowClaudeToken && tokenPending) && (
             <ClaudeLoginForm
               models={models}
               cloud={cloud}
@@ -294,13 +318,14 @@ export function ModelConnectionDialog({
               error={error}
             />
           )}
-          {allowClaudeToken && !claudePending && !accountSignIn.running && (
+          {allowClaudeToken && (cloudClaude || !claudePending) && !accountSignIn.running && (
             <ClaudeSetupTokenForm
               state={models.claudeToken}
               unavailable={localClaudeUnavailable}
               busy={busy}
               run={run}
-              error={tokenPending || accountFamily ? error : null}
+              replacement={cloudClaude ? tokenReplacement : undefined}
+              error={tokenPending || accountFamily || cloudClaude ? error : null}
               onDone={onClose}
               onCancel={onDismiss}
             />
@@ -537,6 +562,76 @@ function LocalSignInForm({
         loading={waiting}
       />
     </form>
+  );
+}
+
+/** A Cloud row's Edit: its sign-in or token first (a setup token row runs `claude setup-token` again
+ * and replaces that token; another row signs in again), then its name. */
+function CloudEditForm({
+  action,
+  models,
+  busy,
+  error,
+  setSaving,
+  run,
+  onClose,
+  onDismiss,
+  onReconnect,
+}: {
+  action: RowAction;
+  models: ModelsState;
+  busy: boolean;
+  error: string | null;
+  setSaving(saving: boolean): void;
+  run: Run;
+  onClose(): void;
+  onDismiss(): void;
+  onReconnect?(selection: SetupSelection): void;
+}) {
+  const { connection, reconnect, canRename } = action;
+  const token =
+    connection.kind === "claude-token" && connection.credentialInstance
+      ? { id: connection.id, instance: connection.credentialInstance, label: connection.label }
+      : undefined;
+  return (
+    <>
+      {token ? (
+        <ClaudeSetupTokenForm
+          state={models.claudeToken}
+          busy={busy}
+          run={run}
+          error={null}
+          replacement={token}
+          onDone={onClose}
+          onCancel={onDismiss}
+        />
+      ) : (
+        reconnect &&
+        onReconnect && (
+          <div className="accounts-buttons" data-models-edit-reconnect="">
+            <Button
+              type="button"
+              className="button"
+              data-models-action="reconnect"
+              disabled={busy}
+              onClick={() => onReconnect(reconnect)}
+            >
+              {t("settingsWindow.models.reconnect")}
+            </Button>
+          </div>
+        )
+      )}
+      {canRename && (
+        <ModelRowActionForm
+          action={{ kind: "rename", connection }}
+          busy={busy}
+          error={error}
+          setSaving={setSaving}
+          run={run}
+          onClose={onClose}
+        />
+      )}
+    </>
   );
 }
 

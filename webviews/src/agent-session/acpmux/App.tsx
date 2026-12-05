@@ -576,6 +576,7 @@ import { cloudStartStalled, heldCloudSetup, watchCloudStartStall, type CloudStar
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
 import { type CloudSignInWait } from "./cloudSignIn";
 import { connectHeldCloudSend, retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "./cloudSetup";
+import { agentKey } from "../shared/agentKey";
 import { ClaudeConnectContext, openClaudeCloudSettings, setupConnect } from "./claudeConnect";
 import {
   cloudPickerMachineForDraft,
@@ -4034,6 +4035,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       apiKeySignIn: localApiKeyLogin(login),
       // A new chat has no session yet: its machine signs the agent in with none where its daemon can
       // (`agent_login_machine`); elsewhere the card says to sign in on that machine.
+      // Claude on a Cloud machine the person owns connects only with a setup token (Cloud models).
+      ...(refused &&
+        connected &&
+        cloudMachineID &&
+        !cloudTeamMachine &&
+        agentKey(refused.split("/").pop()) === "claude" && {
+          refusedSetupToken: openClaudeCloudSettings(callNative, cloudMachineID),
+        }),
       refusedSignIn: refused
         ? cloudAgentLogin({
             ...login,

@@ -38,6 +38,9 @@ public final class SettingsModels {
     /// Whether acpmux answered `_acpmux/connections` at the last read.
     private(set) var available = false
     private var claudeCodeAvailable: Bool?
+    /// acpmux's Local | Cloud table (`connections.moves`), kept from the last reply that carried it:
+    /// a change's reply lists no native sign-ins and so carries none.
+    private(set) var moves: JSONValue = .array([])
     private(set) var read = false
     private(set) var chatgptAttempt: String?
     private(set) var chatgptError: String?
@@ -78,6 +81,9 @@ public final class SettingsModels {
     private(set) var claudeTokenPhase: String?
     private(set) var claudeTokenError: String?
     private(set) var claudeTokenSaved = false
+    /// The saved Claude token a one-click run replaces once it saves (Reconnect on that row): the
+    /// new token takes the old one's place in the order, and the old one goes.
+    @ObservationIgnored var claudeTokenReplacing: (attempt: String, id: String, instance: String)?
 
     var hasDaemonOverride: Bool { call != nil }
 
@@ -174,6 +180,7 @@ public final class SettingsModels {
             "cloudEndpointRunnersPending": .bool(endpoints?.pending ?? false),
             "cloudSubscriptionRunnersPending": .bool(subscriptions?.pending ?? false),
             "personal": ["connections": .array(connections), "spread": .bool(spread), "available": .bool(available)],
+            "moves": moves,
             "organization": [
                 "team": active.map { team -> JSONValue in ["id": .string(team.id), "name": .string(team.name)] } ?? .null,
                 "canEdit": .bool(active != nil && agentKeys?.canManage == true),
@@ -254,6 +261,7 @@ public final class SettingsModels {
         }
         connections = updated
         if let installed = reply["claude_code_available"]?.boolValue { claudeCodeAvailable = installed }
+        if let rows = reply["moves"], rows.arrayValue != nil { moves = rows }
         if let on = reply["spread"]?.boolValue { daemonSpread = on }
         available = true
         onConnections?()
@@ -504,7 +512,10 @@ public final class SettingsModels {
                 try await signOutGoogleLogin(agent: agent, machine: params["machine"]?.stringValue)
             }
         case "connectClaudeToken":
-            return try await connectClaudeToken(label: params["label"]?.stringValue)
+            return try await connectClaudeToken(
+                label: params["label"]?.stringValue,
+                replacing: try listedClaudeToken(params["replacement"])
+            )
         case "claudeTokenCode":
             try await claudeTokenCode(params["code"]?.stringValue ?? "")
         case "cancelClaudeToken":
@@ -517,19 +528,7 @@ public final class SettingsModels {
                 try await harnesses.typeLine("claude setup-token")
             }
         case "addClaudeToken":
-            let replacing: (id: String, instance: String)?
-            if let replacement = params["replacement"] {
-                guard let id = replacement["id"]?.stringValue, let instance = replacement["instance"]?.stringValue,
-                      connections.contains(where: {
-                          $0["id"]?.stringValue == id && $0["kind"]?.stringValue == "claude-token"
-                              && $0["credentialInstance"]?.stringValue == instance
-                      }) else {
-                    throw PageError.invalidParams("replacement needs the listed Claude token instance")
-                }
-                replacing = (id, instance)
-            } else {
-                replacing = nil
-            }
+            let replacing = try listedClaudeToken(params["replacement"])
             try await addClaudeToken(params["token"]?.stringValue ?? "", label: params["label"]?.stringValue, replacing: replacing)
         case "addKey":
             let provider = params["provider"]?.stringValue ?? ""
@@ -650,6 +649,20 @@ public final class SettingsModels {
         }
         if let open = harnesses?.openSignInPage, await open(url, []) != nil { return }
         openURL(url)
+    }
+
+    /// A gesture's `replacement` (`{id, instance}`): a saved Claude token this page lists, or nil
+    /// with none.
+    func listedClaudeToken(_ replacement: JSONValue?) throws -> (id: String, instance: String)? {
+        guard let replacement, replacement != .null else { return nil }
+        guard let id = replacement["id"]?.stringValue, let instance = replacement["instance"]?.stringValue,
+              connections.contains(where: {
+                  $0["id"]?.stringValue == id && $0["kind"]?.stringValue == "claude-token"
+                      && $0["credentialInstance"]?.stringValue == instance
+              }) else {
+            throw PageError.invalidParams("replacement needs the listed Claude token instance")
+        }
+        return (id, instance)
     }
 
     func setClaudeToken(attempt: String?, phase: String?, error: String?, saved: Bool = false) {

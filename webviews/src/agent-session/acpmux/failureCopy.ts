@@ -226,14 +226,16 @@ export function isAuthenticationFailure(message: string | undefined): boolean {
   return kind === "subscription-login" || kind === "auth";
 }
 
+/// Claude on a Cloud machine the person owns: it connects only with a Claude Code setup token
+/// (`claude setup-token`, Settings > Cloud > Cloud models), never the machine's own browser login.
+export function ownedCloudClaude(route?: FailureRoute): boolean {
+  return (
+    route?.hostKind === "cloud" && !route.teamMachine && agentKey(route.harness?.split("/").pop() ?? "") === "claude"
+  );
+}
+
 export function cloudClaudeTokenRejected(message?: string, route?: FailureRoute, code?: string): boolean {
-  if (
-    route?.hostKind !== "cloud" ||
-    route.teamMachine ||
-    agentKey(route.harness?.split("/").pop() ?? "") !== "claude"
-  ) {
-    return false;
-  }
+  if (!ownedCloudClaude(route)) return false;
   if (code === "claude_cloud_token_rejected") return true;
   const detail = message ?? "";
   // Older Cloud daemons keep the provider's OAuth rejection in their explanation.

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { isClaudeToken, normalizeClaudeToken } from "../../../agent-session/shared/claudeSetupToken";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import type { ClaudeTokenPhase, ClaudeTokenState } from "../ops";
+import type { ClaudeTokenPhase, ClaudeTokenState, ModelsRun } from "../ops";
 import { t } from "../strings";
 import { ConnectionError } from "./ModelConnectionFields";
 import type { Run } from "./modelConnections";
@@ -18,7 +18,17 @@ const CLAUDE_PHASES: Record<ClaudeTokenPhase, string> = {
 
 /** Connect Claude's run, under its button: the phase's line with Cancel, or the last run's error with
  * Try Again. Nothing once it is saved: the new connection's row says so. */
-function ClaudeTokenStatus({ claude, busy, run }: { claude: ClaudeTokenState; busy: boolean; run: Run }) {
+function ClaudeTokenStatus({
+  claude,
+  busy,
+  run,
+  connect,
+}: {
+  claude: ClaudeTokenState;
+  busy: boolean;
+  run: Run;
+  connect: ModelsRun;
+}) {
   if (claude.attempt || claude.phase) {
     const phase = claude.phase ?? "starting";
     return (
@@ -47,7 +57,7 @@ function ClaudeTokenStatus({ claude, busy, run }: { claude: ClaudeTokenState; bu
           className="button"
           data-models-action="retryClaudeToken"
           disabled={busy}
-          onClick={() => void run({ action: "connectClaudeToken" })}
+          onClick={() => void run(connect)}
         >
           {t("settingsWindow.models.tryAgain")}
         </Button>
@@ -57,12 +67,16 @@ function ClaudeTokenStatus({ claude, busy, run }: { claude: ClaudeTokenState; bu
   return null;
 }
 
+/** Connect Claude with a Claude Code setup token: the one click (`claude setup-token` run by the
+ * app) or a pasted token. `replacement`: the saved token this one replaces (Reconnect on its row),
+ * so reconnecting keeps one row. */
 export function ClaudeSetupTokenForm({
   state,
   unavailable,
   busy,
   run,
   error,
+  replacement,
   onDone,
   onCancel,
 }: {
@@ -71,10 +85,14 @@ export function ClaudeSetupTokenForm({
   busy: boolean;
   run: Run;
   error: string | null;
+  replacement?: { id: string; instance: string; label: string };
   onDone(): void;
   onCancel(): void;
 }) {
   const claude = state ?? CLAUDE_IDLE;
+  const connect: ModelsRun = replacement
+    ? { action: "connectClaudeToken", replacement: { id: replacement.id, instance: replacement.instance } }
+    : { action: "connectClaudeToken" };
   const running = !!(claude.attempt || claude.phase);
   // Done: a run this form saw ended with its token saved (the host's `saved`; a Cancel is not).
   const [seen, setSeen] = useState(false);
@@ -87,7 +105,7 @@ export function ClaudeSetupTokenForm({
     <div className="accounts-form" data-models-claude-token="">
       <p className="row-help">{t("settingsWindow.models.claude.help")}</p>
       {running || claude.error ? (
-        <ClaudeTokenStatus claude={claude} busy={busy || !!unavailable} run={run} />
+        <ClaudeTokenStatus claude={claude} busy={busy || !!unavailable} run={run} connect={connect} />
       ) : (
         <div className="accounts-buttons">
           <Button
@@ -96,9 +114,9 @@ export function ClaudeSetupTokenForm({
             variant="solid"
             data-models-action="connectClaudeToken"
             disabled={busy || !!unavailable}
-            onClick={() => void run({ action: "connectClaudeToken" })}
+            onClick={() => void run(connect)}
           >
-            {t("connect.claude.button")}
+            {t(replacement ? "settingsWindow.models.token.update" : "connect.claude.button")}
           </Button>
         </div>
       )}
@@ -109,7 +127,13 @@ export function ClaudeSetupTokenForm({
       )}
       <details className="models-claude-paste" data-models-claude-paste="">
         <summary className="row-help">{t("connect.pasteToken")}</summary>
-        <ClaudeTokenForm busy={busy || running} run={run} onDone={onDone} onCancel={onCancel} />
+        <ClaudeTokenForm
+          busy={busy || running}
+          run={run}
+          replacement={replacement}
+          onDone={onDone}
+          onCancel={onCancel}
+        />
       </details>
     </div>
   );

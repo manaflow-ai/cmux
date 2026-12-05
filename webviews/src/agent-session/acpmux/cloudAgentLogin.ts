@@ -346,7 +346,11 @@ export function refusedStartSignIn(options: {
   elsewhereCard: CloudSignIn | undefined;
   localCard: CloudSignIn | undefined;
   loginCommand: string | undefined;
-}): { agentSignIn?: CloudSignIn; runsLogin: boolean } {
+  /// Claude refused on a Cloud machine the person owns: it connects only with a Claude Code setup
+  /// token (Settings > Cloud > Cloud models), so Sign in opens that, never the machine's browser login.
+  setupToken?: () => void;
+}): { agentSignIn?: CloudSignIn; runsLogin: boolean; setupToken?: () => void } {
+  if (options.startsElsewhere && options.setupToken) return { runsLogin: true, setupToken: options.setupToken };
   const card = options.startsElsewhere ? options.elsewhereCard : options.localCard;
   return {
     ...(card && { agentSignIn: card }),
