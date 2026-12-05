@@ -62,10 +62,9 @@ export async function POST(request: Request) {
       const feedbackConfig = resolveFeedbackConfig();
       const isCliReport = isJsonRequest(request);
       const tracker = resolveFeedbackTracker();
-      if (!feedbackConfig && !(isCliReport && tracker)) {
-        return isCliReport
-          ? cliError("service_unavailable", "The feedback service is not available.", 503)
-          : jsonError("Feedback endpoint is not configured", 503);
+      // A CLI report is stored in cmux's database even with no tracker or inbox configured.
+      if (!feedbackConfig && !isCliReport) {
+        return jsonError("Feedback endpoint is not configured", 503);
       }
 
       const rateLimitResponse = await enforceFeedbackRateLimit(request, span, isCliReport);
@@ -218,7 +217,7 @@ function resolveFeedbackConfig() {
   };
 }
 
-/** Where CLI reports go first; undefined sends them to the feedback inbox. */
+/** The feedback tracker CLI reports also go to; undefined keeps them in the database only. */
 function resolveFeedbackTracker(): FeedbackTracker | undefined {
   const url = env.CMUX_FEEDBACK_TRACKER_URL;
   const apiKey = env.CMUX_FEEDBACK_TRACKER_API_KEY;

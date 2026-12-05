@@ -5,7 +5,8 @@
 
 import { z } from "zod";
 
-const trackerTimeoutMs = 15_000;
+// Best effort: a slow tracker must not hold the person's command.
+const trackerTimeoutMs = 5_000;
 
 export type FeedbackTracker = { url: string; apiKey: string; domain: string };
 
@@ -31,7 +32,8 @@ export type ForwardResult =
   | { kind: "sent"; id: string; similarCount: number }
   | { kind: "rejected"; error: "invalid_request" | "possible_secret"; message: string }
   | { kind: "rate_limited"; retryAfterSeconds?: number }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "not_configured" };
 
 export async function forwardCliFeedback(
   report: CliFeedback,
