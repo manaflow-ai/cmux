@@ -324,3 +324,14 @@ test("an input method's Return (keyCode 229) on an empty prompt steers the first
   expect(edits).toEqual([["p-1", { op: "send_now" }]]);
   expect(sends).toEqual([]);
 });
+
+test("a held input-method Return's repeats steer none: one queued prompt per press", async () => {
+  const { edits } = await returnOn(
+    steering({
+      isWorking: true,
+      queue: queue({ id: "p-1", prompt: "Use the cache" }, { id: "p-2", prompt: "Then rerun" }),
+    }),
+    { ime: true, presses: 3, held: true },
+  );
+  expect(edits.map(([id]) => id)).toEqual(["p-1"]);
+});

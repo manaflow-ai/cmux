@@ -1044,7 +1044,7 @@ function ComposerFrame({
       onChange: (...args: Parameters<MarkdownFieldProps["onChange"]>) => promptChange.current(...args),
       onCaret: (at: number) => promptCaret.current(at),
       onKeyDown: (event: KeyboardEvent) => promptKeyDown.current(event),
-      onReturnInput: () => promptReturnInput.current(),
+      onReturnInput: (repeat?: boolean) => promptReturnInput.current(repeat),
       onEmoji: (trigger: EmojiTrigger | undefined) => emojiNow.current?.onEmoji(trigger),
       // The `@word` ending the caret, on any line (composer/emojiTokens.ts).
       onMention: (trigger: MentionTrigger | undefined) => promptRef.current.setMention(trigger),
@@ -3011,12 +3011,12 @@ function ComposerFrame({
     return send(false, true);
   };
   // A Return passed on by an input method or Dictation (keyCode 229) reaches no key handler and the browser inserts a paragraph (Leo's dictated prompt, d5829ff). Return never adds a line here (Shift-Return does): it sends or picks the menu command.
-  const returnInput = () => {
+  const returnInput = (repeat = false) => {
     if (shell) return;
     if (mentionAt) return mentions[mentionSelected] ? pickMention(mentions[mentionSelected]) : undefined;
     if (emoji.pickSelected()) return;
     // An empty prompt's Return steers a queued prompt here too (steerQueuedOnReturn): an input method's Return is a Return.
-    if (!open && !onOpenInWindow && steerQueuedOnReturn({ preventDefault() {} })) return;
+    if (!open && !onOpenInWindow && steerQueuedOnReturn({ preventDefault() {}, repeat })) return;
     if (returnSends()) return void sendOnReturn({ preventDefault() {} });
     if (matches.length > 0) pick(matches[selected].command);
   };
