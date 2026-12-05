@@ -408,7 +408,8 @@ fn handle_request_uncounted(
             details = renderer_grant::error_details(&error)
                 .or_else(|| conversations::error_details(&error))
                 .or_else(|| stop_if_idle::error_details(&error));
-            let error_code = response_error_code(&error);
+            let error_code = response_error_code(&error)
+                .or_else(|| creation_refusals::code(wire_name, &error).map(str::to_owned));
             creation_refusals::log(wire_name, client, error_code.as_deref(), &error.to_string());
             let error_delivery =
                 error.downcast_ref::<DeliveryClassifiedError>().map(|error| error.delivery);

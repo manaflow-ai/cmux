@@ -275,6 +275,16 @@ import Testing
         #expect(daemon.sent("create-workspace").isEmpty)
     }
 
+    @Test func theMacsBusyAnswersAreAskedAgainAndItsRefusalsAreNot() {
+        typealias Backend = LiveWorkspaceCreationBackend
+        // hostd's full queue, the daemon's registry lock by code, and by message on an older daemon.
+        #expect(Backend.isBusy(DaemonReplyError(message: "too many pending side requests", code: "busy")))
+        #expect(Backend.isBusy(DaemonReplyError(message: "create workspace", code: "registry_busy")))
+        #expect(Backend.isBusy(DaemonReplyError(message: "database is locked")))
+        #expect(!Backend.isBusy(DaemonReplyError(message: "workspace key must be a lowercase UUID")))
+        #expect(!Backend.isBusy(DaemonReplyError(message: "create-workspace does not take cwd from a phone", code: "forbidden")))
+    }
+
     func creationFailure(_ body: () async throws -> Workspace) async throws -> WorkspaceCreationError {
         do {
             _ = try await body()
