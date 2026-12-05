@@ -2037,16 +2037,22 @@ def test_deferring_run_gets_its_commit_manifest_without_a_build():
     assert "sleep" not in adopt_job
 
 
+def cdn_gate_script() -> str:
+    job = workflow_jobs.jobs(workflow("cmux-tui-artifacts.yml"))["verify-cdn-publication"]
+    script = next(
+        step["run"] for step in job["steps"]
+        if step.get("name") == "Verify commit and tree metadata through the CDN"
+    )
+    return script.replace("python3 scripts/ci/verify_cmux_tui_publication.py", "echo CHECKED")
+
+
 def test_cdn_gate_skips_only_a_pending_deferral_or_a_superseded_push():
-    detector = workflow_job(workflow("cmux-tui-artifacts.yml"), "verify-cdn-publication")
-    step = detector.split("name: Verify commit and tree metadata through the CDN", 1)[1]
-    # The run block ends at the job's next step (the mirror-store cleanup follows it).
-    script = re.split(r"\n      - ", step.split("run: |", 1)[1], maxsplit=1)[0]
+    script = cdn_gate_script()
     skips = re.findall(r'if \[\[ "\$([A-Z_]+)" == ([a-z]+) \]\]; then', script)
     assert skips == [("STALE", "true"), ("ADOPT_STATE", "pending")]
     for state, checked in (("pending", False), ("missing", True), ("adopted", True), ("present", True), ("", True)):
         # An unpublished tree: the pending branch's completion.json read answers nothing.
-        result = subprocess.run(["bash", "-c", "curl() { return 22; }; " + script.replace("python3 scripts/ci/verify_cmux_tui_publication.py", "echo CHECKED")],
+        result = subprocess.run(["bash", "-c", "curl() { return 22; }; " + script],
                                 env={**os.environ, "ADOPT_STATE": state, "STALE": "false", "TREE_KEY": "k", "GITHUB_SHA": "s"},
                                 capture_output=True, text=True, check=True)
         assert ("CHECKED" in result.stdout) == checked, state
@@ -2085,12 +2091,6 @@ def test_python_cdn_reads_send_a_user_agent_the_cdn_accepts():
         with unittest.mock.patch.object(deadline_http, "request", fake_request):
             module.fetch_url("https://files.cmux.com/cmux-tui/x/manifest.json")
         assert seen == [deadline_http.USER_AGENT], module.__name__
-
-
-def cdn_gate_script() -> str:
-    detector = workflow_job(workflow("cmux-tui-artifacts.yml"), "verify-cdn-publication")
-    step = detector.split("name: Verify commit and tree metadata through the CDN", 1)[1]
-    return step.split("run: |", 1)[1].replace("python3 scripts/ci/verify_cmux_tui_publication.py", "echo CHECKED")
 
 
 def test_pending_deferral_is_red_once_its_tree_is_published():
