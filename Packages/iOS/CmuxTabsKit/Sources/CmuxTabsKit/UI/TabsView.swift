@@ -34,6 +34,9 @@ public struct TabsView<Source: TabsDataSource>: View {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
+                        // The window controls' corner on iPad (an iPhone app in a window): the top
+                        // row starts past it, as a navigation bar's leading items do.
+                        .environment(\.tabsKitLeadingCorner, full.containerCornerInsets.topLeading)
                 }
                 .ignoresSafeArea()
             }
@@ -72,6 +75,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.tabsKitLeadingCorner) private var leadingCorner
     /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
     /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
@@ -188,7 +192,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var toolbarLayout: ToolbarLayout {
         ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
-                           noBack: activeTab?.features.contains(.history) != true)
+                           noBack: activeTab?.features.contains(.history) != true, leadingCorner: leadingCorner)
     }
 
     var body: some View {
@@ -237,6 +241,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         source.accessory(for: tab, context: contentContext(for: tab.id))
+                            // On the row's own views, not on the full-screen frame below: there,
+                            // `accessibilityHidden(false)` made the frame an unlabeled full-screen
+                            // element whenever the row is empty (a terminal tab, whose key row and
+                            // composer are its page's), drawn over the page, and it answered every
+                            // accessibility hit test: VoiceOver could not reach the terminal's dock.
+                            .accessibilityHidden(!isActive)
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
@@ -244,7 +254,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .frame(width: size.width, height: size.height)
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
-                    .accessibilityHidden(!isActive)
                 }
             }
 

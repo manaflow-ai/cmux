@@ -69,8 +69,9 @@ export type SwitchPort = {
         }[];
       }
     | undefined;
-  /// `session/new` on `harness`; does not show it.
-  create(harness: string, cwd?: string, model?: string): Promise<string | undefined>;
+  /// `session/new` on `harness`; does not show it. `noProject`: in no project at all (the host's private
+  /// agent-home folder), never the workspace's folder a start with no `cwd` is otherwise given.
+  create(harness: string, cwd?: string, model?: string, noProject?: boolean): Promise<string | undefined>;
   /// Stops showing the current session (the pane draws the new chat meanwhile).
   leave(): void;
   open(sessionId: string): Promise<string | undefined>;
@@ -205,6 +206,11 @@ type Intent = {
   cause?: string;
   queued: Queued[];
   config: { model?: string; mode?: string; options: Record<string, string> };
+  /// Options of the harness itself the chat never lists (Cloud v2's start options, cloudV2Moves.ts
+  /// `START_OPTIONS`): sent to the opened chat as given, before the first prompt.
+  direct?: [string, string][];
+  /// The chat works in no project (`SwitchPort.create` `noProject`).
+  noProject?: boolean;
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
   tickets: Map<string, Promise<string | undefined>>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
@@ -413,7 +419,18 @@ export class HarnessSwitch {
   switchTo(
     harness: string,
     folder?: string | null,
-    options: { deferred?: boolean; model?: string; options?: Readonly<Record<string, string>> } = {},
+    options: {
+      deferred?: boolean;
+      model?: string;
+      options?: Readonly<Record<string, string>>;
+      /// Sent to the opened chat whether or not it lists them (`Intent.direct`).
+      direct?: Readonly<Record<string, string>>;
+      /// With no folder: the chat works in no project, not in the workspace's folder (`SwitchPort.create`).
+      noProject?: boolean;
+      /// The new chat's mode, held like `pickMode`'s but with its gesture ticket taken before the start goes out:
+      /// a ticket asked for after `session/new` found the gesture already spent, and the mode was refused.
+      mode?: string;
+    } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
     const port = this.port;
@@ -431,6 +448,8 @@ export class HarnessSwitch {
     if (previous && previous.harness === harness && previous.phase !== "failed" && previous.cwd === cwd) {
       if (options.model) void this.pickModel(options.model);
       for (const [configId, value] of held) this.pickConfig(configId, value);
+      if (options.direct) this.holdDirect(previous, Object.entries(options.direct));
+      if (options.mode) this.pickMode(options.mode);
       return previous.done.promise;
     }
     // While the shown session's turn streams (or the pane holds a page), the pick applies next turn.
@@ -471,8 +490,20 @@ export class HarnessSwitch {
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       done,
     };
+    // A start again (Retry, another folder) on the same harness keeps them.
+    const direct = options.direct
+      ? Object.entries(options.direct)
+      : previous?.harness === harness
+        ? previous.direct
+        : undefined;
+    if (direct?.length) this.holdDirect(intent, direct);
+    if (options.noProject && cwd === undefined) intent.noProject = true;
     // The restored mode takes its gesture ticket now, in the pick's handler.
     if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
+    if (options.mode) {
+      intent.config = { ...intent.config, mode: options.mode };
+      intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: options.mode } }));
+    }
     if (previous) this.retire(previous, false);
     this.modelPick = undefined;
     this.configPick = undefined;
@@ -650,6 +681,17 @@ export class HarnessSwitch {
       `config:${configId}`,
       this.takeTicket({ method: "session/set_config_option", params: { configId, value } }),
     );
+  }
+
+  /// Direct options take their gesture tickets now, in the start's handler, as held picks do: the native relay
+  /// lets an option through only on the ticket of its exact pick.
+  private holdDirect(intent: Intent, direct: [string, string][]): void {
+    intent.direct = direct;
+    for (const [configId, value] of direct)
+      intent.tickets.set(
+        `config:${configId}`,
+        this.takeTicket({ method: "session/set_config_option", params: { configId, value } }),
+      );
   }
 
   private takeTicket(intent: GestureIntent): Promise<string | undefined> {
@@ -848,7 +890,7 @@ export class HarnessSwitch {
         this.fail(intent, new Error(t("switch.startTimedOut", { agent: agentName(intent.harness) })));
       }, START_DEADLINE_MS);
       try {
-        sessionId = await port.create(intent.harness, intent.cwd, intent.config.model);
+        sessionId = await port.create(intent.harness, intent.cwd, intent.config.model, intent.noProject);
       } catch (error) {
         stopDeadline();
         if (expired) return;
@@ -979,6 +1021,12 @@ export class HarnessSwitch {
           }, pickRefused),
       );
     }
+    for (const [configId, value] of intent.direct ?? [])
+      applied.push(
+        ticket(`config:${configId}`)
+          .then((t) => port.setConfig(configId, value, t))
+          .catch(pickRefused),
+      );
     // Prompts go after the picks, so the first turn runs on what the user chose.
     await Promise.all(applied);
     if (this.intent !== intent) return;

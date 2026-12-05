@@ -56,9 +56,15 @@ final class DisclosureChevronView: NSView {
         let changed = open != isOpen
         isOpen = open
         let target = angle(open: open)
-        guard changed, animated else {
+        guard animated else {
             glyph.removeAnimation(forKey: Self.rotation)
             Motion.sidebar.transaction(nil) { setTurn(target) }
+            return
+        }
+        guard changed else {
+            if glyph.animation(forKey: Self.rotation) == nil {
+                Motion.sidebar.transaction(nil) { setTurn(target) }
+            }
             return
         }
         Motion.sidebar.set(glyph, Self.rotation, to: target, spring: open ? .appear : .disappear)
