@@ -17,15 +17,18 @@ of those imports:
 - #74907 (1400ef86) wrote WorkspacesList+MacStarting.swift, an extension of the iOS-only WorkspacesList, with no
   guard ("cannot find type 'WorkspacesList' in scope", step 08182d65), and #74975 (28eeb08a) called ObservationWait,
   declared only inside LiveCoordinator+PushReply.swift's `#if os(iOS)`, from portable LiveKeyedCreation.swift.
+- #73992 also tested TerminalCardScreenText.fontSize, a view of the iOS-only TerminalTabPage.swift, in a suite the
+  macOS build compiles ("cannot find 'TerminalCardScreenText' in scope", step 92cba100).
 The iOS build, the one every iPhone PR runs, compiles all of them, and since #72470 no PR runs the kit's macOS
-build, so they merged. This reads the files instead, on every change to them, in a second or two.
+build, so they merged. This reads the files instead, on every change to them, in a few seconds.
 
 The rules, for the files of a SwiftPM target (a package's Sources/ or Tests/):
 - a file whose first directive is `#if os(iOS)` and that imports nothing outside an `#if` block has only comments,
   blank lines and other `#if` blocks outside them;
 - `import UIKit` sits inside an `#if` block;
-- code outside every `#if` block names no type its own target declares only inside `#if os(iOS)` (or
-  `canImport(UIKit)`). String literals, comments and a file's own generic parameters are not names.
+- code outside every `#if` block names no type its own target, or a target of its package it imports there (a test
+  target's `@testable import`), declares only inside `#if os(iOS)` (or `canImport(UIKit)`). String literals,
+  comments and a file's own generic parameters are not names; `#expect(...)` and other freestanding macros are code.
 """
 from __future__ import annotations
 
@@ -96,6 +99,9 @@ DECLARATION = re.compile(r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|inter
 GENERIC = re.compile(r"<\s*([A-Z]\w*)\s*[:,>]")
 # A name after a dot is a member (`AgentQuestion.Item`), not a top-level type.
 NAME = re.compile(r"(?<![.\w])[A-Z]\w*\b")
+DIRECTIVE = re.compile(r"#(if|elseif|else|endif|warning|error|sourceLocation)\b")
+TARGET = re.compile(r"^(.*?)/(Sources|Tests)/([^/]+)/")
+IMPORTED = re.compile(IMPORT.pattern + r"\s*(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?(?P<module>\w+)")
 
 
 def code_lines(lines: list[str]) -> list[tuple[int, str, bool]]:
@@ -106,7 +112,8 @@ def code_lines(lines: list[str]) -> list[tuple[int, str, bool]]:
     in_string = in_comment = False
     for number, line in enumerate(lines, 1):
         text = line.strip()
-        if not in_string and not in_comment and text.startswith("#"):
+        # `#expect(...)`, `#Preview` and other freestanding macros are code, not directives.
+        if not in_string and not in_comment and DIRECTIVE.match(text):
             if re.match(r"#if\b", text):
                 # `canImport(UIKit) || canImport(AppKit)` builds on the Mac too.
                 stack.append(bool(IOS_CONDITION.search(text)) and "!" not in text and "||" not in text)
@@ -150,13 +157,13 @@ def code_lines(lines: list[str]) -> list[tuple[int, str, bool]]:
 
 
 def target_of(path: str) -> str | None:
-    """The SwiftPM target a Sources/ file belongs to (its folder under Sources/)."""
-    head, sep, tail = path.partition("/Sources/")
-    return f"{head}/Sources/{tail.split('/')[0]}" if sep and "/" in tail else None
+    """The SwiftPM target a file belongs to: its folder under the package's Sources/ or Tests/."""
+    m = TARGET.match(path)
+    return f"{m.group(1)}/{m.group(2)}/{m.group(3)}" if m else None
 
 
-def ios_only_names(files: dict[str, list[str]]) -> dict[str, set[str]]:
-    """Per target, the types it declares only inside an iOS block."""
+def declarations(files: dict[str, list[str]]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Per target, the types it declares inside an iOS block and the ones it declares outside every one."""
     inside: dict[str, set[str]] = {}
     outside: dict[str, set[str]] = {}
     for path, lines in files.items():
@@ -166,7 +173,28 @@ def ios_only_names(files: dict[str, list[str]]) -> dict[str, set[str]]:
         for _, code, ios in code_lines(lines):
             if m := DECLARATION.match(code):
                 (inside if ios else outside).setdefault(target, set()).add(m.group(1))
+    return inside, outside
+
+
+def ios_only_names(files: dict[str, list[str]]) -> dict[str, set[str]]:
+    """Per target, the types it declares only inside an iOS block."""
+    inside, outside = declarations(files)
     return {t: names - outside.get(t, set()) for t, names in inside.items()}
+
+
+def visible_ios_only(path: str, lines: list[str], declared: tuple[dict[str, set[str]], dict[str, set[str]]]) -> set[str]:
+    """The iOS-only types `path` can name: its own target's and those of the package's targets it imports outside an
+    iOS block (a test target's `@testable import`, a library's import of a sibling), less any name one of them also
+    declares for every platform. `declared` is `declarations()` of the package's files."""
+    own = target_of(path)
+    if own is None:
+        return set()
+    package = own.rsplit("/", 2)[0]
+    targets = {own} | {f"{package}/Sources/{m.group('module')}" for _, code, ios in code_lines(lines)
+                       if not ios and (m := IMPORTED.match(code.strip()))}
+    inside, outside = declared
+    names = set().union(*(inside.get(t, set()) for t in targets))
+    return names - set().union(*(outside.get(t, set()) for t in targets))
 
 
 def portable_uses(path: str, lines: list[str], ios_only: set[str]) -> list[tuple[int, str]]:
@@ -242,9 +270,14 @@ class IosOnlyFilesStayGuarded(unittest.TestCase):
     def test_portable_code_names_no_ios_only_type(self) -> None:
         files = {p: (ROOT / p).read_text(encoding="utf-8", errors="replace").splitlines()
                  for p in swift_files() if (ROOT / p).is_file() and target_of(p)}
-        only = ios_only_names(files)
-        found = [f"{path}:{n}: {code[:100]}" for path, lines in files.items() if only.get(target_of(path))
-                 for n, code in portable_uses(path, lines, only[target_of(path)])]
+        by_package: dict[str, dict[str, list[str]]] = {}
+        for path, lines in files.items():
+            by_package.setdefault(target_of(path).rsplit("/", 2)[0], {})[path] = lines
+        found = []
+        for package in by_package.values():
+            declared = declarations(package)
+            found += [f"{path}:{n}: {code[:100]}" for path, lines in package.items()
+                      for n, code in portable_uses(path, lines, visible_ios_only(path, lines, declared))]
         self.assertEqual(found, [], "a type its target declares only for iOS, named where macOS and Linux compile: guard "
                                     "the use with `#if os(iOS)`, or move the type out of the guard if it is portable")
 
@@ -274,6 +307,23 @@ class IosOnlyFilesStayGuarded(unittest.TestCase):
         # A type declared outside a guard too is portable; a `#else` branch is not iOS.
         self.assertEqual(ios_only_names({"K/Sources/W/A.swift": ["#if os(iOS)", "struct T {}", "#else", "struct U {}",
                                                                  "#endif"]}), {"K/Sources/W": {"T"}})
+
+    def test_a_test_target_sees_the_ios_only_types_it_imports(self) -> None:
+        # #73992's TerminalTabCardTests.swift, cut down: `#expect` on an iOS-only view of the target it imports.
+        files = {"K/Sources/T/Page.swift": ["#if os(iOS)", "import SwiftUI", "struct CardText: View {}", "#endif"],
+                 "K/Sources/T/Open.swift": ["struct Content {}"],
+                 "K/Sources/U/Other.swift": ["#if os(iOS)", "struct Elsewhere {}", "#endif"]}
+        declared = declarations(files)
+        test = ["import Testing", "@testable import T", "@Suite struct S {", "    @Test func f() {",
+                "        #expect(CardText.fontSize(width: 430) >= 9)", "        #expect(Elsewhere() != nil)", "    }", "}"]
+        self.assertEqual(visible_ios_only("K/Tests/TTests/A.swift", test, declared), {"CardText"})
+        self.assertEqual(portable_uses("K/Tests/TTests/A.swift", test, {"CardText"}),
+                         [(5, "#expect(CardText.fontSize(width: 430) >= 9)")])
+        # The fix: the test inside a guard. An import inside an iOS block makes nothing visible to portable code.
+        guarded = test[:4] + ["    #if os(iOS)"] + test[4:5] + ["    #endif"] + test[6:]
+        self.assertEqual(portable_uses("K/Tests/TTests/A.swift", guarded, {"CardText"}), [])
+        self.assertEqual(visible_ios_only("K/Tests/TTests/B.swift", ["#if os(iOS)", "@testable import T", "#endif"],
+                                          declared), set())
 
     def test_only_swiftpm_target_files_are_read(self) -> None:
         files = set(swift_files())
