@@ -1,0 +1,113 @@
+//! A new terminal when the machine has no free PTY (the holder's `openpty`
+//! fails, `CMUX_HOLDER_TEST_OPENPTY_FAILURES`). Ghostty keeps the surface and
+//! prints why in it (ghostty-org/ghostty b87bbd55c546, `src/termio/Thread.zig`
+//! `error.OpenptyFailed`); cmux dropped the tab and gave back a bare
+//! "open a PTY" error that no client could tell from any other failure, so
+//! the person saw nothing (Lawrence, 2026-12-04, with 527 PTYs open of 511).
+//! The tab stays, dead, parked to start on its next need, and its end names
+//! the cause (`launch_failure: pty_capacity_exhausted`) so the app can say
+//! what the person can do. Part of `holder_terminals.rs`; it waits with that
+//! file's helpers.
+
+use super::*;
+
+/// The first pane of workspace `name` and its tabs.
+fn pane_named(socket: &Path, name: &str) -> (Value, Vec<Value>) {
+    let tree = request(socket, json!({"cmd": "list-workspaces"}));
+    tree["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|workspace| workspace["name"] == name)
+        .and_then(|workspace| {
+            workspace["screens"].as_array()?.iter().find_map(|screen| {
+                let pane = screen["panes"].as_array()?.first()?;
+                Some((pane["id"].clone(), pane["tabs"].as_array()?.clone()))
+            })
+        })
+        .unwrap_or_else(|| panic!("workspace {name} has no pane: {tree}"))
+}
+
+fn tab_named(socket: &Path, name: &str) -> Value {
+    let (_, tabs) = pane_named(socket, name);
+    tabs.into_iter().next().unwrap_or_else(|| panic!("workspace {name} has no tab"))
+}
+
+/// The tab reads dead, its end says the machine is out of PTYs, and it
+/// starts on its next need.
+fn assert_kept_without_pty(tab: &Value) {
+    assert_eq!(tab["dead"], true, "a terminal with no PTY reads alive: {tab}");
+    assert_eq!(
+        tab["end"]["launch_failure"], "pty_capacity_exhausted",
+        "the end does not say the machine is out of PTYs: {tab}"
+    );
+    assert_eq!(tab["relaunch"]["on_show"], true, "the tab does not start on its next need: {tab}");
+}
+
+#[test]
+fn a_new_terminal_that_finds_no_free_pty_keeps_its_tab_names_the_cause_and_starts_later() {
+    let mut daemon = Daemon::start_with_env(&[
+        // The create launches at once, so it is the open that fails.
+        ("CMUX_TUI_LAZY_START", Path::new("0")),
+        (cmux_holder::TEST_OPENPTY_FAILURES_ENV, Path::new("1")),
+    ]);
+    let created = request(&daemon.socket, json!({"cmd": "new-workspace", "name": "no-free-pty"}));
+    assert!(created["surface"].as_u64().is_some(), "{created}");
+
+    let tab = tab_named(&daemon.socket, "no-free-pty");
+    assert_kept_without_pty(&tab);
+
+    // Its next need (a read, a line typed into it) starts its shell once a
+    // PTY is free, in the same tab, with a clean screen.
+    let surface = tab["surface"].as_u64().expect("the tab has a surface");
+    request(&daemon.socket, json!({"cmd": "read-screen", "surface": surface}));
+    let tab = tab_named(&daemon.socket, "no-free-pty");
+    assert_eq!(tab["dead"], false, "the tab did not start once a PTY was free: {tab}");
+    let surface = tab["surface"].as_u64().expect("the started tab has a surface");
+    daemon.track(surface);
+    send(&daemon.socket, surface, "echo started-$((40 + 2))");
+    screen_contains(&daemon.socket, surface, "started-42");
+}
+
+/// The app's own new tab: it sends the terminal's environment and the shell
+/// arguments of Ghostty's shell integration. With no free PTY it keeps its
+/// tab as a bare shell does, and its first start runs the shell it asked
+/// for, with that environment; the test's injected failures stay the
+/// holder's and never reach the shell.
+#[test]
+fn an_app_tab_with_its_environment_that_finds_no_free_pty_keeps_it_for_its_start() {
+    let mut daemon = Daemon::start_with_env(&[
+        ("CMUX_TUI_LAZY_START", Path::new("0")),
+        // The workspace's first tab, then the app's tab.
+        (cmux_holder::TEST_OPENPTY_FAILURES_ENV, Path::new("2")),
+    ]);
+    request(&daemon.socket, json!({"cmd": "new-workspace", "name": "app-tab"}));
+    let (pane, _) = pane_named(&daemon.socket, "app-tab");
+    let created = request(
+        &daemon.socket,
+        json!({
+            "cmd": "new-tab",
+            "pane": pane,
+            "env": {"SHELL": "/bin/sh", "NO_PTY_MARK": "kept-env"},
+            "shell_args": ["-i"],
+        }),
+    );
+    assert!(created["surface"].as_u64().is_some(), "{created}");
+
+    let (_, tabs) = pane_named(&daemon.socket, "app-tab");
+    assert_eq!(tabs.len(), 2, "the app's tab was dropped: {tabs:?}");
+    assert_kept_without_pty(&tabs[1]);
+
+    let surface = tabs[1]["surface"].as_u64().expect("the tab has a surface");
+    request(&daemon.socket, json!({"cmd": "read-screen", "surface": surface}));
+    let (_, tabs) = pane_named(&daemon.socket, "app-tab");
+    assert_eq!(tabs[1]["dead"], false, "the tab did not start once a PTY was free: {tabs:?}");
+    let surface = tabs[1]["surface"].as_u64().expect("the started tab has a surface");
+    daemon.track(surface);
+    send(
+        &daemon.socket,
+        surface,
+        "echo \"mark=$NO_PTY_MARK knob=${CMUX_HOLDER_TEST_OPENPTY_FAILURES:-none}\"",
+    );
+    screen_contains(&daemon.socket, surface, "mark=kept-env knob=none");
+}

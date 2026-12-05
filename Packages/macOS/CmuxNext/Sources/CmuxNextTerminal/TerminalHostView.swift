@@ -44,11 +44,19 @@ public final class TerminalHostView: NSView {
     /// It and the "Sized for" chip are built the first time they show, not with the
     /// terminal: each is a rounded NSButton, whose bezel is sized and laid out through SwiftUI,
     /// and a hidden chip's constraints conflict at its zero frame, all in a split's first frame.
-    private var restartButton: TerminalRestartButton?
+    private(set) var restartButton: TerminalRestartButton?
     /// "Sized for <device>" with Take over, bottom-trailing, while another view sets the grid.
-    private var sizedForChip: TerminalSizedForChip?
+    private(set) var sizedForChip: TerminalSizedForChip?
     /// Classic's hatch over the pane space the grid does not use while the chip shows.
     private var sizeHatch: TerminalSizeHatchView?
+    /// What a shell that found no free PTY says in the terminal's area (``TerminalNoFreePtyChrome``).
+    let noFreePty = TerminalNoFreePtyChrome()
+    /// How many terminals cmux has open on this Mac, set by the App before the host loss of a terminal of this Mac
+    /// (nil: another machine's), so the notice can say how much of the full PTY table is cmux's.
+    public var noFreePtyCmuxTerminals: Int? {
+        get { noFreePty.cmuxTerminals }
+        set { if noFreePty.setCmuxTerminals(newValue), syncNoFreePtyNotice() { needsLayout = true } }
+    }
     private var restartAction: (@MainActor () -> Void)?
     /// The App's `tab.restart` for this tab; nil hides the button (a daemon
     /// without `tab-restart-v1`, a tab that cannot restart).
@@ -130,7 +138,7 @@ public final class TerminalHostView: NSView {
     }
 
     /// The part of the host the terminal shows in: all of it, less the accessory's strip.
-    private var terminalBounds: CGRect {
+    var terminalBounds: CGRect {
         let accessory = accessoryHeight
         return CGRect(x: bounds.minX, y: bounds.minY + accessory, width: bounds.width, height: max(0, bounds.height - accessory))
     }
@@ -202,6 +210,7 @@ public final class TerminalHostView: NSView {
         if view === bottomAccessory { return .accessory }
         if view === statusLabel.banner { return .statusLabel }
         if view === topOverlay || view === computerUsePreview || view === restartButton || view === sizedForChip
+            || view === noFreePty.notice
             || view is TerminalFindBarView { return .overlay }
         return nil
     }
@@ -221,7 +230,8 @@ public final class TerminalHostView: NSView {
 
     func showStatus(_ status: TerminalConnectionStatus) {
         shownStatus = status
-        var changed = statusLabel.show(status, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
+        var changed = syncNoFreePtyNotice()
+        changed = showStatusLabel() || changed
         changed = syncRestartButton() || changed
         // No Retry button over a failed attach (Leo, 2026-11-22: "vacuous decisions like that should be just
         // done"): a visible view already re-attaches by itself at the capped backoff for as long as it shows
@@ -247,37 +257,8 @@ public final class TerminalHostView: NSView {
         guard let restartButton else { return false }
         let hidden = restartButton.isHidden
         restartButton.onRestart = restartAction
-        restartButton.show(shownStatus, stall: shellStall)
+        restartButton.show(shownStatus, stall: shellStall, noFreePty: showsNoFreePty)
         return built || hidden != restartButton.isHidden
-    }
-
-    /// The restart button's title while shown ("Restart Shell Here" or
-    /// "Recover"), nil while hidden (diagnostics and tests).
-    var restartButtonTitle: String? {
-        guard let restartButton, !restartButton.isHidden else { return nil }
-        return restartButton.shownTitle
-    }
-
-    /// The "Sized for" chip's text, nil while hidden (diagnostics and tests).
-    var sizedForText: String? {
-        sizedForChip?.shown.map { TerminalSizedForChip.text(for: $0) }
-    }
-
-    /// The grid's rect in this view while another view sets it smaller than the terminal's area
-    /// (y up), nil otherwise: where the hatch stops.
-    var sizedForGridRect: CGRect? {
-        guard let shown = sizedForChip?.shown, let model = current?.session?.model,
-              model.cellPixelSize.width > 0, model.cellPixelSize.height > 0 else { return nil }
-        let scale = window?.backingScaleFactor ?? 2
-        let size = CGSize(width: CGFloat(shown.grid.columns) * model.cellPixelSize.width / scale,
-                          height: CGFloat(shown.grid.rows) * model.cellPixelSize.height / scale)
-        let area = CGRect(x: terminalBounds.minX, y: terminalBounds.minY,
-                          width: max(0, terminalBounds.width - scrollerWidth), height: terminalBounds.height)
-        let origin = firstCellOrigin
-        let grid = CGRect(x: area.minX + origin.x, y: area.maxY - origin.y - size.height, width: size.width, height: size.height)
-        // Hatch only where the grid leaves room: a cropped grid fills the area.
-        guard grid.maxX < area.maxX - 1 || grid.minY > area.minY + 1 else { return nil }
-        return grid.intersection(area)
     }
 
     private func layoutSizeHatch() {
@@ -311,15 +292,29 @@ public final class TerminalHostView: NSView {
     func showHostLoss(_ loss: TerminalHostLoss?, cause: TerminalHostLossCause?) {
         hostLoss = loss
         hostLossCause = cause
-        if statusLabel.show(shownStatus, hostLoss: loss, cause: cause, stall: shellStall) { needsLayout = true }
+        var changed = syncNoFreePtyNotice()
+        changed = showStatusLabel() || changed
+        if syncRestartButton() || changed { needsLayout = true }
     }
 
     /// A shell the daemon cannot reach is labeled even while the view's link is up.
     func showShellStall(_ stall: TerminalShellStall?) {
         shellStall = stall
-        let changed = statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: stall)
+        let changed = showStatusLabel()
         if syncRestartButton() || changed { needsLayout = true }
     }
+
+    /// Whether the shell ended without starting because the machine had no free PTY: the terminal's area says so
+    /// (``TerminalNoFreePtyNotice``) in place of the status label, and Restart reads Try Again.
+    private var showsNoFreePty: Bool { shownStatus == .exited && hostLoss == .restartFailedNoFreeTerminal }
+
+    /// The status label for the current state; none while the no-free-PTY notice says it.
+    private func showStatusLabel() -> Bool {
+        if showsNoFreePty { return statusLabel.show(.connected, hostLoss: nil, cause: nil, stall: nil) }
+        return statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
+    }
+
+    private func syncNoFreePtyNotice() -> Bool { noFreePty.sync(showing: showsNoFreePty) { addChrome($0, .overlay) } }
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
     nonisolated deinit {
@@ -498,7 +493,7 @@ public final class TerminalHostView: NSView {
     /// the find bar in the top-trailing corner. Hidden ones are skipped.
     private func layoutOverlays() {
         let buttons: [NSView] = ([restartButton] as [NSButton?]).compactMap { $0 }.filter { !$0.isHidden }
-        if statusLabel.banner?.isHidden == false || !buttons.isEmpty {
+        if statusLabel.banner?.isHidden == false || !buttons.isEmpty || noFreePty.isShown {
             layoutStatus(buttons: buttons)
         }
         let inset = Metrics.panelInset
@@ -536,6 +531,8 @@ public final class TerminalHostView: NSView {
     }
 
     private func layoutStatus(buttons: [NSView]) {
+        let placeIt = { (view: NSView, maxWidth: CGFloat, origin: (CGSize) -> CGPoint) in self.place(view, maxWidth: maxWidth, origin: origin) }
+        if noFreePty.layout(in: terminalBounds, width: bounds.width, buttons: buttons, place: placeIt) { return }
         // Every status that shows a button shows a label too; with none built, the buttons sit where it would.
         let bottom = CGRect(x: bounds.midX, y: terminalBounds.minY + 12, width: 0, height: 0)
         let banner = statusLabel.banner.map { label in
