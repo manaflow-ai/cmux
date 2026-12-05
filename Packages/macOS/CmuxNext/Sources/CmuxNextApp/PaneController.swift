@@ -272,7 +272,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                                                  firstShownTab: tabs.first?.id, firstRecordTab: pane.tabs.first?.id)
         return Snapshot(tabs: tabs, items: local, groups: groups, defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue, hidesStrip: chrome.hidesStrip,
                          fullWidthTab: services.paneFullWidthTabs.contains(paneKey), zoomed: ownWorkspace?.screens.contains { $0.zoomedPane == pane.handle } ?? false,
-                         verticalTabs: .shown(in: ownWorkspace?.id, unless: chrome.verticalTabsRefused, store: services.workspaceVerticalTabs),
+                         verticalTabs: .shown(unless: chrome.verticalTabsRefused, store: services.workspaceVerticalTabs),
                          keepsFirstTab: chrome.keepsFirstTab, takesNewTabs: chrome.takesNewTabs)
     }
 
