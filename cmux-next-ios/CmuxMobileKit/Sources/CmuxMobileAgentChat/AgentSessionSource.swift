@@ -66,7 +66,15 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// broker's label): the transcript draws its card, not the person's bubble.
     case promptFrom(turnId: String, incoming: AgentIncoming)
     case queued(text: String, promptId: String, position: Int)
+    /// The prompt left the queue: it ran (`dequeued`) or never will (`queue_removed`,
+    /// `queue_declined`).
     case dequeued(promptId: String)
+    /// A message steered into the running turn was taken back before the agent read it
+    /// (acpmux `steer_withdrawn`): its row goes, as on the Mac.
+    case steerWithdrawn(promptId: String)
+    /// The agent's message was abandoned and sent again under a new id (acpmux
+    /// `message_superseded`, a Codex retry of the model request): the old one's row goes.
+    case messageSuperseded(messageId: String)
     /// A waiting prompt's text changed (`queue_updated`, Edit queued prompt).
     case queueUpdated(promptId: String, text: String)
     /// The waiting prompts' order (`queue_order`, Move up / Move down).
