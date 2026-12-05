@@ -3,6 +3,7 @@ use super::*;
 fn run(text: &str, agent: Option<&str>, provenance: Option<Value>) -> Arc<PromptRun> {
     Arc::new(PromptRun {
         size: Default::default(),
+        images: Default::default(),
         blocks: vec![json!({"type": "text", "text": text})],
         display_parts: None,
         control: Control::default(),
@@ -137,6 +138,7 @@ async fn a_requeued_message_keeps_its_attachments_source_across_a_restart() {
     let display = json!([{"kind": "file", "blockIndex": 1, "name": "notes.txt", "source": source}]);
     let run = PromptRun {
         size: Default::default(),
+        images: Default::default(),
         blocks: vec![
             json!({"type": "text", "text": "see the notes"}),
             json!({"type": "resource_link", "name": "notes.txt", "uri": "file:///tmp/notes.txt"}),
