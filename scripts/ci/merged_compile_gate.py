@@ -25,6 +25,7 @@ tests/test_gh_merge_green.py). It:
    at d6b080b3). A Swift change also sends `--app --release --recipe-version 2` at the same moment, to a second
    Mac: Release is what the Nightly ships, and a `#if DEBUG`-only read compiles in Debug only. It ran 575-796 s, so
    beside the Debug job it adds no wall time; the verdict waits for both, and either one failing refuses the merge.
+   A Rust-only change sends the Release job too (its crates' `cfg(debug_assertions)` code; fleet_calls).
 4. Reads the tip again. A change to one of this pull request's files that landed during the compile makes the
    verdict stale (exit 3); other changes do not (the compile takes minutes, and the branch takes several Swift
    merges an hour).
@@ -117,13 +118,17 @@ def parse_fleet(code: int, output: str) -> tuple[str, list[str]]:
 
 def fleet_calls(merge: str, routes: Mapping[str, bool]) -> list[list[str]]:
     """The fleet jobs of step 3, run at once: the Debug app with the cmux-tui crates (recipe 2), and CmuxNext's test
-    targets for a Swift change; for a Swift change also the Release app (recipe 2), the configuration the Nightly ships
-    and the post-merge cmux-next/compile reads."""
+    targets for a Swift change; and for any compile change the Release app (recipe 2), the configuration the Nightly
+    ships and the post-merge cmux-next/compile reads. A Rust-only change gets the Release job too: the Debug job builds
+    the crates the app links with debug assertions on, and 109 cmux-tui source files have `cfg(debug_assertions)` code
+    (2026-12-04), so a release-only break of a crate reached the Nightly first, the way a `#if DEBUG`-only read did in
+    Swift. The Release job runs beside the Debug one, so it adds no wall time."""
     tail = ["--recipe-version", "2", "--priority", "agent"]
     debug = ["compile-check", "--ref", merge, "--app"]
+    release = ["compile-check", "--ref", merge, "--app", "--release"] + tail
     if not routes["swift"]:
-        return [debug + tail]
-    return [debug + ["--package", "CmuxNext"] + tail, ["compile-check", "--ref", merge, "--app", "--release"] + tail]
+        return [debug + tail, release]
+    return [debug + ["--package", "CmuxNext"] + tail, release]
 
 
 class Conflict(Exception):
