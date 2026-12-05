@@ -131,29 +131,26 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             let (key, _) = try await createKeyedChatWorkspace(name: placeholder.title, creationKey: request.creationKey,
                                                               agentSession: ["harness": harness, "session": session],
                                                               macID: request.macID, client: sync.daemon ?? client, deadline: deadline)
-            startedChats[request.creationKey] = nil
             if request.task != nil { taskSessions[key] = (session, cwd) }
             // `create-workspace` answered with the key, so the Mac has it: a fresh list that
             // leaves it out twice is a broken state, and a task start that the phone reports as
             // failed (its draft comes back) closes it, so no unprompted chat is left to start
-            // again. A list that fails (the link) proves nothing: the workspace stays, with no
-            // prompt sent, so nothing can run twice.
-            for attempt in 0..<2 {
-                let tree: DaemonTree
-                do {
-                    tree = try await sync.listNow()
-                } catch {
-                    taskSessions[key] = nil
-                    if error is DaemonReplyError { throw error }
-                    // The workspace stands; its list didn't come (the link).
-                    throw WorkspaceCreationError(UserFacingError.message(error), isForPerson: true, kind: .lostConnection)
-                }
-                if let workspace = tree.workspaces.first(where: { $0.id == key }) { return workspace }
-                if attempt == 1 {
-                    taskSessions[key] = nil
-                    if request.task != nil { _ = try? await client.request("close-workspace", params: ["key": key]) }
-                }
+            // again. A list that fails (the link, a channel that ended: WorkspaceSync's "Not
+            // connected") proves nothing: the workspace stays, with no prompt sent, so nothing can
+            // run twice, and Retry (the same keys) finishes it.
+            let listed: Workspace?
+            do {
+                listed = try await listedWorkspace(key, macID: request.macID, deadline: deadline)
+            } catch {
+                taskSessions[key] = nil
+                throw error
             }
+            if let listed {
+                finishCreation(request.creationKey)
+                return listed
+            }
+            taskSessions[key] = nil
+            if request.task != nil { _ = try? await client.request("close-workspace", params: ["key": key]) }
             throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
@@ -316,12 +313,19 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                                          kind: .notConnected, retrySafe: true)
         }
         if case .agent(let harness) = request.start {
-            return try await createChatWorkspace(request, start: AgentChatStart(harness: harness.isEmpty ? nil : harness,
-                                                                                model: request.task?.model,
-                                                                                effort: request.task?.effort,
-                                                                                mode: request.task?.mode,
-                                                                                options: request.task?.options ?? [:]),
-                                                 placeholder: placeholder, client: client, deadline: deadline)
+            do {
+                return try await createChatWorkspace(request, start: AgentChatStart(harness: harness.isEmpty ? nil : harness,
+                                                                                    model: request.task?.model,
+                                                                                    effort: request.task?.effort,
+                                                                                    mode: request.task?.mode,
+                                                                                    options: request.task?.options ?? [:]),
+                                                     placeholder: placeholder, client: client, deadline: deadline)
+            } catch {
+                // No Retry finishes a creation the Mac refused or that can't be sent again: none
+                // of its keys or its started chat is kept for one.
+                if (error as? WorkspaceCreationError)?.retrySafe != true { finishCreation(request.creationKey) }
+                throw error
+            }
         }
         do {
             // One screen, one pane, one terminal at the daemon's default
@@ -1559,7 +1563,10 @@ extension LiveWorkspaceCreationBackend {
                                                                     agentSession: agent, macID: request.macID,
                                                                     client: client, deadline: deadline)
             if let surface { pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd) }
-            if let workspace = try await listedWorkspace(key, macID: request.macID, deadline: deadline) { return workspace }
+            if let workspace = try await listedWorkspace(key, macID: request.macID, deadline: deadline) {
+                finishCreation(request.creationKey)
+                return workspace
+            }
             throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
