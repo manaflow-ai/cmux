@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CAPACITY_PREFLIGHT_STEP, capacityHeadroom, capacityPreflight, createWithRoom, machineSlots, quotaHolders, totalCapStop } from "./cloud-journey";
+import { CAPACITY_PREFLIGHT_STEP, capacityHeadroom, capacityPreflight, createWithRoom, holderCreator, machineSlots, quotaHolders, totalCapStop } from "./cloud-journey";
 import { runJourney } from "./cloud-journey-fake";
 
 // cmux-platform journey-after-deploy.sh's capacity pattern: a preflight red must read as capacity (verdict not-run).
@@ -63,8 +63,43 @@ describe("a full cap names the machines that hold it", () => {
       { id: "vm_new", name: "cloud journey auto jr-x", status: "running", created_at: now - 5 * 60_000 },
       { id: "vm_gone", name: "x", status: "deleted", created_at: now },
     ];
-    expect(quotaHolders(rows, now)).toBe('2 live: vm_new "cloud journey auto jr-x" running, age 5 min, no activity time; vm_old "probe keep" paused, age 26 h, idle 25 h');
-    expect(quotaHolders(rows, now, 1)).toContain("; +1 more");
+    expect(quotaHolders(rows, now)).toBe('2 live: [cmux cloud-journey (own sweep, ttl): 1] vm_new "cloud journey auto jr-x" running, age 5 min, no activity time [unknown creator: 1] vm_old "probe keep" paused, age 26 h, idle 25 h');
+  });
+
+  test("every holder is named, grouped by its creator, the largest group first (run 46403592974 hid 11 of 19)", () => {
+    const now = Date.UTC(2026, 10, 30, 11, 20);
+    const h = (n: number) => now - n * 3_600_000;
+    const rows = [
+      { id: "m1", name: "probe-matrix-1796037000-a1b2c3-github-url", status: "running", created_at: h(0.2) },
+      { id: "m2", name: "chat-44e826bd8f5c4fb6", status: "running", created_at: h(0.5) },
+      { id: "m3", name: "probe-platform-cb23c1b9a5-cloud", status: "paused", created_at: h(1) },
+      { id: "m4", name: "lease-lease_3m0_8d645878", status: "paused", created_at: h(3.1) },
+      { id: "m5", name: "autocloud sync probe", status: "paused", created_at: h(3.1) },
+      { id: "m6", name: "chat-226adfbeacfd4463", status: "running", created_at: h(4.1) },
+      { id: "m7", name: "probe-link-connect", status: "paused", created_at: h(4.3) },
+      { id: "m8", name: "cmux-859c8e91" + "0".repeat(32), status: "paused", created_at: h(5) },
+      ...Array.from({ length: 11 }, (_, i) => ({ id: `old${i}`, name: `chat-${(0xabc000 + i).toString(16)}0000000000`, status: "paused", created_at: h(20 + i) })),
+    ];
+    const s = quotaHolders(rows, now);
+    expect(s.startsWith("19 live: [start-chat default: ")).toBe(true);
+    expect(s).toContain("integrations (hq sweep): 13]");
+    expect(s).not.toContain("more");
+    for (const r of rows) expect(s).toContain(r.id);
+    expect(s).toContain("[hq start matrices, tool-call (hq sweep): 1]");
+    expect(s).toContain("[hq link-connect-probe (kept on purpose): 1]");
+    expect(s).toContain("[cmux autocloud-sync-probe (kept on purpose): 1]");
+    expect(s).toContain("[platform Scaler lease (ends 6 h idle): 1]");
+    expect(s).toContain("[platform name for a lost create answer");
+    expect(s).toContain("[hq platform_probe:");
+  });
+
+  test("holderCreator ties a name to its creator only by an exact shape", () => {
+    expect(holderCreator("cloud journey auto jr-mx13t8hf long")).toBe("cmux cloud-journey (own sweep, ttl)");
+    expect(holderCreator("cloud journey jr-abc gateway")).toBe("cmux cloud-journey (own sweep, ttl)");
+    expect(holderCreator("chat-xyz")).toBe("unknown creator");
+    expect(holderCreator("cmux-859c")).toBe("unknown creator");
+    expect(holderCreator("Leo's chat")).toBe("unknown creator");
+    expect(holderCreator(undefined)).toBe("unknown creator");
   });
 
   // Run 46102010769: "used 6/20 ... room", then create refused 16 times over 241 s: 20 machines in all, paused included.
