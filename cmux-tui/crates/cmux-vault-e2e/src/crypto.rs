@@ -9,8 +9,9 @@
 //!     either ML-KEM-1024 or P-384 holds. The parameters are CNSA 2.0's (ML-KEM-1024, AES-256, SHA-384).
 //!   - [`Suite::X25519`] (vault-v1, devices made before, and the daemon's Noise static key): DHKEM(X25519,
 //!     HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305, the `secrets-v1` suite (cmux-remote `secrets/seal.rs`).
-//!   Both use the same `info` labels; HPKE binds the suite into every key it derives, so a wrap of one suite never
-//!   opens as the other. [`crate::client::Vault::upgrade`] moves a device from v1 to v2.
+//!
+//! Both suites use the same `info` labels; HPKE binds the suite into every key it derives, so a wrap of one suite never
+//! opens as the other. [`crate::client::Vault::upgrade`] moves a device from v1 to v2.
 //!
 //! No error here carries a value or key byte.
 

@@ -513,10 +513,10 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
     /// keeps a v1 key, rotates the vault key so nothing a v1 wrap carried opens anything kept from then on.
     ///
     /// The server keeps a device's public key for good, so the new key comes with a new device id, and this device
-    /// approves its own successor (no safety code: both are this process):
-    /// 1. the new device asks to join (pending), 2. the old one approves it with a v2 wrap of the current vault key,
-    /// 3. the new identity replaces the old one in the device store, 4. the old device is removed, 5. the rotation.
-    /// A failure before 3 leaves the old identity working (and at most a pending device to remove); a failure
+    /// approves its own successor (no safety code: both are this process). In order: (1) the new device asks to
+    /// join (pending), (2) the old one approves it with a v2 wrap of the current vault key, (3) the new identity
+    /// replaces the old one in the device store, (4) the old device is removed, (5) the rotation. A failure before 3
+    /// leaves the old identity working (and at most a pending device to remove); a failure
     /// after 3 leaves the new one working and the old device listed with `postQuantum: false` until removed, which
     /// rotates too. A pending device just asks again with a new key. Safe to run again at any point.
     ///
