@@ -212,7 +212,7 @@ struct NewTabPageAtItsFrameTests {
     /// pane takes no hold, and in the switch's frame it shows the picture under the row and the strip shows the new tab's
     /// one cell. The New Tab pages count as used before the key, so the key's page is cold (no tab takes their views).
     @Test func aColdNewTabFromATerminalTabShowsThePictureAndItsCellInTheSwitchsFrame() async throws {
-        try await Self.withAnEmptyPool("cn-page-at-frame-picture-from-terminal") { services, _, pane, _ in
+        try await Self.withAnEmptyPool("cn-page-at-frame-picture-from-terminal") { services, _, pane, built in
             try Self.cmdT(services, pane) // a New Tab page in this pane, its omnibar row on: the look of the next one
             await Self.frame(services)
             let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
@@ -230,8 +230,9 @@ struct NewTabPageAtItsFrameTests {
             try Self.cmdT(services, pane)
             await Self.frame(services)
             print("row-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture-from-terminal: \(Self.rowLine(pane, stored: look))")
-            try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture-from-terminal at the key's frame: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
+            try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             #expect(new != nil, "the pane does not show the new tab at its frame")
             #expect(pane.view.paintHold.kept == nil, "the pane keeps the terminal tab although the picture is held: \(Self.pictureState(pane, stored: look)); \(Self.sizeState(pane, atKey: sizeAtKey, stored: size)); before the key \(before.words); after the frame \(Self.keptAfter(pane, before: before.view))")
             let image = pane.view.launchImageView
@@ -239,6 +240,11 @@ struct NewTabPageAtItsFrameTests {
                     "the picture does not show under the omnibar row: \(String(describing: image?.frame)) in \(host.bounds), row \(look.row)")
             let cells = strip.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) }
             #expect(cells.count == 1 && cells == [new].compactMap { $0 }, "the strip shows new cells \(cells) in the switch's frame, not the new tab's one cell")
+            // The two scheduler frames after it: does the page or the picture come a frame late (prints only, after every check)?
+            await Self.frame(services)
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture-from-terminal one frame later: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
+            await Self.frame(services)
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture-from-terminal two frames later: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
         }
     }
 
@@ -248,7 +254,7 @@ struct NewTabPageAtItsFrameTests {
     /// the strip shows the new tab's one cell. The picture is a page's own area, shown the row's height under the top.
     /// The setup closes its own page before the key: a page that never paints (this host) keeps its own hold live.
     @Test func aColdNewTabOverAnUnpaintedNewTabPageShowsThePictureAndItsCellInTheSwitchsFrame() async throws {
-        try await Self.withAnEmptyPool("cn-page-at-frame-picture") { services, _, pane, _ in
+        try await Self.withAnEmptyPool("cn-page-at-frame-picture") { services, _, pane, built in
             try Self.cmdT(services, pane) // a New Tab page in this pane, its omnibar row on: the look of the next one
             await Self.frame(services)
             let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
@@ -267,8 +273,9 @@ struct NewTabPageAtItsFrameTests {
             try Self.cmdT(services, pane)
             await Self.frame(services)
             print("row-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture: \(Self.rowLine(pane, stored: look))")
-            try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture at the key's frame: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
+            try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             #expect(new != nil, "the pane does not show the new tab at its frame")
             #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one although its picture is held: \(Self.pictureState(pane, stored: look)); \(Self.keptState(pane, before: keptBefore, setupPage: shown)); \(Self.sizeState(pane, atKey: sizeAtKey, stored: size)); before the key \(before.words); after the frame \(Self.keptAfter(pane, before: before.view))")
             let image = pane.view.launchImageView
@@ -276,6 +283,11 @@ struct NewTabPageAtItsFrameTests {
                     "the picture does not show under the omnibar row: \(String(describing: image?.frame)) in \(host.bounds), row \(look.row)")
             let cells = strip.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) }
             #expect(cells.count == 1 && cells == [new].compactMap { $0 }, "the strip shows new cells \(cells) in the switch's frame, not the new tab's one cell")
+            // The two scheduler frames after it: does the page or the picture come a frame late (prints only, after every check)?
+            await Self.frame(services)
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture one frame later: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
+            await Self.frame(services)
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-picture two frames later: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
         }
     }
 
@@ -286,7 +298,7 @@ struct NewTabPageAtItsFrameTests {
     /// The setup closes its own page before the key: a page that never paints (this host) keeps its own hold live. The
     /// pane then shows a New Tab page that has not painted (a person reaches it with two fast Cmd-T keys).
     @Test func aColdNewTabOverAnUnpaintedNewTabPageInAThemedWorkspaceFindsThatThemesPicture() async throws {
-        try await Self.withAnEmptyPool("cn-page-at-frame-themed") { services, window, pane, _ in
+        try await Self.withAnEmptyPool("cn-page-at-frame-themed") { services, window, pane, built in
             try Self.cmdT(services, pane) // a New Tab page in this pane, its omnibar row on: the look of the next one
             await Self.frame(services)
             let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
@@ -315,10 +327,17 @@ struct NewTabPageAtItsFrameTests {
             try Self.cmdT(services, pane)
             await Self.frame(services)
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-themed at the key's frame: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
+            print("row-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-themed: \(Self.rowLine(pane, stored: look))")
             #expect(new != nil, "the pane does not show the new tab at its frame")
             #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one: the lookup did not find the picture of the workspace's theme: \(Self.pictureState(pane, stored: look)); \(Self.keptState(pane, before: keptBefore, setupPage: shown)); \(Self.sizeState(pane, atKey: sizeAtKey, stored: size)); before the key \(before.words); after the frame \(Self.keptAfter(pane, before: before.view))")
             // The store holds only the workspace theme's picture (the window theme's lookup gives none, above).
             #expect(pane.view.launchImageView != nil, "the pane does not show the picture of its workspace's theme in the switch's frame")
+            // The two scheduler frames after it: does the page or the picture come a frame late (prints only, after every check)?
+            await Self.frame(services)
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-themed one frame later: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
+            await Self.frame(services)
+            print("frame-of-test: NewTabPageAtItsFrameTests cn-page-at-frame-themed two frames later: \(Self.frameLine(pane, services, new: new, had: had, built: built()))")
         }
     }
 

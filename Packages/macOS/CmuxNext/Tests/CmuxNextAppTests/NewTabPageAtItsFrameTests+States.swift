@@ -50,10 +50,30 @@ extension NewTabPageAtItsFrameTests {
     static func rowLine(_ pane: PaneController, stored: AgentPaneNewTabFrame.Look) -> String {
         let host = pane.view.contentHost, size = host.bounds.size, page = pane.view.content as? AgentPaneView
         let main = NSScreen.main?.backingScaleFactor, window = host.window?.backingScaleFactor
-        return "main screen scale \(main.map { "\($0)" } ?? "no main screen"), window scale \(window.map { "\($0)" } ?? "no window"), "
+        return "main screen scale \(main.map { "\($0)" } ?? "no main screen"), window scale \(window.map { "\($0)" } ?? "no window"), host size \(size), "
             + "row on the main screen's pixels \(page.map { $0.newTabRow(in: size, scale: main ?? 2) } ?? -1), "
             + "row on the window's pixels \(page.map { $0.newTabRow(in: size, scale: window) } ?? -1), "
             + "row after install \(page.map { $0.newTabRow(in: size) } ?? -1), stored look row \(stored.row), page shown \(page != nil)"
+    }
+
+    /// One picture row's state at one moment after its key, for its log: the pane's content (its type, whether it is in the
+    /// content host, whether it is the new tab's page view), the picture (set, its frame), the paint hold (what it keeps,
+    /// whether it owns the selection), the shown, selected and new tabs, whether the selection counts as alive for the
+    /// presentation scheduler (false: its show makes a page and waits for a frame's budget) and whether the strip is stale,
+    /// the new tab's page view (none, or its paint, its superview and its window), the page views built since the setup,
+    /// and the strip's new cells. The scheduler's queue itself is private: no read of it here.
+    static func frameLine(_ pane: PaneController, _ services: AppServices, new: String?, had: Set<String>, built: Int) -> String {
+        let view = pane.view, content = view.content, picture = view.launchImageView, kept = view.paintHold.kept
+        let page = new.flatMap { services.agentTabs.existingView($0) }
+        let name = { (view: NSView?) in view.map { String(describing: type(of: $0)) } ?? "nil" }
+        let cells = view.stripView.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) }
+        return "content \(name(content)), hosts content \(view.hostsContent), content is the new tab's page \(page != nil && content === page), "
+            + "picture \(picture.map { "set, frame \($0.frame)" } ?? "not set"), hold keeps \(kept == nil ? "nothing" : name(kept)), "
+            + "hold owns selection \(view.paintHold.ownsSelection), shown \(pane.currentTabKey ?? "none"), "
+            + "selected \(pane.stripModel.selectedID?.rawValue ?? "none"), new tab \(new ?? "none"), "
+            + "selection alive \(pane.selectedContentIsAlive), strip stale \(pane.stripIsStale), "
+            + "new tab's page view \(page.map { "made, painted \($0.model.hasPainted), superview \(name($0.superview)), in a window \($0.window != nil)" } ?? "none"), "
+            + "page views built \(built), new cells \(cells)"
     }
 
     /// What the pane shows just before a picture row's Cmd-T, for a failure message: its content view, whether that is a
