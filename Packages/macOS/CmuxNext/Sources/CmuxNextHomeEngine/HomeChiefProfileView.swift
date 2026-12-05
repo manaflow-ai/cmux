@@ -54,7 +54,7 @@ public final class HomeChiefProfileView: NSView {
     /// The expanded page's height that is not the screen: the header (avatar, name, tabs), the
     /// control bar and the gaps, so the 16:10 screen fits the pane below it.
     static let expandedChrome: CGFloat = avatarTop + avatarSize + nameGap + 2 * tabsGap + 166
-    static let avatarSize: CGFloat = 72
+    static var avatarSize: CGFloat { HomeChiefInfoPane.avatarSize }
     static let avatarTop: CGFloat = 64
     /// The expanded page's ✕: its side, its inset from the page's right edge and its center under the top.
     static let closeSide: CGFloat = 32
@@ -62,6 +62,8 @@ public final class HomeChiefProfileView: NSView {
     static let closeCenterY: CGFloat = 26
     static let nameGap: CGFloat = 10
     static let tabsGap: CGFloat = 20
+    /// The space between the name and the round actions under it.
+    static let actionsGap: CGFloat = 14
 
     public let computer = HomeChiefComputerSection()
     /// The Chief's settings card (the popover); nil on the expanded page.
@@ -130,6 +132,9 @@ public final class HomeChiefProfileView: NSView {
     }
 
     let tabs = HomeChiefSettingsTabs()
+    /// The popover's round actions under the name, as Messages' info pane has call, video and mail: Change Picture,
+    /// Show Memory and All Chief Settings (``HomeChiefActionCircle``). The expanded page has none.
+    let actions = NSStackView()
     let avatar: HomeChiefAvatarButton
     let nameLabel = ThemedLabel(labelWithString: "")
     /// The expanded page's Details (the popover's are the card's).

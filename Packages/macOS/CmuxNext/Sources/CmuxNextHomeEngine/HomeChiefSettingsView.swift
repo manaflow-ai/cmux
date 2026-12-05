@@ -38,7 +38,7 @@ public final class HomeChiefSettingsView: NSView {
     static let inset: CGFloat = 16
     /// The width of a grouped row's text (``HomeChiefFormGroup``): the card's column less the group's padding.
     static let groupWidth: CGFloat = width - 2 * inset - 2 * HomeChiefFormGroup.padding
-    static let avatarSize: CGFloat = 72
+    static var avatarSize: CGFloat { HomeChiefInfoPane.avatarSize }
     static let pickerWidth: CGFloat = 188
     /// The shown Chief's mux home (its avatar, traces, the brain line); `use` moves it.
     var muxHome: URL
@@ -230,8 +230,7 @@ public final class HomeChiefSettingsView: NSView {
             diagnosticsGroup.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: diagnosticsGroup.widthAnchor).isActive = true
         }
-        // Settings: how the Chief works and looks, one group per kind (cmux issue 74459: Agent, Automations, Appearance),
-        // then All Chief Settings, a row of its own; the rest is there.
+        // Settings: how the Chief works and looks, one group per kind (cmux issue 74459: Agent, Automations, Appearance).
         filling = .settings
         addFullWidth(Self.sectionHeader(HomeEngineStrings.agentSection))
         let agent = HomeChiefFormGroup()
@@ -278,12 +277,8 @@ public final class HomeChiefSettingsView: NSView {
         gap(after: appearanceRows)
         appearanceHeader.isHidden = true
         appearanceRows.isHidden = true
-        // The rest of the Chief's settings (every Chief, the Feed in the chat) live in Settings.
-        let allSettings = HomeChiefLinkRow(title: HomeEngineStrings.allChiefSettings, target: self, action: #selector(openAllSettings))
-        allSettings.setAccessibilityIdentifier("cmux.home.chief.allSettings")
-        let more = HomeChiefFormGroup()
-        more.add(allSettings)
-        addFullWidth(more)
+        // The rest of the Chief's settings (every Chief, the Feed in the chat) live in Settings: the profile's round
+        // All Chief Settings action under the name opens them (``HomeChiefProfileView``), as Messages' actions sit there.
         // Computer: where a Chief of this Mac does computer use.
         filling = .computer
         addComputerRow()

@@ -197,10 +197,10 @@ extension HomeChiefSettingsView {
         }
         failure.preferredMaxLayoutWidth = Self.width - 2 * Self.inset
         brain.stringValue = String(format: HomeEngineStrings.brainFormat, muxHome.path)
-        // Show Traces and Show Memory (the built-in Memory Inspector, every build): plain links.
+        // Show Traces: a plain link. Show Memory is the profile's round action under the name (every Chief, not only one
+        // of this Mac).
         let traces = HomeChiefLinkButton(title: HomeEngineStrings.openTraces, target: self, action: #selector(openTraces))
         links.addArrangedSubview(traces)
-        links.addArrangedSubview(HomeChiefLinkButton(title: HomeEngineStrings.showMemory, target: self, action: #selector(showMemory)))
         links.orientation = .horizontal
         links.spacing = Metrics.space4
         diagnostics.addArrangedSubview(links)

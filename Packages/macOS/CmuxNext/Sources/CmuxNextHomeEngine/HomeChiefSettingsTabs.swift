@@ -95,10 +95,10 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
     }
 }
 
-/// The Chief profile's tabs as Messages' contact card draws its actions (cmux issue 74459, "look more like Apple
-/// iMessage profiles"): a row of equal rounded tiles, each a glyph over its name. Rest: secondary ink on the group
-/// fill. Hover: primary ink. Press: the pressed fill. Selected: primary ink on the pressed fill. Keyboard focus: the
-/// system ring around the tile.
+/// The Chief profile's tabs as Messages' info pane draws Info · Backgrounds · Photos (cmux issue 74459 follow-up): a row of
+/// text tabs at the groups' leading edge, the chosen one on a filled pill. Rest: secondary ink, no fill. Hover: primary ink
+/// on the hover fill. Press: the pressed fill. Chosen: primary ink, semibold, on the pressed fill. Keyboard focus: the
+/// system ring around the pill. The pill's corner is every button's (``Metrics/buttonCornerRadius``).
 @MainActor
 final class HomeChiefSettingsTabs: NSStackView {
     typealias Tab = HomeChiefProfileTab
@@ -116,10 +116,10 @@ final class HomeChiefSettingsTabs: NSStackView {
         super.init(frame: .zero)
         orientation = .horizontal
         alignment = .centerY
-        spacing = Pill.gap
+        spacing = HomeChiefInfoPane.tabGap
         setAccessibilityRole(.radioGroup)
         for tab in Tab.allCases {
-            let pill = Pill(title: tab.title, symbol: tab.symbol, target: self, action: #selector(picked(_:)))
+            let pill = Pill(title: tab.title, target: self, action: #selector(picked(_:)))
             pills.append((tab, pill))
             addArrangedSubview(pill)
         }
@@ -143,53 +143,45 @@ final class HomeChiefSettingsTabs: NSStackView {
         onPick(tab)
     }
 
-    /// One tile: the glyph over the name, centered.
+    /// One text tab: its name, padded, on a pill while chosen.
     private final class Pill: HomeChiefCardButton {
-        static let width: CGFloat = 84
-        static let height: CGFloat = 52
-        static let gap: CGFloat = 8
-        static let corner: CGFloat = 10
-        static var font: NSFont { Typography.system(size: TypeScale.detail, weight: TypeScale.regular) }
-        private let glyph = NSImageView()
         private let label = ThemedLabel(labelWithString: "")
         var isChosen = false { didSet { applyTheme() } }
 
-        init(title: String, symbol: String, target: AnyObject, action: Selector) {
-            super.init(cornerRadius: Self.corner)
+        init(title: String, target: AnyObject, action: Selector) {
+            super.init(cornerRadius: Metrics.buttonCornerRadius)
             self.target = target
             self.action = action
             self.title = ""
             setAccessibilityRole(.radioButton)
             setAccessibilityLabel(title)
-            glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-            glyph.setAccessibilityElement(false)
             label.stringValue = title
-            label.font = Self.font
             label.alignment = .center
-            label.lineBreakMode = .byTruncatingTail
+            label.lineBreakMode = .byClipping
             label.setAccessibilityElement(false)
-            let stack = NSStackView(views: [glyph, label])
-            stack.orientation = .vertical
-            stack.alignment = .centerX
-            stack.spacing = 3
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(stack)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+            // The pill is as wide as its name at the chosen (semibold) weight, so choosing a tab moves nothing.
+            let widest = (title as NSString).size(withAttributes: [.font: Self.font(chosen: true)]).width.rounded(.up)
             NSLayoutConstraint.activate([
-                widthAnchor.constraint(equalToConstant: Self.width), heightAnchor.constraint(equalToConstant: Self.height),
-                stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-                label.widthAnchor.constraint(lessThanOrEqualToConstant: Self.width - 8),
+                widthAnchor.constraint(equalToConstant: widest + 2 * HomeChiefInfoPane.tabPadding),
+                heightAnchor.constraint(equalToConstant: HomeChiefInfoPane.tabHeight),
+                label.centerXAnchor.constraint(equalTo: centerXAnchor), label.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])
             applyTheme()
         }
 
+        static func font(chosen: Bool) -> NSFont {
+            Typography.system(size: TypeScale.body, weight: chosen ? .semibold : .regular)
+        }
+
         override func applyTheme() {
             setAccessibilityValue(isChosen)
+            label.font = Self.font(chosen: isChosen)
             performWithTheme {
-                layer?.backgroundColor = (isPressed || isChosen ? Palette.pressedFill : isHovering ? Palette.hoverFill : Palette.groupFill).cgColor
-                // The chosen tile is the strongest: primary ink on the pressed fill. Not the accent, which some themes draw grey.
+                let fill: NSColor? = isPressed || isChosen ? Palette.pressedFill : isHovering ? Palette.hoverFill : nil
+                layer?.backgroundColor = fill?.cgColor
                 let ink = isChosen || isHovering ? Palette.textPrimary : Palette.textSecondary
-                glyph.contentTintColor = ink
                 label.themeColor = { ink }
             }
         }
