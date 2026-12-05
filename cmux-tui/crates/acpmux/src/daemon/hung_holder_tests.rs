@@ -224,3 +224,53 @@ fn a_bundle_daemon_run_through_the_acpmux_symlink_is_acpmux() {
     assert!(is_acpmux_exe_of(retired, [started_as, resolved]));
     assert!(!is_acpmux_exe_of(Path::new("/bin/sleep"), [started_as, resolved]));
 }
+
+fn identity(pid: u32, start_time: u64) -> cmux_supervise_core::Identity {
+    cmux_supervise_core::Identity { pid, start_time, pgid: pid, boot_id: "boot".into() }
+}
+
+fn owner_record(pid: u32) -> cmux_supervise_core::OwnerRecord {
+    cmux_supervise_core::OwnerRecord::new(identity(pid, 7), None, vec!["acpmux".into()])
+}
+
+// huge-blue, 2026-12-02: the hung holder took the lock but its owner record still named the
+// daemon before it ("the lock names pid 626844, the owner record pid 604828"). Its lock identity
+// proves it; with no lock identity (an older holder) the refusal stands as before.
+#[test]
+fn a_holder_whose_owner_record_lags_is_proven_by_its_lock_identity() {
+    let stale = owner_record(604_828);
+    let proven = proof_of_holder(626_844, Some(&stale), || Some(identity(626_844, 9)));
+    assert_eq!(proven, Ok(identity(626_844, 9)));
+    assert_eq!(
+        proof_of_holder(626_844, Some(&stale), || None),
+        Err(Refusal::OwnerMismatch { lock: 626_844, owner: 604_828 })
+    );
+    assert_eq!(proof_of_holder(626_844, None, || None), Err(Refusal::NoOwner));
+    assert_eq!(
+        proof_of_holder(626_844, None, || Some(identity(626_844, 9))),
+        Ok(identity(626_844, 9))
+    );
+    // A lock identity of another pid proves nothing about the holder.
+    assert_eq!(
+        proof_of_holder(626_844, Some(&stale), || Some(identity(1234, 9))),
+        Err(Refusal::OwnerMismatch { lock: 626_844, owner: 604_828 })
+    );
+}
+
+// An owner record that names the holder is the proof, as before: the lock is not read.
+#[test]
+fn an_owner_record_naming_the_holder_is_its_proof() {
+    let owner = owner_record(42);
+    let proven = proof_of_holder(42, Some(&owner), || panic!("the lock identity was read"));
+    assert_eq!(proven, Ok(owner.identity()));
+}
+
+// The proof is checked against the live process: a recorded start time that is not the pid's
+// (a reused pid) is never signalled.
+#[test]
+fn a_lock_identity_with_another_start_time_is_not_alive() {
+    let me = cmux_supervise_core::identity::current().expect("this process's identity");
+    assert_eq!(cmux_supervise_core::identity::check(&me), cmux_supervise_core::Liveness::Alive);
+    let reused = cmux_supervise_core::Identity { start_time: me.start_time + 1, ..me };
+    assert_eq!(cmux_supervise_core::identity::check(&reused), cmux_supervise_core::Liveness::Dead);
+}

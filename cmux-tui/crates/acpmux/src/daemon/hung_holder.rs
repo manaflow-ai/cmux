@@ -18,9 +18,12 @@
 //!   ([`stalled`]): [`SERVING_STALL`] once it served, [`STARTING_STALL`] before. A slow holder that
 //!   answers one probe, or keeps beating, is never touched. The replace is SIGTERM, up to
 //!   [`TERM_WAIT`] for the lock to go, then SIGKILL; each signal only after [`verify`] proves the
-//!   pid is this home's acpmux daemon: the lock is held, the lock's pid is the owner record's,
-//!   the owner record's start time and boot match the live process (no reused pid), its executable
-//!   is acpmux and its cwd is this home (a daemon `chdir`s into its home, `daemon::run`).
+//!   pid is this home's acpmux daemon: the lock is held, the lock's pid has a recorded identity
+//!   (the owner record when it names that pid, else the identity the holder wrote into the lock,
+//!   [`proof_of_holder`]: a holder hung before its owner record leaves the record naming the
+//!   daemon before it), that identity's start time and boot match the live process (no reused
+//!   pid), its executable is acpmux and its cwd is this home (a daemon `chdir`s into its home
+//!   before its lock, `daemon::run`).
 //! - One waiter: a start that loses the lock takes `daemon.wait.lock`; a second start finding it
 //!   held answers its launcher (`waiterStands`) and exits 0. The launcher of that start waits for
 //!   the standing one instead of starting another (`connect::start_and_connect`). launchd's own
@@ -302,7 +305,8 @@ pub(crate) enum Refusal {
     NoHolder,
     /// No owner record to prove the holder's identity with.
     NoOwner,
-    /// The lock names one pid, the owner record another.
+    /// The lock names one pid, the owner record another, and the lock records no identity of
+    /// its own pid (an older holder) to prove it with.
     OwnerMismatch { lock: u32, owner: u32 },
     /// The owner record is this process's.
     Itself,
@@ -340,18 +344,53 @@ impl std::fmt::Display for Refusal {
 
 /// The pid of `home`'s live lock holder, once proven to be this home's acpmux daemon.
 pub(crate) fn verify(home: &Path) -> Result<u32, Refusal> {
-    let pid = super::lock::live_holder_pid(&home.join("daemon.lock")).ok_or(Refusal::NoHolder)?;
-    let owner = super::supervision::owner(home).ok_or(Refusal::NoOwner)?;
-    if owner.pid != pid {
-        return Err(Refusal::OwnerMismatch { lock: pid, owner: owner.pid });
-    }
-    if owner.is_current() || pid == std::process::id() {
+    let lock = home.join("daemon.lock");
+    let pid = super::lock::live_holder_pid(&lock).ok_or(Refusal::NoHolder)?;
+    let owner = super::supervision::owner(home);
+    let recorded =
+        proof_of_holder(pid, owner.as_ref(), || super::lock::holder_identity(&lock, pid))?;
+    if cmux_supervise_core::identity::current().as_ref() == Some(&recorded)
+        || pid == std::process::id()
+    {
         return Err(Refusal::Itself);
     }
-    if owner.liveness() != cmux_supervise_core::Liveness::Alive {
+    if cmux_supervise_core::identity::check(&recorded) != cmux_supervise_core::Liveness::Alive {
         return Err(Refusal::NotTheOwner(pid));
     }
     check_identity(pid, home)
+}
+
+/// The recorded identity that proves the lock holder `pid` is the process that took the lock:
+/// the owner record when it names `pid`, else the identity the holder wrote into the lock itself
+/// ([`super::lock::holder_identity`]). A holder that hangs between its lock and its owner
+/// record (a saturated disk holds the record's fsyncs, huge-blue 2026-12-02) leaves the record
+/// naming the daemon before it; its lock identity proves it as well as the record would, and
+/// [`verify`] still checks that identity against the live process (start time, boot), its
+/// executable and its folder. With neither (an older holder that writes no lock identity), the
+/// refusal stands as before.
+pub(crate) fn proof_of_holder(
+    pid: u32,
+    owner: Option<&cmux_supervise_core::OwnerRecord>,
+    lock_identity: impl FnOnce() -> Option<cmux_supervise_core::identity::Identity>,
+) -> Result<cmux_supervise_core::identity::Identity, Refusal> {
+    if let Some(owner) = owner.filter(|o| o.pid == pid) {
+        return Ok(owner.identity());
+    }
+    if let Some(identity) = lock_identity().filter(|id| id.pid == pid) {
+        if let Some(owner) = owner {
+            tracing::info!(
+                pid,
+                owner = owner.pid,
+                "the owner record still names the daemon before the lock holder; proving the \
+                 holder by the identity it recorded in its lock"
+            );
+        }
+        return Ok(identity);
+    }
+    Err(match owner {
+        Some(owner) => Refusal::OwnerMismatch { lock: pid, owner: owner.pid },
+        None => Refusal::NoOwner,
+    })
 }
 
 /// Whether `pid` runs acpmux in `home`. Unreadable is a refusal: a pid this cannot read is

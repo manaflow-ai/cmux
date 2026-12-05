@@ -214,13 +214,57 @@ pub(super) fn lock_has_live_holder(path: &Path) -> bool {
 /// Write this daemon's pid and the socket it serves into the lock it now holds: the pid for the
 /// refusal a second daemon prints, the socket for a command whose own socket is another one
 /// ([`holder_socket`]). Best effort: the lock itself is the flock, never the file's contents.
+///
+/// A third line is the holder's identity (pid, start time, pgid, boot: [`holder_identity`]), so
+/// a waiter can prove a hung holder is the process that took the lock before its owner record
+/// is written. The owner record goes through `write_atomic` (fsync, rename, folder fsync) after
+/// the previous owner's end is settled, and a saturated disk holds those for minutes: on
+/// huge-blue, 2026-12-02, every hung daemon held the lock while `daemon.owner.json` still named
+/// the daemon before it, so the waiter refused it ("the lock names pid 626844, the owner record
+/// pid 604828") and deliveries stayed wedged 410 min. This write is one unsynced `pwrite` into
+/// a file the holder already has open, with no change to the folder.
 #[cfg(unix)]
 fn record_pid(file: &std::fs::File) {
     use std::os::unix::fs::FileExt;
-    let pid = format!("{}\n{}\n", std::process::id(), crate::config::socket_path().display());
+    let record = lock_record(
+        std::process::id(),
+        &crate::config::socket_path(),
+        cmux_supervise_core::identity::current().as_ref(),
+    );
     if file.set_len(0).is_ok() {
-        let _ = file.write_at(pid.as_bytes(), 0);
+        let _ = file.write_at(record.as_bytes(), 0);
     }
+}
+
+/// The lock file's text ([`record_pid`]): pid, socket, then the identity as one JSON line (left
+/// out when this platform cannot read it).
+#[cfg(unix)]
+pub(super) fn lock_record(
+    pid: u32,
+    socket: &Path,
+    identity: Option<&cmux_supervise_core::identity::Identity>,
+) -> String {
+    let identity = identity
+        .filter(|id| id.pid == pid)
+        .and_then(|id| serde_json::to_string(id).ok())
+        .unwrap_or_default();
+    format!("{pid}\n{}\n{identity}\n", socket.display())
+}
+
+/// The identity the holder of the lock at `path` recorded for `pid` ([`record_pid`]): `None`
+/// when the file has none (an older build), is unreadable, or names another pid. A claim to
+/// check against the live process (`identity::check`), never proof on its own.
+#[cfg(unix)]
+pub(super) fn holder_identity(
+    path: &Path,
+    pid: u32,
+) -> Option<cmux_supervise_core::identity::Identity> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    let recorded: u32 = lines.next()?.trim().parse().ok()?;
+    let identity: cmux_supervise_core::identity::Identity =
+        serde_json::from_str(lines.nth(1)?.trim()).ok()?;
+    (recorded == pid && identity.pid == pid).then_some(identity)
 }
 
 /// The socket the holder of the lock at `path` recorded ([`record_pid`]); a claim to check
@@ -429,6 +473,43 @@ pub(super) fn fork_a_child_for_tests() {
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::*;
+
+    /// The lock records its holder's identity on a third line; the pid and socket lines every
+    /// reader takes stay first (`holder_pid`, `holder_socket`, `host_update`'s `head -n 1`).
+    #[test]
+    fn a_taken_lock_records_its_holders_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("daemon.lock");
+        let held = acquire_lock(&lock).unwrap();
+        let me = std::process::id();
+        let text = std::fs::read_to_string(&lock).unwrap();
+        assert_eq!(text.lines().next(), Some(me.to_string().as_str()), "{text}");
+        assert_eq!(holder_socket(&lock), Some(crate::config::socket_path()));
+        assert_eq!(live_holder_pid(&lock), Some(me));
+        let recorded = holder_identity(&lock, me).expect("the holder's identity");
+        assert_eq!(Some(recorded), cmux_supervise_core::identity::current());
+        assert_eq!(holder_identity(&lock, me + 1), None, "another pid's identity is none");
+        drop(held);
+    }
+
+    /// A lock of an older build (pid and socket only) or an unreadable third line has no identity.
+    #[test]
+    fn a_lock_without_an_identity_line_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("daemon.lock");
+        std::fs::write(&lock, "42\n/tmp/a.sock\n").unwrap();
+        assert_eq!(holder_identity(&lock, 42), None);
+        std::fs::write(&lock, "42\n/tmp/a.sock\nnot json\n").unwrap();
+        assert_eq!(holder_identity(&lock, 42), None);
+        let id =
+            cmux_supervise_core::Identity { pid: 42, start_time: 5, pgid: 42, boot_id: "b".into() };
+        std::fs::write(&lock, lock_record(42, Path::new("/tmp/a.sock"), Some(&id))).unwrap();
+        assert_eq!(holder_identity(&lock, 42), Some(id.clone()));
+        assert_eq!(holder_socket(&lock), Some(PathBuf::from("/tmp/a.sock")));
+        // An identity of another pid is never written under this one.
+        let text = lock_record(43, Path::new("/tmp/a.sock"), Some(&id));
+        assert_eq!(text, "43\n/tmp/a.sock\n\n");
+    }
 
     #[test]
     fn daemon_lock_refuses_a_symlink() {
