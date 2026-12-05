@@ -28,7 +28,7 @@ import re
 import subprocess
 import sys
 
-SCHEMA = "cmux-app-input-digest/v1"
+SCHEMA = "cmux-app-input-digest/v2"  # v2: package tests and measure scripts out, the model catalog in
 WORKFLOW = ".github/workflows/nightly.yml"
 ALWAYS_PREFIXES = ("scripts/ci/nightly-steps/", ".github/actions/")
 
@@ -48,6 +48,16 @@ DENY_FILES = frozenset({
     "vercel.json",
 })
 DENY_NAMES = frozenset({"CLAUDE.md", "AGENTS.md"})
+# Never bundled, the same as job_input_fingerprint.PRODUCT_EXCLUDES says for the nightly product key:
+# a package's test targets (`xcodebuild build` of the app scheme compiles none) and the benchmark and
+# measurement scripts no build phase runs. Measured 11-29..12-05: three of 184 nightly-next pushes
+# changed only these and still changed this digest (tests/test_nightly_reuse_both_ways.py).
+DENY_SCRIPT_PREFIXES = ("scripts/measure/", "scripts/fuzz/", "scripts/perf-bench/", "scripts/tests/",
+                        "scripts/cmux-next/tests/")
+PACKAGE_TESTS_RE = re.compile(r"^Packages/(?:[^/]+/){1,2}Tests/")
+# Inside a denied tree, what the app bundles anyway: the Xcode project copies the model catalog
+# snapshot from web/ (cmux.xcodeproj/project.pbxproj), so web/ is not wholly outside the app.
+KEEP_PREFIXES = ("web/data/model-catalog/",)
 
 REF_RE = re.compile(rb"(?:\.github|scripts)/[A-Za-z0-9_./-]+")
 BARE_RE = re.compile(rb"[A-Za-z0-9_-]+\.(?:py|sh)")
@@ -72,6 +82,10 @@ def tree_entries(rev: str) -> dict[str, tuple[str, str, str]]:
 
 
 def denied(path: str) -> bool:
+    if path.startswith(KEEP_PREFIXES):
+        return False
+    if path.startswith(DENY_SCRIPT_PREFIXES) or PACKAGE_TESTS_RE.match(path):
+        return True
     if path in DENY_FILES or path.rsplit("/", 1)[-1] in DENY_NAMES:
         return True
     if path.startswith(DENY_PREFIXES):

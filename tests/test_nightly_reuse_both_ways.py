@@ -16,7 +16,7 @@ key). Both are checked here against the same edits:
   neither key may change.
 - Incorrect reuse: an edit that changes what the build reads must change both keys, including the
   ones a path-and-blob list can miss: a submodule bump, an executable bit, a rename that keeps the
-  bytes, a lockfile, the Xcode pin.
+  bytes, a lockfile, the Xcode pin, the model catalog the app bundles from web/.
 """
 
 from __future__ import annotations
@@ -123,7 +123,8 @@ class BothWays(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Sources/App/App.swift", "cmux.xcodeproj/project.pbxproj",
                      "cmux-tui/src/main.rs", "webviews/src/app.ts", "scripts/ci/xcode-pins.txt",
                      "Packages/macOS/CmuxNext/Package.resolved", "cmux-tui/Cargo.lock",
-                     "scripts/cmux-next/build-step.sh", ".github/workflows/nightly.yml"):
+                     "scripts/cmux-next/build-step.sh", ".github/workflows/nightly.yml",
+                     "web/data/model-catalog/models.json"):
             with self.subTest(path=name):
                 before = self.keys()
                 self.append(name)
