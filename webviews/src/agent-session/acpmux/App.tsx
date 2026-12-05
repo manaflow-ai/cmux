@@ -4673,7 +4673,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     grant: (folder) => cloudV2MoveGrant(callNative, folder),
     open: (folder) => harnessSwitch.switchTo(CLOUD_V2_HARNESS, folder),
-    set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+    ticket: (configId, value) =>
+      postNative<{ ticket?: string }>("transport.gesture", {
+        intent: { method: "session/set_config_option", params: { configId, value } },
+      }).then(
+        (reply) => reply?.ticket,
+        () => undefined,
+      ),
+    set: async (configId, value, to) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value, to)),
+    status: async () => directClient.current?.cloudV2MoveRecall(),
     show: (sessionId) => void directClient.current?.select(sessionId),
     notice: notices.transient,
     report: setCloudV2Move,

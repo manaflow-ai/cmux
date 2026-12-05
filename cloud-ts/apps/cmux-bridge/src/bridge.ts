@@ -84,6 +84,8 @@ export type BridgeOptions = {
    * cmux gives a start 90 s, and a bridge that waits for ever is a chat that never opens.
    */
   loadWaitMs?: number;
+  /** How long a chat being reopened waits for cmux's sign-in (auth.ts `ready`). */
+  signInWaitMs?: number;
   wakeWaitMs?: number;
   log?: (line: string) => void;
   /** The chats of this computer a move stops and resumes; default cmux's agent daemon (acpmux.ts). */
@@ -226,6 +228,7 @@ export class Bridge {
           this.bindThread(s as Session, thread);
           return this.replay(s as Session, from);
         },
+        announce: (s) => this.announce(s as Session),
         // A moved chat's login is the local chat's own connection, read as a start reads it.
         login: (key, agent, model) => this.logins.forStart(key, agent, model),
       },
@@ -353,6 +356,7 @@ export class Bridge {
       // A folder on this computer goes to the machine with the start (folders.ts); with that off,
       // a GitHub checkout names the repository the machine clones.
       repo: repoOf(cwd) ?? (bringsFolder(cwd, this.o.env ?? process.env) ? undefined : gitRepoOf(cwd)),
+      ...(this.chat ? { chat: this.chat } : {}),
       createdAt: Date.now(),
     };
     this.store.put(id, rec);
@@ -370,6 +374,38 @@ export class Bridge {
     // The composer's machine list reads this the same way (extras.ts `announceMachines`).
     if (!moved) setTimeout(() => this.extras.announceMachines(s as ExtSession, cwd, () => this.announce(s)), 60);
     return answer;
+  }
+
+  /** cmux's own id for the chat this bridge serves (its agent daemon starts one bridge per chat, and names it). */
+  private get chat(): string | undefined {
+    return (this.o.env ?? process.env).ACPMUX_SESSION_ID || undefined;
+  }
+
+  /**
+   * A chat cmux could not reopen (`session/load` failed: no sign-in yet, Cloud unreachable) is given a new
+   * session and, as its first prompt, the conversation so far under `<restored_transcript>`. Its thread is
+   * still the chat's: the new session goes on in it, on its machine, and the transcript the machine's agent
+   * already has stays here. Without this the chat went on in a new thread on another machine, without its folder.
+   */
+  private async rejoin(s: Session, blocks: unknown): Promise<unknown> {
+    if (s.threadId || !this.chat || !Array.isArray(blocks)) return blocks;
+    const rest = (blocks as Json[]).filter((b) => !(b.type === "text" && String(b.text ?? "").startsWith("<restored_transcript ")));
+    if (rest.length === blocks.length) return blocks;
+    const before = this.store.byChat(this.chat, s.id);
+    if (!before) return blocks;
+    let thread: ThreadInfo;
+    try {
+      thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
+    } catch (e) {
+      // A thread Cloud no longer has: the chat starts again, from its transcript.
+      if (e instanceof CloudError && e.status === 404) return blocks;
+      throw e;
+    }
+    this.log(`rejoin: ${s.id} goes on in ${thread.id} (was ${before.id})`);
+    Object.assign(s, { cwd: before.record.cwd, repo: before.record.repo, start: before.record.start, movedChat: before.record.movedChat, size: before.record.size });
+    this.bindThread(s, thread);
+    this.announce(s);
+    return rest;
   }
 
   private adopt(id: string, rec: SessionRecord): Session {
@@ -664,13 +700,13 @@ export class Bridge {
       if (s.turn !== turn) return { stopReason: "end_turn", _meta: this.meta(s) };
       return new Promise<Json>((resolve, reject) => turn.riders.push({ resolve, reject }));
     }
-    const { text, content } = promptParts(p.prompt);
     const done = new Promise<Json>((resolve, reject) => {
       s.turn = { resolve, reject, cancelled: false, riders: [] };
     });
     const turn = s.turn!;
     s.refusal = undefined;
     try {
+      const { text, content } = promptParts(await this.rejoin(s, p.prompt));
       await this.extras.beforePrompt(s as ExtSession);
       if (!s.threadId) {
         // Asked before anything is read or sent: a start the plan refuses brings no folder and makes no thread.
@@ -844,6 +880,9 @@ export class Bridge {
 
   private async loadSession(p: Json, replay: boolean) {
     const id = String(p.sessionId ?? "");
+    // cmux reopens its chats as it starts, before its own sign-in can be read: a chat opened in those seconds
+    // failed here, and cmux went on in a new session (see `rejoin`).
+    await this.auth.ready(this.o.signInWaitMs ?? SIGN_IN_WAIT_MS);
     let s = this.sessions.get(id);
     if (!s) {
       let rec = this.store.get(id);
@@ -1415,6 +1454,8 @@ function optionKind(id: string, label: string): string {
 const MACHINE_DELETED = "cloud_machine_deleted";
 /** Defaults of `loadWaitMs` and `wakeWaitMs`. The control plane gives a machine that must wake 60 s twice over. */
 const LOAD_WAIT_MS = 20_000;
+/** How long a chat being reopened waits for cmux's sign-in to be readable. */
+const SIGN_IN_WAIT_MS = 25_000;
 const WAKE_WAIT_MS = 150_000;
 
 function cloudMessage(e: unknown, baseUrl: string, how: "token" | "account" | "signed-out" = "token"): string {
