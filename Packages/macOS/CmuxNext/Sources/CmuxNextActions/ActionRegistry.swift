@@ -316,6 +316,10 @@ public final class ActionRegistry {
     /// ``bindUnavailable(_:reason:)`` placeholder is no duplicate; anything else bound twice is.
     public private(set) var duplicateBindings: [ActionID] = []
     private var placeholders: Set<ActionID> = []
+    /// The placeholder a real bind replaces now, so ``register(_:)`` keeps the rules it got
+    /// (``Action/keepingRules(of:)``): at launch the rules run on the fallbacks of the binders the App runs
+    /// after its first frame (`AppActions.bindDeferred`), and the real bind came after them.
+    @ObservationIgnored private var replacedPlaceholder: Action?
     /// Inside ``bindingFallbacks(_:_:)``: each bind is a fallback a later bind replaces, as a placeholder.
     @ObservationIgnored private var bindsFallbacks = false
 
@@ -356,6 +360,7 @@ public final class ActionRegistry {
     func noteBinding(_ id: ActionID, placeholder: Bool) {
         let canonical = canonicalID(for: id)
         if indexByID[canonical] != nil, !placeholders.contains(canonical) { duplicateBindings.append(id) }
+        replacedPlaceholder = !placeholder && !bindsFallbacks && placeholders.contains(canonical) ? action(for: canonical) : nil
         if placeholder || bindsFallbacks { placeholders.insert(canonical) } else { placeholders.remove(canonical) }
     }
 
@@ -364,6 +369,8 @@ public final class ActionRegistry {
     public func register(_ action: Action) {
         let id = canonicalID(for: action.id)
         var stored = id == action.id ? action : action.withID(id)
+        if let replaced = replacedPlaceholder, replaced.id == id { stored = stored.keepingRules(of: replaced) }
+        replacedPlaceholder = nil
         // Interned here, when bound, so a run's timing looks nothing up (ActionBudgetMonitor).
         stored.timingIndex = runTiming.intern(id)
         if let index = indexByID[id] {
