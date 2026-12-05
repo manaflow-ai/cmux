@@ -70,8 +70,6 @@
     "agent-session/acpmux/newtab/AllChatsList.tsx": 2,
     "agent-session/acpmux/newtab/ChatCards.tsx": 2,
     "agent-session/acpmux/newtab/NowPlayingPlayer.tsx": 1,
-    "agent-session/acpmux/repoTour/TourCard.tsx": 1,
-    "agent-session/acpmux/repoTour/TourOffer.tsx": 1,
     "agent-session/acpmux/session-info/SessionInfoSection.tsx": 1,
     "agent-session/acpmux/session-info/SubagentLimitStepper.tsx": 1,
     "agent-session/acpmux/share/ShareNudge.tsx": 1,
