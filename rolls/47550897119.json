@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47550897119",
+  "recorded_at": "2026-12-05T18:12:47Z",
+  "reason": "cmux-tui 248c91e3fb15 changes the image's cmux-tui (pinned fe4a1f03583b)",
+  "dry_run": false,
+  "cmux_tui": "248c91e3fb15cb5f3b2c7cafc398edf84ff28cec",
+  "fixes": [
+    {
+      "sha": "a10e3df007a3d020e6f7e5b587ad88048d0ed056",
+      "mergedAt": "2026-12-05T16:49:13Z",
+      "subject": "acpmux: read older pages of hub-only chats once, from a copy (#71577)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T18:12:47Z",
+    "snapshot_id": "sh-468cb09376e04afebbe97a88268da037",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47550897119): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "70b5af1c1ed5575482a48c5919b8d9b12d53555e",
+    "image": "cloud-native-auto-248c91e3-47550897119-1",
+    "revision": "ci-47550897119-1",
+    "at": "2026-12-05T18:12:47Z"
+  },
+  "rolled_back": false
+}
