@@ -61,7 +61,14 @@ final class TabPreviewStillsUITests: XCTestCase {
                 }
             }
             pause(1.5)
-            keep(app.screenshot(), "\(name)-page")
+            let page = app.screenshot()
+            keep(page, "\(name)-page")
+            if visit.chat {
+                // The live page draws its action row in the app's neutral tint too: the still matches it.
+                let pagePixels = Pixels(page)
+                let blue = pagePixels.count(in: CGRect(origin: .zero, size: app.frame.size), scale: pagePixels.scale(app), Pixels.blue)
+                XCTAssertLessThan(blue, 40, "\(name): the live page has no blue glyph either")
+            }
             pause(0.5)
         }
 
@@ -71,17 +78,36 @@ final class TabPreviewStillsUITests: XCTestCase {
         tabs.tap()
         let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 15), "grid cards\n\(app.debugDescription)")
+        // The grid opens on the active tab (the web page, in the second row): its first row, the
+        // three chats' cards (labelled by their tabs' titles), is scrolled to.
+        let chats = ["Say hi", "Short title", "Say hey"].map { cards.element(matching: NSPredicate(format: "label == %@", "\($0), tab")) }
+        for _ in 0 ..< 4 where !(chats[0].exists && chats[0].frame.minY >= 0) {
+            app.scrollViews.firstMatch.swipeDown()
+            pause(0.6)
+        }
+        // The chats' pictures are drawn while the grid rests.
         pause(3.0)
         let shot = app.screenshot()
         keep(shot, "\(appearance)-grid")
         let pixels = Pixels(shot)
-        for title in ["Well-being check", "Ho", "Greeting Message"] {
-            let card = cards.element(matching: NSPredicate(format: "label == %@", "\(title), tab"))
+        // Nothing on the grid is the placeholder (every card, of every kind).
+        let full = CGRect(origin: .zero, size: app.frame.size)
+        XCTAssertEqual(pixels.count(in: full, scale: pixels.scale(app), Pixels.placeholderYellow), 0,
+                       "\(appearance) grid: no prohibited-sign placeholder")
+        let closes = app.buttons.matching(identifier: "xmark").allElementsBoundByIndex.map(\.frame)
+        for (title, card) in zip(["Say hi", "Short title", "Say hey"], chats) {
             XCTAssertTrue(card.exists, "\(title)'s card\n\(app.debugDescription)")
-            // The card's picture, above its title row.
-            var r = card.frame
-            r.size.height -= 30
-            guard r.width > 20, r.height > 20, app.frame.intersects(r) else { continue }
+            // The card's picture: its Close button sits on its top right corner, and the card is
+            // centred on its element (which is wider: it holds the title row and the lift's room).
+            let f = card.frame
+            guard let close = closes.first(where: { f.contains(CGPoint(x: $0.midX, y: $0.midY)) && $0.midY < f.midY }) else {
+                XCTFail("\(appearance) grid, \(title): its Close button (\(f), \(closes))")
+                continue
+            }
+            let width = 2 * (close.maxX - f.midX)
+            let r = CGRect(x: close.maxX - width, y: close.minY, width: width, height: width * 1.4).intersection(full)
+            XCTAssertTrue(r.width > 40 && r.height > 40, "\(appearance) grid, \(title): the card is on screen (\(f))")
+            guard r.width > 40, r.height > 40 else { continue }
             let yellow = pixels.count(in: r, scale: pixels.scale(app), Pixels.placeholderYellow)
             let blue = pixels.count(in: r, scale: pixels.scale(app), Pixels.blue)
             print("CMUX_STILLS \(appearance)-grid \(title) rect=\(r) yellow=\(yellow) blue=\(blue)")
