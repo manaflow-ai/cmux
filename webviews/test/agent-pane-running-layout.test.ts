@@ -2,8 +2,8 @@
 // Leo: "it doesnt shift and resize the same as the other elements on the agent chat area".
 // The real running row and composer must land together on a native pane/window resize; with Session
 // Info open, nothing starts a web transition after native geometry has already moved (Session Info
-// never moves the chat: Leo, 2026-10-29, "it's not supposed to be a fucking sidebar that pushes the
-// fucking layout").
+// never moves the chat: Leo, 2026-10-29, "it's not supposed to be a sidebar that pushes the
+// layout").
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";

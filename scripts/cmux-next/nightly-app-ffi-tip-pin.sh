@@ -28,7 +28,9 @@
 # minutes after the landing), then rewrites app-ffi-pin.json and Package.swift's checksum line through
 # repin-app-ffi.sh. When the wait ends with no release, this is the build (not --check-only), and
 # CMUX_NIGHTLY_APP_FFI_FROM_SOURCE is not 0, it compiles CCmuxAppFFI from this checkout (build-app-ffi.sh, the
-# release's zip layout), seeds SwiftPM's artifact cache under the canonical pin URL, and rewrites the uncommitted
+# release's zip layout), seeds SwiftPM's artifact cache under the canonical pin URL and files the zip in the host's
+# checksum-keyed store (app-build-release.sh seeds the build root's -packageCachePath cache from it; run 47487073551
+# read only the default cache and fetched the unpublished URL: 404), and rewrites the uncommitted
 # pin to that FFI-input commit and the zip's checksum. The second --check-modified sees no FFI-input diff, and the
 # binary SwiftPM links is the one just built. Nothing is committed. Exits 0 with the tree pinned, already pinned,
 # or pinned to that from-source build. Exits 1 when no release appears and the from-source path is off or this is
@@ -39,7 +41,8 @@
 # CMUX_APP_FFI_PIN_REMOTE (the fetch remote when the checkout has no origin),
 # CMUX_NIGHTLY_APP_FFI_FROM_SOURCE (default 1; 0 keeps the failure when no release is published),
 # CMUX_NIGHTLY_APP_FFI_BUILD (tests: a command that prints "zip PATH" and "checksum HEX" instead of compiling),
-# CMUX_SWIFTPM_ARTIFACT_CACHE (tests: the artifacts directory to seed; unset uses SwiftPM's own).
+# CMUX_SWIFTPM_ARTIFACT_CACHE (tests: the artifacts directory to seed; unset uses SwiftPM's own),
+# CMUX_SWIFTPM_ARTIFACT_STORE (tests: the checksum-keyed store; unset uses the host's).
 set -euo pipefail
 
 rev=HEAD check_only=0
