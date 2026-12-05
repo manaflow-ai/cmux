@@ -116,7 +116,7 @@ extension PaneController {
     /// terminal opened from the docked agent chat) sends only an explicit
     /// `cwd` and lets the daemon's resolver pick the rest
     /// (NEW-TERMINAL-INHERITS-CWD).
-    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
+    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running line: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
@@ -154,7 +154,10 @@ extension PaneController {
         // The PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid).
         let size = newTerminalSize
         let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
-        if text == nil, page == nil, command.isOptimistic(on: daemon) {
+        // `running`: the tab's program is that line (a Cloud v2 chat's machine shell), not this Mac's shell with the line typed
+        // into it, so the terminal never shows the line or a login banner; the tab ends when the line does.
+        let argv = line.map { ["/bin/sh", "-c", $0] }
+        if text == nil, page == nil, argv == nil, command.isOptimistic(on: daemon) {
             return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
                                      selectHere: selectHere, homePlacement: homePlacement, then: then)
         }
@@ -165,7 +168,7 @@ extension PaneController {
             do {
                 var start = cwd
                 if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
-                let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
+                let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, argv: argv, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
                 if let text { try await connection.send(created.surface, text: text) }
                 if let page {
                     try await services.newTabTypeAhead.drain(page) { try await connection.send(created.surface, text: $0) }
