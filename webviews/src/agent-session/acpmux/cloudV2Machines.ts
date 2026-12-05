@@ -40,6 +40,9 @@ export type CloudV2MachinesPort = {
 
 /// How long one read serves: a menu's open and the reads right after it are one ask of the bridge.
 export const CLOUD_V2_MACHINES_FRESH_MS = 20_000;
+/// How long after a read that heard nothing the next is held back: each read starts and ends a chat of the bridge
+/// and waits for its word, and a bridge that says nothing (an older one) would hold every list read that long.
+export const CLOUD_V2_MACHINES_RETRY_MS = 60_000;
 
 /// The rows of a bridge answer or update (`_meta`), undefined when it carries no list.
 export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefined {
@@ -135,6 +138,7 @@ export function cloudV2MachineOption(pick: CloudV2MachinePick): string {
 export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: () => number = Date.now): Call {
   let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
   let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
+  let failed: number | undefined;
   const keep = (rows: CloudV2MachineRow[]) => {
     last = { at: now(), rows };
     known = rows;
@@ -144,6 +148,7 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
   const read = (fresh: boolean): Promise<CloudV2MachineRow[] | undefined> => {
     if (!fresh && last && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
     if (running) return running;
+    if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
     let heardRows: CloudV2MachineRow[] | undefined;
     const reading = port
       .told((meta) => {
@@ -158,6 +163,7 @@ export function cloudV2MachinesCall(port: CloudV2MachinesPort, host: Call, now: 
       )
       .then((rows) => {
         running = undefined;
+        failed = rows ? undefined : now();
         return rows ? keep(rows) : undefined;
       });
     running = reading;

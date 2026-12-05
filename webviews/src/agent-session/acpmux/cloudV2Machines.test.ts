@@ -93,6 +93,12 @@ test("the machine list is the bridge's machines in the app's reply shape, read o
 test("a bridge that says nothing leaves the app's own list", async () => {
   const p = page(undefined);
   expect(await p.call("cloudMachine.list", {})).toMatchObject({ signedIn: false, machines: [{ id: "v1" }] });
+  // It is not asked again at once: each ask starts a chat of the bridge and waits for its word.
+  await p.call("cloudMachine.list", { fresh: true });
+  expect(p.reads()).toBe(1);
+  p.tick(61_000);
+  await p.call("cloudMachine.list", {});
+  expect(p.reads()).toBe(2);
 });
 
 test("Resume, Pause and Delete of a v2 machine ask the bridge; Delete asks the person first; another machine's are the app's", async () => {
