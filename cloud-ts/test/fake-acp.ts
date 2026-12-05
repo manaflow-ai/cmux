@@ -230,6 +230,9 @@ async function handle(m: any): Promise<unknown> {
       };
     case "session/new": {
       out({ jsonrpc: "2.0", method: "auth/status_update", params: { state: "authenticated", accounts: [{ label: "Fake", email: "nobody@example.com" }] } });
+      // A session's own env, as claude-agent-acp takes it: logged by name, so a test sees that it arrived.
+      const own = (p._meta as { claudeCode?: { options?: { env?: Record<string, string> } } } | undefined)?.claudeCode?.options?.env;
+      if (own && process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, `session-env ${process.pid} ${Object.keys(own).sort().join(",")}\n`);
       const s = open(`fake-${process.pid}-${sessions.size + 1}`, p.cwd);
       return { sessionId: s.id, ...describe(s.settings) };
     }
