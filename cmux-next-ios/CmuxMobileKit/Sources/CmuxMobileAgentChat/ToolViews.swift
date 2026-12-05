@@ -581,7 +581,7 @@ struct NoticeLine: View {
             if let symbol = notice.symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(notice.isFailure ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
                     .frame(width: 18)
             }
             Text(notice.text)

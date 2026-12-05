@@ -32,6 +32,10 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     /// none to hold them (a permission policy the harness can't keep, logged as the chat
     /// started): drawn above the prompt, where the Mac's transcript has them.
     public var leadNotices: [AgentNotice] = []
+    /// Notes acpmux wrote after the turn ended and before the next began (a compaction the prompt
+    /// cache timer ran while the chat sat idle, a host's line): drawn under the turn's footer,
+    /// outside its "Worked for" fold, where the Mac's transcript has them.
+    public var trailNotices: [AgentNotice] = []
 
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
@@ -1035,6 +1039,17 @@ public final class AgentChatStore {
                 }
                 turn.leadNotices = pendingLeadNotices
                 pendingLeadNotices = []
+                // A compaction still running between turns as the next starts ends unheard (the
+                // Mac's "noted as failed"): its end, if it comes, replaces it.
+                if let previous = turns.indices.last {
+                    for index in turns[previous].trailNotices.indices {
+                        guard case .compaction(var compaction) = turns[previous].trailNotices[index].kind,
+                              compaction.state == .running else { continue }
+                        compaction.state = .failed
+                        compaction.inferred = true
+                        turns[previous].trailNotices[index].kind = .compaction(compaction)
+                    }
+                }
                 turns.append(turn)
             }
             // The turn holds them now.
@@ -2016,31 +2031,53 @@ public final class AgentChatStore {
             pendingLeadNotices.append(notice)
             return
         }
-        // A record read again (a reattach's overlap) replaces its row.
+        // Where a note already drawn sits: a turn's items or the notes after its end.
+        enum Slot { case item(Int, Int), trail(Int, Int) }
+        func read(_ slot: Slot) -> AgentNotice? {
+            switch slot {
+            case .item(let turn, let index): if case .notice(let row) = turns[turn].items[index] { row } else { nil }
+            case .trail(let turn, let index): turns[turn].trailNotices[index]
+            }
+        }
+        func write(_ slot: Slot, _ row: AgentNotice) {
+            switch slot {
+            case .item(let turn, let index): turns[turn].items[index] = .notice(row)
+            case .trail(let turn, let index): turns[turn].trailNotices[index] = row
+            }
+        }
+        // Only the newest turn's notes and the one before it can still be open; newest first.
+        var slots: [Slot] = []
         for turnIndex in turns.indices.reversed().prefix(2) {
-            if let itemIndex = turns[turnIndex].items.firstIndex(where: { $0.id == "n-\(notice.id)" }) {
-                turns[turnIndex].items[itemIndex] = .notice(notice)
+            slots += turns[turnIndex].trailNotices.indices.reversed().map { Slot.trail(turnIndex, $0) }
+            slots += turns[turnIndex].items.indices.reversed().compactMap { index in
+                if case .notice = turns[turnIndex].items[index] { Slot.item(turnIndex, index) } else { nil }
+            }
+        }
+        // A record read again (a reattach's overlap) replaces its row.
+        if let slot = slots.first(where: { read($0)?.id == notice.id }) {
+            write(slot, notice)
+            return
+        }
+        // One row per compaction (direct.ts): its end, or Claude Code's repeated "compacting",
+        // replaces the newest one still running, or one a turn's end said ended unheard.
+        if case .compaction(let next) = notice.kind {
+            for slot in slots {
+                guard var row = read(slot), case .compaction(let prior) = row.kind else { continue }
+                let open = prior.state == .running || (prior.inferred && next.state != .running)
+                guard open else { break }
+                var merged = next
+                if next.state == .running { merged.reason = next.reason ?? prior.reason }
+                row.kind = .compaction(merged)
+                write(slot, row)
                 return
             }
         }
-        if case .compaction(let next) = notice.kind {
-            // Only the newest turn's notes and the one before it can still be open.
-            search: for turnIndex in turns.indices.reversed().prefix(2) {
-                for itemIndex in turns[turnIndex].items.indices.reversed() {
-                    guard case .notice(var row) = turns[turnIndex].items[itemIndex],
-                          case .compaction(let prior) = row.kind else { continue }
-                    let open = prior.state == .running || (prior.inferred && next.state != .running)
-                    guard open else { break search }
-                    var merged = next
-                    // A running repeat keeps what the row knew (a wrapper's reason).
-                    if next.state == .running { merged.reason = next.reason ?? prior.reason }
-                    row.kind = .compaction(merged)
-                    turns[turnIndex].items[itemIndex] = .notice(row)
-                    return
-                }
-            }
+        // In the running turn where it happened; after an ended turn, under it.
+        if turns[last].status == .running {
+            turns[last].items.append(.notice(notice))
+        } else {
+            turns[last].trailNotices.append(notice)
         }
-        turns[last].items.append(.notice(notice))
     }
 
     private func appendItem(_ item: TurnItem) {

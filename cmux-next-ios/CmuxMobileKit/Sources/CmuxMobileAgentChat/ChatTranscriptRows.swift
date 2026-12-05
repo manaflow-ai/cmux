@@ -465,6 +465,15 @@ final class ChatTranscriptBuilder {
         case .running:
             break
         }
+        // Notes after the turn's end (an idle chat's compaction, a host's line) sit under its
+        // footer; a compaction still running there is the live line, its words and its time.
+        for notice in turn.trailNotices {
+            if case .compaction(let compaction) = notice.kind, compaction.state == .running {
+                add("wn-\(notice.id)", .working(label: AgentNotice.runningText(compaction), since: notice.at))
+            } else {
+                add("n-\(notice.id)", .notice(notice))
+            }
+        }
         rowsMade += rows.count - reused
         return (rows, waits)
     }

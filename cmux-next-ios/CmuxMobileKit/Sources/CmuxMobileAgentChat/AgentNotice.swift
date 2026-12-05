@@ -61,6 +61,13 @@ public struct AgentNotice: Hashable, Sendable, Codable, Identifiable {
         return false
     }
 
+    /// A compaction that failed and said why (or said it failed): the Mac tints its icon red. One
+    /// whose end was never heard claims no failure.
+    public var isFailure: Bool {
+        if case .compaction(let compaction) = kind { return compaction.state == .failed && !(compaction.inferred && compaction.error == nil) }
+        return false
+    }
+
     /// Whether the note stays beside a finished turn's "Worked for" fold (turns.ts `staysOut`): a
     /// move to another harness, a policy the harness cannot keep and a host's line change what the
     /// person should know; a compaction is the turn's own work and folds with it.
