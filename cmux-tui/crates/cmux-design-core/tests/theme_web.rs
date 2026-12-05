@@ -615,7 +615,7 @@ fn every_variable_comes_from_its_token() {
         ("--cmux-on-accent", css(t.on_accent)),
         ("--cmux-lit-glyph", css(t.lit_glyph)),
         ("--cmux-scrim", css(t.scrim)),
-        ("--cmux-menu-clear", vars::menu_clear(&t)),
+        ("--cmux-menu-clear", vars::menu_clear(&t, &r)),
         ("--cmux-sidebar-surface", "transparent".into()),
     ];
     for (name, value) in expect {

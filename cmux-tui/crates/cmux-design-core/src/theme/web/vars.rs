@@ -180,10 +180,10 @@ pub fn chrome_divider(tokens: &WebTokens, resolved: &WebResolved) -> String {
     css(resolved.split_divider.map_or(base, |o| o.line(base)))
 }
 
-/// `WebTheme.menuClear` (WebTheme.swift 599-601): `--cmux-menu-clear`, the menu slice's
-/// `web_clear` to 3 decimals.
-pub fn menu_clear(tokens: &WebTokens) -> String {
-    material::web_clear_css(&tokens.material())
+/// `WebTheme.menuClear` (WebTheme.swift): `--cmux-menu-clear`, the menu slice's `web_clear` over
+/// the popup surface (`--cmux-popup-surface`, what a web menu's glass mixes from) to 3 decimals.
+pub fn menu_clear(tokens: &WebTokens, resolved: &WebResolved) -> String {
+    material::web_clear_css(&tokens.material(), resolved.popup_surface)
 }
 
 /// Adds every entry of `extra` whose name `own` lacks (Swift's `merging(_:) { own, _ in own }`).
@@ -220,7 +220,7 @@ pub fn variables(tokens: &WebTokens, resolved: &WebResolved) -> BTreeMap<String,
         ("--cmux-tooltip-ink", css(resolved.tooltip_ink)),
         ("--cmux-card-tint", css(resolved.card_tint)),
         ("--cmux-card-rim", if lines { css(resolved.card_rim) } else { "transparent".into() }),
-        ("--cmux-menu-clear", menu_clear(tokens)),
+        ("--cmux-menu-clear", menu_clear(tokens, resolved)),
         ("--cmux-text", css(tokens.text_primary)),
         ("--cmux-text-secondary", css(tokens.text_secondary)),
         ("--cmux-text-tertiary", css(tokens.text_tertiary)),

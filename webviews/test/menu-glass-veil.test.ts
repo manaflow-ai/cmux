@@ -8,7 +8,8 @@
 import { expect, test } from "bun:test";
 import { readShippedThemes } from "../dev-server/galleryHost";
 import { themeTokens, webThemePayload } from "../src/gallery/theme/web";
-import { BLACK, composited, contrast, WHITE, withAlpha } from "../src/gallery/theme/tokens";
+import { OPAQUE_OVERLAY_LIFT } from "../src/gallery/theme/overlays";
+import { BLACK, composited, contrast, opaqueOverlayFill, WHITE, withAlpha } from "../src/gallery/theme/tokens";
 
 /** --ds-transient-web-tint light and dark (desktop.css; TransientMaterial.webTint, webTintDark). */
 const LEVEL_TINT = { light: 0.8, dark: 0.72 };
@@ -28,7 +29,8 @@ test("a web menu's own glass keeps the theme's text readable over a white and a 
     const tokens = themeTokens(theme);
     const clear = Number(webThemePayload(tokens).variables["--cmux-menu-clear"] ?? "1");
     const tint = 1 - (1 - (tokens.isDark ? LEVEL_TINT.dark : LEVEL_TINT.light)) * clear;
-    const surface = withAlpha(tokens.surfaceBackground, 1);
+    // The glass mixes from the popup surface (glass.css --glass-float-surface), not the page color.
+    const surface = withAlpha(opaqueOverlayFill(tokens, OPAQUE_OVERLAY_LIFT), 1);
     const text = withAlpha(tokens.textPrimary, 1);
     const wants = Math.min(4.5, contrast(text, surface) - 0.05);
     const capped = clear <= CAP_CLEAR + 0.001;

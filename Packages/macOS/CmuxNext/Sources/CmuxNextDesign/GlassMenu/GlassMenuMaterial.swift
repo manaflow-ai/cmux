@@ -87,11 +87,14 @@ public nonisolated struct GlassMenuMaterial {
     /// native veil's, (1 - ``veil(for:)``) / (1 - ``veil``), and goes down in 0.02 steps, at most to the cap's 1/6, until
     /// the page's own inks read on that glass over a white and a black page: the text at 4.5:1 and the glass secondary
     /// ink (the text at 68%) at 3:1, each plus ``contrastHeadroom``. webviews glass.css lays a menu's own tint at
-    /// 100% - (100% - its level tint) × this; the gallery's port is webviews src/gallery/theme/overlays.ts `menuClear`.
-    public static func webClear(for tokens: ThemeTokens) -> Double {
+    /// 100% - (100% - its level tint) × this, mixed from the popup surface `popupSurface` (`--cmux-popup-surface`,
+    /// ``ThemeTokens/opaqueOverlayFill(lift:)``: glass.css `--glass-float-surface`), so the glass is fit against that
+    /// surface; the gallery's port is webviews src/gallery/theme/overlays.ts `menuClear`, the Rust one cmux-design-core
+    /// `web_clear`.
+    public static func webClear(for tokens: ThemeTokens, popupSurface: ThemeRGB) -> Double {
         let material = TransientMaterial.standard
         let base = (tokens.isDark ? material.webTintDark : material.webTint) / 100
-        let surface = tokens.surfaceBackground.withAlpha(1)
+        let surface = popupSurface.withAlpha(1)
         let primary = tokens.textPrimary.withAlpha(1)
         let wants = min(4.5 + contrastHeadroom, primary.contrast(with: surface) - 0.05)
         let floor = (1 - Double(maximumVeil)) / (1 - Double(veil))

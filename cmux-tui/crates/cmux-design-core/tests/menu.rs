@@ -571,8 +571,8 @@ fn a_veil_never_passes_the_cap() {
     let veil = material::veil_for(&dense);
     assert!((veil - 0.9).abs() < 1e-12, "{veil}");
     // Its web clear drops to the floor, (1 - 0.9) / (1 - 0.4), to 3 decimals.
-    assert_eq!(material::web_clear(&dense), 0.167);
-    assert_eq!(material::web_clear_css(&dense), "0.167");
+    assert_eq!(material::web_clear(&dense, dense.surface_background), 0.167);
+    assert_eq!(material::web_clear_css(&dense, dense.surface_background), "0.167");
 }
 
 /// Pins of today's veil and web clear for a dark and a light theme (the Swift loop, step for step).
@@ -591,10 +591,25 @@ fn the_veil_and_web_clear_pins() {
             "{veil}"
         );
     }
-    let clear = op("webClear", json!({"tokens": dark}));
+    let lifted = ThemeRgb::hex(0x3E3E3E, 1.0);
+    let clear = op("webClear", json!({"tokens": dark, "popupSurface": lifted}));
     let value = clear["value"].as_f64().unwrap();
     assert_eq!(clear["css"], json!(format!("{value:.3}")));
     assert!((0.166..=1.0 + 1e-9).contains(&value));
+    assert_eq!(value, material::web_clear(&dark, lifted));
+}
+
+/// A web menu's glass mixes from the popup surface (glass.css --glass-float-surface), lifted off the page
+/// so the menu reads apart from the window it floats over; the clear is fit against that surface, so a
+/// dark theme's lighter popup surface lets less through over a white page than its page color would.
+#[test]
+fn the_web_clear_is_fit_against_the_popup_surface() {
+    // Atom One Dark: its page color keeps the shared veil; its lifted popup surface over white does not.
+    let dark = tokens(0x21252B, 0x21252B, 0xABB2BF, 0x989EAA, (0x21252B, 0.4), true);
+    let page = material::web_clear(&dark, dark.surface_background);
+    let lifted = dark.surface_background.mixed(dark.text_primary, 0.14);
+    let fit = material::web_clear(&dark, lifted);
+    assert!(fit < page, "lifted {fit} vs page {page}");
 }
 
 #[test]

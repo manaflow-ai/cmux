@@ -81,11 +81,12 @@ pub fn veil_for(tokens: &MaterialTokens) -> f64 {
     share
 }
 
-/// `webClear(for:)`: the share of a web menu's own glass `tokens` keep (WebTheme's
-/// `--cmux-menu-clear`), rounded to 3 decimals.
-pub fn web_clear(tokens: &MaterialTokens) -> f64 {
+/// `webClear(for:popupSurface:)`: the share of a web menu's own glass `tokens` keep (WebTheme's
+/// `--cmux-menu-clear`), rounded to 3 decimals. The glass mixes from `popup_surface` (the popup
+/// surface, `--cmux-popup-surface`; glass.css `--glass-float-surface`), so it is fit against that.
+pub fn web_clear(tokens: &MaterialTokens, popup_surface: ThemeRgb) -> f64 {
     let base = (if tokens.is_dark { WEB_TINT_DARK } else { WEB_TINT }) / 100.0;
-    let surface = tokens.surface_background.with_alpha(1.0);
+    let surface = popup_surface.with_alpha(1.0);
     let primary = tokens.text_primary.with_alpha(1.0);
     let wants = (4.5 + CONTRAST_HEADROOM).min(primary.contrast(surface) - 0.05);
     let floor = (1.0 - MAXIMUM_VEIL) / (1.0 - veil());
@@ -105,8 +106,8 @@ pub fn web_clear(tokens: &MaterialTokens) -> f64 {
 }
 
 /// WebTheme's `--cmux-menu-clear` string: ``web_clear`` to 3 decimals (`%.3f`).
-pub fn web_clear_css(tokens: &MaterialTokens) -> String {
-    format!("{:.3}", web_clear(tokens))
+pub fn web_clear_css(tokens: &MaterialTokens, popup_surface: ThemeRgb) -> String {
+    format!("{:.3}", web_clear(tokens, popup_surface))
 }
 
 /// `webSecondaryInk(for:)`: the glass secondary ink's share of the text (WebTheme's
