@@ -29,7 +29,8 @@ impl Mux {
 
     /// Keep the agent session terminal `terminal_id` runs in its relaunch
     /// record (an L2 respawn resumes it), from its agent hooks: a session id
-    /// the hook named with its harness, forgotten when the session ends. At
+    /// the hook named with its harness, forgotten when that session ends (the
+    /// end of another one, an agent it ran in the tab, leaves it). At
     /// a session start (`job`: the terminal's foreground job then) it also
     /// keeps how the agent's CLI was started: its flags and account
     /// directory. A session of a non-interactive run (`claude -p`, `codex
@@ -62,10 +63,14 @@ impl Mux {
             (None, true) => AgentStart::NonInteractive,
             (None, false) => AgentStart::Unknown,
         };
+        let ended_session = harness.as_deref().zip(session_id).filter(|_| ended);
         let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Err(error) =
-            registry.record_terminal_relaunch_agent(terminal_id.as_str(), agent, start)
-        {
+        if let Err(error) = registry.record_terminal_relaunch_agent(
+            terminal_id.as_str(),
+            agent,
+            start,
+            ended_session,
+        ) {
             eprintln!("cmux-tui: terminal {terminal_id} relaunch agent failed: {error:#}");
         }
     }

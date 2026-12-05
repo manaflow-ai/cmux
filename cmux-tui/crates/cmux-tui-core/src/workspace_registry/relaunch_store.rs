@@ -429,12 +429,42 @@ impl WorkspaceRegistry {
     /// one, what is already stored for the same session is kept: its launch,
     /// or that it is a non-interactive run (`AgentStart::NonInteractive`),
     /// which no respawn resumes. An id that is not resumable is never stored.
+    ///
+    /// The record belongs to the session the tab itself runs: an agent that
+    /// session runs as a tool in the same tab (agy running `claude -p`) gets
+    /// the tab's terminal id too, and its hooks report here. So the end of
+    /// another session (`ended` names the one that ended) leaves the record,
+    /// and another session whose CLI was not read as the tab's foreground job
+    /// (no `AgentStart::Launch`) never replaces an interactive session the tab
+    /// started (one stored with its launch).
     pub(crate) fn record_terminal_relaunch_agent(
         &mut self,
         terminal_public_id: &str,
         agent: Option<(&str, &str)>,
         start: AgentStart<'_>,
+        ended: Option<(&str, &str)>,
     ) -> anyhow::Result<()> {
+        if let Some(current) = self
+            .stored_agent(terminal_public_id)
+            .ok()
+            .flatten()
+            .filter(|current| current[NON_INTERACTIVE] != true)
+        {
+            let names = |harness: &str, session_id: &str| {
+                current["harness"] == harness && current["session_id"] == session_id
+            };
+            let nested = match agent {
+                None => ended.is_some_and(|(harness, session_id)| !names(harness, session_id)),
+                Some((harness, session_id)) => {
+                    !names(harness, session_id)
+                        && current.get("args").is_some()
+                        && !matches!(start, AgentStart::Launch(_))
+                }
+            };
+            if nested {
+                return Ok(());
+            }
+        }
         let agent = match agent {
             Some((harness, session_id)) if resumable_session_id(session_id) => {
                 // A failed lookup costs only what was stored, never the agent record.
@@ -510,6 +540,13 @@ impl WorkspaceRegistry {
         harness: &str,
         session_id: &str,
     ) -> anyhow::Result<Option<Value>> {
+        let stored = self.stored_agent(terminal_public_id)?;
+        Ok(stored.filter(|agent| agent["harness"] == harness && agent["session_id"] == session_id))
+    }
+
+    /// The agent record stored for terminal `terminal_public_id`, whatever
+    /// session it names.
+    fn stored_agent(&self, terminal_public_id: &str) -> anyhow::Result<Option<Value>> {
         let stored = self
             .connection
             .get()
@@ -523,7 +560,7 @@ impl WorkspaceRegistry {
             .optional()?
             .flatten()
             .and_then(|agent| serde_json::from_str::<Value>(&agent).ok());
-        Ok(stored.filter(|agent| agent["harness"] == harness && agent["session_id"] == session_id))
+        Ok(stored)
     }
 }
 
