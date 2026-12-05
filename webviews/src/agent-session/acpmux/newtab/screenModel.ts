@@ -504,11 +504,13 @@ function matches(query: string, omnibar: OmnibarContext): ScreenRow[] {
   // again on the next key instead of made again.
   const navigable: OmnibarContext = {
     ...EMPTY_OMNIBAR,
-    tabs: foldedTexts(omnibar.tabs, "navigable", (tabs) =>
+    tabs: foldedTexts(omnibar.tabs, "navigableTabs", (tabs) =>
       tabs.filter((tab) => !blankPage(tab.title) && !blankPage(tab.detail)),
     ),
     workspaces: omnibar.workspaces,
-    history: foldedTexts(omnibar.history, "navigable", (history) => history.filter((entry) => !blankPage(entry.url))),
+    history: foldedTexts(omnibar.history, "navigableHistory", (history) =>
+      history.filter((entry) => !blankPage(entry.url)),
+    ),
   };
   return omnibarRows(query, "browser", navigable)
     .filter((row) => query.length >= SUBSTRING_MATCH_LENGTH || matchScore(query, ...matchTexts(row)) >= 2)

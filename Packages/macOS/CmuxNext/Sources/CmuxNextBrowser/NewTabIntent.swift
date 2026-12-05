@@ -79,8 +79,9 @@ public nonisolated enum NewTabIntent: Equatable, Sendable {
     /// `file` URL's path) with a sentence after its first space, which is a
     /// prompt, never the sentence URL-encoded into one address (user
     /// 2026-12-04). What follows the space is more of the name when it is one
-    /// word (`https://example.com/a path`), holds a later folder (`~/My Folder/x`), only words that start with a capital
-    /// or digit (`Application Support`), or ends in a file extension; a flag,
+    /// word (`https://example.com/a path`), holds a later folder
+    /// (`~/My Folder/x`), only words that start with a capital or digit
+    /// (`Application Support`), or ends in a file extension; a flag,
     /// a shell operator or a sentence word makes it prose. `newTabIntent.ts`
     /// `proseAfterAddress` is the same rule.
     public static func proseAfterAddress(_ input: String) -> Bool {

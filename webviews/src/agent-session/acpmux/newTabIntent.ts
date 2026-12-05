@@ -206,8 +206,9 @@ function spacedPath(text: string): string | undefined {
 /// Whether `text` is an address (a path, an `http(s)` or `file` URL) with a sentence after it:
 /// `~/.local/bin/yab help me get rid of all but the first space`, `https://github.com/a/b fix this`.
 /// Its first space starts the sentence unless what follows reads as more of a name: one word
-/// (`https://example.com/a path`), a later folder (`~/My Folder/x`), words that each start with a capital or digit (`Application Support`), or a
-/// file name with an extension and no sentence word (`CleanShot 2026-12-04 at 10.03.01 PM.mp4`). A
+/// (`https://example.com/a path`), a later folder (`~/My Folder/x`), words that each start with a
+/// capital or digit (`Application Support`), or a file name with an extension and no sentence word
+/// (`CleanShot 2026-12-04 at 10.03.01 PM.mp4`). A
 /// flag (`--help`), a shell operator (`|`, `>`) or a sentence word (`fix the build`) after the space is
 /// never a name.
 export function proseAfterAddress(text: string): boolean {

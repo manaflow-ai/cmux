@@ -300,7 +300,8 @@ export function omnibarRows(query: string, kind: TabKind, context: OmnibarContex
   const scored: { row: OmnibarRow; score: number }[] = [];
   const score = <T,>(list: readonly T[], make: (item: T) => OmnibarRow) => {
     if (!list.length) return;
-    const folded = foldedTexts(list, "omnibarRows", (items) =>
+    // The shape names the source too: one array passed as two sources folds once for each.
+    const folded = foldedTexts(list, `omnibarRows:${make(list[0]!).type}`, (items) =>
       items.map((item) => rowTexts(make(item)).map((value) => value?.toLowerCase())),
     );
     list.forEach((item, index) => {
