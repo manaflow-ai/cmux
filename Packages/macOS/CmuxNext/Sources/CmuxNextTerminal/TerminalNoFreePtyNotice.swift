@@ -8,8 +8,8 @@ struct PtyTableUsage: Equatable {
     var open: Int
     var limit: Int
 
-    /// This Mac's table now; nil when either part cannot be read.
-    static func read() -> PtyTableUsage? {
+    /// This Mac's table now; nil when either part cannot be read. Off the main actor: it lists `/dev`.
+    @concurrent nonisolated static func read() async -> PtyTableUsage? {
         var limit: Int32 = 0
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.tty.ptmx_max", &limit, &size, nil, 0) == 0, limit > 0,
@@ -116,7 +116,8 @@ final class TerminalNoFreePtyNotice: NSView {
 }
 
 /// The no-free-PTY notice of one terminal host: built the first time its shell finds no free PTY, with this Mac's
-/// table read when the notice appears and when cmux's count changes, not on every status update (it lists `/dev`).
+/// table read off the main actor when the notice appears and when cmux's count changes, not on every status update
+/// (it lists `/dev`). The notice shows at once; the table's line joins it when the read returns.
 @MainActor
 final class TerminalNoFreePtyChrome {
     private(set) var notice: TerminalNoFreePtyNotice?
@@ -124,6 +125,8 @@ final class TerminalNoFreePtyChrome {
     private(set) var cmuxTerminals: Int?
     private var table: PtyTableUsage?
     private var tableCount: Int?
+    /// The table read in flight; a newer one or a hidden notice cancels it.
+    private var tableRead: Task<Void, Never>?
 
     var isShown: Bool { notice?.isHidden == false }
     var shownText: String? { isShown ? notice?.shownText : nil }
@@ -141,6 +144,7 @@ final class TerminalNoFreePtyChrome {
     func sync(showing: Bool, install: (NSView) -> Void) -> Bool {
         guard showing else {
             guard let notice, !notice.isHidden else { return false }
+            tableRead?.cancel()
             notice.isHidden = true
             return true
         }
@@ -153,8 +157,17 @@ final class TerminalNoFreePtyChrome {
         // The table is this Mac's: read only for a terminal of this Mac (the App sets the count for those only).
         let local = cmuxTerminals != nil
         if notice.isHidden || tableCount != cmuxTerminals {
-            table = local ? PtyTableUsage.read() : nil
             tableCount = cmuxTerminals
+            tableRead?.cancel()
+            if !local { table = nil }
+            tableRead = local ? Task { [weak self] in
+                let read = await PtyTableUsage.read()
+                guard !Task.isCancelled, let self, let notice = self.notice, !notice.isHidden else { return }
+                self.table = read
+                if notice.show(local: true, usage: read, cmuxTerminals: self.cmuxTerminals) {
+                    notice.superview?.needsLayout = true
+                }
+            } : nil
         }
         return notice.show(local: local, usage: table, cmuxTerminals: cmuxTerminals)
     }
