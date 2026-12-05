@@ -456,6 +456,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // landing moved the page's content under the finished zoom.
             zoomDriver.onHeadingToPage = { chrome.expand(tap: true, theme) }
         }
+        // Both closures hold this screen, and with it the `@State` that holds the driver: kept
+        // past the screen, the driver, this screen's state (the dock's stills, its cards) and the
+        // source would never be freed. Set again when the screen comes back.
+        .onDisappear {
+            zoomDriver.onSettle = nil
+            zoomDriver.onHeadingToPage = nil
+        }
         #if DEBUG
         // Screenshot harness: use the same action and menu as a toolbar tap.
         // The single delay is bounded and cancelled when this screen disappears.
@@ -474,7 +481,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if phase == .page || phase == .overview { newTabZoomID = nil }
             if phase != .overview { activeChangedOnGrid = false }
         }
-        .onAppear { cardSwipes.isListed = { id in source.tabs.contains { $0.id == id } } }
+        // The source, not `self` (which holds `cardSwipes` through its `@State`: a cycle).
+        .onAppear { cardSwipes.isListed = { [source] id in source.tabs.contains { $0.id == id } } }
         // The pages beside the active one mount once the opened page has settled, one per frame
         // (`StripNeighbourWake`), and again each time the page comes back from the grid.
         .task(id: livePagesOn) {

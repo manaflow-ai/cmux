@@ -171,6 +171,10 @@ public struct WorkspaceScreen: View {
                         }
                     }
                 } else {
+                    // The action, not `self`: the source keeps `exit`, and a closure holding this
+                    // screen holds its `holder`, which holds the source: the closed page's
+                    // source, its tabs and their views were never freed.
+                    let dismiss = dismiss
                     source.exit = { dismiss() }
                     source.listBeside = nil
                 }
