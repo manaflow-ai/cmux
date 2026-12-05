@@ -638,9 +638,22 @@ def kill_failure(code: int, out: str, err: str) -> dict:
             "raw": {"exit": code, "stdout": raw_output(out), "stderr": raw_output(err)}}
 
 
+# A kill the app refuses only because the machine is between states ("This machine is resuming. Try again once it is
+# running.", CloudStrings.machineChanging) is asked again until KILL_WAIT_S has passed: staging run 46680357562 left
+# its machine because both kills came while it resumed. Any other refusal is retried once, at once.
+KILL_WAIT_S = 240
+KILL_TRIES = 12
+KILL_BUSY = re.compile(r"Try again once|is resuming|is pausing|machine\.busy", re.IGNORECASE)
+
+
+def kill_busy(out: str, err: str) -> bool:
+    return bool(KILL_BUSY.search(f"{out}\n{err}"))
+
+
 def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = False) -> bool:
     """Kill MACHINE (a destructive verb needs --confirm from a script). A failed kill reads one
-    bounded status snapshot and retries once; only the safe status/error summary and the redacted
+    bounded status snapshot and retries; while the refusal says the machine is changing state it
+    waits and asks again, within KILL_WAIT_S. Only the safe status/error summary and the redacted
     raw output are kept."""
     code_k, out_k, err_k = kill_command(machine, cleanup=cleanup)
     if code_k == 0:
@@ -655,12 +668,25 @@ def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = F
         extra["status_after_failure"] = {"exit": status_code, **status_summary,
                                          **({"error": status_detail} if status_detail else {})}
     record("cloud kill-machine", code_k, "", failed["stderr"], raw=failed["raw"], **extra)
-    code_retry, out_retry, err_retry = kill_command(machine, cleanup=cleanup)
-    if code_retry == 0:
-        record("cloud kill-machine retry", code_retry, "", "")
-        return True
-    failed = kill_failure(code_retry, out_retry, err_retry)
-    record("cloud kill-machine retry", code_retry, "", failed["stderr"], raw=failed["raw"])
+    busy = kill_busy(out_k, err_k)
+    deadline = time.monotonic() + KILL_WAIT_S
+    delay = 5.0
+    for attempt in range(1, KILL_TRIES + 1):
+        waited = 0.0
+        if busy:
+            waited = max(0.0, min(delay, deadline - time.monotonic()))
+            time.sleep(waited)
+            delay = min(delay * 2, 30.0)
+        code_retry, out_retry, err_retry = kill_command(machine, cleanup=cleanup)
+        if code_retry == 0:
+            record("cloud kill-machine retry", code_retry, "", "", attempt=attempt, waited_s=round(waited, 1))
+            return True
+        failed = kill_failure(code_retry, out_retry, err_retry)
+        record("cloud kill-machine retry", code_retry, "", failed["stderr"], raw=failed["raw"], attempt=attempt,
+               waited_s=round(waited, 1))
+        busy = kill_busy(out_retry, err_retry)
+        if not busy or time.monotonic() >= deadline:
+            return False
     return False
 
 
@@ -941,7 +967,7 @@ launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.
 if (not claude_chat(args.agent) and not args.cleanup_machine and not args.cleanup_tag
         and not args.paused_capture):
-    CODEX_IMPORT = codex_chatgpt_import.Import()
+    CODEX_IMPORT = codex_chatgpt_import.Import(config_file=CONFIG_FILE)
     started = time.monotonic()
     imported = CODEX_IMPORT.prepare(Path(args.app).resolve(), CODEX_AUTH)
     record("import codex chatgpt connection", 1 if imported.get("error") else 0, "", imported.get("error", ""),

@@ -22,7 +22,10 @@ such variable to the acpmux it starts (AcpmuxEnvironment.childEnvironment keeps 
    the home over and reads the stored connection.
 
 The app is then launched with ACPMUX_HOME set to the home; the import also writes the connection's route beside the
-user's cmux config (`routes/chatgpt.toml`); `clear` removes it when it was not there before, and the home with it.
+cmux config the app reads (`routes/chatgpt.toml`): the run's CMUX_NEXT_CONFIG_FILE when it passes one, so the import
+daemon is given that same file (acpmux routes.rs `places` puts routes beside it; a route left in ~/.config/cmux/routes
+is one the app's daemon never reads, and its Cloud start refused "No Cloud connection serves codex", staging run
+15507705568); `clear` removes it when it was not there before, and the home with it.
 The daemon's first refresh rotates the refresh token, so the stored secret can go stale for later jobs, as it already
 does for the journey's Codex row (hq#15720).
 
@@ -55,8 +58,13 @@ def bundled_acpmux(bundle: Path) -> Path:
     return Path(override) if override else bundle / "Contents" / "Resources" / "bin" / "acpmux"
 
 
-def route_file(home: Path, name: str = ROUTE_NAME) -> Path:
-    return home / ".config" / "cmux" / "routes" / name
+def routes_dir(home: Path, config_file: Path | None = None) -> Path:
+    """Where acpmux keeps routes: beside the cmux config it reads (CMUX_NEXT_CONFIG_FILE when set)."""
+    return config_file.parent / "routes" if config_file else home / ".config" / "cmux" / "routes"
+
+
+def route_file(home: Path, name: str = ROUTE_NAME, config_file: Path | None = None) -> Path:
+    return routes_dir(home, config_file) / name
 
 
 # The connection fields a failed Cloud start's evidence keeps from the app's own daemon: no email, label or token.
@@ -66,11 +74,14 @@ LOG_WORDS = ("chatgpt", "refresh", "keychain", "codex", "sign")
 LOG_KEEP = 20
 
 
-def daemon_env(acp_home: Path, sock: Path, user_home: Path) -> dict[str, str]:
-    """The import daemon's environment: the user's basics, its own home and socket, and the switch. No inherited
-    CMUX_ or ACPMUX_ variable reaches it."""
+def daemon_env(acp_home: Path, sock: Path, user_home: Path, config_file: Path | None = None) -> dict[str, str]:
+    """The import daemon's environment: the user's basics, its own home and socket, the switch, and the cmux config
+    the app will read (so the route lands where the app's daemon looks). No inherited CMUX_ or ACPMUX_ variable
+    reaches it."""
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "USER", "LOGNAME", "SHELL", "TMPDIR")}
     env.update(HOME=str(user_home), ACPMUX_HOME=str(acp_home), ACPMUX_SOCKET=str(sock), **{SWITCH: "1"})
+    if config_file:
+        env["CMUX_NEXT_CONFIG_FILE"] = str(config_file)
     return env
 
 
@@ -117,11 +128,13 @@ class Import:
     """One run's import: `prepare` before the app launches, `clear` after it quits."""
 
     def __init__(self, popen=subprocess.Popen, clock=time.monotonic, sleep=time.sleep, call=rpc, run=subprocess.run,
-                 user_home: Path | None = None, tmp_root: str = "/tmp"):
+                 user_home: Path | None = None, tmp_root: str = "/tmp", config_file: Path | None = None):
         self.popen, self.clock, self.sleep, self.call, self.run = popen, clock, sleep, call, run
         self.exe: Path | None = None
         self.user_home = user_home or Path.home()
         self.tmp_root = tmp_root
+        # The cmux config the app is launched with (CMUX_NEXT_CONFIG_FILE); None for the default one.
+        self.config_file = Path(config_file) if config_file else None
         self.home: Path | None = None
         self.route_existed = True
         # The route names present before the import: the import may write `chatgpt-N.toml` when `chatgpt` is taken
@@ -140,8 +153,8 @@ class Import:
         if not os.access(exe, os.X_OK):
             return self._fail("codex.import_input", f"no executable acpmux at {exe}")
         self.exe = exe
-        self.route_existed = route_file(self.user_home).exists()
-        routes = route_file(self.user_home).parent
+        self.route_existed = route_file(self.user_home, config_file=self.config_file).exists()
+        routes = routes_dir(self.user_home, self.config_file)
         self.routes_before = {p.name for p in routes.glob("*.toml")} if routes.is_dir() else set()
         self.home = Path(tempfile.mkdtemp(prefix="ccp-acp-", dir=self.tmp_root))
         os.chmod(self.home, 0o700)
@@ -154,7 +167,7 @@ class Import:
         try:
             try:
                 with (self.home / "import-daemon.log").open("wb") as log:  # the child keeps its own copy of the fd
-                    proc = self.popen([str(exe), "daemon", "run"], env=daemon_env(self.home, sock, self.user_home),
+                    proc = self.popen([str(exe), "daemon", "run"], env=daemon_env(self.home, sock, self.user_home, self.config_file),
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
                                       start_new_session=True)
             except OSError as err:
@@ -256,6 +269,8 @@ class Import:
         if self.home is not None and self.exe is not None:
             env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "USER", "LOGNAME")}
             env.update(HOME=str(self.user_home), ACPMUX_HOME=str(self.home))
+            if self.config_file:
+                env["CMUX_NEXT_CONFIG_FILE"] = str(self.config_file)
             try:
                 self.run([str(self.exe), "daemon", "shutdown"], env=env, capture_output=True, timeout=30)
             except (OSError, subprocess.TimeoutExpired):
@@ -263,7 +278,7 @@ class Import:
         name = self.route_name()
         if name not in self.routes_before and not (name == ROUTE_NAME and self.route_existed):
             try:
-                route_file(self.user_home, name).unlink(missing_ok=True)
+                route_file(self.user_home, name, self.config_file).unlink(missing_ok=True)
             except OSError as err:
                 left.append(f"route {name}: {err}")
         if self.home is not None:
