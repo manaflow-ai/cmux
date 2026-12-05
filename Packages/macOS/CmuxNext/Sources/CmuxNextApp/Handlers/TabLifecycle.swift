@@ -83,7 +83,7 @@ enum TabLifecycle {
             let homePlacement = target.map { HomeDockOpens.opensBeside($0.pane, services: ctx.services) } ?? false
             let placed = target.flatMap { HomeDockOpens.placing($0.pane, services: ctx.services, focus: true,
                                                                 then: NewTabSlot.placing(target === controller ? slot : nil, services: ctx.services, then: nil)) }
-            if let cloud, let target { cloud.openTerminal(in: target.pane, placed: placed, services: ctx.services); return }
+            if let cloud, let target { cloud.openTerminal(in: target.pane, placed: placed, placementOwner: homePlacement, services: ctx.services); return }
             target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: true, daemonResolvesCwd: target !== controller,
                                    placementOwner: homePlacement, then: placed)
             return
