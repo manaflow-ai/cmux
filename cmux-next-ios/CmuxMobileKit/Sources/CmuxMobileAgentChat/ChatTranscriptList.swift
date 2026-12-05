@@ -275,7 +275,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// The revision and disclosures of row `id` as laid out now (its cell is configured with them).
     func shownState(of id: String) -> ChatRowAttributes.Shown? {
         guard let row = index[id], row < items.count else { return nil }
-        return .init(revision: items[row].revision, fold: items[row].fold)
+        return .init(id: id, revision: items[row].revision, fold: items[row].fold)
     }
 
     override var collectionViewContentSize: CGSize { CGSize(width: boundsWidth, height: contentHeight) }
@@ -347,6 +347,14 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         guard row < items.count else { return false }
         guard !holdsHeights else { return false }
         let item = items[row]
+        // A cell that draws another row: while rows go in above (an older page), a cell on screen
+        // is asked for its size under the place it had before, which is another row's now. Taken,
+        // its height resized that row, and the row's own cell resized it back a pass later: a page
+        // landing under a fling moved the screen by up to 130 pt (the scroll bench, 2026-12-05).
+        if let drawn = (preferred as? ChatRowAttributes)?.shown, drawn.id != item.id {
+            ChatPerfSignal.count("chat.sizedForOtherRow")
+            return false
+        }
         measurements += 1
         // Only a measurement of what the row shows now is kept as its height for that state. A
         // cell configured with another state (the layout pass between installing a row's new state
@@ -410,6 +418,8 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
 /// measured (`ChatTranscriptLayout.shouldInvalidateLayout(forPreferredLayoutAttributes:)`).
 final class ChatRowAttributes: UICollectionViewLayoutAttributes {
     struct Shown: Equatable {
+        /// The row the cell draws.
+        var id: String
         var revision: Int
         var fold: Int
     }
