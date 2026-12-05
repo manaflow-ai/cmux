@@ -10,6 +10,8 @@ import Testing
 @MainActor @Suite(.serialized) struct MacFolderBrowsingTests {
     let mac = "mac-a"
 
+    /// `MacFolderBrowsing` holds its backend weakly (as `WorkspaceCreation` owns both), so each
+    /// test keeps the returned backend alive for its whole body.
     func setUp() -> (MacFolderBrowsing, MockWorkspaceCreationBackend, MacFolderAccess) {
         let name = "mac-folder-browsing-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -23,7 +25,8 @@ import Testing
     }
 
     @Test func theFirstBrowseAsksAndAllowOpensTheBrowser() {
-        let (browsing, _, access) = setUp()
+        let (browsing, backend, access) = setUp()
+        defer { withExtendedLifetime(backend) {} }
         #expect(browsing.offersBrowsing(on: mac))
         browsing.browse(macID: mac, macName: "Studio")
         #expect(browsing.asking == MacFolderBrowsing.Ask(macID: mac, macName: "Studio"))
@@ -41,7 +44,8 @@ import Testing
 
     /// SwiftUI may clear the alert's binding before its button runs: the button's own alert still answers.
     @Test func anAnswerAfterTheAlertClosedStillCounts() {
-        let (browsing, _, access) = setUp()
+        let (browsing, backend, access) = setUp()
+        defer { withExtendedLifetime(backend) {} }
         browsing.browse(macID: mac, macName: "Studio")
         let shown = browsing.asking
         browsing.asking = nil
@@ -115,7 +119,8 @@ import Testing
     }
 
     @Test func aMacsRefusalIsInThePersonsWordsWithTheMacsName() async throws {
-        let (browsing, _, access) = setUp()
+        let (browsing, backend, access) = setUp()
+        defer { withExtendedLifetime(backend) {} }
         access.answer(allow: true, for: mac)
         _ = try await browsing.open(on: mac, macName: "Studio")
         do {
