@@ -19,8 +19,8 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     var onFocus: (() -> Void)?
     var onPasteAndGo: (() -> Void)?
     var pasteAndGoTitle: (() -> String?)?
-    /// The address bar's own items at the end of the context menu ("Always
-    /// Show Full URLs", "Manage Search Engines…").
+    /// The address bar's own items in the context menu ("Search Bar Layout",
+    /// "Always Show Full URLs", "Manage Search Engines…"; ``placeOwnRows(_:in:)``).
     var extraMenuItems: (() -> [NSMenuItem])?
     weak var sink: (any OmnibarFieldEditorSink)? {
         didSet { (cell as? AddressFieldCell)?.editor.sink = sink }
@@ -257,12 +257,21 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
             let paste = menu.items.firstIndex { $0.action == #selector(NSText.paste(_:)) }
             menu.insertItem(item, at: paste.map { $0 + 1 } ?? 0)
         }
-        let extras = extraMenuItems?() ?? []
-        if !extras.isEmpty {
-            menu.addItem(.separator())
-            extras.forEach(menu.addItem)
-        }
+        placeOwnRows(extraMenuItems?() ?? [], in: menu)
         return menu
+    }
+
+    /// The bar's own rows as one group right after Cut, Copy and Paste, above the system's writing rows (Lucas
+    /// 2026-12-05: "move this above show writing tools"). A menu with no line after Paste gets them at its end.
+    func placeOwnRows(_ rows: [NSMenuItem], in menu: NSMenu) {
+        guard !rows.isEmpty else { return }
+        let paste = menu.items.firstIndex { $0.action == #selector(NSText.paste(_:)) }
+        guard let paste, let line = menu.items[paste...].firstIndex(where: \.isSeparatorItem) else {
+            menu.addItem(.separator())
+            return rows.forEach(menu.addItem)
+        }
+        let closes = line + 1 < menu.items.count // rows follow: a line after the group
+        for (offset, row) in (rows + (closes ? [.separator()] : [])).enumerated() { menu.insertItem(row, at: line + 1 + offset) }
     }
 
     @objc private func performPasteAndGo(_ sender: Any?) {

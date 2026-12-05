@@ -53,6 +53,20 @@ import Testing
         #expect(written == [.compact, .separate])
     }
 
+    /// The address field's right-click menu takes the row alone: no icon (its own rows show none), the same choices.
+    @Test func theRowAloneHasNoIconAndWritesTheChosenLayout() throws {
+        DesignSettings.shared.browserAddressBarLayout = .compact
+        defer { DesignSettings.shared.browserAddressBarLayout = .separate }
+        var written: [OmnibarPlacement] = []
+        let row = Self.row(written: { written.append($0) }).item(icon: false)
+        #expect(row.title == Self.title && row.image == nil && row.action == nil)
+        let choices = try #require(row.submenu?.items)
+        #expect(choices.map(\.title) == ["Separate", "Compact"] && choices.map(\.state) == [.off, .on])
+        Self.choose(choices[0])
+        #expect(written == [.separate])
+        #expect(AddressBarLayoutMenuRow.item(settings: nil) == nil, "no settings to write: no row")
+    }
+
     @Test func aLayoutAnAdministratorSetTakesNoClick() throws {
         let menu = Self.row(managed: true).add(to: Self.tabBarMenu())
         let choices = try #require(menu.items.first { $0.title == Self.title }?.submenu?.items)
