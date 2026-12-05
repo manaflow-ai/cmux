@@ -22,7 +22,8 @@ final class TerminalSizedForChip: NSView {
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.borderWidth = Metrics.lineWidth(1)
-        label.font = .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
+        // Tabular digits, as classic's size chip: "54×44" keeps its width while the grid changes.
+        label.font = .monospacedDigitSystemFont(ofSize: TypeScale.detail, weight: .regular)
         label.ink = .secondary
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -35,7 +36,7 @@ final class TerminalSizedForChip: NSView {
         stack.spacing = 8
         // Take over sits the same gap from the chip's top, bottom and trailing edges.
         let gap = Self.buttonGap
-        stack.edgeInsets = NSEdgeInsets(top: gap, left: 10, bottom: gap, right: gap)
+        stack.edgeInsets = NSEdgeInsets(top: gap, left: 12, bottom: gap, right: gap)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -45,6 +46,10 @@ final class TerminalSizedForChip: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             heightAnchor.constraint(equalToConstant: TerminalSizedForChipButton.height + gap * 2),
         ])
+        // A soft lift off the terminal, as classic's chip.
+        layer?.shadowOpacity = 0.18
+        layer?.shadowRadius = 3
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
         isHidden = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -81,8 +86,7 @@ final class TerminalSizedForChip: NSView {
 
     override func layout() {
         super.layout()
-        let radii = Self.cornerRadii(paneCornerRadius: Self.paneCornerRadius, chipInset: Metrics.panelInset,
-                                     chipHeight: bounds.height, buttonGap: Self.buttonGap)
+        let radii = Self.cornerRadii(chipHeight: bounds.height, buttonGap: Self.buttonGap)
         if layer?.cornerRadius != radii.chip { layer?.cornerRadius = radii.chip }
         if button.cornerRadius != radii.button { button.cornerRadius = radii.button }
     }
@@ -92,20 +96,11 @@ final class TerminalSizedForChip: NSView {
     /// The gap between Take over and the chip's top, bottom and trailing edges.
     static let buttonGap: CGFloat = 3
 
-    /// The corner of the pane the chip sits in, by the window-concentric rule (a1050): a floating
-    /// pane's card, else the main pane's corner, concentric with the window across its gutter.
-    static var paneCornerRadius: CGFloat {
-        Metrics.floatingPanes ? Metrics.floatingPaneCornerRadius
-            : Metrics.mainPaneCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
-    }
-
-    /// The chip's and Take over's radii, each nested in the corner around it: the chip
-    /// `chipInset` inside a pane corner of `paneCornerRadius` (at most half its height), Take over
-    /// `buttonGap` inside the chip. A 10 pt main pane with a 6 pt inset and a 3 pt gap: 4 and 1.
-    static func cornerRadii(paneCornerRadius: CGFloat, chipInset: CGFloat, chipHeight: CGFloat,
-                            buttonGap: CGFloat) -> (chip: CGFloat, button: CGFloat) {
-        // Each nested radius is the one around it less the gap between them (ConcentricCorners' rule).
-        let chip = max(0, min(paneCornerRadius - chipInset, chipHeight / 2))
+    /// The chip's and Take over's radii: the chip is a pill (half its height, Lawrence, Dec 4: "make this
+    /// look better like how it does in cmux classic (the pill for resize stuff)"), and Take over a pill
+    /// `buttonGap` inside it, so the two stay concentric. A 24 pt chip with a 3 pt gap: 12 and 9.
+    static func cornerRadii(chipHeight: CGFloat, buttonGap: CGFloat) -> (chip: CGFloat, button: CGFloat) {
+        let chip = max(0, chipHeight / 2)
         return (chip, max(0, chip - buttonGap))
     }
 
