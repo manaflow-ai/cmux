@@ -16,6 +16,7 @@ import Testing
 /// is made at the next frame, for the tab that the pane has selected then. These hold it with an empty pool, so each
 /// page here is a cold one:
 ///
+/// - the new tab's cell shows at its key over a pane that still draws, and its page view shows at the next frame;
 /// - a run of keys in one turn makes no page view before a frame and one at the next frame;
 /// - a tab closed before its frame gets no page view;
 /// - a key typed before that frame still waits for the new tab's field;
@@ -105,6 +106,28 @@ struct NewTabPageAtItsFrameTests {
                 print("pages-of-test: NewTabPageAtItsFrameTests \(install): \(pages)")
             }
             try await body(services, window, pane) { pages }
+        }
+    }
+
+    /// Cmd-T with no prewarmed page: the strip shows the new cell at the key, while the pane still draws the tab it
+    /// had (a cold page is made at the next frame); at that frame the pane shows the new tab's page view. No commit
+    /// shows the new cell over an empty pane body.
+    @Test func theNewTabsCellShowsAtTheKeyAndItsPageAtTheNextFrame() async throws {
+        try await Self.withAnEmptyPool("cn-page-at-frame-atomic") { services, _, pane, _ in
+            let strip = pane.view.stripView
+            try #require(strip.window != nil && !strip.isHiddenOrHasHiddenAncestor, "setup: the pane's strip is not shown")
+            try #require(pane.view.hostsContent, "setup: the pane draws no tab before the key")
+            NewTabPage.open(in: pane, seed: nil)
+            let made = try #require(pane.stripModel.selectedID, "the open selected no tab")
+            try #require(services.agentTabs.isNewTabPage(made.rawValue), "the open did not select its New Tab page")
+            #expect(pane.currentTabKey != made.rawValue, "the cold page showed in the key's own turn")
+            #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at the key: \(strip.presentedTabIDs)")
+            #expect(pane.view.hostsContent, "the strip shows the new tab's cell at the key over an empty pane body")
+            await Self.frame(services)
+            #expect(pane.currentTabKey == made.rawValue, "the pane does not show the new tab at its frame")
+            let page = try #require(services.agentTabs.existingView(made.rawValue), "no page view was made for the new tab at its frame")
+            #expect(pane.view.displayedAgentPaneView === page, "the pane's content is not the new tab's page view at its frame")
+            #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
         }
     }
 
