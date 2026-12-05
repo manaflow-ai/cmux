@@ -217,6 +217,34 @@ import UIKit
         String(describing: row.kind).prefix { $0 != "(" }.description
     }
 
+    /// Math is drawn by a web view (`WebMarkdownView`), which a picture cannot draw: a card that
+    /// shows math stays live, and the rasterizer does not try its turns again.
+    @Test func aCardShowingMathStaysLive() async throws {
+        let store = AgentChatStore(source: Source())
+        store.nextFrame = nil
+        store.apply(.batch(Self.prompt("How long is a frame?", "t1", at: 0)
+            + Self.answer("A frame is its header and its payload:\n\n$$n = 9 + len$$\n\nThe header is fixed.", "t1", at: 0)))
+        let feed = AgentCardFeed(store: store)
+        let key = AgentCardRasterKey.current(feed, turns: store.turns, colorScheme: .light, page: Self.page, visibleHeight: Self.page.height,
+                                             topInset: Self.topInset, bottomInset: Self.bottomInset, scale: 1)
+        try #require(key.isDrawable)
+        #expect(!AgentChatPreview.drawsAsStill(store: store, turns: store.turns))
+        let rasterizer = AgentCardRasterizer()
+        rasterizer.want(feed, key)
+        rasterizer.setIdle(true)
+        defer { rasterizer.setIdle(false) }
+        rasterizer.frame()
+        #expect(feed.raster == nil, "no picture: the card draws its math live")
+        #expect(rasterizer.isDone(feed, key), "and is not drawn again for the same turns")
+        #expect(rasterizer.renders == 0)
+
+        // The same chat without math is drawn.
+        let plain = AgentChatStore(source: Source())
+        plain.nextFrame = nil
+        plain.apply(.batch(Self.prompt("How long is a frame?", "t1", at: 0) + Self.answer("Nine bytes and its payload.", "t1", at: 0)))
+        #expect(AgentChatPreview.drawsAsStill(store: plain, turns: plain.turns))
+    }
+
     @Test(arguments: Case.allCases, [ColorScheme.light, .dark])
     func everyRowOfTheCardsPictureDrawsAsItDoesLive(_ scenario: Case, _ colorScheme: ColorScheme) async throws {
         let defaults = UserDefaults.standard

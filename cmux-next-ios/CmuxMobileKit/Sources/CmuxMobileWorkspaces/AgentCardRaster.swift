@@ -147,7 +147,7 @@ final class AgentCardRasterizer: NSObject {
     /// The card wants its picture for `key` (it shows the live preview until then).
     func want(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) {
         lastKey = key
-        if feed.raster?.key == key { return }
+        if feed.raster?.key == key || feed.liveOnly == key { return }
         queue.removeAll { $0.feed === feed }
         guard key.isDrawable else {
             if held?.id == ObjectIdentifier(feed) { held = nil }
@@ -194,7 +194,7 @@ final class AgentCardRasterizer: NSObject {
         }
         guard let (feed, key) = next else { return stop() }
         let id = ObjectIdentifier(feed)
-        guard feed.raster?.key != key, key.isDrawable else {
+        guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable else {
             dequeue(feed)
             if held?.id == id { held = nil }
             return
@@ -214,6 +214,15 @@ final class AgentCardRasterizer: NSObject {
         }
         dequeue(feed)
         held = nil
+        // Rows a picture cannot draw (math is a web view): the card stays live for these turns,
+        // and an older picture does not stand in for them.
+        guard AgentChatPreview.drawsAsStill(store: feed.store, turns: key.turns) else {
+            feed.liveOnly = key
+            feed.raster = nil
+            drawn.removeAll { $0 == id }
+            owners[id] = nil
+            return
+        }
         if let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) {
             feed.raster = (key, image)
             renders += 1
@@ -225,9 +234,9 @@ final class AgentCardRasterizer: NSObject {
         if queue.first?.feed === feed { queue.removeFirst() } else { queue.removeAll { $0.feed === feed } }
     }
 
-    /// Whether `feed` has a picture for `key` (or never can: a running turn).
+    /// Whether `feed` has a picture for `key` (or never can: an image still loading, or math).
     func isDone(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
-        feed.raster?.key == key || !key.isDrawable
+        feed.raster?.key == key || feed.liveOnly == key || !key.isDrawable
     }
 
     private func remember(_ feed: AgentCardFeed) {
@@ -252,9 +261,12 @@ final class AgentCardRasterizer: NSObject {
     }
 
     /// The card's preview as the kit lays it out (full page, top aligned,
-    /// clipped to what the card shows), at the card's pixel resolution.
+    /// clipped to what the card shows), at the card's pixel resolution. Drawn as a still
+    /// (`StillDrawing`): the live card's rows size against the grid's scroll view, as wide as
+    /// the page, and the picture has no container of its own.
     static func render(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> UIImage? {
         let content = AgentChatPreview(store: feed.store, turns: key.turns, topInset: key.topInset, bottomInset: key.bottomInset)
+            .stillDrawing(containerWidth: key.page.width)
             .frame(width: key.page.width, height: key.page.height)
             .frame(width: key.page.width, height: key.visibleHeight, alignment: .top)
             .clipped()
