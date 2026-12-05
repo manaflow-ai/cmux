@@ -138,6 +138,8 @@ struct PagedLabReading {
 
     private func number(_ key: String) -> Double { (values[key] as? NSNumber)?.doubleValue ?? 0 }
 
+    /// The row the list reads as the reader's (nil before the first layout pass reports one).
+    var reading: Int? { (values["reading"] as? NSNumber)?.intValue }
     var edge: String { values["edge"] as? String ?? "" }
     var newer: String { values["newer"] as? String ?? "" }
     var rows: Int { Int(number("rows")) }
