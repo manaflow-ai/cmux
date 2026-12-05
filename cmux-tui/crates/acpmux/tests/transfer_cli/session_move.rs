@@ -46,7 +46,7 @@ if '-O' in args and args[args.index('-O') + 1] == 'forward':
 "#;
 
 /// Stand in only for the SSH operations the CLI needs. No host SSH, credentials or network are
-/// used; the socket symlink reaches the other test daemon's real RPC server.
+/// used. A Unix socket listener forwards to the other test daemon's real RPC server.
 ///
 /// With `link` (the target's WebSocket port, a one-way delay in milliseconds) it also carries the
 /// daemon's own peer link: `ssh -W` is a TCP connection to that port, each chunk held for the
@@ -62,7 +62,7 @@ pub(super) fn fake_ssh(
     std::fs::create_dir(&bin).unwrap();
     let script = format!(
         r#"#!/usr/bin/env python3
-import json, os, pathlib, signal, sys
+import json, os, pathlib, sys
 home = {home}
 socket = {socket}
 link = {link}
@@ -124,9 +124,75 @@ if '-W' in args and link:
 if '-L' in args:
     local, remote = args[args.index('-L') + 1].split(':', 1)
     assert remote == socket
-    os.symlink(socket, local)
-    signal.pause()
-    sys.exit(0)
+    import socket as net, threading, time
+
+    gate = os.environ.get('FAKE_SSH_MOVE_GATE')
+    method = os.environ.get('FAKE_SSH_MOVE_METHOD')
+    at_reply = os.environ.get('FAKE_SSH_MOVE_AT_REPLY') == '1'
+
+    def pause_at_cut():
+        folder = pathlib.Path(gate)
+        # A move can reconnect after the interrupted forward. Hold only the first attempt.
+        try:
+            (folder / 'held').touch(exist_ok=False)
+        except FileExistsError:
+            return False
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                return (folder / 'action').read_text() != 'release'
+            except FileNotFoundError:
+                time.sleep(0.01)
+        return True
+
+    def bridge(client):
+        with client, net.socket(net.AF_UNIX) as peer:
+            seen = set()
+            try:
+                peer.connect(socket)
+            except OSError:
+                return
+
+            def relay(src, dst, request):
+                try:
+                    with src.makefile('rb') as lines:
+                        for line in lines:
+                            message = json.loads(line) if gate else dict()
+                            ident = message.get('id')
+                            if request and message.get('method') == method and gate:
+                                if at_reply:
+                                    seen.add(ident)
+                                elif pause_at_cut():
+                                    src.shutdown(net.SHUT_RDWR)
+                                    dst.shutdown(net.SHUT_RDWR)
+                                    return
+                            if not request and ident in seen and 'method' not in message:
+                                seen.remove(ident)
+                                if pause_at_cut():
+                                    src.shutdown(net.SHUT_RDWR)
+                                    dst.shutdown(net.SHUT_RDWR)
+                                    return
+                            dst.sendall(line)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        dst.shutdown(net.SHUT_WR)
+                    except OSError:
+                        pass
+
+            up = threading.Thread(target=relay, args=(client, peer, True), daemon=True)
+            up.start()
+            relay(peer, client, False)
+            up.join()
+
+    with net.socket(net.AF_UNIX) as listener:
+        listener.bind(local)
+        os.chmod(local, 0o600)
+        listener.listen(64)
+        while True:
+            client, _ = listener.accept()
+            threading.Thread(target=bridge, args=(client,), daemon=True).start()
 if '-W' in args:
     # A daemon's own link to its peer (`peer.rs` `tunnel_argv`): this process's stdin and
     # stdout are the peer's WebSocket port, the one its config names whatever port was asked for.

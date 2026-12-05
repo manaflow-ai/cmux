@@ -374,6 +374,8 @@ mod first_turn_fence;
 mod fork_manifest_e2e;
 #[path = "transfer_cli/host_drain.rs"]
 mod host_drain;
+#[path = "transfer_cli/move_interrupt_matrix.rs"]
+mod move_interrupt_matrix;
 #[path = "transfer_cli/move_matrix.rs"]
 mod move_matrix;
 #[path = "transfer_cli/move_shapes.rs"]
