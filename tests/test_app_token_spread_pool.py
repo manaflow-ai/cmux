@@ -71,6 +71,46 @@ class PoolStep(unittest.TestCase):
             self.assertIn("steps.pool.outputs.token == ''", s[step_id]["if"])
 
 
+GRANTS = ("actions=write checks=write contents=write issues=write pull-requests=write "
+          "organization-self-hosted-runners=write")
+
+
+class BotScope(unittest.TestCase):
+    """cmux-bot is asked only for permissions its installation grants (422 otherwise)."""
+
+    def run_scope(self, **env: str) -> dict:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            out.write_text("")
+            script = Path(d) / "scope.sh"
+            script.write_text(steps()["bot-scope"]["run"])
+            subprocess.run(["bash", "-e", str(script)], check=True, capture_output=True, env={
+                "PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(out), "BOT_GRANTS": GRANTS, **env})
+            return dict(line.split("=", 1) for line in out.read_text().splitlines() if line)
+
+    def test_the_default_grants_match_this_test(self) -> None:
+        doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+        self.assertEqual(doc["inputs"]["bot-grants"]["default"], GRANTS)
+
+    def test_administration_skips_the_bot_mint(self) -> None:
+        got = self.run_scope(P_ADMIN="read", P_RUNNERS="read")
+        self.assertEqual(got, {"fits": "0", "missing": "administration:read"})
+
+    def test_granted_reads_and_writes_mint(self) -> None:
+        for env in ({"P_RUNNERS": "read"}, {"P_ACTIONS": "write", "P_PRS": "read"}, {}):
+            with self.subTest(env=env):
+                self.assertEqual(self.run_scope(**env), {"fits": "1"})
+
+    def test_a_level_above_the_grant_skips(self) -> None:
+        got = self.run_scope(P_CONTENTS="admin")
+        self.assertEqual(got["missing"], "contents:admin")
+
+    def test_the_bot_mint_waits_on_the_scope(self) -> None:
+        s = steps()
+        self.assertIn("steps.bot-scope.outputs.fits == '1'", s["bot"]["if"])
+        self.assertIn("inputs.bot-app-id != ''", s["bot-scope"]["if"])
+
+
 class Callers(unittest.TestCase):
     def test_read_only_spread_callers_pass_the_pool(self) -> None:
         for name, job, step_id in (("ci.yml", "changes", "admitted-read-token"),
