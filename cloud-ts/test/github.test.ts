@@ -45,6 +45,8 @@ function harness(env: Record<string, string | undefined> = ENV) {
       getMachine: (id: string) => machines.get(id),
     },
     sendToMachine: (machineId: string, m: ToMachine) => (sent.push({ machineId, m }), true),
+    routeTag: () => "",
+    waitUntil: () => {},
   } as unknown as FeatureCtx;
   void feature.init!(ctx);
   const routes = feature.routes!(ctx);
