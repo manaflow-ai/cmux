@@ -13,7 +13,9 @@ import type { ClaudeConnectRowProps } from "./claudeConnect";
 export type ModelPickerProps = {
   /// `top`: the harness's own model-menu order; other models fold under More models.
   /// `notInstalled`: a catalog harness missing here; it lists, but its models cannot start.
-  catalog: (AcpmuxSnapshot["catalog"][number] & { top?: readonly string[]; notInstalled?: true })[];
+  /// `mark`: the brand an entry's tab and account corner draw when it is not its id's (a Cloud v2 chat's entry is
+  /// the bridge harness under its agent's mark, cloudV2.ts `cloudV2PickerEntries`).
+  catalog: (AcpmuxSnapshot["catalog"][number] & { top?: readonly string[]; notInstalled?: true; mark?: string })[];
   harness?: string;
   model?: string;
   /** The model the chip names before the session reports one (harness default or last pick); the menu checks it and its level as running. */
