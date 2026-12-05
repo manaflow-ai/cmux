@@ -80,8 +80,10 @@ final class PaletteStylesUITests: XCTestCase {
             // The tab menu's row: tap the active chip, then Command Palette….
             let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
-            let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Command Palette'")).firstMatch
-            if item.waitForExistence(timeout: 4) { item.tap() } else { app.typeKey("p", modifierFlags: [.command, .shift]) }
+            // The menu's row ("Command Palette…"), not the app's hidden zero-size key button
+            // ("Command Palette", PaletteKeys).
+            let item = app.buttons.matching(NSPredicate(format: "label == %@", "Command Palette…")).firstMatch
+            if item.waitForExistence(timeout: 4), item.isHittable { item.tap() } else { app.typeKey("p", modifierFlags: [.command, .shift]) }
         default:
             app.typeKey("p", modifierFlags: [.command, .shift])
         }

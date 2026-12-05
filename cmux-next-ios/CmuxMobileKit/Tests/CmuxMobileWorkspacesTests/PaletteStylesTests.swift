@@ -33,7 +33,11 @@ import Testing
         #expect(typed.contains { $0.id == "tab.ws-web.t-dev" })
         let sections = typed.map(\.section)
         #expect(sections == sections.sorted())
-        #expect(source.paletteRows("", scope: .tabs).allSatisfy { $0.section == .tabs })
+        // Search Tabs… opens on tabs alone, as the sheet's does.
+        source.palette = nil
+        source.openPalette(.tabs)
+        let tabs = source.paletteRows("", scope: .tabs)
+        #expect(!tabs.isEmpty && tabs.allSatisfy { $0.section == .tabs })
     }
 
     /// Suggestions: enabled, never destructive, each once; the new-tab options and Search Tabs are
