@@ -169,7 +169,9 @@ pub fn admit(
         )));
     }
     let mut out = params.clone();
-    out[key] = Value::String(resolved.to_string_lossy().into_owned());
+    if let Some(object) = out.as_object_mut() {
+        object.insert(key.to_owned(), Value::String(resolved.to_string_lossy().into_owned()));
+    }
     Ok(out)
 }
 
