@@ -1076,6 +1076,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1106,6 +1107,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1351,7 +1353,7 @@ export function drawPaneComposer({
               // A held pick of another harness's model (forkHold.ts; Leo 2026-11-06: "it should only
               // need to necessarily fork when you enter a message on that new model"; Leo 2026-11-11:
               // "it should just be able to seamlesly within the same pane do stuff and stop asking so
-              // much bullshit"): this message forks the chat onto that harness and model in this pane and goes to
+              // much nonsense"): this message forks the chat onto that harness and model in this pane and goes to
               // the fork with attachments (`chat.switchModel`). If the fork or send fails, the composer keeps the
               // message and the pick.
               if (snapshot.sessionId && surfaceRef.current !== "quick") {

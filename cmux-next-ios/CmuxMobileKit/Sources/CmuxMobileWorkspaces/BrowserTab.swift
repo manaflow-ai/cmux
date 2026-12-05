@@ -7,8 +7,8 @@ import SwiftUI
 import UIKit
 import WebKit
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxTabsKit
-import class CmuxMobileDesign.TopBarEdgeShelf
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
 /// web view lives as long as the tab, so switching tabs or zooming to the
@@ -543,6 +543,16 @@ struct BrowserPage: UIViewRepresentable {
         context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
         context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
         container.addSubview(context.coordinator.shelf)
+        #if DEBUG
+        // `-cmux-edge-probe`: the page's own back swipe through its history, as
+        // WorkspaceEdgeBackSwipeUITests reads it (`webSwipe*`), and each time the page is put in
+        // a new container (`webAttach`: a move out of the window cancels its gestures).
+        EdgeSwipeProbe.count("webAttach")
+        EdgeSwipeProbe.observeTouches(on: web)
+        for recognizer in web.gestureRecognizers ?? [] where recognizer is UIScreenEdgePanGestureRecognizer {
+            EdgeSwipeProbe.watchStates(recognizer, as: "webSwipe")
+        }
+        #endif
         return container
     }
 

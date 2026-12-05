@@ -101,7 +101,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         runs_on = one_line(self.job.get("runs-on"))
         # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
         # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
-        # we have so many macs just stop fuking only fucking havbing one bottleneck".
+        # we have so many macs just stop only havbing one bottleneck".
         self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 

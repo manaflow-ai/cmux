@@ -11,9 +11,10 @@ import Foundation
 /// Design mode in browser panes (plans/cmux-next/design-mode-DESIGN.md): turns it on and off for a
 /// tab (`toggleBrowserDesignMode`: the toolbar button, the palette, Ctrl-Opt-Cmd-D and the CLI all
 /// run this one path), and sends each added pick (a click, its comment, Return) as one card to the
-/// Chief's Home composer shown in the browser's window, else to the agent chat of the browser's
-/// workspace whose pane was focused last. A pick the chat lets go of (its chip removed, or sent)
-/// leaves the page, so the pins always match the chips.
+/// Chief's Home composer shown in the browser's window, else as one annotation to the agent chat of
+/// the browser's workspace whose pane was focused last (``BrowserPickAnnotations``: its pin shows the
+/// chat's number). A pick the chat lets go of (its annotation removed, or sent) leaves the page, so
+/// the pins always match the chat.
 ///
 /// Comment threads (cmuxterm-hq goals/all-surface-comments-round-trip.md): when the chat's session
 /// host keeps them (`diff-comments-threads-v1`), Command-Return in a pick's bubble sends the pick to that
@@ -27,6 +28,7 @@ final class BrowserDesignModeController {
     private let strings = BrowserDesignModeStrings()
     /// What each tab (by tab key) already sent, so a scroll or a repaint sends nothing.
     private var cards: [String: BrowserDesignModeCards] = [:]
+    private lazy var picks = BrowserPickAnnotations(relay: services?.agentTabs.paneShared.viewerAnnotations)
     /// The comment threads sent from picks, keyed by card id; each change is drawn on its pick's page.
     private lazy var threads: BrowserCommentThreads = {
         let threads = BrowserCommentThreads()
@@ -45,6 +47,7 @@ final class BrowserDesignModeController {
         modes.designMode.toggle()
         let on = modes.designMode, tab = entry.tab
         cards[key] = on ? BrowserDesignModeCards() : nil
+        if on { picks.follow(tab: key, numbers: { [weak tab] in let numbers = $0; Task { await tab?.setDesignModePinNumbers(numbers) } }, released: { [weak self] in self?.release($0) }) } else { picks.stop(tab: key) }
         _ = threads.offer(nil, on: key)
         Task { [weak self, state = entry.state] in
             guard on else { return await tab.disableDesignMode() }
@@ -79,11 +82,11 @@ final class BrowserDesignModeController {
         // right), else the workspace's last-used agent chat. A variation pick is sent to Home at once
         // through a304's `home.sendMessage`; other highlights wait in the composer.
         let home = HomeNativeTranscriptView.shown(in: page.contentView.window).flatMap { $0.canAttach ? $0 : nil }
-        let chat = home == nil ? self.chat(near: key)?.view : nil
+        let near = home == nil ? self.chat(near: key) : nil, chat = near?.view
         // A highlight removed on the page takes its card out of whichever composer holds it; a
         // threaded pick removed on the page resolves its thread.
         for id in change.removed {
-            if threads.threads[id] != nil { resolveThread(id) } else { takeOut(id, home: home, chat: chat) }
+            if threads.threads[id] != nil { resolveThread(id) } else if let home { takeOut(id, home: home) } else { picks.remove(id: id, tab: key) }
         }
         // A pick sent as a thread has no chip: its thread card on the page holds it.
         let made = change.cards.filter { threads.threads[$0.id] == nil }
@@ -98,22 +101,27 @@ final class BrowserDesignModeController {
         }
         let rest = zip(made, deliveries).filter { if case .sendToHome = $0.1 { return false } else { return true } }.map(\.0)
         guard !rest.isEmpty else { return }
-        Task { [weak self, weak page, weak chat, weak home] in
-            guard let page else { return }
-            // Only the agent chat shows the crop; Home's one file per pick is the card's text.
-            let shot = home == nil ? await page.designModeSnapshot() : nil
-            // A pick sent as a thread meanwhile (Command-Return right after the snapshot) gets no chip.
-            for card in rest where self?.threads.threads[card.id] == nil {
-                let png: Data? = if let shot { await Task.detached(priority: .userInitiated) { card.crop(from: shot) }.value } else { nil }
-                if let home {
-                    // One file per pick: Home draws each file as its own chip, and two per pick
-                    // (the text and the crop) was the clutter David Beyer pointed at.
-                    await self?.attach(card, to: home)
-                } else if let chat {
-                    // One chip per pick, its crop inside it; the same id replaces an edited card's chip.
-                    AgentPaneDesignSelection(id: card.id, name: card.name, text: card.text, png: png).push(to: chat)
-                    chat.designSelectionReleased = { [weak self] ids in self?.release(ids) }
+        guard let home else {
+            // One annotation per pick in the chat's chip, with its element's crop; the same id replaces
+            // an edited pick's. A pick sent as a thread meanwhile (Command-Return) gets none.
+            let session = near?.tab.agentSession?.session
+            Task { [weak self, weak page] in
+                guard let page else { return }
+                let shot = await page.designModeSnapshot()
+                for card in rest where self?.threads.threads[card.id] == nil {
+                    let png: Data? = if let shot { await Task.detached(priority: .userInitiated) { card.crop(from: shot) }.value } else { nil }
+                    let taken = self?.picks.put(id: card.id, quote: card.quote, name: card.name, comment: card.comment, details: card.text,
+                                                selector: card.selector, url: page.state.url, png: png, tab: key, session: session) ?? true
+                    if !taken { self?.notice(self?.strings.noAgentChat ?? "", key); return }
                 }
+            }
+            return
+        }
+        Task { [weak self, weak home] in
+            // One file per pick: Home draws each file as its own chip, and two per pick (the text and
+            // the crop) was the clutter David Beyer pointed at. A pick sent as a thread meanwhile gets none.
+            for card in rest where self?.threads.threads[card.id] == nil {
+                if let home { await self?.attach(card, to: home) }
             }
         }
     }
@@ -143,11 +151,9 @@ final class BrowserDesignModeController {
     /// The Home draft attachments each card added: an edit or a removal takes them back; a sent or removed chip frees its pick.
     private var homePicks = BrowserDesignModeHomePicks()
 
-    /// Takes card `id` out of the Home composer (its attachments) or the agent chat composer (its chips).
-    private func takeOut(_ id: String, home: HomeNativeTranscriptView?, chat: AgentPaneView?) {
-        if let hashes = homePicks.take(id) { home?.removeDraftAttachments(hashes) } else if let chat {
-            AgentPaneDesignSelection.remove(id, from: chat)
-        }
+    /// Takes card `id` out of the Home composer (its attachments).
+    private func takeOut(_ id: String, home: HomeNativeTranscriptView) {
+        if let hashes = homePicks.take(id) { home.removeDraftAttachments(hashes) }
     }
 
     /// Where cards become files for the Home composer; each card's folder goes once Home has its
