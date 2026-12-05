@@ -1344,7 +1344,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         liveSlidRows += 1
     }
 
-    /// Fades `layer` in where it is.
+    /// Fades `layer` in where it is, behind the rows that slide away from that place: a new row
+    /// at the top drew half faded over the row sliding down from there, two rows' text one over
+    /// the other for the length of the slide (a screenshot of the stress bench, 2026-12-05). The
+    /// rows that slide have their own background, so they cover it until they have moved off.
     private func fadeIn(_ layer: CALayer) {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
@@ -1353,6 +1356,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         liveAnimationSerial += 1
         layer.add(fade, forKey: WorkspacesListCell.liveAnimationPrefix + "fade.\(liveAnimationSerial)")
+        // For the length of the fade only: the animation ends and the layer is back in its own order.
+        let behind = CABasicAnimation(keyPath: "zPosition")
+        behind.fromValue = -1
+        behind.toValue = -1
+        behind.duration = Self.structureDuration
+        layer.add(behind, forKey: WorkspacesListCell.liveAnimationPrefix + "behind.\(liveAnimationSerial)")
         liveFadedInRows += 1
     }
 
