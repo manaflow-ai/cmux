@@ -331,6 +331,12 @@ pub trait SessionGate: Send + Sync + 'static {
     /// The socket a circuit from the machine whose hub `daemonId` is `from` reaches, or why it
     /// may not. `from` is the dialer's key as the Noise handshake proved it.
     async fn admit(&self, from: &str) -> Result<std::path::PathBuf, ServiceRefusal>;
+
+    /// Where an admitted circuit's terminal requests are recorded (`session_audit.rs`); none
+    /// records nothing.
+    fn audit(&self, _from: &str) -> Option<crate::session_audit::Sink> {
+        None
+    }
 }
 
 /// Whether this machine runs calls for another of the person's machines
