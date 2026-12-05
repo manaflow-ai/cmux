@@ -27,7 +27,7 @@ name: nightly-next launch smoke
 # in-flight). A scheduled run keeps every job on our fleet, never Blacksmith (Leo,
 # 2026-10-31: "FOR OUR NIGHTLIES ARE THEY END TO END ON OUR FLEET? WE CAN'T BE RELYING ON
 # BLACKSMITH THAT CUTS OUT"): the smoke on the nightly slot (a Mac), and pick, crashed and
-# record, which need no Mac, on the one-job cmux-gcp-nightly-jit-x64 VM. A dispatch or a pull
+# record, which need no Mac, on the one-job cmux-owned-nightly-jit-x64 VM. A dispatch or a pull
 # request's smoke takes the side label, then MACOS_RUNNER_26 or Blacksmith macOS 26. A cannot-run is cached
 # for the rest of its UTC hour only, so a build the infrastructure could not
 # smoke is tried again at most an hour later. A crash is not cached, so it is
@@ -75,11 +75,11 @@ env:
 jobs:
   pick:
     if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    # A scheduled run (re-runs included) takes the one-job cmux-gcp-nightly-jit-x64 VM: this job reads the feed
+    # A scheduled run (re-runs included) takes the one-job cmux-owned-nightly-jit-x64 VM: this job reads the feed
     # and a cache, which needs no Mac (it held a nightly mini's slot ~200 min a day, mostly in checkout). No
     # secrets and no environment: GITHUB_TOKEN reads only. A dispatch takes the same VM on its first attempt; a
     # pull request's run, or a re-run of a dispatch, takes Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-gcp-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-owned-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-owned-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 8
     permissions:
       actions: read # the in-flight read of this workflow's runs
@@ -333,8 +333,8 @@ jobs:
     concurrency:
       group: nightly-next-launch-crash-${{ needs.pick.outputs.build }}
       cancel-in-progress: false
-    # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    # A scheduled run's on the pick's one-job VM (cmux-owned-nightly-jit-x64).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-owned-nightly-jit-x64' }}
     timeout-minutes: 20
     permissions:
       actions: write # dispatch nightly-next-rollback.yml
@@ -548,8 +548,8 @@ jobs:
   record:
     needs: [pick, smoke]
     if: always() && github.event_name == 'schedule' && (needs.smoke.outputs.verdict == 'pass' || needs.smoke.outputs.verdict == 'cannot-run')
-    # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-gcp-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # A scheduled run's on the pick's one-job VM (cmux-owned-nightly-jit-x64).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-owned-nightly-jit-x64' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-owned-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
