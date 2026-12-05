@@ -1,0 +1,18 @@
+{
+ "envs": [
+  [
+   "dark",
+   "busy"
+  ]
+ ],
+ "shots": [
+  {
+   "name": "before-reader-scrolls",
+   "entry": "agent-pane.thread-minimap-card",
+   "variant": "reader-scrolls",
+   "width": 1040,
+   "height": 640,
+   "deviceScaleFactor": 2
+  }
+ ]
+}

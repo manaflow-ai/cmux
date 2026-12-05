@@ -221,7 +221,11 @@ export function ScrollMap({
     return hideOnReaderWheel(node, (at) => {
       if (press.current?.moved || !cardShown.current) return;
       const active = node.ownerDocument.activeElement;
-      if (active instanceof HTMLElement && (rail.current?.contains(active) || card.current?.contains(active)) && focusCameFromKey(active))
+      if (
+        active instanceof HTMLElement &&
+        (rail.current?.contains(active) || card.current?.contains(active)) &&
+        focusCameFromKey(active)
+      )
         return;
       readerQuiet.hold(at);
       setHovered(undefined);

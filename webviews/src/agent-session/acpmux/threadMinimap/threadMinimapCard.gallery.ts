@@ -104,16 +104,16 @@ const openOn =
 /// bring it back (readerWheel.ts).
 const readerScrolls: Play = async (ctx) => {
   await pointAt(4)(ctx);
-  const scroller = ctx.find({ selector: ".acpmux-scroll" });
   const view = ctx.document.defaultView!;
-  scroller.dispatchEvent(new view.WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+  const box = ctx.document.querySelector(tick(4))?.getBoundingClientRect();
+  const at = { clientX: (box?.left ?? 0) + 2, clientY: (box?.top ?? 0) + 2 };
+  // The wheel comes from where the pointer rests; a later jiggle at that same spot must not bring the card back.
+  ctx
+    .find({ selector: ".acpmux-scroll" })
+    .dispatchEvent(new view.WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true, ...at }));
   await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-minimap__card"), { capMs: 1500 });
-  const row = ctx.document.querySelector(tick(4));
-  const box = row?.getBoundingClientRect();
-  if (row && box)
-    row.dispatchEvent(
-      new view.PointerEvent("pointermove", { bubbles: true, clientX: box.left + 2, clientY: box.top + 2 }),
-    );
+  ctx.document.querySelector(tick(4))?.dispatchEvent(new view.PointerEvent("pointermove", { bubbles: true, ...at }));
+  await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-minimap__card"), { capMs: 300 });
 };
 
 /// Twelve of forty prompts loaded and the index not answered: an old tick's card holds a blank line.
