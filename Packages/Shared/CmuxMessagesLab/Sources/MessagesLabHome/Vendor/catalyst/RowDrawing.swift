@@ -226,6 +226,9 @@ enum RowDraw {
             let x = p.cmuxBodyX(rightEdge: m.rightEdge) // cmux: group indent
             let body = CGRect(x: x, y: margin, width: p.size.width, height: p.bodySize.height)
             PartRenderer.draw(ctx, row: p, body: body, windowY: windowY, highlight: highlight)
+            // cmux (CMUX-2276): a long text's lines and band. A live cell shows them as tiles (TiledBody); a copy drawn
+            // here (the thread view's row) drew the balloon only, a tall bubble with no text.
+            if TiledBubble.applies(spec) { TiledBubble.drawWhole(spec, row: p, body: body, in: ctx) }
             // cmux: a group chat's sender avatar beside the last bubble of their run.
             if !p.outgoing, let avatar = p.cmuxAvatar { avatar.draw(in: ctx, rect: SenderAvatar.rect(beside: body)) }
         case let .senderName(name):
