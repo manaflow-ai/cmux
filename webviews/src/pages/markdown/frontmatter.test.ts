@@ -59,7 +59,7 @@ const tableRows = (table: HTMLElement) =>
     row.querySelector(".md-frontmatter-value")?.textContent,
   ]);
 
-test("every key is one row, in file order, key then value; empty values are left out", () => {
+test("every key is one row, in file order, key then value; a key with no value shows a dash", () => {
   const table = frontmatterTable(frontmatterRows(YAML)!)!;
   expect(table.classList.contains("md-frontmatter")).toBe(true);
   expect(tableRows(table)).toEqual([
@@ -69,7 +69,9 @@ test("every key is one row, in file order, key then value; empty values are left
     ["tags", "searchrollout"],
     ["review", "due: 2026-12-01; reviewer: linus"],
     ["summary", "Ships behind a flag, one region at a time."],
+    ["empty", "—"],
   ]);
+  expect(table.querySelector('[data-key="empty"]')?.getAttribute("data-kind")).toBe("empty");
   // A list's items are separate chips, so "grace, h" stays one item.
   expect([...table.querySelectorAll('[data-key="owners"] .md-frontmatter-item')].map((item) => item.textContent)).toEqual([
     "ada",
@@ -82,13 +84,13 @@ test("the skill file of the report: its name, its long description and its boole
   const table = frontmatterTable(frontmatterRows(SKILL)!)!;
   expect(tableRows(table).map(([key]) => key)).toEqual(["name", "description", "cmux-managed"]);
   expect(table.querySelector('[data-key="description"] .md-frontmatter-value')?.textContent).toStartWith("Choose the model");
-  // The name or title row is the table's lead row.
+  // The name or title row is the table's bold lead row.
   expect(table.querySelector("[data-lead]")?.getAttribute("data-key")).toBe("name");
   // A <table> with border-collapse cannot clip its rounded corners (the bug of the report): no table element.
   expect(table.querySelector("table")).toBeNull();
 });
 
-test("title leads over name, whatever their order in the file", () => {
+test("title, not name, is the bold lead row, whatever their order; rows keep file order", () => {
   const table = frontmatterTable(frontmatterRows("name: Jane Doe\ntitle: Quarterly plan")!)!;
   expect(table.querySelector("[data-lead]")?.getAttribute("data-key")).toBe("title");
   expect(tableRows(table).map(([key]) => key)).toEqual(["name", "title"]);
@@ -99,12 +101,15 @@ test("a value's kind sets how it reads: booleans in any YAML spelling, numbers, 
   expect(frontmatterValueKind("0.42.0")).toBe("number");
   expect(frontmatterValueKind("-3")).toBe("number");
   expect(frontmatterValueKind("2026-12-01")).toBe("date");
+  expect(frontmatterValueKind("2026-12-01T09:30:00Z")).toBe("date");
+  // Text that only starts with a date is text, not a date in mono.
+  expect(frontmatterValueKind("2026-12-01 launch slipped to Q1")).toBe("text");
   expect(frontmatterValueKind("https://example.com/a")).toBe("url");
   expect(frontmatterValueKind(["a"])).toBe("list");
   expect(frontmatterValueKind("in review")).toBe("text");
-  const table = frontmatterTable(frontmatterRows("draft: False\nversion: 0.42.0")!)!;
-  // A boolean shows as written in lower case; the cell's kind lets the style set it in mono.
-  expect(tableRows(table)).toEqual([["draft", "false"], ["version", "0.42.0"]]);
+  const table = frontmatterTable(frontmatterRows('draft: False\nversion: 0.42.0\nlocale: "no"')!)!;
+  // Every value shows as written (a Norwegian `"no"` stays "no"); the kind only sets the style.
+  expect(tableRows(table)).toEqual([["draft", "False"], ["version", "0.42.0"], ["locale", "no"]]);
   expect(table.querySelector('[data-key="draft"]')?.getAttribute("data-kind")).toBe("bool");
 });
 

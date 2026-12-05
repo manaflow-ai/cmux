@@ -1054,9 +1054,12 @@ body {
   pointer-events: auto;
 }
 
-/* The lead row keeps the label's corner free, so the label never covers a value. */
-.md-raw-frontmatter .md-frontmatter-row:first-child {
-  padding-inline-end: 8em;
+/* Folded on screen, the first row keeps the label's corner free, so the label never covers a value
+   (print hides the label; a narrow pane stacks the row, so its value line is clear of the label). */
+@media screen {
+  .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-frontmatter-row:first-child {
+    padding-inline-end: 8em;
+  }
 }
 
 .md-raw-frontmatter.md-raw-has-preview:is(.md-open, .md-active) .md-raw-preview {
@@ -1116,6 +1119,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.md-frontmatter-row[data-kind="empty"] .md-frontmatter-value {
+  color: var(--cmux-md-faint-color);
+}
+
 .md-frontmatter-item {
   display: inline-block;
   margin: 1px 4px 1px 0;
@@ -1130,6 +1137,10 @@ body {
 @container (max-width: 380px) {
   .md-frontmatter {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-frontmatter-row:first-child {
+    padding-inline-end: 12px;
   }
 }
 

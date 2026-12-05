@@ -93,20 +93,21 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
-/** Keys whose value names the document: their row leads the table (`title` before `name`). */
+/** Keys whose value names the document: their row is the bold lead row (`title` before `name`). */
 const LEAD_KEYS = ["title", "name"];
 /** YAML 1.1 booleans, any case. */
 const TRUE_WORDS = new Set(["true", "yes", "on"]);
 const FALSE_WORDS = new Set(["false", "no", "off"]);
 
-export type FrontmatterValueKind = "text" | "number" | "bool" | "date" | "url" | "list";
+export type FrontmatterValueKind = "text" | "number" | "bool" | "date" | "url" | "list" | "empty";
 
 /** How a value reads: the style sets numbers, dates, booleans and links in mono, lists as chips. */
 export function frontmatterValueKind(value: string | string[]): FrontmatterValueKind {
-  if (Array.isArray(value)) return "list";
+  if (Array.isArray(value)) return value.length ? "list" : "empty";
+  if (!value) return "empty";
   const word = value.toLowerCase();
   if (TRUE_WORDS.has(word) || FALSE_WORDS.has(word)) return "bool";
-  if (/^\d{4}-\d{2}-\d{2}/.test(value)) return "date";
+  if (/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value)) return "date";
   if (/^-?\d+(\.\d+)*$/.test(value)) return "number";
   if (/^https?:\/\/\S+$/.test(value)) return "url";
   return "text";
@@ -124,18 +125,18 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
- * The table for `rows`: one row per key with a value, in file order; the title or name row leads.
- * A grid of rows, not a `<table>`: a collapsed-border table does not clip its rounded corners.
- * Null when every value is empty: the folded source and its label stay, so the block is never blank.
+ * The table for `rows`: one row per key, in file order, each value as written; the title or name row
+ * is the bold lead row, and a key with no value shows a dash. A grid of rows, not a `<table>`: a
+ * collapsed-border table does not clip its rounded corners. Null when every value is empty: the
+ * folded source and its label stay, so the block is never a table of dashes.
  */
 export function frontmatterTable(rows: readonly FrontmatterRow[]): HTMLElement | null {
-  const shown = rows.filter((row) => (Array.isArray(row.value) ? row.value.length : row.value));
-  if (!shown.length) return null;
+  if (rows.every((row) => frontmatterValueKind(row.value) === "empty")) return null;
   const lead = LEAD_KEYS.map((key) =>
-    shown.find((row) => row.key.toLowerCase() === key && !Array.isArray(row.value)),
+    rows.find((row) => row.key.toLowerCase() === key && typeof row.value === "string" && row.value),
   ).find(Boolean);
   const root = el("dl", "md-frontmatter");
-  for (const row of shown) {
+  for (const row of rows) {
     const kind = frontmatterValueKind(row.value);
     const item = el("div", "md-frontmatter-row");
     item.dataset.key = row.key;
@@ -145,7 +146,7 @@ export function frontmatterTable(rows: readonly FrontmatterRow[]): HTMLElement |
     key.title = row.key;
     const value = el("dd", "md-frontmatter-value");
     if (Array.isArray(row.value)) for (const part of row.value) value.append(el("span", "md-frontmatter-item", part));
-    else value.textContent = kind === "bool" ? (TRUE_WORDS.has(row.value.toLowerCase()) ? "true" : "false") : row.value;
+    else value.textContent = kind === "empty" ? "—" : row.value;
     item.append(key, value);
     root.append(item);
   }

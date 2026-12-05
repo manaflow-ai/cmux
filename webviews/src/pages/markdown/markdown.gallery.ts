@@ -65,7 +65,7 @@ tags: [release, notes]
 - **Fixed** a crash when a tab closed during a drag.
 `;
 
-// A skill file (Lawrence, 2026-12-04): the name row first in bold, a long description that wraps, a
+// A skill file (Lawrence, 2026-12-04): the name row in bold, a long description that wraps, a
 // boolean in mono (frontmatter.ts).
 const SKILL = `---
 name: agent-harnesses
@@ -446,7 +446,7 @@ export default markdownPageEntry({
       text: FRONTMATTER,
     },
     "frontmatter-skill": {
-      note: "A skill file's front matter as a key and value table: the name row first in bold, the long description wrapping, the boolean in mono.",
+      note: "A skill file's front matter as a key and value table: the name row in bold, the long description wrapping, the boolean in mono.",
       path: "/Users/you/.claude/skills/agent-harnesses/SKILL.md",
       text: SKILL,
     },
