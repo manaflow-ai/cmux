@@ -91,7 +91,7 @@ final class ExtensionActionToolbar {
         // Another tab's icons appear at once.
         hasRendered = false
         for view in leaving.values { view.removeFromSuperview() }
-        leaving = [:]
+        leaving = [:]; arriving = []; pendingFinishes = [:]
         guard let host else {
             // A restored Chromium tab's stand-in shows the puzzle its page will (Chrome shows it on every tab), so the
             // toolbar keeps its width when the page takes over (relaunch, first frame is the final one).
@@ -167,23 +167,18 @@ final class ExtensionActionToolbar {
         // Start from the frames on screen now.
         container.layoutSubtreeIfNeeded()
         // The toolbar's move token: about 0.2 s, like Chrome's toolbar icon animation.
+        pinAnimationGeneration += 1; let gen = pinAnimationGeneration
         Motion.overlays.animateTimed(.move, in: container, { [self] in
             let before = Set(buttons.keys)
-            pendingFinish += update()
+            pendingFinishes[gen] = update()
             let after = Set(buttons.keys)
             lastPinAnimation = (after.subtracting(before).sorted(), before.subtracting(after).sorted())
             container.layoutSubtreeIfNeeded()
-        }, completion: { [weak self] in self?.finishPinAnimation() })
+        }, completion: { [weak self] in self?.pendingFinishes.removeValue(forKey: gen)?.forEach { $0() } })
     }
 
-    /// Work left for the end of the running pin animation (removing faded-out buttons).
-    private var pendingFinish: [() -> Void] = []
-
-    private func finishPinAnimation() {
-        let work = pendingFinish
-        pendingFinish = []
-        work.forEach { $0() }
-    }
+    /// Per-animation completion work keyed by generation (removing faded-out buttons, clearing `arriving`).
+    private var pinAnimationGeneration = 0; private var pendingFinishes: [Int: [() -> Void]] = [:]
     /// Whether this tab rendered before (its first render does not animate).
     private var hasRendered = false
     /// A render is running: a `visibleLimit` change it causes does not render again.
@@ -201,7 +196,7 @@ final class ExtensionActionToolbar {
         var finish: [() -> Void] = []
         let ids = Set(shown.map(\.id))
         for (id, button) in buttons where !ids.contains(id) {
-            buttons[id] = nil
+            buttons[id] = nil; arriving.remove(id)
             guard animate, let container = slot.superview else {
                 slot.removeArrangedSubview(button)
                 button.removeFromSuperview()
@@ -226,16 +221,20 @@ final class ExtensionActionToolbar {
         }
         for (index, action) in shown.enumerated() {
             let isNew = buttons[action.id] == nil
-            if isNew, let old = leaving.removeValue(forKey: action.id) { old.removeFromSuperview() }
+            var startAlpha: CGFloat = 0
+            if isNew, let old = leaving.removeValue(forKey: action.id) {
+                if old.superview != nil, !old.isHidden { startAlpha = old.layer?.presentation().map { CGFloat($0.opacity) } ?? old.alphaValue }
+                old.removeFromSuperview()
+            }
             let button = buttons[action.id] ?? makeButton(for: action.id)
             button.update(action)
             if isNew, animate {
                 arriving.insert(action.id)
-                button.alphaValue = 0
+                button.alphaValue = startAlpha
                 // motion: allow place(animate: true) runs only inside render()'s Motion.overlays.animateTimed group
                 button.animator().alphaValue = 1
                 let id = action.id
-                finish.append { [weak self] in self?.arriving.remove(id) }
+                finish.append { [weak self, weak button] in if self?.buttons[id] === button { self?.arriving.remove(id) } }
             } else if isNew {
                 button.alphaValue = 1
             }

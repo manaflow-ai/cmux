@@ -22,7 +22,8 @@ import { AttachmentStrip } from "./composer/attachmentIntake";
 import { attachStripSize } from "./composer/attachStrip.experiment";
 import { experimentArm } from "../../experiments/experiment";
 import { backspacedAttachment, type MadeFile, type PendingAttachment } from "./composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "./composer/pastedChips";
+import { usePastedChips } from "./composer/pastedChips";
+import { markPlainPaste } from "./composer/plainPaste";
 import { ComposerFoot } from "./ComposerFoot";
 import { useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
@@ -247,14 +248,12 @@ export function ComposerBox({
     () => keepsTextNow.current.keeps,
     () => keepsTextNow.current.refused?.(),
   );
-  const plainPaste = useRef(pastedChips.plainPaste);
   // The latest of each, written as the render commits: every reader is a handler or an effect, and a
   // write during render keeps the box out of the React Compiler (each key then re-creates every child's
   // props).
   useInsertionEffect(() => {
     if (!attachmentsRef) ownAttachments.current = attachments;
     keepsTextNow.current = { keeps: pasteKeepsText, refused: onPasteRefused };
-    plainPaste.current = pastedChips.plainPaste;
   });
   const inline = useInlineAttachments({
     field: prompt,
@@ -280,10 +279,8 @@ export function ComposerBox({
   useImperativeHandle(
     handle,
     () => ({
-      plainPaste: () => {
-        plainPaste.current();
-        prompt.current?.plainPaste();
-      },
+      // The prompt menu's Paste as Plain Text: its paste, through the host, goes in plain (plainPaste.ts).
+      plainPaste: () => markPlainPaste(document),
       place: (chips, kind) => inline.place(chips, kind, atStart.current),
       sent: (ids) => {
         inline.sent(ids);
@@ -446,11 +443,10 @@ export function ComposerBox({
       if (pastedChips.expanding.current) return false;
       return onBeforeInput?.(data, state) ?? false;
     },
-    // ui-allow: the prompt field's own editing keys (⌘⇧V's paste stays text), before the host's.
+    // ui-allow: the prompt field's own editing keys, before the host's.
     onKeyDown: (event) => {
       // Every key belongs to the input method while it composes.
       const composing = event.isComposing || event.keyCode === 229;
-      if (!composing && isPasteAsPlainTextKey(event)) pastedChips.plainPaste();
       // Delete over the whole draft takes the strip's attachments with its text.
       if (
         !composing &&
