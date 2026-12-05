@@ -12,8 +12,8 @@ import Foundation
 ///   terminal): a tab the person opens never does, and one the person drags out of the group stays out.
 /// - One group per agent, pane and machine: the first tab makes it, the next join it at its end. A group the
 ///   person ungrouped, closed or moved away is not used again; the next tab makes a new one.
-/// - `tabs.agentTabGroups` (on by default) turns it off. The App opens the tab and calls ``place(_:of:from:leavesPane:daemon:after:name:track:)``
-///   (`AgentTabGroups+App`).
+/// - `tabs.agentTabGroups` (on by default) turns it off. The App opens the tab and calls
+///   ``place(_:of:from:leavesPane:daemon:ledger:after:name:track:)`` (`AgentTabGroups.grouping` in `NewTabSlot.swift`).
 @MainActor
 public struct AgentTabGroups {
     public init() {}
