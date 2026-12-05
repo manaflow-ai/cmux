@@ -17,7 +17,8 @@ import XCTest
 /// The connection lines wait the link's grace, about 3-4 s (Aziz, 2026-12-04: "only after a grace
 /// period of about 3–4 s, so short blips show nothing"): each scene drops its link at an instant
 /// this test picks (`CMUX_MOBILE_DEMO_DROP_AT`), and ``assertGrace`` checks nothing shows for the
-/// first 3 s and the line shows by 5.5 s, saving a frame about every half second (`…-grace-1250ms`).
+/// first 3 s and the line shows by 5.5 s, with frames at the drop, just before 3 s and once it shows
+/// (`…-grace-2900ms`).
 final class ComposerNoticesToastUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -207,28 +208,34 @@ final class ComposerNoticesToastUITests: XCTestCase {
 
     /// The link's grace (Aziz, 2026-12-04: "only after a grace period of about 3–4 s, so short blips
     /// show nothing"): from the drop at `dropAt`, `line` does not show for the first 3 s and shows
-    /// by 5.5 s. A frame about every half second, named by its time since the drop, makes the clip.
+    /// by 5.5 s. Looks are quick existence checks; frames only at the drop, just before 3 s and once
+    /// it shows (a screenshot takes a second on a large phone). The drop's wall-clock time goes in
+    /// the timing note, so the screen recording's clip can be cut from it.
     @MainActor private func assertGrace(_ app: XCUIApplication, _ line: XCUIElement, dropAt: Date, _ name: String) {
         guard Date() < dropAt.addingTimeInterval(-0.5) else {
             XCTFail("\(name): the page and its dock came up after the link dropped; raise dropLead (\(Self.dropLead) s)")
             return
         }
         XCTAssertFalse(line.exists, "\(name): nothing before the drop")
+        var looks: [String] = []
         var lastAbsent: TimeInterval = 0
-        var shownAt: (asked: TimeInterval, answered: TimeInterval)?
+        var shownAt: TimeInterval?
         // Planned looks, seconds after the drop; one that runs late moves the next one later.
-        for planned in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 2.9, 3.3, 3.7, 4.1, 4.5, 4.9, 5.5] where shownAt == nil {
+        for planned in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 2.9, 3.3, 3.6, 3.9, 4.2, 4.5, 4.8, 5.1, 5.5] where shownAt == nil {
             let due = dropAt.addingTimeInterval(planned)
             if due.timeIntervalSinceNow > 0 { pause(due.timeIntervalSinceNow) }
             let asked = Date().timeIntervalSince(dropAt)
             let shown = line.exists
-            let answered = Date().timeIntervalSince(dropAt)
-            if shown { shownAt = (asked, answered) } else { lastAbsent = asked }
-            let at = Date().timeIntervalSince(dropAt)
-            shot(app, "\(name)-grace-\(Int((at * 1000).rounded()))ms")
+            looks.append(String(format: "%.2f %@", asked, shown ? "showing" : "nothing"))
+            if shown { shownAt = asked } else { lastAbsent = asked }
+            if planned == 0.0 || planned == 2.9 || shown {
+                shot(app, "\(name)-grace-\(Int((Date().timeIntervalSince(dropAt) * 1000).rounded()))ms")
+            }
         }
-        let facts = XCTAttachment(string: "\(name): last asked with nothing showing \(String(format: "%.2f", lastAbsent)) s after the drop; "
-            + (shownAt.map { "first showing when asked \(String(format: "%.2f", $0.asked)) s, answered \(String(format: "%.2f", $0.answered)) s" } ?? "not showing by 5.5 s"))
+        let facts = XCTAttachment(string: "\(name): link dropped at \(String(format: "%.3f", dropAt.timeIntervalSince1970)) "
+            + "(seconds since 1970); last look with nothing showing \(String(format: "%.2f", lastAbsent)) s after the drop; "
+            + (shownAt.map { "first look showing \(String(format: "%.2f", $0)) s" } ?? "not showing by 5.5 s")
+            + "; looks: " + looks.joined(separator: ", "))
         facts.name = "\(name)-grace-timing"
         facts.lifetime = .keepAlways
         add(facts)
@@ -236,7 +243,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
             XCTFail("\(name): the line shows by 5.5 s after the drop (the link's grace is about 3-4 s)")
             return
         }
-        XCTAssertGreaterThanOrEqual(shownAt.answered, 3.0, "\(name): nothing for the first 3 s after the drop: a blip shows nothing")
+        XCTAssertGreaterThanOrEqual(shownAt, 3.0, "\(name): nothing for the first 3 s after the drop: a blip shows nothing")
         XCTAssertGreaterThanOrEqual(lastAbsent, 2.5, "\(name): looked late in the grace, with nothing showing")
     }
 
