@@ -78,8 +78,11 @@ function age(target: string, days: number) {
   visit(target);
 }
 
+/** cmux-machine-hygiene requires CMUX_HYGIENE_SANDBOX directly inside a real temp dir, not a nested per-job TMPDIR. */
+const SANDBOX_TMP = process.platform !== "win32" && existsSync("/tmp") ? "/tmp" : tmpdir();
+
 function machine(): Machine {
-  const root = mkdtempSync(path.join(tmpdir(), "cmux-hygiene-"));
+  const root = mkdtempSync(path.join(SANDBOX_TMP, "cmux-hygiene-"));
   fixtures.push(root);
   const home = path.join(root, "home");
   const tmp = path.join(root, "tmp");
