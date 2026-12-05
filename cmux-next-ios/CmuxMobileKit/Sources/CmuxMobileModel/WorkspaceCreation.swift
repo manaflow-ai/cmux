@@ -102,14 +102,18 @@ public struct WorkspaceCreationOptions: Hashable, Sendable {
     public var cloneFromGit: Bool
     /// A plain tap reuses the last directory used here (else the Mac's default folder).
     public var tapUsesLastDirectory: Bool
+    /// An agent chat may start in any folder of the Mac (the Mac's daemon judges it at the first
+    /// send), not only in one of its workspace folders: Browse Folders… offers New Agent Chat.
+    public var agentsInAnyFolder: Bool
 
     public init(directories: Bool = false, agents: [String] = [], browser: Bool = false, cloneFromGit: Bool = false,
-                tapUsesLastDirectory: Bool = true) {
+                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false) {
         self.directories = directories
         self.agents = agents
         self.browser = browser
         self.cloneFromGit = cloneFromGit
         self.tapUsesLastDirectory = tapUsesLastDirectory
+        self.agentsInAnyFolder = agentsInAnyFolder
     }
 
     /// Only the default (a terminal in the Mac's home).

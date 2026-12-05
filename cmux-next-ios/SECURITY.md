@@ -1119,10 +1119,22 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
 - **What stays refused:** the phone still sends no `cwd` to the daemon, no
   command, argv, env, mode or permission policy other than `ask`; opencode and the
   codex-acp adapter stay refused families (`web_modes.rs`; Codex on the app-server
-  bridge starts in its asking mode, round 2); MCP servers stay empty. The
-  phone's own guard says why before it asks: a workspace whose folder is the
-  home folder (or above) gets "Agent chats start in a project folder" instead of
-  acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
+  bridge starts in its asking mode, round 2); MCP servers stay empty. On a Mac
+  older than the app tab start, the phone's own guard says why before it asks: a
+  workspace whose folder is the home folder (or above) gets "Agent chats start in
+  a project folder" instead of acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
+- **New Agent Chat in any folder (2026-12-05):** on a Mac with the app tab start
+  (`agent-session-start-app-tab-v1`) the phone refuses no folder. It makes the
+  workspace and its unbound chat tab, and the chat's first send names the folder
+  (absolute; `~` is spelled out from the Mac's own workspace folders) to the Mac's
+  daemon, `agent-session-start {surface, cwd, home_confirmed?}`. The daemon judges it
+  exactly as for the Mac's own pane (`agent_session_start_app_tab.rs` `app_tab_folder`):
+  a folder that exists starts there, the home folder only after the person answers
+  the Mac's "Start in your home folder?" in the chat, `/` and the folders above home
+  never, and the folder's trust question still comes first. No acpmux Web root is
+  widened: the start runs on the daemon's own connection, as the Mac's does. This
+  gives the phone nothing new: it can already open a terminal workspace in any folder
+  (Browse Folders…, after the person's Allow) and run the agent's CLI there.
 
 ### A workspace with no folder: its own private folder (I17, 2026-12-03)
 
