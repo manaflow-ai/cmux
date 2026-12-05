@@ -67,12 +67,15 @@ struct TabDrawer: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 0) {
                         if !s.quick.isEmpty { quickRow(s.quick) }
-                        ForEach(Array(s.rows.enumerated()), id: \.offset) { index, group in
+                        // A menu's rows, a few dozen at most, all measured for the card's height.
+                        // visible-only: a tab's menu, bounded by its builder (under 60 rows); the card's height is its rows' sum
+                        ForEach(Array(s.rows.enumerated()), id: \.element.first?.id) { index, group in
                             if index > 0 {
                                 Rectangle().fill(theme.colors.separator)
                                     .frame(height: 0.5)
                                     .frame(height: Self.groupGap)
                             }
+                            // visible-only: the same bounded menu rows
                             ForEach(group) { item in row(item) }
                         }
                     }
