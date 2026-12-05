@@ -321,6 +321,20 @@ pub enum Inbound {
         desktops: bool,
         links: Vec<CloudLink>,
     },
+    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); off until this line.
+    SiteDataHandoff {
+        enabled: bool,
+    },
+    /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
+    SiteData {
+        request: u64,
+        data: Box<crate::site_data::FromApp>,
+    },
+    /// The app could not read the tab's store for `request`.
+    SiteDataFailed {
+        request: u64,
+        reason: String,
+    },
     /// The person's "Let Your Phone Start cmux" switch (`mobile.startFromPhone`,
     /// `standby_setup.rs`); off until this line.
     Standby {
@@ -435,6 +449,14 @@ pub enum Event {
     },
     NeedCloudLinks {
         request: u64,
+    },
+    /// Read the cookies and local storage of browser tab `surface` for `site` only
+    /// (`site_data.rs`); answer `site_data` or `site_data_failed` for `request`.
+    NeedSiteData {
+        request: u64,
+        surface: u64,
+        site: String,
+        url: String,
     },
     SessionExposureState {
         available: bool,
@@ -601,6 +623,11 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::SurfaceFailed { request, reason }) => surfaces.answer(request, Err(reason)),
                 Some(Inbound::SurfaceGone { tab }) => surfaces.gone(&tab),
+                Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
+                Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
+                Some(Inbound::SiteDataFailed { request, reason }) => {
+                    crate::site_data::answer(request, Err(reason));
+                }
                 Some(Inbound::Standby { enabled }) => {
                     standby_tx.send_replace(Some(enabled));
                 }

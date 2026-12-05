@@ -11,17 +11,17 @@
 // - Scroll-up history loading (2026-10-26 "im getting flickers and jumps when i scroll up and it's
 //   loading new parts of chats that havent been loaded"; "the thumb just jitters like crazy because
 //   it's loading upwards"; 2026-10-28 "it tries to slowly jump me towards the bottom"; 2026-10-29
-//   "why is it sometimes blocking me from scrolling up further?"; 2026-10-31 "I HATE THE FUCKING
+//   "why is it sometimes blocking me from scrolling up further?"; 2026-10-31 "I hate the
 //   FLICKER LOAD IN WHEN I SCROLL UP TO CHATS"): a row on screen moves only by what the wheel asked
 //   (support/upwardAnchorTrace.ts), no frame shows a blank band, no row on screen is drawn faded or
 //   animating in, the scrollbar's thumb never moves down while the reader goes up, and the wheel's
 //   whole distance is applied. (A row's hover controls fading as rows pass under the resting pointer
 //   are counted apart, not failed: whether they hold still while the wheel moves is Leo's call.)
-// - Jump to latest (2026-10-28 "when I scroll up, I don't want to see that fucking, like, jump to
+// - Jump to latest (2026-10-28 "when I scroll up, I don't want to see that like, jump to
 //   bottom button be jumping around jittering and flickering like that"): once it shows it shows
 //   for good, its box never moves and its opacity never falls.
 // - Session Info (2026-10-25 "session summary on top right flickers when im scrolling thru the
-//   chat"; 2026-10-31 "WHY DOES THE SESSION INFO FUCKING FLICKER WHEN I SCROLL"): nothing in it is
+//   chat"; 2026-10-31 "Why does the session info flicker when I scroll"): nothing in it is
 //   added, removed or re-rendered, its box holds and its opacity stays 1.
 //
 // The page is the pane's dev entry talking to a stand-in acpmux (support/papercutChat.ts). WebKit is
