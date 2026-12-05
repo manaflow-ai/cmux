@@ -6217,7 +6217,7 @@ jobs:
       group: cmux-tui-point-feat-${{ github.ref }}
       cancel-in-progress: false
     needs: [tree-preflight, publish-tree-tested]
-    # A dispatch on feat-cmux-next points too (Leo, 2026-11-25: "accelerate the shit out of efficiency improvements
+    # A dispatch on feat-cmux-next points too (Leo, 2026-11-25: "really accelerate efficiency improvements
     # dev builds etc. they cannot be slow. do not catch-22 yourselves."): pushes coalesce into one build an hour, so a
     # merged acpmux fix waited up to an hour (or a failed hour, two) before Linux hosts could install it. The script
     # records GITHUB_SHA, the commit this run checked out, and moves only forward past the channel's commit, only

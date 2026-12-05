@@ -2409,7 +2409,7 @@ it; a phone that does not declare the capability keeps getting whole
 
 ## Hidden terminals stream nothing (phone; added 2026-11-14)
 
-Leo, 2026-11-14: "surely we don't need to stream the f***ing thing". A
+Leo, 2026-11-14: "surely we don't need to stream the thing". A
 terminal page nobody looks at receives no output. The phone keeps up to 4
 warm pages (their Ghostty grids and last frames) as a cache, not as live
 streams. No wire change: the phone closes and reopens its own attach channel.

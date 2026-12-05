@@ -27,8 +27,8 @@ export interface HeaderToolPreviewTarget {
 export function HeaderToolPreview({ target }: { target: HeaderToolPreviewTarget }) {
   // The one hover card material (ui/glass/hoverCardGlass.ts), as every hover card: the App's popover
   // glass under the page and the chat it covers blurred in place. It drew the solid elevated surface
-  // before (Leo, 2026-11-20: "WHERE IS THE GLASS EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS
-  // AND HOVER PREVIEW SHIT").
+  // before (Leo, 2026-11-20: "Where is the glass everywhere all these stupid hover tooltips
+  // and hover preview stuff").
   const [card, setCard] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!card) return;

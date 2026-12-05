@@ -2200,7 +2200,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // The read keeps its identity across drops and reconnects: a new `read` is a new selection to
   // useSessionAuth, which drops its answer and reads "Checking…" (authBlock), drawing the composer
-  // twice with Send disabled (Leo, 2026-11-22: "idk if the waiting for agent service bullshit has anything to do with it").
+  // twice with Send disabled (Leo, 2026-11-22: "idk if the waiting for agent service nonsense has anything to do with it").
   // With no connection the read fails, keeping the chat's answer; the reconnect rereads it
   // (`authObservation`) and replaces it only if it differs.
   const authConnected = useRef(connected);
@@ -6697,7 +6697,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // "Run on a bigger machine" on this chat's slow commands (conversation/RunElsewhere.tsx): only for a
   // chat on this machine (a Cloud chat's commands already run on its machine; Quick Chat has no rows).
   // One store per chat, so other chats' runs never show here.
-  // Off by default (theme `runElsewhere`): Leo, 2026-11-30, "STOP FUCKING SHOWING THIS LINE IT'S NOT USEFUL".
+  // Off by default (theme `runElsewhere`): Leo, 2026-11-30, "Stop showing this line it's not useful".
   const runChat = snapshot.sessionId;
   const runElsewhereOn = useRunElsewhereOn();
   const runElsewhere = useMemo<RunElsewhere | undefined>(() => {
@@ -8231,7 +8231,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Keeps the chat list across a reconnect: the new client's snapshots hold none until it reads one
   // (`listedSessions` unset), so the list went empty and back twice in a slow reattach, each redrawing
   // the composer (Leo, 2026-11-22: "idk if the
-  // waiting for agent service bullshit has anything to do with it"). The same chat keeps its list.
+  // waiting for agent service nonsense has anything to do with it"). The same chat keeps its list.
   const heldList = useRef<{ sessionId: string; sessions: AcpmuxSnapshot["sessions"] } | undefined>(undefined);
   const listUnread =
     snapshot.sessions.length === 0 &&
@@ -9884,7 +9884,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // first row says "Starting Claude Code…"). When that start fails before any chat opened, the
   // page comes back with the failure said in place (Retry, Details) and the prompt in its field.
   // Before, the chat view's empty-chat hero stayed ("What should we build?", No folder, Needs you)
-  // under a "couldn't start" card: Leo, 2026-11-17, "this is an old ass deprecated view. this
+  // under a "couldn't start" card: Leo, 2026-11-17, "this is an old bad deprecated view. this
   // should not have been shown." (test/new-tab-start-frames.test.ts).
   const failedSwitch = switchView.intent?.phase === "failed" ? switchView.intent : undefined;
   /// Every New Tab start leaves its page this way (the screen's `leave`, Classic's `chatFromNewTab`):

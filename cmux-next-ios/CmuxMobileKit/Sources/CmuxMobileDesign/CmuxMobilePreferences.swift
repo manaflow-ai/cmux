@@ -149,7 +149,7 @@ public enum CmuxMobilePreferences {
     }
 
     /// Whether a message sent while the agent works steers it, as the Mac's composer decides:
-    /// Send and Return steer the turn (Leo, 2026-11-05: "WHY THE F*** ARE MY MESSAGES BEING
+    /// Send and Return steer the turn (Leo, 2026-11-05: "Why are my messages being
     /// QUEUED INSTEAD OF STEERING"); only Queue (send after this turn), the Mac's ⌘Return, waits
     /// for the turn, and with queueing off it steers too. An agent that cannot steer still runs
     /// it after the turn.

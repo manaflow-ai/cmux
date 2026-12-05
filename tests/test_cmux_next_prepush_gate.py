@@ -6,6 +6,7 @@ scripts/cmux-next checks and a small CmuxNext package, then pushes to a bare
 `origin` through the real `git push`, so the installed trusted hook copy is what
 runs. The base already carries a `try!` (base debt): only what a push adds counts.
 """
+import codecs
 import contextlib
 import importlib.util
 import io
@@ -262,6 +263,9 @@ class PrePushGateTests(unittest.TestCase):
             "scripts/normalize-pbxproj.py",
             "scripts/webviews_bun_version.py",
             "scripts/swift_source_mask.py",
+            # The profanity phase's check and its word list (checks-copy-inputs).
+            "scripts/check-profanity.py",
+            "scripts/profanity",
             # The What's New validator the highlights layer runs (origin/feat-cmux-next's copy for the hook).
             "scripts/whats-new/digest.py",
             "scripts/whats-new/validate.py",
@@ -331,6 +335,18 @@ class PrePushGateTests(unittest.TestCase):
         self.assertIn("python3 -I -m unittest discover -s scripts/cmux-next/tests -p 'test_perf_cron*.py'",
                       result.stderr, "must say how to run them")
 
+    def test_the_hook_refuses_a_profane_line_in_its_own_phase(self):
+        # CLAUDE.md: no profanity in code, comments or commit messages. The checks copy's check-profanity.py judges the
+        # push's net added lines; the word is ROT13 here so this file passes the check.
+        self.write("docs/notes.md", "this is " + codecs.decode("fuvg", "rot13") + "\n")
+        self.commit("notes")
+
+        result = self.push()
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pre-push: refused in profanity", result.stderr)
+        self.assertIn("docs/notes.md:1:", result.stdout + result.stderr)
+
     def test_the_hook_names_each_phase_time_and_what_to_do_next(self):
         # 2026-11-09 (push-reliability): pushes took 34-98 s, and an agent could not tell a slow hook from a slow
         # git or GitHub. The hook prints each phase's time and its total, then says what a failure after it means.
@@ -342,7 +358,7 @@ class PrePushGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         times = [line for line in result.stderr.splitlines() if line.startswith("pre-push: hook times: ")]
         self.assertEqual(len(times), 1, result.stderr)
-        for phase in ("fast-tier", "web-lint", "cmux-next-gate", "base-merge-warning", "total"):
+        for phase in ("fast-tier", "profanity", "web-lint", "cmux-next-gate", "base-merge-warning", "total"):
             self.assertIn(phase, times[0])
         self.assertIn("a failure after this line is git or GitHub", result.stderr)
         self.assertIn("Retry a failed push", result.stderr)
