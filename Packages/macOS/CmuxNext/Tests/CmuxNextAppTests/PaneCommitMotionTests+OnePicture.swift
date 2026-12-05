@@ -260,6 +260,27 @@ extension PaneCommitMotionTests {
         #expect(closed.isHidden, "after the motion's end the pane that the close took out still shows")
     }
 
+    /// A close of the last of three panes in equal thirds, with even sizing (the daemon's tree after it has halves):
+    /// the first pane shows a page and only grows, from a third to a half, and the middle pane moves from the middle
+    /// third to the second half. The first pane's new rect takes room where the middle pane showed. Each point shows
+    /// one picture in every frame. Before, the first pane showed at its new rect at once while the middle pane slid
+    /// under it: two pictures at one place for most of the close.
+    @Test func aCloseWhosePageGrowsWhereAPaneMovesKeepsOnePictureAtEachPoint() throws {
+        let (harness, screen) = try Self.resting(Commit.screen(Self.row(["a", "b", "c"])), focused: "a")
+        defer { harness.window.closeAfterTest() }
+        Self.showsAPage("a", in: harness)
+        let rides = harness.provider.contents["a"]?.paneRidesCommitMotion
+        try #require(rides == false, "SETUP: the pane with the page rides: \(String(describing: rides))")
+        let closed = try #require(harness.root.context.hosts["c"], "SETUP: the pane that closes does not show")
+        Self.show(Commit.screen(Self.row(["a", "b"])), in: harness)
+        let shown = Self.hosts(of: screen)
+        let first = try #require(shown["a"]?.layer?.frame), middle = try #require(shown["b"]?.layer?.frame)
+        try #require(abs(first.width - middle.width) < 2, "SETUP: the close does not leave even halves: \(first), \(middle)")
+        Self.expectOnePicture(on: screen, "the last of three beside a page")
+        _ = Self.toTheEnd(harness, screen)
+        #expect(closed.isHidden, "after the close the pane that it took out still shows")
+    }
+
     /// The layouts of two acts back to back (at rest, after the first act, after the second) and the panes they take out.
     static func twoActs(_ acts: String) -> (start: [LayoutScreen], first: [LayoutScreen], second: [LayoutScreen], leaving: [PaneID]) {
         let screen = { (ids: [PaneID]) in Commit.screen(row(ids)) }
