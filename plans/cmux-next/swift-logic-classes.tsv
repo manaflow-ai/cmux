@@ -2539,7 +2539,7 @@ CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/
 CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppServices+WindowDockHost.swift	state/decision code: 6 branch lines, 11 funcs, 1 of 19 lines framework
 CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAppOps.swift	state/decision code: 2 branch lines, 0 funcs, 0 of 15 lines framework
 CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/WindowKeyTable.swift	from enum WindowKeyBehavior:7: window key behavior table (run, close, consume, disabled)
-CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Move.swift	state/decision code: 21 branch lines, 7 funcs, 0 of 65 lines framework
+CmuxNextApp	extension	AppServices	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Move.swift	thin call into cmux-cloud-start-core moves::host over the app FFI (cloud_move_host_chats, _eligible, _sessions, _own_facts, _run_refusal): reads tabs, ledger and machines, runs the move action; the place host rules are Rust
 CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/SplitRoomCheck.swift	from enum SplitRoomDecision:10: split room decision: refuse, reroute, sizing, new column width
 CmuxNextApp	extension	AppServices	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowRecordSaver.swift	state/decision code: 8 branch lines, 2 funcs, 0 of 44 lines framework
 CmuxNextApp	extension	AppServices	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserEnginePreference.swift	from class BrowserEnginePreference:12: Observable copy of the browser engine setting
@@ -2663,7 +2663,7 @@ CmuxNextApp	extension	CloudHandlers	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sourc
 CmuxNextApp	extension	CloudHandlers	1	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+List.swift	state/decision code: 1 branch lines, 1 funcs, 0 of 5 lines framework
 CmuxNextApp	extension	CloudHandlers	1	MIXED	10	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Browser.swift	cloud browser actions; preview URL choice
 CmuxNextApp	extension	CloudHandlers	1	MIXED	15	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Account.swift	cloud account/creation binder; chatFolder rule and arg checks
-CmuxNextApp	extension	CloudHandlers	2	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+List.swift	state/decision code: 6 branch lines, 2 funcs, 0 of 17 lines framework
+CmuxNextApp	extension	CloudHandlers	2	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+List.swift	thin call into cmux-cloud-handlers calls over the app FFI (cloud_handler_resize_call): the resize args and fields are Rust
 CmuxNextApp	extension	CloudHandlers	3	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+List.swift	state/decision code: 6 branch lines, 1 funcs, 0 of 29 lines framework
 CmuxNextApp	extension	CloudHandlers	4	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+List.swift	state/decision code: 6 branch lines, 2 funcs, 0 of 28 lines framework
 CmuxNextApp	extension	CloudMachine	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAppOps.swift	from struct CloudAppOpFailure:10: Cloud app op failure mapping and policy
@@ -2674,7 +2674,7 @@ CmuxNextApp	extension	CloudMachineSession	0	LOGIC	100	0	Packages/macOS/CmuxNext/
 CmuxNextApp	extension	CloudMachineStage	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudMachineStage.swift	from extension CloudMachineStageInput:6: Creation stage mapping
 CmuxNextApp	extension	CloudMachineStageInput	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudMachineStage.swift	Creation stage mapping
 CmuxNextApp	extension	CloudPlaceClaims	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Move.swift	state/decision code: 2 branch lines, 0 funcs, 0 of 6 lines framework
-CmuxNextApp	extension	CloudPlaceFlows.Cargo	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Move.swift	state/decision code: 5 branch lines, 1 funcs, 0 of 17 lines framework
+CmuxNextApp	extension	CloudPlaceFlows.Cargo	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Move.swift	thin call into cmux-cloud-start-core moves::host over the app FFI (cloud_move_host_cargo): reads the chat's turn, branch, draft and claims; the cargo rules are Rust
 CmuxNextApp	extension	CloudPlaceRefusal	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Move.swift	state/decision code: 4 branch lines, 0 funcs, 0 of 9 lines framework
 CmuxNextApp	extension	CloudPortNames	0	MIXED	10	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Browser.swift	from extension CloudHandlers:15: cloud browser actions; preview URL choice
 CmuxNextApp	extension	CloudPresenter	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudService+AppServer.swift	from extension CloudService:12: Cloud client op (machine list/create, GitHub app, person key); V-12 says daemon sync actor owns

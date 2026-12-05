@@ -13,7 +13,8 @@ use crate::ERR_INVALID;
 
 /// Whether `operation` is one of this module's.
 pub(crate) fn handles(operation: &[u8]) -> bool {
-    operation.starts_with(b"cloud_move_")
+    // `cloud_move_host_*` is cloud_move_host's: the op modules are asked in name order (build.rs).
+    operation.starts_with(b"cloud_move_") && !operation.starts_with(b"cloud_move_host_")
 }
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
