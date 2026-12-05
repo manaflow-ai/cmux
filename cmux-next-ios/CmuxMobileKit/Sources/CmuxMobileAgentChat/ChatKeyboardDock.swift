@@ -1584,7 +1584,6 @@ extension ChatTranscriptController {
             isPositioned: { [weak self] in self?.positionedInitially ?? false },
             headerBottom: { [weak self] in self?.headerBottom ?? 0 },
             stackTop: { [weak self] in self.map { $0.view.bounds.height - $0.pinnedBottom } ?? 0 },
-            layOut: { [weak self] in self?.view.layoutIfNeeded() },
             // Jump to bottom is the jump button's action; Jump to top the transcript's own entry point.
             jump: { [weak self] toTop in
                 guard let self else { return }

@@ -64,8 +64,9 @@ final class ChatScrollBench: NSObject {
         case fling(velocity: CGFloat)
         /// A fling until the chat's first turn (`up`) or its newest is on screen.
         case flingToEdge(up: Bool)
-        /// A fling up `screens` screens that turns back down every 0.6 s on the way.
-        case zigzag(screens: CGFloat)
+        /// A fling up that turns back down every 0.6 s for a quarter of a second (about ten screens
+        /// up in the step's six seconds), the same length each run.
+        case zigzag
         /// Jump to top or bottom (tapped while the step before it still flings, when that step keeps its momentum).
         case jump(toTop: Bool)
         /// The stress Mac streams turns into the chat (or stops): waits for the first one.
@@ -170,7 +171,6 @@ final class ChatScrollBench: NSObject {
     private var edgeWaitRun = 0.0
     private var landRun = 0
     private var landAt: Double?
-    private var zigzagStart: CGFloat = 0
     private var zigzagLeg = 0
     private var zigzagLegStart: CFTimeInterval = 0
     private var jumped = false
@@ -243,7 +243,7 @@ final class ChatScrollBench: NSObject {
                 Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12),
                 Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 1),
                 Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
-                Step(pass: name, name: "zigzagUp", drive: .zigzag(screens: 10), seconds: 10),
+                Step(pass: name, name: "zigzagUp", drive: .zigzag, seconds: 6),
             ]
             if streams { steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true)) }
         }
@@ -273,7 +273,8 @@ final class ChatScrollBench: NSObject {
         let bandTop = port.headerBottom() - scrollView.frame.minY
         let bandBottom = port.stackTop() - scrollView.frame.minY
         let rows = visibleRows(scrollView, list)
-        let counts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk]
+        // Turns that came or went, and rows the list took in or let go (a page's rows go in a few frames after its turns).
+        let counts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk, list.layout.items.count]
         let paged = counts != lastCounts
         let height = scrollView.contentSize.height
         let contentDelta = height - lastHeight
@@ -356,9 +357,8 @@ final class ChatScrollBench: NSObject {
                 }
             }
             if done, stats.reachedEdge == nil { stats.reachedEdge = false }
-        case .zigzag(let screens):
+        case .zigzag:
             if stepFrames == 0 {
-                zigzagStart = offset
                 zigzagLeg = 0
                 zigzagLegStart = now
                 beginDrag(scrollView, list)
@@ -375,9 +375,6 @@ final class ChatScrollBench: NSObject {
                 release(scrollView, list, decelerate: true)
             }
             velocity = zigzagLeg % 2 == 0 ? -speed : speed * 0.75
-            if zigzagStart - offset >= screens * scrollView.bounds.height || (offset <= minOffset + 0.5 && !store.hasEarlierHistory) {
-                done = true
-            }
         case .jump(let toTop):
             checksAnchors = false
             if !jumped {
@@ -458,7 +455,7 @@ final class ChatScrollBench: NSObject {
         port.animateJumps()
         plan(screen: scrollView.bounds.height)
         lastHeight = scrollView.contentSize.height
-        lastCounts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk]
+        lastCounts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk, list.layout.items.count]
         let screen = scrollView.window?.windowScene?.screen
         let start: [String: Any] = [
             "start": true, "speed": num(Double(speed), 0), "edgeS": num(edgeSeconds, 0), "passes": passes,
@@ -579,15 +576,23 @@ final class ChatScrollBench: NSObject {
         if allShifts.count > 10 { allShifts.removeLast() }
     }
 
-    /// The share of the transcript's visible band, where the content reaches, that no drawn row covers.
+    /// A gap between two rows up to this tall is the list's own spacing, not a blank band.
+    private static let rowGap: CGFloat = 40
+
+    /// The share of the transcript's visible band, where the content reaches, that no drawn row covers
+    /// (the rows' own spacing aside: only a hole taller than ``rowGap`` counts).
     private func checkBlank(_ rows: [VisibleRow], offset: CGFloat, bandTop: CGFloat, bandBottom: CGFloat, height: CGFloat) {
         let top = max(offset + bandTop, 0), bottom = min(offset + bandBottom, height)
         guard bottom - top > 40 else { return }
-        var covered: CGFloat = 0
-        for row in rows where row.drawn {
-            covered += max(0, min(row.frame.maxY, bottom) - max(row.frame.minY, top))
+        var holes: CGFloat = 0
+        var cursor = top
+        for row in rows.filter(\.drawn).sorted(by: { $0.frame.minY < $1.frame.minY }) {
+            let start = min(max(row.frame.minY, top), bottom)
+            if start - cursor > Self.rowGap { holes += start - cursor }
+            cursor = max(cursor, min(row.frame.maxY, bottom))
         }
-        let blank = Double(max(0, 1 - covered / (bottom - top)))
+        if bottom - cursor > Self.rowGap { holes += bottom - cursor }
+        let blank = Double(holes / (bottom - top))
         if blank > 0.05 { stats.blankFrames += 1 }
         stats.blankWorst = max(stats.blankWorst, blank)
     }
