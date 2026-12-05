@@ -1752,6 +1752,36 @@ class SetupTest(unittest.TestCase):
         code, out = self.run_job(t, "linux", ["docs/x.md"])
         self.assertNotIn("made-", out)
 
+    def test_a_step_that_needs_zig_uses_the_provisioned_compiler(self) -> None:
+        t = table('''
+            [tools]
+            zig = """
+            mkdir -p "$CI_TOOLS/bin" "$CI_TOOLS/pinned"
+            printf '#!/bin/sh\\necho pinned-zig\\n' > "$CI_TOOLS/pinned/zig"
+            chmod +x "$CI_TOOLS/pinned/zig"
+            ln -s ../pinned/zig "$CI_TOOLS/bin/zig"
+            """
+            [step.wire]
+            job = "linux"
+            needs = ["zig"]
+            alone = true
+            run = """
+            test "$ZIG" = "$(cd "$CI_TOOLS/pinned" && pwd -P)/zig"
+            test "$CMUX_ZIG" = "$ZIG"
+            "$ZIG"
+            """
+            [step.other]
+            job = "linux"
+            run = """
+            test "$ZIG" = /runner/zig
+            test "$CMUX_ZIG" = /runner/cmux-zig
+            """
+        ''')
+        with mock.patch.dict(os.environ, {"ZIG": "/runner/zig", "CMUX_ZIG": "/runner/cmux-zig"}):
+            code, out = self.run_job(t, "linux")
+        self.assertEqual(code, 0, out)
+        self.assertIn("pinned-zig", out)
+
     def test_tools_only_makes_every_routed_steps_tools_and_runs_no_step(self) -> None:
         # A pool image bake warms the caches the tools keep (RUNNER_TOOL_CACHE, CARGO_HOME) without a step.
         t = table('''
@@ -2122,6 +2152,11 @@ class SetupTest(unittest.TestCase):
 
 class PipelineTest(unittest.TestCase):
     """pr-pipeline.yml runs the table's linux job through ci/run; pr-router.yml starts it from the table."""
+
+    def test_wire_lockstep_peer_tests_provision_ghostty_zig(self) -> None:
+        step = ci_steps.load().steps["wire-lockstep-peers"]
+        self.assertIn("zig", step.needs)
+        self.assertIn("ghostty-next", step.inputs)
 
     def test_a_change_to_the_pipeline_routes_every_step(self) -> None:
         t = table('[step.a]\njob = "linux"\ninputs = ["web/**"]\nrun = "true"')
