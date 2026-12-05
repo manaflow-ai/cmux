@@ -27,6 +27,109 @@ public enum WorkspaceRowDiskBench {
         public var megabytesOnDisk: Double
     }
 
+    /// The list's launch cache (`LiveSnapshotStore`) taken through what the app does with it, on a
+    /// scratch copy: a first save, a save after one workspace changed, one after a workspace moved
+    /// to the top, one after ten closed, then read as the next launch reads it.
+    public struct CacheResult: Codable, Sendable, Equatable {
+        public var rows: Int
+        public var firstSaveMs: Double
+        public var megabytesOnDisk: Double
+        /// One workspace renamed: the rows that save wrote (1 is the pass) and its time.
+        public var oneChangeRowsWritten: Int
+        public var oneChangeMs: Double
+        /// The last workspace moved to the top, so every row has a new place: the rows written
+        /// again (0 is the pass), the rows only given their new place, and the time.
+        public var reorderRowsWritten: Int
+        public var reorderRowsMoved: Int
+        public var reorderMs: Double
+        /// As the next launch: the first screen's rows and time, then the rest of the list.
+        public var firstScreenRows: Int
+        public var firstScreenMs: Double
+        public var restRows: Int
+        public var restMs: Double
+        /// Rows that came back different from what was saved, missing, or too many (0 is the pass).
+        public var rowsDiffering: Int
+    }
+
+    /// The launch cache's round trip with `rows` workspaces of four tabs, off the caller's thread.
+    /// Nil when the scratch copy could not be read back at all.
+    public static func launchCache(rows: Int = 5_000) async -> CacheResult? {
+        let count = max(100, min(rows, LiveSnapshotStore.maxRowsPerMac))
+        return await Task.detached(priority: .userInitiated) { await roundTrip(count) }.value
+    }
+
+    private static func roundTrip(_ count: Int) async -> CacheResult? {
+        let folder = WorkspaceRowFolder.current.appending(path: "cache-bench-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mac = MacDevice(id: "disk-test-mac", name: "Disk test", isOnline: true)
+        let savedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let account = "disk-test"
+        func clock() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+        func ms(_ from: UInt64) -> Double { (Double(clock() - from) / 100_000).rounded() / 10 }
+        func workspace(_ index: Int, title: String? = nil) -> Workspace {
+            Workspace(id: "w\(index)", macID: mac.id, title: title ?? "Workspace \(index): the task at hand",
+                      directory: "~/Development/project-\(index % 40)", branch: "task-\(index)",
+                      tabs: (0..<4).map { WorkspaceTab(id: "w\(index)-t\($0)", kind: .terminal, title: "codex: fix the flaky reconnect test \(index)") },
+                      lastActivityAt: savedAt.addingTimeInterval(-Double(index)))
+        }
+        /// The list in the Mac's own order: each row says its place.
+        func placed(_ rows: [Workspace]) -> [Workspace] {
+            rows.enumerated().map { place, row in
+                var row = row
+                row.sidebarIndex = place
+                return row
+            }
+        }
+        func snapshot(_ rows: [Workspace]) -> LiveSnapshot {
+            LiveSnapshot(teamID: "disk-test", teamName: "Disk test", macs: [mac], linkedMacID: mac.id,
+                         workspaces: [mac.id: .init(workspaces: rows, savedAt: savedAt)])
+        }
+        let store = LiveSnapshotStore(directory: folder)
+        func save(_ rows: [Workspace]) -> (ms: Double, written: Int, moved: Int) {
+            let before = store.disk
+            let began = clock()
+            store.save(snapshot(rows), accountID: account)
+            store.flush()
+            let after = store.disk
+            return (ms(began), after.rowsWritten - before.rowsWritten, after.rowsMoved - before.rowsMoved)
+        }
+
+        var list = placed((0..<count).map { workspace($0) })
+        let first = save(list)
+        let megabytes = (Double(store.disk.bytesOnDisk) / 1_048_576 * 100).rounded() / 100
+
+        list[count / 2] = workspace(count / 2, title: "Renamed while the test ran")
+        list = placed(list)
+        let one = save(list)
+
+        let last = list.removeLast()
+        list.insert(last, at: 0)
+        list = placed(list)
+        let reorder = save(list)
+
+        list.removeLast(10)
+        _ = save(list)
+
+        // As the next launch: another store over the same folder.
+        let next = LiveSnapshotStore(directory: folder)
+        var began = clock()
+        guard let head = next.loadFirstScreen(accountID: account) else { return nil }
+        let firstScreenMs = ms(began)
+        let firstScreen = head.workspaces[mac.id]?.workspaces ?? []
+        began = clock()
+        let rest = await next.loadRest(head, accountID: account)
+        let restMs = ms(began)
+        let loaded = rest[mac.id]?.workspaces ?? firstScreen
+        let byID = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { kept, _ in kept })
+        let differing = list.reduce(0) { $0 + (byID[$1.id] == $1 ? 0 : 1) } + max(0, loaded.count - list.count)
+        next.flush()
+        return CacheResult(rows: count, firstSaveMs: first.ms, megabytesOnDisk: megabytes,
+                           oneChangeRowsWritten: one.written, oneChangeMs: one.ms,
+                           reorderRowsWritten: reorder.written, reorderRowsMoved: reorder.moved, reorderMs: reorder.ms,
+                           firstScreenRows: firstScreen.count, firstScreenMs: firstScreenMs,
+                           restRows: loaded.count, restMs: restMs, rowsDiffering: differing)
+    }
+
     /// One workspace of two panes and four tabs as the Mac sends it, about 1.3 kB of JSON.
     static func row(_ index: Int, round: Int = 0) -> Data {
         let base = index * 10

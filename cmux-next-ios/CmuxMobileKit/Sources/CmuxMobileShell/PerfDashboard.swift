@@ -57,11 +57,11 @@ label { display: inline-flex; align-items: center; gap: 6px; }
 .tile .d { color: var(--text2); font-size: 12px; overflow-wrap: anywhere; }
 .ok { color: var(--goodtext); font-weight: 600; }
 .bad { color: var(--badtext); font-weight: 600; }
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 10px; margin-top: 10px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 10px; margin-top: 10px; }
 .chart { border: 1px solid var(--ring); border-radius: 8px; padding: 10px 12px 6px; min-width: 0; position: relative; }
 .chart .head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .chart .title { font-weight: 600; }
-.legend { display: flex; gap: 12px; margin-left: auto; color: var(--text2); font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; margin-left: auto; color: var(--text2); font-size: 12px; }
 .legend i, .tip i { display: inline-block; width: 10px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 5px; }
 svg { display: block; width: 100%; height: 150px; overflow: visible; }
 svg text { fill: var(--text2); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -120,9 +120,10 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
-<h2>Disk speed <span class="sub" style="font-weight:400">the Macs' rows on disk: the SQLite table the list uses, beside the file it replaced, timed on this phone with 10,000 rows</span></h2>
+<h2>Disk speed <span class="sub" style="font-weight:400">the Macs' rows on disk (the SQLite table the list uses, beside the file it replaced, 10,000 rows) and the list's launch cache through a save, a change, a reorder and a launch (5,000 workspaces), timed on this phone on scratch copies</span></h2>
 <div class="controls"><button id="disk">Run disk test</button><span class="sub num" id="diskstate"></span></div>
 <div class="scroll" id="diskspeed"><div class="empty">Not run yet. It takes a few seconds and does not touch the list.</div></div>
+<div class="scroll" id="diskcache" style="margin-top:10px" hidden></div>
 
 <h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 60 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came; top: a status bar tap from another page), memory jumps and warnings, bench starts and stops; newest first</span></h2>
 <div class="scroll" id="events"></div>
@@ -445,8 +446,26 @@ function drawDisk(results) {
     + "</tbody></table>";
 }
 
+// The launch cache's round trip: each line says what a pass is.
+function drawCache(r) {
+  const verdict = (ok) => ok ? `<span class="ok">✓ Pass</span>` : `<span class="bad">✕ Fail</span>`;
+  const row = (label, sub, value, check) => `<tr><td>${label}<div class="sub">${sub}</div></td><td class="n">${value}</td><td>${check === undefined ? "" : verdict(check)}</td></tr>`;
+  $("diskcache").hidden = false;
+  $("diskcache").innerHTML = `<table><thead><tr><th>The launch cache, ${fmt(r.rows)} workspaces of four tabs</th><th class="n">Measured</th><th>Check</th></tr></thead><tbody>`
+    + row("First save", "ms, every row written", fmt(r.firstSaveMs, 1))
+    + row("On disk", "MB after the first save", fmt(r.megabytesOnDisk, 2))
+    + row("Save after one workspace was renamed", "rows written (1 passes) · ms", `${fmt(r.oneChangeRowsWritten)} · ${fmt(r.oneChangeMs, 1)}`, r.oneChangeRowsWritten === 1)
+    + row("Save after a workspace moved to the top", "rows written again (0 passes) · rows given a new place · ms", `${fmt(r.reorderRowsWritten)} · ${fmt(r.reorderRowsMoved)} · ${fmt(r.reorderMs, 1)}`, r.reorderRowsWritten === 0)
+    + row("Next launch: the first screen", "rows read · ms on the main thread", `${fmt(r.firstScreenRows)} · ${fmt(r.firstScreenMs, 1)}`, r.firstScreenRows > 0 && r.firstScreenRows <= 80)
+    + row("Next launch: the rest of the list", "rows · ms off the main thread", `${fmt(r.restRows)} · ${fmt(r.restMs, 1)}`)
+    + row("Read back the same as saved", "rows that differ, are missing or are too many (0 passes)", fmt(r.rowsDiffering), r.rowsDiffering === 0)
+    + "</tbody></table>";
+}
+
 $("disk").addEventListener("click", async () => {
   if (demo) {
+    drawCache({ rows: 5000, firstSaveMs: 310, megabytesOnDisk: 6.4, oneChangeRowsWritten: 1, oneChangeMs: 9.5, reorderRowsWritten: 0, reorderRowsMoved: 5000, reorderMs: 41,
+                firstScreenRows: 46, firstScreenMs: 3.1, restRows: 4990, restMs: 180, rowsDiffering: 0 });
     drawDisk([
       { kind: "sqlite", rows: 10000, bytesPerRow: 1290, writeAllMs: 96, readMedianUs: 11, readP95Us: 19, readSlowestUs: 140, rewriteUsPerRow: 14, rewriteSlowestBatchMs: 1.8, megabytesOnDisk: 15.9 },
       { kind: "file", rows: 10000, bytesPerRow: 1290, writeAllMs: 14, readMedianUs: 6, readP95Us: 11, readSlowestUs: 95, rewriteUsPerRow: 2, rewriteSlowestBatchMs: 31, megabytesOnDisk: 13.1 },
@@ -458,11 +477,16 @@ $("disk").addEventListener("click", async () => {
   $("diskstate").textContent = "Running…";
   try {
     const response = await fetch("/api/disk/bench", { method: "POST", headers: { "X-Cmux-Perf": "1" }, signal: AbortSignal.timeout(120000) });
-    if (response.ok) { drawDisk(await response.json()); $("diskstate").textContent = `Run at ${new Date().toLocaleTimeString("en-GB")}`; }
-    else $("diskstate").textContent = "The phone refused the test.";
+    if (response.ok) {
+      drawDisk(await response.json());
+      const cache = await fetch("/api/disk/cache", { method: "POST", headers: { "X-Cmux-Perf": "1" }, signal: AbortSignal.timeout(120000) });
+      if (cache.ok) drawCache(await cache.json());
+      $("diskstate").textContent = cache.ok ? `Run at ${new Date().toLocaleTimeString("en-GB")}` : "The launch cache's scratch copy could not be read back.";
+    } else $("diskstate").textContent = "The phone refused the test.";
   } catch (error) { $("diskstate").textContent = "Can't reach the phone. Keep the app open and in front."; }
   $("disk").disabled = false;
 });
+if (demoMode === "disk") $("disk").click();
 $("range").addEventListener("change", () => { S.range = Number($("range").value); draw(); });
 $("download").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify({ state: S.state, samples: S.samples, events: S.events }, null, 1)], { type: "application/json" });

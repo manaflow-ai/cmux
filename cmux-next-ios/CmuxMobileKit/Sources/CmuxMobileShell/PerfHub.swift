@@ -255,6 +255,12 @@ final class PerfHub {
             // Both ways of keeping the Macs' rows on disk, timed on this device, off the main thread.
             let results = await WorkspaceRowDiskBench.run(rows: request.query["rows"].flatMap(Int.init) ?? 10_000)
             return Self.encoded(results)
+        case ("POST", "/api/disk/cache"):
+            // The launch cache's round trip on a scratch copy: saves, then read as the next launch reads it.
+            guard let result = await WorkspaceRowDiskBench.launchCache(rows: request.query["rows"].flatMap(Int.init) ?? 5_000) else {
+                return .status(500, "the scratch cache could not be read back")
+            }
+            return Self.encoded(result)
         default:
             return .status(404, "not found")
         }
