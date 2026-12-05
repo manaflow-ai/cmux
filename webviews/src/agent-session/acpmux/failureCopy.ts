@@ -164,10 +164,17 @@ const TYPED: readonly [RegExp, FailureKind][] = [
   [/exit|closed|crash|died/i, "agent-exited"],
   [/rate|quota|capacity/i, "rate-limited"],
 ];
-/// Codex refused its own settings: its app-server reloads the thread config before every model request and, on failure, says only "failed to load workspace requirements: <reason>", stopping after retries. The reason is a bare io error kind ("invalid input parameter": a `[permissions]` profile with no `default_permissions`, which cmux-codex-acp sent for every thread until it set one) or "invalid configuration at PATH:LINE:COL". Another model or a sign-in does not help; the file does.
-const CODEX_CONFIG = /failed to (?:re)?load workspace requirements/i;
-/// The path may hold spaces; it ends at the first `:LINE:COLUMN` ending a word.
-const CODEX_CONFIG_AT = /invalid configuration at (.+?):\d+:\d+(?!\S)/i;
+/// Codex refused its own settings for the turn: its app-server loads the thread's config again before
+/// every model request (workspace routing on a ChatGPT login) and, when that load fails, says only
+/// "failed to load workspace requirements: <reason>" and stops after its retries. The reason is a bare
+/// io error kind ("invalid input parameter": a `[permissions]` profile with no `default_permissions`,
+/// which cmux-codex-acp sent for every thread until it set one) or "invalid configuration at PATH:LINE:COL".
+/// Another model or a sign-in does not help; the file does.
+/// A config.toml that does not parse fails Codex's start (app-server, before any thread) with
+/// "failed to load configuration: PATH:LINE:COL: <toml error>" (Codex parity dogfood, 2026-11-20).
+const CODEX_CONFIG = /failed to (?:re)?load workspace requirements|failed to load configuration: \S/i;
+/// The path may hold spaces; it ends at the first `:LINE:COLUMN` that ends a word or meets the error's own colon.
+const CODEX_CONFIG_AT = /(?:invalid configuration at|failed to load configuration:) (.+?):\d+:\d+(?=:|\s|$)/i;
 /// The agent's account used up a usage limit that resets later (cmux#55066): Claude Code's "You've hit your weekly limit · resets Nov 27, 7am (UTC)" and "Claude AI usage limit reached|1764000000", Codex's "You've hit your usage limit. … try again at 6:43 PM." Retrying fails until the reset; another agent or account works now. acpmux types these `usage.limit` (usage_limit.rs); this reads older machines' untyped text. Never the router's own codes.
 const USAGE_LIMIT =
   /hit your (?:(?:[\w-]+ ){0,2}(?:usage|weekly|session|daily|monthly|5-hour|five-hour|opus|sonnet|fable) )?limit\b|(?:usage|weekly|session) limit reached|reached your (?:weekly|session|usage) limit|out of extra usage/i;
