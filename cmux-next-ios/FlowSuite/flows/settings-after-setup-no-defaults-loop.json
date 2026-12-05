@@ -1,0 +1,21 @@
+{
+  "id": "settings-after-setup-no-defaults-loop",
+  "title": "A dev build launched by the hand-off (CMUX_NEXT_CLOUD_BACKEND) finishes setup, lands on a busy Mac's Workspaces and opens Settings without freezing: Settings > Developer reads the Cloud backend once per launch, and reading it again writes no UserDefaults (no didChangeNotification loop through dotted @AppStorage keys)",
+  "source": [
+    "regression:onboarding-settings-hang"
+  ],
+  "kit": [
+    "CmuxMobileModelTests/CloudBackendOverrideTests"
+  ],
+  "ui": [
+    "OnboardingShellHangUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/CloudBackendOverride.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+    "cmux-next-ios/UITests/OnboardingShellHangUITests.swift"
+  ]
+}
