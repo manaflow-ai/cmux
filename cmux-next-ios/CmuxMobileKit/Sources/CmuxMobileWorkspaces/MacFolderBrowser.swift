@@ -202,9 +202,8 @@ struct MacFolderPage: View {
     @ViewBuilder private func footer(_ listing: MacFolderListing) -> some View {
         let lines = Self.footerLines(listing, macName: session.macName)
         if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(lines, id: \.self) { Text($0) }
-            }
+            // At most three lines, each its own sentence: one Text, not a list.
+            Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
     }
