@@ -95,6 +95,17 @@ pub fn add_cloud_v2(
     );
 }
 
+/// Whether `argv` is the Cloud v2 bridge that ships beside this binary, and nothing else: the one
+/// harness this daemon reads a connection's credential for (`hub/permissions.rs`). A bridge
+/// named by [`CLOUD_V2_BRIDGE_ENV`], found on PATH, or set in a profile file is not it.
+pub fn bundled_cloud_v2(argv: &[String]) -> bool {
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    match (argv, beside) {
+        ([program], Some(beside)) => program.as_str() == beside.to_string_lossy().as_ref(),
+        _ => false,
+    }
+}
+
 /// Whether PATH discovery adds a harness `head` names (a profile or a family) once its program is
 /// installed: `claude`, `codex`, `gemini`... A new session's start reads PATH again only
 /// for such a name (`hub/rediscover.rs`); any other name (a typo) keeps its refusal at once.

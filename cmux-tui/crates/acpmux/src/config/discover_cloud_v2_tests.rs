@@ -78,3 +78,17 @@ fn the_bridge_is_the_one_named_then_the_one_beside_this_binary_then_path() {
     );
     assert_eq!(cloud_v2_bridge(None, beside, &none, &no), None);
 }
+
+#[test]
+fn only_the_bridge_beside_this_binary_is_the_bundled_one() {
+    // A profile's own program, a script run with bun, and a bridge with arguments are not it.
+    assert!(!bundled_cloud_v2(&["/mine".into()]));
+    assert!(!bundled_cloud_v2(&["/usr/bin/bun".into(), "/opt/bridge.ts".into()]));
+    assert!(!bundled_cloud_v2(&[]));
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    if let Some(beside) = beside {
+        let program = beside.to_string_lossy().into_owned();
+        assert!(bundled_cloud_v2(std::slice::from_ref(&program)));
+        assert!(!bundled_cloud_v2(&[program, "--flag".into()]));
+    }
+}
