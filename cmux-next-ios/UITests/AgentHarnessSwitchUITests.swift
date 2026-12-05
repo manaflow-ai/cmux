@@ -78,8 +78,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(waitFor(5) { (picker().value as? String)?.hasPrefix("GPT-6 Luna") ?? false },
                       "the picked model shows: \(String(describing: picker().value))")
         let field = app.textViews["chat.composer.field"]
-        XCTAssertTrue(waitFor(5) { (field.placeholderValue ?? "").contains("Codex") || (field.value as? String ?? "").contains("Codex") },
-                      "the field asks Codex: \(field.placeholderValue ?? "-")")
+        // The empty field's accessibility label is its placeholder (`ComposerReturnTextView`).
+        XCTAssertTrue(waitFor(5) { field.label.contains("Ask Codex") }, "the field asks Codex: \(field.label)")
         attach(app, "empty-\(look)-4-codex-picked")
 
         // The menu now offers Claude Code as the other one.
@@ -146,7 +146,7 @@ final class AgentHarnessSwitchUITests: XCTestCase {
     private func fork(dark: Bool, refused: Bool) throws {
         let look = dark ? "dark" : "light"
         let name = refused ? "fork-refused" : "fork"
-        let app = launchTab(look, extra: refused ? ["-cmux-mobile-mock-fork-fail", Self.forkRefusal] : [])
+        let app = launchTab(look, environment: refused ? ["CMUX_MOBILE_MOCK_FORK_FAIL": Self.forkRefusal] : [:])
         defer { app.terminate() }
         let before = chips(app)
         openPicker(app)
@@ -212,14 +212,15 @@ final class AgentHarnessSwitchUITests: XCTestCase {
 
     /// The Claude chat of the mock workspace as a tab (horizontal tabs), on the Mac's catalog.
     @MainActor
-    private func launchTab(_ look: String, extra: [String] = []) -> XCUIApplication {
+    private func launchTab(_ look: String, environment: [String: String] = [:]) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_MAC_CATALOG"] = MacCatalogFixture.json
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-tab",
                                 "-cmuxMobile.settings.appearance", look,
-                                "-cmuxMobile.settings.horizontalTabs", "<true/>"] + extra
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>"]
         app.launch()
         XCTAssertTrue(waitFor(30) { self.activeChip(app) != nil }, "the workspace's tabs\n\(app.debugDescription)")
         pause(1.5)
