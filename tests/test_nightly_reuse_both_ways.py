@@ -37,6 +37,9 @@ from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, gi
 DIGEST = ROOT / "scripts/ci/app_input_digest.py"
 FILES = {
     **NIGHTLY_FILES,
+    # The real workflow names the Xcode pin, so it is in the digest's CI closure too.
+    ".github/workflows/nightly.yml": "name: Nightly macOS build\n# scripts/ci/xcode-pins.txt\n",
+    "README.ja.md": "readme\n",
     "scripts/measure/newtab-chat-view-nightly.py": "print('measure')\n",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift": "let t = 1\n",
     ".github/workflows/cmux-next-ios-kit.yml": "name: ios kit\n",
@@ -97,7 +100,7 @@ class BothWays(unittest.TestCase):
         for name in ("scripts/measure/newtab-chat-view-nightly.py",
                      "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift",
                      ".github/workflows/cmux-next-ios-kit.yml", "tests/test_ci_owned_mac_jobs_no_sudo.py",
-                     "docs/guide.md", "README.md"):
+                     "docs/guide.md", "README.md", "README.ja.md"):
             with self.subTest(path=name):
                 before = self.keys()
                 self.append(name, "# changed\n")

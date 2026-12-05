@@ -150,6 +150,9 @@ PRODUCT_EXCLUDES = (
     # The classic iOS app. Not cmux-next-ios, web or backend: the app bundles files from each
     # (build-mobile-host.sh, the model catalog, bundle-cli-resources.sh's cloud catalogs).
     "ios",
+    # The repository's front pages (README.md and its translations): no build phase, script or
+    # crate reads one (THIRD_PARTY_LICENSES.md, which the app bundles, stays an input).
+    "README.md", "README.*.md",
 )
 
 
