@@ -17,7 +17,7 @@ fn a_bare_program_name_is_tried_in_each_path_entry_and_a_path_as_it_is() {
 
 #[test]
 fn a_pty_open_that_fails_names_the_open_ptys_and_the_limit() {
-    let table = pty_table();
+    let table = PtyTable::read().to_string();
     assert!(table.contains(" PTYs open of "), "{table}");
     let refused = [libc::ENXIO, libc::EAGAIN, -6];
     assert_eq!(PTY_OPEN_REFUSED_FOR_A_MOMENT, refused);

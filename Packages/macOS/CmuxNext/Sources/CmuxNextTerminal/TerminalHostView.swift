@@ -51,6 +51,9 @@ public final class TerminalHostView: NSView {
     private var sizeHatch: TerminalSizeHatchView?
     /// What a shell that found no free PTY says in the terminal's area, built the first time one does.
     private var noFreePtyNotice: TerminalNoFreePtyNotice?
+    /// This Mac's PTY table as last read for the notice, and the cmux count it was read for.
+    private var noFreePtyTable: PtyTableUsage?
+    private var noFreePtyTableCount: Int?
     /// ``TerminalSession/noFreePtyCmuxTerminals``.
     var noFreePtyCmuxTerminals: Int? {
         didSet { if noFreePtyCmuxTerminals != oldValue, syncNoFreePtyNotice() { needsLayout = true } }
@@ -341,7 +344,8 @@ public final class TerminalHostView: NSView {
         return statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: shellStall)
     }
 
-    /// Shows the no-free-PTY notice with this Mac's table as it is now, or hides it. Returns whether it changed.
+    /// Shows the no-free-PTY notice, or hides it. Returns whether it changed. This Mac's table is read when the
+    /// notice appears and when cmux's count changes, not on every status update (it lists `/dev`).
     @discardableResult
     private func syncNoFreePtyNotice() -> Bool {
         guard showsNoFreePty else {
@@ -357,8 +361,11 @@ public final class TerminalHostView: NSView {
         }()
         // The table is this Mac's: shown only for a terminal of this Mac (the App sets the count for those only).
         let local = noFreePtyCmuxTerminals != nil
-        notice.show(usage: local ? PtyTableUsage.read() : nil, cmuxTerminals: noFreePtyCmuxTerminals)
-        return true
+        if notice.isHidden || noFreePtyTableCount != noFreePtyCmuxTerminals {
+            noFreePtyTable = local ? PtyTableUsage.read() : nil
+            noFreePtyTableCount = noFreePtyCmuxTerminals
+        }
+        return notice.show(local: local, usage: noFreePtyTable, cmuxTerminals: noFreePtyCmuxTerminals)
     }
 
     /// The notice's words while shown, nil while hidden (diagnostics and tests).

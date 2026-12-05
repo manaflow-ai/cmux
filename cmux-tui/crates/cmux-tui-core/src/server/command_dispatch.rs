@@ -56,6 +56,9 @@ fn dispatch_command(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
+    // A tab any verb makes without a free PTY is parked once the verb
+    // placed it (mux/terminal_respawn/lazy.rs).
+    let _no_pty = crate::mux::terminal_respawn::lazy::request_scope(mux);
     // Who a durable legacy command acts as (P8): read once per command.
     let actor = origin_gate::connection_actor(mux, client);
     if let Some(remote) = remote_relay::intercept(mux, client, &cmd, writer) {

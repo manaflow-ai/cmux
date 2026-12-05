@@ -155,12 +155,17 @@ fn open_pty(
             second_tries += 1;
             continue;
         }
-        let message =
-            format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table());
+        let table = PtyTable::read();
+        let message = format!("open a PTY: {error}, {} tries ({table})", second_tries + 1);
         // A full table: the holder answers PTY_EXHAUSTED, so the daemon can
         // keep the tab and say why instead of a bare error (Ghostty's
-        // `error.OpenptyFailed` screen, src/termio/Thread.zig).
-        if PTY_TABLE_FULL.contains(&code) {
+        // `error.OpenptyFailed` screen, src/termio/Thread.zig). A burst's
+        // refusal that outlasts the second tries while the table still has
+        // room stays a plain failure.
+        let full = injected
+            || code == libc::ENOSPC
+            || (PTY_TABLE_FULL.contains(&code) && !table.has_room());
+        if full {
             return Err(io::Error::new(error.kind(), NoFreePty(message)));
         }
         return Err(io::Error::new(error.kind(), message));
@@ -203,21 +208,52 @@ fn injected_open_failure() -> bool {
     .is_ok()
 }
 
-/// "N PTYs open of LIMIT": the `/dev/ttys*` nodes (macOS makes one per open
-/// PTY) and `kern.tty.ptmx_max`; a part that cannot be read says so.
-fn pty_table() -> String {
-    let open = std::fs::read_dir("/dev").map(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"ttys"))
-            .count()
-    });
-    let open = open.map_or_else(|error| format!("unknown ({error})"), |count| count.to_string());
-    format!("{open} PTYs open of {}", ptmx_max())
+/// The PTY table as this machine shows it: the `/dev/ttys*` nodes (macOS
+/// makes one per open PTY) and `kern.tty.ptmx_max`; `None` for a part that
+/// cannot be read.
+struct PtyTable {
+    open: Option<usize>,
+    limit: Option<usize>,
+}
+
+/// PTYs a table may still show free while it refuses opens: the nodes of
+/// PTYs that are closing, and opens racing this count.
+const PTY_TABLE_SLACK: usize = 4;
+
+impl PtyTable {
+    fn read() -> Self {
+        let open = std::fs::read_dir("/dev").ok().map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"ttys"))
+                .count()
+        });
+        Self { open, limit: ptmx_max() }
+    }
+
+    /// Whether the table has room left: both parts were read and the open
+    /// PTYs are clearly under the limit. A table not read counts as full.
+    fn has_room(&self) -> bool {
+        matches!((self.open, self.limit), (Some(open), Some(limit)) if open + PTY_TABLE_SLACK < limit)
+    }
+}
+
+impl std::fmt::Display for PtyTable {
+    /// "N PTYs open of LIMIT".
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.open {
+            Some(open) => write!(f, "{open} PTYs open of ")?,
+            None => f.write_str("an unread count of PTYs open of ")?,
+        }
+        match self.limit {
+            Some(limit) => write!(f, "{limit}"),
+            None => f.write_str("an unread limit"),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn ptmx_max() -> String {
+fn ptmx_max() -> Option<usize> {
     let mut value: libc::c_int = 0;
     let mut length = size_of::<libc::c_int>();
     // SAFETY: a NUL-terminated name and an out-buffer of the length passed.
@@ -230,12 +266,12 @@ fn ptmx_max() -> String {
             0,
         )
     };
-    if read == 0 { value.to_string() } else { "an unread limit".to_string() }
+    if read == 0 { usize::try_from(value).ok() } else { None }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn ptmx_max() -> String {
-    "an unread limit".to_string()
+fn ptmx_max() -> Option<usize> {
+    None
 }
 
 const STAGE_CHDIR: u8 = b'C';

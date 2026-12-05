@@ -688,6 +688,14 @@ impl Mux {
             self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
+            // A create that found no free PTY starts as it asked, with its
+            // environment and shell arguments, at the tab's size now.
+            if let Some(mut asked) = self.no_pty_launch(&plan.terminal_id) {
+                if geometry.is_some() {
+                    (asked.cols, asked.rows) = (launch.options.cols, launch.options.rows);
+                }
+                launch.options = asked;
+            }
             // From its first start on it is an ordinary terminal.
             self.forget_lazy_created(&plan.terminal_id);
         }

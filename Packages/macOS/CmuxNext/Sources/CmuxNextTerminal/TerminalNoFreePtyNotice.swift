@@ -65,21 +65,30 @@ final class TerminalNoFreePtyNotice: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    /// Shows the notice with this Mac's table (`usage`) and the terminals cmux has open (`cmuxTerminals`); either
-    /// nil (another machine's terminal, an unreadable table) leaves its part out.
-    func show(usage: PtyTableUsage?, cmuxTerminals: Int?) {
+    /// Shows the notice for a terminal of this Mac (`local`) with its table (`usage`) and the terminals cmux has
+    /// open (`cmuxTerminals`); either nil (an unreadable table, another machine's terminal) leaves its part out.
+    /// Returns whether the words changed.
+    @discardableResult
+    func show(local: Bool, usage: PtyTableUsage?, cmuxTerminals: Int?) -> Bool {
         let strings = ModuleResourceBundle.terminal
-        let heading = Self.titleText(strings: strings)
+        let heading = Self.titleText(local: local, strings: strings)
         let body = Self.detailText(usage: usage, cmuxTerminals: cmuxTerminals, strings: strings)
+        let text = "\(heading)\n\(body)"
+        let changed = isHidden || text != shownText
+        isHidden = false
+        guard text != shownText else { return changed }
         title.stringValue = heading
         detail.stringValue = body
-        shownText = "\(heading)\n\(body)"
+        shownText = text
         setAccessibilityLabel(shownText)
-        isHidden = false
+        return changed
     }
 
-    static func titleText(strings: ModuleResourceBundle = .terminal) -> String {
-        strings.text("terminal.noFreePty.title", defaultValue: "This Mac is out of terminals")
+    /// "This Mac" for a terminal of this Mac, else the machine it runs on.
+    static func titleText(local: Bool = true, strings: ModuleResourceBundle = .terminal) -> String {
+        local
+            ? strings.text("terminal.noFreePty.title", defaultValue: "This Mac is out of terminals")
+            : strings.text("terminal.noFreePty.title.remote", defaultValue: "This machine is out of terminals")
     }
 
     /// The table's line (when known) and what to do.
