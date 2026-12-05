@@ -210,6 +210,23 @@ pub(super) fn replay(state: &Value) -> Option<Replay> {
     Some(Replay { lines, expect })
 }
 
+/// Whether `line` is a live `_acpmux/event` the replay's pages already carried.
+fn repeated(line: &str, through: &HashMap<String, u64>) -> bool {
+    if through.is_empty() || !line.contains(method::MUX_EVENT) {
+        return false;
+    }
+    let Ok(note) = serde_json::from_str::<Value>(line.trim()) else {
+        return false;
+    };
+    if note.get("method").and_then(Value::as_str) != Some(method::MUX_EVENT) {
+        return false;
+    }
+    let params = note.get("params");
+    let chat = params.and_then(|p| p.get("sessionId")).and_then(Value::as_str);
+    let seq = params.and_then(|p| p.get("seq")).and_then(Value::as_u64);
+    matches!((chat.and_then(|c| through.get(c)), seq), (Some(at), Some(seq)) if seq <= *at)
+}
+
 /// A sender in front of `out`, for a restored connection: the replies to its replay never reach
 /// the client; the records of each attach page go out as notifications once every reply is in,
 /// then what the connection queued meanwhile, then everything as it comes. A reply that is an
@@ -221,6 +238,9 @@ pub(super) fn filter(
     let (tx, mut rx) = mpsc::channel::<String>(4096);
     let task = async move {
         let mut ready: Vec<String> = Vec::new();
+        // The highest record of each chat the replay's pages carry: a live record at or below
+        // it was in a page, and goes no second time.
+        let mut through: HashMap<String, u64> = HashMap::new();
         let mut held: Vec<String> = Vec::new();
         let until = tokio::time::Instant::now() + REPLAY_WITHIN;
         while !waiting.is_empty() {
@@ -266,15 +286,22 @@ pub(super) fn filter(
                     event["prev"] = json!(prev);
                 }
                 prev = seq;
+                if let Some(chat) = event.get("sessionId").and_then(Value::as_str) {
+                    let at = through.entry(chat.to_owned()).or_default();
+                    *at = (*at).max(seq);
+                }
                 ready.push(Message::notification(method::MUX_EVENT, event).to_line());
             }
         }
-        for line in ready.into_iter().chain(held) {
+        for line in ready.into_iter().chain(held.into_iter().filter(|l| !repeated(l, &through))) {
             if out.send(line).await.is_err() {
                 return;
             }
         }
         while let Some(line) = rx.recv().await {
+            if repeated(&line, &through) {
+                continue;
+            }
             if out.send(line).await.is_err() {
                 return;
             }

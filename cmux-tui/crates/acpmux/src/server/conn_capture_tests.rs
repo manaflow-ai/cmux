@@ -69,3 +69,27 @@ async fn a_replay_page_with_more_to_read_ends_the_connection() {
         .unwrap();
     assert!(seen.recv().await.is_none());
 }
+
+#[tokio::test]
+async fn a_live_record_the_replay_pages_carried_goes_once() {
+    let (out, mut seen) = mpsc::channel::<String>(16);
+    let (tx, task) = filter(vec!["cst1:att:0:7".into()], out);
+    tokio::spawn(task);
+    let live = |seq: u64| {
+        Message::notification(method::MUX_EVENT, json!({"sessionId": "a", "seq": seq})).to_line()
+    };
+    tx.send(live(9)).await.unwrap();
+    let page = json!({"hasMore": false, "events": [
+        {"sessionId": "a", "seq": 8, "kind": "k"}, {"sessionId": "a", "seq": 9, "kind": "k"}]});
+    tx.send(json!({"jsonrpc": "2.0", "id": "cst1:att:0:7", "result": page}).to_string())
+        .await
+        .unwrap();
+    tx.send(live(9)).await.unwrap();
+    tx.send(live(10)).await.unwrap();
+    let mut seqs = Vec::new();
+    for _ in 0..3 {
+        let line: Value = serde_json::from_str(&seen.recv().await.unwrap()).unwrap();
+        seqs.push(line["params"]["seq"].as_u64().unwrap());
+    }
+    assert_eq!(seqs, [8, 9, 10]);
+}
