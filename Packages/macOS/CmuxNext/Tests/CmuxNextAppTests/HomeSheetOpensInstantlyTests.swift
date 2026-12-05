@@ -69,7 +69,9 @@ import Testing
         let created = ConversationID("conv_scout")
         var finished: [ConversationID?] = []
         weak var shown: HomeNewChiefSheet?
-        do {
+        // As in the app, where the run loop drains the pool after the click that presented it: only what holds the
+        // sheet keeps it.
+        autoreleasepool {
             let sheet = HomeNewChiefSheet()
             sheet.onCreate = { _, _ in .opened(created) }
             sheet.onFinish = { finished.append($0) }
