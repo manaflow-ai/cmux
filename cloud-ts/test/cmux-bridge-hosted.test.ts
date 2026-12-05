@@ -89,8 +89,8 @@ function bridge(env: Record<string, string>) {
 const printed = (o: Record<string, unknown>) => JSON.stringify({ access_token: "acct.jwt.one", expires_in: 600, api_origin: "https://cmux-api.test", ...o });
 
 test("the token command's team is read, and only a shared team is named", () => {
-  expect(parseMinted(printed({ team: "team_shared" }))).toEqual({ token: "acct.jwt.one", expiresIn: 600, team: "team_shared" });
-  expect(parseMinted(printed({}))).toEqual({ token: "acct.jwt.one", expiresIn: 600 });
+  expect(parseMinted(printed({ team: "team_shared" }))).toEqual({ token: "acct.jwt.one", expiresIn: 600, team: "team_shared", apiOrigin: "https://cmux-api.test" });
+  expect(parseMinted(printed({}))).toEqual({ token: "acct.jwt.one", expiresIn: 600, apiOrigin: "https://cmux-api.test" });
   expect(teamToSend("team_shared")).toBe("team_shared");
   // A person's own team is the token's own: nothing is sent for it.
   expect(teamToSend("team_0123456789abcdef0123")).toBeUndefined();

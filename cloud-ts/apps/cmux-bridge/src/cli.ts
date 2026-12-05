@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
 import type { FromControl } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
-import { DEFAULT_URL, HARNESS_ID, optionsFromEnv } from "./config.ts";
+import { DEFAULT_URL, HARNESS_ID, backendEnv, cmuxBeside, optionsFromEnv } from "./config.ts";
 import { SessionStore } from "./state.ts";
 
 // Turns Cloud v2 on and off for cmux, and opens a Cloud v2 machine's terminal.
@@ -137,6 +137,12 @@ async function term(f: Record<string, string | true>) {
 export async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
   const f = flags(rest);
+  // A verb that talks to Cloud, in a build whose environment names no backend: the one its account is on
+  // (config.ts `backendEnv`). Started by hand there is no token command either: `cmux` beside this program signs in.
+  if (cmd && !["enable", "disable", "status"].includes(cmd) && typeof f.url !== "string") {
+    const url = (await backendEnv(process.env, { command: cmuxBeside() })).CMUX_CLOUD_V2_URL;
+    if (url) process.env.CMUX_CLOUD_V2_URL = url;
+  }
   const dir = typeof f.dir === "string" ? resolve(f.dir) : harnessDir();
   const file = join(dir, `${HARNESS_ID}.toml`);
   const str = (k: string) => (typeof f[k] === "string" ? (f[k] as string) : undefined);

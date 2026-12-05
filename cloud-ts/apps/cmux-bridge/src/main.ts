@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
 import { Bridge } from "./bridge.ts";
-import { optionsFromEnv } from "./config.ts";
+import { backendEnv, optionsFromEnv } from "./config.ts";
 import { RpcPeer } from "./rpc.ts";
 
 // The harness process cmux starts: ACP on stdio, Cloud v2 behind it. See bridge.ts.
@@ -23,7 +23,8 @@ const peer = new RpcPeer((line) => {
   log?.(`-> ${line.slice(0, 2000).trimEnd().replace(/("password":")[^"]*/g, "$1…")}`);
   process.stdout.write(line);
 });
-new Bridge(peer, { ...optionsFromEnv(), log });
+// A build whose environment names no backend takes the one its account is on (config.ts `backendEnv`).
+new Bridge(peer, { ...optionsFromEnv(await backendEnv()), log });
 
 const decoder = new TextDecoder();
 const reader = Bun.stdin.stream().getReader();

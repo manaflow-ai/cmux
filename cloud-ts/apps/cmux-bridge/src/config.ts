@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentKind, MachineSize } from "@cloud-ts/protocol";
-import { tokenCommand } from "./auth.ts";
+import { type RunTokenCommand, parseMinted, runCommand, tokenCommand } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
 import { credentialsCommand } from "./model-login.ts";
 
@@ -26,7 +26,8 @@ export const DEFAULT_URL = LOCAL_URL;
 /**
  * The control plane this bridge talks to. CMUX_CLOUD_V2_URL names it outright. Else a tagged dev
  * build (the app names its build space to its children as CMUX_BUILD_SPACE) uses its own:
- * CMUX_CLOUD_V2_DEV_URL, or the local one. It never falls through to production, so a build
+ * CMUX_CLOUD_V2_DEV_URL, or the local one (`backendEnv` names the hosted one of a development or
+ * staging account first). It never falls through to production, so a build
  * under test cannot read or change real Cloud data
  * (skills/cmux-dev-workflow/references/dev-build-spaces.md). Every other build: production.
  */
@@ -43,6 +44,74 @@ export function controlPlaneUrl(env: Record<string, string | undefined> = proces
 export function devBuild(env: Record<string, string | undefined> = process.env): boolean {
   if (env.CMUX_BUILD_SPACE?.trim()) return true;
   return /\.(debug|staging)(\.|$)/.test(env.CMUX_BUNDLE_ID?.trim() ?? "");
+}
+
+/**
+ * The hosted Cloud v2 beside the API an account token is for: a development or staging deployment runs both as
+ * Workers of one account (`cmux-api-<env>` and `cmux-cloud-v2-<env>`). None for production, whose Cloud v2 is
+ * `PRODUCTION_URL` and nothing else, and for any origin that is not such a deployment.
+ */
+export function hostedSibling(apiOrigin: string | undefined): string | undefined {
+  const m = /^https:\/\/cmux-api-(development|staging)\.([a-z0-9-]{1,63})\.workers\.dev\/?$/.exec(apiOrigin?.trim() ?? "");
+  return m ? `https://cmux-cloud-v2-${m[1]}.${m[2]}.workers.dev` : undefined;
+}
+
+/** How long the API origin a token command named is kept (`backendEnv`): a bridge starts with every chat. */
+const ORIGIN_LIFE_MS = 600_000;
+
+/**
+ * `env` with the control plane named for a build whose environment names none.
+ *
+ * A dev build's launch environment does not reach the bridge (the app's daemon is found running, or starts its
+ * agents from the login environment), so a tagged build could be pointed at a backend only by a profile file,
+ * and a profile file is not the bundled bridge the daemon hands the person's model login to. What does reach
+ * the bridge is how it signs in: the app's own token command, whose answer names the API the account is on
+ * (`api_origin`). A development or staging account's Cloud v2 is that API's sibling (`hostedSibling`), and a
+ * token for one deployment is good nowhere else, so that is the backend. Asked once per ten minutes per command
+ * (kept in `<state>/backend.json`: an origin, never a token).
+ *
+ * Unchanged: a URL named outright (CMUX_CLOUD_V2_URL, a dev build's CMUX_CLOUD_V2_DEV_URL), a fixed token, a
+ * shipped build once production's URL is real, a signed-out cmux, and an account on production (a dev build then
+ * stays on the local control plane: it never reaches production's data).
+ */
+export async function backendEnv(
+  env: Record<string, string | undefined> = process.env,
+  deps: { run?: RunTokenCommand; now?: () => number; command?: string[] } = {},
+): Promise<Record<string, string | undefined>> {
+  if (env.CMUX_CLOUD_V2_URL?.trim() || env.CMUX_CLOUD_V2_TOKEN) return env;
+  const dev = devBuild(env);
+  if (dev ? env.CMUX_CLOUD_V2_DEV_URL?.trim() : !backendMissing(PRODUCTION_URL)) return env;
+  const command = tokenCommand(env.CMUX_CLOUD_V2_TOKEN_COMMAND) ?? deps.command;
+  if (!command) return env;
+  const now = (deps.now ?? Date.now)();
+  const file = join(env.CMUX_CLOUD_V2_STATE || join(homedir(), ".cmux", "cloud-v2"), "backend.json");
+  const key = JSON.stringify(command);
+  let kept: Record<string, { apiOrigin?: unknown; at?: unknown }> = {};
+  try {
+    kept = JSON.parse(readFileSync(file, "utf8")) as typeof kept;
+  } catch {
+    // Not asked yet.
+  }
+  const had = kept[key];
+  let apiOrigin = typeof had?.apiOrigin === "string" && typeof had.at === "number" && now - had.at < ORIGIN_LIFE_MS && now >= had.at ? had.apiOrigin : undefined;
+  if (!apiOrigin) {
+    apiOrigin = parseMinted(await (deps.run ?? runCommand)(command))?.apiOrigin;
+    if (!apiOrigin) return env;
+    try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ ...kept, [key]: { apiOrigin, at: now } }), { mode: 0o600 });
+    } catch {
+      // Asked again next time.
+    }
+  }
+  const url = hostedSibling(apiOrigin);
+  return url ? { ...env, CMUX_CLOUD_V2_URL: url } : env;
+}
+
+/** `cmux` beside this program (an app bundle keeps both in one folder): how a program started by hand signs in. */
+export function cmuxBeside(exe = process.execPath): string[] | undefined {
+  const beside = join(dirname(exe), "cmux");
+  return existsSync(beside) ? [beside, "--json", "auth", "token"] : undefined;
 }
 
 /** Whether `url` is the placeholder: no hosted Cloud v2 to reach. */
