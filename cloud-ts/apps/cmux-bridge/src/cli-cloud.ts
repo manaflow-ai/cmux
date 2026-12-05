@@ -69,6 +69,12 @@ const timeout = n("With wait: the longest to wait, in seconds (default 900). A w
 
 const str = (a: Json, k: string) => (typeof a[k] === "string" && a[k] ? (a[k] as string) : undefined);
 
+/** Doctor's lines for the plan's machine cap: how many are held, the cap, and whether a start is at it. Empty: no cap known. */
+export function machineRoom(plan: Capabilities["plan"]): { machines?: { held: number; max: number }; at_machine_limit?: boolean } {
+  const m = plan.machines;
+  return m ? { machines: { held: m.held, max: m.max }, at_machine_limit: m.held >= m.max } : {};
+}
+
 /** Whether a start of `size` would be let in now; a backend with no plans lets everything in. */
 async function admit(c: CloudContext, body: Json) {
   try {
@@ -264,6 +270,8 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
       features: caps.features,
     };
     if (caps.plan.enforced) out.plan = caps.plan.planId ?? (caps.plan.cloud ? "cloud" : "no cloud machines");
+    // The plan's machine cap, where the backend says it: a start at the cap is refused (`cloud_machine_limit`).
+    Object.assign(out, machineRoom(caps.plan));
   } catch {
     // A backend without the route: the plan and admission lines below say what is known.
   }
