@@ -8,12 +8,24 @@ import Observation
 /// terminal restarted after a relaunch is a plain shell of this Mac again.
 @MainActor
 @Observable
-final class CloudTerminalMarks {
+public final class CloudTerminalMarks {
     private var surfaces: Set<SurfaceID> = []
 
+    public init() {}
+
     /// The terminal on `surface` is a Cloud machine's shell.
-    func mark(_ surface: SurfaceID) { surfaces.insert(surface) }
+    public func mark(_ surface: SurfaceID) { surfaces.insert(surface) }
 
     /// Whether the terminal on `surface` wears the cloud.
-    func isMarked(_ surface: SurfaceID) -> Bool { surfaces.contains(surface) }
+    public func isMarked(_ surface: SurfaceID) -> Bool { surfaces.contains(surface) }
+
+    /// `then`, after marking the new terminal when `cloud` (the request names a machine,
+    /// `AgentPaneOpenTab.cloudTerminal`); `then` itself otherwise.
+    public func marking(_ cloud: Bool, then: @escaping @MainActor (SurfaceID) -> Void) -> @MainActor (SurfaceID) -> Void {
+        guard cloud else { return then }
+        return { [weak self] surface in
+            self?.mark(surface)
+            then(surface)
+        }
+    }
 }
