@@ -36,7 +36,7 @@ struct SplitDividerLineTests {
     @Test @MainActor func pagesDrawTheLineNotTheBackground() throws {
         let tokens = ThemeTokens.derive(from: input)
         let own = SurfaceBackgrounds(overrides: [.splitDivider: SurfaceBackground(opacity: 1)])
-        let divider = WebTheme.chromeDivider(tokens, backgrounds: own)
+        let divider = try #require(WebTheme(tokens, backgrounds: own).variables["--cmux-chrome-divider"])
         #expect(divider != WebTheme.css(tokens.surfaceBackground.withAlpha(1)))
         #expect(divider != "transparent")
     }
