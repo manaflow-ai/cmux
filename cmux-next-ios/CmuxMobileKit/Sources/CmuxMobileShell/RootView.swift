@@ -14,6 +14,7 @@ import CmuxMobileNotifications
 import CmuxMobileTransport
 import CmuxMobileOnboarding
 import CmuxMobileScreenSharing
+import CmuxMobileSentry
 import CmuxMobileSettings
 import CmuxMobileVoice
 import CmuxMobileWorkspaces
@@ -273,6 +274,9 @@ public struct RootView: View {
         .onChange(of: auth.isResolved && auth.isSignedIn && !auth.isMock ? auth.user?.email : nil, initial: true) { _, email in
             ConnectivityTelemetry.shared.startOnPhone()
             ConnectivityTelemetry.shared.setAccount(email: email)
+            // Sentry follows the audience too: the team's accounts always report, an App Store build's
+            // others only when they share diagnostics (IOSSentryPolicy). Starts or stops it now.
+            IOSSentry.shared.evaluate()
         }
         .onChange(of: auth.teamList) { _, _ in syncTeams() }
         // A Mac's invite for a new machine (`https://cmux.com/pair?i=…`) opens Pair Another Machine.

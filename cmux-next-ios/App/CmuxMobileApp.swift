@@ -6,6 +6,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileSentry
 import CmuxMobileShell
 import CmuxMobileVoice
 #if DEBUG
@@ -24,6 +25,10 @@ struct CmuxMobileApp: App {
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
         LaunchMarks.shared.mark("app_init")
+        // Crashes, app hangs and out-of-memory terminations to Sentry: first, so the crash handler covers the
+        // rest of launch. Starts only with a DSN in the build and the policy's say-so (IOSSentryPolicy); the
+        // account and the Share diagnostics choice move it later without a relaunch.
+        IOSSentry.shared.launch(IOSSentryBuild(config: .current))
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.

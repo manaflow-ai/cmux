@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- No tracking, no ad or analytics SDKs, no tracking domains. -->
+	<!-- No tracking, no ad or analytics SDKs, no tracking domains. The one third-party SDK is Sentry
+	     (sentry-cocoa, crash reporting only; its own PrivacyInfo.xcprivacy ships in its framework). -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
@@ -15,8 +16,15 @@
 	     (ChiefCloudBackend, /v1/home/attachments). Messages, terminal bytes,
 	     photos and audio for an agent on the user's own Mac go over the
 	     end-to-end encrypted link and are not collected. Connectivity records stay in an on-device journal
-	     (sent only by Copy Logs). No crash or analytics SDK.
-	     Keep in lockstep with the App Store Connect privacy label. -->
+	     (sent only by Copy Logs).
+	     Crash data, hang and out-of-memory data and the device and app details that come with them go to
+	     Sentry (CmuxMobileSentry): CrashData, PerformanceData and OtherDiagnosticData, not linked to the user
+	     (no user id, no screenshots, no screen, terminal or chat content: MobileSentryEventGate) and never used for
+	     tracking. They are sent only when the build has a Sentry DSN and the person shares diagnostics
+	     (Settings, Help, Diagnostics) or is on the cmux team (IOSSentryPolicy). No analytics SDK.
+	     Keep in lockstep with the App Store Connect privacy label: the label must list Crash Data,
+	     Performance Data and Other Diagnostic Data (App Functionality, not linked to the user, no tracking)
+	     before the App Store default (TelemetryPreference.appStoreDefaultOn) is turned on. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -84,6 +92,42 @@
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCrashData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypePerformanceData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>
