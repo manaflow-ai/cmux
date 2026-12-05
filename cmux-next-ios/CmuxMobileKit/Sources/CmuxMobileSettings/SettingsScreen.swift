@@ -46,6 +46,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @Environment(\.scenePhase) private var scenePhase
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
     @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var chiefCallsSwitch = ""
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
     @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
@@ -150,7 +151,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                 }
                 Section {
-                    AppearanceTiles(selection: $settings.appearance)
+                    // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
+                    AppearanceCards(selection: $settings.appearance)
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                     // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
                     // the app's own backgrounds stay the stock ones.
@@ -185,8 +187,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Text("Require Face ID or passcode to open cmux on this device.")
                 }
                 Section {
+                    // "Connection", never Transport/WireGuard: TransportKind's note (App Review, 2026-12-05).
                     NavigationLink(value: SettingsRoute.transport) {
-                        SettingsLabel("Transport", symbol: "antenna.radiowaves.left.and.right", value: transportValue)
+                        SettingsLabel(verbatim: TransportPage.title, symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
                 } header: {
                     Text("Advanced")
@@ -275,8 +278,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         .cmuxMobileNeutralControlTint()
     }
 
-    /// Settings > Chief Calls (UnfinishedFeature.chiefCalls, hidden for v1).
-    private var showsChiefCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
+    /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
+    /// (UnfinishedFeature.chiefCalls and .voice, both hidden for v1).
+    private var showsChiefCalls: Bool { showsCalls || UnfinishedFeature.voice.isEnabled(stored: voiceSwitch) }
+    /// Its Call Chief button only while calls show.
+    private var showsCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
     /// Appearance > Match Mac theme (UnfinishedFeature.matchMacTheme, hidden for v1).
     private var showsMatchMacTheme: Bool { UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) }
     /// Settings > Long-Press Menus (UnfinishedFeature.longPressMenus, hidden for v1).
@@ -333,12 +339,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .terminalSizing: TerminalSizingMacsPage(store: store)
         case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, service: sizing)
         case .composer: ComposerPage(settings: settings)
-        case .browser: BrowserSettingsPage(settings: settings)
+        case .browser: BrowserSettingsPage(settings: settings, store: store)
+        case .browserSignInsMac(let macID): BrowserSignInsMacPage(macID: macID, store: store)
         case .accentColor: AccentColorPage(accents: accentTheme)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
-        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: callChief)
+        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
         case .cloudMachines:
@@ -364,6 +371,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
+    /// Browser → Sign-ins from Macs → one Mac's page (Ask, Always Allow, Never Allow).
+    case browserSignInsMac(String)
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
     case chiefCalls
     /// Terminal → Terminal Size When Shared, and one Mac's page under it.
@@ -403,7 +412,7 @@ public enum SettingsRoute: Hashable, Sendable {
         // Screen Sharing's page only while the feature shows (UnfinishedFeature, hidden for v1).
         if route == .screenSharing, !UnfinishedFeature.screenSharing.isEnabled() { return nil }
         // The other v1-hidden pages the same way.
-        if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled() { return nil }
+        if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled(), !UnfinishedFeature.voice.isEnabled() { return nil }
         if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
@@ -569,83 +578,6 @@ struct UserInitials: View {
             .frame(width: size, height: size)
             .background(background, in: .circle)
             .accessibilityHidden(true)
-    }
-}
-
-/// Light / Dark / System tiles (96 x 64 previews, selected 2 pt `label` stroke).
-struct AppearanceTiles: View {
-    @Binding var selection: AppearanceMode
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ForEach(AppearanceMode.allCases) { mode in
-                let selected = mode == selection
-                Button {
-                    selection = mode
-                    theme.haptics.selection()
-                } label: {
-                    VStack(spacing: 8) {
-                        AppearancePreview(mode: mode)
-                            .frame(height: 64)
-                            .clipShape(.rect(cornerRadius: 14, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(selected ? theme.colors.label.color : theme.colors.separator.color, lineWidth: selected ? 2 : 0.5)
-                            }
-                            .animation(theme.motion.snap.animation.unlessReduceMotion, value: selected)
-                        Text(mode.title)
-                            .font(theme.type.meta.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? theme.colors.label : theme.colors.label2)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.cmuxPressFill)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-    }
-}
-
-private struct AppearancePreview: View {
-    let mode: AppearanceMode
-
-    var body: some View {
-        ZStack {
-            switch mode {
-            case .light: page(dark: false)
-            case .dark: page(dark: true)
-            case .system:
-                page(dark: false)
-                page(dark: true).mask { DiagonalHalf() }
-            }
-        }
-    }
-
-    private func page(dark: Bool) -> some View {
-        let bg = dark ? Color.black : Color.white
-        let ink = dark ? Color.white : Color.black
-        return ZStack(alignment: .topLeading) {
-            bg
-            VStack(alignment: .leading, spacing: 5) {
-                Capsule().fill(ink.opacity(0.55)).frame(width: 34, height: 4)
-                Capsule().fill(ink.opacity(0.3)).frame(width: 24, height: 4)
-            }
-            .padding(10)
-            Circle().fill(ink).frame(width: 12, height: 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(9)
-        }
-    }
-}
-
-private struct DiagonalHalf: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.closeSubpath()
-        return path
     }
 }
 

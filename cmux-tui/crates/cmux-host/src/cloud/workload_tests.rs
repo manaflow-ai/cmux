@@ -432,7 +432,7 @@ fn connected_sockets_are_established_rows_with_an_inode() {
 }
 
 /// Keepalives, the relay, the mesh and VPN daemons move bytes on a machine nobody uses (Leo,
-/// 2026-12-03: "wtf we already have subsecond pausing"): their transfer never holds it awake; a
+/// 2026-12-03: "we already have subsecond pausing"): their transfer never holds it awake; a
 /// download by any other process, an unowned socket or a container bridge still does.
 #[test]
 fn keepalive_traffic_never_holds_a_machine_awake() {

@@ -67,6 +67,8 @@ import PackageDescription
 //   CmuxNextHistoryDaemon -> Daemon, History, Wakeups (the daemon history module's client, `history-v1`)
 //   CmuxNextStash -> Compat, Daemon, DaemonService (Stash on this Mac's daemon: Save and Close, the
 //     Stashed Tabs page's restore and delete; the App answers StashHost)
+//   CmuxNextFeedback -> Actions, Compat, Design, Icons, CmuxEgress (Help > Send Feedback: Classic's composer and its client
+//     for cmux.com's feedback route; the App presents it)
 //   CmuxNextAppInstallLink -> Compat, Daemon, Design (cmux.com's Open in cmux link: forwards it to the bundled
 //     `cmux apps install-link`, shows its consent card and runs Install only on the person's yes)
 //   CmuxNextBrowserAutomation -> Browser, Compat, Wakeups, CCmuxAppFFI (the WebKit driver; its rules in Rust, cmux-browser-rules)
@@ -197,7 +199,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 4591a89f58156330c64c9de82ac0a1669da598d2cc8ea0adefe616f1e8c82b03
+// app-ffi-pin-checksum: 0ac53e2eb605685737b273178640c03b472fd21408adcdd9de005bf8316417aa
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -460,6 +462,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextErrorJournal",
                 "CmuxNextFavicons",
                 "CmuxNextFeedClient",
+                "CmuxNextFeedback",
                 "CmuxNextFiles",
                 "CmuxNextFilesUI",
                 "CmuxNextFloating",
@@ -688,6 +691,29 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // Help > Send Feedback (`sendFeedback`): cmux Classic's feedback composer as a cmux dialog (email, message,
+        // up to 10 images) and its client, which posts to cmux.com's feedback route (web/app/api/feedback).
+        .target(
+            name: "CmuxNextFeedback",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDesign",
+                "CmuxNextIcons",
+                "CmuxNextSettings",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
+            ],
+            resources: [
+                .process("Resources"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextFeedbackTests",
+            dependencies: ["CmuxNextControl", "CmuxNextFeedback", "CmuxNextSettings"],
+            swiftSettings: uiSwiftSettings
+        ),
         // Stash (a native OneTab, cx-rws36): Save and Close, and the Stashed Tabs page's restore and delete, on this Mac's daemon.
         // The App only answers `StashHost`.
         // The daemon history module's client (`history-v1`): visits, entries, clearing.
@@ -809,6 +835,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
                 "CmuxNextWindowRules",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
                 .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows"),
             ],
@@ -3188,6 +3215,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPalette",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextRemote",
+                "CmuxNextRemoteFetch",
                 "CmuxNextRemoteLocalhostService",
                 "CmuxNextRemoteViewSessions",
                 "CmuxNextScreenshots",

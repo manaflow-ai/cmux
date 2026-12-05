@@ -168,7 +168,7 @@ final class TabCell {
     // five layers each (architecture.md 3): spinner while busy, badge while
     // unread or showing status, close button on the selected/hovered tab.
     var spinnerLayer: StatusIndicatorLayer?
-    var isSpinnerExiting = false
+    var isSpinnerExiting = false; var spinnerFadeGeneration = 0
     /// The unread dot about to take the leaving spinner's place fades in with its exit (`TabBusyUnreadMark`).
     var dotFadesIn = false
     /// The leaving spinner fades out in the status slot it held, under the dot taking its place, never in the
@@ -675,14 +675,14 @@ final class TabCell {
             } else {
                 titleFade.apply(geometry, frame: frame, animated: animatesCloseChange)
             }
-            // Leo 2026-11-23: "what the hell? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
+            // Leo 2026-11-23: "what? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
             // clipped title beside the icon). Marks that leave the title less than ~3 characters hide it: the icon
             // alone, never a sliver. A title shorter than that (an "A") still shows.
             //
             // Leo 2026-11-27: "ok why dont your tabs have any names/letters showing up? that intentional?". A crowded
             // agent tab's status, machine and presence marks took all of its title room, so the title hid. The marks
             // give way first (`metrics.crowdedMarks`, by default onto the icon) when that leaves the title its minimum.
-            let minTitle = min(textWidth, max(m.titleMinVisibleWidth, ceil(titleFont.pointSize * 0.55 * m.titleMinCharacters)))
+            let minTitle = min(textWidth, m.titleFloor(fontSize: titleFont.pointSize))
             if visibleWidth < minTitle {
                 if !yielding, m.crowdedMarks != .trailing, visibleEnd < titleEnd - 0.5, titleEnd - titleX >= minTitle {
                     layoutParts(slotWidth: slotWidth, onPath: onPath, form: form, yielding: true)

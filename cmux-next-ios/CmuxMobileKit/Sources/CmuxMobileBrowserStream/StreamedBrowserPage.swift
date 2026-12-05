@@ -18,6 +18,9 @@ public struct StreamedBrowserPage: View {
     /// The page draws its own Keyboard button. Off when the browser's bottom row has it (the
     /// horizontal tabs' `[‹ ›] [address] [keyboard]`).
     var keyboardButton: Bool
+    /// The active tab's page. A live page beside it (the paged strip's neighbours) never holds
+    /// the keyboard: its key bar would sit over the tab on screen and take its typing.
+    var isActive: Bool
     /// The keyboard rose because the page focused a field (it goes when the field does).
     @State private var raisedForField = false
     /// A JavaScript prompt's answer while its alert shows.
@@ -52,17 +55,19 @@ public struct StreamedBrowserPage: View {
     }
 
     public init(model: StreamedBrowserModel, insets: EdgeInsets, controls: Controls = Controls(), keyboardButton: Bool = true,
-                reportScroll: @escaping @MainActor (CGFloat) -> Void) {
+                isActive: Bool = true, reportScroll: @escaping @MainActor (CGFloat) -> Void) {
         self.model = model
         self.insets = insets
         self.controls = controls
         self.keyboardButton = keyboardButton
+        self.isActive = isActive
         self.reportScroll = reportScroll
     }
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            StreamSurface(model: model, keyboard: Bindable(model).keyboard, shown: model.keyboard, controls: controls, reportScroll: reportScroll)
+            StreamSurface(model: model, keyboard: Bindable(model).keyboard, shown: model.keyboard, isActive: isActive, controls: controls,
+                          reportScroll: reportScroll)
                 .accessibilityIdentifier("browser.stream")
             if model.phase == .unavailable {
                 unavailable
@@ -107,6 +112,14 @@ public struct StreamedBrowserPage: View {
         }
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
+        // Above the page, under the toolbar: the page's own top color, set with each frame it
+        // belongs to (`BrowserVideoDecoder.topEdge`), not a drawn band.
+        .background(alignment: .top) {
+            StreamTopEdge(edge: model.decoder.topEdge)
+                .frame(height: insets.top)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .background(Color.black)
         .onAppear {
             model.setVisible(true)
@@ -116,8 +129,10 @@ public struct StreamedBrowserPage: View {
         // blurs a field it raised it for); the page lays out above it, and Chromium
         // keeps the focused field in view as its viewport shrinks.
         .onChange(of: model.field) { _, after in
-            // A field gained focus (a new one too, after the person lowered the keyboard).
-            if after != nil, !model.keyboard {
+            // A field gained focus (a new one too, after the person lowered the keyboard), on the
+            // tab on screen: a page beside it that focuses a field (an autofocus on load) leaves
+            // the keyboard to the tab the person is in.
+            if after != nil, !model.keyboard, isActive {
                 model.keyboard = true
                 raisedForField = true
             } else if after == nil, raisedForField {
@@ -312,12 +327,52 @@ public struct StreamedBrowserCard: View {
     }
 }
 
+/// Hosts the decoder's top edge layer: the area between the page and the top of the screen.
+struct StreamTopEdge: UIViewRepresentable {
+    let edge: CALayer
+
+    func makeUIView(context: Context) -> EdgeView {
+        let view = EdgeView()
+        view.isUserInteractionEnabled = false
+        view.edge = edge
+        return view
+    }
+
+    func updateUIView(_ view: EdgeView, context: Context) {
+        if view.edge !== edge { view.edge = edge }
+    }
+
+    final class EdgeView: UIView {
+        var edge: CALayer? {
+            didSet {
+                oldValue?.removeFromSuperlayer()
+                if let edge {
+                    // One page view at a time shows it (a page rebuilt takes it over).
+                    edge.removeFromSuperlayer()
+                    layer.addSublayer(edge)
+                    setNeedsLayout()
+                }
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            edge?.frame = bounds
+            CATransaction.commit()
+        }
+    }
+}
+
 struct StreamSurface: UIViewRepresentable {
     let model: StreamedBrowserModel
     @Binding var keyboard: Bool
     /// The keyboard's state as a value, so a change from outside the page (the bottom row's
     /// Keyboard toggle) updates the view.
     var shown = false
+    /// The active tab's page (``StreamedBrowserPage/isActive``): only it holds the keyboard.
+    var isActive = true
     var controls = StreamedBrowserPage.Controls()
     var reportScroll: @MainActor (CGFloat) -> Void
 
@@ -333,14 +388,41 @@ struct StreamSurface: UIViewRepresentable {
         view.reportScroll = reportScroll
         view.controls = controls
         view.fieldChanged()
-        if keyboard, !view.isFirstResponder {
+        switch Self.focus(isActive: isActive, keyboard: keyboard, holdsKeyboard: view.isFirstResponder) {
+        case .take:
             // Not in a window yet, or focus held elsewhere: the button comes back.
             if !view.becomeFirstResponder() {
                 DispatchQueue.main.async { keyboard = false }
             }
-        } else if !keyboard, view.isFirstResponder {
+        case .resign:
             view.resignFirstResponder()
+        case .lower:
+            DispatchQueue.main.async { keyboard = false }
+        case .keep:
+            break
         }
+    }
+
+    /// What the page's key input does with the keyboard on an update.
+    enum Focus: Equatable {
+        /// Take it (the Keyboard button, or a field the page focused).
+        case take
+        /// Let it go, and its key bar with it.
+        case resign
+        /// Not holding it: the page's keyboard state goes down so its Keyboard button is back.
+        case lower
+        case keep
+    }
+
+    /// Only the active tab's page holds the keyboard. Another tab on screen (a swipe, a chip, the
+    /// quick slide landed on a tab beside this one, which stays mounted) takes it from the page,
+    /// and a page beside the active one never takes it (Aziz, 2026-12-04: the browser's key bar
+    /// stayed up over the terminal he switched to).
+    static func focus(isActive: Bool, keyboard: Bool, holdsKeyboard: Bool) -> Focus {
+        if !isActive { return holdsKeyboard ? .resign : keyboard ? .lower : .keep }
+        if keyboard, !holdsKeyboard { return .take }
+        if !keyboard, holdsKeyboard { return .resign }
+        return .keep
     }
 }
 
@@ -555,6 +637,9 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
             let dy = translation.y - lastPan.y
             lastPan = translation
             model.input(model.wire.wheel(x: at.x, y: at.y, dx: dx, dy: dy, phase: "changed", momentum: "none"), mustDeliver: false)
+            #if DEBUG
+            if dx != 0 { EdgeSwipeProbe.count("wheelX") }
+            #endif
             reportScroll?(dy)
         case .ended, .cancelled, .failed:
             model.input(model.wire.wheel(x: at.x, y: at.y, dx: 0, dy: 0, phase: "ended", momentum: "none"))
