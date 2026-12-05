@@ -335,14 +335,25 @@ public final class AgentChatSurface {
     }
 
     public func scrollToBottom(animated: Bool = true) {
-        following = true
         if let scroller {
+            // The transcript resumes the follow itself, after laying out where the reader is.
             scroller.scrollTranscript(toTop: false, animated: animated)
-        } else if animated, !UIAccessibility.isReduceMotionEnabled {
+            return
+        }
+        following = true
+        if animated, !UIAccessibility.isReduceMotionEnabled {
             withAnimation(.smooth(duration: 0.35).unlessReduceMotion) { position.scrollTo(edge: .bottom) }
         } else {
             position.scrollTo(edge: .bottom)
         }
+    }
+
+    /// A prompt was sent from the composer: a reader scrolled up is brought to it with Jump to
+    /// bottom's motion (the Mac's `scrollToBottomOnSend`, on by default); a following reader's
+    /// transcript rises to it on the follow (I57).
+    func sentPrompt() {
+        guard !following else { return }
+        scrollToBottom()
     }
 
     /// The transcript as Markdown (Share transcript).
@@ -376,10 +387,11 @@ public final class AgentChatSurface {
                 text = ""
             }
         case .chatScroll(let toTop):
-            following = !toTop
             if let scroller {
+                // The transcript sets the follow itself, after laying out where the reader is (I57).
                 scroller.scrollTranscript(toTop: toTop, animated: true)
             } else {
+                following = !toTop
                 withAnimation(.smooth(duration: 0.9).unlessReduceMotion) { position.scrollTo(edge: toTop ? .top : .bottom) }
             }
         case .chatPermission(let kind):
@@ -597,7 +609,7 @@ public struct AgentChatTranscript: View {
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
             // Both placements: the controller hosts the circle at a fixed
             // size, 4 pt above the stack's top (verify/jump-button.md).
-            jump: AnyView(AgentChatJumpButton(store: store, surface: surface))
+            jump: AnyView(AgentChatJumpButton(surface: surface))
         )
         // UIKit owns the safe areas and the keyboard (the controller docks
         // the stack to the keyboard layout guide).
@@ -712,7 +724,7 @@ struct AgentChatLoadingState: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            CmuxSpinner()
+            CmuxSpinner(role: .page)
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -731,21 +743,26 @@ struct AgentChatConnectionLine: View {
 
     var body: some View {
         if let line = store.connectionLine {
-            Text(verbatim: line)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("agentChat.connectionLine")
-                .allowsHitTesting(false)
-                .transition(.opacity)
+            HStack(spacing: 6) {
+                CmuxSpinner(.inline, role: store.summary.status == .disconnected ? .connecting : .inline)
+                Text(verbatim: line)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier("agentChat.connectionLine")
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 }
 
-/// The jump-to-bottom circle (SPEC 6.5).
+/// The jump-to-bottom circle (SPEC 6.5): the arrow alone, whatever the agent is doing. The
+/// transcript's own working row already shows a running turn, so a spinner badge on the circle
+/// said it twice (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners as
+/// they're redundant").
 struct AgentChatJumpButton: View {
-    let store: AgentChatStore
     let surface: AgentChatSurface
     private let metrics = CmuxMobileTheme.standard.metrics
 
@@ -764,16 +781,6 @@ struct AgentChatJumpButton: View {
                         .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         // The 36 pt disc in a 44 pt target.
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
-                        .overlay(alignment: .topTrailing) {
-                            if store.isRunning {
-                                CmuxSpinner(tint: .primary)
-                                    .controlSize(.mini)
-                                    .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
-                                    .background(Color.cmuxMobileBackground, in: .circle)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                         .contentShape(.circle)
                 }
                 // The interactive glass disc is the press; a wash here drew a square around it.
@@ -935,6 +942,8 @@ public struct AgentChatBottomStack: View {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() }
             }
         }
+        // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
     }
 }
 
@@ -1029,21 +1038,57 @@ final class StreamParseBox {
 struct UserBubble: View {
     let prompt: String
     let attachments: [AgentAttachment]
+    /// The transcript's key for Show more (`PromptFold`); nil never folds.
+    var foldKey: String?
+    @State private var localOpen = false
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if !attachments.isEmpty {
                 SentAttachments(attachments: attachments)
             }
-            bubbleText
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
-                .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                bubbleText
+                    .lineLimit(folds && !open ? PromptFold.lines : nil)
+                if folds { moreButton }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
+            .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
+            .textSelection(.enabled)
         }
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var open: Bool { foldKey.flatMap { disclosures?.isOpen($0) } ?? localOpen }
+
+    /// Past twenty lines (a guess from its length at this text size; the native bubble measures).
+    private var folds: Bool {
+        guard foldKey != nil else { return false }
+        let chars = typeSize.isAccessibilitySize ? 14 : 34
+        return PromptFold.roughLines(prompt, chars: chars) > PromptFold.lines
+    }
+
+    private var moreButton: some View {
+        Button {
+            guard let key = foldKey else { return }
+            toggleDisclosure(holdFold, key: key, in: disclosures) {
+                if let disclosures { disclosures.set(key, !open) } else { localOpen.toggle() }
+            }
+        } label: {
+            Text(PromptFold.label(open: open))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat.prompt.more")
     }
 
     /// 80% of the column, at most 560 pt: on an unfolded foldable's wide screen 80% would

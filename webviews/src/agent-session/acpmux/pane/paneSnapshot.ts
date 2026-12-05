@@ -232,7 +232,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { openingAnchor, postScrollAnchor } from "./scrollAnchorHost";
+import { postScrollAnchor, openingAnchor } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
@@ -2995,12 +2995,12 @@ export function paneSnapshotEffect({
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
-        create: async (harness, cwd, model) => {
+        create: async (harness, cwd, model, noProject) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).
           const again = () => harnessSwitch.resumeAfterTrust();
           const sessionId = await client
-            .startSession(harness, cwd, undefined, again, false, model)
+            .startSession(harness, cwd, undefined, again, noProject === true, model)
             .catch((error: unknown) => {
               setBlockedHarness(harnessBlock(error));
               throw error;

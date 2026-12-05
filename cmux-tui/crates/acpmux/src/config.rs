@@ -1093,9 +1093,7 @@ pub fn name_agent(name: &str) -> String {
 /// a router's), whatever family it declares. All of those run Claude Code on one store layout.
 pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     let family = derive_family(name, profile);
-    if !matches!(family.as_str(), "claude" | "codex" | "opencode")
-        && profile.kind == HarnessKind::ClaudeStdio
-    {
+    if !crate::adopt::has_store(&family) && profile.kind == HarnessKind::ClaudeStdio {
         return "claude".into();
     }
     family
@@ -2140,7 +2138,7 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, UNIICHAT_PROFILE, add_chief, discover_harnesses,
+    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, UNIICHAT_PROFILE, add_chief, discover_harnesses,
     discover_harnesses_from, discoverable,
 };
 mod peer;

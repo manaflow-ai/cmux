@@ -594,8 +594,7 @@ def shortcut(j, label):
 def stopall(j, label):
     """Two chats working on the Mac at once: one the phone started (a long turn sent from the
     phone) and one the Mac started (rig setup, over its local acpmux socket). The Agent Chats
-    list's Filter menu (only Chats and Archived) and Stop All Agents, the top bar's own button
-    beside it. After: Stop All Agents, confirmed: acpmux ends the phone's chat's turn
+    list's Filter menu. After: Stop All Agents, confirmed: acpmux ends the phone's chat's turn
     (`turn_result` cancelled) and keeps the Mac's running (only its owner stops it), and the
     phone says so."""
     st = chat_seed(j, key="crows_stop", turns=("ONE",))
@@ -620,25 +619,21 @@ def stopall(j, label):
     time.sleep(3)
     f = j.sim.wait(ident="agentChats.filter", timeout=10) or j.sim.wait(label="Filter", timeout=5)
     check(f, "no Agent Chats filter")
-    out["top_bar_stop_all"] = bool(j.sim.find(ident="agentChats.stopAll"))
     j.sim.tap_el(f)
     time.sleep(1.2)
     out["filter_menu"] = labels(j)
     pq.shot(f"stopall-{label}-menu")
-    dismiss(j)
     if label == "before":
-        out["has_stop_all"] = out["top_bar_stop_all"] or "Stop All Agents" in out["filter_menu"]
+        out["has_stop_all"] = "Stop All Agents" in out["filter_menu"]
+        dismiss(j)
         r.acpmux("session/cancel", {"sessionId": mac_sid})
         r.acpmux("session/cancel", {"sessionId": st["session"]})
         return out
-    time.sleep(0.6)
-    stop = j.sim.wait(ident="agentChats.stopAll", timeout=5) or j.sim.wait(label="Stop All Agents", kind="Button", timeout=3)
-    check(stop, "no Stop All Agents in the top bar")
-    j.sim.tap_el(stop)
+    r.tap(j, "Stop All Agents")
     time.sleep(1)
     pq.shot("stopall-after-confirm")
     out["confirm"] = labels(j)
-    # The confirmation (a popover from the top bar's button): its Stop All Agents.
+    # The confirmation (a popover from the menu's button): its Stop All Agents.
     check(j.sim.find(contains="Each agent stops its current turn"), "no confirmation")
     buttons = j.sim.find(label="Stop All Agents", kind="Button")
     check(buttons, "no confirmation button")

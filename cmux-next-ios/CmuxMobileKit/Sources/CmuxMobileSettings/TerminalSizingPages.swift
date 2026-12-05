@@ -13,9 +13,6 @@ struct HostSizePolicyEditor: View {
     let model: HostSizePolicyModel
     /// Who is on the terminal now (the Connected Devices sheet), for names.
     var presentation: TerminalSizingPresentation?
-    /// Names the picker's section. Off on a Mac's page in Settings, which
-    /// opens from Terminal Size When Shared and so already says it.
-    var titlesSection = true
 
     var body: some View {
         switch model.load {
@@ -65,7 +62,7 @@ struct HostSizePolicyEditor: View {
             .pickerStyle(.menu)
             .accessibilityIdentifier("sizing.mode")
         } header: {
-            if titlesSection { Text("Terminal Size When Shared") }
+            Text("Terminal Size When Shared")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(info.policy.mode.explanation)
@@ -124,7 +121,7 @@ struct TerminalSizingMacsPage: View {
                     }
                 }
             } footer: {
-                Text(String(localized: "mobile.settings.terminalSizing.footer", defaultValue: "Each Mac keeps its own setting.", bundle: .module))
+                Text("How a terminal is sized when this iPhone and other devices show it at once. Each Mac keeps its own setting.")
             }
         }
         .settingsPage("Terminal Size When Shared")
@@ -149,7 +146,7 @@ struct TerminalSizingMacPage: View {
 
     var body: some View {
         List {
-            HostSizePolicyEditor(model: model, titlesSection: false)
+            HostSizePolicyEditor(model: model)
         }
         .settingsPage("\(title)")
         // Asked again when the Mac's link comes up.
