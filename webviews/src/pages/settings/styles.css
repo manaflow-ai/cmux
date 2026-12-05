@@ -170,6 +170,19 @@ mark {
   display: none;
 }
 
+/* The search rehearsal (SearchRehearsal): laid out and styled like the results, never painted, no
+   room taken, nothing to reach. */
+.sidebar-search-rehearsal {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
 /* A titled run of categories (Look and Feel, AI, ...); the space above each header separates the
    runs, so no divider line is needed. */
 /* Its links keep the list's own rhythm: the section is a column with no gap of its own. */

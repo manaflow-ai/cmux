@@ -16,6 +16,7 @@ import { TryOnSlot } from "./TryOnBar";
 import { doctorTreatment } from "../customizeDoctor";
 import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
 import { SectionList } from "./SectionList";
+import { SearchRehearsal } from "./SearchRehearsal";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
@@ -36,8 +37,17 @@ export function SettingsApp() {
   const router = useSettingsRouter();
   const store = useStore();
   const state = useSettingsState();
-  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test).
-  usePreparedSearch(state);
+  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test),
+  // then one search is rehearsed unseen, unless the person searched first (searchRehearsal.test).
+  const warmed = useRef(false);
+  const [rehearsing, setRehearsing] = useState(false);
+  const rehearse = useCallback(() => {
+    if (warmed.current) return;
+    warmed.current = true;
+    setRehearsing(true);
+  }, []);
+  const endRehearsal = useCallback(() => setRehearsing(false), []);
+  usePreparedSearch(state, rehearse);
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
   // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
   // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
@@ -80,6 +90,9 @@ export function SettingsApp() {
   );
   const setQuery = (next: string) => {
     typed.current = next;
+    // A search of the person's own warms the code; a rehearsal not ended yet goes with this key.
+    warmed.current = true;
+    if (rehearsing) setRehearsing(false);
     setFieldQuery(next);
   };
   const keepSearch = useCallback(() => {
@@ -256,6 +269,7 @@ export function SettingsApp() {
               otherwise mount every category link again (searchKeepsList.test). */}
           <SectionList current={section} onSelect={selectSection} hidden={searching} />
         </ScrollArea>
+        {rehearsing && <SearchRehearsal state={state} onDone={endRehearsal} />}
       </aside>
       <main className="content" ref={content}>
         <div className="column">
