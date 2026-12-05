@@ -67,7 +67,9 @@ extension SidebarRegionView {
 
     func beginDrag(_ subject: SidebarRegionDragSubject, at point: NSPoint) {
         guard reorder == nil, let content, let frame = frame(of: subject) else { return }
-        let card = snapshot(frame)
+        // The glass card is the only shape: the item under the pointer is pictured with no pointer fill.
+        let pressed = subject.itemID.flatMap { itemViews[$0] }
+        let card = pressed.map { item in item.atRest { snapshot(frame) } } ?? snapshot(frame)
         let hidden = views(of: subject)
         for view in hidden { view.alphaValue = 0 }
         let host = liftHost ?? self

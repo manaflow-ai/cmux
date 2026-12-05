@@ -284,7 +284,7 @@ extension SidebarListViewComponents {
             let card = NSImageView()
             card.imageScaling = .scaleNone
             if let rep = view.bitmapImageRepForCachingDisplay(in: shown) {
-                view.cacheDisplay(in: shown, to: rep)
+                view.atRest { view.cacheDisplay(in: shown, to: rep) } // the glass card is the only shape: no pointer fill
                 let image = NSImage(size: shown.size)
                 image.addRepresentation(rep)
                 card.image = image

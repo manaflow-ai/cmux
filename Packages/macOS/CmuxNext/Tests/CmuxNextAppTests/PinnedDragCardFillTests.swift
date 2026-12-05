@@ -47,4 +47,32 @@ struct PinnedDragCardFillTests {
         h.finishFlights()
         h.expectEveryRowAtRest("after a pinned row lifted and released on its slot")
     }
+
+    /// Lucas 2026-12-04 (screenshot of a dragged pinned row "workspace-12"): "there is a border that is not the same
+    /// colour/size as the intended one, lets make sure that its only 1 please (the glass one)". The card was pictured
+    /// while the pointer was on the row (the lift runs inside `mouseDragged`, before the press ends), so the row's
+    /// pointer fill and hover buttons drew a second shape inside the glass. A lifted workspace row's card drops them
+    /// (`SidebarListLift.rowView`); a pinned row's picture does the same, then the pointer's state comes back.
+    @Test func aPinnedRowsCardHasNoPointerFill() throws {
+        Motion.reduceMotionOverride = true
+        defer { Motion.reduceMotionOverride = nil }
+        let h = Harness()
+        defer { h.close() }
+        let pin = try h.item(Harness.pins[1].id)
+        #expect(!pin.info.isActive, "the harness's second pin is the active workspace: its fill does not show the hover")
+        let rest = pin.fill?.cgColor
+        PinnedLikeRegularTests.hover(pin, in: h)
+        defer { PointerHover.setDebugPointer(nil, in: h.window) }
+        pin.layoutSubtreeIfNeeded()
+        pin.displayIfNeeded()
+        let hovered = pin.fill?.cgColor
+        #expect(hovered != nil && hovered != rest, "the hovered row shows no fill of its own (\(String(describing: hovered)))")
+        #expect(pin.showsHoverActions, "the hovered row shows no hover buttons")
+        let pictured = pin.atRest { (pin.fill?.cgColor, pin.pill.backgroundColor, pin.showsHoverActions, pin.hoverMore?.isHidden ?? true) }
+        #expect(pictured.0 == rest, "the card's picture takes the fill \(String(describing: pictured.0)), not the row's rest fill")
+        #expect(pictured.1 == rest || (rest == nil && (pictured.1?.alpha ?? 0) == 0),
+                "the pill paints \(String(describing: pictured.1)) in the card's picture, not \(String(describing: rest))")
+        #expect(!pictured.2 && pictured.3, "the card's picture shows the hover buttons")
+        #expect(pin.fill?.cgColor == hovered && pin.showsHoverActions, "the hover did not come back after the picture")
+    }
 }
