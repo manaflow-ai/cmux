@@ -381,17 +381,20 @@ import Testing
         let body = RowDraw.bodyRect(spec).offsetBy(dx: v.frame.minX, dy: v.frame.minY)
         let band = demo.convert(CGRect(x: body.maxX - 140, y: body.maxY, width: 140, height: 30), to: nil) // window, y up
         let screen = try #require(Self.windowServerImage(r.window), "the window server gave no image of the test window")
-        let onScreen = try receiptRows(screen, band: band, imageTop: r.window.frame.height, scale: r.window.backingScaleFactor)
+        let onScreen = try receiptInk(screen, band: band, imageTop: r.window.frame.height, scale: r.window.backingScaleFactor)
         let picture = try render(r.view)
-        let offscreen = try receiptRows(picture, band: band, imageTop: r.view.bounds.height, scale: 2)
+        let offscreen = try receiptInk(picture, band: band, imageTop: r.view.bounds.height, scale: 2)
         // Both pictures beside the shots (the GUI-host step returns them): what each check read.
         let out = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(".build/long-thread-root-shots", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try write(screen, to: out.appendingPathComponent("3-receipt-on-screen.png"))
         try write(picture, to: out.appendingPathComponent("4-receipt-offscreen.png"))
-        #expect((5...10).contains(onScreen), "on screen the receipt under the thread root covers \(onScreen) pt rows (one label: about 8)")
-        #expect(offscreen >= onScreen + 3, "offscreen the check sees the transcript's receipt 4 pt above the copy's: \(offscreen) pt rows, on screen \(onScreen)")
+        #expect((5...10).contains(onScreen.rows), "on screen the receipt under the thread root covers \(onScreen.rows) pt rows (one label: about 9)")
+        // Offscreen the transcript's receipt shows under the copy's, a few points above it (dimmer, through the tint): the
+        // two overlap, so the check counts their ink (one label's pixels on screen; about half as many again offscreen).
+        #expect(offscreen.pixels * 4 >= onScreen.pixels * 5,
+                "offscreen the check sees no second receipt: \(offscreen.pixels) grey pixels (\(offscreen.rows) pt rows), on screen \(onScreen.pixels) (\(onScreen.rows))")
     }
 
     /// The rig in a window on screen, Reduce Motion pinned (the backdrop blurs at once); `restore` undoes both.
@@ -422,14 +425,15 @@ import Testing
     /// The point rows of `band` (window coordinates, y up) with light grey text pixels in `image`, whose top edge is
     /// window y `imageTop` at `scale`: one "Delivered" covers about 8 (the first shots: grey 154 on 18); two 4 pt apart
     /// about 12 (the one under the tint, grey 65 to 91). Blurred under the backdrop (9.5 pt) it stays under the threshold.
-    private func receiptRows(_ image: CGImage, band: CGRect, imageTop: CGFloat, scale: CGFloat) throws -> Int {
+    /// The grey (receipt) ink in `band`: the point rows holding some, and its pixels per point (device pixels / scale²).
+    private func receiptInk(_ image: CGImage, band: CGRect, imageTop: CGFloat, scale: CGFloat) throws -> (rows: Int, pixels: Int) {
         let w = image.width, h = image.height
         let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
-        var rows = 0
+        var rows = 0, pixels = 0
         for pt in 0..<Int(band.height) {
             let y0 = Int(((imageTop - band.maxY) + CGFloat(pt)) * scale)
             var n = 0
@@ -441,8 +445,9 @@ import Testing
                 }
             }
             if n >= 4 { rows += 1 }
+            pixels += n
         }
-        return rows
+        return (rows, Int(CGFloat(pixels) / (scale * scale)))
     }
 
     /// Before a window-server capture: the in-process work lands (the measure and tile queues, then their completions on
