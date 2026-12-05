@@ -87,6 +87,10 @@ final class ChatSteadyHeights {
     }
 
     private var known: [String: Known] = [:]
+    #if DEBUG
+    /// The last heights noted per row (the scroll bench's seed-miss report).
+    private(set) var trace: [String: [String]] = [:]
+    #endif
 
     /// The row's exact height in `state`, if known.
     func height(_ id: String, _ state: State) -> CGFloat? {
@@ -96,6 +100,12 @@ final class ChatSteadyHeights {
 
     func note(_ id: String, _ state: State, height: CGFloat) {
         known[id] = Known(state: state, height: height)
+        #if DEBUG
+        if Self.probes {
+            trace[id, default: []].append("r\(state.revision) f\(state.fold % 1000) \(state.hosted ? "hosted" : "native") \(height)")
+            if let count = trace[id]?.count, count > 5 { trace[id]?.removeFirst(count - 5) }
+        }
+        #endif
     }
 
     /// The width or text size changed: no height holds.

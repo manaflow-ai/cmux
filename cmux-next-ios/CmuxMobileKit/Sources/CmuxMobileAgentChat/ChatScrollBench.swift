@@ -244,7 +244,8 @@ final class ChatScrollBench: NSObject {
             } ?? "?"
             let id = parts.first ?? ""
             let index = seedMissRows.count
-            seedMissRows.append(["row": id, "seed": parts.dropFirst().first ?? "", "cell": parts.last ?? "", "kind": kind])
+            seedMissRows.append(["row": id, "seed": parts.dropFirst().first ?? "", "cell": parts.last ?? "", "kind": kind,
+                                 "noted": port.list?.benchTrace(id) ?? "?"])
             // Measured off screen again, now and a moment later: whichever of the two it agrees with was right.
             Task { @MainActor [weak self] in
                 guard let self, index < self.seedMissRows.count else { return }

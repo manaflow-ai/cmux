@@ -384,7 +384,8 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
                 ChatPerfSignal.count("chat.seedMiss")
                 ChatPerfSignal.count("chat.seedMissPt", Double(off))
                 ChatPerfSignal.event("chat.seedMiss", String(item.id.prefix(2)))
-                ChatPerfSignal.event("chat.seedMissRow", "\(item.id)|\(heights[row])|\(preferred.size.height) inh=\(UIView.inheritedAnimationDuration)")
+                let states = measured[item.id]?.states.map { "r\($0.revision) f\($0.fold % 1000) \($0.height)" }.joined(separator: ", ") ?? ""
+                ChatPerfSignal.event("chat.seedMissRow", "\(item.id)|\(heights[row])|\(preferred.size.height) item r\(item.revision) f\(item.fold % 1000) exact \(item.exact) est \(item.estimate) measured [\(states)]")
             }
         }
         measured[item.id, default: RowHeights()].record(Measured(revision: item.revision, fold: item.fold, width: width,
@@ -1916,6 +1917,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     #if DEBUG
     /// Row `id` measured off screen now (the scroll bench: which of a seed and a cell that disagree is right).
+    func benchTrace(_ id: String) -> String { steady?.trace[id]?.joined(separator: "; ") ?? "" }
+
     func benchMeasure(_ id: String) -> CGFloat? {
         guard let steady, let row = rows[id] else { return nil }
         return steady.measure(row, context: lookup.context, width: layout.columnWidth)
