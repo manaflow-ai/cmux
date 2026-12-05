@@ -31,6 +31,8 @@ fn words(s: &str) -> Vec<String> {
 #[test]
 fn parses_every_verb() {
     assert_eq!(parse(&words("status")).unwrap().0, Verb::Status);
+    assert_eq!(parse(&words("upgrade")).unwrap().0, Verb::Upgrade);
+    assert!(parse(&words("upgrade now")).is_err());
     assert_eq!(parse(&words("approve 1234 5678")).unwrap().0, Verb::Approve("1234 5678".into()));
     assert!(parse(&words("approve 123")).is_err());
     assert_eq!(
@@ -52,4 +54,30 @@ fn parses_every_verb() {
     assert_eq!((verb, opts.team.as_deref()), (Verb::Ls, Some("team_abc")));
     assert!(parse(&words("ls --team nope")).is_err());
     assert_eq!(parse(&[]).unwrap().0, Verb::Help);
+}
+
+/// The stored record: a store from before the move (one identity) still reads, and a moved one keeps both identities
+/// in one item, the old key byte for byte.
+#[test]
+fn the_device_record_keeps_the_previous_identity() {
+    let old = OsDeviceStore::decode(
+        r#"{"id":"dev_old","privateKey":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#,
+    )
+    .unwrap();
+    assert_eq!((old.current.id.as_str(), old.current.private_key.len()), ("dev_old", 32));
+    assert!(old.previous.is_none());
+    let moved = DeviceRecord {
+        current: Identity::new("dev_new", &[7_u8; 34]),
+        previous: Some(old.current.clone()),
+    };
+    let read = OsDeviceStore::decode(&OsDeviceStore::encode(&moved)).unwrap();
+    assert_eq!(read.current.id, "dev_new");
+    assert_eq!(read.current.private_key.as_slice(), &[7_u8; 34]);
+    let previous = read.previous.unwrap();
+    assert_eq!(previous.id, "dev_old");
+    assert_eq!(previous.private_key.as_slice(), old.current.private_key.as_slice());
+    assert!(
+        OsDeviceStore::decode(r#"{"id":"dev_x","privateKey":"AA","previous":{"id":"dev_y"}}"#)
+            .is_none()
+    );
 }
