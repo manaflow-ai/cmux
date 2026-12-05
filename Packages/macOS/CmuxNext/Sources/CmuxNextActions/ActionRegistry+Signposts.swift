@@ -10,7 +10,19 @@ extension ActionRegistry {
     /// `index` is the action's interned timing index (``Action/timingIndex``).
     func signposted<T>(_ id: ActionID, index: UInt32, _ invocation: ActionInvocation, _ run: () -> T) -> T {
         endOpenGate()
-        return runTiming.time(ActionRunKey(id: id, index: index), invocation.origin, input: { input(of: invocation) }, run)
+        let result = runTiming.time(ActionRunKey(id: id, index: index), invocation.origin, input: { input(of: invocation) }, run)
+        if let onPersonRun, invocation.origin == .user, !invocation.viaControlSocket {
+            onPersonRun(canonicalID(for: id), ranByItsKey(id, invocation))
+        }
+        return result
+    }
+
+    /// Whether the person pressed `id`'s own key for this run: the key dispatcher ran it (a right-click menu row
+    /// carries its menu's facts as a key context too, so it is not), or the menu bar's key equivalent did.
+    private func ranByItsKey(_ id: ActionID, _ invocation: ActionInvocation) -> Bool {
+        if invocation.keyContext != nil, invocation.menuContext == nil { return true }
+        guard let event = dispatchingInputEvent(), event.type == .keyDown, let shortcut = effectiveShortcut(for: id) else { return false }
+        return shortcut.matches(event)
     }
 
     /// Hands an action to a gate (the confirmation presenter or the argument collector) inside an

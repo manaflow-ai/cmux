@@ -82,6 +82,9 @@ public final class ActionRegistry {
     @ObservationIgnored public var onboardingActionAllowed: (@MainActor (ActionID, ActionInvocation) -> Bool)?
     /// Called when `perform(...)` rejects an action via `onboardingActionAllowed` (never on passive menu validation).
     @ObservationIgnored public var onOnboardingActionRejected: (@MainActor (ActionID, ActionInvocation) -> Void)?
+    /// Called after each run of a person's in this app (not the control socket's), with whether the person pressed
+    /// the action's own key for it (``ShortcutHintRecord``, CMUX-2255: the key after the act). The App installs it.
+    @ObservationIgnored public var onPersonRun: (@MainActor (_ id: ActionID, _ byItsKey: Bool) -> Void)?
     /// Debug-only actions: offered to the person only while Internal Developer Mode is on, to scripts
     /// wherever developer tools exist (`DebugActionGate`). The App installs the setting's read.
     @ObservationIgnored public var debugActions = DebugActionGate()
