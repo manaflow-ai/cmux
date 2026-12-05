@@ -224,19 +224,23 @@ jobs:
           fi
           # The channel's commit (an unverified read: it only decides whether to build; a wrong
           # answer at worst leaves the move to point-machine-channel after publish).
-          chan="$(curl -fsS --max-time 20 https://files.cmux.com/cmux-tui/channels/cloud-machine.json | python3 -c '
+          chan="$(TIMEFORMAT='machine-channel plan: read pointer %3R s'
+          time curl -fsS --max-time 20 https://files.cmux.com/cmux-tui/channels/cloud-machine.json | python3 -c '
           import base64, json, sys
           print(json.loads(base64.b64decode(json.load(sys.stdin)["payload"]))["commit"])' 2>/dev/null)" || chan=""
           build=true
           if [[ "$chan" =~ ^[0-9a-f]{40}$ && "$chan" != "$GITHUB_SHA" ]]; then
-            scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
+            TIMEFORMAT='machine-channel plan: fetch pointer history %3R s'
+            time scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
             if git merge-base --is-ancestor "$GITHUB_SHA" "$chan" 2>/dev/null; then
               echo "::notice title=machine channel is ahead::the channel names $chan, a later commit"
               build=false
             else
               tk=scripts/ci/cmux_tui_tree_key.py
-              mine="$(scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$GITHUB_SHA" 2>/dev/null)" || mine=""
-              theirs="$(scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$chan" 2>/dev/null)" || theirs=""
+              mine="$(TIMEFORMAT='machine-channel plan: merge input key %3R s'
+              time scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$GITHUB_SHA" 2>/dev/null)" || mine=""
+              theirs="$(TIMEFORMAT='machine-channel plan: pointer input key %3R s'
+              time scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$chan" 2>/dev/null)" || theirs=""
               if [[ "$mine" =~ ^[0-9a-f]{40}$ && "$mine" == "$theirs" ]]; then
                 echo "::notice title=machine channel has this tree::$chan has tree key $mine, this commit's"
                 build=false
@@ -247,7 +251,8 @@ jobs:
           fi
           if [[ "$build" == true ]]; then
             # PR_HEAD_FAST_LANE: the merged PR's head build, when it has this commit's tree key.
-            from_run="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 1560 python3 -I scripts/ci/cmux_machine_channel_pr_head.py find "$GITHUB_SHA")" || from_run=""
+            from_run="$(TIMEFORMAT='machine-channel plan: PR head lookup %3R s'
+            time GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 1560 python3 -I scripts/ci/cmux_machine_channel_pr_head.py find "$GITHUB_SHA")" || from_run=""
             if [[ "$from_run" =~ ^[0-9]+$ ]]; then
               echo "::notice title=machine channel takes the PR head build::run $from_run built this tree before merge"
               echo "from_run=$from_run" >> "$GITHUB_OUTPUT"
