@@ -456,6 +456,10 @@
         "why": "gitleaks reads every path a pull request adds (a secret can land in any file), so it runs on every pull request; zizmor's half finishes in a second when no workflow changed",
         "suggested_inputs": []
       },
+      "ci-guard-verdict": {
+        "why": "the CI guard group's verdict: runs only when its shards (ci-guard-group, pull_request_skip) ran, and judges their results; it reads no paths, so it has no inputs to declare",
+        "suggested_inputs": []
+      },
       "tooling-tests-fail-fast": {
         "why": "head fail-fast: runs only once the job it needs has failed on a same-repo pull request (scripts/ci/head_fail_fast.py); it reads no paths, so it has no inputs to declare",
         "suggested_inputs": []
