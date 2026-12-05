@@ -16,7 +16,7 @@ extension IPhoneHostService {
 
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
     /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
-    /// `mobile.allowIPhoneConnections` setting it follows.
+    /// `mobile.allowIPhoneConnections` and `mobile.siteDataHandoff` settings it follows.
     ///
     /// - Parameters:
     ///   - auth: The app's Stack session; tokens are read per request, never stored here.
@@ -30,6 +30,8 @@ extension IPhoneHostService {
     ///   - acpmuxEnvironment: The app's acpmux, for the phones' approval keys (nil: none).
     ///   - chief: This app's Chief owner (session, and socket once connected), which hostd serves to phones.
     ///   - surfaceHosts: The app's streamed surfaces: phone tabs' simulators and the owner's Cloud desktops (nil: this Mac streams none).
+    ///   - siteData: Reads a browser tab's cookies and site storage for Open on iPhone (nil: this build cannot,
+    ///     and hostd never hears `mobile.siteDataHandoff`).
     public func wire(auth: CloudAuth, daemon: DaemonService,
                      acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
                      acpmuxEnvironment: AcpmuxEnvironment? = nil,
@@ -38,6 +40,7 @@ extension IPhoneHostService {
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
+                     siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil,
                      settings: @escaping @MainActor @Sendable () -> SettingsController?,
                      bundleID: String?, computerName: @escaping @Sendable () async -> String,
                      processEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -70,6 +73,13 @@ extension IPhoneHostService {
         let browserHosts: (any MobileHostBrowserHosting)? = IPhoneBrowserHosts.available()
             ? IPhoneBrowserHosts(workRoot: state.appendingPathComponent("browser", isDirectory: true)) : nil
         follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
+        followingSiteDataHandoff?.cancel()
+        // task-owner: lives as long as the app (stop() cancels it); the supervisor replays the choice to each hostd launch
+        followingSiteDataHandoff = Task { [supervisor] in
+            for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? false }) {
+                await supervisor.setSiteDataHandoff(enabled: enabled)
+            }
+        }
         standby.follow({ settings()?.snapshot.mobile.startFromPhone ?? false }, host: self)
         followingAutoApprove?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on
@@ -133,6 +143,7 @@ extension IPhoneHostService {
             acpmuxEnvironment: acpmuxEnvironment,
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,
+            siteData: siteData,
             standby: .app(bundleID: bundleID),
             cloudLinks: cloudLinks ?? { MobileHostCloudLinks() },
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),

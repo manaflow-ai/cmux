@@ -199,7 +199,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 1328a18588cbbeee7aee77fae9add6969e4b31a3e50c1d2db7a4ba9d9eb7b5ac
+// app-ffi-pin-checksum: 0ac53e2eb605685737b273178640c03b472fd21408adcdd9de005bf8316417aa
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -3215,6 +3215,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPalette",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextRemote",
+                "CmuxNextRemoteFetch",
                 "CmuxNextRemoteLocalhostService",
                 "CmuxNextRemoteViewSessions",
                 "CmuxNextScreenshots",

@@ -80,6 +80,8 @@ public final class IPhoneHostService {
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
         var surfaceHosts: (any MobileHostSurfaceHosting)?
+        /// Reads a Mac browser tab's cookies and site storage for Open on iPhone; nil when this build cannot.
+        var siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)?
         /// Starting cmux from a phone: the standby folder and the login item (``IPhoneHostStandby``).
         var standby = IPhoneHostStandby.Setup()
         var cloudLinks: @Sendable () async -> MobileHostCloudLinks = { MobileHostCloudLinks() }
@@ -198,6 +200,8 @@ public final class IPhoneHostService {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var followingAccount: Task<Void, Never>?
+    /// Follows the person's site-data hand-off setting; cancelled when the app stops.
+    @ObservationIgnored var followingSiteDataHandoff: Task<Void, Never>?
     /// Starting cmux from a phone and the phone-link keep-awake (`mobile.startFromPhone`, `phone.keepAwakeWhileConnected`).
     let standby = IPhoneHostStandby()
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
@@ -579,6 +583,7 @@ public final class IPhoneHostService {
         running = nil
         following?.cancel()
         followingAccount?.cancel()
+        followingSiteDataHandoff?.cancel()
         standby.stop()
         applying?.cancel()
         identityRetry?.cancel()
@@ -749,7 +754,7 @@ public final class IPhoneHostService {
                     launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux,
                     log: dependencies.stateDirectory.appendingPathComponent("cmux-mobile-host.log", isDirectory: false),
                     browserHosts: dependencies.browserHosts, macIdentity: identity,
-                    surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks))
+                    surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks, siteData: dependencies.siteData))
             } catch let refusal as CMUXBuildSpaceError {
                 // Does not pass by itself (a rebuild with a tag does): no retry, as for a blocked daemon socket.
                 guard !Task.isCancelled, self?.running == key else { return }

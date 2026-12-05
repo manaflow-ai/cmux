@@ -34,13 +34,18 @@ public actor MobileHostSupervisor {
         public var surfaceHosts: (any MobileHostSurfaceHosting)?
         /// Current new-architecture carriers and the plan's Cloud flag; fetched for every phone request, never cached here.
         public var cloudLinks: @Sendable () async -> MobileHostCloudLinks
+        /// Platform-only exporter for Rust-authorized Open on iPhone requests; nil: this build cannot
+        /// export, and hostd never hears the person's switch (``setSiteDataHandoff(enabled:)``).
+        public var siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)?
 
         public init(launch: MobileHostLaunch, accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String,
                     acpmux: @escaping @Sendable () async -> (url: URL, token: String)?, log: URL?,
                     inherited: [String: String] = ProcessInfo.processInfo.environment,
                     browserHosts: (any MobileHostBrowserHosting)? = nil, macIdentity: MobileHostMacIdentity? = nil,
                     surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
-                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil) {
+                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
+                    siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil) {
+            self.siteData = siteData
             self.macIdentity = macIdentity
             self.surfaceHosts = surfaceHosts
             self.cloudLinks = cloudLinks ?? { MobileHostCloudLinks() }
@@ -74,13 +79,15 @@ public actor MobileHostSupervisor {
     /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
     /// on every change and to each new hostd (``setAppearance(_:)``).
     var appearanceLine: Data?
+    /// The person's site-data switch and the reads in flight; never their cookies or storage.
+    var siteDataReads = MobileHostSiteDataReads()
     /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
     var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
     private let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
     private(set) var process: MobileHostProcess?
@@ -157,6 +164,7 @@ public actor MobileHostSupervisor {
 
     /// Ends the current run and waits for its hostd to exit.
     private func halt() async {
+        cancelSiteData()
         let waiters = exposureWaiters
         exposureWaiters.removeAll()
         exposureTimeouts.values.forEach { $0.cancel() }
@@ -368,7 +376,11 @@ public actor MobileHostSupervisor {
         }
         process = child
         processUser = inputs.launch.userID
-        defer { (process, processUser) = (nil, nil) }
+        siteDataReads.hasExporter = inputs.siteData != nil
+        defer {
+            cancelSiteData()
+            (process, processUser, siteDataReads.hasExporter) = (nil, nil, false)
+        }
         // A new hostd knows none of the old one's browser hosts.
         defer { if let hosts = inputs.browserHosts { Task { await hosts.stopAll() } } }
         defer { if let sources = inputs.surfaceHosts { Task { await sources.stopAll() } } }
@@ -442,6 +454,8 @@ public actor MobileHostSupervisor {
                     let links = await inputs.cloudLinks()
                     if let line = MobileHostLaunch.cloudLinksLine(request: request, links: links) { child.send(line) }
                 }
+            case let .needSiteData(request):
+                readSiteData(child, inputs: inputs, request: request)
             case .pairRequest, .unpaired:
                 await pairingQueue.send(event)
             case let .needBrowser(request, tab, url):
@@ -472,8 +486,9 @@ public actor MobileHostSupervisor {
         }
     }
 
-    /// What hostd needs before its first connect: a token and the acpmux endpoint.
+    /// What hostd needs before its first connect: the site-data switch, a token and the acpmux endpoint.
     private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
+        sendSiteDataHandoff(to: child, inputs: inputs)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
@@ -483,50 +498,6 @@ public actor MobileHostSupervisor {
         if let standbyEnabled { child.send(MobileHostLaunch.standbyLine(enabled: standbyEnabled)) }
         await tokens.request()
         await sendAcpmux(child, inputs: inputs)
-    }
-
-    /// Starts a browser host for hostd without holding up its other requests.
-    private func startBrowser(_ child: MobileHostProcess, inputs: Inputs, request: UInt64, tab: String, url: String) {
-        guard let hosts = inputs.browserHosts else {
-            child.send(MobileHostLaunch.browserFailedLine(request: request, reason: "this build has no browser host"))
-            return
-        }
-        let logger = logger
-        // task-owner: one start per need_browser; it ends when the host listens or fails
-        Task {
-            do {
-                let host = try await hosts.start(tab: tab, url: url) { [weak child] in
-                    _ = child?.send(MobileHostLaunch.browserGoneLine(tab: tab))
-                }
-                logger.info("browser host for \(tab, privacy: .public) on port \(host.port, privacy: .public)")
-                child.send(MobileHostLaunch.browserLine(request: request, port: host.port, secret: host.secret))
-            } catch {
-                logger.error("browser host for \(tab, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-                child.send(MobileHostLaunch.browserFailedLine(request: request, reason: String(describing: error)))
-            }
-        }
-    }
-
-    /// Starts a simulator surface source for hostd without holding up its other requests.
-    private func startSurface(_ child: MobileHostProcess, inputs: Inputs, request: UInt64, tab: String) {
-        guard let sources = inputs.surfaceHosts else {
-            child.send(MobileHostLaunch.surfaceFailedLine(request: request, reason: "this build does not stream simulators"))
-            return
-        }
-        let logger = logger
-        // task-owner: one start per need_surface; it ends when the source listens or fails
-        Task {
-            do {
-                let source = try await sources.start(tab: tab) { [weak child] in
-                    _ = child?.send(MobileHostLaunch.surfaceGoneLine(tab: tab))
-                }
-                logger.info("surface source for \(tab, privacy: .public) on port \(source.port, privacy: .public)")
-                child.send(MobileHostLaunch.surfaceLine(request: request, port: source.port, secret: source.secret))
-            } catch {
-                logger.error("surface source for \(tab, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-                child.send(MobileHostLaunch.surfaceFailedLine(request: request, reason: String(describing: error)))
-            }
-        }
     }
 
     private func sendAcpmux(_ child: MobileHostProcess, inputs: Inputs) async {
