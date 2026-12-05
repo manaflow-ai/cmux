@@ -144,3 +144,22 @@ fn a_new_session_asks_again() {
     assert!(asks.ask("s-1", "github.com"));
     assert!(!asks.ask("s-1", "github.com"));
 }
+
+#[test]
+fn a_host_lease_refusal_names_its_page() {
+    let none = "browser.click: https://github.com/login is blocked: github.com is not lent to this \
+                session (no live browser grant on the person's profile)";
+    assert_eq!(lease_refused_url(none), Some("https://github.com/login"));
+    let read_only = "browser.type: https://www.figma.com/files is blocked: figma.com is lent to this \
+                     session for read only; this needs a act grant";
+    assert_eq!(lease_refused_url(read_only), Some("https://www.figma.com/files"));
+    // Another refusal is no wall.
+    assert_eq!(lease_refused_url("browser.goto: https://x.test is blocked: not a valid URL"), None);
+    assert_eq!(
+        lease_refused_url(
+            "browser.goto: example.com is blocked: example.com is not lent to this session"
+        ),
+        None
+    );
+    assert_eq!(lease_refused_url("timed out"), None);
+}

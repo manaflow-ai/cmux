@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.browser.agentsWallChip" : {
+      "comment" : "Settings > Browser > Agent Input: title of the toggle that asks once in an agent's chat to lend a site's sign-in when its tab meets a sign-in wall (RFD 0125 D7.3)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask at Sign-In Walls"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

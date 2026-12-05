@@ -13,6 +13,17 @@ use crate::protocol::{DriverError, ErrorCode};
 const OP: &str = "browser.repl.leases";
 
 impl Host {
+    /// Whether an agent socket line is the person's side: `method` is
+    /// `browser.repl.leases` and `proof` is this launch's provider secret,
+    /// which only the daemon that started the host and the verified app hold.
+    /// Every other method, and a wrong or absent proof, stays its origin.
+    pub fn proves_user(&self, method: &str, proof: Option<&str>) -> bool {
+        let (Some(secret), Some(proof)) = (&self.grant_proof, proof) else {
+            return false;
+        };
+        method == OP && secret.matches(&crate::provider::ProviderSecret::new(proof))
+    }
+
     pub(super) fn set_leases(&self, caller: &Caller, params: &Value) -> Result<Value, DriverError> {
         if caller.origin != "user" {
             return Err(DriverError::new(
