@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 import XCTest
 
@@ -15,22 +16,28 @@ import XCTest
 /// opens. For Preview and for Source, at rest and with the page scrolled under the bar, light and
 /// dark, it checks:
 /// - the bar has no segmented control (the control that drew the second glass layer);
-/// - Preview, Source and More are items of the bar in one row: the same height and middle as
-///   More, left to right, each next to the one before (at most ``maxGap`` apart), inside one span
-///   no wider than ``maxGroupWidth`` (no second group, no space between groups);
+/// - Preview, Source and More are bar items in one row, left to right (More's height and middle);
+/// - one glass background runs under all three: on the screenshot, along the items' middle line, no
+///   stretch of ``minGapPoints`` or more in the space between two items shows the bar's own
+///   background (read past the group, at the screen's trailing edge, on the same line). A
+///   `ToolbarSpacer` or a `.sharedBackgroundVisibility(.hidden)` item shows it there (read on a
+///   simulator, 2026-12-04);
 /// - the shown mode is the selected item, and only it.
 /// Each state attaches the screen (`file-preview-<look>-<state>`), the bar cropped
-/// (`file-preview-<look>-<state>-bar`) and the frames read (`...-frames`, also printed as a
+/// (`file-preview-<look>-<state>-bar`) and what it read (`...-frames`, also printed as a
 /// `FILEPREVIEW` line).
 ///
 ///     scripts/ios-live/ios-live test test ui=FilePreviewToolbarUITests video
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=FilePreviewToolbarUITests --arg video --artifact artifacts/ios-sim/evidence.zip
 final class FilePreviewToolbarUITests: XCTestCase {
-    /// Items of one group sit side by side; a gap wider than this is a space between two groups.
-    static let maxGap: CGFloat = 6
-    /// Three 44 pt items with their padding; a second group (and its spacer) makes it wider.
-    static let maxGroupWidth: CGFloat = 170
+    /// The shortest stretch of the bar's own background between two items that means two groups
+    /// (a fixed `ToolbarSpacer` shows about 12 pt; a glyph's anti-aliased edge never 3 pt).
+    static let minGapPoints = 3
+    /// Within this much luma (0-255) of the background read past the group, a point is background:
+    /// between two items, light glass reads 252 over a white bar (255) and 247 over a grey one (242),
+    /// dark glass 34 over black and 59 over 28 (iPhone 17 Pro, iOS 27.2, 2026-12-04).
+    static let backgroundTolerance: Double = 1.5
 
     override func setUp() {
         continueAfterFailure = true
@@ -107,15 +114,95 @@ final class FilePreviewToolbarUITests: XCTestCase {
             XCTAssertEqual(frame.midY, more.midY, accuracy: 1, "\(name): \(label) is not in More's row: \(line)")
         }
         for index in 1..<frames.count {
-            let gap = frames[index].minX - frames[index - 1].maxX
-            XCTAssertGreaterThanOrEqual(gap, -1, "\(name): \(names[index]) is not after \(names[index - 1]): \(line)")
-            XCTAssertLessThanOrEqual(gap, Self.maxGap, "\(name): \(names[index - 1]) and \(names[index]) are in two groups (\(gap) pt apart): \(line)")
+            XCTAssertGreaterThanOrEqual(frames[index].minX, frames[index - 1].maxX - 1,
+                                        "\(name): \(names[index]) is not after \(names[index - 1]): \(line)")
         }
-        let span = frames[2].maxX - frames[0].minX
-        XCTAssertLessThanOrEqual(span, Self.maxGroupWidth, "\(name): the trailing items span \(span) pt, more than one group: \(line)")
+        // One glass background under the three: the space between each two items is glass, not the
+        // bar's own background, along their middle line (clear of the glyphs, which sit inside the frames).
+        if let pixels = Pixels(shot, screenWidth: app.frame.width) {
+            let y = more.midY
+            let background = CGPoint(x: app.frame.width - 6, y: y)
+            var reads: [String] = []
+            for index in 1..<frames.count {
+                let gaps = Self.backgroundRuns(pixels, y: y, from: frames[index - 1].maxX + 1, to: frames[index].minX - 1,
+                                               background: background)
+                let read = "\(names[index - 1])|\(names[index]) y=\(y) background=\(gaps.background) runs=\(gaps.runs)"
+                reads.append(read)
+                XCTAssertTrue(gaps.runs.isEmpty, "\(name): the bar's own background shows between \(names[index - 1]) and \(names[index]), so they are not one group: \(read): \(line)")
+            }
+            attachText(reads.joined(separator: "\n"), "\(name)-glass")
+        } else {
+            XCTFail("\(name): the screenshot has no pixels to read")
+        }
         XCTAssertTrue(selected(item(bar, shown)), "\(name): \(shown) is shown but not selected: \(line)")
         let other = shown == "Preview" ? "Source" : "Preview"
         XCTAssertFalse(selected(item(bar, other)), "\(name): \(other) is selected but not shown: \(line)")
+    }
+
+    /// Stretches (x ranges, points) of at least ``minGapPoints`` along `y` from `from` to `to` whose
+    /// luma is within ``backgroundTolerance`` of the bar's background at `background`.
+    static func backgroundRuns(_ pixels: Pixels, y: CGFloat, from: CGFloat, to: CGFloat,
+                               background: CGPoint) -> (background: Int, runs: [ClosedRange<Int>]) {
+        guard let back = pixels.luma(x: background.x, y: background.y) else { return (-1, []) }
+        var runs: [ClosedRange<Int>] = []
+        var start: Int?
+        var x = Int(from.rounded(.up))
+        let end = Int(to.rounded(.down))
+        while x <= end {
+            let isBackground = pixels.luma(x: CGFloat(x), y: y).map { abs($0 - back) <= backgroundTolerance } ?? false
+            if isBackground, start == nil { start = x }
+            if !isBackground || x == end, let first = start {
+                let last = isBackground ? x : x - 1
+                if last - first + 1 >= minGapPoints { runs.append(first...last) }
+                start = nil
+            }
+            x += 1
+        }
+        return (Int(back.rounded()), runs)
+    }
+
+    /// A screenshot's RGBA bytes, read in points.
+    struct Pixels {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        let scale: CGFloat
+
+        init?(_ screenshot: XCUIScreenshot, screenWidth: CGFloat) {
+            let cg = screenshot.image.cgImage ?? {
+                guard let source = CGImageSourceCreateWithData(screenshot.pngRepresentation as CFData, nil) else { return nil }
+                return CGImageSourceCreateImageAtIndex(source, 0, nil)
+            }()
+            guard screenWidth > 0, let cg else { return nil }
+            width = cg.width
+            height = cg.height
+            scale = CGFloat(cg.width) / screenWidth
+            var buffer = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+            let drawn: Bool = buffer.withUnsafeMutableBytes { raw in
+                guard let context = CGContext(data: raw.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
+                                              bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+                return true
+            }
+            guard drawn else { return nil }
+            bytes = buffer
+        }
+
+        /// The mean luma (0-255) of the 1 x 1 pt patch centered on (x, y) points (y from the top).
+        func luma(x: CGFloat, y: CGFloat) -> Double? {
+            let x0 = Int(((x - 0.5) * scale).rounded()), y0 = Int(((y - 0.5) * scale).rounded())
+            let side = max(1, Int(scale.rounded()))
+            guard x0 >= 0, y0 >= 0, x0 + side <= width, y0 + side <= height else { return nil }
+            var sum = 0.0
+            for py in y0..<(y0 + side) {
+                for px in x0..<(x0 + side) {
+                    let i = (py * width + px) * 4
+                    sum += 0.2126 * Double(bytes[i]) + 0.7152 * Double(bytes[i + 1]) + 0.0722 * Double(bytes[i + 2])
+                }
+            }
+            return sum / Double(side * side)
+        }
     }
 
     // MARK: Helpers

@@ -20,7 +20,8 @@ extension DemoDriver {
         FilePreviewRequest(files: [file], startingAt: file.id).present(from: presenter)
     }
 
-    /// A landing page: a bright hero right under the bar, then sections, about three screens tall.
+    /// A landing page: a bright hero right under the bar, then sections; tall enough that both the page
+    /// and its source (one line per section) scroll under the bar.
     static let filePreviewHTML: String = {
         let cards = [("Workspaces", "#ff9f0a"), ("Agents", "#30d158"), ("Terminal", "#0a84ff"),
                      ("Browser", "#bf5af2"), ("Files", "#ff375f"), ("Chief", "#64d2ff")]
@@ -28,7 +29,7 @@ extension DemoDriver {
                 "<div class=card style=\"background:\(color)\"><h3>\(name)</h3><p>Everything \(name.lowercased()) does on your Mac, from your iPhone.</p></div>"
             }
             .joined(separator: "\n")
-        let paragraphs = (1...8).map { index in
+        let paragraphs = (1...40).map { index in
             "<h2>Section \(index)</h2><p>cmux keeps every agent, terminal and page of your Mac one tap away. This paragraph is here so the page scrolls under the navigation bar and its controls.</p>"
         }
         .joined(separator: "\n")
