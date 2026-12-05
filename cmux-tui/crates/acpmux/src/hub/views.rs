@@ -167,8 +167,8 @@ fn sidebar_requires_open(summary: &Value) -> bool {
 ///   task is not done until its subagents are (manaflow-ai/cmux#25230). So
 ///   is a background command its turn left running (`commandsRunning`, a
 ///   Claude background shell): the chat shows it running, and its row spun
-///   for none (manaflow-ai/cmux#32727). Only the dot: the turn's unread mark
-///   and its end notice do not wait for the command.
+///   for none (manaflow-ai/cmux#32727). The daemon's end notice waits for it
+///   too (`agent_chat_notices.rs`); the unread mark does not (drawn as working).
 /// - `done`: the last turn answered. Whether the person saw it is each
 ///   client's own record.
 /// - null: nothing to show (no turn yet, a cancelled turn, closed).

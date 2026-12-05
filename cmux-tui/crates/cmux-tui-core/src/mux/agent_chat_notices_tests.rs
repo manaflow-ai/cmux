@@ -1035,3 +1035,86 @@ fn a_completed_turn_seen_before_the_status_flips_posts_finished_once_idle() {
     assert_eq!(keys, ["done-turn-2"]);
     assert!(idle.held_turn.is_none());
 }
+
+/// A chat whose turn `turn` completed, hidden and unread, as acpmux summarizes it with `extra`
+/// laid over (background commands, a queue).
+fn completed_with(turn: &str, extra: Value) -> Chat {
+    let mut summary = json!({
+        "sessionId": "chat-1", "title": "Review", "indicator": "done", "status": "idle",
+        "unread": true, "lastSeq": 20,
+        "lastTurn": {"turnId": turn, "status": "completed"},
+    });
+    for (key, value) in extra.as_object().expect("an object") {
+        summary[key] = value.clone();
+    }
+    Chat::of(&summary).expect("a local chat")
+}
+
+/// Austin, 2026-12-04: the finish (sound, ring, dot) comes once everything the chat runs is
+/// done. A turn that ends while a background command it started still runs (a Claude
+/// background shell, acpmux `commandsRunning`) is no "finished" yet: it posts once the last
+/// command ends, and once only.
+#[test]
+fn a_turn_that_ends_while_its_background_commands_run_finishes_when_they_end() {
+    let before = chat("working", 10);
+    let mut running =
+        completed_with("turn-1", json!({"indicator": "working", "commandsRunning": 2}));
+    assert!(running.works_below);
+    assert!(running.notices(Some(&before)).is_empty(), "two background commands still run");
+    let mut one = completed_with("turn-1", json!({"indicator": "working", "commandsRunning": 1}));
+    one.notified_turn = running.notified_turn.clone();
+    assert!(one.notices(Some(&running)).is_empty(), "one still runs");
+    let mut done = completed_with("turn-1", json!({"commandsRunning": 0}));
+    done.notified_turn = one.notified_turn.clone();
+    let keys: Vec<_> = done.notices(Some(&one)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-1"]);
+    let mut again = completed_with("turn-1", json!({}));
+    again.notified_turn = done.notified_turn.clone();
+    assert!(again.notices(Some(&done)).is_empty(), "posted once");
+    // Background subagents and commands together: it waits for both.
+    let both = completed_with(
+        "turn-2",
+        json!({"indicator": "working", "commandsRunning": 1, "subagentsWorkingSince": 1_700_000_000_000_u64}),
+    );
+    let mut commands_left =
+        completed_with("turn-2", json!({"indicator": "working", "commandsRunning": 1}));
+    assert!(
+        commands_left.notices(Some(&both)).is_empty(),
+        "its subagents ended, a command still runs"
+    );
+}
+
+/// A turn that ends with a prompt queued behind it (a message the person sent while it ran)
+/// goes on into that prompt's turn: no "finished" for the first, one for the last. A queue a
+/// failed turn paused, or a daemon start holds for the person, does not go on by itself, so
+/// the turn's end posts then.
+#[test]
+fn a_turn_with_a_queued_prompt_behind_it_finishes_after_the_queue() {
+    let before = chat("working", 10);
+    let mut queued = completed_with("turn-1", json!({"queued": 1}));
+    assert!(queued.works_below, "a queued prompt starts next");
+    assert!(queued.notices(Some(&before)).is_empty());
+    // The queued prompt's turn runs, then ends with nothing behind it: only it is finished.
+    let mut next = completed_with("turn-1", json!({"status": "running", "indicator": "working"}));
+    next.notified_turn = queued.notified_turn.clone();
+    assert!(next.notices(Some(&queued)).is_empty(), "the next turn runs");
+    let mut last = completed_with("turn-2", json!({}));
+    last.held_turn = next.held_turn.clone();
+    last.notified_turn = next.notified_turn.clone();
+    let keys: Vec<_> = last.notices(Some(&next)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-2"]);
+
+    for stuck in [
+        json!({"queued": 2, "queuePaused": true}),
+        json!({"queued": 1, "personHold": {"folder": "/w"}}),
+    ] {
+        let mut held = completed_with("turn-3", stuck);
+        assert!(!held.works_below);
+        let keys: Vec<_> = held.notices(Some(&before)).into_iter().map(|n| n.key).collect();
+        assert_eq!(
+            keys,
+            ["done-turn-3"],
+            "a queue that waits on the person does not hold the finish"
+        );
+    }
+}
