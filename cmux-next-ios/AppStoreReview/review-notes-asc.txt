@@ -6,7 +6,7 @@ cmux for iPhone works with cmux on the user's Mac: the Mac's workspaces, termina
 
 What changed for submission a334b604-3956-4911-bd57-ee9eba14753b:
 - 2.1(b) and 3.1.2(c): this version sells nothing. The in-app purchases are removed from the app and from the submission: no plan, price, purchase or restore screen, and no StoreKit call. Every localization's description links the Terms of Use (https://cmux.com/terms-of-service) and the Privacy Policy.
-- 5.1.1(v): account deletion is in the app: "Settings", the account row at the top opens "Account", then "Delete Account" (steps at the end). It deletes the account and its data.
+- 5.1.1(v): account deletion is in the app: "Settings", the account row at the top opens "Account", then "Delete Account" (steps at the end). It deletes the account and its data. A screen recording of the whole flow is attached.
 
 Earlier resolutions: 2.5.2 (99c2f5b0-5940-41d4-a02b-fd222d2eeeca): the app downloads and executes no code; agents run on the user's Mac. VPN (40f744df-e0fc-4782-9dac-aa0c79281b9f): no packet tunnel extension, Network Extension or VPN entitlement. 1.5: Support URL https://cmux.com/support.
 

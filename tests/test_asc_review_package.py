@@ -411,8 +411,11 @@ class InternalNotesTests(FakeAscCase):
         self.assertLessEqual(len(notes), pkg.NOTES_LIMIT)
 
     def test_everything_else_matches_the_app_store_notes(self):
+        # Only the App Store record carries the account-deletion screen recording (an App Review
+        # attachment on cmux 1.0.0, 2026-12-05), so only its notes say one is attached.
         def body(text: str) -> str:
             text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
+            text = text.replace(" A screen recording of the whole flow is attached.", "")
             return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
         self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
 
