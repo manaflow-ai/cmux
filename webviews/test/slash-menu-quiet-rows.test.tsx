@@ -118,6 +118,7 @@ async function composer(snapshot: AcpmuxSnapshot, typed: string) {
 
 const rows = () => [...host.querySelectorAll<HTMLElement>("#acpmux-slash-menu [role='option']")];
 const shown = (row: HTMLElement, selector: string) => row.querySelector(selector)?.textContent?.trim() ?? "";
+const named = (all: HTMLElement[], name: string) => all.find((row) => shown(row, ".acpmux-slash-name") === name)!;
 const active = () => rows().findIndex((row) => row.getAttribute("aria-selected") === "true");
 /// What a row shows besides its name: its argument, what it does, where it comes from.
 const details = (row: HTMLElement) =>
@@ -143,8 +144,11 @@ test("every row shows what its command does", async () => {
   const all = rows();
   expect(all.length).toBe(4);
   expect(active()).toBe(0);
-  expect(details(all[0]!)).toEqual(["Clear the history but keep a summary"]);
-  const mention = all.find((row) => shown(row, ".acpmux-slash-name") === "/mention")!;
+  // Skills first, A to Z (Lucas 2026-11-25, slashCommands.ts skillsFirst): the skill /review leads,
+  // tagged as one since an agent command shares its name.
+  expect(details(all[0]!)).toEqual(["Review with the team checklist", "Skill"]);
+  expect(details(named(all, "/compact"))).toEqual(["Clear the history but keep a summary"]);
+  const mention = named(all, "/mention");
   expect(details(mention)).toEqual(["Mention a file"]);
   // Shown, so not said twice to a screen reader.
   expect(mention.hasAttribute("aria-description")).toBe(false);
@@ -152,11 +156,12 @@ test("every row shows what its command does", async () => {
 
 test("the argument follows the highlight", async () => {
   const field = await composer(chat(), "/");
-  await press(field, "ArrowDown");
+  const at = (name: string) => rows().findIndex((row) => shown(row, ".acpmux-slash-name") === name);
+  while (active() < at("/mention")) await press(field, "ArrowDown");
   const all = rows();
-  expect(active()).toBe(1);
-  expect(details(all[0]!)).toEqual(["Clear the history but keep a summary"]);
-  expect(details(all[1]!)).toEqual(["<file>", "Mention a file"]);
+  expect(active()).toBe(at("/mention"));
+  expect(details(named(all, "/compact"))).toEqual(["Clear the history but keep a summary"]);
+  expect(details(named(all, "/mention"))).toEqual(["<file>", "Mention a file"]);
 });
 
 test("two rows of one name keep where each comes from", async () => {
