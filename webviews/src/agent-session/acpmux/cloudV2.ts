@@ -118,6 +118,8 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
         ...(opened.error ? { message: opened.error } : {}),
         retryable: true,
       };
+    // The chat's chip names this model until the bridge reports one (`cloudV2PendingChip`).
+    rememberCloudV2Model(model);
     // The pick was this start's: the next new chat starts on a fresh machine unless one is picked again.
     setCloudV2MachinePick(undefined);
     // The bridge asks Cloud's plan gates before anything else: a refusal is this start's answer, in the code the
@@ -423,25 +425,33 @@ export function cloudV2ModelId(id: string): string {
   return agent ? id.slice(agent.length + 1) : id;
 }
 
-/// What the composer's model chip draws for a v2 chat whose model is not reported yet (its start is pending, the
-/// bridge's session not open): the picked agent's model and mark, as the New Tab's chip showed them, never the
-/// bridge profile's name and monogram ("CV Cloud V2"). `id` and `name` are the model's when one is known, `name`
-/// the agent's own otherwise, and nothing when even the agent is unknown (the chip then reads its plain "Model").
-/// Undefined for any other chat, or a v2 chat that is not pending: the chip draws what it always drew.
+/// What the composer's model chip draws for a v2 chat whose model is not reported: its start is pending, the
+/// bridge's session is not open, or the session is open and the bridge has not said a model yet (a chat that moved
+/// to Cloud, one reopened after a relaunch, a refused start). The picked agent's model and mark, as the New Tab's
+/// chip showed them, never the bridge profile's name and monogram ("CV Cloud V2"). `id` and `name` are the model's
+/// when one is known, `name` the agent's own otherwise, and nothing when even the agent is unknown (the chip then
+/// reads its plain "Model"). Undefined for any other chat, or a v2 chat that reports its model: the chip draws what
+/// it always drew.
 ///
 /// `entries` are the picker's agents (`{ id, name, family }`); `modelName` names a bare model id; `starting` is the
-/// model a new chat on that agent starts on (the remembered pick or its default), if the page knows one.
+/// model a new chat on that agent starts on (the remembered pick or its default), if the page knows one. `kept`
+/// are v2 models to read the agent from when the chat names none, first that counts: what this chat last showed,
+/// then what the last Cloud v2 chat here ran (`cloudV2LastModel`).
 export function cloudV2PendingChip(
   chat: { harness?: string; model?: string } | undefined,
   pending: boolean,
   entries: readonly { id: string; name: string; family?: string | undefined }[],
   modelName: (bare: string) => string | undefined,
   starting: (agentHarness: string) => { id?: string | undefined; name?: string | undefined } | undefined,
+  kept: readonly (string | undefined)[] = [],
 ): { id?: string; name?: string; mark?: string } | undefined {
-  if (!pending || !isCloudV2Chat(chat)) return undefined;
-  const agent = cloudV2Agent(chat?.model);
-  if (!agent || !chat?.model) return {};
-  const bare = cloudV2ModelId(chat.model);
+  if (!isCloudV2Chat(chat)) return undefined;
+  const own = cloudV2Agent(chat?.model) ? chat?.model : undefined;
+  if (!pending && own) return undefined;
+  const model = own ?? kept.find((candidate) => cloudV2Agent(candidate));
+  const agent = cloudV2Agent(model);
+  if (!agent || !model) return {};
+  const bare = cloudV2ModelId(model);
   if (bare && bare !== "default") {
     const name = modelName(bare);
     if (name) return { id: bare, name, mark: agent };
@@ -450,6 +460,29 @@ export function cloudV2PendingChip(
   const start = entry ? starting(entry.id) : undefined;
   if (start?.name) return { ...(start.id ? { id: start.id } : {}), name: start.name, mark: agent };
   return { ...(entry?.name ? { name: entry.name } : {}), mark: agent };
+}
+
+const CLOUD_V2_LAST_MODEL_KEY = "cmux.cloudV2.lastModel";
+
+/// The model the last Cloud v2 chat here started on or reported (`claude/claude-opus-5-5`): what a v2 chat that
+/// names none yet is drawn as, rather than the bridge profile. Kept across launches.
+export function cloudV2LastModel(): string | undefined {
+  try {
+    const kept = globalThis.localStorage?.getItem(CLOUD_V2_LAST_MODEL_KEY) ?? undefined;
+    return cloudV2Agent(kept) ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function rememberCloudV2Model(model: string | undefined): void {
+  if (!cloudV2Agent(model) || !model) return;
+  try {
+    if (globalThis.localStorage?.getItem(CLOUD_V2_LAST_MODEL_KEY) !== model)
+      globalThis.localStorage?.setItem(CLOUD_V2_LAST_MODEL_KEY, model);
+  } catch {
+    // No storage: the chip falls back to its plain word.
+  }
 }
 
 /// The model picker's entries while Cloud v2 is on. The bridge is no agent to pick: a new chat's picker never
