@@ -54,8 +54,8 @@ import Testing
         #expect(window.attachedSheet == nil)
         let editor = sheet.view.window?.firstResponder as? NSText
         #expect(editor != nil && editor?.delegate === sheet.name, "the name field does not have the keyboard")
-        // The card's glass is the sheet, no taller: a taller glass showed as an empty band above the title (the user,
-        // 2026-12-04: "empty top gap"). The title sits one padding from the top.
+        // The card's glass is the sheet, no taller, and the title sits one padding from its top edge (the user,
+        // 2026-12-04: "empty top gap").
         sheet.view.layoutSubtreeIfNeeded()
         #expect(sheet.surface.frame == sheet.view.bounds, "the glass \(sheet.surface.frame) is not the sheet \(sheet.view.bounds)")
         let title = sheet.view.convert(sheet.titleLabel.bounds, from: sheet.titleLabel)
