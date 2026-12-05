@@ -81,7 +81,7 @@ set -euo pipefail
 # run, test; through shims on the run's PATH). Each holds one flock of IOS_LIVE_ROOT/logs/build.N.lock while it runs;
 # test-without-building and the simulator runs take none. A build that finds every slot held says so in one line and
 # waits; a test run counts that wait in its wait_s. aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once
-# held its load average at 600-1000. A host's own count can live in host.conf (`build_slots=N`, written by whoever runs
+# held its load average at 600-1000. A host's own count can live in host.own.conf (`build_slots=N`, written by whoever runs
 # the host, never by a take): it decides when the caller sends none, the launchd supervisor's warm builds included.
 #
 # App cache (IOS_LIVE_ROOT/app-cache, supervisor_version 8): one app build per commit per host. An `up` with no patch
@@ -99,6 +99,9 @@ pair="${IOS_LIVE_PAIR:-}"
 # host.conf: what the last slot-take said about this host (its slot count, how many slots the warm keeper keeps
 # at the tip and how often), so the launchd supervisor, which has no client env, keeps the same numbers.
 host_conf() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.conf" 2>/dev/null | tail -n 1 || true; }
+# host.own.conf: what whoever runs the host sets for it (build_slots, cold_slot_gib, fill), never written by a take (a
+# take rewrites host.conf with the client's counts, and an older client's take drops any line it does not know).
+host_own() { sed -n "s/^$1=\([0-9]*\)\$/\1/p" "$base_root/host.own.conf" 2>/dev/null | tail -n 1 || true; }
 slot_count="${IOS_LIVE_SLOTS_PER_HOST:-$(host_conf slots)}"; slot_count="${slot_count:-3}"
 root="$base_root"
 repo_url="https://github.com/manaflow-ai/cmux.git"
@@ -137,8 +140,8 @@ min_free=$((10#$min_free))
 # The disk cap (above disk_py): what a cold slot takes on the Data volume, the most slots the warm keeper keeps at the
 # tip, and its shortest interval. The two warm limits are fixed here, not read from the client or host.conf, so a client
 # older than #74522 (which sends 6 and 600 with every take) cannot raise them.
-# host.conf cold_slot_gib (set on the host, never by a take) is the host's own measure when the env names none.
-cold_gib="${IOS_LIVE_COLD_SLOT_GIB:-$(host_conf cold_slot_gib)}"; cold_gib="${cold_gib:-35}"
+# host.own.conf cold_slot_gib: the host's own measure of a slot, when the env names none.
+cold_gib="${IOS_LIVE_COLD_SLOT_GIB:-$(host_own cold_slot_gib)}"; cold_gib="${cold_gib:-35}"
 [[ "$cold_gib" =~ ^[0-9]{1,4}$ ]] || { echo "ios-live: bad IOS_LIVE_COLD_SLOT_GIB $cold_gib" >&2; exit 1; }
 cold_gib=$((10#$cold_gib))
 warm_cap_slots=2
@@ -479,7 +482,7 @@ ffi_cache_env() {
 }
 
 build_slot_count() {
-  local n="${IOS_LIVE_BUILD_SLOTS:-$(host_conf build_slots)}"
+  local n="${IOS_LIVE_BUILD_SLOTS:-$(host_own build_slots)}"
   if [[ -z "$n" ]]; then
     n="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
     n=$(( n / 4 )); (( n >= 1 )) || n=1
@@ -1498,10 +1501,10 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # (logs/fill.lock, log logs/fill.log). A free slot is leased to ios-live-warm meanwhile; a slot the disk cap holds is
 # brought up under the cap's own hold (up, it is warm to the cap, which then lets it go). Only over the floor plus
 # IOS_LIVE_FILL_GIB (default 3: a device and its installed app). The tip is read at most once a minute (GitHub, else the
-# fleet mirror). A slot whose fill failed waits 10 min for the next try. IOS_LIVE_FILL=0 (or fill=0 in host.conf): off.
+# fleet mirror). A slot whose fill failed waits 10 min for the next try. IOS_LIVE_FILL=0 (or fill=0 in host.own.conf): off.
 fill_tick() {
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" && "$app_cache_mode" != 0 && "$(uname -s)" == Darwin ]] || return 0
-  [[ "${IOS_LIVE_FILL:-$(host_conf fill)}" != 0 ]] || return 0
+  [[ "${IOS_LIVE_FILL:-$(host_own fill)}" != 0 ]] || return 0
   lock_busy "$base_root/logs/fill.lock" && return 0
   local fill_gib="${IOS_LIVE_FILL_GIB:-3}" tipf="$base_root/logs/fill.tip" tip="" n d base who
   [[ "$fill_gib" =~ ^[0-9]{1,4}$ ]] || fill_gib=3
@@ -1544,8 +1547,8 @@ plist_label=com.cmux.ios-live.supervise
 # host.conf says, a warm build only with room for a cold slot over the floor, free slots held while there is none,
 # finished runs and free slots' build products trimmed under the floor plus one cold slot, 7: cap holds last 2 h and
 # are renewed before each slot's supervise-one, the trim says why it keeps a finished run, 8: the app cache: fill_tick
-# brings free slots up at the tip from it, the warm keeper keeps its slots' own DerivedData at the tip, build_slots in
-# host.conf).
+# brings free slots up at the tip from it, the warm keeper keeps its slots' own DerivedData at the tip, host.own.conf
+# build_slots and cold_slot_gib).
 supervisor_version=8
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
@@ -1657,11 +1660,6 @@ warm_slots=$IOS_LIVE_WARM_SLOTS"
 warm_every=$IOS_LIVE_WARM_EVERY"
     [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]] || conf="$conf
 min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
-    # The host's own settings stay: they are set on the host, never by a take.
-    for k in build_slots cold_slot_gib fill; do
-      [[ -z "$(host_conf "$k")" ]] || conf="$conf
-$k=$(host_conf "$k")"
-    done
     if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
       printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
     fi
