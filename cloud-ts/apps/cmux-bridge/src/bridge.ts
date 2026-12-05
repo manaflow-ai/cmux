@@ -717,9 +717,10 @@ export class Bridge {
         const extra = await this.extras.startFields(s as ExtSession);
         // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
         const brings = !s.repo && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
-        // Reading the folder comes before the thread exists: the start card shows its folder step meanwhile.
+        // Reading the folder comes before the thread exists. It is not said as the start's `folder` stage: the card's
+        // steps only go forward, so the machine's whole wait (the stage the thread says next) was shown as the folder's.
         if (brings) {
-          s.stage = "folder";
+          s.stage = "prepare";
           this.announce(s);
         }
         let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
@@ -771,6 +772,8 @@ export class Bridge {
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
+        // The thread's own first stage, until its events say where it is.
+        if (s.stage === "prepare") s.stage = "machine";
         this.byThread.set(thread.id, s);
         this.persist(s);
         this.subscribe(s, 0);
