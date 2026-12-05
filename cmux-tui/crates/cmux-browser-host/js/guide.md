@@ -210,7 +210,11 @@ way, not to the person: besides `alert`, `confirm`, `prompt` and
 Allow this time); `dismiss()` changes no site setting. With `needsPerson`
 (a password, the camera, microphone, screen or location, an email's code, a
 macOS setting) only `dismiss()` works: else hand the tab back so the person
-sees it. Never switch the person's window to answer a prompt.
+sees it. Never switch the person's window to answer a prompt. A popup
+window your tab opened (a sign-in popup) is no tab you drive: its
+questions, JavaScript dialogs included, come to your tab's
+`page.dialog()` with `popup: true` and a message that starts "In a popup
+window:"; they never block your tab.
     page.fileChooser()   // { multiple, setFiles(paths), cancel() } or null
 
 ## Hibernated and crashed tabs
