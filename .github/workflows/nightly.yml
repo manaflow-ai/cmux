@@ -4681,9 +4681,16 @@ jobs:
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/ci/nightly-steps/macos-matrix-gate.sh
+            scripts/ci/nightly-steps/toolchain-verify.sh
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/fuzz/macos-matrix
+            rust-toolchain.toml
+            **/rust-toolchain.toml
+            .node-version
+            .node-version-22
           sparse-checkout-cone-mode: false
+      - name: Verify the image toolchains against this repo pins
+        run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
         id: matrix
         timeout-minutes: 370
@@ -6324,6 +6331,7 @@ jobs:
       contents: write
       actions: write
       pull-requests: read
+      issues: write
       attestations: write
       id-token: write
     outputs:
@@ -6558,6 +6566,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         timeout-minutes: 60
         env:
+          GH_TOKEN: ${{ github.token }}
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
           SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
           EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
