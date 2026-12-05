@@ -93,12 +93,9 @@ struct MacFolderPage: View {
     }
 
     @State private var load: Load = .loading
-    @State private var attempt = 0
-
-    private struct Key: Equatable {
-        var hidden: Bool
-        var attempt: Int
-    }
+    /// A failure that heals by itself (`MacFolderRetry.isTransient`) is said only once it has lasted
+    /// the shared bound; until then the page keeps what it showed while it reads again.
+    @State private var quiet = QuietStatusGate()
 
     private var listing: MacFolderListing? {
         if case .loaded(let listing) = load { return listing }
@@ -139,7 +136,9 @@ struct MacFolderPage: View {
                     .accessibilityHint(Text("Starts a terminal workspace in this folder on \(session.macName)"))
                 }
             }
-            .task(id: Key(hidden: showsHidden, attempt: attempt)) { await reload() }
+            // Reads until it has an answer, again and again with backoff while the page is shown
+            // (no Try Again: `MacFolderRetry`); leaving the page cancels it.
+            .task(id: showsHidden) { await keepReading() }
     }
 
     @ViewBuilder private var content: some View {
@@ -148,14 +147,15 @@ struct MacFolderPage: View {
             CmuxSpinner(label: Text("Loading folders…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("folders.loading")
+        case .failed(let error) where MacFolderRetry.isTransient(error) && !quiet.isShown:
+            CmuxSpinner(label: Text("Loading folders…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("folders.loading")
         case .failed(let error):
             ContentUnavailableView {
                 Label(Self.errorTitle(error), systemImage: Self.errorSymbol(error))
             } description: {
                 Text(error.message)
-            } actions: {
-                Button("Try Again") { attempt += 1 }
-                    .accessibilityIdentifier("folders.retry")
             }
             .accessibilityIdentifier("folders.error.\(error.code)")
         case .loaded(let listing):
@@ -244,19 +244,32 @@ struct MacFolderPage: View {
         }
     }
 
-    private func reload() async {
+    /// Reads the folder until the Mac answers with a listing, waiting `MacFolderRetry.delay` between
+    /// tries. A transient failure keeps a listing already shown; any failure stays on screen (quietly,
+    /// or at once when the person can act on it) until a later try succeeds.
+    private func keepReading() async {
         if listing == nil { load = .loading }
-        do {
-            let listing = first
-                ? try await folders.open(path, hidden: showsHidden, on: session.macID, macName: session.macName)
-                : try await folders.list(path, hidden: showsHidden, on: session.macID, macName: session.macName)
-            load = .loaded(listing)
-        } catch is CancellationError {
-            return
-        } catch let error as MacFolderError {
-            load = .failed(error)
-        } catch {
-            load = .failed(MacFolderError(code: "error", message: String(localized: "Couldn't load folders from \(session.macName).")))
+        var attempt = 0
+        while !Task.isCancelled {
+            do {
+                let listing = first
+                    ? try await folders.open(path, hidden: showsHidden, on: session.macID, macName: session.macName)
+                    : try await folders.list(path, hidden: showsHidden, on: session.macID, macName: session.macName)
+                load = .loaded(listing)
+                quiet.update(down: false)
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+                let failure = error as? MacFolderError
+                    ?? MacFolderError(code: "error", message: String(localized: "Couldn't load folders from \(session.macName)."))
+                let transient = MacFolderRetry.isTransient(failure)
+                quiet.update(down: transient)
+                if !(transient && listing != nil) { load = .failed(failure) }
+            }
+            attempt += 1
+            // Backoff between reads while the page is shown (not a sync wait).
+            do { try await Task.sleep(for: MacFolderRetry.delay(attempt: attempt, jitter: .random(in: 0...1))) } catch { return }
         }
     }
 }
