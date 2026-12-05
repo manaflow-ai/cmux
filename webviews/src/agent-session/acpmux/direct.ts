@@ -257,6 +257,7 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
+import { cloudV2Meta } from "./cloudV2";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -10350,6 +10351,13 @@ export class AcpmuxDirectClient {
     ) {
       this.summary = { ...this.summary, goal: taskGoal(update._meta.goal) };
     }
+    // A Cloud v2 chat's bridge says where its thread is (`_meta["cmux.cloud"]`: start stage, machine, its
+    // terminal). The summary keeps the latest; such an update has nothing more to draw.
+    const cloudV2 = update?.sessionUpdate === SESSION_INFO_KIND ? cloudV2Meta(update._meta) : undefined;
+    if (cloudV2 && this.summary) {
+      this.summary = { ...this.summary, cloudV2 };
+      if (update.title === undefined) return;
+    }
     // A breakdown-only update has nothing more to draw.
     if (breakdown && update.title === undefined && Object.keys(update._meta ?? {}).every((key) => key === "acpmux"))
       return;
@@ -17014,6 +17022,62 @@ export class AcpmuxDirectClient {
         modeId,
         ...gestureMeta(ticket),
       });
+  }
+  /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
+  /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
+  async setCloudV2Option(configId: string, value: string): Promise<unknown> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return undefined;
+    return this.request("session/set_config_option", { sessionId, configId, value });
+  }
+  /// What Cloud v2's bridge tells a chat in no folder unasked (cloudV2GitHub.ts: the repository picker): a session
+  /// of `harness` nobody sees is started, each `_meta` of its `session_info_update`s goes to `heard` until it
+  /// answers true or `waitMs` is over, and the session is ended. Read from the journal: needs no gesture.
+  async cloudV2Told(harness: string, heard: (meta: unknown) => boolean, waitMs = 12_000): Promise<void> {
+    const made = await this.request("session/new", newSessionParams({}, harness, true));
+    const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
+    // l10n-allow: never shown.
+    if (!sessionId) throw new Error("no session");
+    try {
+      for (const end = Date.now() + waitMs; Date.now() < end && !this.closed;) {
+        const page = await this.typed("_acpmux/events", {
+          sessionId,
+          beforeSeq: Number.MAX_SAFE_INTEGER,
+          limit: 4,
+          kinds: [SESSION_INFO_KIND],
+        });
+        if (records(page?.events).some((event) => heard(sessionUpdate(event)?._meta))) return;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } finally {
+      this.discard(sessionId);
+    }
+  }
+  /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
+  /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
+  /// first: the session's start would spend the press it rides on.
+  async cloudV2Ask(harness: string, configId: string, value: string): Promise<unknown> {
+    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
+      intent: { method: "session/set_config_option", params: { configId, value } },
+    }).then(
+      (reply) => reply?.ticket,
+      () => undefined,
+    );
+    const made = await this.request("session/new", newSessionParams({}, harness, true));
+    const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
+    // l10n-allow: never shown.
+    if (!sessionId) throw new Error("no session");
+    try {
+      return await this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(ticket) });
+    } finally {
+      this.discard(sessionId);
+    }
+  }
+  /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF
+  /// Symbol), which every surface draws in place of its harness mark. A Cloud v2 chat takes its agent's mark
+  /// (cloudV2.ts `cloudV2Icon`).
+  async setSessionIcon(sessionId: string, icon: string): Promise<void> {
+    await this.request("_acpmux/rename", { sessionId, newIcon: icon });
   }
   /// The session's summary reads the agent's answer and full option list: acpmux sends no session
   /// change for it, so otherwise the chip and menu keep the old level.

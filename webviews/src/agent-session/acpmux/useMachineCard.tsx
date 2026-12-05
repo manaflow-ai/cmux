@@ -16,6 +16,9 @@ export type MachineCardComputer = {
   connected?: boolean;
   resources?: MachineResources;
   cloudMachine?: CloudMachine;
+  /// The machine never has a usage reading (a Cloud v2 machine is no acpmux peer): the card says its size and
+  /// state and never "No usage reading from this machine yet".
+  noReadings?: boolean;
 };
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -42,18 +45,16 @@ export function useMachineCard(
   const machine = cloud
     ? (cloud.cloudMachine ?? peerCloudMachine(machines, cloud.id) ?? peerCloudMachine(machines, cloud.label))
     : undefined;
-  const model = useMemo(
-    () =>
-      cloud
-        ? machineCard({
-            name: cloud.label,
-            ...(machine ? { machine } : {}),
-            ...(cloud.connected !== undefined ? { connected: cloud.connected } : {}),
-            ...(cloud.resources ? { resources: cloud.resources } : {}),
-          })
-        : undefined,
-    [cloud, machine],
-  );
+  const model = useMemo(() => {
+    if (!cloud) return undefined;
+    const card = machineCard({
+      name: cloud.label,
+      ...(machine ? { machine } : {}),
+      ...(cloud.connected !== undefined ? { connected: cloud.connected } : {}),
+      ...(cloud.resources ? { resources: cloud.resources } : {}),
+    });
+    return cloud.noReadings && card.usage.kind === "unread" ? { ...card, usage: { kind: "asleep" as const } } : card;
+  }, [cloud, machine]);
   if (!model) return {};
   const dot = machineCardDot(model.status);
   const wake =
