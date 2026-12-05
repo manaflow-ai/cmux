@@ -76,7 +76,9 @@ pub(super) async fn serve_stream_from(
             for line in replay.lines {
                 let _ = in_tx.try_send(line);
             }
-            super::conn_capture::filter(replay.expect, out_tx)
+            let (tx, task) = super::conn_capture::filter(replay.expect, out_tx);
+            hub.scope.spawn_named("restore-filter", task);
+            tx
         }
         None => out_tx,
     };

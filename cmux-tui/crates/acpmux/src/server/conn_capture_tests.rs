@@ -34,7 +34,8 @@ fn a_frame_of_another_version_is_not_replayed() {
 #[tokio::test]
 async fn the_replay_replies_stay_from_the_client_and_its_pages_go_as_events() {
     let (out, mut seen) = mpsc::channel::<String>(16);
-    let tx = filter(vec!["cst1:init".into(), "cst1:att:0:7".into()], out);
+    let (tx, task) = filter(vec!["cst1:init".into(), "cst1:att:0:7".into()], out);
+    tokio::spawn(task);
     // Live traffic that arrives before the replies waits for them.
     tx.send("live\n".into()).await.unwrap();
     tx.send(json!({"jsonrpc": "2.0", "id": "cst1:init", "result": {}}).to_string()).await.unwrap();
@@ -60,7 +61,8 @@ async fn the_replay_replies_stay_from_the_client_and_its_pages_go_as_events() {
 #[tokio::test]
 async fn a_replay_page_with_more_to_read_ends_the_connection() {
     let (out, mut seen) = mpsc::channel::<String>(16);
-    let tx = filter(vec!["cst1:att:0:7".into()], out);
+    let (tx, task) = filter(vec!["cst1:att:0:7".into()], out);
+    tokio::spawn(task);
     let page = json!({"hasMore": true, "events": []});
     tx.send(json!({"jsonrpc": "2.0", "id": "cst1:att:0:7", "result": page}).to_string())
         .await

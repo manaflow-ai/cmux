@@ -214,9 +214,12 @@ pub(super) fn replay(state: &Value) -> Option<Replay> {
 /// the client; the records of each attach page go out as notifications once every reply is in,
 /// then what the connection queued meanwhile, then everything as it comes. A reply that is an
 /// error or has more pages ends the connection (its client redials as it does at any end).
-pub(super) fn filter(mut waiting: Vec<String>, out: mpsc::Sender<String>) -> mpsc::Sender<String> {
+pub(super) fn filter(
+    mut waiting: Vec<String>,
+    out: mpsc::Sender<String>,
+) -> (mpsc::Sender<String>, impl std::future::Future<Output = ()> + Send + 'static) {
     let (tx, mut rx) = mpsc::channel::<String>(4096);
-    tokio::spawn(async move {
+    let task = async move {
         let mut ready: Vec<String> = Vec::new();
         let mut held: Vec<String> = Vec::new();
         let until = tokio::time::Instant::now() + REPLAY_WITHIN;
@@ -276,8 +279,8 @@ pub(super) fn filter(mut waiting: Vec<String>, out: mpsc::Sender<String>) -> mps
                 return;
             }
         }
-    });
-    tx
+    };
+    (tx, task)
 }
 
 #[cfg(all(test, acpmux_tests_server, unix))]
