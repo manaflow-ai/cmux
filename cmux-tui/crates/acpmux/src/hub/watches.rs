@@ -208,6 +208,23 @@ impl Watches {
         json!({"watches": inner.saved.watches.values().map(Watch::status).collect::<Vec<_>>(),
             "deliveries": inner.saved.pending.values().map(|d| hub.outbox.get(&d.id).unwrap_or_else(|| d.clone()).status()).collect::<Vec<_>>()})
     }
+    /// Whether session `to` (its id) holds an active watch that will wake it: a turn of it is
+    /// still to come (`lane_reports.rs` `quiet`).
+    pub(crate) fn wakes(&self, to: &str) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.saved.watches.values().any(|w| w.active && w.to == to)
+    }
+    /// Whether session `to` (its id) holds an active watch on this daemon's session `lane` (its
+    /// id: a watch binds its sessions' names to ids, [`resolve`]): it asked to hear of that
+    /// session (`lane_reports.rs` `quiet`).
+    pub(crate) fn watching(&self, to: &str, lane: &str) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .saved
+            .watches
+            .values()
+            .any(|w| w.active && w.to == to && w.sessions.iter().any(|s| s == lane))
+    }
     /// No watch and no message one owes (`Hub::in_use`).
     pub(crate) fn is_empty(&self) -> bool {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
