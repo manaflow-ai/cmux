@@ -79,15 +79,20 @@ public final class ChromiumWarmup {
         var libraryLoadEnded: @MainActor () async -> Void
         /// `CefInitialize` on the main thread (`CEFEngine.warmStart`).
         var warmStart: @MainActor (String) async -> Void
+        /// Makes the cmux pages' off-the-record spare window after CEF is ready.
+        var preparePageSpareWindow: @MainActor () -> Bool
 
         init(isAvailable: @escaping @MainActor () -> Bool, preload: @escaping @MainActor () -> Void,
              usedRecently: @escaping @MainActor (TimeInterval) async -> Bool,
-             libraryLoadEnded: @escaping @MainActor () async -> Void, warmStart: @escaping @MainActor (String) async -> Void) {
+             libraryLoadEnded: @escaping @MainActor () async -> Void,
+             warmStart: @escaping @MainActor (String) async -> Void,
+             preparePageSpareWindow: @escaping @MainActor () -> Bool) {
             self.isAvailable = isAvailable
             self.preload = preload
             self.usedRecently = usedRecently
             self.libraryLoadEnded = libraryLoadEnded
             self.warmStart = warmStart
+            self.preparePageSpareWindow = preparePageSpareWindow
         }
 
         init(engine: CEFEngine) {
@@ -95,7 +100,8 @@ public final class ChromiumWarmup {
                       preload: { [weak engine] in engine?.preload() },
                       usedRecently: { [weak engine] window in await engine?.usedRecently(within: window) ?? false },
                       libraryLoadEnded: { [weak engine] in await engine?.libraryLoadEnded() },
-                      warmStart: { [weak engine] reason in await engine?.warmStart(reason: reason) })
+                      warmStart: { [weak engine] reason in await engine?.warmStart(reason: reason) },
+                      preparePageSpareWindow: { [weak engine] in engine?.preparePageSpareWindow() ?? false })
         }
     }
 
@@ -268,8 +274,12 @@ public final class ChromiumWarmup {
         // about:blank placeholder and a frozen spare page, each with its renderer) for nothing. Once a
         // cmux page opened, the pages' own store keeps a spare window for the next page (CEFSpareWindow).
         let webSpare = Self.makesSpare(webTabsOpen: webTabsOpen(), webTabIntent: webTabIntent)
+        // Every cmux page uses Chromium under this preference, so create its off-the-record spare at
+        // this launch's first idle moment. WebKit-default launches keep the page store lazy until a
+        // cmux page or an explicit Chromium signal asks for it.
+        let pageSpare = defaultIsChromium() || engine.wantsPageSpareWindow
         spareDeferred = !webSpare
-        guard webSpare || engine.wantsPageSpareWindow else { return }
+        guard webSpare || pageSpare else { return }
         waitForIdle { [weak self] in
             guard let self else { return }
             // A page being made builds its own window: the spare waits until the pages settle
@@ -282,7 +292,7 @@ public final class ChromiumWarmup {
             }
             // One window per idle moment: the pages' spare first (a cmux page opens more often than a
             // web tab's pane); its window coming up asks for the next idle moment (`onSpareWindowNeeded`).
-            if engine.wantsPageSpareWindow, engine.preparePageSpareWindow() { return }
+            if pageSpare, self.loading.preparePageSpareWindow() { return }
             if webSpare { engine.prepareSpareWindow() }
         }
     }
