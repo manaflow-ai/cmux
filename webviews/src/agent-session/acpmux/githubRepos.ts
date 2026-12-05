@@ -512,3 +512,10 @@ export function useGitHubPicker(store?: GitHubPickerStore): GitHubPicker {
     onTakeReturned: picker.takeReturned,
   };
 }
+
+/// Whether a repository picked in the folder menu (`isCloneFolder`) becomes the chat's start folder: a chat with no
+/// session takes every pick; one whose session opened and is still empty (`unstarted`) takes it while Cloud is
+/// picked, since its first Send starts on a Cloud machine in that repository. A chat that has prompts keeps its own.
+export function cloneFolderPickKept(unsent: boolean, unstarted: boolean, cloud: boolean): boolean {
+  return unsent || (unstarted && cloud);
+}

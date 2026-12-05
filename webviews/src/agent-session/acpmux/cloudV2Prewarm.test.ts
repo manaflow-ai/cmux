@@ -100,3 +100,15 @@ test("a port that throws is a failed ask, never an error to the typing", () => {
   });
   expect(() => prewarm.typed("a", {})).not.toThrow();
 });
+
+test("a key in a Cloud draft asks, a key in any other composer does not", async () => {
+  const r = rig();
+  r.prewarm.drafted("hello", false);
+  expect(r.asks).toHaveLength(0);
+  r.prewarm.drafted("hello", { size: "sm", agent: "claude" });
+  expect(r.asks).toEqual(["sm:claude"]);
+  await settle();
+  // The same draft heard by both of the composer's callbacks is still one ask.
+  r.prewarm.typed("hello", { size: "sm", agent: "claude" });
+  expect(r.asks).toHaveLength(1);
+});

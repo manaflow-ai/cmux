@@ -64,6 +64,12 @@ export class CloudV2Prewarm {
     );
   }
 
+  /// A key in the composer, whatever chat it shows: `target` is the Cloud draft's new machine, false when the
+  /// composer is no Cloud draft (This Mac, a chat that has prompts, one of the person's own machines picked).
+  drafted(text: string, target: CloudV2PrewarmTarget | false): void {
+    if (target) this.typed(text, target);
+  }
+
   /// The draft's start was sent (its standby is taken): the next draft asks for its own.
   sent(): void {
     this.last = undefined;

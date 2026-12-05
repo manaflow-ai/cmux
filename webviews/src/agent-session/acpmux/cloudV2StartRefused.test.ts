@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { cloudStartOpened } from "./cloudStartOpened";
 import { cloudStartBegun, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
-import { cloudV2StartRefused } from "./cloudV2StartRefused";
+import { cloudV2RefusalCarded, cloudV2StartRefused, cloudV2TurnRefusal } from "./cloudV2StartRefused";
 
 const SETUP = {
   code: "cloud_setup_required",
@@ -64,4 +64,55 @@ test("a start that could not finish is a plain failure with Retry, in Cloud's wo
   expect(ended).toMatchObject({ state: "failed", code: "cloud_start_failed", message: words });
   expect(ended.cloudSetup).toBeUndefined();
   expect(cloudStartWayOn(ended)).toEqual(["retry", "run-here"]);
+});
+
+const LOCKED = {
+  code: "cloud_size_locked",
+  message: "This plan does not include that machine size.",
+  details: { needed: "xl", allowed: "lg" },
+};
+
+test("a refusal after the card went draws a card for the chat's first prompt", () => {
+  const begun = () => cloudStartBegun("v2", "Reply READY", "/tmp/repo", "claude");
+  const ended = cloudV2StartRefused(undefined, { threadId: "th_1", refusal: SETUP }, begun)!;
+  expect(ended.state).toBe("failed");
+  expect(ended.code).toBe("cloud_setup_required");
+  expect(ended.cloudSetup).toEqual({ family: "claude" });
+  expect(ended.task).toBe("Reply READY");
+  // No first prompt to keep (a later turn): no card.
+  expect(cloudV2StartRefused(undefined, { threadId: "th_1", refusal: SETUP })).toBeUndefined();
+});
+
+test("a card that already ended is not ended again", () => {
+  const ended = cloudV2StartRefused(opened(), { refusal: LOCKED })!;
+  expect(cloudV2StartRefused(ended, { refusal: SETUP }, () => opened())).toBe(ended);
+});
+
+test("the refused card draws over the v2 chat its start opened, while the bridge says the refusal", () => {
+  const ended = cloudV2StartRefused(opened(), { refusal: LOCKED })!;
+  const chat = { harness: "cloud-v2", cloudV2: { refusal: LOCKED } };
+  expect(cloudV2RefusalCarded(ended, chat)).toBe(true);
+  // The chat's next prompt clears the refusal: the chat shows again.
+  expect(cloudV2RefusalCarded(ended, { harness: "cloud-v2", cloudV2: { threadId: "th_1" } })).toBe(false);
+  // Another chat, a start still out, another refusal: the card is not this chat's.
+  expect(cloudV2RefusalCarded(ended, { harness: "claude" })).toBe(false);
+  expect(cloudV2RefusalCarded(opened(), chat)).toBe(false);
+  expect(cloudV2RefusalCarded(ended, { harness: "cloud-v2", cloudV2: { refusal: SETUP } })).toBe(false);
+});
+
+test("a later turn's refusal is a line above the composer, never a card", () => {
+  const chat = { harness: "cloud-v2", cloudV2: { threadId: "th_1", refusal: SETUP } };
+  expect(cloudV2TurnRefusal("s1", chat, 1, false)).toBeUndefined();
+  expect(cloudV2TurnRefusal("s1", chat, 3, true)).toBeUndefined();
+  expect(cloudV2TurnRefusal("s1", chat, 3, false)).toEqual({
+    key: "s1:3:cloud_setup_required",
+    message: SETUP.message,
+    setUp: true,
+  });
+  const limit = {
+    harness: "cloud-v2",
+    cloudV2: { refusal: { code: "cloud_hours_exhausted", message: "No hours left." } },
+  };
+  expect(cloudV2TurnRefusal("s1", limit, 2, false)?.setUp).toBe(false);
+  expect(cloudV2TurnRefusal("s1", { harness: "claude" }, 2, false)).toBeUndefined();
 });
