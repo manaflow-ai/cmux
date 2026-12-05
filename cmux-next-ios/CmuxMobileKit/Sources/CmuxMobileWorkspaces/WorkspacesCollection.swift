@@ -1241,24 +1241,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         let before = strays()
         guard before > 0 else { return }
+        // An invalidation that names nothing: no size or count is read again, and the next
+        // layout pass reads which cells the list shows. (A one-point step of the offset and
+        // back, in one turn, gave none of them back on the bench.)
         applyingRows = true
-        culling = true
         UIView.performWithoutAnimation {
-            if Self.cullMode == "nudge" {
-                // The collection view reads which cells it shows again when its bounds move.
-                let y = collectionView.contentOffset.y
-                collectionView.contentOffset.y = y + 1
-                collectionView.layoutIfNeeded()
-                collectionView.contentOffset.y = y
-                collectionView.layoutIfNeeded()
-            } else {
-                // An invalidation that names nothing: no size or count is read again, and the
-                // next layout pass reads which cells the list shows.
-                collectionView.collectionViewLayout.invalidateLayout(with: UICollectionViewLayoutInvalidationContext())
-                collectionView.layoutIfNeeded()
-            }
+            collectionView.collectionViewLayout.invalidateLayout(with: UICollectionViewLayoutInvalidationContext())
+            collectionView.layoutIfNeeded()
         }
-        culling = false
         applyingRows = false
         let culled = before - strays()
         strayCulls += 1
@@ -1268,14 +1258,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #endif
     }
 
-    /// The list's own offset step while it gives stray cells back: not a scroll.
-    private var culling = false
-
-    /// `devswitch.workspaces.liveCull`: how a list at rest gives back the cells a live apply
-    /// left off screen: `invalidate` (the default), `nudge` (a one-point offset step and back,
-    /// in one turn) or `off`.
+    /// `devswitch.workspaces.liveCull`: whether a list at rest gives back the cells a live apply
+    /// left off screen (`on`, the default) or keeps them until the next scroll (`off`).
     private static var cullMode: String {
-        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.liveCull") ?? "invalidate"
+        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.liveCull") ?? "on"
     }
 
     /// `body`, timed for the stress watch in DEBUG builds (`ListApplyProbe.phase`).
@@ -1929,7 +1915,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if culling { return }
         lastScrolled = CACurrentMediaTime()
         noteStep(scrollView)
         pullToRefresh?.scrolled()
