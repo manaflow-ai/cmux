@@ -15,7 +15,7 @@ function meter(id: BillingMeter["id"], unit: BillingMeter["unit"], used: number,
   return { id, unit, used, limit, left: Math.max(limit - used, 0), fraction, state };
 }
 
-export type MockBillingState = "noPlan" | "planNoCard" | "zeroUsage" | "midUsage" | "overLimit";
+export type MockBillingState = "noPlan" | "planNoCard" | "zeroUsage" | "midUsage" | "overLimit" | "includedModels";
 
 export const mockBilling: Record<MockBillingState, BillingSummary> = {
   noPlan: {
@@ -97,5 +97,24 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     payment: { attached: true, brand: "mastercard", last4: "5100" },
     test_mode: false,
     missing: ["machines"],
+  },
+  // NEXT Pro with AI models included (the model router's `/v1/inference/included`): this month's
+  // use of the plan's models, in plan credits, of its monthly amount (a fixture amount: the router decides it).
+  includedModels: {
+    plan_id: "next_pro",
+    plan_name: "cmux NEXT Pro",
+    has_plan: true,
+    upgrade_plan: "next_max",
+    period_end_ms: END,
+    meters: [
+      meter("machine_hours", "hours", 312.5, 937.5),
+      meter("machines_running", "machines", 6, 32),
+      meter("memory", "gib", 48, 512),
+      meter("saved_machines", "machines", 14, 100),
+      meter("ai_models", "credits", 1200, 1500),
+    ],
+    payment: { attached: true, brand: "visa", last4: "4242" },
+    test_mode: false,
+    missing: [],
   },
 };

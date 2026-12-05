@@ -47,6 +47,10 @@ export default componentEntry<Props>({
       note: "NEXT Pro mid-period: standard hours, active machines, memory, snapshots, Upgrade and Manage Billing.",
       props: { state: "midUsage" },
     },
+    "included-models": {
+      note: "NEXT Pro with AI models included: this month's model use, in plan credits, of the plan's monthly amount.",
+      props: { state: "includedModels" },
+    },
     "zero-usage": { note: "NEXT Plus new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },
     "at-cap": {
       note: "NEXT Max at capacity: hours and machines at their limit, spend past plan near cap, one read missing.",

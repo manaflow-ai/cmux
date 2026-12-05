@@ -93,7 +93,13 @@ export type AccountAuth = {
 export function accountAuth(
   opts: ClientOpts,
   command: string[] | undefined,
-  deps: { run?: RunTokenCommand; now?: () => number; log?: (line: string) => void } = {},
+  deps: {
+    run?: RunTokenCommand;
+    now?: () => number;
+    log?: (line: string) => void;
+    /** Each fresh account token, as it is minted (the bridge hands it to the model route: included models). */
+    onToken?: (token: string) => void;
+  } = {},
 ): AccountAuth {
   if (opts.token || !command) return { byCommand: false, signedOut: false, close() {} };
   const run = deps.run ?? runCommand;
@@ -117,6 +123,7 @@ export function accountAuth(
       const life = minted ? (minted.expiresIn ?? DEFAULT_LIFE_S) : 0;
       goodUntil = minted ? now() + Math.max(life - EARLY_S, 5) * 1000 : 0;
       deps.log?.(minted ? `auth: account token for ${life}s` : "auth: the token command gave no token");
+      if (minted) deps.onToken?.(minted.token);
       if (timer) clearTimeout(timer);
       timer = undefined;
       if (minted && !closed) {
