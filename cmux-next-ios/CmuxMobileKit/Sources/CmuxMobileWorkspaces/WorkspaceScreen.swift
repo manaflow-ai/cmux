@@ -127,7 +127,7 @@ public struct WorkspaceScreen: View {
                 if showsGrid { showsGrid = false }
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarOwned(.hidden)
             .background(InteractivePopEnabler())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
@@ -292,6 +292,12 @@ public struct WorkspaceScreen: View {
             }
         case .close(let id): Task { _ = await source.close(id) }
         case .exit: source.exit()
+        case .palette(let shown): source.palette = shown ? .actions : nil
+        case .agentChooser(let shown): source.choosingAgent = shown
+        case .agentChats(let shown): source.showsAgentChats = shown
+        case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
+        case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
+        case .screenSharing(let shown): source.showingScreenSharing = shown
         case nil: break
         }
     }
@@ -312,6 +318,18 @@ public final class WorkspaceDemoDirector {
         case newTab(String)
         case close(String)
         case exit
+        /// The command palette's sheet, open or closed.
+        case palette(Bool)
+        /// New Agent Chat With…'s sheet, open or closed.
+        case agentChooser(Bool)
+        /// The Chats list pushed over the workspace, or popped.
+        case agentChats(Bool)
+        /// A Claude Code or Codex terminal tab's chat face (true) or terminal face.
+        case chatFace(String, Bool)
+        /// A tab's Rename sheet, open or closed.
+        case rename(String, Bool)
+        /// The Screen Sharing sheet, open or closed.
+        case screenSharing(Bool)
     }
 
     public private(set) var command: Command?
@@ -392,6 +410,9 @@ struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
     private let metrics = TabsKitTheme.mobile.metrics
+    /// Back's leading edge in the window: past the iPad window controls' corner as the page's
+    /// Back is (`TabsKitTheme.Metrics.topLeading`), so it stays in one place on page and grid.
+    @State private var backX: CGFloat = TabsKitTheme.mobile.metrics.topSideInset
 
     var body: some View {
         ZStack {
@@ -421,11 +442,23 @@ struct WorkspaceGridHeader: View {
                 .accessibilityLabel("Workspaces")
                 Spacer()
             }
+            .padding(.leading, backX - metrics.topSideInset)
         }
         // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
         .frame(height: metrics.overviewTopControl)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, metrics.topSideInset)
         .padding(.top, 4)
+        .background {
+            // Up to the window's top edge, so the corner is the window's and the row's top is
+            // the reader's height less the row.
+            GeometryReader { window in
+                Color.clear.onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl,
+                                                            corner: window.containerCornerInsets.topLeading), initial: true) { _, x in
+                    backX = x
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     private var macLine: String {
