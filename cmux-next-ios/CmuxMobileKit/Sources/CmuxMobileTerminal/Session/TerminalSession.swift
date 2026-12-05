@@ -230,6 +230,9 @@ public protocol TerminalSession: AnyObject {
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
     /// screen first asks for at least that much history at once. Others ignore it.
     func requestHistoryRows(_ rows: Int)
+    /// When this session last took a key to send (``TerminalOutputBurst/now()``), so the
+    /// screen can show the key's echo without the burst hold. Nil: it does not say.
+    var lastKeyAt: TimeInterval? { get }
 }
 
 extension TerminalSession {
@@ -265,6 +268,8 @@ extension TerminalSession {
     public func requestHistoryRows(_ rows: Int) {}
 
     public var hostGridOwnerName: String? { nil }
+
+    public var lastKeyAt: TimeInterval? { nil }
 }
 
 /// Follows DEC private modes 47, 1047 and 1049 in a byte stream, across chunk

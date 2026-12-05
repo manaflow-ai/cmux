@@ -188,7 +188,7 @@ final class ReviewerWalkUITests: XCTestCase {
                     surface(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
                     pause(1)
                 }
-                let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'cmux' AND label ENDSWITH ', tab'")).firstMatch
+                let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'WebKit' AND label ENDSWITH ', tab'")).firstMatch
                 if card.waitForExistence(timeout: 5) {
                     card.tap()
                     if app.webViews.firstMatch.waitForExistence(timeout: 20) {

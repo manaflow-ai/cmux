@@ -114,9 +114,13 @@ final class ChipTabMenuUITests: XCTestCase {
             guard let from = active.flatMap({ order.firstIndex(of: $0) }), let to = order.firstIndex(of: id) else { return false }
             let next = app.buttons["tabs.strip.chip.\(order[from + (to > from ? 1 : -1)])"].firstMatch
             guard next.exists else { return false }
-            // The middle of its visible part: a neighbor sits partly under the strip's edge fade.
+            // The middle of its visible part: a neighbor sits partly under the strip's edge fade, and
+            // right of the middle it shows left of the New Tab chip held at the trailing edge (from
+            // 12 pt into that chip, a tap is New Tab's).
             let f = next.frame, s = strip.frame
-            let x = (max(f.minX, s.minX) + min(f.maxX, s.maxX)) / 2
+            let newTab = app.descendants(matching: .any)["tabs.strip.new"]
+            let end = min(f.maxX, s.maxX, newTab.exists ? newTab.frame.minX + 10 : .infinity)
+            let x = (max(f.minX, s.minX) + end) / 2
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: s.midY)).tap()
             pause(1.0)
             let trace = strip.value as? String ?? "-"

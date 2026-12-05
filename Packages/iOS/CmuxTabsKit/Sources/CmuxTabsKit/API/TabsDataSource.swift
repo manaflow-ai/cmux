@@ -235,6 +235,11 @@ public struct TabsKitContentContext {
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input (no zoom, swipe or menu).
     public var isInteractive: Bool
+    /// The active tab's page (false: a live page beside it in the paged strip, `livePageTabs`).
+    public var isActivePage: Bool = true
+    /// A quick slide is over the page (the dock, the drawer, a scrub or fling of the strip, a
+    /// landing), not only a finger on the edge rail: the person is looking at the slide.
+    public var isQuickSliding: Bool = false
     /// A pinch is driving the tab zoom: stop the content's own pinch zoom
     /// (for a web view, disable its pinch recognizer while this is true).
     public var isZoomGestureActive: Bool

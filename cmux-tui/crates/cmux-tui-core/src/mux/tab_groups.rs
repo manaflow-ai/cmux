@@ -600,6 +600,7 @@ impl Mux {
                             },
                             &ids,
                             false,
+                            None,
                         )?;
                         move_members_into(mux, state, &members, ids.pane, 0)?;
                         ids.pane
@@ -624,6 +625,7 @@ impl Mux {
                             },
                             &ids,
                             false,
+                            None,
                         )?;
                         move_members_into(mux, state, &members, ids.pane, 0)?;
                         ids.pane
