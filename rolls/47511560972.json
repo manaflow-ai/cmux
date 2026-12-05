@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47511560972",
+  "recorded_at": "2026-12-05T11:11:23Z",
+  "reason": "cmux-tui 638c14d98b1d changes the image's cmux-tui (pinned e0d8681668a6)",
+  "dry_run": false,
+  "cmux_tui": "638c14d98b1d6c995735adea3c23e52b349a8580",
+  "fixes": [
+    {
+      "sha": "ba3166b796772f833439925412e6ea28bb1f149e",
+      "mergedAt": "2026-12-05T00:00:35-08:00",
+      "subject": "acpmux: one reply stays one block when a subagent streams mid-sentence (#74917)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T11:11:23Z",
+    "snapshot_id": "sh-85c543f0a8fb40bb9e4f17a20216c8fd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47511560972): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "26c43fc05f9d36ecce93bf64d2e38e5bbb64c30d",
+    "image": "cloud-native-auto-638c14d9-47511560972-1",
+    "revision": "ci-47511560972-1",
+    "at": "2026-12-05T11:11:23Z"
+  },
+  "rolled_back": false
+}
