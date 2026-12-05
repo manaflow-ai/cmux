@@ -132,7 +132,8 @@ jobs:
           path: cmux-platform
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
-          sparse-checkout: workers/cmux-vm/wrangler.jsonc
+          sparse-checkout: /workers/cmux-vm/wrangler.jsonc
+          sparse-checkout-cone-mode: false
       - name: Read cmux-platform main's Wrangler config
         run: test -s cmux-platform/workers/cmux-vm/wrangler.jsonc
 
@@ -429,7 +430,8 @@ jobs:
           path: cmux-platform
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
-          sparse-checkout: workers/cmux-vm/wrangler.jsonc
+          sparse-checkout: /workers/cmux-vm/wrangler.jsonc
+          sparse-checkout-cone-mode: false
       # cmux-platform's CLOUD_VM_API_IMAGE pins (its root wrangler.jsonc): approve never trims one from a list. Production,
       # 2026-11-20: the pin was an auto-rolled id a roll trimmed, and a create that booted it answered image_withdrawn.
       # cmux-bot is installed on every repository (pr-autofix's installation does not have cmux-platform: roll
