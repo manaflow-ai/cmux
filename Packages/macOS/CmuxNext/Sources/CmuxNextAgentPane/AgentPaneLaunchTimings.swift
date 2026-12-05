@@ -43,6 +43,12 @@ public nonisolated final class AgentPaneLaunchTimings: Sendable {
         state.withLock { $0.listeners.append(listener) }
     }
 
+    /// Marks agent pane stage `stage` (`agent_pane.<stage>`), or `agent_pane.newtab_<stage>` for a New Tab
+    /// page's: a New Tab spare made beside a restored chat must not set the chat's first time of a stage.
+    func mark(stage: String, newTab: Bool) {
+        mark(newTab ? "agent_pane.newtab_\(stage)" : "agent_pane.\(stage)")
+    }
+
     /// Records `name` at `date` (now by default; a page's report carries its own wall-clock time).
     func mark(_ name: String, at date: Date = Date()) {
         signposter.emitEvent("agent_pane", "\(name, privacy: .public)")
