@@ -15,6 +15,10 @@ Each link's screen point is its page point (debug.page hover) plus the chat page
 (debug.pane_chrome) plus the window's place on screen (cua-driver list_windows). A real pointer move there must
 put the link under the pointer (`:hover`) before the click, so a wrong point fails as such, never as a dead link.
 
+With `--input hid` the app takes the clicks as posted (the window server keeps the poster's pid), so they open
+nothing by design; results.json's `last_judged` then shows whether the pane's checks took the click (`posted by pid N`)
+or refused it before that (the bug: `click: no page view in the pane's window`). `--input app` shows the open itself.
+
 Usage (nx-remote --needs input --app-from-fleet cmux --tag T --ref SHA, or a job that builds the tag first):
   chat-link-real-click.py --app "$NX_APP" --tag "$NX_APP_TAG" --out "$NX_ARTIFACTS/proof"
 Exit 0 only when every check passes. OUT gets recording/*.mp4, stills and results.json.
@@ -25,6 +29,10 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--out", required=True)
+parser.add_argument("--input", choices=["hid", "app"], default="hid",
+                    help="hid: real pointer events at the HID tap (the app takes them as posted, never the person's: "
+                         "the window server keeps the poster's pid); app: a real pointer move, then the click through "
+                         "the pane's own gesture check (`debug.agent_pane click`), which a DEBUG app counts as the person's")
 opts = parser.parse_args()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import require_no_person_mac  # noqa: E402
@@ -136,7 +144,11 @@ def move(x, y):
     post_mouse(x, y, [(5, 0.05)])  # mouseMoved
 
 
-def click(x, y):
+def click(x, y, selector=None):
+    if opts.input == "app" and selector:
+        move(x, y)  # the pointer is on the link in the clip
+        print("app click", selector, json.dumps(rpc("debug.agent_pane", {"action": "click", "pane": PANE, "selector": selector}))[:300], flush=True)
+        return
     post_mouse(x, y, [(5, 0.08), (1, 0.12), (2, 0.08)])  # mouseMoved, leftMouseDown, leftMouseUp
 
 
@@ -219,7 +231,7 @@ def opens(url):
     return any(o.endswith(url) for o in opened()) or url in topology()
 
 
-app = recorder = INSTANCE = PAGE_OFFSET = None
+app = recorder = INSTANCE = PAGE_OFFSET = PANE = None
 PERSON_PID = True
 try:
     open(CONFIG, "w").write("{}\n")
@@ -239,7 +251,7 @@ try:
     made = subprocess.run([CLI, "--app-socket", SOCKET, "agent", "new-chat", "--cwd", "/tmp"], env=cli_env,
                           capture_output=True, text=True, timeout=60)
     print("new-chat:", made.returncode, made.stdout[-300:], made.stderr[-300:], flush=True)
-    pane = wait(agent_pane, 60, 0.5)
+    pane = PANE = wait(agent_pane, 60, 0.5)
     if not check(pane, "an agent chat shows", pane):
         sys.exit(1)
     check(wait(lambda: "error" not in rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}), 60, 0.5), "the chat page is ready")
@@ -279,7 +291,7 @@ try:
     # heading: the exact click in the report.
     point = screen_point(f'a[href="{HEADING}"]', pane)
     if point:
-        click(*point)
+        click(*point, selector=f'a[href="{HEADING}"]')
         check(wait(lambda: opens(HEADING), 10), "a click on the heading link opens it",
               {"opened": opened(), "gesture": rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})})
     shot("1-heading")
@@ -292,14 +304,14 @@ try:
         shot("2-card")
         card = screen_point(CARD_OPEN, pane, reset=False) if shown else None
         if card:
-            click(*card)
+            click(*card, selector=CARD_OPEN)
             check(wait(lambda: opens(WEB), 10), "a click on the card's Open opens the link", {"opened": opened(), "gesture": rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})})
     shot("3-card-open")
 
     # plain: a github.com pull request link.
     point = screen_point(f'a[href="{GITHUB}"]', pane)
     if point:
-        click(*point)
+        click(*point, selector=f'a[href="{GITHUB}"]')
         check(wait(lambda: opens(GITHUB), 10), "a click on a plain github link opens it", {"opened": opened(), "gesture": rpc("debug.agent_pane", {"action": "gesture_state", "pane": pane})})
     shot("4-plain")
     json.dump({"tag": opts.tag, "results": results, "opened": opened()}, open(os.path.join(opts.out, "results.json"), "w"), indent=1)
