@@ -381,6 +381,9 @@ public final class LiveCoordinator {
             if let archive { self?.scheduleFeedSave(archive) }
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
         }
+        // While the reader is deep (MEM-CAP) a live event changes the Feed's newest, not its window. Only
+        // with the Feed shown: hidden, there is no archive and no spill to read deep from.
+        if let archive { feedStore.onHeadChange = { [weak self] in self?.scheduleFeedSave(archive) } }
         let feedActions = MultiMacFeedActions(coordinator: self)
         self.feedActions = feedActions
         feedStore.actions = feedActions
@@ -390,7 +393,9 @@ public final class LiveCoordinator {
         store.tracksMacData = true
         store.macData = [:]
         store.macConnection = [:]
+        store.macLinkReport = [:]
         store.teamDataState = .loading
+        serveLinkReports()
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
@@ -1168,6 +1173,8 @@ public final class LiveCoordinator {
         registeredTeamID = nil
         startedTeamID = nil
         closeAllSessions()
+        store.readLinkReports = nil
+        store.macLinkReport = [:]
         let link = idleSession.link
         Task { await link.resetWarmState() }
     }
