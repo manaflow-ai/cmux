@@ -27,19 +27,23 @@ public final class SurfaceLatencyReporter: Sendable {
     private let recorder: LatencyRecorder
     private let clock: @Sendable () -> UInt64
     // lint:allow lock - read once per recorded sample from any thread; the region only reads a closure.
-    private let contextProvider = OSAllocatedUnfairLock<(@Sendable () -> LatencyContext)?>(initialState: nil)
+    private let contextProvider = OSAllocatedUnfairLock(initialState: ContextProvider())
+
+    private struct ContextProvider: Sendable {
+        var read: (@Sendable () -> LatencyContext)?
+    }
 
     public init(recorder: LatencyRecorder = .shared, context: (@Sendable () -> LatencyContext)? = nil,
                 clock: @escaping @Sendable () -> UInt64 = SurfaceLatencyReporter.systemClock) {
         self.recorder = recorder
         self.clock = clock
-        contextProvider.withLock { $0 = context }
+        contextProvider.withLock { $0.read = context }
     }
 
     /// Says how the link looks now (read once per recorded sample). The app calls this once at
     /// launch; until then samples carry no transport or path.
     public func install(context: (@Sendable () -> LatencyContext)?) {
-        contextProvider.withLock { $0 = context }
+        contextProvider.withLock { $0.read = context }
     }
 
     /// The monotonic time now, nanoseconds, from this reporter's clock.
@@ -82,6 +86,6 @@ public final class SurfaceLatencyReporter: Sendable {
     }
 
     private func currentContext() -> LatencyContext {
-        contextProvider.withLock { $0 }?() ?? .none
+        contextProvider.withLock { $0.read }?() ?? .none
     }
 }
