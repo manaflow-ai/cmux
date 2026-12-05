@@ -6,10 +6,12 @@
 # the first N pushes, and every push to a ref matching $REFUSE_REF (a regex); gh is a stub that answers the
 # dispatch and reports fleet/compile-check success.
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../base-autofix-compile-gate.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+git_fixture_trap_exit 'rm -rf "$tmp"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/bin"
@@ -23,7 +25,7 @@ export CMUX_BASE_AUTOFIX_COMPILE_PUSH_DELAY=0 CMUX_BASE_AUTOFIX_COMPILE_POLL=0
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 unset CMUX_BASE_AUTOFIX_COMPILE_PUSH_ATTEMPTS
 
-git init -q --bare "$tmp/remote.git"
+git_fixture_init --bare "$tmp/remote.git"
 cat > "$tmp/remote.git/hooks/pre-receive" <<'HOOK'
 #!/usr/bin/env bash
 while read -r _ _ ref; do
@@ -40,7 +42,7 @@ if (( n > 0 )); then
 fi
 HOOK
 chmod +x "$tmp/remote.git/hooks/pre-receive"
-git init -q "$tmp/work"
+git_fixture_init "$tmp/work"
 cd "$tmp/work"
 git commit -q --allow-empty -m candidate
 sha="$(git rev-parse HEAD)"

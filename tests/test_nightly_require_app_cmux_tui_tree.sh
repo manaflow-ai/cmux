@@ -4,15 +4,17 @@
 # its own app commit, or it fails. NIGHTLY 4633054079301 bundled an older tree
 # (tree_from=) that lacked `cmux carrier supervise-hub`.
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; git_fixture_trap_exit 'rm -rf "$TMP"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 repo="$TMP/repo"
 mkdir -p "$repo/scripts/ci/nightly-steps" "$repo/scripts/cmux-next" "$repo/cmux-tui"
 cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$repo/scripts/ci/"
 cp "$ROOT/scripts/ci/nightly-steps/require-app-cmux-tui-tree.sh" "$repo/scripts/ci/nightly-steps/"
 printf "tree cmux-tui\nblob scripts/ci/cmux_tui_tree_key.py\n" > "$repo/scripts/cmux-next/cmux-tui-tree-inputs.txt"
-git -C "$repo" init -q
+git_fixture_init "$repo"
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 echo one > "$repo/cmux-tui/a"; git -C "$repo" add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "tui one"

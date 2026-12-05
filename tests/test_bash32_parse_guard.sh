@@ -11,9 +11,11 @@ case "$("$PARSE_BASH" -c 'echo "${BASH_VERSINFO[0]}"')" in
   3) ;;
   *) echo "SKIP: $PARSE_BASH is not bash 3 (this test needs the macOS /bin/bash)"; exit 0 ;;
 esac
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+git_fixture_trap_exit 'rm -rf "$work"'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # The construct that broke nightly-next runs 39014131817 and 39014922771: a
@@ -202,7 +204,7 @@ rm "$feature" "$work/tree/web/services/vms/images/devbox/start.sh"
 # (passing without reading it says nothing; cmux#71998's first run passed that way).
 if command -v git >/dev/null 2>&1; then
   printf '#!/usr/bin/env bash\necho fine\n' >"$work/tree/tools/deep/er/kept.sh"
-  git -C "$work/tree" init -q
+  git_fixture_init "$work/tree"
   git -C "$work/tree" add -A
   git -C "$work/tree" -c user.name=t -c user.email=t@example.com commit -q -m tree
   every pass "$work/git.out"
