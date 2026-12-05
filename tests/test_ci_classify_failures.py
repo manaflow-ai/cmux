@@ -1309,6 +1309,19 @@ class AttributionGate(unittest.TestCase):
         self.assertTrue(step["continue-on-error"])
         self.assertEqual(step["run"], "python3 scripts/ci/classify_failures.py gate")
 
+    def test_workflow_supports_controller_gate_switch_and_dispatch(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        on_block = workflow.get("on", workflow.get(True))
+        self.assertIn("workflow_dispatch", on_block)
+        self.assertIn("run_id", on_block["workflow_dispatch"]["inputs"])
+        gate, attribute = workflow["jobs"]["gate"], workflow["jobs"]["attribute"]
+        self.assertIn("vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1'", gate["if"])
+        self.assertIn("vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1'", attribute["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", attribute["if"])
+        act_step = next(s for s in attribute["steps"] if s.get("name") == "Attribute failures and re-run machine failures")
+        self.assertIn("--run-id", act_step["run"])
+        self.assertEqual(act_step["env"]["DISPATCH_RUN_ID"], "${{ inputs.run_id }}")
+
 
 class WebTestTests(unittest.TestCase):
     """bun's `(fail)` lines from the web shards get an owner and enter the cross-PR record."""
