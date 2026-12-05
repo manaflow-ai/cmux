@@ -33,6 +33,9 @@
 //!   chrome derives from, the picture its windows show, its terminal theme and the rest of its
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
+//! - `{"type":"folder_access","enabled":bool}`: Settings > Mobile > Let iPhones Browse Folders,
+//!   sent at start and on every change. Off refuses `folders` and forgets every phone's folder
+//!   grant (`folders.rs`); a phone `drop_phone` names loses its grant too.
 //!
 //! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
 //!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
@@ -385,6 +388,11 @@ pub enum Inbound {
     SiteDataHandoff {
         enabled: bool,
     },
+    /// The person's Let iPhones Browse Folders switch (`folders.rs`); off until this line,
+    /// and off forgets every phone's folder grant.
+    FolderAccess {
+        enabled: bool,
+    },
     /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
     SiteData {
         request: u64,
@@ -677,6 +685,8 @@ pub fn spawn_stdin_reader() -> Supplied {
                     resolve_cloud_links(request, paid, desktops, links);
                 }
                 Some(Inbound::DropPhone { phone_device_id }) => {
+                    // A removed phone loses its folder grant with its links.
+                    crate::folders::forget_phone(&phone_device_id);
                     let _ =
                         DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
                 }
@@ -693,6 +703,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::Daemon(readiness)) => crate::daemon_ready::set(readiness),
                 Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
+                Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));
@@ -866,6 +877,10 @@ mod tests {
         }
         assert_eq!(Inbound::parse(r#"{"type":"going_offline","reason":"lunch"}"#), None);
         assert_eq!(Inbound::parse(r#"{"type":"going_offline"}"#), None);
+        assert_eq!(
+            Inbound::parse(r#"{"type":"folder_access","enabled":true}"#),
+            Some(Inbound::FolderAccess { enabled: true })
+        );
         assert_eq!(
             Inbound::parse(r#"{"type":"daemon","state":"restoring","waited_ms":5000}"#),
             Some(Inbound::Daemon(crate::daemon_ready::Readiness {

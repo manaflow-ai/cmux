@@ -733,6 +733,14 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         assert_eq!(drain(&mut site_data).await, (Vec::new(), "off".to_owned()), "{trigger}");
     }
 
+    // folders is served, and off until the Mac app's Let iPhones Browse Folders says on
+    // (this hostd has no app): every op gets `off`, never a listing or `unknown_service`.
+    for op in ["status", "grant", "list"] {
+        let args = serde_json::json!({"op": op, "path": "/", "trigger": "allowed_on_iphone"});
+        let mut folders = link.open("folders", args).await.unwrap();
+        assert_eq!(drain(&mut folders).await, (Vec::new(), "off".to_owned()), "{op}");
+    }
+
     // default deny
     let mut shell = link.open("shell", serde_json::json!({})).await.unwrap();
     assert_eq!(drain(&mut shell).await.1, "unknown_service");

@@ -5,6 +5,7 @@ import {
   CLOUD_V2_OPTION,
   cloudV2GitHubConnect,
   cloudV2Meta,
+  cloudV2MoveGrant,
   cloudV2Offload,
   cloudV2StartOptions,
   splitCloudV2Options,
@@ -247,4 +248,55 @@ test("a v2 chat's footer draws no picker for its place options", () => {
     ({ harness, configOptions: [size, other] }) as Parameters<typeof extraConfigOptions>[0];
   expect(extraConfigOptions(summary("cloud-v2")).map((option) => option.id)).toEqual(["sandbox"]);
   expect(extraConfigOptions(summary("claude")).map((option) => option.id)).toEqual(["cloud_machine_size", "sandbox"]);
+});
+
+test("Move to Cloud asks the host for the local chat's folder before the bridge chat opens there", async () => {
+  // A chat started outside this pane (the CLI's --cwd) runs in a folder the pane may not name: the bridge chat's
+  // session/new there was refused (transport.path_outside_roots) until the person's click granted it.
+  const order: string[] = [];
+  const native = async (method: string, params?: Record<string, unknown>) => {
+    order.push(`${method} ${String(params?.cwd)}`);
+    return { status: "ok", cwd: params?.cwd };
+  };
+  const p = pane(
+    { sessionId: "local-1", harness: "claude", cwd: "/Users/me/elsewhere" },
+    [undefined, { move: { state: "done", to: "cloud" } }],
+    { grant: (folder) => cloudV2MoveGrant(native, folder) },
+  );
+  const open = p.port.open;
+  p.port.open = (folder) => {
+    order.push(`open ${folder}`);
+    return open(folder);
+  };
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(order).toEqual(["workspace.useFolder /Users/me/elsewhere", "open /Users/me/elsewhere"]);
+  // A chat already on the bridge, and Bring Back, open nothing and so ask for no folder.
+  order.length = 0;
+  const onBridge = pane(
+    { sessionId: "cloud-1", harness: "cloud-v2", cwd: "/w" },
+    [{ move: { state: "done", to: "cloud" } }],
+    {
+      grant: (folder) => cloudV2MoveGrant(native, folder),
+    },
+  );
+  expect(await cloudV2Offload("move", onBridge.port)).toBe(true);
+  expect(order).toEqual([]);
+});
+
+test("a host that refuses or cannot answer the folder leaves the move to open as before", async () => {
+  await cloudV2MoveGrant(async () => {
+    throw new Error("transport.path_invalid");
+  }, "/gone");
+  const p = pane(
+    { sessionId: "local-1", harness: "claude", cwd: "/w" },
+    [undefined, { move: { state: "done", to: "cloud" } }],
+    {
+      grant: (folder) =>
+        cloudV2MoveGrant(async () => {
+          throw new Error("no such action");
+        }, folder),
+    },
+  );
+  expect(await cloudV2Offload("move", p.port)).toBe(true);
+  expect(p.opened).toEqual(["/w"]);
 });

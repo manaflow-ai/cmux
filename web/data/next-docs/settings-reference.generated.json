@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 905,
+  "count": 906,
   "sections": [
     {
       "id": "general",
@@ -8747,6 +8747,14 @@
           "help": "A new phone signed in to your account connects without asking you first, and so do phones already waiting. Other accounts never connect.",
           "kind": "toggle",
           "default": false,
+          "group": "iPhone"
+        },
+        {
+          "key": "mobile.phoneFolderAccess",
+          "title": "Let iPhones Browse Folders",
+          "help": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+          "kind": "toggle",
+          "default": true,
           "group": "iPhone"
         },
         {
