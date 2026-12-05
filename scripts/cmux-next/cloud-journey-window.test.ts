@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice, createServerMs, createServerLine, probeRow } from "./cloud-journey";
+import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, retryAfterMs, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice, createServerMs, createServerLine, probeRow } from "./cloud-journey";
 import { runJourney } from "./cloud-journey-fake";
 
 const journeyOnly = (name: string) => (JOURNEY_ONLY_STEPS as readonly string[]).includes(name);
@@ -190,6 +190,25 @@ describe("the cold create cell reads a person's own create at its asked size (cm
     expect(log.indexOf("delete cold")).toBeGreaterThan(log.indexOf("exec cold"));
     expect(steps.findIndex((s) => s.step === COLD_CREATE_STEP)).toBeGreaterThan(steps.findIndex((s) => s.step === "first exec"));
     expect(probe.outcome).toBe("ok");
+  });
+
+  test("a create the team's hourly limit refuses waits the retry_after_ms it names, within the budget", async () => {
+    // Run 46519407901 (2026-11-30 21:51Z): three matrix rows' creates refused this way, retry_after_ms 13 to 28 s.
+    const rated = 'cloud.machine.create: HTTP 200 {"code":"cloud.rate_limited","message":"too many machine creates for this team in the last hour; retry later","details":{"retry_after_ms":28051,"limit":20,"used":20}}';
+    expect(retryAfterMs(rated)).toBe(28051);
+    expect(retryAfterMs("no number")).toBeNull();
+    let clock = 0;
+    const waits: number[] = [];
+    const pause = async (ms: number) => { waits.push(ms); clock += ms; };
+    const now = () => clock;
+    const keys: number[] = [];
+    const ok = await createWithRoom(async (n) => { keys.push(n); if (n < 1) throw new Error(rated); return "vm"; }, 240_000, pause, now, async () => "must not be asked for a rate refusal");
+    expect(ok).toEqual({ value: "vm", waitedMs: 29_051, refusals: 1 });
+    expect(keys).toEqual([0, 1]);
+    expect(waits).toEqual([29_051]);
+    // A wait past the budget fails at once, naming the refusal.
+    clock = 0;
+    await expect(createWithRoom(async () => { throw new Error(rated); }, 20_000, pause, now)).rejects.toThrow(/cloud\.rate_limited.*no room after 0 s, 1 refusals/);
   });
 
   test("a create the team's machine cap refuses waits for room, each attempt under its own key; other errors and a full budget throw", async () => {
