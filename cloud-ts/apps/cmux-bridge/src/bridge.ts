@@ -208,6 +208,7 @@ export class Bridge {
         store: this.store,
         statePath: o.statePath,
         size: o.size,
+        defaultSize: () => this.defaultSize(),
         log: (line) => this.log(line),
         persist: (s) => this.persist(s as Session),
         busy: (s) => Boolean((s as Session).turn),
