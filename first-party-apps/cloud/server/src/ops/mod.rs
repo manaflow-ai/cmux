@@ -5,6 +5,7 @@ mod auth;
 mod declared;
 mod delete_retry;
 mod environment;
+pub(crate) mod lifecycle_retry;
 mod machine;
 mod machine_lifecycle;
 mod machine_projection;
@@ -12,7 +13,6 @@ mod migration;
 mod pause_all;
 mod plan;
 mod snapshot;
-pub(crate) mod start_retry;
 pub mod surge;
 
 pub use declared::{backend_ops, declared_errors};

@@ -5514,7 +5514,6 @@ CmuxNextCloud	struct	CloudMachineLimits	0	MIXED	32	68	Packages/macOS/CmuxNext/So
 CmuxNextCloud	struct	CloudMachineLinks	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Link/CloudMachineLinks.swift	composition wiring of two links
 CmuxNextCloud	struct	CloudMachineList	0	MIXED	32	68	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineLimits.swift	from struct CloudMachineLimits:4: machine caps decode 40; cap/zero-is-closed rules 19
 CmuxNextCloud	struct	CloudMachineListFacts	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineListFacts.swift	derives list-loaded/restoring facts for current user and team
-CmuxNextCloud	struct	CloudMachinePower	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Bootstrap/CloudAppOp.swift	struct CloudMachinePower: holds state or decides/maps/formats in CmuxNextCloud, not OS glue
 CmuxNextCloud	struct	CloudMachinePreview	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachinePreviews.swift	from struct CloudMachinePreviews:4: previews wire type
 CmuxNextCloud	struct	CloudMachinePreviewUnavailable	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachinePreviews.swift	from struct CloudMachinePreviews:4: previews wire type
 CmuxNextCloud	struct	CloudMachinePreviews	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachinePreviews.swift	previews wire type
