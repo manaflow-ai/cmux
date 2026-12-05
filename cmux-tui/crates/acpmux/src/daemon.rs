@@ -864,12 +864,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         });
     }
     // Migrate legacy grants once per start, including grants without a route.
-    let (route_dir, subscription_home) = crate::routes::places(&config);
-    drop(tokio::task::spawn_blocking(move || {
-        crate::subscription_store::migrate_legacy(&subscription_home);
-        // Then a second ChatGPT row the retired sign-in client left beside its account's own.
-        crate::chatgpt::retire_duplicates(route_dir.as_deref(), &subscription_home);
-    }));
+    let (routes, grants) = crate::routes::places(&config);
+    drop(tokio::task::spawn_blocking(move || crate::chatgpt::migrate(routes.as_deref(), &grants)));
     // Serve before reading session metadata or logs. Exact-id chat reads load on demand.
     let hub = Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone());
     #[cfg(unix)]

@@ -205,6 +205,13 @@ pub(crate) fn same_email(a: Option<&str>, b: Option<&str>) -> bool {
     matches!((a, b), (Some(a), Some(b)) if !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()))
 }
 
+/// The daemon's start-up migration: legacy grants (with or without a route), then a second
+/// ChatGPT row the retired sign-in client left beside its account's own ([`retire_duplicates`]).
+pub(crate) fn migrate(dir: Option<&Path>, home: &Path) {
+    crate::subscription_store::migrate_legacy(home);
+    retire_duplicates(dir, home);
+}
+
 /// Removes the second row an account got before sign-in recognized the retired token-sharing
 /// client's record as the same account (`oauth::save`): a route whose record here another OAuth
 /// client wrote (it never signs in again: "Sign in needed" forever), still on that protocol's base

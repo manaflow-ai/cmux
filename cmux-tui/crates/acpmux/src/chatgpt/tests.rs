@@ -1277,27 +1277,12 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
 /// A `chatgpt-plan` route the retired token-sharing client signed in (its own OAuth app, so its own
 /// `sub`; on api.openai.com), with that client's record in this home for `email`.
 fn retired_sign_in(s: &Setup, id: &str, email: &str, base_url: &str) {
-    let file = crate::routes::RouteFile {
-        credential_instance: None,
-        name: Some(format!("ChatGPT plan ({email})")),
-        kind: RouteKind::ChatgptPlan,
-        families: vec!["codex".into()],
-        anthropic_base_url: None,
-        openai_base_url: Some(base_url.into()),
-        auth: None,
-        secret: None,
-        claude_token_expires_at: None,
-        cloud_enabled: None,
-        headers: Default::default(),
-        health_url: None,
-        fallback: vec![],
-        auto_fallback: false,
-        notes: None,
-        account_home: None,
-        shadow_of: None,
-        disabled: false,
-        provider: Some("openai".into()),
-    };
+    // Parsed as the route file on disk is, so it names only the fields this test sets.
+    let file: crate::routes::RouteFile = toml::from_str(&format!(
+        "name = \"ChatGPT plan ({email})\"\nkind = \"chatgpt-plan\"\nfamilies = [\"codex\"]\n\
+         openai_base_url = \"{base_url}\"\nprovider = \"openai\"\n"
+    ))
+    .expect("route file");
     routes::add(s.places.routes.as_deref(), id, &file, true).expect("route");
     let record = store::Record {
         client_id: "oaiapp_fixture-retired-client".into(),
