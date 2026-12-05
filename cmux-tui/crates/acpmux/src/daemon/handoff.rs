@@ -194,6 +194,29 @@ pub(super) fn keep_ws(fd: RawFd) {
     }
 }
 
+/// A web listener bound again in place of the one at `bound` (`server/ws_listener_health.rs`):
+/// the copy kept for the exec is closed when it is that listener's, and `new` kept in its place
+/// (only with `start`, as [`keep_ws`]). `true` when the kept copy was the one at `bound`.
+pub(crate) fn replace_ws_copy(bound: SocketAddr, new: Option<std::os::fd::BorrowedFd<'_>>) -> bool {
+    let mut kept = kept();
+    let matches = |fd: &OwnedFd| {
+        use std::os::fd::AsFd as _;
+        crate::server::ws_listener_local_addr(fd.as_fd()) == Some(bound)
+    };
+    match new {
+        None if kept.ws.as_ref().is_some_and(matches) => {
+            kept.ws = None;
+            true
+        }
+        None => false,
+        Some(fd) if kept.ws.is_none() && enabled() => {
+            kept.ws = dup(fd.as_raw_fd(), "WebSocket listener");
+            true
+        }
+        Some(_) => false,
+    }
+}
+
 /// `_acpmux/shutdown {restart: true}` (`server/requests.rs`), before anything changes: `None`
 /// keeps v1's exit (no `start`, a take-over successor's handover, which is already the next
 /// daemon, a stop under way, or no verdict on the installed build); `Some(Ok)` armed the exec,

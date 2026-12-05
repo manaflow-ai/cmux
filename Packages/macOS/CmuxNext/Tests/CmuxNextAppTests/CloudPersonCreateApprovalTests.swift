@@ -87,7 +87,7 @@ import Testing
         var create = flow(calls)
         create.newKey = { "k-1" }
         create.run = { op, _, key, _ in
-            await MainActor.run { calls.ops.append(op); calls.keys.append(key) }
+            await MainActor.run { calls.ops.append(op); calls.keys.append(key ?? "<no key>") }
             if op == "cloud.machine.place" {
                 if await MainActor.run(body: { calls.pending }) {
                     throw CloudAppOpFailure(code: CloudAppOpFailure.approvalPending, message: "", details: .object(["request": .string("apr_1")]))

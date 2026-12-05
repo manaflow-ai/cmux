@@ -47,6 +47,8 @@ import urllib.request
 
 REPO = "manaflow-ai/cmux"
 BUILD_WORKFLOW = ".github/workflows/ios-internal-nightly.yml"
+# The plain cmux record's (com.cmux.app) TestFlight build of each head INTERNAL builds (dispatched beside it).
+CMUX_TESTFLIGHT_WORKFLOW = ".github/workflows/ios-cmux-testflight.yml"
 BUILD_JOB = "archive"
 BUILDER_REF = "refs/heads/rc/cnx-ios-builder"
 MIN_FREE_BYTES = 40 * 1024 ** 3
@@ -240,6 +242,27 @@ def failure_backoff(streak: int) -> dt.timedelta:
     return min(FAILURE_BACKOFF_MAX, FAILURE_BACKOFF_START * 2 ** min(streak - 2, 16))
 
 
+# After this many nightly builds fail in a row, the trigger's decide job fails (red on every feat-cmux-next push)
+# instead of only backing off. 2026-12-03: seven INTERNAL builds failed the App Store rules check one after
+# another for 15 hours (#73277 restored a PrivateFrameworks path) while every decide run stayed green, so no
+# one saw that cmux INTERNAL had stopped shipping. One or two failures stay quiet: the backoff retries infra.
+STALL_STREAK = 3
+
+
+def stall_alarm(runs: list[dict]) -> str | None:
+    """The alarm text when the nightly builder has failed STALL_STREAK or more times in a row, else None."""
+    nightly = sorted((r for r in runs if not r.get("yolo") and r.get("conclusion") not in ("cancelled", "skipped")),
+                     key=lambda r: (_parse(r["created_at"]), r.get("id", 0)), reverse=True)
+    streak, newest = failure_streak(nightly)
+    if streak < STALL_STREAK or newest is None:
+        return None
+    last_ok = next((r for r in nightly if r.get("conclusion") == "success"), None)
+    since = f"since run {last_ok.get('id')} ({last_ok['created_at']})" if last_ok else "with no success on record"
+    return (f"cmux INTERNAL is not shipping: {streak} builds failed in a row {since}; newest failure "
+            f"https://github.com/{REPO}/actions/runs/{newest.get('id')} on {newest['sha'][:12]}. Fix its cause; "
+            "this trigger stays red until a build uploads")
+
+
 # A run that has not started: a newer run in the builder's concurrency group replaces it.
 WAITING_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
 
@@ -365,6 +388,16 @@ def _gh_json(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts:
     return json.loads(_gh_api(args, runner=runner, sleep=sleep, attempts=attempts))
 
 
+def _refused(stderr: str, detail: str) -> str:
+    """GitHub's reason for a refused `gh api` call: its message line (scripts/ci/github_refusal.py gh_reason), else
+    DETAIL."""
+    try:
+        from github_refusal import gh_reason  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return detail
+    return gh_reason(stderr) if (stderr or "").strip() else detail
+
+
 def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: int = 4) -> str:
     """`gh api ARGS`'s stdout, with _gh_json's retries."""
     detail = ""
@@ -374,12 +407,12 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             return r.stdout
         detail = (r.stderr or r.stdout or "").strip()
         if not _TRANSIENT.search(detail):
-            print(f"gh api {' '.join(args)}: {detail}", file=sys.stderr)
+            print(f"gh api {' '.join(args)}: {_refused(r.stderr, detail)}", file=sys.stderr)
             raise subprocess.CalledProcessError(r.returncode, r.args, r.stdout, r.stderr)
         if attempt + 1 < attempts:
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
-            print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
-                  file=sys.stderr)
+            print(f"::warning::gh api {args[0]}: {_refused(r.stderr, detail)}; retry {attempt + 1}/{attempts - 1} "
+                  f"in {wait}s", file=sys.stderr)
             job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
     raise GitHubUnavailable(detail)
 
@@ -669,7 +702,22 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     if decision.reason.startswith("BLOCKED"):
         # An annotation on the decide run; for a failure backoff the builder's own newest run stays red.
         print(f"::error title=cmux INTERNAL builder held::{decision.reason}")
+    _write_stall(stall_alarm(runs))
     return 0
+
+
+def _write_stall(alarm: str | None) -> None:
+    """stalled=true and an error annotation; the workflow's last step fails the decide job on it."""
+    if alarm:
+        print(f"::error title=cmux INTERNAL stalled::{alarm}")
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"stalled={'true' if alarm else 'false'}\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if alarm and summary:
+        with open(summary, "a") as fh:
+            fh.write(f"**{alarm}**\n")
 
 
 def _dispatch_once(args: list[str], runner, sleep):
@@ -693,21 +741,30 @@ def _dispatch_once(args: list[str], runner, sleep):
 
 
 def cmd_dispatch(sha: str, base: str, runner=subprocess.run, sleep=time.sleep, clock=time.time,
-                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False) -> int:
+                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False,
+                 workflow: str = BUILD_WORKFLOW) -> int:
     """Dispatch BUILD_WORKFLOW on BUILDER_REF for `sha`, waiting out a spent or failing API like the plan does
     (a bare `gh workflow run` meets the same limit and loses the head the plan just picked). `submittable`: the
-    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off)."""
-    args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(BUILD_WORKFLOW).name}/dispatches",
+    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off).
+    `workflow`: another builder on BUILDER_REF that takes the same sha and base, CMUX_TESTFLIGHT_WORKFLOW (the
+    plain cmux record's TestFlight build of the same head)."""
+    if workflow not in (BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW):
+        raise ValueError(f"dispatch: {workflow} is not a builder on {BUILDER_REF}")
+    if submittable and workflow != BUILD_WORKFLOW:
+        raise ValueError("dispatch: --submittable is cmux INTERNAL's App Review build only")
+    args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(workflow).name}/dispatches",
             "-f", f"ref={BUILDER_REF.removeprefix('refs/heads/')}", "-f", f"inputs[sha]={sha}",
             "-f", f"inputs[base]={base}"] + (["-f", "inputs[submittable]=true"] if submittable else [])
     try:
         with_api_wait(lambda: _dispatch_once(args, runner, sleep), api_wait, f"the dispatch of {sha[:12]}",
                       runner=runner, sleep=sleep, clock=clock)
     except GitHubUnavailable as error:
-        print(f"::error title=cmux INTERNAL dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
+        what = "cmux INTERNAL" if workflow == BUILD_WORKFLOW else "cmux TestFlight"
+        print(f"::error title={what} dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
               f"{str(error)[:200]}; the next push plans again")
         return 1
-    line = f"dispatched cmux-next-ios INTERNAL {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
+    lane = "INTERNAL" if workflow == BUILD_WORKFLOW else "cmux (com.cmux.app)"
+    line = f"dispatched cmux-next-ios {lane} {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
     print(line)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -922,6 +979,8 @@ def main(argv: list[str]) -> int:
     d.add_argument("--sha", required=True)
     d.add_argument("--base", default="")
     d.add_argument("--submittable", action="store_true", help="the App Review candidate build (gated internal-submission)")
+    d.add_argument("--workflow", default=BUILD_WORKFLOW, choices=(BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW),
+                   help="the builder to dispatch (default cmux INTERNAL's)")
     s = sub.add_parser("stamp")
     s.add_argument("--project-yml", type=Path, default=Path(PROJECT_YML))
     s.add_argument("--last", default=None)
@@ -935,7 +994,7 @@ def main(argv: list[str]) -> int:
     if args.cmd == "plan":
         return cmd_plan(args.head, args.repo, force=args.force)
     if args.cmd == "dispatch":
-        return cmd_dispatch(args.sha, args.base, submittable=args.submittable)
+        return cmd_dispatch(args.sha, args.base, submittable=args.submittable, workflow=args.workflow)
     if args.cmd == "stamp":
         return cmd_stamp(args.project_yml, args.last)
     if args.cmd == "admit":

@@ -242,9 +242,10 @@ class Workflow(unittest.TestCase):
             self.assertIn("--no-recurse-submodules", run)
             self.assertLess(run.index('export GITHUB_SHA="$commit"'), run.index("cmux-machine-linux-bytes.sh early"))
             self.assertIn('--format=%ct "$GITHUB_SHA"', run)
-        self.assertEqual(jobs["point-linux"]["outputs"]["commit"], "${{ steps.point.outputs.commit }}")
+        for point in ("point-x86_64", "point-linux"):
+            self.assertEqual(jobs[point]["outputs"]["commit"], "${{ steps.point.outputs.commit }}")
         roll = jobs["request-image-roll"]["steps"][-1]
-        self.assertEqual(roll["env"]["COMMIT"], "${{ needs.point-linux.outputs.commit || github.sha }}")
+        self.assertEqual(roll["env"]["COMMIT"], "${{ needs.point-x86_64.outputs.commit || github.sha }}")
         self.assertIn('-f commit="$COMMIT"', roll["run"])
         self.assertIn("needs.plan.outputs.twin_run != ''", jobs["machine-channel-journey-baseline"]["if"])
 

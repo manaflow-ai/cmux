@@ -2676,8 +2676,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # macOS literal, cutting a parenthesis, and the expression fell to the literal scan below (swift-canary).
         text = re.sub(
             r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
-            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26'"
-            r"|\(startsWith\(inputs\.pr_runner, 'blacksmith-'\) && inputs\.pr_runner \|\| 'cmux-mac'\))",
+            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26')",
             "false", expression,
         ).replace("vars.CI_SIDE_LANE_RUNNER", f"'{SIDE}'")
         # reload-build's explicit-ref path keeps an untrusted revision on the

@@ -64,17 +64,20 @@ extension DebugSettingsModel {
         _ = SettingsTheme.shared.tokens
     }
 
-    /// One row: the descriptor, the control of its kind, the value and the default.
+    /// One row: the descriptor, the control of its kind, the value and the default, and for a key
+    /// the app reads only at launch `relaunch_text` ("Needs a relaunch", the Swift row's note).
     func pageRow(_ descriptor: TunableDescriptor, overrides: [String: TunableValue], tokens: ThemeTokens) -> JSONValue {
         let defaultValue = descriptor.defaultValue
         let value = overrides[descriptor.key] ?? defaultValue
-        return [
+        var row: [String: JSONValue] = [
             "key": .string(descriptor.key), "section": .string(descriptor.section.id), "label": .string(descriptor.label),
             "help": .string(descriptor.help), "control": Self.control(descriptor.kind, tokens: tokens),
             "value": Self.json(value), "default": Self.json(defaultValue), "changed": .bool(value != defaultValue),
             "value_text": .string(DebugSettingsStrings.display(value, kind: descriptor.kind)),
             "default_text": .string(DebugSettingsStrings.defaultIs(DebugSettingsStrings.display(defaultValue, kind: descriptor.kind))),
         ]
+        if descriptor.readCadence == .launch { row["relaunch_text"] = .string(DebugSettingsStrings.needsRelaunch) }
+        return .object(row)
     }
 
     /// Sets search and selection from the page (`view.set {query?, selection?}`). A selection
@@ -183,6 +186,11 @@ extension DebugSettingsModel {
             "applies": .bool(applies),
         ]
         if let launchValue { fields["launch_value"] = json(launchValue) }
+        // A choice's options and the help, so a script (`cmux debug variants`) can name what a key takes.
+        if case .choice(let options) = descriptor.kind {
+            fields["options"] = .array(options.map { ["value": .string($0.value), "title": .string($0.title)] })
+            fields["help"] = .string(descriptor.help)
+        }
         if !applies {
             fields["applies_why"] = .string(read
                 ? "\(descriptor.key) is read once while the app starts, so this launch keeps the value it started with (see launch_value); relaunch to use the stored one"

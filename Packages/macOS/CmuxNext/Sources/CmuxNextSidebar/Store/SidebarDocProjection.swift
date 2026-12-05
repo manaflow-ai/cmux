@@ -249,13 +249,40 @@ extension SidebarDocStore {
         // The mirror's shown document holds the pending changes (a rename, a new group, a Chief dragged in before its echo).
         // Of its pending adds, only a workspace, the Chief (with the groups it puts back) and a new group draw before
         // their echo.
-        guard var wire = projected(SidebarViewRequest(live: live)) else { return nil }
-        let drawn = shownRecords
-        let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
-        wire.keep { drawn.items[$0] != nil || chief.contains($0) }
-        let projection = SidebarDocProjection(wire: wire, revision: records.revision)
+        guard isActive else { return nil }
+        mirror.count("project_main") // a projection the main thread made (a reshow, or a document that kept changing)
+        guard let projection = projectionJob(live: live)() else { return nil }
         projectionCache = SidebarDocProjectionCache(version: version, live: live, projection: projection)
         return projection
+    }
+
+    /// The projection over `live` of the document as it is now, as work that may run off the main actor: it holds
+    /// what it reads (the mirror, the records drawn, the Chief's pending adds), so its answer is the projection at
+    /// this `version`.
+    private func projectionJob(live: [SidebarDocWorkspaceRef]) -> @Sendable () -> SidebarDocProjection? {
+        mirror.count("project")
+        let (mirror, drawn, revision) = (mirror, shownRecords, records.revision)
+        let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
+        return {
+            guard var wire = mirror.projection(SidebarViewRequest(live: live)) else { return nil }
+            wire.keep { drawn.items[$0] != nil || chief.contains($0) }
+            return SidebarDocProjection(wire: wire, revision: revision)
+        }
+    }
+
+    /// `show(live:connectedRemotes:)`, with the reducer's projection (one Rust call, its JSON and the models: 100 ms
+    /// on a long sidebar) made off the main actor (RFD 0226); the main actor only installs it. A document that
+    /// changed meanwhile makes it again; past `attempts` the main actor makes it (the document keeps changing).
+    public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int = 3) async {
+        for _ in 0..<attempts {
+            guard isActive, projectionCache?.answers(version: version, live: live) != true else { break }
+            let (at, job) = (version, projectionJob(live: live))
+            let made = await Task.detached(priority: .userInitiated) { job() }.value
+            guard at == version, isActive else { continue }
+            if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
+            break
+        }
+        show(live: live, connectedRemotes: connectedRemotes)
     }
 
     /// Rebuilds `shown` over `live` (the App's observation of the

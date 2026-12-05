@@ -22,6 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci" / "oops"))
 import fixit_handoff as fh  # noqa: E402
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 FAKE_CHECK = "! grep -rq BROKEN ."
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -175,7 +183,7 @@ class LandTest(unittest.TestCase):
         self.culprit = self.h.commit("webviews/turns.ts", "BROKEN\n", "Agent chat: header (#49052)")
         self.tip = self.h.commit("webviews/b.ts", "fine\n", "later (#49060)")
         self.remote = root / "remote.git"
-        git(root, "clone", "-q", "--bare", str(self.h.repo), str(self.remote))
+        git_fixture_env.clone_repo(self.h.repo, self.remote, "--bare", cwd=root, env=ENV)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()

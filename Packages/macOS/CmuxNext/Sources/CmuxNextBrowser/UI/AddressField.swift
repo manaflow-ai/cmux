@@ -12,8 +12,6 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     override var themedPlaceholderColor: NSColor { OmnibarStyle.textSecondary } // theme-scoped
     /// The theme's caret when it reads on the bar, else the primary ink.
     override var themedCaretColor: NSColor { // theme-scoped
-        // Chrome's caret is the omnibox text colour.
-        if OmnibarStyle.drawsChromeMaterial { return OmnibarStyle.textPrimary }
         let ink = OmnibarStyle.ink
         return ink.reads(Palette.caret) ? Palette.caret : ink.primaryColor
     }
@@ -75,7 +73,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         probe?("field.becameFirstResponder")
         if accepted {
             performWithTheme {
-                (currentEditor() as? NSTextView)?.selectedTextAttributes = OmnibarStyle.selectedTextAttributes
+                (currentEditor() as? NSTextView)?.selectedTextAttributes = [.backgroundColor: OmnibarStyle.selection]
             }
             onFocus?()
         }
@@ -175,7 +173,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
                 }
                 editor.typingAttributes[.foregroundColor] = color
                 editor.insertionPointColor = themedCaretColor
-                editor.selectedTextAttributes = OmnibarStyle.selectedTextAttributes
+                editor.selectedTextAttributes = [.backgroundColor: OmnibarStyle.selection]
             }
         } else {
             write(stringValue, style: lastStyle)
@@ -217,9 +215,9 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     // theme-scoped: called only inside performWithTheme
     private func writeScoped(_ text: String, style: OmnibarPresentation.Style) {
         let font = font ?? OmnibarStyle.font
-        // One read of the bar's inks per write (Chrome's omnibox text and dimmed colours with the standard look, else
-        // `OmnibarInk` fitted to every ground the bar shows).
-        let primary = OmnibarStyle.textPrimary, secondary = OmnibarStyle.textSecondary
+        // One read of the bar's ink per write (`OmnibarInk` fits it to every ground the bar shows).
+        let ink = OmnibarStyle.ink
+        let primary = ink.primaryColor
         if let editor = currentEditor() as? NSTextView {
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: primary]
             editor.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attributes))
@@ -235,7 +233,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         case .compactURL(let url):
             let attributed = NSMutableAttributedString(string: text, attributes: [
                 .font: font,
-                .foregroundColor: secondary,
+                .foregroundColor: ink.secondaryColor,
             ])
             let host = BrowserURLDisplay.hostRange(in: text, for: url) ?? NSRange(location: 0, length: (text as NSString).length)
             attributed.addAttribute(.foregroundColor, value: primary, range: host)

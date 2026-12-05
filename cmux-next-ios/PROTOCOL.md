@@ -1244,6 +1244,23 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `new-conversation-tab` is allowed only for an `agent_session` tab. The Mac
   sets its `host` to its own agent tab host, and refuses any other host,
   source or field.
+  `agent-session-start` (`agent-session-start-app-tab-v1`) starts an unbound
+  agent tab of this Mac's app from the phone, as the Mac's own first send
+  would: the phone's first prompt to any agent tab of the Mac, with nothing
+  done on the Mac. The phone sends `{surface, harness?, model?, cwd?,
+  home_confirmed?}`; hostd adds `app_host`, this Mac's own agent tab host, and
+  refuses any other field (`app_host`, `vm_kind`, `mode`, credentials, Cloud
+  routes, hosted MCP servers) or a Mac app without that host (`unavailable`).
+  The daemon starts acpmux `session/new` with no policy (the person's default
+  permission mode, as on the Mac), in `cwd` or else the store's start folder
+  for the tab's workspace, binds the session to the tab and answers `{surface,
+  session, harness, conversation, timings_ms}`. Refusals the phone acts on:
+  `agent_session.bound` with `data.session` (the Mac started it first: attach
+  to that session), `agent_session.untrusted_folder` with `data.cwd` (ask the
+  person, answer acpmux `acp.trust.set`, start again),
+  `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
+  `home_confirmed: true`), `agent_session.harness_missing`. Spec:
+  cmux-tui/spec/commands.md, agent-session-start.
 - `acpmux`: splice to the acpmux loopback WebSocket. One WebSocket text
   message (a JSON value) is one write in each direction. A message above
   256 KiB arrives as several data frames, and the receiver joins frames until
@@ -1880,7 +1897,7 @@ link"). The limits and close codes the phone sees:
 | `busy` | an `auth` is already running on this link (one at a time), or 32 channels already wait behind it |
 | `rate_limited` | the Mac asked about this iPhone recently: 10 minutes after the person refused one of its keys, or after 3 new identity keys from that device id (6 from all phones) in 10 minutes; the reason names the wait |
 | `unavailable` | the Mac app has not sent its approved list within 10 s (hostd never asks before it has it) |
-| `timeout` | nobody answered the Mac's prompt within 120 s; opening `auth` again on the same link asks again |
+| `timeout` | nobody answered the Mac's prompt within 30 minutes; the phone asks again (`auth` on the same link) only when the person opens that Mac or on a new link, never on a timer |
 | `denied` / `unpaired` | the person refused this key / the signature or pairing failed |
 
 hostd → app, one JSON line on stdout (supervised mode, `control.rs`):
@@ -2228,10 +2245,24 @@ Mechanisms, phone first, then the Mac:
 - **Release / claim (phone).** A terminal page claims its size while it is on
   screen, settled and taking input (TabsKit `isInteractive`: not zoomed out to
   the grid, not mid-swipe, no page menu open), the app is in the foreground
-  and none of its own sheets covers it (Files and Links, the photo picker, the
-  file importer). Losing that sends `release-surface-size {surface}` on the
+  and nothing covers it: none of its own sheets (Files and Links, the photo
+  picker, the file importer, the camera), not its own chat face (Show Chat
+  keeps the terminal built behind it), no sheet of its workspace that takes
+  the screen (Command Palette, New Agent Chat With…, Screen Sharing, Move Tab
+  to Workspace…, Add Tab to Group…, the saved groups), and no system UI over
+  the app while it stays in the foreground (the app switcher, Control Center,
+  Notification Center, a system alert, Face ID: `willResignActive` until
+  `didBecomeActive`) or the app lock. The page menu, the Rename and Close
+  questions, Share and Connected Devices leave the terminal in view and keep
+  it (2026-12-05, Aziz: every path where the terminal is no longer in front
+  of the person gives the Mac its size back). Losing that sends
+  `release-surface-size {surface}` on the
   attach channel after a 1 s debounce (`TerminalSizeClaimDebounce`), so a
   quick switch away and back sends nothing and never resizes the Mac twice.
+  A live page beside the active one (a warm neighbour of the horizontal tabs,
+  TabsKit `isActivePage` false) that was never shown releases the claim every
+  new session starts with at once, so a tab nobody opened never resizes the
+  Mac's pane.
   The app entering the background (or the lock screen) releases at once,
   with no debounce, before iOS suspends it (2026-11-12, Leo: "if I do
   completely switch away, I want to be gone. I want to leave it. And if I
@@ -2290,6 +2321,14 @@ Mechanisms, phone first, then the Mac:
   blip that reattaches finds the grid it left (termqa V2-5); capped by the
   lease as above (8 s under `size-lease-v2`), and ended at once by a phone
   back with a size.
+- **The Mac's person reclaims (daemon, 2026-12-03).** Input or a focus click
+  (or Take over) in one of the Mac's own views of the terminal ends every
+  claim of a phone that lists `host-grid-view-v1` at once, and any
+  departed-view hold. The phone stays attached and stops counting; its
+  same-size lease refreshes do not count again, its own input or focus, a new
+  size or a claim after a release does (docs/shared-terminal-sizing.md,
+  "Phone viewers"). A phone that kept claiming a terminal its person left no
+  longer pins the Mac's grid past the person's next key (I17).
 - **Release on purpose (cmux-mobile-host).** The Mac releases a phone's sizes
   itself, sending `release-surface-size` for every terminal the channel
   attached to or sized and waiting up to 500 ms for the answers before it

@@ -108,6 +108,14 @@ public final class AppHealthFeeds {
         case .restartConnection:
             // A connected daemon that stopped answering keeps its socket through a wake: drop it, so
             // the connection's own reconnect opens a fresh one (the daemon process is never touched).
+            // Only when it answered nothing for ``DaemonHealthSink/answerSilence``: a drop fails every
+            // request in flight ("closed by client"), and a busy daemon that still answers others is
+            // not gone (cmux#73990: 5 drops in 3.5 h on Nightly, each failing a Cloud start or a move).
+            // Then this step is a Retry Now, and the ladder's next step asks again.
+            guard !daemon.health.answered() else {
+                daemon.recovery.retryNow()
+                return true
+            }
             if let connection = daemon.connection { await connection.dropTransport() }
             daemon.reconnectNow()
         default: return false

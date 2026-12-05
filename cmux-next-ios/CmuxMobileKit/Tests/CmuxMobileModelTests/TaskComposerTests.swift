@@ -41,10 +41,25 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
         let five = (1...5).map { TaskAgentPick(harness: "a\($0)") }
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", picks: five)) == .tooManyAgents)
-        // No agents connected on the only Mac: no Mac takes tasks.
+        // No agents connected on the only Mac: no Mac takes tasks, and New Task says to set one
+        // up there (I37: the button stays; it no longer hides).
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
         #expect(creator.taskMacs.isEmpty)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noAgentSetUp)
+        #expect(TaskStartBlocker.noAgentSetUp.message == "Set up an agent in cmux on your Mac to start tasks from your iPhone.")
+        // No Mac online at all: that is what it says.
+        backend.creatable = []
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
+    }
+
+    /// I37 (2026-12-03): the New Task button shows on every root page; with no agent it opens
+    /// and says why (``TaskStartBlocker/noAgentSetUp``), never vanishes.
+    @Test func theNewTaskButtonNeverHidesForNoAgents() throws {
+        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/NewTaskFloatingButton.swift")
+        let text = try String(contentsOf: button, encoding: .utf8)
+        #expect(text.contains("private var shows: Bool { atRoot }"))
+        #expect(!text.contains("taskMacs.isEmpty"))
+        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
     }
 
     @Test func homeIsNeverATaskFolderAndANoFolderMacSaysSo() {
@@ -268,7 +283,6 @@ import Testing
         #expect(store.workspace(id: made[0].id) != nil)
     }
 
-    #if os(iOS)  // The pick rules are Rust's task_pick_toggle (cmux-mobile-link-ffi), linked on iOS only.
     /// A3: a task takes at most four agents, always keeps one, and never an agent a phone can't start;
     /// with no pick, the agent shown checked becomes the first real pick.
     @Test func pickingAgentsKeepsOneAndStopsAtTheLimit() {
@@ -286,7 +300,6 @@ import Testing
         #expect(draft.picks.count == TaskDraft.agentLimit)
         #expect(draft.toggle(agent("x", start: false), fallback: nil) == .unavailable)
     }
-    #endif
 
     /// A4: another Mac has its own agents, so its picks start over; the same Mac keeps them.
     @Test func choosingAnotherMacClearsThePicks() {
@@ -308,13 +321,11 @@ import Testing
         await creator.settle()
     }
 
-    #if os(iOS)  // Rust's task_image_mime_type.
     @Test func imageTypeIsReadFromItsBytes() {
         #expect(TaskImage(data: Data([0xFF, 0xD8, 0xFF] + Array(repeating: 0, count: 9))).mimeType == "image/jpeg")
         #expect(TaskImage(data: Data(Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WEBP".utf8))).mimeType == "image/webp")
         #expect(TaskImage(data: Data(Array("ftypheic0000".utf8))).mimeType == nil)
     }
-    #endif
 }
 
 /// The workspace page finds a creating workspace's opening tab by this id (WorkspaceTabsSource.placeholderTabID).
@@ -478,7 +489,6 @@ import Testing
 }
 
 
-#if os(iOS)  // The terminal line is Rust's task_terminal_line (cmux-mobile-link-ffi), linked on iOS only.
 /// A terminal launch (classic's tasks): the agent's CLI with its model and the task, typed into
 /// the new workspace's shell. Nothing in the prompt can run.
 @MainActor @Suite struct TerminalLaunchTests {
@@ -557,7 +567,6 @@ import Testing
         #expect(mock.typedLines.isEmpty)
     }
 }
-#endif
 
 /// Drafts keep files and where the task runs; a draft saved before those were kept still reads.
 @MainActor @Suite struct TaskDraftFilesTests {

@@ -819,6 +819,12 @@ impl TerminalMetadata {
         std::mem::take(&mut self.program_resume)
     }
 
+    /// The program word of a command that just started, for the next
+    /// [`Self::take_program_resume`] (mux/agent_resume_offer.rs).
+    pub(crate) fn note_started_program(&mut self, program: String) {
+        self.program_resume.started_program = Some(program);
+    }
+
     /// OSC 133 marks parsed since the last call, oldest first.
     pub(crate) fn take_shell_marks(&mut self) -> Vec<crate::shell_history::ShellMark> {
         std::mem::take(&mut self.shell_marks)

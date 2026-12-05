@@ -12,7 +12,7 @@
 export const CLOUD_WAKE_HINT_VERSION = 1;
 
 /** The raw signals a page can see. The phone's unlock and the Mac's terminal open come from their shells. */
-export type CloudWakeSignal = "focus" | "composerFocus";
+export type CloudWakeSignal = "focus" | "composerFocus" | "typing";
 
 export type CloudWakeHintPort = {
   call(method: "cloudMachine.wakeHint", params: { v: number; id: string; signal: CloudWakeSignal }): Promise<unknown>;

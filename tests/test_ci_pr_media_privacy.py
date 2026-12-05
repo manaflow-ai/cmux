@@ -914,8 +914,9 @@ class TesseractToolTests(unittest.TestCase):
     def test_a_frame_past_both_bounds_is_held_and_the_gate_says_why(self) -> None:
         shot = self.root / "shot.png"
         shot.write_text("STUCK")
-        env = {"PATH": self.env["PATH"], "HOME": str(self.root), "PR_MEDIA_OCR_TIMEOUT_SECONDS": "1",
-               "PR_MEDIA_OCR_RETRY_TIMEOUT_SECONDS": "1"}
+        env = git_fixture_env.fixture_env({"PATH": self.env["PATH"], "HOME": str(self.root),
+                                           "PR_MEDIA_OCR_TIMEOUT_SECONDS": "1",
+                                           "PR_MEDIA_OCR_RETRY_TIMEOUT_SECONDS": "1"})
         stderr = io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(stderr):
             # The tool reads its bounds at import: run it as the gate does, a fresh process.
