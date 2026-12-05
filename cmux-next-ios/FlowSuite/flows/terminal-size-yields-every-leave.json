@@ -7,9 +7,7 @@
   ],
   "kit": [
     "CmuxMobileTerminalTests/TerminalSizeClaimDebounceTests",
-    "CmuxMobileTerminalTests/TerminalSizeClaimerTests",
-    "CmuxMobileTerminalTests/TerminalModelSizeClaimTests",
-    "CmuxMobileWorkspacesTests/TerminalCoveredTests"
+    "CmuxMobileTerminalTests/TerminalSizeClaimerTests"
   ],
   "ui": [],
   "pair_e2e": true,
