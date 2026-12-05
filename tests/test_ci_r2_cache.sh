@@ -135,10 +135,14 @@ if command -v zstd >/dev/null 2>&1; then
   echo "PASS: saves find repeats beyond the default window and restore with plain zstd"
 fi
 
-before="$(ls -l "$NS/objects/")"
+# Each object's inode, size and mtime, without ls's `total` line: that counts allocated blocks,
+# which a filesystem trims after a large write (XFS speculative preallocation), so it can change
+# between two reads with nothing rewritten (main run 47336621570).
+objects_listing() { ls -li "$NS/objects/" | grep -v '^total '; }
+before="$(objects_listing)"
 output_of save "$WORK/src" family-tool-one >/dev/null
 grep -q "already exists" "$WORK/log" || fail "saving an existing key must be skipped"
-[[ "$before" == "$(ls -l "$NS/objects/")" ]] || fail "saving an existing key must not rewrite it"
+[[ "$before" == "$(objects_listing)" ]] || fail "saving an existing key must not rewrite it"
 echo "PASS: an existing key is not saved again"
 
 # Retrying a save repairs a failed pointer without re-uploading its archive.
