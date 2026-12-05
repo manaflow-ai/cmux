@@ -2,7 +2,8 @@ import AppKit
 
 /// Clears a released row drag preview when `set-row-heights` is rejected (e.g. `row-set-stale` or
 /// `stale-layout-revision`), so the screen returns immediately to daemon heights instead of sticking.
-public enum RowDragPreviewCleanup {
+public struct RowDragPreviewCleanup {
+    public init() {}
     public static func clear(column: ColumnID, in root: LayoutRootView) {
         for view in root.screenViews.values where view.rowDragPreview?.column == column && view.activeDrag == nil {
             view.rowDragPreview = nil

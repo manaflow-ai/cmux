@@ -7,7 +7,8 @@ import CmuxNextWakeups
 /// Domain helpers for atomic split/close sizing policies, `layout_revision` fencing lookups,
 /// capability sync, and tracked tab-group closes (`CMUX-2278` / `CMUX-2281`).
 @MainActor
-public enum LayoutSizingCoordinator {
+public struct LayoutSizingCoordinator {
+    public init() {}
     public static func splitPolicy(daemon: DaemonService, layoutModel: LayoutModel?) -> SplitSizingPolicy? {
         guard daemon.supports(DaemonCapability.splitSizingPolicy.rawValue) else { return nil }
         let isEven = layoutModel.map { $0.splitSizing == .even } ?? LayoutSizingBatch.defaultSplitSizingEven

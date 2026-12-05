@@ -3,7 +3,8 @@ import os
 
 /// Runs fenced layout size writes and classifies stale-layout-revision rejections cleanly.
 @MainActor
-public enum LayoutSizeWrite {
+public struct LayoutSizeWrite {
+    public init() {}
     /// Runs a fenced layout size write (`set-split-ratio`, `set-viewport-pane-width`, `set-layout-sizes`).
     /// A typed `stale-layout-revision` rejection returns `false` quietly (no error log or failure HUD) so the
     /// caller drops its stale local override cleanly without flashing an error.

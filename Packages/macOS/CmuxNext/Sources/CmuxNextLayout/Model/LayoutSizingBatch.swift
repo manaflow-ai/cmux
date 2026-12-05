@@ -3,7 +3,8 @@ import Foundation
 
 /// Standalone coordinator for batched legacy sizing writes, pending split-sizing cancellation,
 /// close-handoff superseding, and atomic close-sizing sync suppression on ``LayoutModel``.
-public enum LayoutSizingBatch {
+public struct LayoutSizingBatch {
+    public init() {}
     public static var defaultSplitSizingEven: Bool { DesignSettings.shared.splitSizing == .even }
     public static var defaultFitColumns: Bool { DesignSettings.shared.newColumnWidth == .fitScreen }
     /// True while synchronously emitting either close- or split-equalization intents.
