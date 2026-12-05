@@ -277,6 +277,14 @@ public final class LiveCoordinator {
     @ObservationIgnored private let snapshots: LiveSnapshotStore
     @ObservationIgnored private var snapshot: LiveSnapshot?
     @ObservationIgnored private var snapshotSavePending = false
+    /// The save a busy Mac's row changes wait for (`scheduleSnapshotSave(paced:)`), and when the last one ran.
+    @ObservationIgnored private var pacedSnapshotSave: Task<Void, Never>?
+    @ObservationIgnored private var lastSnapshotSave: ContinuousClock.Instant?
+    /// The least time between two saves that only rows changing in place ask for. A Mac with 40
+    /// working agents publishes rows 20 to 60 times a second, and each save encodes every row of
+    /// the Mac (up to 5,000) and writes its files: one save a frame kept a core and the flash busy
+    /// for a cache only the next launch reads.
+    static let snapshotSavePace: Duration = .seconds(2)
     /// Reads the cached rows past each Mac's first screen, after launch (`restoreRest`).
     @ObservationIgnored private var restTask: Task<Void, Never>?
     #if DEBUG
@@ -402,6 +410,15 @@ public final class LiveCoordinator {
         store.macLinkReport = [:]
         store.teamDataState = .loading
         serveLinkReports()
+        // A workspace's tabs this phone's disk could not give back: each Mac lists whole again.
+        WorkspacePayloads.shared.onLost { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.stopped else { return }
+                for session in self.sessions.values where session.workspaces.isBound {
+                    Task { await session.workspaces.listWhole() }
+                }
+            }
+        }
         AgentSessionDirectory.shared.newChatPicker = { [weak self] macID, harness in
             guard let self, !macID.isEmpty else { return nil }
             let owner = self.sessions[macID]
@@ -428,7 +445,7 @@ public final class LiveCoordinator {
             // A tab of a workspace this phone is still creating (New Task, New Agent Chat): the Mac
             // is starting its chat, which opens under the Mac's own tab id once listed. It loads
             // meanwhile; it has not "not started".
-            if self.store.pendingWorkspaceIDs.contains(where: { self.store.workspace(id: $0)?.tabs.contains { $0.id == summary.id } == true }) {
+            if self.store.pendingWorkspaceIDs.contains(where: { self.store.workspace(id: $0)?.tabStubs.contains { $0.id == summary.id } == true }) {
                 return StartingAgentSource(summary: scoped)
             }
             // The Mac's tree has not come yet (a relaunch, the link still opening): the tab is not
@@ -698,29 +715,57 @@ public final class LiveCoordinator {
         ConnectTimeline.shared.mark("snapshot_rest_restored", detail: "\(added) workspaces")
     }
 
-    /// Saves what the phone sees now (coalesced to one write per main-queue turn).
-    func scheduleSnapshotSave() {
+    /// Saves what the phone sees now (coalesced to one write per main-queue turn). `paced`: the
+    /// caller is a busy Mac's rows changing in place, which saves at once when the last save is
+    /// `snapshotSavePace` old, and otherwise once when it is (the newest rows, whatever came between).
+    func scheduleSnapshotSave(paced: Bool = false) {
+        if paced, let last = lastSnapshotSave {
+            let since = ContinuousClock.now - last
+            if since < Self.snapshotSavePace {
+                guard pacedSnapshotSave == nil, !snapshotSavePending else { return }
+                pacedSnapshotSave = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: Self.snapshotSavePace - since)
+                    guard let self, !Task.isCancelled else { return }
+                    pacedSnapshotSave = nil
+                    saveSnapshot()
+                }
+                return
+            }
+        }
         guard !snapshotSavePending else { return }
         snapshotSavePending = true
         Task { @MainActor [weak self] in
             guard let self else { return }
             snapshotSavePending = false
+            // This save holds everything the waiting one would.
+            pacedSnapshotSave?.cancel()
+            pacedSnapshotSave = nil
             saveSnapshot()
         }
     }
 
     private func saveSnapshot() {
-        guard let team = store.activeTeam, registeredTeamID == team.id else { return }
+        guard let active = store.activeTeam, registeredTeamID == active.id else { return }
+        #if DEBUG
+        // The stress bench's fake Mac is never saved: the next launch must not restore it.
+        var team = active
+        team.macs.removeAll { $0.id == PerfTools.benchMacID }
+        #else
+        let team = active
+        #endif
         var saved = snapshot?.teamID == team.id ? snapshot?.workspaces ?? [:] : [:]
         let macIDs = Set(team.macs.map(\.id))
         saved = saved.filter { macIDs.contains($0.key) }
-        for mac in team.macs where store.macData[mac.id]?.source == .live {
+        // A Mac whose list is still coming in pages (`showsFirstRows`) is not saved: the next launch
+        // would restore the part as its whole list.
+        for mac in team.macs where store.macData[mac.id]?.source == .live && sessions[mac.id]?.showsFirstRows != true {
             saved[mac.id] = .init(workspaces: store.workspaces.filter { $0.macID == mac.id && !store.isPending($0.id) }, savedAt: Date())
         }
         let next = LiveSnapshot(teamID: team.id, teamName: team.name, macs: team.macs,
                                 linkedMacID: focusedMacID ?? snapshot?.linkedMacID, workspaces: saved)
         guard next != snapshot else { return }
         snapshot = next
+        lastSnapshotSave = .now
         snapshots.save(next, accountID: userID)
     }
 
@@ -957,7 +1002,13 @@ public final class LiveCoordinator {
     /// The Macs the phone focuses and the screens list: the owner's own, each
     /// build as its own Mac (``MacRoster``).
     private func listedMacs(_ team: Team) -> [MacDevice] {
-        MacRoster(team.macs.filter { !othersMacs.contains($0.id) }, preferring: team.pickedMacID).visible
+        #if DEBUG
+        // The stress bench's fake Mac is rows only: never focused, never dialed.
+        let macs = team.macs.filter { !othersMacs.contains($0.id) && $0.id != PerfTools.benchMacID }
+        #else
+        let macs = team.macs.filter { !othersMacs.contains($0.id) }
+        #endif
+        return MacRoster(macs, preferring: team.pickedMacID).visible
     }
 
     /// The Macs this phone may link: every listed one (each build is listed as its
@@ -1315,6 +1366,12 @@ public final class LiveCoordinator {
     /// Keep background work usable, but do not trust these links after suspension.
     public func background() {
         isBackgrounded = true
+        // A paced save would sleep in a suspended app, and a kill there loses it: saved now.
+        if pacedSnapshotSave != nil {
+            pacedSnapshotSave?.cancel()
+            pacedSnapshotSave = nil
+            saveSnapshot()
+        }
         incidents.appActive(false)
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()

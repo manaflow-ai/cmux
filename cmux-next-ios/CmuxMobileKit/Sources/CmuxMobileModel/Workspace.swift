@@ -7,7 +7,19 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     public var title: String
     public var directory: String
     public var branch: String?
-    public var tabs: [WorkspaceTab]
+    /// The workspace's tabs. With its panes and screens they are its large part, kept apart
+    /// (`WorkspacePayloadBox`): in memory for the workspaces in use, on disk for the rest and
+    /// read back here when asked for. Reading them never fails; `tabStubs` never reads the disk.
+    public var tabs: [WorkspaceTab] {
+        get { heavy.payload.tabs }
+        set {
+            var payload = heavy.payload
+            payload.tabs = newValue
+            heavy = .make(payload)
+        }
+    }
+    /// What every copy of this row shares of its tabs, panes and screens.
+    var heavy: WorkspacePayloadBox
     public var lastActivityAt: Date
     /// `lastActivityAt` is a real activity time. False for a live workspace
     /// with no activity seen since the phone connected: its time is only when
@@ -49,10 +61,36 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     public var group: MacWorkspaceGroup?
     /// The workspace's panes on its Mac, from the Mac's live tree (never saved: a snapshot
     /// shows no Panes page until the Mac lists the workspace again).
-    public var layout: WorkspaceLayout?
+    public var layout: WorkspaceLayout? {
+        get { heavy.payload.layout }
+        set {
+            var payload = heavy.payload
+            payload.layout = newValue
+            heavy = .make(payload)
+        }
+    }
     /// The workspace's screens on the Mac, in its screen bar's order (`MacScreen`). Empty when
     /// the Mac's tree has not listed them (mock data, an old saved copy).
-    public var screens: [MacScreen] = []
+    public var screens: [MacScreen] {
+        get { heavy.payload.screens }
+        set {
+            var payload = heavy.payload
+            payload.screens = newValue
+            heavy = .make(payload)
+        }
+    }
+
+    /// Each tab's id, kind and agent state, always from memory: for what reads every workspace
+    /// (which tabs are open, which are agents) and must not read 10,000 rows back from disk.
+    public var tabStubs: [WorkspaceTabStub] { heavy.stubs }
+
+    /// The panes and the screens in one step (the Mac's tree sets both for every row it reads).
+    public mutating func setPanes(layout: WorkspaceLayout?, screens: [MacScreen]) {
+        var payload = heavy.payload
+        payload.layout = layout
+        payload.screens = screens
+        heavy = .make(payload)
+    }
 
     public init(
         id: String, macID: String, title: String, directory: String, branch: String? = nil,
@@ -72,7 +110,7 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
         self.title = title
         self.directory = directory
         self.branch = branch
-        self.tabs = tabs
+        heavy = .make(WorkspacePayload(tabs: tabs))
         self.lastActivityAt = lastActivityAt
         self.needsAttention = needsAttention
     }
@@ -83,6 +121,37 @@ extension Workspace {
         case id, macID, title, directory, branch, tabs, lastActivityAt, hasActivityTime, focusOrder, activeTabID
         case needsAttention, isWorking, hasUnread, colorHex, icon
         case isPinned, pinIndex, pinItemID, sidebarIndex, resourceID, hasCustomTitle, isHome, group, screens
+    }
+
+    /// As the compiler wrote it while the tabs and the screens were stored here: the same keys,
+    /// an absent value left out. The panes are never saved.
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        let payload = heavy.payload
+        try c.encode(id, forKey: .id)
+        try c.encode(macID, forKey: .macID)
+        try c.encode(title, forKey: .title)
+        try c.encode(directory, forKey: .directory)
+        try c.encodeIfPresent(branch, forKey: .branch)
+        try c.encode(payload.tabs, forKey: .tabs)
+        try c.encode(lastActivityAt, forKey: .lastActivityAt)
+        try c.encode(hasActivityTime, forKey: .hasActivityTime)
+        try c.encode(focusOrder, forKey: .focusOrder)
+        try c.encodeIfPresent(activeTabID, forKey: .activeTabID)
+        try c.encode(needsAttention, forKey: .needsAttention)
+        try c.encode(isWorking, forKey: .isWorking)
+        try c.encode(hasUnread, forKey: .hasUnread)
+        try c.encodeIfPresent(colorHex, forKey: .colorHex)
+        try c.encodeIfPresent(icon, forKey: .icon)
+        try c.encode(isPinned, forKey: .isPinned)
+        try c.encodeIfPresent(pinIndex, forKey: .pinIndex)
+        try c.encodeIfPresent(pinItemID, forKey: .pinItemID)
+        try c.encodeIfPresent(sidebarIndex, forKey: .sidebarIndex)
+        try c.encodeIfPresent(resourceID, forKey: .resourceID)
+        try c.encode(hasCustomTitle, forKey: .hasCustomTitle)
+        try c.encode(isHome, forKey: .isHome)
+        try c.encodeIfPresent(group, forKey: .group)
+        try c.encode(payload.screens, forKey: .screens)
     }
 
     /// Snapshots saved before a field existed still load (it takes its default).
