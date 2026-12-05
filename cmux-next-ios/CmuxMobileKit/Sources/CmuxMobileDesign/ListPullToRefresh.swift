@@ -112,6 +112,9 @@ public final class ListPullToRefresh {
     #if DEBUG
     private var watch: CADisplayLink?
     private var turnStarted: CFTimeInterval = 0
+    /// The trace's last list top without the slot, and how many outside moves it has noted this turn.
+    private var tracedTop: CGFloat = 0
+    private var tracedMoves = 0
     #endif
 
     public convenience init(scrollView: UIScrollView, action: @escaping () async -> Void) {
@@ -172,6 +175,9 @@ public final class ListPullToRefresh {
     public func scrolled() {
         guard let scrollView else { return }
         let distance = distance(scrollView)
+        #if DEBUG
+        traceScroll(scrollView)
+        #endif
         // A new pull starts once the finger lets go or brings the list back to its top.
         if !scrollView.isDragging || distance <= 0 {
             awaitsRelease = false
@@ -212,6 +218,7 @@ public final class ListPullToRefresh {
     /// The finger let go. `velocity`: the list's, in points per second (positive: the rows moving up).
     func lifted(velocity: CGFloat = 0) {
         guard let scrollView else { return }
+        trace("L\(Int(velocity))", scrollView)
         if isRefreshing {
             if liftedAt == nil { liftedAt = now }
             openSlot(scrollView, velocity: velocity)
@@ -234,8 +241,10 @@ public final class ListPullToRefresh {
         layout(scrollView, distance: distance(scrollView))
         #if DEBUG
         turnStarted = now
+        tracedMoves = 0
         startWatching()
         #endif
+        trace("B", scrollView)
         if !scrollView.isDragging {
             // VoiceOver: no finger holds the list, so the rows move down to show the wheel now.
             liftedAt = now
@@ -286,6 +295,7 @@ public final class ListPullToRefresh {
         #if DEBUG
         RefreshLedger.turned(seconds: now - turnStarted)
         #endif
+        trace("E", scrollView)
         indicator.stopSpinning { [weak self] in
             guard let self, let scrollView = self.scrollView else { return }
             self.layout(scrollView, distance: self.distance(scrollView))
@@ -316,6 +326,7 @@ public final class ListPullToRefresh {
         let from = max(gap, 0)
         setHeld(from, in: scrollView, pinToTop: true)
         scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+        trace("O\(Int(gap))", scrollView)
         guard abs(from - Self.slotHeight) > 0.5 || abs(velocity) > 1 else {
             return setHeld(Self.slotHeight, in: scrollView, pinToTop: true)
         }
@@ -335,6 +346,7 @@ public final class ListPullToRefresh {
         // From where the rows are: in the slot, a little into it, or pulled past it.
         let from = max(distance(scrollView), 0)
         setHeld(from, in: scrollView, pinToTop: true)
+        trace("C\(Int(from))", scrollView)
         run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y))
     }
 
@@ -364,6 +376,8 @@ public final class ListPullToRefresh {
         var toHeld: CGFloat
         /// Where this slide last put the list: anything else that moves it stops the slide.
         var written: CGFloat
+        /// Frames drawn so far (the DEBUG trace notes the first few).
+        var frames = 0
 
         /// How far along at `elapsed` seconds (0 to 1; the settle is critically damped, so it never
         /// passes the slot), and whether it is done.
@@ -409,8 +423,12 @@ public final class ListPullToRefresh {
         guard var motion, let scrollView else { return stopMotion() }
         // A finger took the list, or something else moved it (a reveal, a scroll to an item):
         // stop following the slide; the slot keeps what it has, and the next lift settles it.
-        guard !scrollView.isTracking else { return stopMotion() }
+        guard !scrollView.isTracking else {
+            trace("Xtrack", scrollView)
+            return stopMotion()
+        }
         guard abs(scrollView.contentOffset.y - motion.written) < 0.5 else {
+            trace("Xmoved\(Int(motion.written))", scrollView)
             stopMotion()
             // The rest of it goes with the list left where it is (an inset moves no row).
             setHeld(motion.toHeld, in: scrollView, pinToTop: false)
@@ -421,9 +439,12 @@ public final class ListPullToRefresh {
         setHeld(motion.fromHeld + (motion.toHeld - motion.fromHeld) * progress, in: scrollView, pinToTop: false)
         scrollView.contentOffset.y = -(motion.top + held)
         motion.written = scrollView.contentOffset.y
+        motion.frames += 1
         self.motion = motion
+        if motion.frames <= 3 { trace("F", scrollView) }
         layout(scrollView, distance: distance(scrollView))
         guard done else { return }
+        trace("S\(motion.frames)", scrollView)
         stopMotion()
         // The rows came to rest in the slot: a refresh whose time is up ends now.
         if case .settle = motion.kind { waitToEnd() }
@@ -457,7 +478,33 @@ public final class ListPullToRefresh {
 
     // MARK: DEBUG readout
 
+    /// UI tests (`CMUX_MOBILE_REFRESH_LEDGER=1`): one step in the ledger's trace, with the list's
+    /// offset, top inset (adjusted and its own), the slot, a finger and a coast, `t` ms into the turn.
+    private func trace(_ step: @autoclosure () -> String, _ scrollView: UIScrollView) {
+        #if DEBUG
+        guard RefreshLedger.isWatching else { return }
+        let s = scrollView
+        RefreshLedger.trace("\(step()),t\(Int((now - turnStarted) * 1_000)),o\(Int(s.contentOffset.y)),a\(Int(s.adjustedContentInset.top))"
+            + ",i\(Int(s.contentInset.top)),h\(Int(held)),d\(s.isDragging ? 1 : 0)\(s.isDecelerating ? 1 : 0)")
+        #endif
+    }
+
     #if DEBUG
+    /// The trace's view of the list moving: the top without the slot changing (the search drawer, a
+    /// SwiftUI inset), and the first moves no slide or finger made while the slot is open.
+    private func traceScroll(_ scrollView: UIScrollView) {
+        guard RefreshLedger.isWatching else { return }
+        let top = scrollView.adjustedContentInset.top - held
+        if abs(top - tracedTop) > 0.5 {
+            trace("T\(Int(tracedTop))", scrollView)
+            tracedTop = top
+        }
+        if held != 0, motion == nil, !scrollView.isTracking, tracedMoves < 6 {
+            tracedMoves += 1
+            trace("M", scrollView)
+        }
+    }
+
     /// UI tests (`CMUX_MOBILE_REFRESH_LEDGER=1`): each frame while the wheel turns or shrinks away,
     /// how far the first row or header on screen is under the wheel, as drawn (presentation layers).
     /// A negative gap is the wheel over a row: the 2026-12-03 control's overlap.
@@ -482,12 +529,14 @@ public final class ListPullToRefresh {
     }
 
     /// The gap from `wheel` (in the list's content coordinates) down to the first row or header on
-    /// screen, as drawn; `.greatestFiniteMagnitude` with none.
+    /// screen, as drawn; `.greatestFiniteMagnitude` with none. Rows and headers start at the content's
+    /// top or below it; a view that starts above it is a section's background, which a list layout
+    /// stretches up over the pull (Workspaces' reached 1,700 pt above its first row).
     static func clearance(below wheel: CGRect, in scrollView: UIScrollView) -> CGFloat {
         var top = CGFloat.greatestFiniteMagnitude
         for view in scrollView.subviews where view is UICollectionReusableView && !view.isHidden && view.alpha > 0.01 {
             let frame = (view.layer.presentation() ?? view.layer).frame
-            guard frame.height > 1, frame.maxY > wheel.minY else { continue }
+            guard frame.height > 1, frame.minY > -0.5, frame.maxY > wheel.minY else { continue }
             top = min(top, frame.minY)
         }
         return top == .greatestFiniteMagnitude ? top : top - wheel.maxY

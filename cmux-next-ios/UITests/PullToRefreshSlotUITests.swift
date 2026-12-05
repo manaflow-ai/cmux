@@ -6,7 +6,7 @@ import XCTest
 /// workspaces lists."
 ///
 /// Each test pulls Home's Chiefs list or the Workspaces list all the way while the list rig's read takes
-/// `fetch` seconds, then checks what Mail does:
+/// `fetch` seconds (6 by default), then checks what Mail does:
 /// - while the wheel turns, the rows rest a 60 pt slot lower than before the pull, under the wheel;
 /// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
 ///   first row or header while it turned or shrank away;
@@ -43,7 +43,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
     // MARK: The screens
 
     @MainActor
-    private func home(mode: String, rows: Int? = nil, demo: String = "home-pull-refresh", fetch: Double = 3) {
+    private func home(mode: String, rows: Int? = nil, demo: String = "home-pull-refresh", fetch: Double = 6) {
         let app = XCUIApplication()
         app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -61,7 +61,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
     }
 
     @MainActor
-    private func workspaces(mode: String, demo: String? = nil, largeType: Bool = false, fetch: Double = 3) {
+    private func workspaces(mode: String, demo: String? = nil, largeType: Bool = false, fetch: Double = 6) {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         prepare(app, fetch: fetch)
@@ -98,7 +98,8 @@ final class PullToRefreshSlotUITests: XCTestCase {
                      withVelocity: .slow, thenHoldForDuration: 0.4)
         sleep(1)
         let rest = row.frame.minY
-        XCTAssertLessThan(rest - top, 80, "\(name): a short pull refreshed (the rows stayed \(rest - top) pt down)")
+        // At most the search drawer opened (taller at the largest text sizes).
+        XCTAssertLessThan(rest - top, 140, "\(name): a short pull refreshed (the rows stayed \(rest - top) pt down)")
         let before = ledger(app)
         XCTAssertEqual(before.began, 0, "\(name): a short pull refreshed; \(before)")
 
@@ -109,32 +110,40 @@ final class PullToRefreshSlotUITests: XCTestCase {
         from.press(forDuration: 0.1, thenDragTo: to, withVelocity: fetch == 0 ? .fast : .slow, thenHoldForDuration: 0.25)
         let lifted = Date()
         // The rows spring back into the slot and rest there while the read is out: a slot lower than
-        // before the pull, never back up under the wheel.
+        // before the pull, never back up under the wheel. The pull arms about 3 s before the finger
+        // lifts (the slow drag goes on to the bottom of the screen), so the read's `fetch` seconds
+        // end about `fetch - 3` s after the lift: 1.5 s of samples are all inside it.
         var during: [CGFloat] = []
         if fetch > 0 {
-            while Date().timeIntervalSince(lifted) < min(fetch - 0.8, 2) {
+            while Date().timeIntervalSince(lifted) < 1.5 {
                 during.append(row.frame.minY - rest)
                 if during.count == 2 { attach(app, "\(name)-2-refreshing") }
             }
-            XCTAssertGreaterThanOrEqual(during.count, 2, "\(name): no frame read while the refresh ran")
-            for (index, moved) in during.enumerated() {
-                XCTAssertGreaterThan(moved, 45, "\(name): sample \(index), the rows were \(moved) pt under where they rest, "
-                    + "not a slot lower: they sprang back under the wheel; samples \(during)")
-            }
-            // At rest in the slot by the last sample, not held further down.
-            XCTAssertLessThan(during.last ?? 0, 75, "\(name): the rows were still \(during.last ?? 0) pt down; samples \(during)")
         } else {
             attach(app, "\(name)-2-refreshing")
         }
-        waitFor("\(name): the refresh to end", timeout: fetch + 8) { self.ledger(app).ended - before.ended >= 1 }
-        waitFor("\(name): the rows back where they rest", timeout: 5) { abs(row.frame.minY - rest) < 2 }
+        let ended = waitUntil(timeout: fetch + 8) { self.ledger(app).ended - before.ended >= 1 }
+        let back = waitUntil(timeout: 5) { abs(row.frame.minY - rest) < 2 }
         sleep(1)
         let after = ledger(app)
         attach(app, "\(name)-3-done")
-        let record = XCTAttachment(string: "\(name): before \(before.raw) | after \(after.raw) | rows moved during the refresh \(during) | rest \(rest), top \(top)")
+        // The record first, so a failing run keeps the wheel's trace.
+        let record = XCTAttachment(string: "\(name): before \(before.raw) | after \(after.raw) | rows moved during the refresh \(during) | rest \(rest), top \(top), now \(row.frame.minY)")
         record.name = "\(name)-ledger"
         record.lifetime = .keepAlways
         add(record)
+
+        if fetch > 0 {
+            XCTAssertGreaterThanOrEqual(during.count, 2, "\(name): no frame read while the refresh ran")
+            for (index, moved) in during.enumerated() {
+                XCTAssertGreaterThan(moved, 45, "\(name): sample \(index), the rows were \(moved) pt under where they rest, "
+                    + "not a slot lower: they sprang back under the wheel (or the search field went); samples \(during); \(after)")
+            }
+            // At rest in the slot by the last sample, not held further down.
+            XCTAssertLessThan(during.last ?? 0, 75, "\(name): the rows were still \(during.last ?? 0) pt down; samples \(during)")
+        }
+        XCTAssertTrue(ended, "\(name): the refresh never ended; \(after)")
+        XCTAssertTrue(back, "\(name): the rows did not come back where they rest (\(row.frame.minY), rest \(rest)); \(after)")
 
         XCTAssertEqual(after.began - before.began, 1, "\(name): one pull started \(after.began - before.began) refreshes; \(after)")
         XCTAssertGreaterThan(after.wheelFrames, 20, "\(name): the wheel's frames were not read; \(after)")
@@ -179,13 +188,13 @@ final class PullToRefreshSlotUITests: XCTestCase {
     }
 
     @MainActor
-    private func waitFor(_ what: String, timeout: TimeInterval, _ condition: @escaping () -> Bool) {
+    private func waitUntil(timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
-            if condition() { return }
-            _ = XCTWaiter.wait(for: [XCTestExpectation(description: what)], timeout: 0.2)
+            if condition() { return true }
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "wait")], timeout: 0.2)
         }
-        XCTAssertTrue(condition(), "timed out waiting for \(what)")
+        return condition()
     }
 
     @MainActor
