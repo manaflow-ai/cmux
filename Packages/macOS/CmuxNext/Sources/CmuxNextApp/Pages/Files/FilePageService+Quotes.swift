@@ -60,10 +60,10 @@ extension FilePageService {
     }
 
     /// The markdown page's annotations (`cmux.markdown.annotate`, the `cmux.markdown.annotations` stream):
-    /// its file's, with the chat that opened the file for a new one (ViewerAnnotationRelay).
-    func annotationRoutes(_ provider: FilePageProvider) -> [PageRoute] {
+    /// its file's, with the chat that opened the file for a new one, else the agent chat focused last in this tab's workspace (ViewerAnnotationRelay).
+    func annotationRoutes(_ provider: FilePageProvider, key: String) -> [PageRoute] {
         guard kind == .markdown, let relay = services.agentTabs.paneShared.viewerAnnotations else { return [] }
         return [relay.route(namespace: kind.namespace, scope: { [weak provider] in provider?.file.map { .file(path: $0.path) } },
-                            owner: { [weak provider] in provider?.file.map { .opener(path: $0.path) } })]
+                            owner: { [weak provider] in provider?.file.map { .opener(path: $0.path, viewer: key) } })]
     }
 }
