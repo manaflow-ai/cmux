@@ -195,7 +195,7 @@ extension AgentPaneView {
             return judgeChromium(event, eventWindow: eventWindow)
         }
         guard let window, eventWindow === window else { return }
-        let shown: NSView? = page.map { p in p.chromiumPage.flatMap { !$0.contentView.isHidden && !p.drawsInOwnWindow && $0.contentView.window === window ? $0.contentView : nil } ?? (p.showsChromium ? nil : p.webKitViewIfLoaded) } ?? webKitViewIfLoaded
+        let shown: NSView? = webKitViewIfLoaded // DO NOT MERGE: 2e180bf57bb's check, to show the test fails with the bug
         switch event.type {
         case .keyDown:
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
