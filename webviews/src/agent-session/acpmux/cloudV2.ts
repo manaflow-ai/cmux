@@ -144,13 +144,22 @@ const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
   "cloud_size_locked",
 ]);
 
+/// A Cloud machine clones through its own loopback proxy (`http://127.0.0.1:<port>/<owner>/<name>`), and git's
+/// failure names that remote. The person asked for the GitHub repository: the words name it.
+export function cloudV2RepositoryWords(words: string): string {
+  return words.replace(
+    /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?=$|[^\w./-])/g,
+    "github.com/$1",
+  );
+}
+
 /// The refusal as `cloud.startChat` would answer it (cloudRun.ts CloudStartAnswer): the page's card reads the code
 /// and details exactly as it does the current Cloud's (cloudStartProgress.ts `cloudStartEnded`).
 export function cloudV2RefusalAnswer(refusal: CloudV2Refusal): CloudStartAnswer {
   return {
     ok: false,
     code: refusal.code,
-    ...(refusal.message ? { message: refusal.message } : {}),
+    ...(refusal.message ? { message: cloudV2RepositoryWords(refusal.message) } : {}),
     // Cloud v2 refuses a size the person picked, never one a folder needs: the card says so (cloudPlans.ts).
     ...(refusal.code === "cloud_size_locked"
       ? { details: { ...refusal.details, picked: true } }
