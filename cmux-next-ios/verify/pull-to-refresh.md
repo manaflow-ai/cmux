@@ -63,6 +63,7 @@ Mail, measured on Aziz's recording (iOS 27, 60 fps, the large title's top at 3x,
 | The rows rest under the wheel | 182 px at 3x: 60 pt | `slotHeight` 60 pt |
 | Lift to 90% of the way into the slot | 0.25, 0.27 s | critically damped, ω 15: 0.26 s |
 | Lift to the slot starting to close | 0.67, 0.70 s (with no new mail) | `holdAfterLift` 0.7 s, or the read, whichever is longer |
+| The pull arming (the wheel's pop) to the slot starting to close | 0.90, 0.93 s (the lift 0.23 s after the arm) | `RefreshPacer.minimumVisible` 0.9 s, for every list (the system's control too) |
 | The slot closing | 0.28 s, slow at both ends | `closeDuration` 0.28 s, smoothstep |
 
 Mail closes its wheel on time even while its subtitle goes on with "Checking for Mail…". These screens
@@ -95,7 +96,7 @@ Aziz, 2026-12-04: "all swipe to refreshes should have some debouncing so that th
 involved. so that the user gets the feeling that something was attempted". Every pull to refresh in
 the app now shares one `RefreshPacer` (CmuxMobileSupport):
 
-- The refresh turns for at least `RefreshPacer.minimumVisible` (0.7 s) from the moment it starts, even
+- The refresh turns for at least `RefreshPacer.minimumVisible` (0.9 s since 2026-12-05, Mail's arm to close; 0.7 s before) from the moment it starts, even
   when the reload answers at once. A slower reload is not made longer. A second pull while one runs
   starts no second load; it ends with the running one.
 - The pull arms with one light impact. `ListPullToRefresh` plays it itself (prepared as the first tick
