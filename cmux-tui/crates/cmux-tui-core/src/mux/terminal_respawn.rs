@@ -577,9 +577,6 @@ impl Mux {
             }
             Err(error) => {
                 eprintln!("cmux-tui: terminal {terminal_id} was not respawned: {error:#}");
-                // Before the tab reads dead again: a client that re-attaches
-                // then does not start it again (`lazy.rs` `wake_lazy_tab`).
-                self.note_failed_wake(&terminal_id);
                 // No free PTY (a respawn of every terminal after a reboot or a
                 // kill of everything, more than `kern.tty.ptmx_max`): park the
                 // tabs, recorded before the end commit, as PTY reclaim parks
@@ -616,6 +613,9 @@ impl Mux {
                     );
                     return AfterTurn::Again(Box::new(again));
                 }
+                // Before the tab reads dead again: a view that attaches again
+                // then does not start it again (`lazy.rs` `wake_lazy_tab_for_view`).
+                self.note_failed_wake(&terminal_id);
                 clear_mark();
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);

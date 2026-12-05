@@ -50,14 +50,15 @@ fn reply(socket: &Path, mut body: Value) -> Value {
     }
 }
 
-/// A need of the tab whose last start found no free PTY (a read here; the
-/// app's view re-attaching in the app) does not start it again: each try
-/// would flip the tab to starting and back, the view would attach again, and
-/// it would never settle on the end that says why (the notice). The PTYs are
+/// A view attaching to the tab whose last start found no free PTY (the app's
+/// view of it) does not start it: each try would flip the tab to starting
+/// and back, the view would attach again, and it would never settle on the
+/// end that says why (the app's notice; it showed a spinner). The PTYs are
 /// free by now, so a try would start it.
-fn assert_a_need_does_not_try_again(socket: &Path, workspace: &str, surface: u64) {
-    let read = reply(socket, json!({"cmd": "read-screen", "surface": surface}));
-    assert_eq!(read["ok"], false, "a need started the tab its failed start left: {read}");
+fn assert_a_view_does_not_start_it(socket: &Path, workspace: &str, surface: u64) {
+    let attach =
+        reply(socket, json!({"cmd": "attach-surface", "surface": surface, "cols": 80, "rows": 24}));
+    assert_eq!(attach["ok"], false, "a view started the tab its failed start left: {attach}");
     assert_kept_without_pty(&tab_named(socket, workspace));
 }
 
@@ -97,10 +98,11 @@ fn a_new_terminal_that_finds_no_free_pty_keeps_its_tab_names_the_cause_and_start
 
     let tab = tab_named(&daemon.socket, "no-free-pty");
     assert_kept_without_pty(&tab);
+    let surface = tab["surface"].as_u64().expect("the tab has a surface");
+    assert_a_view_does_not_start_it(&daemon.socket, "no-free-pty", surface);
 
     // Its next need (a read, a line typed into it) starts its shell once a
     // PTY is free, in the same tab, with a clean screen.
-    let surface = tab["surface"].as_u64().expect("the tab has a surface");
     request(&daemon.socket, json!({"cmd": "read-screen", "surface": surface}));
     let tab = tab_named(&daemon.socket, "no-free-pty");
     assert_eq!(tab["dead"], false, "the tab did not start once a PTY was free: {tab}");
@@ -148,10 +150,8 @@ fn an_app_tab_with_its_environment_that_finds_no_free_pty_keeps_it_for_its_start
         json!({"cmd": "move-tab-to-new-workspace", "surface": surface, "name": "app-tab-moved"}),
     );
     assert_kept_without_pty(&tab_named(&daemon.socket, "app-tab-moved"));
-    assert_a_need_does_not_try_again(&daemon.socket, "app-tab-moved", surface);
+    assert_a_view_does_not_start_it(&daemon.socket, "app-tab-moved", surface);
 
-    // Restart (the notice's button) starts it.
-    request(&daemon.socket, json!({"cmd": "restart-tab", "surface": surface}));
     request(&daemon.socket, json!({"cmd": "read-screen", "surface": surface}));
     let tab = tab_named(&daemon.socket, "app-tab-moved");
     assert_eq!(tab["dead"], false, "the tab did not start once a PTY was free: {tab}");
@@ -166,9 +166,9 @@ fn an_app_tab_with_its_environment_that_finds_no_free_pty_keeps_it_for_its_start
 }
 
 /// The app shows the workspace of a tab with no PTY (it asks `restart-tab`)
-/// while the machine is still out of PTYs. The tab's view re-attaches when
-/// the start ends; that attach must not try again, or view and daemon loop
-/// (the view shows a spinner, never the notice). Restart tries again.
+/// while the machine is still out of PTYs. The tab's view attaches again
+/// when the start ends; that attach must not try again, or view and daemon
+/// loop (the view showed a spinner, never the notice). Restart tries again.
 #[test]
 fn a_failed_restart_with_no_free_pty_is_not_tried_again_by_the_next_need() {
     let mut daemon = Daemon::start_with_env(&[
@@ -181,7 +181,7 @@ fn a_failed_restart_with_no_free_pty_is_not_tried_again_by_the_next_need() {
         tab_named(&daemon.socket, "shown-full")["surface"].as_u64().expect("the tab has a surface");
     request(&daemon.socket, json!({"cmd": "restart-tab", "surface": surface}));
     assert_kept_without_pty(&start_ended(&daemon.socket, "shown-full"));
-    assert_a_need_does_not_try_again(&daemon.socket, "shown-full", surface);
+    assert_a_view_does_not_start_it(&daemon.socket, "shown-full", surface);
 
     request(&daemon.socket, json!({"cmd": "restart-tab", "surface": surface}));
     request(&daemon.socket, json!({"cmd": "read-screen", "surface": surface}));

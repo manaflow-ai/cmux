@@ -172,6 +172,23 @@ impl Mux {
     /// than [`WAKE_WAIT`].
     #[cfg(unix)]
     pub(crate) fn wake_lazy_tab(&self, surface: SurfaceId) -> bool {
+        self.wake_lazy(surface, false)
+    }
+
+    /// [`Self::wake_lazy_tab`] for a client's view attaching. A view attaches
+    /// again by itself whenever its tab flips from dead to starting and back,
+    /// so it does not start a tab whose last start failed: each try would
+    /// flip the tab and bring the view back, and the view would never settle
+    /// on the end that says why (the app showed a spinner, never its
+    /// no-free-PTY notice). Restart, a shown workspace and every other need
+    /// (input, a read) still try.
+    #[cfg(unix)]
+    pub(crate) fn wake_lazy_tab_for_view(&self, surface: SurfaceId) -> bool {
+        self.wake_lazy(surface, true)
+    }
+
+    #[cfg(unix)]
+    fn wake_lazy(&self, surface: SurfaceId, view: bool) -> bool {
         if self.live_runtime_at(surface) {
             return false;
         }
@@ -194,11 +211,7 @@ impl Mux {
             (parked, registry.live_terminal_host_id(&public_id).ok().flatten())
         };
         let (true, Some(terminal_id)) = (parked, terminal_id) else { return false };
-        // Its last start failed (no free PTY): a client's re-attach must not
-        // try again and again, each try flipping the tab to starting and
-        // back (an app view then never settles on the end that says why).
-        // Restart, or showing its workspace, tries again.
-        if self.wake_failed(&terminal_id) {
+        if view && self.wake_failed(&terminal_id) {
             return false;
         }
         let Some(mux) = self.exit_settles.owner() else { return false };
@@ -237,8 +250,14 @@ impl Mux {
         false
     }
 
+    #[cfg(not(unix))]
+    pub(crate) fn wake_lazy_tab_for_view(&self, _surface: SurfaceId) -> bool {
+        false
+    }
+
     /// The terminals whose last start failed, until a restart is asked or
-    /// a start succeeds: a need does not start them ([`Self::wake_lazy_tab`]).
+    /// a start succeeds: a view does not start them
+    /// ([`Self::wake_lazy_tab_for_view`]).
     #[cfg(any(unix, windows))]
     fn failed_wakes(&self) -> MutexGuard<'_, HashSet<String>> {
         self.terminal_respawns.failed_wakes.lock().unwrap_or_else(PoisonError::into_inner)
@@ -263,6 +282,19 @@ impl Mux {
 
     /// [`Self::wake_lazy_tab`] for the first tab of terminal `terminal`.
     pub(crate) fn wake_lazy_terminal(&self, terminal: &TerminalPublicId) -> bool {
+        self.wake_lazy_terminal_with(terminal, Self::wake_lazy_tab)
+    }
+
+    /// [`Self::wake_lazy_tab_for_view`] for the first tab of `terminal`.
+    pub(crate) fn wake_lazy_terminal_for_view(&self, terminal: &TerminalPublicId) -> bool {
+        self.wake_lazy_terminal_with(terminal, Self::wake_lazy_tab_for_view)
+    }
+
+    fn wake_lazy_terminal_with(
+        &self,
+        terminal: &TerminalPublicId,
+        wake: fn(&Self, SurfaceId) -> bool,
+    ) -> bool {
         let content = ContentPublicId::Terminal(terminal.clone());
         let slot = self.with_state(|state| {
             if state.terminal_catalog.get(terminal).is_some_and(|runtime| !runtime.is_dead()) {
@@ -270,7 +302,7 @@ impl Mux {
             }
             state.placements_of_content(&content).first().copied()
         });
-        slot.is_some_and(|slot| self.wake_lazy_tab(slot))
+        slot.is_some_and(|slot| wake(self, slot))
     }
 
     /// Start every parked tab (`relaunch.on_show`) of the active workspace,
@@ -565,6 +597,9 @@ impl Mux {
         error: &anyhow::Error,
     ) -> anyhow::Result<Arc<Surface>> {
         eprintln!("cmux-tui: terminal {terminal_hex} found no free PTY: {error:#}");
+        // As a failed start: the app's view of the new tab shows why at once,
+        // and does not try a PTY again on its attach.
+        self.note_failed_wake(terminal_hex);
         let no_pty = NoPtyCreate {
             end: crate::terminal_end::respawn_failed_detail(error, true),
             launch: Arc::new(opts.clone()),
