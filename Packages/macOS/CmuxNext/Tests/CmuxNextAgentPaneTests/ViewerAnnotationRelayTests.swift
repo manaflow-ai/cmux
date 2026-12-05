@@ -2,8 +2,8 @@
 import CmuxNextSettings
 import Testing
 
-/// A viewer's annotation change reaches a chat only when it is about what the viewer shows and
-/// bounded (ViewerAnnotationRelay.checkedId).
+/// A viewer's annotation change reaches a chat only when it is about what the viewer shows (a file,
+/// a repository's diff) and bounded (ViewerAnnotationRelay.checkedId).
 @MainActor
 struct ViewerAnnotationRelayTests {
     private func put(path: String, text: String = "words", id: String = "a1", op: String = "put") -> JSONValue {
@@ -30,6 +30,24 @@ struct ViewerAnnotationRelayTests {
         #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/r.md", text: long), scope: .file(path: "/r.md")) == nil)
         let longId = String(repeating: "i", count: ViewerAnnotationRelay.maximumId + 1)
         #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/r.md", id: longId), scope: .file(path: "/r.md")) == nil)
+    }
+
+    private func diffPut(root: String, path: String) -> JSONValue {
+        ["op": "put", "annotation": [
+            "id": "d1", "text": "let x = 1",
+            "where": ["kind": "diff", "root": .string(root), "path": .string(path), "side": "additions", "startLine": 4, "endLine": 4],
+        ]]
+    }
+
+    /// A diff page's annotation names its repository and a file inside it.
+    @Test func aDiffAnnotationNeedsAFileOfItsRepository() {
+        #expect(ViewerAnnotationRelay.checkedId(of: diffPut(root: "/repo", path: "/repo/a.swift"), scope: .diff(root: "/repo")) == "d1")
+        #expect(ViewerAnnotationRelay.checkedId(of: diffPut(root: "/repo", path: "/repo/a.swift"), scope: .diff(root: "/other")) == nil)
+        #expect(ViewerAnnotationRelay.checkedId(of: diffPut(root: "/repo", path: "/repository/a.swift"), scope: .diff(root: "/repo")) == nil)
+        #expect(ViewerAnnotationRelay.checkedId(of: diffPut(root: "/repo", path: "/repo/../etc/hosts"), scope: .diff(root: "/repo")) == nil)
+        // A file annotation is never a diff page's, nor the reverse.
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/repo/a.swift"), scope: .diff(root: "/repo")) == nil)
+        #expect(ViewerAnnotationRelay.checkedId(of: diffPut(root: "/repo", path: "/repo/a.swift"), scope: .file(path: "/repo/a.swift")) == nil)
     }
 
     @Test func aRemoveNeedsOnlyItsId() {

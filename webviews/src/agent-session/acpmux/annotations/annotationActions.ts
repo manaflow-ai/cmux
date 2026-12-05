@@ -8,7 +8,9 @@ import { postNative } from "../native";
 export function revealAnnotation(annotation: ResponseAnnotation, doc: Document = document): boolean {
   if (annotation.where) {
     const { path, startLine } = annotation.where;
-    void postNative("link.openPath", startLine ? { path, line: startLine } : { path }).catch(() => undefined);
+    // A diff's old lines are not in the file now: it opens at its top.
+    const line = annotation.where.kind === "diff" && annotation.where.side === "deletions" ? undefined : startLine;
+    void postNative("link.openPath", line ? { path, line } : { path }).catch(() => undefined);
     return false;
   }
   const range = sourceRange(doc, annotation.source);

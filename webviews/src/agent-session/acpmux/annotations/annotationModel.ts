@@ -15,8 +15,14 @@ import type { PasteRange } from "../conversation/promptCollapse";
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
 
 /** Where an annotation made outside the transcript is: a file a viewer shows, with its 1-based
- *  lines. The source's offsets then count in the viewer's text. Absent for a reply's annotation. */
-export type AnnotationWhere = { kind: "file"; path: string; startLine?: number; endLine?: number };
+ *  lines, or lines of one side of a repository's diff. The source's offsets then count in the
+ *  viewer's text. Absent for a reply's annotation. */
+export type AnnotationWhere =
+  | { kind: "file"; path: string; startLine?: number; endLine?: number }
+  | { kind: "diff"; root: string; path: string; side: DiffSide; startLine: number; endLine: number };
+
+/** A diff's side: `deletions` are the old lines, `additions` the new ones (and unchanged context). */
+export type DiffSide = "additions" | "deletions";
 
 export type ResponseAnnotation = {
   id: string;
@@ -318,7 +324,7 @@ export const REQUEST_HEADING = "## My request:";
 export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
-  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
+  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
   `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
@@ -326,7 +332,16 @@ export function annotationsBlock(annotations: readonly ResponseAnnotation[]): st
   if (!annotations.length) return "";
   const items = annotations.map(({ id, text, annotation, source, where }) =>
     where
-      ? { id, text, annotation, file: where.path, lines: linesOf(where), source, where }
+      ? {
+          id,
+          text,
+          annotation,
+          file: where.path,
+          lines: linesOf(where),
+          ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
+          source,
+          where,
+        }
       : { id, text, annotation, source },
   );
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
@@ -364,10 +379,17 @@ function annotationOf(value: unknown): ResponseAnnotation | undefined {
 
 function whereOf(value: unknown): { where?: AnnotationWhere } {
   const raw = (value ?? {}) as Record<string, unknown>;
-  if (raw.kind !== "file" || typeof raw.path !== "string" || !raw.path) return {};
+  if (typeof raw.path !== "string" || !raw.path) return {};
   const line = (item: unknown) => (Number.isInteger(item) && (item as number) >= 1 ? (item as number) : undefined);
   const startLine = line(raw.startLine);
   const endLine = line(raw.endLine);
+  if (raw.kind === "diff") {
+    const side = raw.side === "deletions" || raw.side === "additions" ? raw.side : undefined;
+    if (typeof raw.root !== "string" || !raw.root || !side || !startLine) return {};
+    const end = Math.max(endLine ?? startLine, startLine);
+    return { where: { kind: "diff", root: raw.root, path: raw.path, side, startLine, endLine: end } };
+  }
+  if (raw.kind !== "file") return {};
   return {
     where: { kind: "file", path: raw.path, ...(startLine ? { startLine } : {}), ...(endLine ? { endLine } : {}) },
   };

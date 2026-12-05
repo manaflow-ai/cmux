@@ -2,12 +2,16 @@ public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 
-/// What a viewer shows, as its annotations name it (`where`): one file (the markdown page).
+/// What a viewer shows, as its annotations name it (`where`): one file (the markdown page), or one
+/// repository's changes (the diff page).
 public enum ViewerAnnotationScope: Hashable, Sendable {
     /// A file, by its ``ChatQuoteOpeners/key(_:)``.
     case file(String)
+    /// A repository root's diff, by the same key of the root.
+    case diff(String)
 
     public static func file(path: String) -> Self { .file(ChatQuoteOpeners.key(path)) }
+    public static func diff(root: String) -> Self { .diff(ChatQuoteOpeners.key(root)) }
 
     /// The scope an annotation's `where` names; nil for a reply's annotation or a malformed one.
     init?(of annotation: JSONValue) {
@@ -16,6 +20,11 @@ public enum ViewerAnnotationScope: Hashable, Sendable {
         case "file":
             guard let path = place?["path"]?.stringValue, !path.isEmpty else { return nil }
             self = .file(path: path)
+        case "diff":
+            // The file must lie in the root: the chat opens it by its path.
+            guard let root = place?["root"]?.stringValue, let path = place?["path"]?.stringValue,
+                  !root.isEmpty, !path.split(separator: "/").contains(".."), path.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return nil }
+            self = .diff(root: root)
         default:
             return nil
         }
@@ -29,6 +38,8 @@ public enum ViewerAnnotationOwner: Sendable {
     /// chat opened with `cmux open` records no opener (Lucas, 2026-12-05: "none of these seem to be getting sent
     /// to my chat").
     case opener(path: String, viewer: String? = nil)
+    /// The chat of this acpmux session (a diff tab's chat).
+    case session(String)
 }
 
 /// Annotations made in a viewer belong to an agent chat's draft, one store for every surface
