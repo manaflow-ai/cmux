@@ -188,3 +188,55 @@ background: no timer, no background mode, no signal handler.
 The pure parts (`MetricKitMapper`, the sentinel's classification, `ResourceWindowAggregator`) take plain structs and an
 injected clock; only `SystemResourceProbe`, `MetricKitSubscriber` and `ResourceObservability` touch the system, behind
 `#if os(iOS)`.
+
+## LatencyRecorder
+
+One in-memory recorder turns latency samples into `latency_window` records, so a surface never builds one itself.
+It lives in `CmuxTelemetryUplink` (`Packages/Shared/CmuxTelemetryUplink/.../Latency/`), the one module every lane
+already imports, so Terminal and Transport can call it without a dependency on the model.
+
+```swift
+LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", ms: 42, outcome: .ok,
+                              context: .init(transport: .wireguard, path: .direct))
+LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", since: start)   // start = LatencyRecorder.shared.now()
+```
+
+- **Key:** surface, `op` (one snake_case word; anything else is sent as `other`), and the context: transport, path,
+  network, population (`ttu` only), stream kind. A nil `network` is filled from the phone's current network. One
+  `latency_window` per key per window.
+- **Outcome:** `ok`, `fail` or `timeout`, counted into `ok_count`, `fail_count`, `timeout_count` (`count` is their sum).
+  Only `ok` durations enter the `latency_ms` histogram, so its percentiles say how long it takes when it works, and
+  the counts say how often it does not. A failure's duration is not recorded.
+- **Hot path:** a lock, one counter bump in an array that already exists for the key. No I/O, no timer, no allocation
+  after a key's first sample (a test checks it).
+- **Windows:** closed after 15 minutes of foreground time, checked by the next sample (nothing runs on a timer), and
+  when the app enters the background. A key with no samples sends nothing.
+- **Suspension:** time is measured on a monotonic clock that keeps counting while the app is suspended, so a duration
+  that began before the app last came to the front (or ended after it left) is dropped, never recorded. One measured
+  wholly in the background is kept under `app_foreground = false`, never mixed into the foreground histogram.
+  `ForegroundClock` knows which; `TelemetryLifecycle.start()` feeds it from UIKit.
+- **Stream fields** (`bytes`, `freeze_*`, `dropped_frames`, `decoded_fps_p50`, `bitrate_kbps_p50`) are not part of
+  this API; the surfaces lane adds them to the same type when it needs them.
+
+What the link lane feeds it:
+
+| Surface | Op | Source |
+|---|---|---|
+| `link_rtt` | `connect`, `probe` | the round trip a connect measured, and each heartbeat or foreground probe that answered by pong |
+| `dial` | the step's name (`signaling_open`, `answer_received`, ...), `total`, `roam_<step>` | the Rust link's step timings, the whole dial (outcome ok, fail or timeout), a network roam's steps |
+| `ttu` | `cached_rows`, `link_connected`, `usable`; `link` for a reconnect | `ConnectTimeline` steps measured from the attempt's start; a link that dropped under the phone and came back |
+
+`ttu` populations: `cold` (a launch with no saved workspace list), `warm` (a launch with one), `foreground` (a return
+to the front of a running app), `reconnect` (a drop, not a launch). Usable is the first live workspace row on screen
+at launch; on a foreground it is also the live tree arriving or the link answering. Never merge populations.
+
+`launch` has one record per attempt: when it reaches usable (`reached_usable`, `ttu_ms`), or when it ends without (the
+next attempt begins, or the app leaves the front). `paired_macs` is the Macs the account's team lists; `prev_exit` is
+omitted until the resources lane's `app_exit` lands.
+
+`usage_window` comes from `FeatureUsage`: surfaces call `begin`/`end` (or `.tracksFeatureUsage(.files)` on a view),
+calls nest and overlap, seconds accrue on foreground time only, and a session is one appearance. Terminal, chat,
+browser and gui follow the workspace screen's tab in front (a terminal tab showing its chat face is chat; Screen
+Sharing and a phone tab are gui); the Chief and Mac conversation screens are chat too; files are the artifacts browser and previews; voice is the Chief call, its pill and
+the agent voice bar. A window closes after 15 minutes of foreground time (at the next `begin` or `end`) and when the
+app enters the background, and one with under a second and no session sends nothing.

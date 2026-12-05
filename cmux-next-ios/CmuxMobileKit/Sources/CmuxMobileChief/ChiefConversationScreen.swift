@@ -4,6 +4,7 @@ import CmuxMobileArtifacts
 import CmuxConversationUI
 import CmuxMobileModel
 import CmuxMobileSupport
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -75,7 +76,9 @@ public struct ChiefConversationScreen: View {
     }()
     #endif
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.chat) }
+
+    @ViewBuilder private var screenBody: some View {
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
                                     back: { dismiss() }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a

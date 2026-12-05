@@ -71,6 +71,7 @@ extension WorkspaceTabsSource {
     private func choose(_ face: TabFace, for tabID: String, on macID: String) {
         chosenFaces[tabID] = face
         terminalChatBackend?.keepTerminalChatFace(face == .chat, tabID: tabID, on: macID)
+        noteUsage()
     }
 
     /// `tab`'s facts, as Rust reads them.
