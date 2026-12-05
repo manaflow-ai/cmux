@@ -241,6 +241,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
     var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
+    #if DEBUG
+    /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
+    var demoLastFrame: UIImage?
+    /// DEBUG (`ws-terminal-states`): the link state every new host holds from its first frame.
+    var demoConnection: TerminalConnectionState?
+    #endif
     /// DEBUG mock mode (Settings → Developer → Mock): tabs with no live
     /// session run the scripted mock. Ignored outside DEBUG builds.
     var mockDataEnabled = false
@@ -294,7 +300,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let mock = mockDataEnabled && live == nil && sessionProvider == nil
         let session = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, reviewDemo: mock && reviewDemo,
                                                     macName: macName?(workspace), programName: tab.title,
-                                                    buffersInput: tab.isProvisional)
+                                                    buffersInput: tab.isProvisional,
+                                                    hold: (DaemonTerminalSession.inputHoldLimit, DaemonTerminalSession.inputHoldBytes))
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
         let model = TerminalModel(
             session: session,
@@ -302,12 +309,18 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             title: tab.title
         )
         model.hostMacID = workspace.macID
+        #if DEBUG
+        if let demoConnection { model.demoConnection(demoConnection) }
+        #endif
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
-            (session as? DaemonTerminalSession)?.reconnect()
+            // The person's Retry: an attach still waiting on a silent link is dropped for a new one.
+            (session as? DaemonTerminalSession)?.retryNow()
             self?.liveDataChanged()
         }
-        model.uploader = live == nil ? nil : uploaderProvider?(tab, workspace.macID)
+        // A placeholder's composer sends attachments too: it is the same composer, whole from
+        // the first frame (the upload goes over the Mac's link, as the live page's does).
+        model.uploader = uploaderProvider?(tab, workspace.macID)
         model.voiceSource = voiceSourceProvider?(tab, workspace, model)
         // The page shown already keeps opening links where it did (R1-0 swaps the host in place).
         model.linkOpener = previous?.model.linkOpener
@@ -315,9 +328,18 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: tab.id)
         // What was typed into a tab opened here before its Mac made it (keys, and composer sends,
         // which a waiting session keeps as keys) goes to the Mac's terminal, sent, not put back.
-        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession, waiting.buffersInput {
-            model.sendOnceAttached(waiting.takeBuffered())
-            previous.model.forgetHeldSend()
+        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession {
+            if waiting.buffersInput {
+                model.sendOnceAttached(waiting.takeBuffered())
+                previous.model.forgetHeldSend()
+            } else {
+                // A tab of the Mac's whose page came before its session (a cold launch, the
+                // Mac's tree still coming): its key row and composer took input like a live
+                // page's, and what was typed goes to the Mac's terminal as keys typed while it
+                // attaches do, only within the same hold (never a command long after it was
+                // typed, D5); else the page says "not sent".
+                model.takeOverTyped(from: previous.model)
+            }
         }
         if let previous { model.adoptComposer(from: previous.model) }
         model.restoreDraft(drafts?.text(for: draftKey))
@@ -329,6 +351,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // still of its never-attached surface is a blank page (`TerminalFrameKeep`).
         var frame = key.flatMap { lastFrames.removeValue(forKey: $0) ?? framesBeingWritten[$0] } ?? previous?.model.frameToKeep()
         if frame == nil, let key, let data = frameStore?.load(key) { frame = UIImage(data: data) }
+        #if DEBUG
+        // The terminal state demos (`ws-terminal-states`): the page as a cold launch keeps it.
+        if frame == nil { frame = demoLastFrame }
+        #endif
         model.restoreLastFrame(frame)
         if live != nil, let frameStore, let key {
             // The next cold launch shows what was on screen last (R2-5), not
@@ -363,6 +389,19 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// placeholder's in place (`slots`), and what was typed goes to it.
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
+        // The Mac's tab can have a host of its own already: the list shows the Mac's tab as soon as
+        // the local one stops waiting, and its card is prepared then, on the Mac's session. The
+        // local tab's page is the one on screen, so that host goes and the local host takes the id.
+        // Kept, the local host stood under an id marked live: its "Connecting…" page was never
+        // offered the Mac's session, nothing attached, and Retry had nothing to retry (Aziz,
+        // 2026-12-03: "why can't I connect to a terminal from my build rn").
+        if provisionalID != id, hosts[provisionalID] != nil, let early = hosts.removeValue(forKey: id) {
+            early.model.session.stop()
+            liveTabs.remove(id)
+            stopWatching(id)
+            cardViews[id] = nil
+            warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
+        }
         guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
@@ -388,7 +427,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             self?.drafts?.save(model.draftToKeep, for: draftKey)
         }
         // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
-        // the scripted shell it already runs stays).
+        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
+        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
+        placeholderTabs[id] = (tab, workspace)
         _ = self.host(for: tab, in: workspace)
     }
 
@@ -461,6 +503,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A web link that opens on the Mac opens beside the terminal, in this workspace (the Mac's
         // Cmd-click); a public page opens on this iPhone (TerminalLinkRoute).
         host.model.linkOpener = context.openLink
+        // The Mac says the shell ended: its words by the composer, no card over the screen.
+        // Set only on a change: a set of an observed property during the body asks for another pass.
+        if host.model.shellEnded != context.shellEnded || (host.model.restartShell == nil) != (context.restartShell == nil) {
+            host.model.restartShell = context.restartShell
+            host.model.shellEnded = context.shellEnded
+        }
         return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive))
     }
 
@@ -796,6 +844,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// The open terminal tab's model: voice mode reads it in every build, and DEBUG demos
     /// drive the tab through it.
     func model(forTabID id: String) -> TerminalModel? { hosts[id]?.model }
+
+    /// The model a tab's page and card show (its slot's host; tests).
+    func shownModel(forTabID id: String) -> TerminalModel? { slots[id]?.host.model }
 
     /// Cooled tabs' last frames held in memory, and their pixel bytes (tests).
     var framesHeldInMemory: Int { lastFrames.count }
