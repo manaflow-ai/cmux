@@ -157,6 +157,33 @@ public enum MacFolderGrantTrigger: String, Sendable {
 }
 
 /// A refusal of the Mac's `folders` service, in the person's words.
+/// How the folder browser retries by itself, never with a "Try Again" button
+/// (scripts/cmux-next/check-retry-prompts.py; Leo, 2026-11-22: "vacuous decisions like that should be
+/// just done"). While a folder page is shown it reads again with jittered backoff until it gets an
+/// answer; leaving the page stops it.
+public enum MacFolderRetry {
+    /// A failure the link or the Mac heals by itself (the Mac asleep or unreachable, a slow answer, a
+    /// garbled frame): the page keeps what it showed and says it in one quiet line only once it has
+    /// lasted the shared bound (`QuietStatusGate.threshold`). Any other code is a state the person can
+    /// act on (the Mac's switch, Full Disk Access, an update) and shows at once; the retries clear it
+    /// when the Mac changes.
+    public static func isTransient(_ error: MacFolderError) -> Bool {
+        ["offline", "timeout", "error", "protocol"].contains(error.code)
+    }
+
+    /// The first wait and the longest one.
+    public static let first: Duration = .seconds(1)
+    public static let longest: Duration = .seconds(30)
+
+    /// The wait before try `attempt` (1 after the first failure), doubling from `first` up to
+    /// `longest`, each moved by up to a fifth either way: `jitter` in 0...1 (0.5 is none).
+    public static func delay(attempt: Int, jitter: Double) -> Duration {
+        let base = min(Self.longest / .seconds(1), (Self.first / .seconds(1)) * pow(2, Double(max(0, attempt - 1))))
+        let spread = 1 + 0.4 * (min(1, max(0, jitter)) - 0.5)
+        return .milliseconds(Int((base * spread * 1000).rounded()))
+    }
+}
+
 public struct MacFolderError: Error, Equatable, Sendable {
     /// The Mac's close code (`off`, `not_granted`, `privacy`, `not_found`, `unreadable`, …).
     public var code: String

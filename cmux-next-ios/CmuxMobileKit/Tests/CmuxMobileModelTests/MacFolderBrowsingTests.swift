@@ -216,5 +216,26 @@ import Testing
         #expect(MacFolderSupport(capabilities: ["site-data-switch-v1"]) == .older)
         #expect(MacFolderSupport(capabilities: nil) == .older)
     }
+
+    /// No Try Again (scripts/cmux-next/check-retry-prompts.py): the browser reads again by itself
+    /// while its page is shown. A dropped link or a slow Mac heals quietly (the shared bound before a
+    /// line shows); what the person can act on shows at once and clears on a later read.
+    @Test func retriesByItselfWithJitteredBackoff() {
+        for code in ["offline", "timeout", "error", "protocol"] {
+            #expect(MacFolderRetry.isTransient(MacFolderError(code: code, message: "")), "\(code) heals by itself")
+        }
+        for code in ["off", "not_granted", "privacy", "forbidden", "not_found", "unknown_service", "too_large"] {
+            #expect(!MacFolderRetry.isTransient(MacFolderError(code: code, message: "")), "\(code) shows at once")
+        }
+        // Doubling from 1 s to 30 s; jitter moves each by up to a fifth either way.
+        #expect(MacFolderRetry.delay(attempt: 1, jitter: 0.5) == .seconds(1))
+        #expect(MacFolderRetry.delay(attempt: 2, jitter: 0.5) == .seconds(2))
+        #expect(MacFolderRetry.delay(attempt: 5, jitter: 0.5) == .seconds(16))
+        #expect(MacFolderRetry.delay(attempt: 40, jitter: 0.5) == .seconds(30))
+        #expect(MacFolderRetry.delay(attempt: 1, jitter: 0) == .milliseconds(800))
+        #expect(MacFolderRetry.delay(attempt: 1, jitter: 1) == .milliseconds(1200))
+        #expect(MacFolderRetry.delay(attempt: 40, jitter: 1) == .seconds(36))
+    }
 }
+
 #endif

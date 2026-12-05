@@ -19,7 +19,7 @@ extension LiveCoordinator {
         touch(macID)
         guard await waitUntil(within: .seconds(20), { [weak self] in self?.sessions[macID]?.servedLink != nil }),
               let session = sessions[macID], !stopped else {
-            throw MacFolderError(code: "offline", message: String(localized: "Couldn't connect to \(name). Try again."))
+            throw MacFolderError(code: "offline", message: String(localized: "Can't connect to \(name). Make sure it's awake and cmux is open."))
         }
         let link = try await pairedLink(session)
         let channel = try await link.openChannel(service: "folders", args: args)
@@ -57,7 +57,7 @@ extension LiveCoordinator {
             group.addTask {
                 try await Task.sleep(for: folderDeadline)
                 await channel.close(code: "timeout", reason: "folders timed out")
-                throw MacFolderError(code: "timeout", message: String(localized: "Can't reach \(macName) right now. Make sure it's awake and cmux is open, then try again."))
+                throw MacFolderError(code: "timeout", message: String(localized: "Can't reach \(macName) right now. Make sure it's awake and cmux is open."))
             }
             defer { group.cancelAll() }
             return try await group.next() ?? Data()
