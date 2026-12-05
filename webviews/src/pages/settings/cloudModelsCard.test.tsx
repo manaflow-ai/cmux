@@ -222,58 +222,6 @@ test("a refused Claude sign-out leaves the connection and shows the error in Clo
   expect(card(rendered).querySelector('[role="alert"]')?.textContent).toBe("Could not sign out of Claude Code.");
 });
 
-test.each([
-  ["bad_code", "Enter the code from your browser."],
-  ["expired", "The sign-in expired. Start again."],
-])("a Claude reauthentication failure (%s) keeps the signed-in machine and its actions", async (error, message) => {
-  const login = { phase: "connected", signedIn: true, error: null, machine: "vm_b", machineName: "Cloud VM" } as const;
-  const rendered = await render({ ...mockModels.empty, cloudClaudeLogin: login });
-  const menu = () => card(rendered).querySelector('[data-menu="connection-claude-cloud-login"]')!;
-  await click(menu());
-  await click(document.querySelector('[data-value="signInAgain"]')!);
-  await click(panel()!.querySelector('[data-models-action="connectClaude"]')!);
-  await act(async () =>
-    rendered.provider.setModels({ ...mockModels.empty, cloudClaudeLogin: { ...login, phase: "code" } }),
-  );
-  await act(async () =>
-    rendered.provider.setModels({ ...mockModels.empty, cloudClaudeLogin: { ...login, phase: "failed", error } }),
-  );
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe(message);
-  expect(ids(rendered)).toContain("claude-cloud-login");
-  await click(panel()!.querySelector(".models-dialog-close")!);
-  await click(menu());
-  await click(document.querySelector('[data-value="signOutClaude"]')!);
-  expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "signOutClaude", cloud: true, machine: "vm_b" });
-});
-
-test("reopening an explicit-machine link checks the same guest again", async () => {
-  const path = "/settings/models?provider=claude&machine=vm_b&open=";
-  const models = { ...mockModels.empty };
-  const rendered = await render(models, path + "before");
-  await act(async () =>
-    rendered.provider.setModels({
-      ...models,
-      cloudClaudeLogin: { phase: "disabled", error: "unsupported", machine: "vm_b" },
-    }),
-  );
-  const connect = () => panel()?.querySelector<HTMLButtonElement>('[data-models-action="connectClaude"]');
-  expect(connect()?.disabled).toBe(true);
-  const checks = () =>
-    ops(rendered.provider, "cmux.settings.models.run").filter(
-      (run) => (run as { action?: string }).action === "checkClaudeLogin",
-    );
-  const before = checks().length;
-  await act(async () => rendered.history.push(path + "after"));
-  expect(checks().slice(before)).toEqual([{ action: "checkClaudeLogin", cloud: true, machine: "vm_b" }]);
-  await act(async () =>
-    rendered.provider.setModels({
-      ...models,
-      cloudClaudeLogin: { phase: "idle", error: null, machine: "vm_b" },
-    }),
-  );
-  expect(connect()?.disabled).toBe(false);
-});
-
 test("Cloud Models can turn a saved setup token off and back on", async () => {
   const rendered = await render(mockModels.claudeTokenOnly);
   const row = () => card(rendered).querySelector('[data-connection="claude-token"]')!;
@@ -293,10 +241,9 @@ test("Cloud Models can turn a saved setup token off and back on", async () => {
 test("Claude and Codex picker links open their Cloud forms and a new open value reopens the form", async () => {
   const rendered = await render(mockModels.empty, "/settings/models?provider=claude&open=1");
   expect(panel()?.dataset.modelsDialog).toBe("claude");
-  const cancel = [...panel()!.querySelectorAll("button")].find(
-    (button) => button.getAttribute("aria-keyshortcuts") === "Escape" && button.textContent?.includes("Cancel"),
-  )!;
-  await click(cancel);
+  // Cloud's Claude form is the setup token form (no browser sign-in on a machine).
+  expect(panel()?.querySelector("[data-models-claude-token]")).not.toBeNull();
+  await click(panel()!.querySelector(".models-dialog-close")!);
   expect(panel() === null).toBe(true);
   await settle();
   expect(document.activeElement).toBe(card(rendered).querySelector("[data-models-add]"));
@@ -401,21 +348,6 @@ test("Add a connection still opens the requested form after Claude is already co
   await click(card(rendered).querySelector("button[data-models-add]")!);
   await click(document.querySelector('[data-models-choice="google"]')!);
   expect(panel()?.dataset.modelsDialog).toBe("google");
-});
-
-test("the CLI can open Claude setup for its exact new machine name", async () => {
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_a", machineName: "A" } },
-    "/settings/models?provider=claude&machineName=New%20Claude&open=cli",
-  );
-  const submit = panel()?.querySelector<HTMLButtonElement>('button[type="submit"]');
-  expect(submit?.disabled).toBe(false);
-  await click(submit!);
-  expect(rendered.provider.modelRuns).toContainEqual({
-    action: "connectClaude",
-    cloud: true,
-    machineName: "New Claude",
-  });
 });
 
 test("Cloud Connect Claude opens the provider dialog and can cancel a setup token run", async () => {
@@ -528,115 +460,23 @@ test.each([true, false])(
   },
 );
 
-test("a rejected Claude token can recover on an already signed-in target", async () => {
+test.each([
+  ["a rejected token's recovery", "/settings/models?provider=claude&machine=vm_b&recoverySession=chat-b&open=recovery"],
+  ["a machine and environment", "/settings/models?provider=claude&machine=vm_b&environment=env_b&open=retry"],
+  ["the CLI's new machine name", "/settings/models?provider=claude&machineName=New%20Claude&open=cli"],
+] as const)("Cloud Claude setup for %s is the setup token form", async (_name, path) => {
+  // A leftover browser sign-in on another machine, from an older build, holds nothing back.
   const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_b" } },
-    "/settings/models?provider=claude&machine=vm_b&recoverySession=chat-b&open=recovery",
+    { ...mockModels.empty, cloudClaudeLogin: { machine: "vm_a", phase: "approving", error: null } },
+    path,
   );
-  const submit = panel()?.querySelector<HTMLButtonElement>('button[type="submit"]');
-  expect(submit?.disabled).toBe(false);
-  await click(submit!);
-  expect(rendered.provider.modelRuns).toContainEqual({
-    action: "connectClaude",
-    cloud: true,
-    machine: "vm_b",
-    recoverySession: "chat-b",
-  });
-});
-
-test("a recovery visit cannot submit a code to or close on another chat's sign-in", async () => {
-  const route = (chat: string) => `/settings/models?provider=claude&machine=vm_b&recoverySession=${chat}&open=recovery`;
-  const attempt = { machine: "vm_b", recoverySession: "chat-a", error: null };
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { ...attempt, phase: "code" } },
-    route("chat-a"),
-  );
-  expect(panel()?.querySelector('input[type="password"]')).not.toBeNull();
-
-  await act(async () => rendered.history.push(route("chat-b")));
-  expect(panel()?.textContent).toContain("Another sign-in is in progress.");
-  expect(panel()?.querySelector('input[type="password"]')).toBeNull();
-  expect(panel()?.querySelector('button[type="submit"]')).toBeNull();
-  await fire(panel()!.querySelector("h2")!, "keydown", { key: "Enter" });
-  expect(rendered.provider.modelRuns).toEqual([]);
-
-  await act(async () =>
-    rendered.provider.setModels({
-      ...mockModels.empty,
-      cloudClaudeLogin: { ...attempt, phase: "connected", completion: "a-finished" },
-    }),
-  );
-  const submit = panel()?.querySelector<HTMLButtonElement>('button[type="submit"]');
-  expect(submit?.disabled).toBe(false);
-  await click(submit!);
-  expect(rendered.provider.modelRuns).toContainEqual({
-    action: "connectClaude",
-    cloud: true,
-    machine: "vm_b",
-    recoverySession: "chat-b",
-  });
-});
-
-test("Claude Connect waits for a Cloud approval on another machine", async () => {
-  const attempt = { machine: "vm_a", error: null };
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { ...attempt, phase: "approving" } },
-    "/settings/models?provider=claude&machine=vm_b&open=second",
-  );
-  expect(panel()?.textContent).toContain("Another sign-in is in progress.");
-  expect(panel()?.querySelector('button[type="submit"]')).toBeNull();
-  await fire(panel()!.querySelector("h2")!, "keydown", { key: "Enter" });
-  expect(rendered.provider.modelRuns).toEqual([]);
-
-  await act(async () =>
-    rendered.provider.setModels({ ...mockModels.empty, cloudClaudeLogin: { ...attempt, phase: "connected" } }),
-  );
-  const submit = panel()?.querySelector<HTMLButtonElement>('button[type="submit"]');
-  expect(submit?.disabled).toBe(false);
-  await click(submit!);
-  expect(rendered.provider.modelRuns).toContainEqual({ action: "connectClaude", cloud: true, machine: "vm_b" });
-});
-
-test("the Cloud Claude dialog shows a prep failure for the requested environment and can retry after an update", async () => {
-  const scope = { machine: "vm_b", environment: "env_b" };
-  const rendered = await render(
-    { ...mockModels.empty, cloudClaudeLogin: { ...scope, phase: "failed", error: "machine_start_failed" } },
-    "/settings/models?provider=claude&machine=vm_b&environment=env_b&open=retry",
-  );
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain("Your Cloud machine did not start");
-  await act(async () =>
-    rendered.provider.setModels({
-      ...mockModels.empty,
-      cloudClaudeLogin: { ...scope, phase: "disabled", error: "update_claude" },
-    }),
-  );
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe("Update Claude Code");
-  const submit = panel()?.querySelector<HTMLButtonElement>('button[type="submit"]');
-  expect(submit?.disabled).toBe(false);
-  await click(submit!);
-  expect(rendered.provider.modelRuns).toContainEqual({ action: "connectClaude", cloud: true, ...scope });
-});
-
-test("the Cloud Claude dialog shows a daemon busy refusal and still offers retry", async () => {
-  await render(
-    {
-      ...mockModels.empty,
-      cloudClaudeLogin: { machine: "vm_b", recoverySession: "chat-b", phase: "failed", error: "busy" },
-    },
-    "/settings/models?provider=claude&machine=vm_b&recoverySession=chat-b&open=busy",
-  );
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain("Another sign-in is in progress.");
-  expect(panel()?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
-  expect(panel()?.querySelector('input[type="password"]')).toBeNull();
-});
-
-test("a Claude approval owned by another Settings window blocks Connect until it ends", async () => {
-  const models = { ...mockModels.empty, cloudClaudeApprovalBusy: true };
-  const rendered = await render(models, "/settings/models?provider=claude&machine=vm_b&open=busy");
-  expect(panel()?.textContent).toContain("Another sign-in is in progress.");
-  expect(panel()?.querySelector('button[type="submit"]')).toBeNull();
-  await act(async () => rendered.provider.setModels({ ...models, cloudClaudeApprovalBusy: false }));
-  expect(panel()?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
+  expect(panel()?.querySelector("[data-models-claude-form]")).toBeNull();
+  expect(panel()?.textContent).not.toContain("Another sign-in is in progress.");
+  await click(panel()!.querySelector('[data-models-action="connectClaudeToken"]')!);
+  expect(rendered.provider.modelRuns.filter((run) => run.action !== "checkClaudeLogin")).toEqual([
+    { action: "connectClaudeToken" },
+  ]);
+  expect(rendered.provider.modelRuns.some((run) => run.action === "connectClaude")).toBe(false);
 });
 
 test("Cloud Models can turn on a disabled API key", async () => {

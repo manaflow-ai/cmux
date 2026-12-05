@@ -15,6 +15,14 @@ extension MachineRegistry {
             ?? servers.first { matches([$0.name]) }?.machineID
     }
 
+    /// The Cloud machine an acpmux peer is (the peer's name is the machine's title), or nil: an SSH machine or
+    /// server of that name is not one (``machineID(peer:)`` prefers those).
+    func cloudMachineID(peer: String) -> String? {
+        let wanted = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !wanted.isEmpty, sshMachine(named: [wanted]) == nil else { return nil }
+        return cloud.first { $0.machine.title.lowercased() == wanted }?.machineID
+    }
+
     /// The SSH machine whose host, short host or sidebar name is one of `names` (any case, a
     /// trailing dot ignored), as ``machineName(peer:)`` matches a peer.
     func sshMachine(named names: [String]) -> SSHMachineSession? {

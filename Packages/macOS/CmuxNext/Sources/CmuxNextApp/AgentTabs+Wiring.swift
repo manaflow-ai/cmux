@@ -193,7 +193,13 @@ extension AgentTabStore {
         // that is down runs its header's Reconnect, as `.page`: never a takeover (HQ #4877 G5).
         tabs.machineLink.state = { [weak tabs, weak services] view in
             guard let tabs, let services, let scoped = tabs.views.entries.first(where: { $0.value === view })?.key,
-                  let machine = tabs.remoteMachineID(of: scoped.key, machine: scoped.machine) else { return nil }
+                  let machine = SidebarBridge.paneMachine(remote: tabs.remoteMachineID(of: scoped.key, machine: scoped.machine),
+                                                          session: tabs.session(of: scoped.key, machine: scoped.machine),
+                                                          peer: { services.agentLanes.links($0)?.peer ?? services.agentLanes.lane($0)?.peer },
+                                                          cloudMachine: { services.machines.cloudMachineID(peer: $0) },
+                                                          remembered: { CloudChatMachineMemory.shared.machine(of: $0) },
+                                                          remember: { CloudChatMachineMemory.shared.remember(session: $0, machine: $1) })
+            else { return nil }
             return SidebarBridge.paneLink(machine, in: services.machines)
         }
         tabs.machineLink.events.publish = { [weak services] name, payload in _ = services?.apps.controlRouter?.events.publish(name: name, category: "agent", source: "app", payload: payload) }

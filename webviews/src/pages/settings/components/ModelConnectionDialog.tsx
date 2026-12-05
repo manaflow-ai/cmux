@@ -209,13 +209,12 @@ export function ModelConnectionDialog({
                 )}
               </DialogDescription>
             )}
-            {provider && (
+            {/* Cloud's Claude is a setup token: the token form's own help says what it does, never "Sign in with Claude". */}
+            {provider && !(directClaude && cloud) && (
               <DialogDescription>
                 {t(
                   directClaude
-                    ? cloud
-                      ? "settingsWindow.models.claude.cloudBody"
-                      : "settingsWindow.models.dialog.claude.description"
+                    ? "settingsWindow.models.dialog.claude.description"
                     : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
                       ? "settingsWindow.models.dialog.antigravity.description"
                       : provider.dialog.description,
@@ -278,7 +277,8 @@ export function ModelConnectionDialog({
                 <ConnectionFooter busy={busy} onClose={dismiss} />
               </form>
             ))}
-          {!accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
+          {/* Cloud never signs Claude in through a browser on a machine: its setup token form below. */}
+          {!cloud && !accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
             <ClaudeLoginForm
               models={models}
               cloud={cloud}
