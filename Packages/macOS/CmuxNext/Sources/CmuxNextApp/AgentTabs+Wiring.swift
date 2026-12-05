@@ -196,7 +196,9 @@ extension AgentTabStore {
                   let machine = SidebarBridge.paneMachine(remote: tabs.remoteMachineID(of: scoped.key, machine: scoped.machine),
                                                           session: tabs.session(of: scoped.key, machine: scoped.machine),
                                                           peer: { services.agentLanes.links($0)?.peer ?? services.agentLanes.lane($0)?.peer },
-                                                          cloudMachine: { services.machines.cloudMachineID(peer: $0) })
+                                                          cloudMachine: { services.machines.cloudMachineID(peer: $0) },
+                                                          remembered: { CloudChatMachineMemory.shared.machine(of: $0) },
+                                                          remember: { CloudChatMachineMemory.shared.remember(session: $0, machine: $1) })
             else { return nil }
             return SidebarBridge.paneLink(machine, in: services.machines)
         }
