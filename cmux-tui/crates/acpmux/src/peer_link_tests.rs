@@ -162,7 +162,7 @@ fn a_peer_parked_when_the_daemon_starts_reports_its_next_retry_and_is_parked() {
     assert_eq!(restarted.park_at_start(now), Some(Duration::from_secs(3_000)));
     assert_eq!(restarted.retry_at, Some(now + 3_000_000), "nextRetryAt is reported");
     assert!(restarted.parked(now));
-    assert!(!restarted.parked(day - 1), "under a day down is not parked");
+    assert!(!restarted.parked(day - 1), "down under PARK_AFTER_MS is not parked");
     restarted.opened(now + 1);
     restarted.ready(now + 2);
     assert!(!restarted.parked(now + 3), "a handshake ends the parking");
