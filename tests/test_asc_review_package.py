@@ -418,6 +418,9 @@ class InternalNotesTests(FakeAscCase):
         def body(text: str) -> str:
             text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
             text = text.replace(" A screen recording of the whole flow is attached.", "")
+            # Only the App Store notes say which agent Chief runs (Aziz, 2026-12-05): INTERNAL, with its own
+            # lines, has no room for it under App Store Connect's 4,000 characters. Every other line is the same.
+            text = text.replace(" Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key.", "")
             return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
         self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
 
