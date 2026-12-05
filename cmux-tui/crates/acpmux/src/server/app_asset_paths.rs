@@ -14,6 +14,7 @@ pub(crate) fn asset(path: &str) -> Option<(&str, &'static str)> {
         | "highlight-worker.js"
         | "image-worker.js"
         | "chat-snapshot.js"
+        | "nt-boot.js"
         | "__snapshot/chat.js" => "text/javascript; charset=utf-8",
         _ => {
             let (directory, name) = relative.split_once('/')?;

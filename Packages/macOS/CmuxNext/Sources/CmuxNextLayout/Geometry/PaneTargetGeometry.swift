@@ -162,7 +162,8 @@ public nonisolated struct PaneTargetGeometry: Hashable, Sendable {
             host = CGRect(x: host.minX + verticalWidth, y: host.minY,
                           width: max(0, host.width - verticalWidth), height: host.height)
         }
-        return host
+        func snap(_ value: CGFloat) -> CGFloat { (value * effectiveScale).rounded() / effectiveScale }
+        return CGRect(x: snap(host.minX), y: snap(host.minY), width: max(0, snap(host.width)), height: max(0, snap(host.height)))
     }
 
     /// Computes rects for a single-pane workspace (e.g. `Cmd+N` new workspace or new screen).

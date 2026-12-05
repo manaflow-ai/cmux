@@ -21,7 +21,7 @@ public enum LayoutSizingBatch {
     }
 
     /// Sends `ratios` and `widths` grouped per screen through `EndedValues` (one atomic `set-layout-sizes` batch per screen).
-    static func send(ratios: [SplitRatioChange], widths: [ColumnWidthResize], transaction: LayoutTransactionID?, in model: LayoutModel) {
+    static func send(ratios: [SplitRatioChange], widths: [ColumnResize], transaction: LayoutTransactionID?, in model: LayoutModel) {
         var perScreen: [(screen: ScreenID, values: [DividerDragValue])] = []
         func append(_ value: DividerDragValue, on screenID: ScreenID) {
             if let index = perScreen.firstIndex(where: { $0.screen == screenID }) {

@@ -223,7 +223,8 @@ public final class LayoutModel {
     @ObservationIgnored public var closeFocus = CloseFocusDeferral()
     /// Even ratios and fit-screen widths of landed closes not yet sent; nesting depths while emitting sizing intents.
     @ObservationIgnored var landedCloseSizes = LandedCloseSizes()
-    @ObservationIgnored var closeSizingDepth = 0, splitSizingDepth = 0
+    @ObservationIgnored var closeSizingDepth = 0
+    @ObservationIgnored var splitSizingDepth = 0
     /// Until this uptime, a ratio-only change is an explicit equalize the screens spring (Lawrence 2026-10-16).
     @ObservationIgnored public internal(set) var explicitReflowUntil: TimeInterval = 0
     static let explicitReflowWindow: TimeInterval = 0.6

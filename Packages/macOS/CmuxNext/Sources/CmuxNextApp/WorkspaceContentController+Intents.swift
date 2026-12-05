@@ -81,8 +81,10 @@ extension WorkspaceContentController {
             // A split stays in its column: never a new column, never a scroll.
             switch services.splitRoom(for: model, edge: axis == .horizontal ? .right : .bottom) {
             case .split:
-                let plan = LayoutSizingCoordinator.atomicSplitPlan(pane: pane, axis: axis, daemon: daemon, layoutModel: layoutModel), store = daemon.store
-                spawnPane("split", then: plan.legacy.isEmpty ? nil : { [layoutModel] in layoutModel.applySplitSizing(plan.legacy) }) { try await $0.split(try await store.daemonTarget(handle), direction: direction, options: SpawnOptions(cwd: cwd, size: splitSize, workspace: key, sizing: plan.policy)) }
+                let (policy, legacy) = LayoutSizingCoordinator.atomicSplitPlan(pane: pane, axis: axis, daemon: daemon, layoutModel: layoutModel)
+                let store = daemon.store, options = SpawnOptions(cwd: cwd, size: splitSize, workspace: key, sizing: policy)
+                let applyLegacy: (@MainActor () -> Void)? = legacy.isEmpty ? nil : { [layoutModel] in layoutModel.applySplitSizing(legacy) }
+                spawnPane("split", then: applyLegacy) { try await $0.split(try await store.daemonTarget(handle), direction: direction, options: options) }
             case .newColumn:
                 services.registry.refuse(RefusalStrings.columnTooNarrowToSplit)
             case .refused(let reason):

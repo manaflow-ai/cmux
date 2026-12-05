@@ -80,7 +80,7 @@ final class NewTabInputCoordinator {
             if incoming != nil { return true }
             guard let pane, pane.view.window === window, !pane.view.isHiddenOrHasHiddenAncestor else { return false }
             guard let key = pane.currentTabKey else { return !shown || pane.stripModel.selectedID.map { pane.services.agentTabs.isNewTabPage($0.rawValue) } == true } // or its page waits for its frame (`PaneController.apply`)
-            if opened.contains(key) { return !shown } // the tab of the key, by each id that it had in this hold
+            if opened.contains(key) { return !shown || pane.stripModel.selectedID.map { !opened.contains($0.rawValue) && (pane.services.agentTabs.isNewTabPage($0.rawValue) || LocalPageTab.page(of: $0.rawValue) == .nativeNewTab) } == true } // the tab of the key, by each id that it had in this hold (or its new tab waits for its frame)
             return pane.services.agentTabs.isNewTabPage(key) || LocalPageTab.page(of: key) == .nativeNewTab
         }
     }
@@ -125,7 +125,7 @@ final class NewTabInputCoordinator {
             // The native page (tabs.nativeNewTabPage): its field, once the page is in the pane.
             if let pane, let window, let key = pane.currentTabKey, LocalPageTab.page(of: key) == .nativeNewTab {
                 guard let field = NativeNewTabHostingView.shown(in: pane.view)?.fieldView, field.window === window else { return false }
-                return window.firstResponder === field || FocusRoute(.person, "the new tab the person opened: its field").moveKeyboard(in: window, to: field)
+                return field.holdsKeyboard || FocusRoute(.person, "the new tab the person opened: its field").moveKeyboard(in: window, to: field)
             }
             guard let pane, let window, let key = pane.currentTabKey, pane.services.agentTabs.isNewTabPage(key),
                   let view = pane.services.agentTabs.existingView(key), view.window === window,
@@ -303,7 +303,7 @@ final class NewTabInputCoordinator {
     }
 
     /// The New Tab page `tab` this hold opened closed before the daemon made it: its held keys go with it.
-    func drop(tab: String, in window: NSWindow?) { if let window, let entry = entry(for: window), (entry.pane?.currentTabKey ?? entry.pane?.stripModel.selectedID?.rawValue) == tab { entry.buffer.discard(); release(entry, why: "closed before created") } }
+    func drop(tab: String, in window: NSWindow?) { if let window, let entry = entry(for: window), entry.pane?.currentTabKey == tab || entry.pane?.stripModel.selectedID?.rawValue == tab { entry.buffer.discard(); release(entry, why: "closed before created") } }
 
     /// The opening failed: the hold ends with no field ready (see the class comment).
     func cancel(in window: NSWindow?) { if let window { release(in: window, why: "open failed") } }
@@ -315,6 +315,7 @@ final class NewTabInputCoordinator {
         // and they go on first (Cmd-W of a page that never took the keyboard: they are dropped, as at every end).
         if let window, let entry = entry(for: window), !entry.buffer.replaying,
            KeyRouter.isChord(event.modifierFlags), entry.buffer.hasPending {
+            if preservesNewTabHold(for: event, in: window, keyWindow: keyWindow) { return false }
             release(entry, why: "chord")
             return false
         }
@@ -350,7 +351,7 @@ final class NewTabInputCoordinator {
     }
 
     func flush(in window: NSWindow?) {
-        guard let window, let entry = entry(for: window) else { return }
+        guard let window, let entry = entry(for: window), !entry.buffer.draining, !entry.buffer.replaying else { return }
         if entry.buffer.drain() {
             note("drained to field", entry)
             entry.deadline?.cancel()

@@ -530,10 +530,11 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// The pane shows this parked tab again: it takes the host view.
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        guard let tab, window != nil, !CEFHiddenDiscipline.isHidden(self) else { return }
+        guard !CEFHiddenDiscipline.isHidden(self) else { return }
+        CEFHiddenDiscipline.flushContainer(self)
+        guard let tab, window != nil else { return }
         refreshSyncedDrag()
         tab.pageThemeDidChange()
-        CEFHiddenDiscipline.flushContainer(self)
         tab.contentDidAppear(in: self)
         resumePageHold()
     }

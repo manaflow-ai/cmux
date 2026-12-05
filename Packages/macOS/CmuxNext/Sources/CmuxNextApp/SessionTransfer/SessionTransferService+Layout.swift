@@ -68,7 +68,7 @@ extension SessionTransferService {
     }
 
     nonisolated static func spawnOptions(_ item: SessionTransferItem, size: CellSize? = nil) -> SpawnOptions {
-        SpawnOptions(cwd: item.cwd, command: item.command, name: item.title.isEmpty ? nil : item.title, size: size)
+        SpawnOptions(cwd: item.cwd, size: size, command: item.command, name: item.title.isEmpty ? nil : item.title)
     }
 
     /// The screen of `workspace` showing `surface`, and that surface's pane.

@@ -132,10 +132,12 @@ struct WorkspaceSpawnZoomFrameTests {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.closeAfterTest() }
+        let hostContainer = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        window.contentView = hostContainer
 
         let paneView = PaneContentView(stripModel: TabStripModel())
         paneView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        window.contentView = paneView
+        hostContainer.addSubview(paneView)
         paneView.layoutSubtreeIfNeeded()
 
         // 1. Fresh install: prepareForReveal must precede addSubview / viewDidMoveToWindow.

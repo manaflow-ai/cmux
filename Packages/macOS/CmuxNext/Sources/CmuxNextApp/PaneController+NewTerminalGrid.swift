@@ -32,13 +32,13 @@ func paneTargetTerminalChrome(_ pane: PaneController, addingTab: Bool = true) ->
 func paneTargetTerminalContentSize(_ pane: PaneController, addingTab: Bool = true) -> CGSize? {
     let chrome = paneTargetTerminalChrome(pane, addingTab: addingTab)
     if pane.view.bounds.width >= 1, pane.view.bounds.height >= 1 { return PaneTargetGeometry.contentHostRect(in: pane.view.bounds, chrome: chrome, chromeMetrics: .current, scale: pane.view.targetBackingScale).size }
-    return pane.workspace.flatMap { workspaceTargetGeometry($0)?.rects(for: pane.layoutPaneID, in: $0.layoutModel.activeScreen.layout, workspaceID: $0.workspace.id, chrome: chrome)?.contentHost.size }
+    return pane.workspace.flatMap { ws in ws.layoutModel.activeScreen.flatMap { workspaceTargetGeometry(ws)?.rects(for: pane.layoutPaneID, in: $0.layout, workspaceID: ws.workspace.id, chrome: chrome)?.contentHost.size } }
 }
 
 func paneProjectedSplitTerminalSize(_ pane: PaneController, axis: SplitAxis, ratio: Double = 0.5, insertFirst: Bool = false) -> CellSize? {
-    guard let ws = pane.workspace else { return pane.newTerminalSize }
+    guard let ws = pane.workspace, let layout = ws.layoutModel.activeScreen?.layout else { return pane.newTerminalSize }
     let chrome = PaneTargetGeometry.PaneChrome.terminal(barOnBottom: pane.view.barPosition == .bottom, verticalTabWidth: pane.view.reservedVerticalTabWidth)
-    return TargetTerminalSizing.splitCellSize(solver: workspaceTargetGeometry(ws), splitting: pane.layoutPaneID, in: ws.layoutModel.activeScreen.layout, axis: axis, ratio: ratio, insertFirst: insertFirst, evenSizing: ws.layoutModel.splitSizing == .even, workspaceID: ws.workspace.id, chrome: chrome) { servicesCellSize(pane.services, hostSize: $0, scale: $1) } ?? pane.newTerminalSize
+    return TargetTerminalSizing.splitCellSize(solver: workspaceTargetGeometry(ws), splitting: pane.layoutPaneID, in: layout, axis: axis, ratio: ratio, insertFirst: insertFirst, evenSizing: ws.layoutModel.splitSizing == .even, workspaceID: ws.workspace.id, chrome: chrome) { servicesCellSize(pane.services, hostSize: $0, scale: $1) } ?? pane.newTerminalSize
 }
 
 func paneForkTerminalSize(_ pane: PaneController, destination: TerminalForkPlacement, rowHeight: Int) -> CellSize? {
@@ -53,22 +53,25 @@ func paneForkTerminalSize(_ pane: PaneController, destination: TerminalForkPlace
 
 func workspaceTargetGeometry(_ ws: WorkspaceContentController) -> PaneTargetGeometry? {
     let win = ws.services.windows.controllers.first { $0.content === ws || $0.parked.values.contains { $0 === ws } }
-    let bounds = (win?.root.contentHost.bounds).flatMap { $0.width >= 1 && $0.height >= 1 ? $0 : nil } ?? ws.view.bounds
-    return TargetTerminalSizing.solver(windowBounds: bounds, windowScale: ws.view.window?.backingScaleFactor ?? win?.window?.backingScaleFactor, docks: win?.state.docks ?? WindowDocks(), dockGap: WindowController.multiViewGap, screenCount: max(1, ws.layoutModel.screens.count), style: ws.layoutModel.style)
+    let bounds = (win?.root.contentHost.bounds).flatMap { $0.width >= 1 && $0.height >= 1 ? $0 : nil } ?? ws.layoutView.bounds
+    return TargetTerminalSizing.solver(windowBounds: bounds, windowScale: ws.layoutView.window?.backingScaleFactor ?? win?.window?.backingScaleFactor, docks: win?.state.docks ?? WindowDocks(), dockGap: WindowController.multiViewGap, screenCount: max(1, ws.layoutModel.screens.count), style: ws.layoutModel.style)
 }
 
 func workspaceProjectedSplitTerminalSize(_ ws: WorkspaceContentController, splitting pane: LayoutPaneID, axis: SplitAxis, ratio: Double = 0.5, insertFirst: Bool = false) -> CellSize? {
     if let controller = ws.panes[pane] { return paneProjectedSplitTerminalSize(controller, axis: axis, ratio: ratio, insertFirst: insertFirst) }
+    guard let layout = ws.layoutModel.activeScreen?.layout else { return nil }
     let chrome = PaneTargetGeometry.PaneChrome.terminal(barOnBottom: DesignSettings.shared.tabBarPosition == .bottom)
-    return TargetTerminalSizing.splitCellSize(solver: workspaceTargetGeometry(ws), splitting: pane, in: ws.layoutModel.activeScreen.layout, axis: axis, ratio: ratio, insertFirst: insertFirst, evenSizing: ws.layoutModel.splitSizing == .even, workspaceID: ws.workspace.id, chrome: chrome) { servicesCellSize(ws.services, hostSize: $0, scale: $1) }
+    return TargetTerminalSizing.splitCellSize(solver: workspaceTargetGeometry(ws), splitting: pane, in: layout, axis: axis, ratio: ratio, insertFirst: insertFirst, evenSizing: ws.layoutModel.splitSizing == .even, workspaceID: ws.workspace.id, chrome: chrome) { servicesCellSize(ws.services, hostSize: $0, scale: $1) }
 }
 
 func workspaceProjectedNewColumnTerminalSize(_ ws: WorkspaceContentController, after pane: LayoutPaneID, left: Bool = false, width: Double? = nil, dock: DockColumn? = nil) -> CellSize? {
-    TargetTerminalSizing.newColumnCellSize(solver: workspaceTargetGeometry(ws), in: ws.layoutModel.activeScreen.layout, after: pane, left: left, width: width ?? ws.layoutModel.newColumnWidth(nextTo: pane), dock: dock, workspaceID: ws.workspace.id) { servicesCellSize(ws.services, hostSize: $0, scale: $1) }
+    guard let layout = ws.layoutModel.activeScreen?.layout else { return nil }
+    return TargetTerminalSizing.newColumnCellSize(solver: workspaceTargetGeometry(ws), in: layout, after: pane, left: left, width: width ?? ws.layoutModel.newColumnWidth(nextTo: pane), dock: dock, workspaceID: ws.workspace.id) { servicesCellSize(ws.services, hostSize: $0, scale: $1) }
 }
 
 func workspaceProjectedNewRowTerminalSize(_ ws: WorkspaceContentController, below pane: LayoutPaneID, height: Int? = nil) -> CellSize? {
-    TargetTerminalSizing.newRowCellSize(solver: workspaceTargetGeometry(ws), below: pane, in: ws.layoutModel.activeScreen.layout, heightPermille: height, workspaceID: ws.workspace.id) { servicesCellSize(ws.services, hostSize: $0, scale: $1) }
+    guard let layout = ws.layoutModel.activeScreen?.layout else { return nil }
+    return TargetTerminalSizing.newRowCellSize(solver: workspaceTargetGeometry(ws), below: pane, in: layout, heightPermille: height, workspaceID: ws.workspace.id) { servicesCellSize(ws.services, hostSize: $0, scale: $1) }
 }
 
 func workspaceProjectedNewScreenTerminalSize(_ ws: WorkspaceContentController, nextScreenCount: Int? = nil) -> CellSize? {

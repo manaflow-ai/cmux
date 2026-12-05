@@ -48,6 +48,8 @@ import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure } from "./NewProjectName";
 import { NewProjectUnsupported } from "./newProjectUnsupported";
+import type { NewTabBootPendingSubmit } from "./boot";
+import { activeNewTabBoot, handOffNewTabBoot } from "./bootHandoff";
 import {
   awaitProjectPreview,
   forgetProjectPreview,
@@ -625,6 +627,10 @@ export function NewTabScreen(props: Props) {
   // keeps the screen out of the React Compiler).
   const [readyField, setReadyField] = useState<MarkdownFieldHandle | null>(null);
   const fieldReady = readyField !== null;
+  const suppressAutoFocusOnce = useRef(false);
+  const bootSwapEdited = useRef(false);
+  const [pendingBootSubmit, setPendingBootSubmit] = useState<NewTabBootPendingSubmit | null>(null);
+  const bootActionsRef = useRef({ edit: (_value: string) => {}, touch: () => {} });
   const fieldElement = () => field.current?.element() ?? null;
   const fieldText = useCallback(
     () =>
@@ -1757,6 +1763,41 @@ export function NewTabScreen(props: Props) {
     else if (at.bottom > inner.bottom) box.scrollTop += (at.bottom - inner.bottom) / zoom;
   }, []);
 
+  // Atomic, IME-safe handoff from prerendered `#nt-boot` into hydrated `MarkdownField` (CMUX-2279).
+  useLayoutEffect(() => {
+    suppressAutoFocusOnce.current = false;
+    if (!readyField) return;
+    const view = readyField.element()?.ownerDocument.defaultView;
+    const boot = activeNewTabBoot(view);
+    if (!boot) return;
+    if (boot.inputReadyToken && boot.inputReadyToken === inputToken) {
+      inputReadyReported.current = inputToken;
+    }
+    return handOffNewTabBoot(
+      readyField,
+      {
+        onBeforeSwap: (_state, plan) => {
+          suppressAutoFocusOnce.current = plan.willFocus;
+          bootSwapEdited.current = false;
+        },
+        onText: (value) => {
+          if (!bootSwapEdited.current) bootActionsRef.current.edit(value);
+        },
+        onTouch: () => bootActionsRef.current.touch(),
+        onSubmit: (pending) => setPendingBootSubmit(pending),
+      },
+      view,
+    );
+  }, [readyField, inputToken]);
+
+  useEffect(() => {
+    if (!pendingBootSubmit) return;
+    const pending = pendingBootSubmit;
+    setPendingBootSubmit(null);
+    if (pending.cmd) askNow.current();
+    else submitNow.current(pending.alt);
+  }, [pendingBootSubmit]);
+
   // MarkdownField owns the contenteditable's sizing and scroll; `.nt-field` gives the geometry.
   // Focus on screen appearance (in the commit, so an adopted spare has focus before the next key) and Cmd-L (FOCUS_LOCATION_EVENT) only, so updates or clicks never move the caret or restart its blink.
   useLayoutEffect(() => {
@@ -1766,9 +1807,19 @@ export function NewTabScreen(props: Props) {
       if (field.current?.plainText().trim()) field.current.selectAll();
       else field.current?.setCaret(0);
     };
-    // Not again once the field has focus: the token changes after readiness, and a second focus selected typed keys, which the next key replaced (Lawrence 2026-11-19, Cmd-N then "hello world 123" left "llo world 123").
-    if (fieldReady && focusOnShow && !field.current?.focused()) focus();
     const view = fieldElement()?.ownerDocument.defaultView;
+    const boot = activeNewTabBoot(view);
+    // One-shot suppression right after boot handoff focused & restored exact caret/selection so the
+    // initial layout pass doesn't run `selectAll()`, while subsequent opens/adoptions still focus.
+    const suppressAutoFocus = suppressAutoFocusOnce.current;
+    suppressAutoFocusOnce.current = false;
+    // Not again once the field has focus or while `#nt-boot` is still active (e.g. deferred during IME
+    // composition): the token changes after readiness, and a second focus selected typed keys, which
+    // the next key replaced (Lawrence 2026-11-19).
+    if (fieldReady && focusOnShow && !boot && !suppressAutoFocus && !field.current?.focused()) focus();
+    if (boot?.inputReadyToken && boot.inputReadyToken === inputToken) {
+      inputReadyReported.current = inputToken;
+    }
     // The app replays keys typed after Cmd-T at this readiness; it waits for page focus or an unfocused page loses them (reportInputReadyWhenFocused).
     let cancelReady = () => {};
     if (fieldReady && inputToken && inputReadyReported.current !== inputToken) {
@@ -3099,6 +3150,7 @@ export function NewTabScreen(props: Props) {
                     setText(value);
                     return;
                   }
+                  bootSwapEdited.current = true;
                   inline.edited(value);
                   edit(value);
                 }}
@@ -3365,6 +3417,7 @@ export function NewTabScreen(props: Props) {
     if (!text.trim()) pickedSkills.current.clear();
     submitNow.current = submit;
     askNow.current = askTyped;
+    bootActionsRef.current = { edit, touch };
     continueAfterSetup.current = continueAfterSetupNow;
     onSetup.current = props.onSetup;
     typeAnywhere.current = typeAnywhereNow;

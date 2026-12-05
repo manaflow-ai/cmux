@@ -1,5 +1,6 @@
 import CmuxNextDesign
 import Foundation
+import WebKit
 
 /// The page's theme (`window.cmuxAcpmuxBridge.applyTheme`, the TypeScript
 /// `AgentSessionTheme`) derived from the Ghostty-based `ThemeTokens`, so the
@@ -138,6 +139,26 @@ enum AgentPaneTheme {
     @MainActor static func pageBackground(_ tokens: ThemeTokens, surface: SurfaceKind,
                                           backgrounds: SurfaceBackgrounds = ThemeScope.app.surfaceBackgrounds) -> ThemeRGB {
         WebTheme.pageBackground(tokens, surface: surface, backgrounds: pageBackgrounds(tokens, surface: surface, backgrounds: backgrounds))
+    }
+
+    /// Marker on legacy WebKit document-start theme scripts so ``refreshLegacyDocumentStartTheme``
+    /// replaces only it without disturbing other user scripts on theme or surface changes.
+    static let legacyDocumentStartThemeMarker = "/*cmux-legacy-doc-theme*/"
+
+    /// Installs or replaces the surface-aware document-start theme script on a legacy `WKWebView` so
+    /// first load and reloads never flash an opaque or stale theme.
+    @MainActor static func refreshLegacyDocumentStartTheme(in webView: WKWebView, tokens: ThemeTokens,
+                                                           surface: SurfaceKind, backgrounds: SurfaceBackgrounds) {
+        let controller = webView.configuration.userContentController
+        let source = legacyDocumentStartThemeMarker + webTheme(tokens, surface: surface, backgrounds: backgrounds).applyScript
+        let existing = controller.userScripts
+        if existing.contains(where: { $0.source == source }) { return }
+        let kept = existing.filter { !$0.source.hasPrefix(legacyDocumentStartThemeMarker) }
+        if kept.count != existing.count {
+            controller.removeAllUserScripts()
+            for script in kept { controller.addUserScript(script) }
+        }
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     /// `backgrounds` as the page of `surface` gets them: the New Tab page is clear unless it has its own.

@@ -41,9 +41,9 @@ enum TabGroupMoves {
             return completion(false)
         }
         let target = pane.handle, atomicPolicy = LayoutSizingCoordinator.splitPolicy(daemon: daemon, layoutModel: services.paneController(for: pane)?.workspace?.layoutModel)
-        let sizing: @MainActor () -> Void = atomicPolicy == nil ? services.splitSizing(for: pane, edge: edge, emptying: emptying) : {}
+        let sizing = atomicPolicy == nil ? services.splitSizing(for: pane, edge: edge, emptying: emptying) : nil
         let completion = depart(group, services: services, then: completion)
-        run("move-tab-group-to-split", daemon: daemon, completion: { ok in if ok, atomicPolicy == nil { sizing() }; completion(ok) }) { connection in
+        run("move-tab-group-to-split", daemon: daemon, completion: { ok in if ok { sizing?() }; completion(ok) }) { connection in
             _ = try await connection.moveTabGroupToSplit(group, pane: target, edge: edge, sizing: atomicPolicy, transaction: transaction)
         }
     }

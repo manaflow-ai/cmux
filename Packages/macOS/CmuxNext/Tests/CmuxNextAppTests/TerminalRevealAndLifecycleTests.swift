@@ -22,7 +22,8 @@ struct TerminalRevealAndLifecycleTests {
     @Test func presentationPhaseAndStrictRevealOrdering() throws {
         var tracker = TerminalPresentationTracker()
         #expect(tracker.phase == .detached)
-        #expect(!tracker.beginReveal(targetSize: CGSize(width: 800, height: 500), scale: 2, generation: 1, purged: false))
+        let initialHold = tracker.beginReveal(targetSize: CGSize(width: 800, height: 500), scale: 2, generation: 1, purged: false)
+        #expect(!initialHold)
         tracker.didCommitFrame(size: CGSize(width: 800, height: 500), scale: 2, generation: 1)
         #expect(tracker.phase == .live(committedSize: CGSize(width: 800, height: 500), generation: 1))
         #expect(!tracker.needsRevealRedraw(for: CGSize(width: 800, height: 500), scale: 2))
@@ -31,9 +32,12 @@ struct TerminalRevealAndLifecycleTests {
 
         tracker.didHide(pendingForcedReport: false, resendsGrid: false)
         #expect(tracker.phase == .parked(lastCommittedSize: CGSize(width: 800, height: 500), pendingForcedReport: false, resendsGrid: false))
-        #expect(!tracker.beginReveal(targetSize: CGSize(width: 800, height: 500), scale: 2, generation: 1, purged: false))
-        #expect(tracker.beginReveal(targetSize: CGSize(width: 900, height: 500), scale: 2, generation: 2, purged: false))
-        #expect(tracker.beginReveal(targetSize: CGSize(width: 800, height: 500), scale: 2, generation: 3, purged: true))
+        let unchangedHold = tracker.beginReveal(targetSize: CGSize(width: 800, height: 500), scale: 2, generation: 1, purged: false)
+        #expect(!unchangedHold)
+        let resizedHold = tracker.beginReveal(targetSize: CGSize(width: 900, height: 500), scale: 2, generation: 2, purged: false)
+        #expect(resizedHold)
+        let purgedHold = tracker.beginReveal(targetSize: CGSize(width: 800, height: 500), scale: 2, generation: 3, purged: true)
+        #expect(purgedHold)
 
         let drew = WindowDrawPolicy.drawsWhenOccluded
         WindowDrawPolicy.drawsWhenOccluded = true

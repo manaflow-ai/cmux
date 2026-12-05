@@ -48,7 +48,7 @@ extension AgentPaneRequest {
         case "clientReady": self = .clientReady(flag("ready"))
         case "painted":
             self = .painted(fromKeptTail: flag("fromKeptTail"), settled: flag("settled"), copy: flag("copy"), live: flag("live"),
-                            newTabDrawn: params?["newTabDrawn"] as? Bool)
+                            newTabDrawn: params?["newTabDrawn"] as? Bool, boot: params?["boot"] as? Bool ?? false)
         case "renderFailed": self = .renderFailed
         case "inputEchoed": self = .inputEchoed(at: date("epochMs"))
         case "launchSettle":

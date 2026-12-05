@@ -62,9 +62,8 @@ public enum LayoutSizingCoordinator {
     public static func layoutRevision(forColumn column: CmuxNextLayout.ColumnID, in layoutModel: LayoutModel,
                                       screens: [CmuxNextLayout.ScreenID: CmuxNextDaemon.ScreenID],
                                       workspace: WorkspaceModel) -> UInt64? {
-        layoutModel.screens.first { $0.layout.columns.contains { $0.id == column } }?.id
-            .flatMap { screens[$0] }
-            .flatMap { handle in workspace.screens.first { $0.handle == handle }?.layoutRevision }
+        let screenID = layoutModel.screens.first { $0.layout.columns.contains { $0.id == column } }?.id
+        return screenID.flatMap { screens[$0] }.flatMap { handle in workspace.screens.first { $0.handle == handle }?.layoutRevision }
     }
 
     public static func atomicSplitPlan(pane: CmuxNextLayout.PaneID, axis: SplitAxis, daemon: DaemonService,
