@@ -562,11 +562,28 @@ final class ShellModel {
             }
             // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
             NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
+            // A Mac's sign-in for a page that opens here (`site-data`), asked only after the person
+            // allowed it (the page's alert, or Always Allow for that Mac in Settings → Browser).
+            NativeBrowserTabs.shared.siteData = { macID, tab, url, trigger in
+                await StreamedBrowserDirectory.shared.siteData(macID: macID, tab: tab, url: url, trigger: trigger.rawValue)
+            }
+            NativeBrowserTabs.shared.macHandsSiteData = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macHasSiteDataSwitch = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataSwitchCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macName = { [store] macID in
+                store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac")
+            }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
             NativeBrowserTabs.shared.readMacHTML = nil
+            NativeBrowserTabs.shared.siteData = nil
+            NativeBrowserTabs.shared.macHandsSiteData = { _ in false }
+            NativeBrowserTabs.shared.macHasSiteDataSwitch = { _ in false }
             ChiefComputer.shared.source = nil
             FeedRouting.shared.clearAllNotifications = nil
             FeedRouting.shared.markAllNotificationsRead = nil
@@ -627,6 +644,9 @@ final class ShellModel {
         if let index = workspacesPath.firstIndex(where: { $0.macID == macID }) {
             workspacesPath.removeSubrange(index...)
         }
+        // Its pages' web data on this iPhone (the sign-ins it handed over) and its choice go with it.
+        // task-owner: one removal per removed Mac; nothing waits on it
+        Task { await MacSignIns.shared.forget(macID: macID) }
     }
 
     /// Opens a tapped notification: Chief's reply on Home, an agent's event in

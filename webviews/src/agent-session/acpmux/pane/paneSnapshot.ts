@@ -18,7 +18,7 @@ import {
 } from "../direct";
 import { observeHostTail } from "../tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
-import { postNative } from "../native";
+import { postNative, hasNativeHost } from "../native";
 import { resendToastAvoidance } from "../toastAvoidance";
 import { NativeError } from "../nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../transportErrors";
@@ -136,6 +136,7 @@ import { FALLBACK_LINK_SCHEME, setLinkScheme } from "../links";
 import { lastCodeBlock } from "../conversation/lastCodeBlock";
 import { transcriptSelectionAttachment } from "../transcriptSelection";
 import { setHeaderState } from "../header/headerState";
+import { TERMINAL_SWITCH_ACTION } from "../header/terminalMoveRow";
 import { setTabRow } from "../header/tabRow";
 import {
   draftMessage as subagentDraftMessage,
@@ -197,6 +198,7 @@ import { planBuildTarget } from "../permissions/planBuild";
 import { forkFirstOffer } from "../direct/permissions";
 import { type PaneSurface, readSurface } from "../paneSurface";
 import { designSelectionChips, designSelectionRemovals } from "../designSelection";
+import { receiveViewerAnnotation } from "../annotations/viewerAnnotationBridge";
 import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
@@ -885,6 +887,9 @@ export function paneSnapshotEffect({
       const removals = designSelectionRemovals(selection);
       if (removals.length) composerHandle.current?.detach(removals);
       for (const chip of designSelectionChips(selection)) composerHandle.current?.attach(chip);
+    },
+    annotations(change) {
+      receiveViewerAnnotation(change);
     },
   };
   // In a shared pane document this chat's host events reach its bridge by view (viewBridges.ts);
@@ -1604,6 +1609,19 @@ export function paneSnapshotEffect({
       // A reader scrolled far up keeps the rows in view and the screens under them (direct.ts `shedNewerHeld`).
       client.readerView = () => transcriptInView.current?.();
       client.toastSink = (text, kind) => (kind === "error" ? notices.failed(text) : notices.transient(text));
+      // A chat whose conversation a terminal holds asks the app for it back (direct.ts `takeOver`): the app's
+      // Toggle Terminal and Chat, run from that terminal.
+      // Outside the app no terminal holds one, and acpmux's own take over stays.
+      if (hasNativeHost()) {
+        client.heldTakeBack = (session) =>
+          callNative("action.run", { id: TERMINAL_SWITCH_ACTION, session, mode: "chat" });
+        // A chat that follows a terminal of this app (Claude Code, Codex) takes over the same way: asked at the
+        // take over, as the App walks every machine's agents for the answer.
+        client.terminalRunsHere = () =>
+          callNative("pane.tabState", { terminalSwitch: true }).then(
+            (state) => (state as { terminalRuns?: unknown } | null)?.terminalRuns === true,
+          );
+      }
       connectedClients.connected(client);
       // connect() may deliver its first snapshot before returning; associate it only after the client binding exists (avoids a TDZ read).
       if (snapshotRef.current)
@@ -2808,7 +2826,7 @@ export function paneSnapshotEffect({
         // Switch to another harness's model in a started chat (forkHold.ts, the composer's send with
         // a held pick; the chat menu's Continue In… and `/continue`). Leo 2026-11-11: "if i
         // switch to a different model in a chat, it should just be able to seamlesly within the
-        // same pane do stuff and stop asking so much bullshit ... across any and all conditions of
+        // same pane do stuff and stop asking so much nonsense ... across any and all conditions of
         // workspaces/folders/models/provides/harnesses". acpmux forks the chat onto that harness and
         // model (history by reference, carried with the first prompt); this pane opens the fork in
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
