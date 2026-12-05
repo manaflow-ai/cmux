@@ -78,7 +78,10 @@ export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntran
     add(home, step * 2, { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0)" });
     add(composer, step * 2, composerFrom);
   }
-  return parts;
+  // The first part that moves starts at once: with no part over the composer (the repo tour offer was
+  // the title, gone since Lawrence, 2026-12-04), the composer waited two staggers for nothing.
+  const first = Math.min(...parts.map((part) => part.delay));
+  return parts.map((part) => ({ ...part, delay: part.delay - first }));
 }
 
 /** The chats (by key) whose entrance this document already played: a hero mounted again is at rest. */

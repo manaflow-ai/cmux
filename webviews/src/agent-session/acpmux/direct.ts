@@ -14230,6 +14230,10 @@ export class AcpmuxDirectClient {
     if (!sessionId) throw new Error(translate("error.notOpen"));
     await this.typed("_acpmux/markUnread", { sessionId });
   }
+  /// Tag fork `side` of `chat`: off the lists (cx-jlzsf).
+  async markSide(sessionId: string, chat: string): Promise<void> {
+    await this.request("_acpmux/side", { sessionId, chat });
+  }
   /// Use tools (cx-thur3): toggle tool `id`; the reply's tools replace the chat's.
   async setTool(id: string, enabled: boolean): Promise<ToolApplied> {
     // Held switch: menu is prior chat's.
