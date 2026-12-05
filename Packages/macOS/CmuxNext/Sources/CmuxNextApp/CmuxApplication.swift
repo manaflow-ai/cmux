@@ -77,11 +77,8 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     private(set) var currentEventIsSynthetic = false
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app"); private let wakeSignpost: Void = DisplaySleep.shared.onWake = { WakeFrameSignpost().begin(source: .display) } // switch.wake (idle ledger)
 
-    /// Set once by `AppServices`: a nil-targeted action's target instead of
-    /// the responder chain's (`found`), or nil to keep it. Paste commands
-    /// that no text input of Home takes go to its message box this way
-    /// (`PrimaryInputPasteRoute`), for menus, key equivalents and synthetic
-    /// Cmd+V alike.
+    /// Set once by `AppServices`: a nil-targeted action's target instead of the responder chain's (`found`), or nil to
+    /// keep it, when validated and when sent (Home's `PrimaryInputPasteRoute`, Chromium's Paste and Match Style).
     var actionTargetOverride: ((Selector, AnyObject?) -> AnyObject?)?
 
     @objc(isHandlingSendEvent)
@@ -164,8 +161,12 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
 
     override func target(forAction action: Selector, to target: Any?, from sender: Any?) -> Any? {
         let found = super.target(forAction: action, to: target, from: sender)
-        guard target == nil, let actionTargetOverride else { return found }
-        return actionTargetOverride(action, found as AnyObject?) ?? found
+        return target == nil ? actionTargetOverride?(action, found as AnyObject?) ?? found : found
+    }
+
+    /// Sends a nil-targeted action where it was validated: AppKit's own send skips `target(forAction:)` (macOS 27, ⇧⌘V).
+    override func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool {
+        super.sendAction(action, to: target ?? self.target(forAction: action, to: nil, from: sender), from: sender)
     }
 
     /// An exception AppKit caught on the main thread. With `NSApplicationCrashOnExceptions` AppKit traps

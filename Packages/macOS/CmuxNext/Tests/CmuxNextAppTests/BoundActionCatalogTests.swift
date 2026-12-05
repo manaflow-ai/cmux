@@ -38,6 +38,9 @@ struct BoundActionCatalogTests {
         // Create Team… in the palette (the first-time user walkthrough, 2026-12-01) binds with its Rust row
         // (catalog/account.rs) in the same pull request; the re-pin carries it.
         "accounts.createTeam",
+        // Connected Devices… (the dimensions chip and the tab's right-click, mac-terminal-size-chip) binds with its
+        // Rust row (catalog/terminal.rs, step A); the re-pin carries it.
+        "terminal.connectedDevices",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {
