@@ -414,6 +414,8 @@ impl Hub {
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
                             // A route that never answered ends it at its fifth.
                             tap_hub.end_route_unanswered(&tap_session, &retry);
+                            // Any route that keeps refusing for 90 minutes ends it (`RETRY_WINDOW_MS`).
+                            tap_hub.end_retry_window(&tap_session, &retry);
                             tap_hub.turn_retrying(&tap_session, retry);
                         }
                         return logged;
