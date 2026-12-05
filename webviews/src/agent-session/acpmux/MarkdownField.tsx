@@ -1360,7 +1360,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   // the caret, nothing else: no Markdown blocks, no pictures or files lifted out of it, no chip
                   // under the file size. WebKit hands its event the HTML and files too; Chromium the text only.
                   const words = plainPasteWords(event);
-                  if (words !== undefined) {
+                  // Shell mode takes every paste as the copy exactly (the literal branch below), a plain one too.
+                  if (words !== undefined && !literalNow.current) {
                     const plain = withoutBreakPlaceholders(words);
                     event.preventDefault();
                     if (!beforeInput(editorView, plain, true)) insertPasted(editorView, plain);

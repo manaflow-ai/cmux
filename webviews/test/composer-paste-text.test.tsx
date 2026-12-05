@@ -11,6 +11,7 @@ import type { ComposerEditCommand, ComposerHandle } from "../src/agent-session/a
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import { backspacedAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import { isPasteAsPlainTextKey } from "../src/agent-session/acpmux/composer/plainPaste";
 import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -653,6 +654,16 @@ test("Paste as Plain Text by the key's position (a non-Latin layout) keeps the p
   await plainPasteKey({ key: "м", code: "KeyV" });
   await paste(LOG);
   expect(chips(composer)).toEqual([]);
+});
+
+// On Dvorak the V key's position types K: ⇧⌘K there is its own shortcut, never Paste and Match Style.
+test("⇧⌘K on a layout whose V position types K is not Paste and Match Style", () => {
+  const press = (key: string) => ({ key, code: "KeyV", metaKey: true, shiftKey: true, ctrlKey: false });
+  expect(isPasteAsPlainTextKey(press("k"))).toBe(false);
+  expect(isPasteAsPlainTextKey(press("K"))).toBe(false);
+  expect(isPasteAsPlainTextKey(press("м"))).toBe(true);
+  expect(isPasteAsPlainTextKey(press("◊"))).toBe(true);
+  expect(isPasteAsPlainTextKey({ ...press("v"), code: "KeyK" })).toBe(true);
 });
 
 // Lawrence 2026-12-03: "cmd shift v and cmd option shift V should both be paste as normal text".

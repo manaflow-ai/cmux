@@ -26,8 +26,8 @@ public struct ChromiumPasteAndMatchStyleRoute {
         return ChromiumPasteAndMatchStyleForwarder(responder: responder)
     }
 
-    /// ⇧⌘V or ⌥⇧⌘V that Chromium is about to give a cmux page: the page takes it here, before Chromium, as it takes
-    /// Cmd-V (`CEFRuntime.routeKey`). Given to Chromium, the key reached the page but never the Edit item with the
+    /// ⇧⌘V or ⌥⇧⌘V that Chromium is about to give a cmux page and no app shortcut took: the page takes it here,
+    /// before Chromium (`CEFRuntime.routeKey`). Given to Chromium, the key reached the page but never the Edit item with the
     /// keyboard on the agent chat's transcript (measured on macOS 27), so it pasted nothing there.
     public func takesKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
         guard Self.isKey(event), let responder = window?.firstResponder, let page = Self.cmuxPage(holding: responder) else { return false }
@@ -35,10 +35,12 @@ public struct ChromiumPasteAndMatchStyleRoute {
         return true
     }
 
-    /// ⇧⌘V and ⌥⇧⌘V, by the V key's position too (a non-Latin layout types another letter there).
+    /// ⇧⌘V and ⌥⇧⌘V: the V letter, else the V key's position where the layout types no Latin letter there (a
+    /// non-Latin layout). On Dvorak that position types K: ⇧⌘K is not a paste.
     static func isKey(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && event.modifierFlags.intersection([.command, .shift, .control]) == [.command, .shift]
-            && (event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v")
+        guard event.type == .keyDown, event.modifierFlags.intersection([.command, .shift, .control]) == [.command, .shift] else { return false }
+        let letter = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        return letter == "v" || (event.keyCode == 9 && !(letter.count == 1 && letter.allSatisfy { ("a"..."z").contains($0) }))
     }
 
     /// The cmux page (the agent chat, Home, New Tab) whose Chromium view holds `responder`: it takes the paste with the

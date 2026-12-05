@@ -7,7 +7,7 @@ import type { MadeFile } from "./attachmentIntakeModel";
 import { isLargePaste, PASTE_FILE_CHARS, PASTED_TEXT_NAME, pastedTextAttachment, pastedTextFile } from "../pastedText";
 import { remember } from "./pasteMarks";
 import { isHugePrompt } from "../conversation/promptCollapse";
-import { installPlainPaste, markPlainPaste, plainPasteRunning } from "./plainPaste";
+import { installPlainPaste, plainPasteRunning } from "./plainPaste";
 
 export function usePastedChips(
   attachments: RefObject<ComposerAttachment[]>,
@@ -76,10 +76,6 @@ export function usePastedChips(
     expanding,
     opens,
     pastes,
-    /// Paste as Plain Text is starting: its paste goes in as text.
-    plainPaste() {
-      markPlainPaste(document);
-    },
     /// Makes pasted `text` a chip when it is huge; true when it did. The same block pasted again
     /// while its chip is held does what a click on that chip does (`expand`): its text goes into the
     /// prompt and the chip goes, never a second chip (Leo, 2026-10-28: "double paste of long block

@@ -22,17 +22,22 @@ export const PLAIN_PASTE_MS = 2000;
 
 /// Paste and Match Style's keys: ⇧⌘V and ⌥⇧⌘V. A system menu key equivalent, not an app action:
 /// the bridge sends no keycap for it (shortcuts.ts), and the page sees the key just before the web
-/// view's paste it starts. By the key's position too, so a non-Latin layout (whose V key types
-/// another letter) and Option (which makes the key "◊") count.
+/// view's paste it starts. By the key's position too, but only where the layout types no Latin letter
+/// there: a non-Latin layout, or Option (which makes the key "◊"). On Dvorak that key is K: ⇧⌘K is not a paste.
 export function isPasteAsPlainTextKey(
   event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "shiftKey" | "ctrlKey">,
 ): boolean {
-  return (event.key.toLowerCase() === "v" || event.code === "KeyV") && event.metaKey && event.shiftKey && !event.ctrlKey;
+  return isVKey(event) && event.metaKey && event.shiftKey && !event.ctrlKey;
+}
+
+/// The V key: its letter, else its position when the layout types no Latin letter there.
+function isVKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
+  const key = event.key.toLowerCase();
+  return key === "v" || (event.code === "KeyV" && !/^[a-z]$/.test(key));
 }
 
 /// ⌘V alone: an ordinary paste, which ends a plain one still armed.
-const isPlainPasteKeyOff = (event: KeyboardEvent) =>
-  (event.key.toLowerCase() === "v" || event.code === "KeyV") && event.metaKey && !event.shiftKey && !event.ctrlKey;
+const isPlainPasteKeyOff = (event: KeyboardEvent) => isVKey(event) && event.metaKey && !event.shiftKey && !event.ctrlKey;
 
 type PlainPasteState = {
   /// When the key or the menu last armed a plain paste.

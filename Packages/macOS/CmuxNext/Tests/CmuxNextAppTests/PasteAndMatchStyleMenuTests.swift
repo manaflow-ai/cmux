@@ -159,6 +159,9 @@ import Testing
         #expect(route.takesKey(try #require(press("◊", [.command, .shift, .option])), in: window))
         #expect(!route.takesKey(try #require(press("v", [.command])), in: window))
         #expect(!route.takesKey(try #require(press("V", [.command, .shift, .control])), in: window))
+        // Dvorak: the V key's position types K. ⇧⌘K is its own shortcut, not a paste; a non-Latin letter there is V.
+        #expect(!route.takesKey(try #require(press("K", [.command, .shift])), in: window))
+        #expect(route.takesKey(try #require(press("М", [.command, .shift])), in: window))
         let elsewhere = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         elsewhere.isReleasedWhenClosed = false
         defer { elsewhere.close() }
@@ -166,7 +169,7 @@ import Testing
         elsewhere.contentView = webPage
         #expect(elsewhere.makeFirstResponder(webPage))
         #expect(!route.takesKey(try #require(press("V", [.command, .shift])), in: elsewhere))
-        #expect(chromium.calls.filter { $0.method == "Input.dispatchKeyEvent" }.count == 8)
+        #expect(chromium.calls.filter { $0.method == "Input.dispatchKeyEvent" }.count == 10)
     }
 
     /// The item follows the page view's own validation of Chrome's selector: disabled
