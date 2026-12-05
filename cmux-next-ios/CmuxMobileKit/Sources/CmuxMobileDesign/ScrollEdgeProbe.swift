@@ -8,8 +8,8 @@ import UIKit
 /// a page's back swipe.
 ///
 /// One line per item, `;`-separated fields, every frame in window points:
-/// - `scroll`: each visible scroll view taller than 80 pt: its class, frame, offset, top inset, and
-///   its top edge effect (`hidden`, `style`);
+/// - `scroll`: each visible scroll view taller than 80 pt: its class, frame, offset, top inset,
+///   content height, bottom inset, and its top edge effect (`hidden`, `style`);
 /// - `container`: each `UIScrollEdgeElementContainerInteraction`: its edge, the view it sits on
 ///   (frame, subview count) and the scroll view it serves (index into the `scroll` lines, or `-`);
 /// - `effect`: each view UIKit made for an edge effect (a class whose name has "Pocket" or
@@ -97,6 +97,7 @@ public final class ScrollEdgeProbe: UIView {
                 scrolls.append(scroll)
                 let edge = scroll.topEdgeEffect
                 lines.append("scroll \(scrolls.count - 1);\(name);\(rect(frame));y=\(Int(scroll.contentOffset.y));top=\(Int(scroll.adjustedContentInset.top));"
+                    + "h=\(Int(scroll.contentSize.height));bottom=\(Int(scroll.adjustedContentInset.bottom));"
                     + "edge=\(edge.isHidden ? "hidden" : "shown"),\(edge.style == .hard ? "hard" : edge.style == .soft ? "soft" : "automatic")")
             }
             if view is UINavigationBar || view is UIToolbar {
