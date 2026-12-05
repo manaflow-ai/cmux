@@ -13,6 +13,9 @@ import UIKit
 /// - `effect`: each view UIKit made for an edge effect (a class whose name has "Pocket" or
 ///   "EdgeEffect"), with its frame and alpha;
 /// - `bar`: each navigation bar or toolbar on screen.
+///
+/// Increment (VoiceOver's swipe up, `XCUIElement.increment()`) hides every top edge effect on screen;
+/// decrement shows them again.
 public final class ScrollEdgeProbe: UIView {
     public static let enabled = CommandLine.arguments.contains("-cmux-edge-probe")
 
@@ -22,7 +25,9 @@ public final class ScrollEdgeProbe: UIView {
         probe.isAccessibilityElement = true
         probe.accessibilityIdentifier = "edge.probe"
         probe.accessibilityLabel = "Edge probe"
-        probe.accessibilityTraits = .staticText
+        // Adjustable: a UI test's increment hides every top edge effect on screen and decrement shows
+        // them again, so a frame without the edge is taken at the same scroll place.
+        probe.accessibilityTraits = .adjustable
         probe.isUserInteractionEnabled = false
         window.addSubview(probe)
     }
@@ -30,6 +35,25 @@ public final class ScrollEdgeProbe: UIView {
     override public var accessibilityValue: String? {
         get { window.map(Self.report) ?? "" }
         set {}
+    }
+
+    private static let hidden = NSHashTable<UIScrollView>.weakObjects()
+
+    override public func accessibilityIncrement() {
+        guard let window else { return }
+        func walk(_ view: UIView) {
+            if let scroll = view as? UIScrollView, !scroll.topEdgeEffect.isHidden {
+                scroll.topEdgeEffect.isHidden = true
+                Self.hidden.add(scroll)
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(window)
+    }
+
+    override public func accessibilityDecrement() {
+        for scroll in Self.hidden.allObjects { scroll.topEdgeEffect.isHidden = false }
+        Self.hidden.removeAllObjects()
     }
 
     static func report(_ window: UIWindow) -> String {

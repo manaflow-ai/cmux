@@ -43,6 +43,8 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         record(app, a, "chat", towardTop: true)
         if openTab(app, "zsh") {
             pause(2.5)
+            // Scrollback to scroll through: 200 rows at once.
+            run(app, "historywindow 200 1 0", a)
             record(app, a, "terminal", towardTop: true)
         }
         if openTab(app, "Swift") {
@@ -87,23 +89,73 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
 
     // MARK: One screen's record
 
-    /// Its frame as opened, then three frames mid-content 40 pt apart, each with the edge probe's
-    /// report and the bar's bottom. `towardTop`: the screen opens at its end (a chat), so the drags
-    /// pull the content down toward its top.
+    /// Its frame as opened, then three places mid-content 40 pt apart. At each, a frame with the
+    /// screen's top edge effects and one without (the probe hides them, and shows them again), each
+    /// with the edge probe's report and the bar's bottom. `towardTop`: the screen opens at its end (a
+    /// chat), so the drags pull the content down toward its top.
     @MainActor
     private func record(_ app: XCUIApplication, _ a: String, _ screen: String, towardTop: Bool) {
         let name = "\(a)-\(screen)"
         save(app, "\(name)-0-open")
         let sign: CGFloat = towardTop ? 1 : -1
-        drag(app, by: sign * app.frame.height * 0.4)
-        pause(1.2)
-        save(app, "\(name)-1-mid")
-        drag(app, by: sign * 40)
-        pause(1.2)
-        save(app, "\(name)-2-mid")
-        drag(app, by: sign * 40)
-        pause(1.2)
-        save(app, "\(name)-3-mid")
+        var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
+        for k in 1...3 {
+            drag(app, by: sign * (k == 1 ? app.frame.height * 0.4 : 40))
+            pause(1.2)
+            let shown = save(app, "\(name)-\(k)-mid")
+            let probe = app.descendants(matching: .any)["edge.probe"]
+            guard probe.exists else { continue }
+            probe.increment()
+            pause(0.8)
+            let hidden = save(app, "\(name)-\(k)-hidden", probe: false)
+            probe.decrement()
+            pause(0.8)
+            pairs.append((shown, hidden))
+        }
+        guard !pairs.isEmpty else { return }
+        let profile = EdgeProfile(pairs: pairs, points: app.frame.size)
+        let bar = barFrame(app)
+        let line = profile.summary(barBottom: bar?.maxY)
+        print("CMUX_EDGE_PROFILE \(name) \(line)")
+        let text = XCTAttachment(string: line)
+        text.name = "profile-\(name).txt"
+        text.lifetime = .keepAlways
+        add(text)
+    }
+
+    /// The top bar's frame: the navigation bar, or the row of TabsKit's top bar (its Tabs button).
+    @MainActor
+    private func barFrame(_ app: XCUIApplication) -> CGRect? {
+        let bar = app.navigationBars.firstMatch
+        if bar.exists, bar.frame.minY < app.frame.height * 0.3 { return bar.frame }
+        let tabs = tabsButton(app)
+        if tabs.exists, tabs.frame.minY < app.frame.height * 0.3 { return tabs.frame }
+        return nil
+    }
+
+    /// Types `command` into the terminal's composer and sends it.
+    @MainActor
+    private func run(_ app: XCUIApplication, _ command: String, _ a: String) {
+        let key = app.buttons["terminal.key.keyboard"]
+        guard key.waitForExistence(timeout: 5), !key.frame.isEmpty else {
+            XCTFail("\(a): the terminal's keyboard key\n\(app.debugDescription)")
+            return
+        }
+        key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else {
+            XCTFail("\(a): no keyboard for the terminal")
+            return
+        }
+        app.typeText(command)
+        let send = app.buttons["terminal.composer.send"]
+        if send.waitForExistence(timeout: 3), send.isEnabled {
+            send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            XCTFail("\(a): the composer's send button\n\(app.debugDescription)")
+        }
+        pause(1.5)
+        key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        pause(1.5)
     }
 
     /// A slow drag through the screen's middle that holds before lifting: the content moves with the
@@ -116,13 +168,14 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
                     withVelocity: 500, thenHoldForDuration: 0.5)
     }
 
-    @MainActor
-    private func save(_ app: XCUIApplication, _ name: String) {
+    @MainActor @discardableResult
+    private func save(_ app: XCUIApplication, _ name: String, probe readProbe: Bool = true) -> XCUIScreenshot {
         let screenshot = app.screenshot()
         let image = XCTAttachment(data: screenshot.pngRepresentation, uniformTypeIdentifier: "public.png")
         image.name = "audit-\(name).png"
         image.lifetime = .keepAlways
         add(image)
+        guard readProbe else { return screenshot }
         let probe = app.descendants(matching: .any)["edge.probe"]
         let report = probe.exists ? (probe.value as? String ?? "") : "probe not reachable"
         let tabs = tabsButton(app)
@@ -137,6 +190,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         text.lifetime = .keepAlways
         add(text)
         print("CMUX_EDGE_AUDIT \(name) \(frames.replacingOccurrences(of: "\n", with: " "))")
+        return screenshot
     }
 
     private func rect(_ r: CGRect) -> String {
@@ -194,3 +248,101 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 }
+
+/// How much of the content still shows at each height under the top of the screen, from frames
+/// taken with and without the top edge effect at the same scroll places: per 4 pt band,
+/// sum((d - g)(r - g)) / sum((r - g)^2) in luma, `d` the frame with the edge, `r` without it, `g`
+/// the screen's ground (the most common luma in its middle). 1: the content shows as it is; 0: it
+/// faded into the ground. Pixels that stay put while the content moves (the clock, the bar's
+/// glyphs) are left out: they are the same in both frames.
+struct EdgeProfile {
+    /// (top of the band in points, shown), from the top of the screen down to 240 pt.
+    var bands: [(y: CGFloat, shown: Double?)] = []
+
+    init(pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)], points: CGSize) {
+        let drawn = pairs.map { Luma($0.shown) }
+        let plain = pairs.map { Luma($0.hidden) }
+        guard let first = plain.first, first.width > 0 else { return }
+        let scale = CGFloat(first.width) / max(1, points.width)
+        let ground = first.mode(rows: Int(CGFloat(first.height) * 0.4)..<Int(CGFloat(first.height) * 0.6))
+        let band = 4
+        for top in stride(from: 0, to: 240, by: band) {
+            var numerator = 0.0, denominator = 0.0
+            let rows = Int(CGFloat(top) * scale)..<min(first.height, Int(CGFloat(top + band) * scale))
+            for y in rows {
+                for x in stride(from: 0, to: first.width, by: 2) {
+                    // Still while the content moved 40 pt: chrome, not content.
+                    var low = 255.0, high = 0.0
+                    for r in plain {
+                        let v = r.at(x, y)
+                        low = min(low, v)
+                        high = max(high, v)
+                    }
+                    if plain.count > 1, high - low < 3 { continue }
+                    for (d, r) in zip(drawn, plain) {
+                        let rv = r.at(x, y) - ground, dv = d.at(x, y) - ground
+                        numerator += dv * rv
+                        denominator += rv * rv
+                    }
+                }
+            }
+            let enough = denominator > Double(rows.count * first.width / 2) * 4
+            bands.append((CGFloat(top), enough ? numerator / denominator : nil))
+        }
+    }
+
+    /// Mean shown over [from, to) in points, over the bands that had content.
+    func mean(from: CGFloat, to: CGFloat) -> Double? {
+        let values = bands.filter { $0.y >= from && $0.y + 4 <= to }.compactMap(\.shown)
+        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+    }
+
+    func summary(barBottom: CGFloat?) -> String {
+        func f(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "-" }
+        let bottom = barBottom ?? 0
+        return "bar_bottom=\(Int(bottom)) status=\(f(mean(from: 0, to: 48))) bar=\(f(mean(from: 48, to: max(52, bottom)))) "
+            + "below=\(f(mean(from: bottom + 40, to: bottom + 80))) profile="
+            + bands.map { "\(Int($0.y)):\(f($0.shown))" }.joined(separator: ",")
+    }
+}
+
+/// A screenshot as luma (Rec. 709, 0-255).
+private struct Luma {
+    let values: [Double]
+    let width: Int
+    let height: Int
+
+    init(_ screenshot: XCUIScreenshot) {
+        guard let image = screenshot.image.cgImage else {
+            values = []; width = 0; height = 0
+            return
+        }
+        width = image.width
+        height = image.height
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        data.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                    bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        var out = [Double](repeating: 0, count: width * height)
+        for i in 0..<(width * height) {
+            out[i] = 0.2126 * Double(data[i * 4]) + 0.7152 * Double(data[i * 4 + 1]) + 0.0722 * Double(data[i * 4 + 2])
+        }
+        values = out
+    }
+
+    func at(_ x: Int, _ y: Int) -> Double { values[y * width + x] }
+
+    /// The most common luma (to 4 levels) over `rows`.
+    func mode(rows: Range<Int>) -> Double {
+        var counts = [Int](repeating: 0, count: 64)
+        for y in rows where y < height {
+            for x in stride(from: 0, to: width, by: 3) { counts[min(63, Int(at(x, y)) / 4)] += 1 }
+        }
+        let bucket = counts.indices.max { counts[$0] < counts[$1] } ?? 0
+        return Double(bucket * 4 + 2)
+    }
+}
+
