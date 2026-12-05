@@ -26,6 +26,9 @@
 //! folder, so a move or same-folder fork carries which files the chat works on instead of
 //! learning them again from later prompts. Kept as each turn attaches them ([`keep_prefetched`]);
 //! `_acpmux/info` shows the count only ([`prefetched_shown`]).
+//! Step 20: the first turn a daemon runs of the chat (a move's target, a same-folder fork, a
+//! restart) attaches that set again ([`arrival_set`], `hub/prefetch_arrival.rs`), counted in
+//! `_acpmux/info`'s `manifestArrival` ([`arrival_shown`]): files attached, re-reads saved.
 //!
 //! Off unless [`SWITCH_ENV`] is `1`: then the record is kept and read. Off, nothing is recorded
 //! and every start derives as before; the counter still counts, so the before number is the same
@@ -543,6 +546,43 @@ pub fn prefetched_shown(manifest: Option<&SessionManifest>) -> Option<Value> {
 /// [`prefetched_shown`] with the switch given.
 pub fn prefetched_shown_with(on: bool, manifest: Option<&SessionManifest>) -> Option<Value> {
     on.then(|| serde_json::json!({"recorded": manifest.map_or(0, |m| m.prefetched.len())}))
+}
+
+/// The working set a chat's first turn on this daemon attaches (step 20): its manifest's files
+/// when the switch is on and the manifest holds for `cwd` (a move rebinds it, a same-folder fork
+/// keeps it); none otherwise, so a fork into another folder attaches nothing of its parent's.
+pub fn arrival_set(on: bool, manifest: Option<&SessionManifest>, cwd: &Path) -> Vec<String> {
+    manifest.filter(|m| on && m.folder == cwd).map(|m| m.prefetched.clone()).unwrap_or_default()
+}
+
+static ARRIVAL_ATTACHED: AtomicU64 = AtomicU64::new(0);
+static ARRIVAL_SAVED: AtomicU64 = AtomicU64::new(0);
+
+/// `n` carried files a first turn here attached ([`arrival_set`]).
+pub fn note_arrival_attached(n: usize) {
+    ARRIVAL_ATTACHED.fetch_add(n as u64, Ordering::Relaxed);
+}
+
+/// `n` carried files the turn that attached them did not read again: the re-reads saved.
+pub fn note_arrival_saved(n: usize) {
+    ARRIVAL_SAVED.fetch_add(n as u64, Ordering::Relaxed);
+}
+
+/// This daemon's arrival counts, for `_acpmux/info`'s `manifestArrival` (step 20): carried
+/// working-set files attached at a chat's first turn here, and those not read again. Counts
+/// only, never a path; none while the switch is off.
+pub fn arrival_shown() -> Option<Value> {
+    arrival_shown_with(on())
+}
+
+/// [`arrival_shown`] with the switch given.
+pub fn arrival_shown_with(on: bool) -> Option<Value> {
+    on.then(|| {
+        serde_json::json!({
+            "attached": ARRIVAL_ATTACHED.load(Ordering::Relaxed),
+            "rereadsSaved": ARRIVAL_SAVED.load(Ordering::Relaxed),
+        })
+    })
 }
 
 /// A fork's manifest: its parent's while it works in the same folder; a fork into another

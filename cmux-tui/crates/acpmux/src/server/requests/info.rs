@@ -103,6 +103,11 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         if let Some(set) = crate::session_manifest::prefetched_shown(m.manifest.as_ref()) {
             obj.insert("manifestPrefetch".into(), set);
         }
+        // This daemon's arrival counts (`session_manifest::arrival_shown`): carried files a first
+        // turn here attached and those not read again; counts only, only with the manifest on.
+        if let Some(arrival) = crate::session_manifest::arrival_shown() {
+            obj.insert("manifestArrival".into(), arrival);
+        }
         // This daemon's derive counts (`session_manifest::derives_shown`): counts only, and only
         // with the manifest on, so a move's check can tell the target re-derived nothing.
         if let Some(derives) = crate::session_manifest::derives_shown() {
