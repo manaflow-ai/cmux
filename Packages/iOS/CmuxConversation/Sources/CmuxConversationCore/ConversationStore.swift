@@ -499,9 +499,11 @@ public final class ConversationStore {
             return false
         }
         let incoming = absorbPoll(serverMessage)
-        // A local copy of a message the service already has (a page or an event named it while the
-        // copy was kept aside: a first load, a row carried from another store) is done: one row.
-        if incoming.seq == nil, !incoming.isScheduled, let clientID = incoming.clientMessageID,
+        // A carried copy (``adoptUnsent(_:waiting:)``: waiting or Not Delivered) of a message the
+        // service already has (a page or an event named it first) is done: one row. A new send
+        // (`.sending`) always gets its row.
+        if incoming.seq == nil, !incoming.isScheduled, incoming.delivery?.isWaiting == true || incoming.delivery?.isFailed == true,
+           let clientID = incoming.clientMessageID,
            messages.contains(where: { $0.clientMessageID == clientID && $0.seq != nil && !$0.isScheduled }) {
             sendOutbox?.delivered(clientID: clientID)
             return false
