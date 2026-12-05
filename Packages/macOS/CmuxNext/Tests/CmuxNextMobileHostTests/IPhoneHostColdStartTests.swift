@@ -17,7 +17,8 @@ import Testing
         var cold: IPhoneHostDaemonColdStart
         var connectedSocket: String?
         init(remembered: String, restoringMs: UInt64? = nil) {
-            cold = IPhoneHostDaemonColdStart(firstConnectionPending: true, expectedSocket: remembered, restoringMs: restoringMs)
+            cold = IPhoneHostDaemonColdStart(firstConnectionPending: true, expectedSocket: remembered, restoringMs: restoringMs,
+                                             connected: false)
         }
         func connect(at socket: String) {
             connectedSocket = socket
@@ -44,13 +45,15 @@ import Testing
     }
 
     @Test func theDaemonLineSaysEachState() throws {
-        func object(_ data: Data) throws -> [String: AnyHashable] {
-            try #require(JSONSerialization.jsonObject(with: data) as? [String: AnyHashable])
+        func object(_ data: Data) throws -> [String: Any] {
+            try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
-        #expect(try object(MobileHostLaunch.daemonLine(.starting)) == ["type": "daemon", "state": "starting"])
-        #expect(try object(MobileHostLaunch.daemonLine(.restoring(waitedMs: 1_200)))
-                == ["type": "daemon", "state": "restoring", "waited_ms": 1_200])
-        #expect(try object(MobileHostLaunch.daemonLine(.ready)) == ["type": "daemon", "state": "ready"])
+        let starting = try object(MobileHostLaunch.daemonLine(.starting))
+        #expect(starting["type"] as? String == "daemon" && starting["state"] as? String == "starting" && starting.count == 2)
+        let restoring = try object(MobileHostLaunch.daemonLine(.restoring(waitedMs: 1_200)))
+        #expect(restoring["state"] as? String == "restoring" && restoring["waited_ms"] as? Int == 1_200)
+        let ready = try object(MobileHostLaunch.daemonLine(.ready))
+        #expect(ready["type"] as? String == "daemon" && ready["state"] as? String == "ready" && ready.count == 2)
         #expect(MobileHostLaunch.daemonLine(.ready).last == 0x0A)
     }
 
@@ -118,7 +121,7 @@ import Testing
         // The first line hostd reads is the daemon's state, before any token: no phone channel opens unknowing.
         #expect(lines()[1].contains("\"state\":\"starting\""))
         daemon.cold = IPhoneHostDaemonColdStart(firstConnectionPending: true, expectedSocket: "/tmp/cmux-tui-501/remembered.sock",
-                                                restoringMs: 5_000)
+                                                restoringMs: 5_000, connected: false)
         await until { lines().contains { $0.contains("\"state\":\"restoring\"") && $0.contains("5000") } }
         // The daemon answers, on another socket: hostd hears ready, then starts again on that socket.
         daemon.connect(at: "/tmp/cmux-tui-501/actual.sock")
