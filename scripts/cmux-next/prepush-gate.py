@@ -205,6 +205,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import locale
 import os
 import platform
 import re
@@ -1401,6 +1402,25 @@ def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str]
     return process.returncode, out + err
 
 
+def run_through_files(args: list[str], data: bytes | str, *, text: bool = False, **kwargs) -> subprocess.CompletedProcess:
+    """subprocess.run(ARGS, input=DATA, capture_output=True, text=TEXT, **KWARGS) with DATA, stdout and stderr in
+    temporary files, never pipes. On a developer machine under heavy load a new pipe can hold only 512 bytes:
+    subprocess.run then blocks for good in its write of DATA while the child blocks in its write of output that
+    nobody reads yet, and a `timeout` in KWARGS never fires. A file never fills, so no write blocks, and the timeout
+    holds. TEXT encodes DATA and decodes the output the way subprocess.run's text mode does."""
+    encoding = locale.getpreferredencoding(False)
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        stdin.write(data.encode(encoding) if text else data)
+        stdin.seek(0)
+        done = subprocess.run(args, stdin=stdin, stdout=stdout, stderr=stderr, **kwargs)
+        stdout.seek(0)
+        stderr.seek(0)
+        out, err = stdout.read(), stderr.read()
+    if text:
+        out, err = (b.decode(encoding).replace("\r\n", "\n").replace("\r", "\n") for b in (out, err))
+    return subprocess.CompletedProcess(args, done.returncode, out, err)
+
+
 def fill(cmd: list[str], tree: Path) -> list[str]:
     tree = absolute(tree)
     return [c.format(root=tree, pkg=tree / PKG, s=tree / SCRIPTS) for c in cmd]
@@ -1645,7 +1665,7 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
         args = [str(binary), "--edition", edition, "--config-path", str(config), "--emit", "stdout"]
         source = (tree / path).read_bytes()
         try:
-            done = subprocess.run(args, cwd=scope, input=source, env=env, capture_output=True, timeout=loaded_timeout(60))
+            done = run_through_files(args, source, cwd=scope, env=env, timeout=loaded_timeout(60))
         except subprocess.TimeoutExpired:
             # It started and did not finish: no verdict on the file, not a pass (no rustfmt at all, below, warns).
             return f"rustfmt gave no verdict: timed out after 60s on {path}"
@@ -3181,7 +3201,7 @@ def yaml_problem(text: str) -> tuple[bool, str | None]:
     if ruby is None:
         return False, None
     try:
-        result = subprocess.run([ruby, "-e", RUBY_YAML_PARSE], input=text, text=True, capture_output=True, timeout=loaded_timeout(30))
+        result = run_through_files([ruby, "-e", RUBY_YAML_PARSE], text, text=True, timeout=loaded_timeout(30))
     except (OSError, subprocess.SubprocessError):
         return False, None
     if result.returncode == 0:
@@ -3196,8 +3216,8 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
 
     Its external linters are off (-shellcheck= -pyflakes=): syntax is what keeps GitHub from loading a workflow."""
     try:
-        result = subprocess.run([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
-                                 "-stdin-filename", path, "-"], input=text, text=True, capture_output=True, timeout=loaded_timeout(60))
+        result = run_through_files([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
+                                    "-stdin-filename", path, "-"], text, text=True, timeout=loaded_timeout(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode not in (0, 1):
@@ -4458,8 +4478,8 @@ def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]
     """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
     if not paths:
         return {}
-    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
-                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    proc = run_through_files(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                             "".join(f"{rev}:{p}\n" for p in paths).encode(), timeout=60)
     out, at, found = proc.stdout, 0, {}
     for path in paths:
         end = out.index(b"\n", at)
