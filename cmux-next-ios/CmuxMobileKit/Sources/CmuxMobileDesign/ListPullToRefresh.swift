@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import UIKit
 
 /// Pull to refresh for a list whose screen has the pull-down search drawer
@@ -31,6 +32,13 @@ import UIKit
 /// background somewhere behind the spinner"). One pull starts one refresh: a
 /// refresh that ends while the finger still holds the list shows nothing more
 /// until the finger lifts.
+///
+/// The pull arms with a light impact, as `UIRefreshControl`'s does, and the wheel turns
+/// for at least ``RefreshPacer/minimumVisible`` even when the reload answers at once
+/// (Aziz, 2026-12-04: "all swipe to refreshes should have some debouncing so that
+/// there's some haptic involved. so that the user gets the feeling that something was
+/// attempted"). VoiceOver's three-finger scroll refreshes with no haptic, as the
+/// system's control does (its haptic belongs to the pull).
 @MainActor
 public final class ListPullToRefresh {
     /// Pull past the list's top that starts a refresh.
@@ -60,6 +68,11 @@ public final class ListPullToRefresh {
 
     private weak var scrollView: UIScrollView?
     private let action: () async -> Void
+    private let pacer: RefreshPacer
+    /// Tests: called where the arm haptic plays, instead of playing it.
+    private let armed: (@MainActor () -> Void)?
+    /// Readied as a pull starts, so the arm haptic plays on the frame the pull arms.
+    private var armHaptic: UIImpactFeedbackGenerator?
     private let indicator = ListRefreshIndicator()
     public private(set) var isRefreshing = false
     /// This pull already started its refresh: no ticks and no second refresh until the finger
@@ -67,9 +80,17 @@ public final class ListPullToRefresh {
     /// another one at once, the wheel restarting in place).
     private var awaitsRelease = false
 
-    public init(scrollView: UIScrollView, action: @escaping () async -> Void) {
+    public convenience init(scrollView: UIScrollView, action: @escaping () async -> Void) {
+        self.init(scrollView: scrollView, pacer: RefreshPacer(), armed: nil, action: action)
+    }
+
+    /// `pacer` paces each refresh; `armed`, when given, is called instead of the arm haptic (tests).
+    init(scrollView: UIScrollView, pacer: RefreshPacer, armed: (@MainActor () -> Void)?,
+         action: @escaping () async -> Void) {
         self.scrollView = scrollView
+        self.pacer = pacer
         self.action = action
+        self.armed = armed
         indicator.isHidden = true
         scrollView.insertSubview(indicator, at: 0)
     }
@@ -77,6 +98,17 @@ public final class ListPullToRefresh {
     /// Removes the indicator (the list lost its refresh).
     public func detach() {
         indicator.removeFromSuperview()
+        armHaptic = nil
+    }
+
+    /// The arm haptic: a light impact, the style `UIRefreshControl` plays as its pull arms (its
+    /// content view holds a `UIImpactFeedbackGenerator`, iOS 27). Off with the app's Haptic Feedback
+    /// setting and in Low Power Mode, as every haptic of the app.
+    private func playArmHaptic(_ scrollView: UIScrollView) {
+        if let armed { return armed() }
+        guard CmuxMobileTheme.standard.haptics.isEnabled else { return }
+        (armHaptic ?? UIImpactFeedbackGenerator(style: .light, view: scrollView)).impactOccurred()
+        RefreshLedger.armed()
     }
 
     /// How far the list is pulled past its top, under the bars and the search field
@@ -91,12 +123,20 @@ public final class ListPullToRefresh {
         guard let scrollView else { return }
         let distance = distance(scrollView)
         // A new pull starts once the finger lets go or brings the list back to its top.
-        if !scrollView.isDragging || distance <= 0 { awaitsRelease = false }
+        if !scrollView.isDragging || distance <= 0 {
+            awaitsRelease = false
+            armHaptic = nil
+        }
         if !isRefreshing {
             let pull = Pull(distance: distance)
             let ticks = awaitsRelease ? 0 : pull.ticks
             indicator.showTicks(scrollView.isDragging ? ticks : min(ticks, indicator.shownTicks))
-            if scrollView.isDragging, !awaitsRelease, pull.triggers { begin() }
+            if scrollView.isDragging, !awaitsRelease, ticks > 0, armHaptic == nil, armed == nil,
+               CmuxMobileTheme.standard.haptics.isEnabled {
+                armHaptic = UIImpactFeedbackGenerator(style: .light, view: scrollView)
+                armHaptic?.prepare()
+            }
+            if scrollView.isDragging, !awaitsRelease, pull.triggers { begin(pulled: true) }
         }
         layout(scrollView, distance: distance)
     }
@@ -104,18 +144,23 @@ public final class ListPullToRefresh {
     /// VoiceOver's three-finger scroll down at the top of the list, as `UIRefreshControl` answers it.
     public func accessibilityRefresh() -> Bool {
         guard let scrollView, !isRefreshing, !scrollView.isDragging, distance(scrollView) >= -1 else { return false }
-        begin()
+        begin(pulled: false)
         return true
     }
 
-    private func begin() {
+    /// `pulled`: a finger's pull armed it (the arm haptic plays), not VoiceOver.
+    private func begin(pulled: Bool) {
         guard let scrollView else { return }
         isRefreshing = true
         awaitsRelease = scrollView.isDragging
+        if pulled { playArmHaptic(scrollView) }
+        armHaptic = nil
         indicator.startSpinning()
         layout(scrollView, distance: distance(scrollView))
+        let pacer = pacer
         Task { @MainActor [weak self] in
-            await self?.action()
+            // At least `RefreshPacer.minimumVisible` from here, however soon the reload answers.
+            await pacer.run { await self?.action() }
             self?.end()
         }
     }

@@ -14,9 +14,6 @@ public enum CmuxSpinnerStyle: String, CaseIterable, Sendable, Hashable {
     case spokes
     /// Three dots whose ink rises and falls left to right: no turning at all.
     case dots
-    /// A thin arc over a faint track whose length breathes (the head runs ahead, the tail catches up)
-    /// while the whole turns once per period: a ring in flight.
-    case arc
     /// The cmux chevron's outline, faint, with a bright stroke running round it once per period.
     case chevron
     /// The spinner before the roles: a 72% arc of one length turning once per period.
@@ -42,14 +39,14 @@ public enum CmuxSpinnerStyle: String, CaseIterable, Sendable, Hashable {
         switch self {
         case .spokes: "Spokes"
         case .dots: "Dots"
-        case .arc: "Arc"
         case .chevron: "Chevron (cmux)"
         case .classic: "Classic (before)"
         }
     }
 
     /// The style a role draws: `ui.spinner`'s style when it names one, else the role's own switch's,
-    /// else the role's standard. Nil, `auto` or an unknown value falls through.
+    /// else the role's standard. Nil, `auto` or an unknown value falls through, so a value an earlier
+    /// build stored for a style that is gone (`arc`, removed 2026-12-04) draws the role's standard.
     public static func resolve(role: CmuxSpinnerRole, everywhere: String?, roleValue: String?) -> CmuxSpinnerStyle {
         everywhere.flatMap(CmuxSpinnerStyle.init(rawValue:))
             ?? roleValue.flatMap(CmuxSpinnerStyle.init(rawValue:))
@@ -79,15 +76,13 @@ public enum CmuxSpinnerRole: String, CaseIterable, Sendable, Hashable {
     /// Reaching the Mac or a machine: attaching a terminal, connecting a workspace, reconnecting.
     case connecting
 
-    /// The role's style. On the phone:
-    /// - page and inline: spokes. Mail, App Store, Settings and Files show the system's spoked
-    ///   indicator for a screen loading and beside a row's words ("Checking for Update…"); SwiftUI's
-    ///   `ProgressView()` is the same on iOS.
-    /// - button: the arc. The App Store's Get button and Apple Pay's Pay button turn into a ring while
-    ///   they work; one stroke stays legible on a filled capsule at 14 pt, where eight spokes smear.
+    /// The role's style. On the phone, spokes everywhere but an agent at work (Aziz, 2026-12-04, of
+    /// the I32 placements: the arc is "too heavy"; spokes and dots stay):
+    /// - page, inline, button and connecting: spokes. Mail, App Store, Settings and Files show the
+    ///   system's spoked indicator for a screen loading and beside a row's words ("Checking for
+    ///   Update…"); SwiftUI's `ProgressView()` is the same on iOS, and a `UIButton` whose
+    ///   configuration `showsActivityIndicator` draws it in place of its label.
     /// - thinking: dots. Messages' typing bubble; the Chief's own typing dots are the same family.
-    /// - connecting: the arc. AirDrop rings the person it is reaching, and a Watch or AirPods pairing
-    ///   draws a ring: a ring reads as a link in flight, not a page on its way.
     ///
     /// On the Mac every role is the classic arc (CmuxNextDesign's StatusIndicatorLayer).
     public var standard: CmuxSpinnerStyle {
@@ -95,8 +90,7 @@ public enum CmuxSpinnerRole: String, CaseIterable, Sendable, Hashable {
         .classic
         #else
         switch self {
-        case .page, .inline: .spokes
-        case .button, .connecting: .arc
+        case .page, .inline, .button, .connecting: .spokes
         case .thinking: .dots
         }
         #endif

@@ -12,7 +12,8 @@ public enum TransportKind: String, CaseIterable, Codable, Sendable {
     public var displayName: String {
         switch self {
         case .webRTC: "WebRTC"
-        case .wireGuard: "WireGuard"
+        // As Settings > Connection names it (TransportKind.title in CmuxMobileModel).
+        case .wireGuard: "Built-in"
         case .tailnet: "Tailscale"
         }
     }
@@ -48,7 +49,7 @@ public enum VideoMediaState: Equatable, Sendable {
         switch self {
         case .off, .connecting: nil
         case .up(let path, _): "video WebRTC (\(path == .direct ? "direct" : path.shortName))"
-        case .failed: "video in the tunnel"
+        case .failed: "video on the link"
         }
     }
 }

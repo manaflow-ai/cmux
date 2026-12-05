@@ -67,9 +67,28 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     var accountUserIDProvider: (@MainActor () -> String?)?
     private var backgroundObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
+    private var obscuredObservers: [NSObjectProtocol] = []
     /// The app is in the foreground: only then does a shown terminal size
     /// its Mac terminal (PROTOCOL.md, "Terminal size claims").
     private var appActive = UIApplication.shared.applicationState != .background
+    /// The app resigned active in the foreground (the app switcher, Control
+    /// Center, Notification Center, a system alert, Face ID) and did not
+    /// become active again. Only the notifications set it, so a page built
+    /// during launch (inactive for a moment) claims as before.
+    private var resignedActive = false
+    /// A sheet or alert of the shell is over every page (Share, a team's
+    /// invite or appearance, a machine invite); set by the shell.
+    var shellCovered = false {
+        didSet { if shellCovered != oldValue { updateObscured() } }
+    }
+    /// The person is not looking at the app's terminals: the system's UI, the
+    /// app lock or a shell sheet is over the app (`TerminalModel.setAppObscured`).
+    private var appObscured: Bool { resignedActive || shellCovered || NotificationRouter.shared.appLocked }
+    /// Back from the background since the last resign: a tapped notification's
+    /// route may be about to move the phone off the page it left on.
+    private var returnedFromBackground = false
+    /// Bumped by every resign and activation: a stale route settle stops.
+    private var routeSettle = 0
 
     init() {
         backgroundObserver = NotificationCenter.default.addObserver(
@@ -93,6 +112,21 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.setAppActive(true) }
         }
+        // The app switcher, Control Center, Notification Center, a system alert or Face ID over
+        // the app (it stays in the foreground) releases after the leave's delay, like a sheet; the
+        // app lock covers it until unlocked. Becoming active (and unlocked) claims again.
+        let center = NotificationCenter.default
+        obscuredObservers = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setResignedActive(true) }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.becameActive() }
+            },
+            center.addObserver(forName: NotificationRouter.appLockChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateObscured() }
+            },
+        ]
         // A cooled tab's frame in memory is only a still for its next page: it can go. So can
         // every attach started ahead of a page, and none starts for a while.
         MemoryPressure.shared.register(self) { [weak self] in
@@ -133,8 +167,54 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         ahead.letGo { _ in true }
     }
 
+    /// Internal for tests: the resign-active and become-active observers call it.
+    func setResignedActive(_ resigned: Bool) {
+        routeSettle &+= 1
+        resignedActive = resigned
+        updateObscured()
+    }
+
+    /// Active again. Back from the background, a tapped notification's route lands on the main
+    /// actor around now and moves the phone to another page: the page it left on claims nothing
+    /// until no route waits and the turn that opens it has run, or it would resize the Mac's pane
+    /// and give it back a second later (two resizes for nothing). Bounded: 1.5 s at most.
+    func becameActive() {
+        guard returnedFromBackground else { return setResignedActive(false) }
+        returnedFromBackground = false
+        routeSettle &+= 1
+        let generation = routeSettle
+        settleRoute(generation, turns: 2)
+        // An intentional, bounded cap on a route that waits for its Mac (not a synchronization wait).
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, self.routeSettle == generation, self.resignedActive else { return }
+            self.setResignedActive(false)
+        }
+    }
+
+    private func settleRoute(_ generation: Int, turns: Int) {
+        guard routeSettle == generation, resignedActive else { return }
+        if NotificationRouter.shared.pending != nil {
+            // The shell opens it on its change (ShellView); claim after the turn that does.
+            withObservationTracking { _ = NotificationRouter.shared.pending } onChange: { [weak self] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.settleRoute(generation, turns: 1) } }
+            }
+            return
+        }
+        guard turns > 0 else { return setResignedActive(false) }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.settleRoute(generation, turns: turns - 1) }
+        }
+    }
+
+    private func updateObscured() {
+        let obscured = appObscured
+        for host in hosts.values { host.model.setAppObscured(obscured) }
+    }
+
     /// Internal for tests: the background and foreground observers call it.
     func setAppActive(_ active: Bool) {
+        if active, !appActive { returnedFromBackground = true }
         appActive = active
         // In the background no page opens: attaches started ahead go now, not after their grace.
         if !active { ahead.reset() }
@@ -241,6 +321,14 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
     var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
+    #if DEBUG
+    /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
+    var demoLastFrame: UIImage?
+    /// DEBUG (`ws-terminal-states`): the link state every new host holds from its first frame.
+    var demoConnection: TerminalConnectionState?
+    /// DEBUG (`ws-terminal-tabs`): a tab's own link state, over `demoConnection`.
+    var demoConnections: [String: TerminalConnectionState] = [:]
+    #endif
     /// DEBUG mock mode (Settings → Developer → Mock): tabs with no live
     /// session run the scripted mock. Ignored outside DEBUG builds.
     var mockDataEnabled = false
@@ -294,7 +382,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let mock = mockDataEnabled && live == nil && sessionProvider == nil
         let session = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, reviewDemo: mock && reviewDemo,
                                                     macName: macName?(workspace), programName: tab.title,
-                                                    buffersInput: tab.isProvisional)
+                                                    buffersInput: tab.isProvisional,
+                                                    hold: (DaemonTerminalSession.inputHoldLimit, DaemonTerminalSession.inputHoldBytes))
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
         let model = TerminalModel(
             session: session,
@@ -302,13 +391,18 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             title: tab.title
         )
         model.hostMacID = workspace.macID
+        #if DEBUG
+        if let state = demoConnections[tab.id] ?? demoConnection { model.demoConnection(state) }
+        #endif
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
             // The person's Retry: an attach still waiting on a silent link is dropped for a new one.
             (session as? DaemonTerminalSession)?.retryNow()
             self?.liveDataChanged()
         }
-        model.uploader = live == nil ? nil : uploaderProvider?(tab, workspace.macID)
+        // A placeholder's composer sends attachments too: it is the same composer, whole from
+        // the first frame (the upload goes over the Mac's link, as the live page's does).
+        model.uploader = uploaderProvider?(tab, workspace.macID)
         model.voiceSource = voiceSourceProvider?(tab, workspace, model)
         // The page shown already keeps opening links where it did (R1-0 swaps the host in place).
         model.linkOpener = previous?.model.linkOpener
@@ -316,9 +410,18 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: tab.id)
         // What was typed into a tab opened here before its Mac made it (keys, and composer sends,
         // which a waiting session keeps as keys) goes to the Mac's terminal, sent, not put back.
-        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession, waiting.buffersInput {
-            model.sendOnceAttached(waiting.takeBuffered())
-            previous.model.forgetHeldSend()
+        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession {
+            if waiting.buffersInput {
+                model.sendOnceAttached(waiting.takeBuffered())
+                previous.model.forgetHeldSend()
+            } else {
+                // A tab of the Mac's whose page came before its session (a cold launch, the
+                // Mac's tree still coming): its key row and composer took input like a live
+                // page's, and what was typed goes to the Mac's terminal as keys typed while it
+                // attaches do, only within the same hold (never a command long after it was
+                // typed, D5); else the page says "not sent".
+                model.takeOverTyped(from: previous.model)
+            }
         }
         if let previous { model.adoptComposer(from: previous.model) }
         model.restoreDraft(drafts?.text(for: draftKey))
@@ -330,6 +433,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // still of its never-attached surface is a blank page (`TerminalFrameKeep`).
         var frame = key.flatMap { lastFrames.removeValue(forKey: $0) ?? framesBeingWritten[$0] } ?? previous?.model.frameToKeep()
         if frame == nil, let key, let data = frameStore?.load(key) { frame = UIImage(data: data) }
+        #if DEBUG
+        // The terminal state demos (`ws-terminal-states`): the page as a cold launch keeps it.
+        if frame == nil { frame = demoLastFrame }
+        #endif
         model.restoreLastFrame(frame)
         if live != nil, let frameStore, let key {
             // The next cold launch shows what was on screen last (R2-5), not
@@ -342,6 +449,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             }
         }
         model.setAppActive(appActive)
+        model.setAppObscured(appObscured)
         let host = TerminalTabHost(model: model)
         // A cooled tab's reader goes back to their rows (a live host only: a
         // placeholder never draws them and keeps the place for the live one).
@@ -484,7 +592,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             host.model.restartShell = context.restartShell
             host.model.shellEnded = context.shellEnded
         }
-        return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive))
+        return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive,
+                                           isCovered: context.isCovered, isNeighbour: context.isNeighbour))
     }
 
     /// Releases a tab that fell out of the warm set: its Mac attach and its
@@ -876,9 +985,11 @@ struct TerminalTabSlotPage: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
     let isInteractive: Bool
+    var isCovered = false
+    var isNeighbour = false
 
     var body: some View {
-        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive)
+        TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive, isCovered: isCovered, isNeighbour: isNeighbour)
             .id(ObjectIdentifier(slot.host))
     }
 }

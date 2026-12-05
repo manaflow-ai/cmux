@@ -1742,6 +1742,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_archive_inputs.py
 
+      - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_cmux_testflight.py
+
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_yolo.py
@@ -2205,6 +2209,14 @@ jobs:
       - name: Validate registered ios rust merge compile
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_rust_merge_compile.py
+
+      - name: Validate registered ios release stubs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_release_stubs.py
+
+      - name: Validate registered testflight build checkers
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_testflight_build_checkers.py
 
       - name: Validate registered mirror checkout keeps credentials
         if: ${{ !cancelled() && matrix.group == 'ci' }}
