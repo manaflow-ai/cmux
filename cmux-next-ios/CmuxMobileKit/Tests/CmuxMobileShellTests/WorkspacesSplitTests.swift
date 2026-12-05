@@ -132,17 +132,5 @@ import UIKit
         #expect(!tabs.isTabBarHidden, "unfolded, the workspace is beside the list and the bar is back")
         #expect(shell.workspacesPath.count == 1, "the workspace stays open unfolded")
     }
-
-    /// iPhone Duo folding: UIKit collapses the split view before SwiftUI replaces it with the stack,
-    /// and the cover display's floating bar takes the bar buttons of the column the collapse puts
-    /// on top. With a workspace open that is the workspace, never the list: the floating bar took
-    /// the list's three buttons and kept them, empty, under the workspace's composer. With none
-    /// open the list stays on top, as it shows.
-    @Test func aCollapsingSplitKeepsTheOpenWorkspaceOnTop() throws {
-        let shell = makeShell()
-        #expect(WorkspacesScreen.compactColumn(open: nil) == .sidebar)
-        let workspace = try #require(shell.store.workspaces.first)
-        #expect(WorkspacesScreen.compactColumn(open: workspace) == .detail)
-    }
 }
 #endif

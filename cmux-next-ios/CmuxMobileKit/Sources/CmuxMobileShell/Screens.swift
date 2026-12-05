@@ -122,8 +122,7 @@ struct WorkspacesScreen: View {
 
     private var split: some View {
         let open = shell.workspacesPath.last
-        let compactColumn = Binding(get: { Self.compactColumn(open: open) }, set: { _ in })
-        return NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: compactColumn) {
+        return NavigationSplitView(columnVisibility: $columns) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {
                     SidebarToolbarItem(sidebar: shell.sidebar)
@@ -148,6 +147,13 @@ struct WorkspacesScreen: View {
                     .background(theme.colors.bg.color.ignoresSafeArea())
             }
         }
+        // The split is the wide layout's container only; the stack is its compact form. As iPhone
+        // Duo folds, SwiftUI kept updating the split for a moment in the compact width and
+        // collapsed it into a stack of its own, holding the open workspace's page. The real stack,
+        // built in the same pass, could not take that page, and SwiftUI wrote the empty path back:
+        // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
+        // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
+        .environment(\.horizontalSizeClass, .regular)
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.
@@ -182,16 +188,6 @@ struct WorkspacesScreen: View {
         WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                         openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
                         splitDetail: splitDetail)
-    }
-
-    /// The column the split keeps on top when it collapses: the open workspace, else the list.
-    /// It collapses as iPhone Duo folds, before the stack replaces it, and the cover display's
-    /// floating bar takes the top column's bar buttons. With the list on top it took the list's
-    /// three (Teams, the Mac filter, New Workspace) and kept them, empty, under the workspace's
-    /// composer once the stack was in (about 1 fold in 8). The workspace page has none. The
-    /// stack decides what shows after that.
-    static func compactColumn(open: Workspace?) -> NavigationSplitViewColumn {
-        open == nil ? .sidebar : .detail
     }
 
     private static var initialColumns: NavigationSplitViewVisibility {

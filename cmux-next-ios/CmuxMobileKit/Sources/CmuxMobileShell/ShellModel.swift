@@ -92,9 +92,10 @@ final class ShellModel {
         }
     }
     /// The Workspaces tab shows the list beside the open workspace (a regular-width window:
-    /// iPhone Duo's inner display) instead of pushing it over the list. `WorkspacesScreen` sets it
-    /// from its size class. The list stays on screen there, so the tab bar and the drawer pan
-    /// stay too.
+    /// iPhone Duo's inner display) instead of pushing it over the list. `ShellTabs` sets it from
+    /// the layout class, an update after the layout changes. The list stays on screen there, so
+    /// the drawer pan stays too. The tab bar reads the layout itself (``showsTabBar(on:layout:)``),
+    /// in the update that swaps the container.
     var workspacesSplit = false {
         didSet {
             guard workspacesSplit != oldValue else { return }
