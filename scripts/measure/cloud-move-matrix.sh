@@ -121,6 +121,21 @@ for h in ${harness//,/ }; do
   fi
   echo "CMM harness $h installed: $(tail -n 1 "$out/harness-install-$h.log")"
 done
+# Claude Code's model sign-in without a key on the worker: a fleet Mac has no Claude login (baseline run 47499008826:
+# every claude row "Not logged in"), and none may be copied there. A "cmux models" profile runs Claude Code against
+# cmux's model router, its apiKeyHelper the copy's own `cmux auth token`, so the copy's cmux sign-in (the dogfood
+# account, whose team has Claude attached) signs each call. The claude rows run on it; when the add is refused, they
+# run on plain claude and the refusal is in the report.
+claude_profile=()
+if [[ ",$harness," == *",claude,"* ]]; then
+  if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url https://cmux.com/v1/inference \
+      --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
+    claude_profile=(--claude-profile cmm-claude)
+    echo "CMM claude runs on cmux models (profile cmm-claude)"
+  else
+    echo "CMM claude cmux models refused, plain claude: $(tail -n 1 "$out/claude-cmux-models.log")"
+  fi
+fi
 ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-ready.log" >&2 || ready=${PIPESTATUS[0]}
 if [[ -n "$install_fail" ]]; then
   echo "CMM FAIL rig: $install_fail" | tee "$out/run.log"
@@ -130,7 +145,7 @@ elif [[ "$ready" == 2 ]]; then
   status=3
 else
   python3 scripts/measure/cloud-move-matrix.py --app "$app" --control-socket "$("$side" socket "$name")" \
-    --scenario "$scenarios" --harness "$harness" --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
+    --scenario "$scenarios" --harness "$harness" ${claude_profile[@]+"${claude_profile[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then
