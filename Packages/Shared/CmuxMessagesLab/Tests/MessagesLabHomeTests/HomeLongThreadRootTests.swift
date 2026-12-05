@@ -73,6 +73,13 @@ import Testing
         return demo
     }
 
+    /// The long text's blocks measured off main land (`LongTextLayout.measureQueue`), and their publishes run on main
+    /// (`LongTextCenter`: the thread view's copies are drawn again).
+    private func drain(_ r: HomeChatRig) async {
+        LongTextLayout.measureQueue.waitUntilAllOperationsAreFinished()
+        for _ in 0..<4 { await Task.yield(); r.frame() }
+    }
+
     /// The thread view's copy of the root: its canvas and row.
     private func rootCopy(_ demo: MessagesWindowView, root: ID) throws -> (CanvasView, RowSpec) {
         let pair = zip(demo.threadViews, demo.threadSpecs).first { _, spec in
@@ -84,7 +91,9 @@ import Testing
     }
 
     /// The canvas as drawn, at 2x, and its light pixels (my text is white on the blue balloon) per row of points.
-    private func lightRows(_ v: CanvasView) throws -> [Int] {
+    /// `redraw`: draw the canvas now; false: only if it is marked for drawing, as the display cycle does (a canvas
+    /// nothing marked keeps the pixels it drew last).
+    private func lightRows(_ v: CanvasView, redraw: Bool = true) throws -> [Int] {
         let scale: CGFloat = 2, size = v.frame.size
         let w = Int(size.width * scale), h = Int(size.height * scale)
         let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
@@ -93,7 +102,7 @@ import Testing
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: 0, y: size.height)
         ctx.scaleBy(x: 1, y: -1)
-        v.layer.setNeedsDisplay()
+        if redraw { v.layer.setNeedsDisplay() }
         v.layer.displayIfNeeded()
         v.layer.render(in: ctx)
         let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
@@ -121,6 +130,7 @@ import Testing
         let (r, root) = try await rig()
         defer { r.stop() }
         let demo = try openThread(r, root: root)
+        await drain(r)
         let (v, spec) = try rootCopy(demo, root: root)
         try #require(LongTextFold.isFolded(root, layoutOf(spec)), "a 265-line message is folded in the thread view as in the transcript")
         let rows = try lightRows(v)
@@ -146,6 +156,7 @@ import Testing
         LongTextFold.expand(root)
         defer { LongTextFold.collapse(root) }
         let demo = try openThread(r, root: root)
+        await drain(r)
         let (v, spec) = try rootCopy(demo, root: root)
         let layout = layoutOf(spec)
         #expect(!LongTextFold.isFolded(root, layout))
@@ -173,29 +184,30 @@ import Testing
         #expect(bottom <= demo.fieldTop + 0.5, "the newest bubble (\(id)) ends at \(bottom), under the message box (top \(demo.fieldTop))")
     }
 
-    /// The thread opened while the root's scan was still running (`LongTextStore.shared.scanQueue` held; a text past
-    /// `syncBytes` shows a placeholder until its scan lands): its copy drew no text, as the placeholder has none. When
-    /// the scan lands (`LongTextCenter.publish`), the copy draws the root's first and last lines and its band: it is
-    /// derived and drawn again on that event, with no timer.
+    /// The thread opened while the root's scan was still running (its scan held on its own queue,
+    /// `LongTextStore.scanOffMain`: a text whose scan has not landed has a placeholder index): its copy drew no text, as
+    /// the placeholder has none. When the scan lands (`LongTextCenter.publish`), the copy draws the root's first and last
+    /// lines and its band: it is marked and drawn again on that event, with no timer. The copy is drawn at the open (as
+    /// the display cycle draws it) and read after the landing only as the display cycle would draw it again.
     @Test func aRootWhoseScanLandsAfterTheOpenDrawsItsTextThen() async throws {
         let held = DispatchQueue(label: "cmux2276.scan-held")
         held.suspend()
+        let salt = "scan held \(UUID().uuidString) "
         let store = LongTextStore.shared
-        let (sync, queue) = (store.syncBytes, store.scanQueue)
-        store.syncBytes = 1024
-        store.scanQueue = held
+        store.scanOffMain = { $0.contains(salt) ? held : nil }
         var released = false
         defer {
-            store.syncBytes = sync
-            store.scanQueue = queue
+            store.scanOffMain = { _ in nil }
             if !released { held.resume() }
         }
-        let (r, root) = try await rig(salt: "scan held \(UUID().uuidString) ")
+        let (r, root) = try await rig(salt: salt)
         defer { r.stop() }
         let demo = try openThread(r, root: root)
-        let (_, spec0) = try rootCopy(demo, root: root)
-        let layout0 = layoutOf(spec0)
-        try #require(!layout0.index.ready, "the scan is held, so the root is still a placeholder at the open")
+        let (v0, spec0) = try rootCopy(demo, root: root)
+        try #require(!layoutOf(spec0).index.ready, "the scan is held, so the root is still a placeholder at the open")
+        let atOpen = try lightRows(v0)
+        let body0 = RowDraw.bodyRect(spec0)
+        #expect(light(atOpen, body0.minY + Fixture.bubblePadY, body0.maxY - Fixture.bubblePadY) < 40, "a placeholder draws no text")
         held.resume()
         released = true
         await HomeChatRig.until { [spec0] in
@@ -203,11 +215,12 @@ import Testing
             return LongTextStore.shared.layout(t, width: spec0.width, message: p.ref.messageId, markdown: p.markdownFormat).index.ready
         }
         for _ in 0..<4 { r.frame() }
+        await drain(r)
         let (v, spec) = try rootCopy(demo, root: root)
         let layout = layoutOf(spec)
         try #require(layout.index.ready, "the scan landed")
         try #require(LongTextFold.isFolded(root, layout))
-        let rows = try lightRows(v)
+        let rows = try lightRows(v, redraw: false)
         let body = RowDraw.bodyRect(spec)
         let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
         let headEnd = textTop + CGFloat(LongTextFold.headLines) * lh
@@ -358,6 +371,7 @@ import Testing
 
     /// Frames until the tile queue has drawn the transcript's visible tiles (an offscreen window has no display link).
     private func settle(_ r: HomeChatRig) async throws {
+        await drain(r)
         for _ in 0..<12 {
             r.frame()
             // Justification: the tile queue draws off main; a bounded wait lets its tiles land (shots only).

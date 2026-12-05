@@ -3334,8 +3334,6 @@ extension MessagesWindowView {
     /// window position: inside a long row the anchor is a text position (block start byte
     /// and offset), else the first visible row, so corrections move only content outside.
     func applyLongTextHeights(_ lineages: Set<Int>, _ apply: () -> Void) {
-        // cmux (CMUX-2276): after the transcript, the open thread view's copies of these texts (every path below applies).
-        defer { redrawThreadLongText(lineages) }
         guard model.count > 0 else { apply(); return }
         let pinned = store.state.ui.scroll.pinnedToBottom && store.state.atNewest
         let oldOffset = collection.contentOffset.y
@@ -3389,25 +3387,6 @@ extension MessagesWindowView {
         refreshVisibleCells()
         updateThumb()
         CATransaction.commit()
-    }
-}
-
-extension MessagesWindowView {
-    /// cmux (CMUX-2276): the open thread view draws each row once (`RowDraw.drawStatic` into its own canvas), so a long
-    /// text's copy kept what it drew at the open: no text while its scan was still running (a placeholder index draws
-    /// none), and its old line counts and height while its blocks were being measured off main. When a scan or a
-    /// measurement of a text the view shows lands (`LongTextCenter.publish`, here through `applyLongTextHeights`), the
-    /// view derives its rows again and draws them anew: the copy follows the transcript's row.
-    func redrawThreadLongText(_ lineages: Set<Int>) {
-        guard threadOpen, threadClosing == 0, !threadSpecs.isEmpty else { return }
-        let shows = threadSpecs.contains { spec in
-            guard case let .part(p) = spec.kind, case let .text(t, _) = p.part, p.text == nil,
-                  let lin = LongTextStore.shared.lineage(t) else { return false }
-            return lineages.contains(lin)
-        }
-        guard shows else { return }
-        threadForceRebuild = true
-        rebuildThread(store.state, at: clock())
     }
 }
 

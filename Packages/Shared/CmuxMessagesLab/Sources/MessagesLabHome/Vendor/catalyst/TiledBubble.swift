@@ -63,7 +63,10 @@ enum TiledBubble {
     /// cmux (CMUX-2276): a long text row's lines drawn into one context, as its live cell shows them in tiles
     /// (`TiledBody.update`): folded, the first and last 40 lines with the "Show all N lines" band between them;
     /// expanded, every line and the "Show less" band. A copy of the row drawn once (`RowDraw.drawStatic`: the thread
-    /// view's row) drew the balloon only. Only the blocks under the context's clip are measured (on this thread) and drawn.
+    /// view's row) drew the balloon only. Only the blocks under the context's clip are drawn, and nothing is measured
+    /// here (this runs in a canvas's draw, on main): a block not measured yet, or no longer cached, is measured off main
+    /// (`LongTextLayout.measureQueue`) and the layout published (`LongTextCenter`), and the copy is drawn again then
+    /// (`MessagesWindowView.redrawThreadLongText`). As `TiledBody.update`, a block draws only its exact line count.
     static func drawWhole(_ spec: RowSpec, row p: PartRow, body: CGRect, in ctx: CGContext) {
         guard case let .text(t, _) = p.part else { return }
         let layout = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
@@ -83,6 +86,7 @@ enum TiledBubble {
         }
         let shown = ctx.boundingBoxOfClipPath
         let n = linesPerTile
+        var missing: [Int] = []
         for seg in segments where !seg.lines.isEmpty {
             func segLine(_ y: CGFloat) -> Int { CrashGuard.int(floor((y - seg.shift - textTop) / lh), in: CrashGuard.countRange) } // no trap on NaN
             let a = max(seg.lines.lowerBound, segLine(shown.minY - overflow)), b = min(seg.lines.upperBound, segLine(shown.maxY + overflow) + 1)
@@ -93,8 +97,12 @@ enum TiledBubble {
             while blk < layout.blockCount {
                 let first = layout.firstLine(ofBlock: blk)
                 if first >= b { break }
-                let bl = layout.blockLayout(blk)
-                let count = bl.lineCount
+                guard layout.isExact(blk), let bl = layout.cachedBlockLayout(blk) else {
+                    if !missing.contains(blk) { missing.append(blk) }
+                    blk += 1
+                    continue
+                }
+                let count = min(bl.lineCount, layout.lines(ofBlock: blk))
                 for c in 0..<((count + n - 1) / n) {
                     let line = first + c * n
                     guard line + n > a, line < b else { continue }
@@ -106,6 +114,15 @@ enum TiledBubble {
                 blk += 1
             }
             ctx.restoreGState()
+        }
+        if !missing.isEmpty {
+            // Off main: an unmeasured block reports its count (a publish); a measured one evicted from the cache is cached
+            // again, and the publish below draws the copy again with it.
+            LongTextLayout.measureQueue.addOperation { [missing] in
+                guard !layout.retired else { return }
+                for blk in missing { _ = layout.blockLayout(blk) }
+                LongTextCenter.schedule(layout)
+            }
         }
         // The band (it waits for the scan, as the live cell's: its label counts the lines).
         if folded {

@@ -1,16 +1,16 @@
 --- a/Sources/MessagesLabHome/Vendor/catalyst/TiledBubble.swift
 +++ b/Sources/MessagesLabHome/Vendor/catalyst/TiledBubble.swift
-@@ -57,6 +57,62 @@
-                                        y: top + overflow + (Fixture.textBaseline - Fixture.bubblePadY) + CGFloat(j - a) * lh)
-             CTLineDraw(l, ctx)
-             ctx.restoreGState()
-+        }
-+    }
-+
+@@ -60,6 +60,79 @@
+         }
+     }
+ 
 +    /// cmux (CMUX-2276): a long text row's lines drawn into one context, as its live cell shows them in tiles
 +    /// (`TiledBody.update`): folded, the first and last 40 lines with the "Show all N lines" band between them;
 +    /// expanded, every line and the "Show less" band. A copy of the row drawn once (`RowDraw.drawStatic`: the thread
-+    /// view's row) drew the balloon only. Only the blocks under the context's clip are measured (on this thread) and drawn.
++    /// view's row) drew the balloon only. Only the blocks under the context's clip are drawn, and nothing is measured
++    /// here (this runs in a canvas's draw, on main): a block not measured yet, or no longer cached, is measured off main
++    /// (`LongTextLayout.measureQueue`) and the layout published (`LongTextCenter`), and the copy is drawn again then
++    /// (`MessagesWindowView.redrawThreadLongText`). As `TiledBody.update`, a block draws only its exact line count.
 +    static func drawWhole(_ spec: RowSpec, row p: PartRow, body: CGRect, in ctx: CGContext) {
 +        guard case let .text(t, _) = p.part else { return }
 +        let layout = LongTextStore.shared.layout(t, width: spec.width, message: p.ref.messageId, markdown: p.markdownFormat)
@@ -30,6 +30,7 @@
 +        }
 +        let shown = ctx.boundingBoxOfClipPath
 +        let n = linesPerTile
++        var missing: [Int] = []
 +        for seg in segments where !seg.lines.isEmpty {
 +            func segLine(_ y: CGFloat) -> Int { CrashGuard.int(floor((y - seg.shift - textTop) / lh), in: CrashGuard.countRange) } // no trap on NaN
 +            let a = max(seg.lines.lowerBound, segLine(shown.minY - overflow)), b = min(seg.lines.upperBound, segLine(shown.maxY + overflow) + 1)
@@ -40,8 +41,12 @@
 +            while blk < layout.blockCount {
 +                let first = layout.firstLine(ofBlock: blk)
 +                if first >= b { break }
-+                let bl = layout.blockLayout(blk)
-+                let count = bl.lineCount
++                guard layout.isExact(blk), let bl = layout.cachedBlockLayout(blk) else {
++                    if !missing.contains(blk) { missing.append(blk) }
++                    blk += 1
++                    continue
++                }
++                let count = min(bl.lineCount, layout.lines(ofBlock: blk))
 +                for c in 0..<((count + n - 1) / n) {
 +                    let line = first + c * n
 +                    guard line + n > a, line < b else { continue }
@@ -54,16 +59,28 @@
 +            }
 +            ctx.restoreGState()
 +        }
++        if !missing.isEmpty {
++            // Off main: an unmeasured block reports its count (a publish); a measured one evicted from the cache is cached
++            // again, and the publish below draws the copy again with it.
++            LongTextLayout.measureQueue.addOperation { [missing] in
++                guard !layout.retired else { return }
++                for blk in missing { _ = layout.blockLayout(blk) }
++                LongTextCenter.schedule(layout)
++            }
++        }
 +        // The band (it waits for the scan, as the live cell's: its label counts the lines).
 +        if folded {
 +            let r = CGRect(x: body.minX, y: textTop + CGFloat(LongTextFold.headLines) * lh, width: body.width, height: LongTextFold.bandHeight)
 +            TiledBody.drawBand(LongTextFold.label(layout.index.hardLines), outgoing: p.outgoing, in: ctx, at: r.origin)
 +        } else if LongTextFold.isFoldable(layout) {
 +            TiledBody.drawBand(LongTextFold.lessLabel, outgoing: p.outgoing, in: ctx, at: CGPoint(x: body.minX, y: textTop + CGFloat(total) * lh))
-         }
-     }
- 
-@@ -331,10 +387,13 @@
++        }
++    }
++
+     /// The cache key of tile `chunk` of block `b`.
+     static func tileKey(_ layout: LongTextLayout, block b: Int, chunk: Int, outgoing: Bool, scale: CGFloat, palette: Int) -> TileCache.Key {
+         let k = layout.key(b)
+@@ -331,10 +404,13 @@
          }
          guard folded else { bandRect = .zero; return }
          let headH = CGFloat(LongTextFold.headLines) * lh, tailH = CGFloat(LongTextFold.tailLines) * lh
@@ -80,7 +97,7 @@
          bandRect = CGRect(x: body.minX, y: textTop + headH, width: body.width, height: LongTextFold.bandHeight)
          band.frame = bandRect
          drawBand(LongTextFold.label(layout.index.hardLines), p, scale: s)
-@@ -351,24 +410,30 @@
+@@ -351,24 +427,30 @@
      var bandShown: Bool { !band.isHidden && (folded || lessBand) }
      private func drawBand(_ label: String, _ p: PartRow, scale s: CGFloat) {
          bandLabel = label
@@ -118,7 +135,7 @@
      /// Tiles for the viewport plus one screen each way; measurement 3 screens each way.
      func update(_ cell: RowCell) {
          guard let layout, let row, let sv = cell.superview, layout.index.ready, layout.blockCount > 0 else {
-@@ -391,7 +456,7 @@
+@@ -391,7 +473,7 @@
          }
  
          let s = cell.renderScale, palette = Fixture.paletteGeneration
@@ -127,7 +144,7 @@
          if layout.tileHint.map({ $0.outgoing != hint.outgoing || $0.width != hint.width || $0.scale != hint.scale || $0.palette != hint.palette }) ?? true {
              layout.tileHint = hint
          }
-@@ -399,8 +464,8 @@
+@@ -399,8 +481,8 @@
          // the first 40 lines, and the last 40 lines moved up under the band (both clipped).
          var segments: [(lines: Range<Int>, shift: CGFloat, parent: CALayer)] = [(0..<total, 0, container)]
          if folded {
@@ -138,7 +155,7 @@
                          (tailFirst..<total, CGFloat(LongTextFold.headLines - tailFirst) * lh + LongTextFold.bandHeight, tailClip)]
          }
          var wanted: [(TileCache.Key, CGRect, Bool, Int, CALayer)] = []
-@@ -505,15 +570,20 @@
+@@ -505,15 +587,20 @@
      }
  
      private func enqueue(_ k: TileCache.Key, layout: LongTextLayout, block: Int, width: CGFloat, visible: Bool) {

@@ -824,19 +824,15 @@ final class LongTextStore: @unchecked Sendable {
     private var tick = 0
     private var lineageSerial = 0
     static let maxIndexes = 12
-    /// Texts up to this many bytes are scanned on the caller's thread; a larger one shows a placeholder until its scan
-    /// lands (`scanQueue`, then `LongTextCenter.scheduleReplace`). cmux: set on the store, and the queue injectable, so a
-    /// test can hold a scan and check what follows its landing (HomeLongThreadRootTests, CMUX-2276).
-    var syncBytes: Int {
-        get { lock.lock(); defer { lock.unlock() }; return syncLimit }
-        set { lock.lock(); syncLimit = newValue; lock.unlock() }
+    static let syncBytes = 512 << 10
+    /// cmux: the queue a text's scan runs on, off the caller's thread, whatever its size (nil: the rule above, texts past
+    /// `syncBytes` on a global queue). Per text, so a test holds only its own text's scan and other suites in the process
+    /// are untouched (HomeLongThreadRootTests, CMUX-2276).
+    var scanOffMain: (String) -> DispatchQueue? {
+        get { lock.lock(); defer { lock.unlock() }; return scanRoute }
+        set { lock.lock(); scanRoute = newValue; lock.unlock() }
     }
-    var scanQueue: DispatchQueue {
-        get { lock.lock(); defer { lock.unlock() }; return scanner }
-        set { lock.lock(); scanner = newValue; lock.unlock() }
-    }
-    private var syncLimit = 512 << 10
-    private var scanner = DispatchQueue.global(qos: .userInitiated)
+    private var scanRoute: (String) -> DispatchQueue? = { _ in nil }
 
     func size(_ text: String, width: CGFloat) -> CGSize { layout(text, width: width).size }
     /// The row size of a message's long text part: folded (LongTextFold) or full.
@@ -958,7 +954,8 @@ final class LongTextStore: @unchecked Sendable {
             lineageSerial += 1
             let lineage = lineageSerial
             LongTextStats.indexBuilds += 1
-            if p.count <= syncBytes {
+            let held = scanOffMain(t)
+            if held == nil, p.count <= LongTextStore.syncBytes {
                 let i = LongTextIndex.build(t, lineage: lineage)
                 register(i, addr: addr, print: pr, head: hd, replacing: nil)
                 return i
@@ -966,7 +963,7 @@ final class LongTextStore: @unchecked Sendable {
             // Large: a placeholder (estimated height, no tiles) until the scan finishes off main.
             let ph = LongTextIndex.placeholder(t, lineage: lineage)
             register(ph, addr: addr, print: pr, head: hd, replacing: nil)
-            scanQueue.async {
+            (held ?? .global(qos: .userInitiated)).async {
                 let i = LongTextIndex.build(t, lineage: lineage)
                 LongTextCenter.scheduleReplace(lineage: lineage) {
                     self.register(i, addr: addr, print: pr, head: hd, replacing: ph)
