@@ -336,6 +336,8 @@ thread_local! {
     /// the scope ends.
     static LAZY_PENDING: std::cell::RefCell<Vec<Arc<Surface>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// How many [`LazyCreateScope`]s this thread is in.
+    static LAZY_SCOPES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// A line of the lazy-start trace (`CMUX_TUI_LAZY_TRACE`, a file the
@@ -360,6 +362,7 @@ pub(crate) struct LazyCreateScope {
 }
 
 pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope {
+    LAZY_SCOPES.with(|scopes| scopes.set(scopes.get() + 1));
     LazyCreateScope {
         previous: LAZY_CREATE.with(|cell| cell.replace(allow)),
         pending_from: LAZY_PENDING.with(|pending| pending.borrow().len()),
@@ -369,6 +372,7 @@ pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope 
 
 impl Drop for LazyCreateScope {
     fn drop(&mut self) {
+        LAZY_SCOPES.with(|scopes| scopes.set(scopes.get().saturating_sub(1)));
         LAZY_CREATE.with(|cell| cell.set(self.previous));
         let made = LAZY_PENDING.with(|pending| {
             let mut pending = pending.borrow_mut();
@@ -498,12 +502,11 @@ impl Mux {
     ) -> anyhow::Result<Arc<Surface>> {
         eprintln!("cmux-tui: terminal {terminal_hex} found no free PTY: {error:#}");
         let end = crate::terminal_end::respawn_failed_detail(error, true);
-        let surface =
-            self.create_unstarted_terminal(id, opts, tab_id, terminal_hex, workspace_key, Some(end))?;
-        // A create outside a request's lazy scope parks it here; inside one
-        // the scope's end finds it parked.
-        self.finish_lazy_created(&surface);
-        Ok(surface)
+        // Parked when the request's lazy scope ends, after the create bound
+        // its tab (an exit committed before that binding fails the create).
+        // A create outside every scope is parked by its first need
+        // (`wake_lazy_tab`), which parks a pending tab first.
+        self.create_unstarted_terminal(id, opts, tab_id, terminal_hex, workspace_key, Some(end))
     }
 
     #[cfg(unix)]
@@ -566,7 +569,10 @@ impl Mux {
             LazyCreated { incarnation: incarnation.clone(), cwd, parked: false, no_pty_end },
         );
         lazy_trace(|| format!("create: surface {id} terminal {terminal_hex}"));
-        LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
+        // Only a request's scope drains the list ([`LazyCreateScope`]).
+        if LAZY_SCOPES.with(std::cell::Cell::get) > 0 {
+            LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
+        }
         if let Err(error) = self.insert_created_terminal(surface.clone(), workspace_key) {
             self.forget_lazy_created(terminal_hex);
             failed("surface-insert-failed", Some(&incarnation));
@@ -651,6 +657,9 @@ impl Mux {
             || TerminalEnd::launch_failed("not-started-until-shown"),
             |detail| TerminalEnd::host_lost(detail.clone()),
         );
+        if pending.no_pty_end.is_some() {
+            surface.record_unstarted_end(end.clone());
+        }
         if let Err(error) =
             self.persist_terminal_exit(&host.terminal_id, Some(&host.incarnation), &end)
         {

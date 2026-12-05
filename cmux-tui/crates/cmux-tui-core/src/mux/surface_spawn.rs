@@ -164,10 +164,10 @@ impl Mux {
             }
             let spawned = match prelaunched {
                 Some(prelaunched) => Surface::spawn_prelaunched(
-                    prelaunched.into_host().with_tab_id(tab_id),
+                    prelaunched.into_host().with_tab_id(tab_id.clone()),
                     Arc::downgrade(self),
                 ),
-                None => self.spawn_identity(tab_id, incognito).and_then(|identity| {
+                None => self.spawn_identity(tab_id.clone(), incognito).and_then(|identity| {
                     // Reopen Closed of an archived terminal (ARCHIVE-1).
                     let seed = self.terminal_respawns.take_seed(&terminal_hex).unwrap_or_default();
                     let launch = |standby| {
