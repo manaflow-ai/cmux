@@ -39,6 +39,10 @@
 #                        when the tools could not be set up (no verdict).
 #   react-doctor BASE    cmux-next-react-doctor.yml `React Doctor (changed React projects)`, required
 #                        on feat-cmux-next: the gate on the projects BASE..HEAD touches.
+#   static-checks BASE   cmux-next-fast-gates.yml `static checks (changed inputs)`: whole-tree static
+#                        guards whose inputs BASE..HEAD touches (fast_gate_static_checks.py).
+#   compile-rust BASE    cmux-next-fast-gates.yml `compile (changed cmux-tui crates)`: changed-crate
+#                        clippy with --lints-on-changed-lines against BASE.
 #   notices              cmux-next-guards.yml rust-notices-tree's "Generate the Rust notices from
 #                        this tree (as the nightly does)": generate-third-party-notices.sh
 #                        --tui-source tree --write-cargo-trees with CMUX_NOTICES_ALLOW_CARGO=1 (cargo
@@ -52,7 +56,7 @@
 # step: outside one (CMUX_CI_STEP_KEY) the script refuses.
 set -euo pipefail
 usage() {
-  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
+  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | static-checks BASE | compile-rust BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
   exit 2
 }
 if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
@@ -65,14 +69,14 @@ fi
 mode="${1:-}"
 workspace="${2:-}"
 case "$mode" in
-  rust-workspace | swift-portable | clippy-changed | head-check | react-doctor)
+  rust-workspace | swift-portable | clippy-changed | head-check | react-doctor | static-checks | compile-rust)
     [[ $# -eq 2 && "$workspace" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "/$workspace/" != *"/../"* && "/$workspace/" != *"/./"* ]] || usage
     ;;
   sdk-rust | sdk-msrv | cef-shim-cpp | web | notices) [[ $# -eq 1 ]] || usage ;;
   *) usage ;;
 esac
 case "$mode" in
-  clippy-changed | head-check | react-doctor) [[ "$workspace" =~ ^[0-9a-f]{40}$ ]] || usage ;;
+  clippy-changed | head-check | react-doctor | static-checks | compile-rust) [[ "$workspace" =~ ^[0-9a-f]{40}$ ]] || usage ;;
   *) ;;
 esac
 umask 022
@@ -484,6 +488,57 @@ if [[ "$mode" == head-check ]]; then
   if [[ "$first_rc" -ne 0 ]]; then
     first_rc=1  # a compile or lock red, whatever code cargo gave
   fi
+  finish
+fi
+if [[ "$mode" == static-checks ]]; then
+  # cmux-next-fast-gates.yml `static checks (changed inputs)` placed directly on the controller.
+  base="$(required_base "$workspace")" || exit 3
+  echo "base: $base"
+  step "static checks (changed inputs)" python3 -I scripts/ci/fast_gate_static_checks.py --repo "$root" --base "$base" --head HEAD
+  finish
+fi
+if [[ "$mode" == compile-rust ]]; then
+  # cmux-next-fast-gates.yml `compile (changed cmux-tui crates)` placed directly on the controller.
+  base="$(required_base "$workspace")" || exit 3
+  echo "base: $base"
+  compile_rust_inputs=(cmux-tui workers/cmux-vm ghostty-next .cargo/config.toml
+    .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py
+    .github/scripts/test_cmux_tui_clippy_changed.py scripts/ci/feat-parity-check.sh)
+  if changed_inputs="$(git -C "$root" diff --no-renames --name-only "$base" HEAD -- "${compile_rust_inputs[@]}")"       && [[ -z "$changed_inputs" ]]; then
+    echo "No compile-rust input changed since $base; nothing to compile."
+    step_rows+=("compile-rust inputs"$'\t'"pass (none changed)"$'\t'"0")
+    finish
+  fi
+  export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
+  tools="$(mktemp -d)"
+  cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
+  step "ghostty-next" ghostty_next
+  if ! command -v zig >/dev/null 2>&1; then
+    step "zig" ./scripts/install-zig-ci.sh
+  fi
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  step "pinned go" use_pinned_go "$root"
+  [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
+  echo "cargo target: $CARGO_TARGET_DIR"
+  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
+  if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  compile_rust_pass() {
+    local log rc=0
+    log="$(mktemp)"
+    export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+    python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+      echo "compile-rust: a rustc was killed; retrying the remaining units at -j1"
+      rc=0
+      CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines || rc=$?
+    fi
+    rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
+    return "$rc"
+  }
+  step "compile (changed cmux-tui crates)" compile_rust_pass
+  unset CMUX_CLIPPY_BASE_VERDICT
   finish
 fi
 if [[ "$mode" == react-doctor ]]; then
