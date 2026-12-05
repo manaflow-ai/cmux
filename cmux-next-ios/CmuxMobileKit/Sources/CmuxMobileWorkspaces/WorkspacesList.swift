@@ -46,6 +46,9 @@ public struct WorkspacesList: View {
     /// The workspace open beside the list (the Workspaces split view, as the Mac's sidebar
     /// selection): its row keeps the press fill. Nil when the page is pushed over the list.
     var selectedWorkspaceID: String?
+    /// The Mac filter and New Workspace in the bar. Off only while a workspace iPhone Duo kept
+    /// open across a fold covers the list (``WorkspacesToolbar/Model/barItems``).
+    var barItems: Bool
     @State private var filter: MacFilter
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
@@ -107,6 +110,7 @@ public struct WorkspacesList: View {
                 terminal: (any TerminalTabContent)? = nil,
                 filter: MacFilter = MacFilter(),
                 selectedWorkspaceID: String? = nil,
+                barItems: Bool = true,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
         self.creator = creator
@@ -120,6 +124,7 @@ public struct WorkspacesList: View {
         self.terminal = terminal
         _filter = State(initialValue: filter)
         self.selectedWorkspaceID = selectedWorkspaceID
+        self.barItems = barItems
         self.open = open
     }
 
@@ -1165,7 +1170,8 @@ public struct WorkspacesList: View {
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, availableMacs: creator.availableMacs,
             grouping: grouping, canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
-            agentDestinations: NewAgentChatDestination.all(creator)
+            agentDestinations: NewAgentChatDestination.all(creator),
+            barItems: barItems
         )
         return WorkspacesToolbar(model: model, host: self).equatable()
     }
@@ -1340,6 +1346,9 @@ struct WorkspacesToolbar: View, Equatable {
         var canNewGroup: Bool
         /// New Agent Chat ▸: each Mac that starts agent chats from a phone, with its folders.
         var agentDestinations: [NewAgentChatDestination] = []
+        /// The items are declared. Not while a workspace kept open across an iPhone Duo fold covers
+        /// the list: the cover display's floating bar could keep them, empty, over the workspace.
+        var barItems = true
     }
 
     let model: Model
@@ -1356,21 +1365,23 @@ struct WorkspacesToolbar: View, Equatable {
                 // Each item an Equatable view: SwiftUI re-hosts every bar item when
                 // any preference of the screen changes (each list update), and an
                 // equal item then skips its menu, its labels and their symbol lookups.
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    WorkspacesFilterMenu(model: model, host: host).equatable()
-                    NewWorkspaceButton(creator: host.creator, target: model.target, showsMacPicker: model.showsMacPicker,
-                                       sameNames: model.sameNames, recents: model.recents, tap: model.tap, options: model.options,
-                                       macs: model.availableMacs, canNewGroup: model.canNewGroup,
-                                       newGroup: { if let id = model.target?.id { host.startNewEmptyGroup(on: id) } },
-                                       agentDestinations: model.agentDestinations,
-                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) }) { start, directory in
-                        host.create(start, directory: directory, on: model.target?.id)
+                if model.barItems {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        WorkspacesFilterMenu(model: model, host: host).equatable()
+                        NewWorkspaceButton(creator: host.creator, target: model.target, showsMacPicker: model.showsMacPicker,
+                                           sameNames: model.sameNames, recents: model.recents, tap: model.tap, options: model.options,
+                                           macs: model.availableMacs, canNewGroup: model.canNewGroup,
+                                           newGroup: { if let id = model.target?.id { host.startNewEmptyGroup(on: id) } },
+                                           agentDestinations: model.agentDestinations,
+                                           createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) }) { start, directory in
+                            host.create(start, directory: directory, on: model.target?.id)
+                        }
+                        .equatable()
+                        // iOS 26 UIKitBarButtonItem for Menu(..., primaryAction:) stays disabled if
+                        // updated in place from disabled -> enabled; replacing the item across the
+                        // availability transition builds a fresh enabled UIBarButtonItem.
+                        .id(model.target != nil)
                     }
-                    .equatable()
-                    // iOS 26 UIKitBarButtonItem for Menu(..., primaryAction:) stays disabled if
-                    // updated in place from disabled -> enabled; replacing the item across the
-                    // availability transition builds a fresh enabled UIBarButtonItem.
-                    .id(model.target != nil)
                 }
             }
     }

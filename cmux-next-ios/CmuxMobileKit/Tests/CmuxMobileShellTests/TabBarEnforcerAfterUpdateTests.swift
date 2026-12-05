@@ -28,7 +28,8 @@ import UIKit
 
     @Test func anUpdateHidesTheBarAfterTheUpdateNotDuringIt() async {
         let (tabs, enforcer) = mounted()
-        enforcer.update(hidden: true, animated: false)
+        enforcer.hidden = true
+        enforcer.applyAfterUpdate(animated: false)
         #expect(!tabs.isTabBarHidden)
         await nextTurn()
         #expect(tabs.isTabBarHidden)
@@ -38,8 +39,10 @@ import UIKit
 
     @Test func updatesInOneTurnApplyOnceWithTheLastValue() async {
         let (tabs, enforcer) = mounted()
-        enforcer.update(hidden: true, animated: false)
-        enforcer.update(hidden: false, animated: false)
+        enforcer.hidden = true
+        enforcer.applyAfterUpdate(animated: false)
+        enforcer.hidden = false
+        enforcer.applyAfterUpdate(animated: false)
         await nextTurn()
         #expect(!tabs.isTabBarHidden)
         #expect(tabs.tabBar.isUserInteractionEnabled)
@@ -48,50 +51,10 @@ import UIKit
     @Test func aTabThatIsNotSelectedLeavesTheBarAlone() async {
         let (tabs, enforcer) = mounted()
         tabs.selectedIndex = 1
-        enforcer.update(hidden: true, animated: false)
+        enforcer.hidden = true
+        enforcer.applyAfterUpdate(animated: false)
         await nextTurn()
         #expect(!tabs.isTabBarHidden)
-    }
-
-    /// In a window, so a move can animate.
-    func shown() -> (UIWindow, UITabBarController, TabBarVisibilityEnforcer.Controller) {
-        let (tabs, enforcer) = mounted()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = tabs
-        window.makeKeyAndVisible()
-        window.layoutIfNeeded()
-        return (window, tabs, enforcer)
-    }
-
-    /// Pushing a workspace on an iPhone: the bar slides away, as before.
-    @Test func anAnimatedChangeAnimates() async {
-        let (window, tabs, enforcer) = shown()
-        defer { window.isHidden = true }
-        enforcer.update(hidden: true, animated: true)
-        await nextTurn()
-        #expect(tabs.isTabBarHidden)
-        #expect(enforcer.lastMove?.animated == true)
-    }
-
-    /// A fold on iPhone Duo: the size classes change, which updates the enforcer in an animated
-    /// transaction with the bar unchanged, and the shell then hides the bar in a transaction
-    /// without animation, in the same turn. The bar goes at once: animated in the middle of
-    /// the window's move to the other display, its glass left two empty platters on screen.
-    @Test func aChangeMovesAsTheUpdateThatMadeItAsked() async {
-        let (window, tabs, enforcer) = shown()
-        defer { window.isHidden = true }
-        enforcer.update(hidden: false, animated: true)
-        enforcer.update(hidden: true, animated: false)
-        await nextTurn()
-        #expect(tabs.isTabBarHidden)
-        #expect(enforcer.lastMove?.hidden == true)
-        #expect(enforcer.lastMove?.animated == false)
-        // An animated update after it in the turn, with the same value, does not animate it.
-        enforcer.update(hidden: false, animated: false)
-        enforcer.update(hidden: false, animated: true)
-        await nextTurn()
-        #expect(!tabs.isTabBarHidden)
-        #expect(enforcer.lastMove?.animated == false)
     }
 }
 #endif

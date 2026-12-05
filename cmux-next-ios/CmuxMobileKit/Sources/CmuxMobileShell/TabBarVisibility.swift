@@ -36,38 +36,30 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.update(hidden: hidden, animated: !context.transaction.disablesAnimations)
+        controller.hidden = hidden
+        controller.applyAfterUpdate(animated: !context.transaction.disablesAnimations)
     }
 
     final class Controller: UIViewController {
-        /// The shell's value, from SwiftUI's last update.
-        private(set) var hidden = false
-        /// Whether the update that last changed `hidden` animates (its transaction's).
-        private var animatesChange = true
-        /// A change from an update waits for the update to end (`update(hidden:animated:)`).
-        private var pending = false
-        /// The bar's last move: where it went and whether it animated (tests).
-        private(set) var lastMove: (hidden: Bool, animated: Bool)?
+        var hidden = false
+        /// A change from an update waits for the update to end (`applyAfterUpdate`).
+        private var pendingAnimated: Bool?
 
         /// From SwiftUI's update: the change lands on the main queue's next turn, once the
         /// update is over. Hiding the bar there changed every tab's safe area while SwiftUI
         /// was still computing the views that read it, which logged "Cycle detected through
         /// attribute" twice on every workspace open and made SwiftUI break the cycle at a
-        /// value of its choosing. One request per turn; the last update's value wins, and it
-        /// moves as the update that changed it asked. Other updates in the turn do not make it
-        /// animate: a fold changes the size classes, which updates every representable in an
-        /// animated transaction, just before the shell hides the bar in one without animation.
-        func update(hidden: Bool, animated: Bool) {
-            if hidden != self.hidden {
-                self.hidden = hidden
-                animatesChange = animated
+        /// value of its choosing. One request per turn; the last update's value wins.
+        func applyAfterUpdate(animated: Bool) {
+            if pendingAnimated != nil {
+                pendingAnimated = pendingAnimated == true || animated
+                return
             }
-            guard !pending else { return }
-            pending = true
+            pendingAnimated = animated
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.pending else { return }
-                self.pending = false
-                self.apply(animated: self.animatesChange)
+                guard let self, let animated = self.pendingAnimated else { return }
+                self.pendingAnimated = nil
+                self.apply(animated: animated)
             }
         }
 
@@ -106,12 +98,8 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             let bar = tabs.tabBar
             guard tabs.isTabBarHidden != hidden || bar.accessibilityElementsHidden != hidden
                 || bar.isUserInteractionEnabled == hidden else { return }
-            let animated = animated && view.window != nil
-            tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell\(animated ? "" : " at once", privacy: .public)")
-            if tabs.isTabBarHidden != hidden {
-                tabs.setTabBarHidden(hidden, animated: animated)
-                lastMove = (hidden, animated)
-            }
+            tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell")
+            if tabs.isTabBarHidden != hidden { tabs.setTabBarHidden(hidden, animated: animated && view.window != nil) }
             bar.accessibilityElementsHidden = hidden
             bar.isUserInteractionEnabled = !hidden
         }

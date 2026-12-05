@@ -107,14 +107,17 @@ struct WorkspacesScreen: View {
 
     private var stack: some View {
         @Bindable var shell = shell
+        // Built by a fold with a workspace open, the list under it holds its bar buttons until
+        // it shows (``ShellModel/workspacesListBarItemsHeld``).
+        let barItems = !shell.workspacesListBarItemsHeld
         return NavigationStack(path: $shell.workspacesPath) {
-            list(selected: nil) { shell.workspacesPath.append($0) }
+            list(selected: nil, barItems: barItems) { shell.workspacesPath.append($0) }
                 .navigationDestination(for: Workspace.self) { ws in
                     workspace(ws, splitDetail: nil)
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
-                    SidebarToolbarItem(sidebar: shell.sidebar)
+                    if barItems { SidebarToolbarItem(sidebar: shell.sidebar) }
                 }
                 .cmuxMobileBanner(shell.banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
         }
@@ -150,7 +153,7 @@ struct WorkspacesScreen: View {
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.
-    private func list(selected: String?, open: @escaping (Workspace) -> Void) -> some View {
+    private func list(selected: String?, barItems: Bool = true, open: @escaping (Workspace) -> Void) -> some View {
         WorkspacesList(
             store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
             reconnect: shell.live.map { live in
@@ -170,6 +173,7 @@ struct WorkspacesScreen: View {
             terminal: shell.terminalTabs,
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
+            barItems: barItems,
             open: open
         )
             .background(theme.colors.bg.color.ignoresSafeArea())

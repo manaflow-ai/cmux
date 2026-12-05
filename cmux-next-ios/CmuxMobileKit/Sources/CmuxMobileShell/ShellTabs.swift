@@ -91,13 +91,8 @@ struct ShellTabs: View {
         }
         .tabBarMinimizeBehavior(.never)
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
-        // From launch, before a restore or a notification opens a workspace. A fold or unfold
-        // moves the window to the other display and turns it: the bar comes or goes with that,
-        // never in an animation of its own. Animated in the middle of the move, the glass bar's
-        // hide left two empty platters over the workspace on the cover display.
-        .onChange(of: layoutClass, initial: true) { _, layout in
-            withTransaction(\.disablesAnimations, true) { shell.workspacesSplit = layout == .wide }
-        }
+        // From launch, before a restore or a notification opens a workspace.
+        .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
