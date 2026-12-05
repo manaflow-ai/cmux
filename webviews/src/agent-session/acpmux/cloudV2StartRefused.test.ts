@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { cloudStartOpened } from "./cloudStartOpened";
-import { cloudStartBegun, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
+import { startupChecklist } from "./cloudStartViewModel";
+import { cloudStartBegun, cloudStartEnded, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
 import {
   cloudV2LocalHarness,
   cloudV2RefusalCarded,
   cloudV2RefusedCard,
   cloudV2RefusedConnected,
   cloudV2RefusedKey,
+  cloudV2SetupAwaited,
+  cloudV2SetupConnected,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
 } from "./cloudV2StartRefused";
@@ -39,6 +42,9 @@ test("a plan limit reached while the machine was placed draws its own state too"
     refusal: { code: "cloud_size_locked", message: "too big", details: { needed: "xl", allowed: "lg" } },
   })!;
   expect(ended).toMatchObject({ state: "failed", code: "cloud_size_locked", retryable: true });
+  // A size the person picked: the card speaks of the plan, never of a folder (this chat may have none).
+  expect(ended?.message).toBe("Your plan does not include machines with 16 vCPU and 32 GB memory.");
+  expect(ended?.sizeLocked?.picked).toBe(true);
 });
 
 test("nothing changes without a refusal, without a card, or for a card that already ended", () => {
@@ -162,4 +168,55 @@ test("once a model is connected the late card is a plain Retry, and still draws 
   // A card of a start refused at the gates is left alone.
   const gates = cloudV2StartRefused(opened(), { refusal: SETUP });
   expect(cloudV2RefusedConnected(gates)).toBe(gates);
+});
+
+test("a Set up Cloud card over a v2 chat becomes Retry once its model is connected elsewhere", () => {
+  const begun = cloudStartBegun("start-1", "say hi", "/tmp/proj");
+  const card = cloudStartEnded(begun, "start-1", {
+    ok: false,
+    code: "cloud_setup_required",
+    details: { family: "claude" },
+  });
+  expect(cloudV2SetupAwaited(card, { harness: "cloud-v2" })).toBe("claude");
+  expect(cloudV2SetupAwaited(card, { harness: "claude" })).toBeUndefined();
+  const retry = cloudV2SetupConnected(card, "chat-1");
+  expect(retry?.key).toBe(cloudV2RefusedKey("chat-1"));
+  expect(retry?.task).toBe("say hi");
+  expect(retry?.code).toBe("cloud_start_failed");
+  expect(cloudStartWayOn(retry!)).toEqual(["retry", "run-here"]);
+  expect(retry?.cloudSetup).toBeUndefined();
+  expect(cloudV2SetupAwaited(retry, { harness: "cloud-v2" })).toBeUndefined();
+  expect(cloudV2RefusedCard(retry)).toBe(true);
+});
+
+const AGENT_HOME =
+  "/Users/me/Library/Application Support/cmux-next/builds/com.cmuxterm.app/agent-home/e35300bc-a2e3-4397-a455-12187c5af8b9";
+
+test("a late card never names cmux's own folder of the chat as its folder", () => {
+  const card = cloudV2StartRefused(undefined, { refusal: SETUP }, () =>
+    cloudStartBegun(cloudV2RefusedKey("chat-1"), "say hi", AGENT_HOME),
+  )!;
+  expect(card.folder).toBeUndefined();
+  expect(card.cwd).toBeUndefined();
+  // No folder and no repository: nothing to clone.
+  expect(startupChecklist(card).find((step) => step.id === "clone")?.status).toBe("skipped");
+});
+
+test("a repository that did not clone is the step that failed, and the folder the card names", () => {
+  const card = cloudV2StartRefused(
+    undefined,
+    {
+      refusal: {
+        code: "cloud_start_failed",
+        message: "acme/site: repository not found",
+        details: { retryable: true, reason: "repo_clone_failed", repo: "acme/site" },
+      },
+    },
+    () => cloudStartBegun(cloudV2RefusedKey("chat-1"), "fix it", AGENT_HOME),
+  )!;
+  expect(card.folder).toBe("site");
+  expect(card.repository).toBe("acme/site");
+  const steps = startupChecklist(card);
+  expect(steps.find((step) => step.id === "machine")?.status).not.toBe("error");
+  expect(steps.find((step) => step.id === "clone")?.status).toBe("error");
 });

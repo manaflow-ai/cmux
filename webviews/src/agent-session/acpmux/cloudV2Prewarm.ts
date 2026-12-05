@@ -13,6 +13,11 @@ export const CLOUD_V2_PREWARM_EVERY_MS = 5 * 60_000;
 /// After an ask that failed (the bridge not up yet, no gesture left): the next keystroke may try again after this.
 export const CLOUD_V2_PREWARM_RETRY_MS = 30_000;
 
+/// How long the ask's hidden session is kept after the bridge answered: the bridge answers at once and only then
+/// reads the backend's capabilities and posts the standby (sign-in token, two requests). Ended with the answer,
+/// the session took the bridge's process with it and no standby was ever asked for.
+export const CLOUD_V2_PREWARM_KEEP_MS = 20_000;
+
 export type CloudV2PrewarmTarget = { size?: string; agent?: string };
 
 export type CloudV2PrewarmPort = {

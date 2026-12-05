@@ -142,7 +142,8 @@ import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
-import { CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
+import { watchCloudV2Setup } from "./cloudV2SetupWatch";
+import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
 import { cloneFolderPickKept, githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -619,6 +620,8 @@ import {
   cloudV2RefusalCarded,
   cloudV2RefusedCard,
   cloudV2RefusedConnected,
+  cloudV2SetupAwaited,
+  cloudV2SetupConnected,
   cloudV2RefusedKey,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
@@ -1443,8 +1446,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       new CloudV2Prewarm({
         on: () => cloudV2On(catalogRef.current),
         ask: (value) =>
-          directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.prewarm, value) ??
-          Promise.reject(new Error("")), // l10n-allow: never shown.
+          directClient.current?.cloudV2Ask(
+            CLOUD_V2_HARNESS,
+            CLOUD_V2_OPTION.prewarm,
+            value,
+            CLOUD_V2_PREWARM_KEEP_MS,
+          ) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
       }),
   );
   /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
@@ -4689,7 +4696,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => setCloudV2Mover(undefined);
   }, [cloudV2MovePortLatest]);
   // What the row reads of the chat on screen: whether it is the bridge's, and the bridge's word of a moved chat.
-  const cloudV2PlaceSession = snapshot.summary?.sessionId;
+  // The snapshot's own id first: a summary need not carry one, and the row asks by the snapshot's.
+  const cloudV2PlaceSession = snapshot.sessionId ?? snapshot.summary?.sessionId;
   const cloudV2PlaceOnBridge = snapshot.summary?.harness === CLOUD_V2_HARNESS;
   const cloudV2PlaceMoved = snapshot.summary?.cloudV2?.moved;
   useEffect(() => {
@@ -5462,6 +5470,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setUpCloudNow.current = setUpCloud;
     cancelCloudSignInNow.current = cancelCloudSignIn;
   });
+  // The card over a refused Cloud v2 chat watches the daemon's connections itself (cloudV2SetupWatch.ts): one
+  // added in Settings or with the CLI turns it into Retry, whether or not its Connect was clicked.
+  const cloudV2SetupFamily = cloudV2SetupAwaited(cloudStart, snapshot.summary);
+  const cloudV2SetupKey = cloudV2SetupFamily ? cloudStart?.key : undefined;
+  useEffect(() => {
+    if (!cloudV2SetupFamily || !cloudV2SetupKey) return;
+    return watchCloudV2Setup(cloudV2SetupFamily, {
+      read: () => callNative<unknown>("cloud.setup.state", {}),
+      connected: () =>
+        setCloudStart((current) =>
+          current?.key === cloudV2SetupKey ? cloudV2SetupConnected(current, snapshotRef.current?.sessionId) : current,
+        ),
+    });
+  }, [cloudV2SetupFamily, cloudV2SetupKey]);
   const cloudSetupNeed = heldCloudSetup(cloudStart);
   const cloudSetupWaiting = cloudStart?.signingIn === true;
   const cloudPickerMachine = useCallback(
@@ -6367,7 +6389,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // Session Info's cloud controls (RFD 0075): where the chat may run, via chatPlace.set; where the app
   // reports a place they sit in Remote Control's row.
-  const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient);
+  const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient, {
+    onBridge: isCloudV2Chat(snapshot.summary),
+    moved: snapshot.summary?.cloudV2?.moved,
+  });
   // Sources remove a folder only for a live local chat; the daemon persists the list and restarts the
   // conversation via `_acpmux/set_directories`.
   const removeSessionFolder = useCallback(
@@ -7320,9 +7345,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // A Cloud v2 chat refused once its machine was up ended with that machine (Cloud deletes it): the prompt and
     // folder go to a new Cloud chat, whose Send is a new start. The card closes; the refused chat keeps its words.
     if (cloudV2RefusedCard(cloudStart)) {
-      const cwd = snapshotRef.current?.summary?.cwd;
-      dismissCloudFailure();
-      void openCloudChatWith({ prompt: cloudStart.task, ...(cwd ? { cwd } : {}) }).catch(() => undefined);
+      // The refused chat's folder, unless it is cmux's own for a chat with none (`agent-home/<id>`).
+      const own = snapshotRef.current?.summary?.cwd;
+      const cwd = isAgentHome(own) ? undefined : own;
+      // The card goes once the new chat opened: a refused open (no press left to open a tab) said nothing and
+      // took the card, and with it the only way to send the prompt again.
+      void openCloudChatWith({ prompt: cloudStart.task, ...(cwd ? { cwd } : {}) }).then(
+        dismissCloudFailure,
+        sayActionRefusal(notices.transient),
+      );
       return;
     }
     if (cloudRetryFolder.current) cloudFolderOnce.current = cloudRetryFolder.current;

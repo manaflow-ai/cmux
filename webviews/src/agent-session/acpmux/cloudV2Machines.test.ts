@@ -6,6 +6,7 @@ import { CLOUD_V2_HARNESS, cloudV2Start } from "./cloudV2";
 import {
   cloudV2MachineById,
   cloudV2MachineFolders,
+  cloudV2PickFolder,
   cloudV2MachineOption,
   cloudV2MachinePick,
   cloudV2Plan,
@@ -223,4 +224,29 @@ test("the sizes Cloud v2 offers are the size menu's plan: allowed sizes pick, th
   // Without the bridge's sizes the app's answer is passed as it was (here it names no plan).
   resetCloudV2MachinesForTest();
   expect(cloudPlanFromReply(await page(meta([paint])).call("cloudMachine.list", {})).state).toBe("unknown");
+});
+
+test("a machine with no folder worth a row is still listed, with its home", () => {
+  const rows = cloudV2MachineRows(
+    meta([
+      { id: "m_1", name: "chatty", stage: "ready", size, folders: ["/home/dev/chats/chat_1"] },
+      { id: "m_2", name: "brought", stage: "paused", size, folders: ["/root/chats/folders/f1/site"] },
+      { id: "m_3", name: "new", stage: "ready", size, folders: [] },
+      { id: "m_4", name: "broken", stage: "failed", size, folders: [] },
+    ]),
+  )!;
+  const listed = cloudV2MachineFolders(
+    (id) => `cloud-machine:${id}`,
+    (path) => path.split("/").pop()!,
+    rows,
+  );
+  expect(listed).toEqual([
+    { id: "/home/dev", label: "~", peer: "cloud-machine:m_1", machine: "chatty", stage: "ready" },
+    { id: "/root", label: "~", peer: "cloud-machine:m_2", machine: "brought", stage: "paused" },
+    { id: "~", label: "~", peer: "cloud-machine:m_3", machine: "new", stage: "ready" },
+  ]);
+  // A home nobody named is no folder for the bridge: the pick names the machine alone.
+  expect(cloudV2PickFolder("~")).toBeUndefined();
+  expect(cloudV2PickFolder("/home/dev")).toBe("/home/dev");
+  expect(cloudV2PickFolder(undefined)).toBeUndefined();
 });

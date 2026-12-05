@@ -119,15 +119,27 @@ export function cloudV2MachineFolders(
 ): CloudFolder[] {
   return machines
     .filter((machine) => machine.stage !== "failed")
-    .flatMap((machine) =>
-      machine.folders.filter(offered).map((path) => ({
-        id: path,
-        label: label(path),
-        peer: rowId(machine.id),
-        machine: machine.name,
-        stage: machine.stage,
-      })),
-    );
+    .flatMap((machine) => {
+      const row = { peer: rowId(machine.id), machine: machine.name, stage: machine.stage };
+      const folders = machine.folders.filter(offered);
+      // No folder worth a row (only folderless chats ran there, or folders brought from this Mac, or no chat yet):
+      // the machine is still listed, with its home, so the list never reads "None yet" beside machines.
+      if (folders.length === 0) {
+        const home = machine.folders.map((path) => MACHINE_HOME.exec(path)?.[1]).find(Boolean);
+        return [{ id: home ?? CLOUD_V2_MACHINE_HOME, label: CLOUD_V2_MACHINE_HOME, ...row }];
+      }
+      return folders.map((path) => ({ id: path, label: label(path), ...row }));
+    });
+}
+
+/// A machine's home as a folder row's label, and its id when no chat's folder says where home is: a pick of it
+/// names the machine alone (`cloudV2PickFolder`), and the chat starts where the machine starts chats.
+export const CLOUD_V2_MACHINE_HOME = "~";
+const MACHINE_HOME = /^((?:\/home\/[^/]+)|\/root)(?:\/|$)/;
+
+/// The folder a picked row names for the bridge (`cloud_machine <id>:/folder`): an absolute path, else none.
+export function cloudV2PickFolder(folder: string | undefined): string | undefined {
+  return folder?.startsWith("/") ? folder : undefined;
 }
 
 /// A folder on a machine worth offering: never a folderless chat's own fresh folder (`~/chats/<chat>`), nor
