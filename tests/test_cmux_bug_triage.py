@@ -95,7 +95,8 @@ class SequoiaReportTests(unittest.TestCase):
             self.assertNotIn("User (u", title)
             self.assertTrue(task["group"])
             self.assertIn("origin/feat-cmux-next", task["prompt"])
-            self.assertIn("no PR", task["prompt"])
+            self.assertIn("open a PR into feat-cmux-next", task["prompt"])
+            self.assertIn("do not merge", task["prompt"])
             self.assertIn("macOS 15", task["prompt"])
         groups = {t["title"]: t["group"] for t in tasks if t["kind"] == "fix now"}
         self.assertIn("cmux-next app", groups.values())

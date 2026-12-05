@@ -32,8 +32,10 @@ cmux cloud reach the same state.
 
 Product rules from the user:
 
-- "main" for cmux-next means `feat-cmux-next`. Every agent's work lands there
-  with a rebase and a plain push. No PRs unless asked. No force push.
+- "main" for cmux-next means `feat-cmux-next`. Every agent's work reaches it
+  only through a pull request with a dev build for Lawrence to dogfood; nothing
+  merges until he approves (2026-12-03, replaces "rebase and plain push").
+  No force push.
 - Chief decides almost everything itself. It asks only about money, legal,
   destructive or credential steps. It picks a sensible default and says so.
 - Heavy builds and tests run on the Mac mini fleet, never on this Mac.

@@ -84,7 +84,7 @@ the workspace name), a `group` (topic sidebar group from the area: Settings/wall
 pane/split -> `Panes & layout`, browser/omnibar -> `Browser & parity`), the tester text, image
 paths, the environment (with "repro on a macOS 15 builder" when the tester is on Sequoia), and
 the standing rules (worktree off `origin/feat-cmux-next`, failing-first test, fleet builds only,
-plain push, no PR).
+own branch and a PR into feat-cmux-next with its dev build link, no merge until Lawrence approves).
 
 ## Not in v1
 

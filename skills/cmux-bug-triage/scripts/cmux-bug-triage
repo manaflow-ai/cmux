@@ -72,8 +72,9 @@ GROUP_FALLBACK = "cmux-next app"
 RULES = (
     "Rules: work in a new worktree off origin/feat-cmux-next in ~/fun/cmux. Reproduce first with a "
     "failing test (commit it alone), then fix. Fleet/remote builds and tests only, nothing heavy on this "
-    "Mac; never touch NIGHTLY 90930, cmux-tui 91465, acpmux 29622. Rebase, plain push feat-cmux-next, "
-    "no force, no PR, log in /Users/lawrence/fun/cmux-prompt-commits.md. Pick defaults yourself. Short "
+    "Mac; never touch NIGHTLY 90930, cmux-tui 91465, acpmux 29622. Push your own branch and open a PR "
+    "into feat-cmux-next (never push feat-cmux-next itself); put the PR and its dev build link in the report; "
+    "do not merge (Lawrence merges after dogfooding). No force. Log in /Users/lawrence/fun/cmux-prompt-commits.md. Pick defaults yourself. Short "
     "report: cause, fix, shas, tests, doubts."
 )
 
