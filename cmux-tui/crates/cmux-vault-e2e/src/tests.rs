@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::client::{DeviceStore, Http, Vault, VaultRef};
+use crate::client::{BASE, DEVICE_HEADER, DeviceStore, Http, Vault, VaultRef};
 use crate::crypto::{self, DeviceKey, Sealed};
 use crate::{Scope, dotenv, machine};
 
@@ -23,6 +23,22 @@ struct Server {
     machines: Vec<(String, Vec<u8>)>,
     /// Every body the server was sent, to check no value went in the clear.
     seen: Vec<String>,
+    /// Refuse the next approve (a failure in the middle of an upgrade).
+    refuse_approve: bool,
+    /// The most devices a vault holds (0: the route's 64).
+    device_limit: usize,
+    /// Apply the next rotation and answer it stale, as when another device's identical rotation landed first.
+    rotated_by_another: bool,
+}
+
+/// The route's size checks (cmux-platform SealedVaultRoute.ts): a public key of 32 (vault-v1) or 1667 bytes
+/// (vault-v2: 0x0051 and MLKEM1024-P384's 1665), an `enc` of 32 or 1665.
+fn sized(value: &Value, sizes: [usize; 2]) -> bool {
+    value.as_str().and_then(crate::b64::decode).is_some_and(|b| sizes.contains(&b.len()))
+}
+
+fn invalid() -> Result<(u16, Value), String> {
+    Ok((400, json!({"error": {"code": "validation.invalid", "message": "size"}})))
 }
 
 struct Fake<'s>(&'s RefCell<Server>);
@@ -58,7 +74,19 @@ impl Http for Fake<'_> {
             }
             ("POST", ["devices"]) => {
                 let body = body.unwrap();
+                if !sized(&body["publicKey"], [32, 1667])
+                    || body.get("wrap").is_some_and(|w| !sized(&w["enc"], [32, 1665]))
+                {
+                    return invalid();
+                }
                 let id = body["id"].as_str().unwrap().to_owned();
+                let limit = if s.device_limit == 0 { 64 } else { s.device_limit };
+                if s.devices.len() >= limit {
+                    return Ok((
+                        409,
+                        json!({"error": {"code": "vault.device.limit", "message": "a vault holds at most 64 devices"}}),
+                    ));
+                }
                 let empty = !s.devices.iter().any(|d| d["state"] == "active") && s.items.is_empty();
                 let active = empty && body.get("wrap").is_some();
                 if active && body["wrap"]["epoch"].as_u64() != Some(s.epoch + 1) {
@@ -76,6 +104,20 @@ impl Http for Fake<'_> {
             }
             ("POST", ["devices", target, "approve"]) => {
                 let body = body.unwrap();
+                if !sized(&body["enc"], [32, 1665]) {
+                    return invalid();
+                }
+                if std::mem::take(&mut s.refuse_approve) {
+                    return Ok((503, json!({"error": {"code": "vault.unavailable", "message": "try again"}})));
+                }
+                let approver_active = s.devices.iter().any(|d| {
+                    Some(d["id"].as_str().unwrap()) == device.as_deref() && d["state"] == "active"
+                });
+                let target_pending =
+                    s.devices.iter().any(|d| d["id"] == *target && d["state"] == "pending");
+                if !approver_active || !target_pending {
+                    return Ok((409, json!({"error": {"code": "vault.device.not_pending", "message": "no"}})));
+                }
                 s.wraps.insert(
                     (*target).to_owned(),
                     json!({"epoch": body["epoch"], "enc": body["enc"], "ct": body["ct"]}),
@@ -113,6 +155,9 @@ impl Http for Fake<'_> {
             }
             ("POST", ["rotate"]) => {
                 let body = body.unwrap();
+                if body["wraps"].as_array().unwrap().iter().any(|w| !sized(&w["enc"], [32, 1665])) {
+                    return invalid();
+                }
                 s.epoch = body["epoch"].as_u64().unwrap();
                 s.items.clear();
                 for item in body["items"].as_array().unwrap() {
@@ -123,6 +168,9 @@ impl Http for Fake<'_> {
                 s.wraps.clear();
                 for wrap in body["wraps"].as_array().unwrap() {
                     s.wraps.insert(wrap["device"].as_str().unwrap().to_owned(), wrap.clone());
+                }
+                if std::mem::take(&mut s.rotated_by_another) {
+                    return Ok((409, json!({"error": {"code": "vault.epoch.stale", "message": "moved"}})));
                 }
                 ok(json!({}))
             }
@@ -136,6 +184,11 @@ impl Http for Fake<'_> {
                     })
                     .collect();
                 ok(json!({"machines": machines}))
+            }
+            ("PUT", ["machines", _, "delivery"])
+                if body.unwrap()["items"].as_array().unwrap().iter().any(|i| !sized(&i["enc"], [32, 1665])) =>
+            {
+                invalid()
             }
             ("PUT", ["machines", vm, "delivery"]) => {
                 s.deliveries
@@ -398,4 +451,226 @@ fn a_vault_emptied_of_devices_takes_a_new_first_device_at_the_next_epoch() {
     server.borrow_mut().machines.push((VM.to_owned(), daemon.public_bytes().to_vec()));
     c.sync().unwrap();
     assert_eq!(machine_open(&server, &daemon)["TOKEN_TWO"].as_str(), "value-two-12345");
+}
+
+/// A device made by cmux before vault-v2: its store holds an X25519 key.
+fn legacy_store(id: &str) -> Store {
+    let key = DeviceKey::generate_x25519().unwrap();
+    Store(RefCell::new(Some((id.to_owned(), key.private_bytes().to_vec()))))
+}
+
+fn stored(store: &Store) -> (String, DeviceKey) {
+    let (id, key) = store.0.borrow().clone().unwrap();
+    (id, DeviceKey::from_private(&key).unwrap())
+}
+
+/// What a cmux before vault-v2 did on approve: wrap the vault key to the target's v1 key (today's approve refuses).
+fn approve_as_before(server: &RefCell<Server>, approver: &Store, target: &Store) {
+    let (aid, akey) = stored(approver);
+    let (tid, tkey) = stored(target);
+    let (epoch, wrap) = {
+        let s = server.borrow();
+        let w = &s.wraps[&aid];
+        let bytes = |k: &str| crate::b64::decode(w[k].as_str().unwrap()).unwrap();
+        (w["epoch"].as_u64().unwrap(), Sealed { enc: bytes("enc"), ct: bytes("ct") })
+    };
+    let vk = crypto::unwrap_key(&akey, "personal", &aid, epoch, &wrap).unwrap();
+    let w = crypto::wrap_key(&vk, "personal", &tid, tkey.public_bytes(), epoch).unwrap();
+    let body = json!({"vault": "personal", "epoch": epoch, "enc": crate::b64::encode(&w.enc), "ct": crate::b64::encode(&w.ct)});
+    let (status, _) = Fake(server)
+        .send("POST", &format!("{BASE}/devices/{tid}/approve"), &[(DEVICE_HEADER, &aid)], Some(&body))
+        .unwrap();
+    assert_eq!(status, 200);
+}
+
+fn enc_len(server: &RefCell<Server>, device: &str) -> usize {
+    let s = server.borrow();
+    crate::b64::decode(s.wraps[device]["enc"].as_str().unwrap()).unwrap().len()
+}
+
+#[test]
+fn upgrade_moves_a_lone_v1_device_to_post_quantum_and_rotates() {
+    let server = RefCell::new(Server::default());
+    let http = Fake(&server);
+    let store = legacy_store("dev_oldmac");
+    let mac = vault(&http, &store, "mac");
+    assert_eq!(mac.enroll().unwrap().state, "active");
+    assert_eq!(mac.status().unwrap().post_quantum, Some(false));
+    assert!(!mac.status().unwrap().devices[0].post_quantum);
+    assert_eq!(enc_len(&server, "dev_oldmac"), 32);
+    mac.set("OPENAI_API_KEY", &Scope::All, "sk-test-upgrade-1").unwrap();
+    let before = server.borrow().epoch;
+
+    let up = mac.upgrade().unwrap();
+    assert_eq!(up.outcome, "upgraded");
+    assert!(up.rotated);
+    assert_eq!(up.epoch, before + 1);
+    assert!(up.legacy_devices.is_empty());
+    let id = up.device_id.unwrap();
+    assert_ne!(id, "dev_oldmac");
+
+    // The store holds the new v2 identity; the server lists only it, with a v2 wrap at the new epoch, and every
+    // item re-sealed at that epoch.
+    let (stored_id, key) = stored(&store);
+    assert_eq!((stored_id.as_str(), key.private_bytes().len()), (id.as_str(), 34));
+    let status = mac.status().unwrap();
+    assert_eq!((status.state.as_str(), status.post_quantum), ("active", Some(true)));
+    assert_eq!(status.devices.len(), 1);
+    assert!(status.devices[0].post_quantum && status.devices[0].this_device);
+    assert_eq!(enc_len(&server, &id), 1665);
+    assert!(server.borrow().items.values().all(|i| i["epoch"].as_u64() == Some(before + 1)));
+
+    // The value still reaches a machine.
+    let daemon = DeviceKey::generate_x25519().unwrap();
+    server.borrow_mut().machines.push((VM.to_owned(), daemon.public_bytes().to_vec()));
+    assert_eq!(mac.sync().unwrap()[0].outcome, "delivered");
+    assert_eq!(machine_open(&server, &daemon)["OPENAI_API_KEY"].as_str(), "sk-test-upgrade-1");
+
+    // Again: nothing to do.
+    let again = mac.upgrade().unwrap();
+    assert_eq!((again.outcome.as_str(), again.rotated, again.epoch), ("current", false, before + 1));
+    for body in &server.borrow().seen {
+        assert!(!body.contains("sk-test-upgrade-1"), "a value reached the server");
+    }
+}
+
+#[test]
+fn the_last_v1_device_to_upgrade_rotates_and_approve_refuses_a_v1_key() {
+    let server = RefCell::new(Server::default());
+    let http = Fake(&server);
+    let (mac_store, phone_store) = (legacy_store("dev_oldmac"), legacy_store("dev_oldphone"));
+    let mac = vault(&http, &mac_store, "mac");
+    let phone = vault(&http, &phone_store, "iphone");
+    mac.enroll().unwrap();
+    let code = phone.enroll().unwrap().safety_code.unwrap();
+    // Today's approve refuses to wrap the vault key to a pre-quantum key...
+    assert_eq!(mac.approve(&code).unwrap_err().code, "vault.legacy_device");
+    // ...which an older cmux did.
+    approve_as_before(&server, &mac_store, &phone_store);
+    assert_eq!(phone.status().unwrap().state, "active");
+    mac.set("TOKEN_ONE", &Scope::All, "value-one-12345").unwrap();
+    let epoch = server.borrow().epoch;
+
+    let first = mac.upgrade().unwrap();
+    assert_eq!(first.outcome, "upgraded");
+    assert!(!first.rotated, "a v1 device would take the new key");
+    assert_eq!(first.epoch, epoch);
+    let legacy: Vec<&str> = first.legacy_devices.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(legacy, ["dev_oldphone"]);
+
+    let last = phone.upgrade().unwrap();
+    assert_eq!(last.outcome, "upgraded");
+    assert!(last.rotated);
+    assert_eq!(last.epoch, epoch + 1);
+    assert!(last.legacy_devices.is_empty());
+    let status = mac.status().unwrap();
+    assert_eq!(status.devices.len(), 2);
+    assert!(status.devices.iter().all(|d| d.post_quantum && d.state == "active"));
+    for d in &status.devices {
+        assert_eq!(enc_len(&server, &d.id), 1665);
+    }
+
+    // Both read and write at the new epoch; the old identities are gone.
+    let daemon = DeviceKey::generate_x25519().unwrap();
+    server.borrow_mut().machines.push((VM.to_owned(), daemon.public_bytes().to_vec()));
+    phone.set("TOKEN_TWO", &Scope::All, "value-two-12345").unwrap();
+    mac.sync().unwrap();
+    let values = machine_open(&server, &daemon);
+    assert_eq!(values["TOKEN_ONE"].as_str(), "value-one-12345");
+    assert_eq!(values["TOKEN_TWO"].as_str(), "value-two-12345");
+    assert!(server.borrow().wraps.keys().all(|k| !k.starts_with("dev_old")));
+}
+
+#[test]
+fn a_pending_v1_device_asks_again_with_a_post_quantum_key() {
+    let server = RefCell::new(Server::default());
+    let http = Fake(&server);
+    let (mac_store, phone_store) = (Store::default(), legacy_store("dev_oldphone"));
+    let mac = vault(&http, &mac_store, "mac");
+    let phone = vault(&http, &phone_store, "iphone");
+    assert_eq!(mac.enroll().unwrap().post_quantum, Some(true), "a new device is post-quantum");
+    let old_code = phone.enroll().unwrap().safety_code.unwrap();
+    assert_eq!(mac.approve(&old_code).unwrap_err().code, "vault.legacy_device");
+
+    let up = phone.upgrade().unwrap();
+    assert_eq!((up.outcome.as_str(), up.rotated), ("upgraded", false));
+    let status = phone.status().unwrap();
+    assert_eq!((status.state.as_str(), status.post_quantum), ("pending", Some(true)));
+    let new_code = status.safety_code.unwrap();
+    assert_ne!(new_code, old_code);
+    assert!(status.devices.iter().all(|d| d.id != "dev_oldphone"), "the old request is gone");
+    mac.approve(&new_code).unwrap();
+    assert_eq!(phone.status().unwrap().state, "active");
+    assert_eq!(enc_len(&server, &phone.status().unwrap().device_id.unwrap()), 1665);
+}
+
+#[test]
+fn an_upgrade_that_fails_midway_keeps_the_old_identity_working() {
+    let server = RefCell::new(Server::default());
+    let http = Fake(&server);
+    let store = legacy_store("dev_oldmac");
+    let mac = vault(&http, &store, "mac");
+    mac.enroll().unwrap();
+    mac.set("TOKEN_ONE", &Scope::All, "value-one-12345").unwrap();
+    server.borrow_mut().refuse_approve = true;
+    assert_eq!(mac.upgrade().unwrap_err().code, "vault.unavailable");
+    // Still the old identity, still active, still reading.
+    assert_eq!(stored(&store).0, "dev_oldmac");
+    let status = mac.status().unwrap();
+    assert_eq!((status.state.as_str(), status.post_quantum), ("active", Some(false)));
+    mac.set("TOKEN_TWO", &Scope::All, "value-two-12345").unwrap();
+    // The new device it asked for waits, unapproved; the next run finishes the move.
+    assert_eq!(status.devices.iter().filter(|d| d.state == "pending").count(), 1);
+    let up = mac.upgrade().unwrap();
+    assert_eq!((up.outcome.as_str(), up.rotated), ("upgraded", true));
+    let daemon = DeviceKey::generate_x25519().unwrap();
+    server.borrow_mut().machines.push((VM.to_owned(), daemon.public_bytes().to_vec()));
+    mac.sync().unwrap();
+    assert_eq!(machine_open(&server, &daemon)["TOKEN_TWO"].as_str(), "value-two-12345");
+}
+
+#[test]
+fn upgrade_without_a_device_key_makes_none() {
+    let server = RefCell::new(Server::default());
+    let http = Fake(&server);
+    let store = Store::default();
+    let up = vault(&http, &store, "cli").upgrade().unwrap();
+    assert_eq!(up.outcome, "off");
+    assert!(store.0.borrow().is_none());
+    assert!(server.borrow().devices.is_empty());
+}
+
+#[test]
+fn a_full_vault_refuses_the_move_and_says_what_to_do() {
+    let server = RefCell::new(Server { device_limit: 1, ..Server::default() });
+    let http = Fake(&server);
+    let store = legacy_store("dev_oldmac");
+    let mac = vault(&http, &store, "mac");
+    mac.enroll().unwrap();
+    let refused = mac.upgrade().unwrap_err();
+    assert_eq!(refused.code, "vault.device.limit");
+    assert!(refused.message.contains("remove-device"), "{}", refused.message);
+    assert_eq!(stored(&store).0, "dev_oldmac");
+    assert_eq!(mac.status().unwrap().state, "active");
+    // With room again, the move goes through.
+    server.borrow_mut().device_limit = 2;
+    assert_eq!(mac.upgrade().unwrap().outcome, "upgraded");
+}
+
+#[test]
+fn a_rotation_another_device_landed_first_counts_as_done() {
+    let server = RefCell::new(Server::default());
+    let http = Fake(&server);
+    let store = legacy_store("dev_oldmac");
+    let mac = vault(&http, &store, "mac");
+    mac.enroll().unwrap();
+    mac.set("TOKEN_ONE", &Scope::All, "value-one-12345").unwrap();
+    let epoch = server.borrow().epoch;
+    server.borrow_mut().rotated_by_another = true;
+    let up = mac.upgrade().unwrap();
+    assert_eq!((up.outcome.as_str(), up.rotated, up.epoch), ("upgraded", true, epoch + 1));
+    let daemon = DeviceKey::generate_x25519().unwrap();
+    server.borrow_mut().machines.push((VM.to_owned(), daemon.public_bytes().to_vec()));
+    mac.sync().unwrap();
+    assert_eq!(machine_open(&server, &daemon)["TOKEN_ONE"].as_str(), "value-one-12345");
 }

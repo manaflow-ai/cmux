@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 use super::{OutputMode, UsageError};
 
-pub(crate) const USAGE: &str = "usage: cmux vault status | on | devices | approve CODE | remove-device ID | rotate
+pub(crate) const USAGE: &str = "usage: cmux vault status | on | devices | approve CODE | remove-device ID | rotate | upgrade
        cmux vault ls
        cmux vault set NAME [--repo OWNER/NAME | --machine vm_...]   (the value from a hidden prompt or stdin)
        cmux vault rm NAME [--repo OWNER/NAME | --machine vm_...]
@@ -43,6 +43,7 @@ pub(super) enum Verb {
     Approve(String),
     RemoveDevice(String),
     Rotate,
+    Upgrade,
     Ls,
     Set { name: String, scope: Scope },
     Rm { name: String, scope: Option<Scope> },
@@ -129,6 +130,7 @@ pub(super) fn parse(rest: &[String]) -> Result<(Verb, Opts), UsageError> {
         ("approve", args) => Verb::Approve(args.join(" ")),
         ("remove-device", args) => Verb::RemoveDevice(one(args)?),
         ("rotate", []) => Verb::Rotate,
+        ("upgrade", []) => Verb::Upgrade,
         ("ls" | "list", []) => Verb::Ls,
         ("set" | "add", args) => {
             let name = one(args)?;
@@ -505,14 +507,18 @@ pub(super) fn perform(
             if verb != Verb::Ls {
                 for d in &status.devices {
                     text.push_str(&format!(
-                        "\n  {} {:<24} {:<8} {:<8} code {}{}",
+                        "\n  {} {:<24} {:<8} {:<8} code {}{}{}",
                         d.id,
                         d.label,
                         d.kind,
                         d.state,
                         d.safety_code,
+                        if d.post_quantum { "" } else { "  pre-quantum key" },
                         if d.this_device { "  (this device)" } else { "" }
                     ));
+                }
+                if status.devices.iter().any(|d| !d.post_quantum) {
+                    text.push_str("\n  A device with a pre-quantum key moves to a post-quantum one with `cmux vault upgrade` on that device (or remove it).");
                 }
             }
             if verb != Verb::Devices {
@@ -523,7 +529,11 @@ pub(super) fn perform(
             print(value, text);
         }
         Verb::On => {
-            let status = vault.enroll()?;
+            let mut status = vault.enroll()?;
+            if status.state == "active" && status.post_quantum == Some(false) {
+                vault.upgrade()?;
+                status = vault.status()?;
+            }
             let text = if status.state == "active" {
                 "The vault is on for this device.".to_owned()
             } else {
@@ -548,6 +558,24 @@ pub(super) fn perform(
                 json!({"removed": id, "epoch": epoch}),
                 format!("Removed {id}; the vault key was rotated (epoch {epoch})."),
             );
+        }
+        Verb::Upgrade => {
+            let up = vault.upgrade()?;
+            let mut text = match up.outcome.as_str() {
+                "off" => "This device has no vault key yet: `cmux vault on` makes a post-quantum one.".to_owned(),
+                "upgraded" => "This device's vault key is post-quantum now (ML-KEM-1024 with P-384).".to_owned(),
+                _ => "This device's vault key is already post-quantum.".to_owned(),
+            };
+            if up.rotated {
+                text.push_str(&format!(" Every device is post-quantum, so the vault key was rotated (epoch {}).", up.epoch));
+            }
+            for d in &up.legacy_devices {
+                text.push_str(&format!(
+                    "\n  {} ({}) still has a pre-quantum key: run `cmux vault upgrade` on it, or `cmux vault remove-device {}`.",
+                    d.label, d.id, d.id
+                ));
+            }
+            print(serde_json::to_value(&up).unwrap_or_default(), text);
         }
         Verb::Rotate => {
             let epoch = vault.rotate()?;
@@ -631,6 +659,11 @@ pub(super) fn perform(
             );
         }
         Verb::Sync => {
+            // A device with a pre-quantum key moves on its next sync; a failure here leaves it as it was (the
+            // upgrade keeps the old identity until the new one is approved) and the sync goes on.
+            if vault.needs_upgrade() {
+                let _ = vault.upgrade();
+            }
             let rows = vault.sync()?;
             let mut text = format!("{} machine(s):", rows.len());
             for r in &rows {

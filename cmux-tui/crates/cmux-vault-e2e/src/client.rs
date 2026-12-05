@@ -101,6 +101,10 @@ pub struct Device {
     pub safety_code: String,
     #[serde(rename = "thisDevice")]
     pub this_device: bool,
+    /// Whether its key is vault-v2 (MLKEM1024-P384). `false`: vault-v1 X25519, which `cmux vault upgrade` on that
+    /// device replaces.
+    #[serde(rename = "postQuantum")]
+    pub post_quantum: bool,
     #[serde(skip)]
     public_key: Vec<u8>,
 }
@@ -131,6 +135,9 @@ pub struct Status {
     pub device_id: Option<String>,
     #[serde(rename = "safetyCode")]
     pub safety_code: Option<String>,
+    /// Whether this device's key is post-quantum (`None`: no key yet).
+    #[serde(rename = "postQuantum")]
+    pub post_quantum: Option<bool>,
     pub devices: Vec<Device>,
     pub items: Vec<ItemView>,
 }
@@ -150,6 +157,33 @@ struct Snapshot {
     devices: Vec<Device>,
     items: Vec<RawItem>,
     wrap: Option<(u64, Sealed)>,
+}
+
+/// What [`Vault::upgrade`] did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Upgrade {
+    /// `upgraded` (this device moved to a post-quantum key), `current` (it had one), `off` (no device key).
+    pub outcome: String,
+    #[serde(rename = "deviceId")]
+    pub device_id: Option<String>,
+    pub epoch: u64,
+    /// Whether the vault key was rotated (every active device is post-quantum now).
+    pub rotated: bool,
+    /// Active devices that still keep a pre-quantum key: each runs `cmux vault upgrade`, or is removed.
+    #[serde(rename = "legacyDevices")]
+    pub legacy_devices: Vec<Device>,
+}
+
+impl Upgrade {
+    fn nothing(outcome: &str) -> Self {
+        Self {
+            outcome: outcome.to_owned(),
+            device_id: None,
+            epoch: 0,
+            rotated: false,
+            legacy_devices: Vec::new(),
+        }
+    }
 }
 
 /// One machine and what sync did for it.
@@ -220,15 +254,13 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
         {
             return Ok((id, DeviceKey::from_private(&private)?));
         }
-        let key = DeviceKey::generate()?;
-        let mut raw = [0_u8; 9];
-        getrandom::fill(&mut raw)
-            .map_err(|_| Failure::new("vault.random", "no system randomness"))?;
-        let id = format!("dev_{}", b64::encode(&raw));
-        self.store
-            .save(&id, key.private_bytes())
-            .map_err(|m| Failure::new("vault.device_store", m))?;
+        let (id, key) = new_identity()?;
+        self.save(&id, &key)?;
         Ok((id, key))
+    }
+
+    fn save(&self, id: &str, key: &DeviceKey) -> VaultResult<()> {
+        self.store.save(id, key.private_bytes()).map_err(|m| Failure::new("vault.device_store", m))
     }
 
     fn device_if_any(&self) -> VaultResult<Option<(String, DeviceKey)>> {
@@ -258,6 +290,8 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
                 label: raw.get("label").and_then(Value::as_str).unwrap_or_default().to_owned(),
                 state: raw.get("state").and_then(Value::as_str).unwrap_or_default().to_owned(),
                 safety_code: crypto::safety_code(&public_key),
+                post_quantum: crypto::Suite::of_public(&public_key)
+                    .is_some_and(crypto::Suite::post_quantum),
                 public_key,
             });
         }
@@ -345,6 +379,7 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
             state: state.to_owned(),
             epoch: snap.epoch,
             safety_code: device.as_ref().map(|(_, k)| crypto::safety_code(k.public_bytes())),
+            post_quantum: device.as_ref().map(|(_, k)| k.suite().post_quantum()),
             device_id: id,
             items: Self::views(&snap),
             devices: snap.devices,
@@ -400,6 +435,14 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
                 "no waiting device shows that code: check the 8 digits on the new device",
             ));
         };
+        // A pre-quantum key would carry the vault key under X25519 again, which a recording could open once a
+        // quantum computer exists: that device updates cmux first (its `cmux vault on` then asks with a new key).
+        if !target.post_quantum {
+            return Err(Failure::new(
+                "vault.legacy_device",
+                "that device asks with a pre-quantum key: update cmux on it, run `cmux vault upgrade` there, and approve the new code",
+            ));
+        }
         let wrap =
             crypto::wrap_key(&vk, &self.vault.0, &target.id, &target.public_key, snap.epoch)?;
         let body = json!({"vault": self.vault.0, "epoch": snap.epoch, "enc": b64::encode(&wrap.enc), "ct": b64::encode(&wrap.ct)});
@@ -457,6 +500,128 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
         let body = json!({"vault": self.vault.0, "fromEpoch": snap.epoch, "epoch": epoch, "items": items, "wraps": wraps});
         self.call("POST", &format!("{BASE}/rotate"), Some(&id), Some(&body))?;
         Ok(epoch)
+    }
+
+    /// Whether this device holds a vault-v1 (pre-quantum) key that [`Vault::upgrade`] would replace. Reads only the
+    /// device store.
+    pub fn needs_upgrade(&self) -> bool {
+        matches!(self.store.load(), Ok(Some((_, private)))
+            if crypto::Suite::of_private(&private) == Some(crypto::Suite::X25519))
+    }
+
+    /// Moves this device from a vault-v1 (X25519) key to a vault-v2 (post-quantum) key, then, once no active device
+    /// keeps a v1 key, rotates the vault key so nothing a v1 wrap carried opens anything kept from then on.
+    ///
+    /// The server keeps a device's public key for good, so the new key comes with a new device id, and this device
+    /// approves its own successor (no safety code: both are this process):
+    /// 1. the new device asks to join (pending), 2. the old one approves it with a v2 wrap of the current vault key,
+    /// 3. the new identity replaces the old one in the device store, 4. the old device is removed, 5. the rotation.
+    /// A failure before 3 leaves the old identity working (and at most a pending device to remove); a failure
+    /// after 3 leaves the new one working and the old device listed with `postQuantum: false` until removed, which
+    /// rotates too. A pending device just asks again with a new key. Safe to run again at any point.
+    ///
+    /// What a rotation cannot do: a value kept under a v1 epoch and recorded off the wire then can still be opened
+    /// by whoever recorded it once X25519 falls. Values that must stay secret against that are changed at their
+    /// source (a new token), not only re-wrapped.
+    pub fn upgrade(&self) -> VaultResult<Upgrade> {
+        let Some((old_id, old_key)) = self.device_if_any()? else {
+            return Ok(Upgrade::nothing("off"));
+        };
+        let snap = self.snapshot(Some(&old_id))?;
+        let me = snap.devices.iter().find(|d| d.id == old_id);
+        let mut outcome = "current";
+        let mut id = old_id.clone();
+        if !old_key.suite().post_quantum() {
+            let (new_id, new_key) = new_identity()?;
+            let body = json!({
+                "vault": self.vault.0, "id": new_id, "kind": self.kind, "label": self.label,
+                "publicKey": b64::encode(new_key.public_bytes()),
+            });
+            match me.map(|d| d.state.as_str()) {
+                Some("active") => {
+                    let vk = self.key_of(&snap, &old_id, &old_key)?;
+                    self.call("POST", &format!("{BASE}/devices"), Some(&new_id), Some(&body))
+                        .map_err(full_vault)?;
+                    let wrap = crypto::wrap_key(
+                        &vk,
+                        &self.vault.0,
+                        &new_id,
+                        new_key.public_bytes(),
+                        snap.epoch,
+                    )?;
+                    let approve = json!({"vault": self.vault.0, "epoch": snap.epoch, "enc": b64::encode(&wrap.enc), "ct": b64::encode(&wrap.ct)});
+                    self.call(
+                        "POST",
+                        &format!("{BASE}/devices/{new_id}/approve"),
+                        Some(&old_id),
+                        Some(&approve),
+                    )?;
+                    self.save(&new_id, &new_key)?;
+                    self.remove_quietly(&old_id, &new_id);
+                }
+                Some(_) => {
+                    // Pending: nothing to carry over. The new key asks again (a new safety code).
+                    self.save(&new_id, &new_key)?;
+                    self.call("POST", &format!("{BASE}/devices"), Some(&new_id), Some(&body))
+                        .map_err(full_vault)?;
+                    self.remove_quietly(&old_id, &new_id);
+                }
+                None => {
+                    // Not in this vault (removed, or never on): only the stored key changes.
+                    self.save(&new_id, &new_key)?;
+                }
+            }
+            outcome = "upgraded";
+            id = new_id;
+        }
+        let after = self.snapshot(Some(&id))?;
+        let legacy: Vec<Device> = after
+            .devices
+            .iter()
+            .filter(|d| d.state == "active" && !d.post_quantum)
+            .cloned()
+            .collect();
+        let active = after.devices.iter().any(|d| d.id == id && d.state == "active");
+        let epoch = if outcome == "upgraded" && active && legacy.is_empty() {
+            self.rotate_after_upgrade(after.epoch)?
+        } else {
+            after.epoch
+        };
+        Ok(Upgrade {
+            outcome: outcome.to_owned(),
+            device_id: Some(id),
+            epoch,
+            rotated: epoch != after.epoch,
+            legacy_devices: legacy,
+        })
+    }
+
+    /// The rotation once every active device is post-quantum. Two devices that finish their moves together may both
+    /// try: the later one finds the epoch moved past `from` (another device rotated) and is done. A rotation refused
+    /// because the vault changed under it (an item kept, a device approved) reads the vault again, up to 3 tries.
+    fn rotate_after_upgrade(&self, from: u64) -> VaultResult<u64> {
+        let mut refused = None;
+        for _ in 0..3 {
+            match self.rotate() {
+                Ok(epoch) => return Ok(epoch),
+                Err(f) if f.code.starts_with("vault.rotate.") || f.code == "vault.epoch.stale" => {
+                    let (id, _) = self.device()?;
+                    let now = self.snapshot(Some(&id))?.epoch;
+                    if now > from {
+                        return Ok(now);
+                    }
+                    refused = Some(f);
+                }
+                Err(f) => return Err(f),
+            }
+        }
+        Err(refused.unwrap_or_else(|| Failure::new("vault.rotate", "the vault key did not rotate")))
+    }
+
+    /// Removes this device's old identity; a failure leaves it listed (pre-quantum) for the person to remove.
+    fn remove_quietly(&self, old_id: &str, new_id: &str) {
+        let path = format!("{BASE}/devices/{old_id}?{}", self.vault.query());
+        let _ = self.call("DELETE", &path, Some(new_id), None);
     }
 
     /// Keep `value` for `name` in `scope`. Returns the item's revision.
@@ -639,6 +804,25 @@ impl<'a, H: Http, S: DeviceStore> Vault<'a, H, S> {
         }
         Ok(rows)
     }
+}
+
+/// The move adds the new device before it removes the old one, so a full vault has no room for it.
+fn full_vault(f: Failure) -> Failure {
+    if f.code != "vault.device.limit" {
+        return f;
+    }
+    Failure::new(
+        "vault.device.limit",
+        "the vault is full, so this device cannot move to a post-quantum key: remove a device you no longer use (`cmux vault remove-device ID`), then run `cmux vault upgrade` again",
+    )
+}
+
+/// A new device id and a new vault-v2 key.
+fn new_identity() -> VaultResult<(String, DeviceKey)> {
+    let key = DeviceKey::generate()?;
+    let mut raw = [0_u8; 9];
+    getrandom::fill(&mut raw).map_err(|_| Failure::new("vault.random", "no system randomness"))?;
+    Ok((format!("dev_{}", b64::encode(&raw)), key))
 }
 
 fn place<'a>(vault: &'a str, item: &'a RawItem, revision: u64, epoch: u64) -> ItemPlace<'a> {

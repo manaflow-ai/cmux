@@ -31,6 +31,8 @@ fn words(s: &str) -> Vec<String> {
 #[test]
 fn parses_every_verb() {
     assert_eq!(parse(&words("status")).unwrap().0, Verb::Status);
+    assert_eq!(parse(&words("upgrade")).unwrap().0, Verb::Upgrade);
+    assert!(parse(&words("upgrade now")).is_err());
     assert_eq!(parse(&words("approve 1234 5678")).unwrap().0, Verb::Approve("1234 5678".into()));
     assert!(parse(&words("approve 123")).is_err());
     assert_eq!(
