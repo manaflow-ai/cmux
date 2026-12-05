@@ -123,7 +123,11 @@ test("words keeps quoted words whole", () => {
 // The Phase 1 overhaul (cmux#71825) hid the MCP Servers category and sent its links to General, so no
 // path reached the Claude Code and Codex servers. They live on Agents now, with the chats switch.
 test("a link to MCP Servers, or to its chats switch, opens Agents with both agents' servers and the switch", async () => {
-  for (const path of ["/settings/mcpServers", "/settings/agents", "/settings/mcpServers?focus=agents.mcpServers.enabled"]) {
+  for (const path of [
+    "/settings/mcpServers",
+    "/settings/agents",
+    "/settings/mcpServers?focus=agents.mcpServers.enabled",
+  ]) {
     const page = await renderPage({ path, ...on });
     await settle();
     expect(page.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("agents");
