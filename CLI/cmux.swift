@@ -1317,10 +1317,20 @@ final class ClaudeHookSessionStore {
                 now: now
             )
             let depthBeforeStop = max(0, record.activePromptDepth ?? 0)
+            let normalizedTurnId = normalizeOptional(turnId)
+            // A Stop that names an older turn must not settle a newer turn that is still
+            // running, so the whole-stack reset only applies to an unattributed Stop or one
+            // naming the top of the active turn stack. Other identified Stops take the
+            // turn-ID path below, which removes just that turn and keeps the newer one active.
+            let resetAppliesToActiveTurn: Bool = {
+                guard resetDepthOnStop else { return false }
+                guard let normalizedTurnId else { return true }
+                return activePromptTurnStack(from: record).last == normalizedTurnId
+            }()
             let depthAfterStop: Int
             if preserveActiveTurn {
                 depthAfterStop = depthBeforeStop > 0 ? 1 : 0
-            } else if resetDepthOnStop {
+            } else if resetAppliesToActiveTurn {
                 depthAfterStop = 0
             } else {
                 depthAfterStop = max(0, depthBeforeStop - 1)
@@ -1347,8 +1357,7 @@ final class ClaudeHookSessionStore {
                 now: now
             )
             appendAutoNameMessages(autoNameMessages, to: &record)
-            let normalizedTurnId = normalizeOptional(turnId)
-            if resetDepthOnStop {
+            if resetAppliesToActiveTurn {
                 if let normalizedTurnId {
                     markPromptTurnTerminal(normalizedTurnId, on: &record)
                 }
@@ -1461,7 +1470,7 @@ final class ClaudeHookSessionStore {
                 }
             }
             state.sessions[normalized] = record
-            return resetDepthOnStop ? false : depthBeforeStop > 1
+            return resetAppliesToActiveTurn ? false : depthBeforeStop > 1
         }
     }
 
@@ -39046,7 +39055,8 @@ export default {
                 agentName: def.name,
                 mappedPID: mapped?.pid,
                 inferredPID: inferredPID,
-                observedPID: observedPID
+                observedPID: observedPID,
+                mappedIdentity: mapped?.storedProcessIdentity
             )
         }
         func localTranscriptPath(mapped: ClaudeHookSessionRecord?) -> String? {
@@ -39974,7 +39984,8 @@ export default {
                 agentName: def.name,
                 mappedPID: mapped?.pid,
                 inferredPID: inferredPID,
-                observedPID: observedPID
+                observedPID: observedPID,
+                mappedIdentity: mapped?.storedProcessIdentity
             )
             let launchCommand = (def.name == "cursor" ? mapped?.launchCommand : nil)
                 ?? agentLaunchCommandFromEnvironment(
@@ -40650,7 +40661,7 @@ export default {
                     client: client
                 )
             }
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
             let launchCommand = agentLaunchCommandFromEnvironment(env, fallbackPID: pid, fallbackKind: def.name, cwd: hookCwd ?? mapped?.cwd)
             let transcriptPathForStore = localTranscriptPath(mapped: mapped)
             let resumeLaunchCommand = preferredAgentHookResumeLaunchCommand(
@@ -41123,7 +41134,7 @@ export default {
             if def.name != "cursor" {
                 sendAgentFeedTelemetry(workspaceId: workspaceId, surfaceId: surfaceId)
             }
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
             let codexFailure: CodexHookFailureSummary?
             if def.name == "codex" {
                 codexFailure = summarizeCodexHookFailure(parsedInput: input, sessionId: sessionId, env: env)
@@ -41723,7 +41734,7 @@ export default {
             let workspaceId = target.workspaceId
             let surfaceId = target.surfaceId
             sendAgentFeedTelemetryUnlessSuppressed(workspaceId: workspaceId, surfaceId: surfaceId)
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
             let launchCommand = agentLaunchCommandFromEnvironment(
                 env,
                 fallbackPID: pid,
@@ -42103,7 +42114,7 @@ export default {
             }
 
             if !sessionId.isEmpty, !idleReminderAfterSessionEnd {
-                let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
+                let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
                 let launchCommand = agentLaunchCommandFromEnvironment(
                     env,
                     fallbackPID: pid,
@@ -42221,7 +42232,8 @@ export default {
                     agentName: def.name,
                     mappedPID: mapped?.pid,
                     inferredPID: inferredPID,
-                    observedPID: observedPID
+                    observedPID: observedPID,
+                    mappedIdentity: mapped?.storedProcessIdentity
                 )
                 let isNestedAgentSession = nestedAgentSessionDetected(
                     currentAgentPID: liveAgentPID(notificationEventPID),

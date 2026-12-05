@@ -1,3 +1,4 @@
+import CmuxFoundation
 import Foundation
 import OSLog
 
@@ -9,11 +10,16 @@ nonisolated private let agentHookDeliveryLogger = Logger(
 extension CMUXCLI {
     /// Chooses the live wrapper PID for Codex, or a trusted wrapper-provided / stale-repairing PID
     /// for Antigravity, while preserving legacy `mappedPID ?? inferredPID` precedence for other agents.
+    ///
+    /// An Antigravity mapping only wins while it still names the same process generation: a
+    /// reused pid belongs to whatever process inherited the number, not to the agent session,
+    /// so the mapping is dropped for the inferred owner instead.
     func preferredAgentHookEventPID(
         agentName: String,
         mappedPID: Int?,
         inferredPID: Int?,
-        observedPID: Int? = nil
+        observedPID: Int? = nil,
+        mappedIdentity: AgentPIDProcessIdentity? = nil
     ) -> Int? {
         if agentName == "codex" {
             return inferredPID ?? mappedPID
@@ -22,9 +28,23 @@ extension CMUXCLI {
             if let observedPID {
                 return observedPID
             }
-            if let mappedPID, mappedPID > 1,
-               (kill(pid_t(mappedPID), 0) == 0 || errno == EPERM) {
-                return mappedPID
+            if let mappedPID {
+                guard let mappedProcessID = pid_t(exactly: mappedPID) else {
+                    // A persisted value that cannot be a pid is never a live process.
+                    return inferredPID
+                }
+                if mappedProcessID > 1 {
+                    if let mappedIdentity {
+                        if AgentPIDProcessIdentity(pid: mappedProcessID) == mappedIdentity {
+                            return mappedPID
+                        }
+                        // The pid now belongs to a later process generation.
+                        return inferredPID
+                    }
+                    if kill(mappedProcessID, 0) == 0 || errno == EPERM {
+                        return mappedPID
+                    }
+                }
             }
             return inferredPID ?? mappedPID
         }
