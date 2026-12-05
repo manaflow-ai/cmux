@@ -117,9 +117,11 @@ extension PaneCommitMotionTests {
 
     /// Where `layer` shows `time` seconds after this turn's commit: its model frame plus each additive spring on its
     /// position and size at that point of its own way. A spring committed in an earlier turn is further on its way. The
-    /// test's own reading of a spring (mass, stiffness, damping, velocity), not the product's.
-    static func drawn(_ layer: CALayer, at time: Double) -> CGRect {
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+    /// test's own reading of a spring (mass, stiffness, damping, velocity), not the product's. `now`: the media time of
+    /// this turn's commit (nil: read the clock now); layers that share a spring are compared at one `now`, else the real
+    /// time between two reads moves the spring between them.
+    static func drawn(_ layer: CALayer, at time: Double, now commit: CFTimeInterval? = nil) -> CGRect {
+        let now = layer.convertTime(commit ?? CACurrentMediaTime(), from: nil)
         var values = [layer.position.x, layer.position.y, layer.bounds.width, layer.bounds.height]
         for key in layer.animationKeys() ?? [] {
             guard let spring = layer.animation(forKey: key) as? CASpringAnimation, spring.isAdditive, let path = spring.keyPath else { continue }
@@ -146,8 +148,10 @@ extension PaneCommitMotionTests {
     }
 
     /// Gives each move on the host layers of `screen` the begin time that the commit of its turn gives it, `ago`
-    /// seconds before now: a test turn has no commit, so its moves would start with the next act's.
-    static func committed(_ screen: ScreenContentView, ago: CFTimeInterval) {
+    /// seconds before now: a test turn has no commit, so its moves would start with the next act's. Returns that begin
+    /// time (media time).
+    @discardableResult
+    static func committed(_ screen: ScreenContentView, ago: CFTimeInterval) -> CFTimeInterval {
         let commit = CACurrentMediaTime() - ago // one commit: one begin time for every layer
         for case let host as PaneHostView in screen.subviews {
             guard let layer = host.layer else { continue }
@@ -158,6 +162,7 @@ extension PaneCommitMotionTests {
                 layer.add(animation, forKey: key)
             }
         }
+        return commit
     }
 
     nonisolated static let seams = Seam.names.flatMap { name in [true, false].map { Seam(name: name, across: $0) } }
@@ -254,9 +259,9 @@ extension PaneCommitMotionTests {
     }
 
     /// The opacity that `layer` shows `time` seconds after this turn's commit: its own plus each additive step of
-    /// `opacity` on it at that point of its way (a gate that hides a layer until it has room).
-    static func opacity(_ layer: CALayer, at time: Double) -> Float {
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+    /// `opacity` on it at that point of its way (a gate that hides a layer until it has room). `now` as in ``drawn(_:at:now:)``.
+    static func opacity(_ layer: CALayer, at time: Double, now commit: CFTimeInterval? = nil) -> Float {
+        let now = layer.convertTime(commit ?? CACurrentMediaTime(), from: nil)
         var value = layer.opacity
         for key in layer.animationKeys() ?? [] {
             guard let step = layer.animation(forKey: key) as? CAKeyframeAnimation, step.keyPath == "opacity", step.isAdditive,

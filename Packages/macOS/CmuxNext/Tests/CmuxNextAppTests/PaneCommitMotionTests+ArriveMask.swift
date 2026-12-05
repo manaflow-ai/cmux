@@ -55,7 +55,8 @@ extension PaneCommitMotionTests {
         harness.root.syncWithModel()
         for _ in 0..<2 { _ = harness.root.advanceFrame(Self.dt) }
         try #require(Self.inFlight(screen), "SETUP: the close shows in one frame")
-        Self.committed(screen, ago: 2 * Self.dt)
+        // The act's commit is 2 frames after the close's: the clip, every part and the gates are read at that one instant.
+        let now = Self.committed(screen, ago: 2 * Self.dt) + 2 * Self.dt
 
         harness.model.apply(screens: layouts.after)
         harness.model.focus(layouts.new, notify: false)
@@ -77,13 +78,13 @@ extension PaneCommitMotionTests {
         let trailing: Set<Int> = [0, 1, 2], bottom: Set<Int> = [0, 2, 3]
         var read = 0
         for frame in 0..<40 {
-            let time = Double(frame) * Self.dt, edge = Self.drawn(clip, at: time).size
-            let clipShows = edge.width > 0.5 && edge.height > 0.5 && !Self.gated(clip, at: time)
+            let time = Double(frame) * Self.dt, edge = Self.drawn(clip, at: time, now: now).size
+            let clipShows = edge.width > 0.5 && edge.height > 0.5 && !Self.gated(clip, at: time, now: now)
             for (index, part) in parts.enumerated() where !part.isHidden {
-                let at = Self.drawn(part, at: time)
+                let at = Self.drawn(part, at: time, now: now)
                 read += 1
                 if clipShows, at.size.width < -0.5 || at.size.height < -0.5 {
-                    #expect(Self.gated(part, at: time), "\(time) s into the move the mask part \(index) shows at \(at), below no size, in a clip of \(edge) that shows")
+                    #expect(Self.gated(part, at: time, now: now), "\(time) s into the move the mask part \(index) shows at \(at), below no size, in a clip of \(edge) that shows")
                 }
                 if trailing.contains(index) {
                     let off = at.origin.x + at.size.width - edge.width
@@ -99,8 +100,8 @@ extension PaneCommitMotionTests {
     }
 
     /// Whether the motion's gate (a `.follow` additive step of opacity) hides `layer` `time` seconds after this turn's commit.
-    static func gated(_ layer: CALayer, at time: Double) -> Bool {
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+    static func gated(_ layer: CALayer, at time: Double, now commit: CFTimeInterval) -> Bool {
+        let now = layer.convertTime(commit, from: nil)
         return (layer.animationKeys() ?? []).contains { key in
             guard key.hasSuffix(".follow"), let step = layer.animation(forKey: key) as? CAKeyframeAnimation, step.keyPath == "opacity",
                   let times = step.keyTimes, times.count == 3 else { return false }
