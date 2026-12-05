@@ -180,9 +180,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var lastChaseMotion: ChatFollowMotion = .none
     #if DEBUG
     private var trace: ChatKeyboardTrace?
-    /// `stackHeight` as a bare layer's height, set with no action beside each change, so the trace
-    /// reads it from the same render pipeline as the transcript's offset (`drawnStackHeight`).
-    private let drawnStackMarker = CALayer()
+    /// `stackHeight` as a bare layer's height, so the trace reads it from the same commit as the
+    /// transcript's drawn offset (`drawnStackHeight`). Its own actions are off, so a change never
+    /// animates and needs no transaction of its own (`markDrawnStackHeight`).
+    private let drawnStackMarker: CALayer = {
+        let marker = CALayer()
+        marker.actions = ["bounds": NSNull(), "position": NSNull()]
+        return marker
+    }()
     #endif
 
     /// Gap between the stack and the keyboard (or the bottom safe area).
@@ -1554,11 +1559,15 @@ extension ChatTranscriptController: ChatBottomPinSource {
     }
 
     #if DEBUG
+    /// The change rides the transaction already open, committed with the frame. Never a
+    /// `CATransaction` of its own: this runs from `DrawnHeightReporter`'s `animatableData` setter,
+    /// inside SwiftUI's graph update on a display-link frame, where no transaction is open, so
+    /// its commit was the outermost one. Core Animation laid the window out there and then, and a
+    /// hosting view rendered inside the update still running: `AG::precondition_failure` (a DEBUG
+    /// simulator build, 2026-12-05). It also put the marker a commit ahead of the offset it is
+    /// read beside (`DrawnStackHeightCommitTests`).
     fileprivate func markDrawnStackHeight() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         drawnStackMarker.bounds = CGRect(x: 0, y: 0, width: 0, height: stackHeight)
-        CATransaction.commit()
     }
     #endif
 

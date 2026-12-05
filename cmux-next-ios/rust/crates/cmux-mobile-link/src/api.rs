@@ -306,6 +306,35 @@ impl ApiClient {
             Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
         Ok(macs.macs)
     }
+
+    /// `PUT /v1/devices/:deviceId/standby` (PROTOCOL.md "Starting cmux from a phone"): this Mac's
+    /// standby public key (X9.63 hex). Returns the service's `standby` object.
+    pub async fn put_standby(
+        &self,
+        mac_device_id: &str,
+        public_key: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::PUT, &format!("/v1/devices/{mac_device_id}/standby"))
+            .json(&serde_json::json!({ "publicKey": public_key }))
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))
+    }
+
+    /// `DELETE /v1/devices/:deviceId/standby`: the service forgets the standby key and closes the
+    /// helper's standby socket.
+    pub async fn delete_standby(&self, mac_device_id: &str) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::DELETE, &format!("/v1/devices/{mac_device_id}/standby"))
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
+    }
 }
 
 /// One row of `GET /v1/me/devices` (the fields hostd reads).
