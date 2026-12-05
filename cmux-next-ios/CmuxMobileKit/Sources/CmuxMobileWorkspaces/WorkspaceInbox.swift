@@ -289,29 +289,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
         recentSections = isMacOrder ? RecentSection.runs(recent)
             : recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
         // Every row of `recent` is one whose status is not needs-you (above).
-        var runs: [MoveRunKey: MoveRun] = [:]
-        // Consecutive rows of one Mac and group (the Mac's order keeps them together) share a
-        // run: its entry is read once, and written when the run of rows ends.
-        var open: (key: MoveRunKey, run: MoveRun)?
-        for index in recent.indices {
-            let groupID = recent[index].group?.id
-            if let current = open, current.key.macID == recent[index].macID, current.key.groupID == groupID {
-                open?.run.count += 1
-                open?.run.lastID = recent[index].id
-                continue
-            }
-            if let current = open { runs[current.key] = current.run }
-            let key = MoveRunKey(macID: recent[index].macID, groupID: groupID)
-            if var run = runs[key] {
-                run.count += 1
-                run.lastID = recent[index].id
-                open = (key, run)
-            } else {
-                open = (key, MoveRun(count: 1, firstID: recent[index].id, lastID: recent[index].id))
-            }
-        }
-        if let current = open { runs[current.key] = current.run }
-        moveRuns = runs
+        moveRuns = Self.moveRuns(of: recent)
         let online = scoped.filter(\.isOnline)
         let asleep = scope == .all && !scoped.isEmpty && online.isEmpty
         let searching = !query.isEmpty
@@ -340,26 +318,14 @@ public struct WorkspaceInbox: Hashable, Sendable {
             }
         }
         isLoading = isUpdating && needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && !searching
-        // The Macs of a list's rows: a Mac's rows come together, so a row of the Mac before it adds nothing.
-        func macIDs(_ lists: [[Workspace]]) -> Set<String> {
-            var found: Set<String> = []
-            var last: String?
-            for list in lists {
-                for index in list.indices where list[index].macID != last {
-                    last = list[index].macID
-                    found.insert(list[index].macID)
-                }
-            }
-            return found
-        }
-        showsMacNames = scope == .all && macIDs([recent]).count > 1
+        showsMacNames = scope == .all && Self.macIDs([recent]).count > 1
         self.statuses = statuses
         var rowIndex: [String: Workspace] = [:]
         rowIndex.reserveCapacity(matching.count)
         for list in [needsYou, pinned, recent] { for index in list.indices { rowIndex[list[index].id] = list[index] } }
         for fold in folds { for ws in fold.workspaces { rowIndex[ws.id] = ws } }
         rowsByID = rowIndex
-        rowMacIDs = macIDs([needsYou, pinned, recent])
+        rowMacIDs = Self.macIDs([needsYou, pinned, recent])
     }
 
     /// A matching row's status, and whether it is a last-known (stale) row.
@@ -514,6 +480,12 @@ public struct WorkspaceInbox: Hashable, Sendable {
         var membership = false
         // A row the Mac places left or joined `recent`: whether it is in the Mac's order is read again.
         var placedMoved = false
+        // Whether the Mac-order sections follow each row that leaves or joins `recent` here (a
+        // row out of a run that keeps others, a row into a run beside it). Once one cannot, they
+        // are made again from the list: that copied every row of it, and released every row of
+        // the sections before, for each agent that asked or was answered (6 ms of an update at
+        // 10,000 rows, 2026-12-05).
+        var sectionsInStep = isMacOrder
         // Rows that only change in place, by their list: written in one pass over each list after
         // the loop. A busy Mac changes dozens of rows a frame, and finding each one by a scan of
         // the list made an update cost rows changed x rows listed.
@@ -579,9 +551,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 placedMoved = true
             }
             if recentBeforeMoves == nil { recentBeforeMoves = recent.map(\.id) }
+            if from == .recent, sectionsInStep { sectionsInStep = removeFromSections(id) }
             if let from { remove(id, from: from) }
             if let to {
-                insert(ws, into: to, order: order)
+                let index = insert(ws, into: to, order: order)
+                if to == .recent, sectionsInStep { sectionsInStep = insertIntoSections(ws, at: index) }
                 rowsByID[id] = ws
             } else {
                 rowsByID[id] = nil
@@ -589,26 +563,23 @@ public struct WorkspaceInbox: Hashable, Sendable {
             moved = true
             if from != to { membership = true }
         }
-        for (place, rows) in replaced where !rows.isEmpty { replace(rows, in: place, sections: !moved) }
-        if placedMoved { isMacOrder = recent.contains { $0.sidebarIndex != nil } }
+        if placedMoved, isMacOrder != recent.contains(where: { $0.sidebarIndex != nil }) {
+            isMacOrder.toggle()
+            sectionsInStep = false
+        }
+        // The sections are written too when no row moved, or when they kept in step with the
+        // rows that did (they are not made again from the list below).
+        let keptSections = !moved || (isMacOrder && sectionsInStep)
+        for (place, rows) in replaced where !rows.isEmpty { replace(rows, in: place, sections: keptSections) }
         if !isMacOrder {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
-        } else if moved {
+        } else if moved, !sectionsInStep {
             recentSections = RecentSection.runs(recent)
         }
         var result = PatchResult(moved: moved, membership: membership, recentBeforeMoves: recentBeforeMoves)
         if moved {
-            var runs: [MoveRunKey: MoveRun] = [:]
-            for ws in recent where statuses[ws.id] != .needsYou {
-                let key = MoveRunKey(macID: ws.macID, groupID: ws.group?.id)
-                if var run = runs[key] {
-                    run.count += 1
-                    run.lastID = ws.id
-                    runs[key] = run
-                } else {
-                    runs[key] = MoveRun(count: 1, firstID: ws.id, lastID: ws.id)
-                }
-            }
+            // (Every row of `recent` is one whose status is not needs-you: `place`.)
+            let runs = Self.moveRuns(of: recent)
             for key in Set(runs.keys).union(moveRuns.keys) where runs[key] != moveRuns[key] {
                 for run in [runs[key], moveRuns[key]] {
                     if let run { result.runEnds.formUnion([run.firstID, run.lastID]) }
@@ -617,8 +588,10 @@ public struct WorkspaceInbox: Hashable, Sendable {
             moveRuns = runs
         }
         if membership {
-            rowMacIDs = Set((needsYou + pinned + recent).map(\.macID))
-            showsMacNames = scope == .all && Set(recent.map(\.macID)).count > 1
+            // Read from the lists as they are: joining them copied every row for each row that
+            // changed lists (5 ms of an update at 10,000 rows, 2026-12-05).
+            rowMacIDs = Self.macIDs([needsYou, pinned, recent])
+            showsMacNames = scope == .all && Self.macIDs([recent]).count > 1
             // As `init` reads it: loading only while an online Mac in scope waits for its first answer.
             let firstAnswerPending = macs.contains { mac in
                 (scope.macID == nil || mac.id == scope.macID) && mac.isOnline && context.listState(mac.id) == .loading
@@ -688,8 +661,96 @@ public struct WorkspaceInbox: Hashable, Sendable {
         }
     }
 
-    /// Into its sorted place (binary search with the list's own order).
-    private mutating func insert(_ ws: Workspace, into place: Place, order: [String: Int]) {
+    /// The Move Up / Down runs of `recent` (rows whose status is not needs-you, as every row of
+    /// that list is): each Mac and group's row count and its first and last row.
+    private static func moveRuns(of recent: [Workspace]) -> [MoveRunKey: MoveRun] {
+        var runs: [MoveRunKey: MoveRun] = [:]
+        // Consecutive rows of one Mac and group (the Mac's order keeps them together) share a
+        // run: its entry is read once, and written when the run of rows ends.
+        var open: (key: MoveRunKey, run: MoveRun)?
+        for index in recent.indices {
+            let groupID = recent[index].group?.id
+            if let current = open, current.key.macID == recent[index].macID, current.key.groupID == groupID {
+                open?.run.count += 1
+                open?.run.lastID = recent[index].id
+                continue
+            }
+            if let current = open { runs[current.key] = current.run }
+            let key = MoveRunKey(macID: recent[index].macID, groupID: groupID)
+            if var run = runs[key] {
+                run.count += 1
+                run.lastID = recent[index].id
+                open = (key, run)
+            } else {
+                open = (key, MoveRun(count: 1, firstID: recent[index].id, lastID: recent[index].id))
+            }
+        }
+        if let current = open { runs[current.key] = current.run }
+        return runs
+    }
+
+    /// The Macs of the lists' rows: a Mac's rows come together, so a row of the Mac before it adds nothing.
+    private static func macIDs(_ lists: [[Workspace]]) -> Set<String> {
+        var found: Set<String> = []
+        var last: String?
+        for list in lists {
+            for index in list.indices where list[index].macID != last {
+                last = list[index].macID
+                found.insert(list[index].macID)
+            }
+        }
+        return found
+    }
+
+    /// Takes row `id` out of the Mac-order sections. True when they are then what
+    /// `RecentSection.runs` makes of `recent` without the row: its run keeps other rows, so no
+    /// run ends, none joins the one after it, and each keeps its ordinal. False: build them again.
+    private mutating func removeFromSections(_ id: String) -> Bool {
+        for s in recentSections.indices {
+            guard let index = recentSections[s].workspaces.firstIndex(where: { $0.id == id }) else { continue }
+            guard recentSections[s].workspaces.count > 1 else { return false }
+            recentSections[s].workspaces.remove(at: index)
+            // A run reads its group from its first row (`runs`).
+            if index == 0 { recentSections[s].group = recentSections[s].workspaces[0].group }
+            return true
+        }
+        return false
+    }
+
+    /// Puts `ws`, now at `index` of `recent`, into the Mac-order sections. True when they are then
+    /// what `RecentSection.runs` makes of `recent`: the row before it is of its Mac and group (it
+    /// joins that row's run after it), or else the row after it is (it becomes that run's first
+    /// row, and the run reads its group from it, as `runs` does). A row with neither starts a run
+    /// of its own, which can split one and renumbers the runs after it: false, build them again.
+    private mutating func insertIntoSections(_ ws: Workspace, at index: Int) -> Bool {
+        func isBeside(_ other: Workspace) -> Bool { other.macID == ws.macID && other.group?.id == ws.group?.id }
+        let joinsBefore = index > 0 && isBeside(recent[index - 1])
+        guard joinsBefore || (index + 1 < recent.count && isBeside(recent[index + 1])) else { return false }
+        // The sections hold `recent` without the row: the row before it is at `index - 1` of
+        // them, the row after it at `index`.
+        var first = 0
+        for s in recentSections.indices {
+            let count = recentSections[s].workspaces.count
+            if joinsBefore, index - 1 < first + count {
+                recentSections[s].workspaces.insert(ws, at: index - first)
+                return true
+            }
+            if !joinsBefore, index < first + count {
+                // The row after it starts this run: a run's rows are of one Mac and group, and
+                // the row before `ws` is of another.
+                guard index == first else { return false }
+                recentSections[s].workspaces.insert(ws, at: 0)
+                recentSections[s].group = ws.group
+                return true
+            }
+            first += count
+        }
+        return false
+    }
+
+    /// Into its sorted place (binary search with the list's own order): the index it is then at.
+    @discardableResult
+    private mutating func insert(_ ws: Workspace, into place: Place, order: [String: Int]) -> Int {
         func index(_ list: [Workspace], _ before: (Workspace, Workspace) -> Bool) -> Int {
             var low = 0, high = list.count
             while low < high {
@@ -698,11 +759,19 @@ public struct WorkspaceInbox: Hashable, Sendable {
             }
             return low
         }
+        let at: Int
         switch place {
-        case .needsYou: needsYou.insert(ws, at: index(needsYou) { Self.isNewer($0, $1, order: order) })
-        case .pinned: pinned.insert(ws, at: index(pinned) { Self.pinOrder($0, $1, order: order) })
-        case .recent: recent.insert(ws, at: index(recent) { Self.isNewer($0, $1, order: order) })
+        case .needsYou:
+            at = index(needsYou) { Self.isNewer($0, $1, order: order) }
+            needsYou.insert(ws, at: at)
+        case .pinned:
+            at = index(pinned) { Self.pinOrder($0, $1, order: order) }
+            pinned.insert(ws, at: at)
+        case .recent:
+            at = index(recent) { Self.isNewer($0, $1, order: order) }
+            recent.insert(ws, at: at)
         }
+        return at
     }
 
     /// The rows Move Up / Down moves among: the unpinned rows of the workspace's
