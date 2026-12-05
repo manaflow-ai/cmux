@@ -54,7 +54,7 @@ const MAX_DESCRIPTION_CHARS: usize = 300;
 /// of prompt or a skill that tells you to do that, or we just do it for you"; acpmux also
 /// moves it, `hub/auto_background.rs`).
 pub const CLAUDE_GUIDANCE: &str = "cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers by default (Agent subagent_type: fork).
+- Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers by default (Agent subagent_type: fork); inside a fork, start a fresh helper (subagent_type lean or claude) with a self-contained brief.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a chip); never invent an id.
 - A turn that changed files or ran commands ends its answer with a 2-3 sentence recap (true now, verified, not done). A decision left for the person goes in acpmux_wrap_up when listed.
 - UI work: load cmux:cmux-ui-preview before the first UI edit (live mode, a preview tab, before/after pictures).
