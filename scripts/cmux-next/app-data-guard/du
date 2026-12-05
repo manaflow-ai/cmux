@@ -1,0 +1,61 @@
+#!/bin/bash
+# `du` in cmux-next terminals and agent chats (the bundled bin dir is first on PATH): when an
+# agent runs it, it never walks into other apps' containers, which macOS charges to cmux and
+# asks the person about (cmux-app-data-guard.sh; the report was an agent's
+# `du -skx ~/Library/Containers`). du cannot skip a path inside a walk, so an operand that is or
+# holds ~/Library/Containers or ~/Library/Group Containers is left out with a note on stderr and
+# the rest are sized (`du -sh ~/Library/*` sizes every folder beside them). Every du a person
+# runs goes to the next du on PATH unchanged. Bash 3.2 (macOS /bin/bash).
+here=$(dirname -- "$0")
+. "$here/cmux-app-data-guard.sh"
+real=$(cmux_guard_next du)
+cmux_guard_active || exec "$real" "$@"
+
+keep=() operands=0 skipped=0 only_options=0
+skip_operand() { # operand: whether its walk would enter a guarded root (and say so)
+  local rels
+  rels=$(cmux_guard_roots_under "$1")
+  [ -n "$rels" ] || return 1
+  cmux_guard_note du "$1" "Other paths were sized; size the folders beside it instead (du -sh ~/Library/* skips only these)."
+  return 0
+}
+while [ $# -gt 0 ]; do
+  arg=$1
+  shift
+  if [ "$only_options" -eq 0 ]; then
+    case $arg in
+      --) keep+=("$arg"); only_options=1; continue ;;
+      --exclude|--max-depth|--threshold|--block-size|--time-style|--exclude-from|--files0-from)
+        keep+=("$arg" "$1"); shift; continue ;;
+      --*) keep+=("$arg"); continue ;;
+      -?*)
+        keep+=("$arg")
+        # The first letter that takes a value (BSD -B -d -I -t, GNU -X) takes the rest of the
+        # word, or the next word when it ends the word.
+        letters=${arg#-}
+        while [ -n "$letters" ]; do
+          letter=${letters:0:1}
+          letters=${letters:1}
+          case $letter in
+            B|d|I|t|X) [ -z "$letters" ] && { keep+=("$1"); shift; }; break ;;
+          esac
+        done
+        continue ;;
+    esac
+  fi
+  operands=$((operands + 1))
+  if skip_operand "$arg"; then skipped=$((skipped + 1)); else keep+=("$arg"); fi
+done
+if [ "$operands" -eq 0 ] && skip_operand .; then
+  exit 1
+fi
+if [ "$skipped" -gt 0 ] && [ "$skipped" -eq "$operands" ]; then
+  exit 1
+fi
+if [ "$skipped" -gt 0 ]; then
+  "$real" "${keep[@]}"
+  status=$?
+  [ "$status" -ne 0 ] || status=1
+  exit "$status"
+fi
+exec "$real" "${keep[@]}"
