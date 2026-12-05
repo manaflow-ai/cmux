@@ -1,0 +1,36 @@
+#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+import { Bridge } from "./bridge.ts";
+import { optionsFromEnv } from "./config.ts";
+import { RpcPeer } from "./rpc.ts";
+
+// The harness process cmux starts: ACP on stdio, Cloud v2 behind it. See bridge.ts.
+// Given a verb (`term --thread ID`, `move`, ...), it is the CLI instead (cli.ts): compiled into one
+// executable, the chat's terminal button runs this same file.
+
+const verb = process.argv[2];
+if (verb && !verb.startsWith("-")) {
+  await (await import("./cli.ts")).main(process.argv.slice(2));
+  // `term` keeps running on its sockets; every other verb is done here.
+  if (verb !== "term") process.exit(process.exitCode ?? 0);
+  await new Promise(() => {});
+}
+
+const debug = process.env.CMUX_CLOUD_V2_DEBUG;
+const log = debug ? (line: string) => appendFileSync(debug, `${new Date().toISOString()} ${line}\n`) : undefined;
+const peer = new RpcPeer((line) => {
+  // The Cloud browser route's secret (browser.ts) stays out of the log.
+  log?.(`-> ${line.slice(0, 2000).trimEnd().replace(/("password":")[^"]*/g, "$1…")}`);
+  process.stdout.write(line);
+});
+new Bridge(peer, { ...optionsFromEnv(), log });
+
+const decoder = new TextDecoder();
+const reader = Bun.stdin.stream().getReader();
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  peer.feed(decoder.decode(value, { stream: true }));
+}
+peer.closed();
+process.exit(0);

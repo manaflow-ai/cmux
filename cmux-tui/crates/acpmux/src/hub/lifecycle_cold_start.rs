@@ -608,6 +608,18 @@ impl Hub {
         let loaded = match existing {
             Some(sid) if supports_load => {
                 let hold = ReplayHold::start(session, &child);
+                // A store acpmux does not read as turns: a chat that shows nothing yet (an
+                // adopt), and one whose conversation a terminal had, show the turns they miss
+                // from this load's replay, which is held for the load's length
+                // (`load_history.rs`). Any other load's replay holds nothing new.
+                let store = crate::config::store_family(&meta.harness, profile);
+                let shows_replay = crate::adopt::has_store(&store)
+                    && !crate::adopt::reads_transcript(&store)
+                    && (session.terminal_ran.load(Ordering::SeqCst)
+                        || !self.shows_history(session));
+                if shows_replay {
+                    super::load_history::collect(session);
+                }
                 session.loading.store(true, Ordering::SeqCst);
                 let res = child
                     .request(
@@ -638,9 +650,15 @@ impl Hub {
                             "resumed",
                             self.wake_marked(session, json!({"level": "exact"})),
                         );
+                        if shows_replay {
+                            self.show_loaded(session);
+                            session.terminal_ran.store(false, Ordering::SeqCst);
+                        }
                         true
                     }
                     Err(e) => {
+                        // A load that failed shows nothing of what it replayed.
+                        drop(super::load_history::take(session));
                         tracing::warn!(session = %session.id, "session/load failed: {e}");
                         if let Some(e) = super::adoption::unavailable_resume(&e) {
                             self.note_load_failed(session, &e);
@@ -661,21 +679,11 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let res = match child
-                .request(
-                    method::SESSION_NEW,
-                    self.acp_params(
-                        &session.id,
-                        &meta,
-                        profile,
-                        None,
-                        &child,
-                        &codex_answer,
-                        &init,
-                    ),
-                )
-                .await
-            {
+            let params =
+                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            // The new session keeps cmux's rules, for a harness that takes them with it.
+            let rules = crate::context_inventory::sends_session_rules(&params);
+            let res = match child.request(method::SESSION_NEW, params).await {
                 Ok(v) => v,
                 Err(e) => {
                     // An agent with no sign-in answers with ACP's auth_required: typed, so the
@@ -704,6 +712,7 @@ impl Hub {
                 .to_owned();
             {
                 let mut m = session.meta.lock().unwrap();
+                m.cmux_rules_session = rules.then(|| sid.clone());
                 m.set_agent_session_id(Some(sid), "non-claude");
             }
             self.absorb_session_response(session, &res);

@@ -1070,6 +1070,7 @@ impl Hub {
                 && crate::context_inventory::append_owed_rules(
                     m.cmux_context.as_deref(),
                     m.spawn_argv.as_deref(),
+                    m.rules_in_session(),
                     &mut blocks,
                 )
         };
@@ -1426,6 +1427,7 @@ impl Hub {
                                 && crate::context_inventory::append_owed_rules(
                                     m.cmux_context.as_deref(),
                                     m.spawn_argv.as_deref(),
+                                    m.rules_in_session(),
                                     &mut blocks,
                                 )
                         };

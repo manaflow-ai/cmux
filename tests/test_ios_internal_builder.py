@@ -1016,6 +1016,30 @@ class GitHubApiTests(CapturedOutput):
         self.assertEqual(ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock), 0)
         self.assertFalse(any("submittable" in a for a in gh.argvs[-1]))
 
+    def test_cmux_testflight_dispatch_names_its_own_builder_on_the_same_branch(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        code = ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(code, 0)
+        post = gh.argvs[-1]
+        self.assertEqual(post[:5], ["gh", "api", "-X", "POST",
+                                    "repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/dispatches"])
+        self.assertIn("ref=rc/cnx-ios-builder", post)
+        self.assertIn(f"inputs[sha]={A}", post)
+        self.assertIn(f"inputs[base]={B}", post)
+        self.assertFalse(any("submittable" in a for a in post))
+        self.assertIn(f"dispatched cmux-next-ios cmux (com.cmux.app) {A} (base {B})", self.out.getvalue())
+
+    def test_dispatch_refuses_an_unknown_workflow_or_a_submittable_cmux_build(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=".github/workflows/nightly.yml")
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, submittable=True,
+                            workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(gh.argvs, [])
+
     def test_dispatch_that_never_gets_through_is_red(self):
         clock = FakeClock()
         code = ib.cmd_dispatch(A, "", runner=RoutedGh(RATE_LIMITED, clock=clock), sleep=clock.sleep, clock=clock)
