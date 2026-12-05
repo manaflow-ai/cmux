@@ -1,4 +1,4 @@
-// Settings > Cloud > Project & Setup (#47676): the page lists the account's Cloud environments through
+// Settings > Projects & Setup (#47676): the page lists the account's Cloud environments through
 // `cmux.settings.cloud_environment` (the composer's editor requests, served by the platform), the Default
 // first and open, and shows the picked one's whole setup beside the list; a save sends only what changed and
 // the list follows. New environment creates one by name and opens it. Signed out, the page asks for nothing
@@ -24,7 +24,7 @@ const row = (container: HTMLElement, id: string) =>
   card(container).querySelector<HTMLButtonElement>(`[data-environment="${id}"]`)!;
 
 async function open(setup?: (provider: MockSettingsProvider) => void) {
-  const page = await renderPage({ path: "/settings/cloud", setup });
+  const page = await renderPage({ path: "/settings/projects", setup });
   // The account row is read first; then the list, then the Default.
   for (let index = 0; index < 3; index += 1) await settle();
   return page;

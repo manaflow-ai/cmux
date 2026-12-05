@@ -1941,7 +1941,6 @@
         "id" : "cloud",
         "lead" : [
           "cloudModels",
-          "cloudEnvironments",
           "environmentVault",
           "cloudCompute"
         ],
@@ -1949,6 +1948,29 @@
         "title" : {
           "key" : "settings.category.cloud",
           "text" : "Cloud"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+
+        ],
+        "id" : "projects",
+        "lead" : [
+          "cloudEnvironments"
+        ],
+        "symbol" : "folder",
+        "title" : {
+          "key" : "settings.category.projects",
+          "text" : "Projects & Setup"
         },
         "trail" : [
 
@@ -2950,6 +2972,7 @@
           "chief",
           "models",
           "cloud",
+          "projects",
           "automations"
         ],
         "id" : "ai",

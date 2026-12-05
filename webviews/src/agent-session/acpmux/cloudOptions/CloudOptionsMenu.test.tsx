@@ -231,7 +231,7 @@ test("switching teams clears a picked snapshot, and snapshot list scopes to the 
   expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
 });
 
-test("Environment variables links directly to Settings > Cloud > Cloud Environments", async () => {
+test("Environment variables links directly to Settings > Projects & Setup", async () => {
   await openMenu();
   const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
   expect(envRow).not.toBeNull();
@@ -246,7 +246,7 @@ test("Environment variables links directly to Settings > Cloud > Cloud Environme
   } finally {
     dom!.window.HTMLAnchorElement.prototype.click = origClick;
   }
-  expect(clicked).toEqual(["cmux://settings/cloud/cloudEnvironments"]);
+  expect(clicked).toEqual(["cmux://settings/projects"]);
 });
 
 test("a tagged build's Environment variables opens Settings in its own scheme, not cmux://", async () => {
@@ -264,7 +264,7 @@ test("a tagged build's Environment variables opens Settings in its own scheme, n
     } finally {
       dom!.window.HTMLAnchorElement.prototype.click = origClick;
     }
-    expect(clicked).toEqual(["cmux-dev-envmaster://settings/cloud/cloudEnvironments"]);
+    expect(clicked).toEqual(["cmux-dev-envmaster://settings/projects"]);
   } finally {
     setLinkScheme(undefined);
   }

@@ -53,15 +53,13 @@ export default settingsPageEntry({
     "pages/settings/components/EnvironmentsSetup.tsx#EnvironmentsSetup",
   ],
   variants: {
-    "project-setup": {
-      section: "cloud",
-      focus: "cloudEnvironments",
+    "projects-setup": {
+      section: "projects",
       environments: [sampleTeam, sampleDefault],
-      note: "Project & Setup, signed in: the Default first and open, with its setup script, variables, a network secret and network access on one page.",
+      note: "Projects & Setup, signed in: the Default first and open, with its setup script, variables, a network secret and network access on one page.",
     },
-    "project-setup-signed-out": {
-      section: "cloud",
-      focus: "cloudEnvironments",
+    "projects-setup-signed-out": {
+      section: "projects",
       accounts: signedOut,
       environments: [sampleTeam, sampleDefault],
       note: "Signed out: only the sign-in prompt; no environment is read.",

@@ -1,56 +1,56 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.projectSetup.title" : {
-      "comment" : "Settings > Cloud: the title of the page where a person sets up their Cloud environments (setup script, variables, secrets, network)",
+    "settings.category.projects" : {
+      "comment" : "Settings sidebar: the page where a person sets up how new Cloud machines start (environments, setup script, variables, secrets, network)",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "المشروع والإعداد"
+            "value" : "المشاريع والإعداد"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekat i postavljanje"
+            "value" : "Projekti i postavljanje"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt og opsætning"
+            "value" : "Projekter og opsætning"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt & Einrichtung"
+            "value" : "Projekte & Einrichtung"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Project & Setup"
+            "value" : "Projects & Setup"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proyecto y configuración"
+            "value" : "Proyectos y configuración"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projet et configuration"
+            "value" : "Projets et configuration"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Progetto e configurazione"
+            "value" : "Progetti e configurazione"
           }
         },
         "ja" : {
@@ -74,25 +74,25 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prosjekt og oppsett"
+            "value" : "Prosjekter og oppsett"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekt i konfiguracja"
+            "value" : "Projekty i konfiguracja"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projeto e configuração"
+            "value" : "Projetos e configuração"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проект и настройка"
+            "value" : "Проекты и настройка"
           }
         },
         "th" : {
@@ -104,13 +104,13 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proje ve Kurulum"
+            "value" : "Projeler ve Kurulum"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проєкт і налаштування"
+            "value" : "Проєкти й налаштування"
           }
         },
         "vi" : {

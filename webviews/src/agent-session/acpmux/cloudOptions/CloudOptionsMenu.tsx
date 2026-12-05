@@ -177,7 +177,7 @@ export function CloudOptionsMenu({
             className="acpmux-cloud-options-sub"
             data-value="cloudOptions.env"
             disabled={section.disabled}
-            onSelect={() => openSettings("cloud/cloudEnvironments")}
+            onSelect={() => openSettings("projects")}
           >
             <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
           </MenuItem>
