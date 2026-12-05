@@ -163,7 +163,6 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(2)
         while popup.awaitsWindowMove, ContinuousClock.now < deadline {
             await Task.yield()
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
 
         try #require(!popup.awaitsWindowMove, "the popup never moved into its own window: the test proves nothing")
