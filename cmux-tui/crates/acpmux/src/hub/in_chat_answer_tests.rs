@@ -4,6 +4,7 @@
 #![cfg(unix)]
 use super::*;
 use super::person::Answerer;
+use std::time::Duration;
 
 fn fixture() -> (tempfile::TempDir, Arc<Hub>, Arc<Session>) {
     let dir = tempfile::tempdir().unwrap();
