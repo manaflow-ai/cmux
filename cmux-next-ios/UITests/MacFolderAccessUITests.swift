@@ -23,7 +23,7 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     private func allow(_ look: String) {
         let app = launch(["-cmux-mobile-reset-folder-access"], look: look)
-        openBrowseFolders(app, look: look)
+        openBrowseFolders(app, look: look, capture: "0-menu-\(look)")
         let alert = expectAlert(app, look: look)
         attach(app, "1-alert-\(look)")
         alert.buttons["Allow"].tap()
@@ -192,10 +192,11 @@ final class MacFolderAccessUITests: XCTestCase {
     }
 
     @MainActor
-    private func openBrowseFolders(_ app: XCUIApplication, look: String) {
+    private func openBrowseFolders(_ app: XCUIApplication, look: String, capture: String? = nil) {
         openMenu(app)
         let browse = element(app, "workspaces.browseFolders")
         XCTAssertTrue(browse.waitForExistence(timeout: 5), "\(look): Browse Folders… in the menu\n\(app.debugDescription)")
+        if let capture { attach(app, capture) }
         browse.tap()
     }
 
