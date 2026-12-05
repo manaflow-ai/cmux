@@ -4,7 +4,8 @@ public import CmuxNextDesignTokens
 
 /// Where the picture lies (`appearance.backgroundPlacement`, Leo 2026-11-22: "we also want people to
 /// be able to reposition the images easily"). A picture with no entry keeps the art view's own look:
-/// the whole picture aspect-filled and centered, autoresizing with the window. A placed one draws in
+/// the whole picture (a side-framed work's painting alone, ``WindowMaterialView/shownWork``)
+/// aspect-filled and centered, autoresizing with the window. A placed one draws in
 /// the part of the view it covers, showing the matching part of the picture (`contentsRect`), laid
 /// out again on each resize; a video over it is drawn in the same rect.
 extension WindowMaterialView {
@@ -53,13 +54,17 @@ extension WindowMaterialView {
         let image = artImage?.size ?? .zero
         guard let placement, !placement.isCenteredFill, let shown = placement.layerFrame(image: image, in: bounds) else {
             videoView.place(nil, posterSize: nil)
-            guard let look = unplacedArtLook else { return }
-            unplacedArtLook = nil
-            artView.autoresizingMask = [.width, .height]
-            artView.frame = bounds
-            artView.layerContentsPlacement = look.placement
-            layer.contentsGravity = look.gravity
-            layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            // A side-framed work fills the view with its painting alone (``BackdropWorkFill``).
+            let contents = BackdropWorkFill.layerContentsRect(work: shownWork)
+            guard unplacedArtLook != nil || layer.contentsRect != contents else { return }
+            if let look = unplacedArtLook {
+                unplacedArtLook = nil
+                artView.autoresizingMask = [.width, .height]
+                artView.frame = bounds
+                artView.layerContentsPlacement = look.placement
+                layer.contentsGravity = look.gravity
+            }
+            layer.contentsRect = contents
             noteGlassSourceChange()
             return
         }
@@ -76,11 +81,13 @@ extension WindowMaterialView {
         noteGlassSourceChange()
     }
 
-    /// The whole drawn picture in window coordinates while a placement draws it (it may run past
-    /// the view); nil while the art is aspect-filled into ``glassArtFrame``.
+    /// The whole drawn picture in window coordinates while a placement draws it, or while a
+    /// side-framed work fills the view with its painting (it may run past the view); nil while the
+    /// whole art is aspect-filled into ``glassArtFrame``.
     var glassImageFrame: CGRect? {
-        guard unplacedArtLook != nil, let placement, let image = artImage?.size,
-              let drawn = placement.drawnFrame(image: image, in: bounds) else { return nil }
-        return convert(drawn, to: nil)
+        guard let image = artImage?.size else { return nil }
+        let drawn = unplacedArtLook != nil ? placement?.drawnFrame(image: image, in: bounds)
+            : shownWork == BackdropWorkFill.whole ? nil : BackdropWorkFill.drawnFrame(work: shownWork, image: image, in: artView.frame)
+        return drawn.map { convert($0, to: nil) }
     }
 }
