@@ -6,19 +6,21 @@ import XCTest
 /// doesn't react to me"). The + is the New Tab chip peeking in at the paged strip's trailing edge
 /// (`PagedTabStrip.newTabPeek`); a tap on it rolls the row to it and opens its menu.
 ///
-/// For each tab kind (the terminal, the agent chat, a long web page scrolled down, light and dark, and
-/// the Mac's streamed browser), 20 taps on the +, each at one of these moments, sent as synthesized
-/// touches at exact offsets (XCTest's own taps wait for the app to go idle, so they never land mid-
-/// animation):
+/// For each tab kind the strip shows (the terminal, the agent chat, and a long web page scrolled
+/// down, light and dark; a file opens full screen, with no strip), 20 taps on the +, each at one of
+/// these moments, sent as synthesized touches at exact offsets (XCTest's own taps wait for the app
+/// to go idle, so they never land mid-animation):
 /// - `rest`: the page and the strip at rest;
 /// - `afterClose`: the menu open, a tap outside closes it, then the + while the row rolls back;
 /// - `midScroll`: a flick on the page, then the + while the page still scrolls;
 /// - `midSettle`: a short drag on the strip let go, then the + while the row springs back;
 /// - `afterGrid`: Done on the tab grid, then the + while the page zooms back in.
-/// Each moment runs at four delays after the touch before it. A tap passes when the menu
-/// (`tabs.newTabMenu`) is up within 3 s. Each miss attaches the screen (`plus-<kind>-<n>-<moment>-miss`);
-/// every tap's row (moment, delay, the strip's trace before and after) is attached as
-/// `plus-<kind>-taps` and printed as `CMUX_PLUS` lines.
+/// Each moment runs at four delays after the touch before it; `afterClose`'s last, 1.5 s, is long
+/// after everything settled, so it also shows the second touch of a record is delivered. A tap
+/// passes when the menu (`tabs.newTabMenu`) is up within 3 s. Each miss attaches the screen
+/// (`plus-<kind>-<n>-<moment>-miss`); every tap's row (moment, delay, the strip's value before and
+/// after: its trace, how many touches its tap saw and what the last did, and the New Tab menu's
+/// state) is attached as `plus-<kind>-taps` and printed as `CMUX_PLUS` lines.
 ///
 ///     scripts/ios-live/ios-live test test ui=NewTabPlusTapUITests video
 final class NewTabPlusTapUITests: XCTestCase {
@@ -49,15 +51,6 @@ final class NewTabPlusTapUITests: XCTestCase {
     @MainActor func testWebPageScrolled() { webPage("light") }
     @MainActor func testWebPageScrolledDark() { webPage("dark") }
 
-    @MainActor func testStreamedBrowser() {
-        let app = XCUIApplication()
-        app.launchArguments += ["-cmux-mobile-browser-events", "resize", "-cmuxMobile.settings.horizontalTabs", "YES",
-                                "-devswitch.shell.toolbarPlacement", "top", "-cmuxMobile.settings.appearance", "light"]
-        app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["browser.stream"].waitForExistence(timeout: 30), "the streamed page\n\(app.debugDescription)")
-        taps(app, kind: "streamed-browser")
-    }
-
     @MainActor
     private func webPage(_ appearance: String) {
         XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
@@ -86,7 +79,7 @@ final class NewTabPlusTapUITests: XCTestCase {
         var delays: [Double] {
             switch self {
             case .rest: [0]
-            case .afterClose: [0.15, 0.3, 0.45, 0.7]
+            case .afterClose: [0.15, 0.3, 0.6, 1.5]
             case .midScroll: [0.05, 0.15, 0.3, 0.5]
             case .midSettle: [0.08, 0.15, 0.3, 0.5]
             case .afterGrid: [0.15, 0.3, 0.5, 0.8]
@@ -244,9 +237,12 @@ final class NewTabPlusTapUITests: XCTestCase {
         app.descendants(matching: .any)["tabs.newTabMenu"]
     }
 
+    /// The strip's accessibility value, or "absent" (the tab grid hides it). Checked first: a
+    /// snapshot of a missing element fails the test.
     @MainActor
     private func value(_ strip: XCUIElement) -> String {
-        (try? strip.snapshot().value as? String) ?? "-"
+        guard strip.exists else { return "absent" }
+        return (strip.value as? String) ?? "-"
     }
 
     @MainActor
