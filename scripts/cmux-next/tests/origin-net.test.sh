@@ -51,6 +51,28 @@ run 9 "$tag"
 [[ $status == 128 && -z $out && $calls == 4 ]] || fail "never answered: status=$status calls=$calls out=$out"
 grep -q "the remote did not answer" < <(printf '%s\n' "$err") || fail "names the network: $err"
 
+# origin_tag keeps a yes: the second read of the same tag at the same commit asks no remote, a
+# missing tag is 1 and kept nowhere, no answer is 2, and a stamp for another commit asks again.
+rev=044877560be6ead1d76a464add312bef886d2024
+tag_run() { # <failures before an answer> <refs> <rev> -> status, calls
+  rm -f "$TMP/calls"; echo "$1" > "$TMP/answer-after"; printf '%s' "$2" > "$TMP/refs"
+  status=0
+  PATH="$TMP/bin:$PATH" origin_tag "$TMP" cmux-rbh-src-044877560be "$3" "$TMP/stamps" 2> "$TMP/err" || status=$?
+  calls="$(cat "$TMP/calls" 2>/dev/null || echo 0)"
+}
+tag_run 0 "" "$rev"
+[[ $status == 1 && $calls == 1 && ! -e $TMP/stamps/cmux-rbh-src-044877560be ]] || fail "missing tag: status=$status calls=$calls"
+tag_run 9 "$tag" "$rev"
+[[ $status == 2 && $calls == 4 ]] || fail "no answer: status=$status calls=$calls"
+tag_run 0 "$tag" "$rev"
+[[ $status == 0 && $calls == 1 ]] || fail "first yes: status=$status calls=$calls"
+tag_run 9 "$tag" "$rev"
+[[ $status == 0 && $calls == 0 ]] || fail "a kept yes reads no network: status=$status calls=$calls"
+tag_run 0 "$tag" "${rev/0/1}"
+[[ $status == 1 && $calls == 1 ]] || fail "a yes for another commit is no yes: status=$status calls=$calls"
+tag_run 0 "$tag" ""
+[[ $status == 0 && $calls == 1 ]] || fail "any commit: status=$status calls=$calls"
+
 # The notices script reads origin only through these helpers.
 notices="$ROOT/scripts/cmux-next/generate-third-party-notices.sh"
 # shellcheck disable=SC2016 # the literal text of the script's lines, not this shell's variables

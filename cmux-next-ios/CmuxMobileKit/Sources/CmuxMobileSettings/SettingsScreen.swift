@@ -44,6 +44,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var deviceList = SettingsDeviceList()
     @State private var notificationPermission: NotificationPermission?
     @Environment(\.scenePhase) private var scenePhase
+    // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
+    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var chiefCallsSwitch = ""
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
+    @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
+    @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
@@ -97,7 +102,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 } header: {
                     Text("Connection")
                 }
-                if let cloudPages {
+                if let cloudPages, CloudGate.enabled {
                     // The Mac's Automations and Artifacts pages and Connect GitHub, with this account's own sign-in.
                     Section {
                         NavigationLink(value: SettingsRoute.cloudMachines) {
@@ -114,11 +119,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                 }
                 Section {
-                    NavigationLink(value: SettingsRoute.chiefCalls) {
-                        SettingsLabel("Chief Calls", symbol: "phone",
-                                      value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
+                    if showsChiefCalls {
+                        NavigationLink(value: SettingsRoute.chiefCalls) {
+                            SettingsLabel("Chief Calls", symbol: "phone",
+                                          value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
+                        }
+                        .accessibilityIdentifier("settings.chiefCalls.row")
                     }
-                    .accessibilityIdentifier("settings.chiefCalls.row")
                     NavigationLink(value: SettingsRoute.terminal) {
                         SettingsLabel("Terminal", symbol: "apple.terminal", value: "\(settings.terminalFontSize) pt")
                     }
@@ -136,20 +143,25 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     .accessibilityIdentifier("settings.compactWorkspaceList")
                     // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
                     SettingsFeatureRowList(placement: .general, context: rowContext)
-                    NavigationLink(value: SettingsRoute.longPressMenus) {
-                        SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                    if showsLongPressMenus {
+                        NavigationLink(value: SettingsRoute.longPressMenus) {
+                            SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                        }
+                        .accessibilityIdentifier("settings.longPressMenus")
                     }
-                    .accessibilityIdentifier("settings.longPressMenus")
                 }
                 Section {
-                    AppearanceTiles(selection: $settings.appearance)
+                    // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
+                    AppearanceCards(selection: $settings.appearance)
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                     // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
                     // the app's own backgrounds stay the stock ones.
-                    Toggle(isOn: $macTheme.matchesMac) {
-                        SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
+                    if showsMatchMacTheme {
+                        Toggle(isOn: $macTheme.matchesMac) {
+                            SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
+                        }
+                        .accessibilityIdentifier("settings.matchMacTheme")
                     }
-                    .accessibilityIdentifier("settings.matchMacTheme")
                     NavigationLink(value: SettingsRoute.accentColor) {
                         SettingsLabel("Accent color", symbol: "paintpalette", value: AccentColorPage.title(accentTheme))
                     }
@@ -243,6 +255,18 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
             // The count follows the account's Macs as discovery finds them.
             .task(id: store.accountMacCount) { await deviceList.load(directory) }
+            // Screen Sharing hidden while its page shows (its DEV switch, UnfinishedFeature): the
+            // page goes rather than stand empty.
+            .onChange(of: screenSharing == nil) { _, gone in
+                if gone { path.removeAll { $0 == .screenSharing } }
+            }
+            // The same for the other v1-hidden pages.
+            .onChange(of: showsChiefCalls) { _, shows in
+                if !shows { path.removeAll { $0 == .chiefCalls } }
+            }
+            .onChange(of: showsLongPressMenus) { _, shows in
+                if !shows { path.removeAll { $0 == .longPressMenus } }
+            }
             .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -252,6 +276,16 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         }
         .cmuxMobileNeutralControlTint()
     }
+
+    /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
+    /// (UnfinishedFeature.chiefCalls and .voice, both hidden for v1).
+    private var showsChiefCalls: Bool { showsCalls || UnfinishedFeature.voice.isEnabled(stored: voiceSwitch) }
+    /// Its Call Chief button only while calls show.
+    private var showsCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
+    /// Appearance > Match Mac theme (UnfinishedFeature.matchMacTheme, hidden for v1).
+    private var showsMatchMacTheme: Bool { UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) }
+    /// Settings > Long-Press Menus (UnfinishedFeature.longPressMenus, hidden for v1).
+    private var showsLongPressMenus: Bool { UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) }
 
     /// The Devices page's Mac rows, counted; no value until they load.
     private var devicesValue: String? {
@@ -309,7 +343,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
-        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: callChief)
+        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
         case .cloudMachines:
@@ -371,6 +405,13 @@ public enum SettingsRoute: Hashable, Sendable {
             self = .feature(name)
             return
         }
+        // Screen Sharing's page only while the feature shows (UnfinishedFeature, hidden for v1).
+        if route == .screenSharing, !UnfinishedFeature.screenSharing.isEnabled() { return nil }
+        // The other v1-hidden pages the same way.
+        if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled(), !UnfinishedFeature.voice.isEnabled() { return nil }
+        if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
+        // No Cloud on the iPhone for now (CloudGate).
+        if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route
     }
 }
@@ -536,83 +577,6 @@ struct UserInitials: View {
     }
 }
 
-/// Light / Dark / System tiles (96 x 64 previews, selected 2 pt `label` stroke).
-struct AppearanceTiles: View {
-    @Binding var selection: AppearanceMode
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ForEach(AppearanceMode.allCases) { mode in
-                let selected = mode == selection
-                Button {
-                    selection = mode
-                    theme.haptics.selection()
-                } label: {
-                    VStack(spacing: 8) {
-                        AppearancePreview(mode: mode)
-                            .frame(height: 64)
-                            .clipShape(.rect(cornerRadius: 14, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(selected ? theme.colors.label.color : theme.colors.separator.color, lineWidth: selected ? 2 : 0.5)
-                            }
-                            .animation(theme.motion.snap.animation.unlessReduceMotion, value: selected)
-                        Text(mode.title)
-                            .font(theme.type.meta.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? theme.colors.label : theme.colors.label2)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.cmuxPressFill)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-    }
-}
-
-private struct AppearancePreview: View {
-    let mode: AppearanceMode
-
-    var body: some View {
-        ZStack {
-            switch mode {
-            case .light: page(dark: false)
-            case .dark: page(dark: true)
-            case .system:
-                page(dark: false)
-                page(dark: true).mask { DiagonalHalf() }
-            }
-        }
-    }
-
-    private func page(dark: Bool) -> some View {
-        let bg = dark ? Color.black : Color.white
-        let ink = dark ? Color.white : Color.black
-        return ZStack(alignment: .topLeading) {
-            bg
-            VStack(alignment: .leading, spacing: 5) {
-                Capsule().fill(ink.opacity(0.55)).frame(width: 34, height: 4)
-                Capsule().fill(ink.opacity(0.3)).frame(width: 24, height: 4)
-            }
-            .padding(10)
-            Circle().fill(ink).frame(width: 12, height: 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(9)
-        }
-    }
-}
-
-private struct DiagonalHalf: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.closeSubpath()
-        return path
-    }
-}
-
 #if DEBUG
 /// Settings → Developer (DEBUG and Demo builds): demo toggles read at launch,
 /// so a phone demo needs no launch arguments. Relay only lives on the
@@ -625,6 +589,7 @@ private struct DeveloperSection: View {
     @AppStorage(DeveloperOptions.mockDataKey) private var mockData = false
     @AppStorage(DeveloperOptions.launchDemoKey) private var launchDemo = ""
     @AppStorage(DeveloperOptions.slowApprovalKey) private var slowApproval = false
+    @AppStorage(DevSwitches.key(StressMockFleet.switchName)) private var stressMock = "off"
     @State private var launchedWithMock = DeveloperOptions.mockData
     /// The Cloud service this launch uses and where it came from (the tag's `CMUX_NEXT_CLOUD_BACKEND`,
     /// kept from an earlier launch, a rig's variable, or the build's own).
@@ -665,15 +630,18 @@ private struct DeveloperSection: View {
                     .foregroundStyle(theme.colors.label3)
                     .lineLimit(1)
             }
-            HStack {
-                SettingsLabel("Cloud backend", symbol: "cloud")
-                Spacer()
-                Text(verbatim: cloudBackend?.label ?? "None")
-                    .foregroundStyle(theme.colors.label3)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            // No Cloud on the iPhone for now (CloudGate): no Cloud backend to name.
+            if CloudGate.enabled {
+                HStack {
+                    SettingsLabel("Cloud backend", symbol: "cloud")
+                    Spacer()
+                    Text(verbatim: cloudBackend?.label ?? "None")
+                        .foregroundStyle(theme.colors.label3)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityIdentifier("settings.developer.cloudBackend")
             }
-            .accessibilityIdentifier("settings.developer.cloudBackend")
             if mockData != launchedWithMock || !launchDemo.isEmpty {
                 Button(role: .destructive) {
                     exit(0)
@@ -689,6 +657,7 @@ private struct DeveloperSection: View {
                 Text("Dev test account: enter 42 as the email.")
             }
         }
+        if stressMock == "on" { StressMockSection(store: store) }
     }
 }
 #endif
