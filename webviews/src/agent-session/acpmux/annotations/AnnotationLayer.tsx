@@ -276,18 +276,17 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
               const marker = placed.find((item) => item.id === hovered);
               const comment = annotations.find((item) => item.id === hovered)?.annotation;
               if (!marker || !comment) return null;
-              const above = marker.y - 27 - 32;
-              const maxWidth = Math.min(EDITOR_WIDTH, width - 32);
+              // On the pin, never centred on the editor's width (Lucas, 2026-12-04: "floating text that is not
+              // positioned correctly"): above it (below at the top), its edge on the pin's, left or right by half.
+              const maxWidth = Math.max(0, Math.min(EDITOR_WIDTH, width - 32));
+              const above = marker.y - 12.5 - 6 - 32;
+              const top = above >= 16 ? above : marker.y + 12.5 + 6;
+              const side =
+                marker.x <= width / 2
+                  ? { left: Math.max(16, marker.x - 12.5) }
+                  : { right: Math.max(16, width - marker.x - 12.5) };
               return (
-                <Surface
-                  role="tooltip"
-                  className="cv-annotation-preview"
-                  style={{
-                    left: Math.min(width - 16 - maxWidth / 2, Math.max(16 + maxWidth / 2, marker.x)),
-                    top: above >= 16 ? above : marker.y + 27,
-                    maxWidth,
-                  }}
-                >
+                <Surface role="tooltip" className="cv-annotation-preview" style={{ ...side, top, maxWidth }}>
                   {comment}
                 </Surface>
               );
