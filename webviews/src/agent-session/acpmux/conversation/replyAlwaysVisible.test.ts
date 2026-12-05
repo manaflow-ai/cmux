@@ -10,7 +10,7 @@
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
 import type { AcpmuxRow } from "../model";
-import { SHORT_NOTE_CHARS, turnView, WORKED } from "./turns";
+import { isSubstantiveReply, SHORT_NOTE_CHARS, turnView, WORKED } from "./turns";
 
 const ANSWER =
   "Sorry, that's frustrating. I did answer, but the chat drew the answer above your question, so it looked like I ignored you.\n\nMy answer was **no**, it shouldn't say cmux.";
@@ -441,15 +441,25 @@ test("each answer to the person draws closed, in order, never in a fold, for ran
       floor = at;
       answers.push(words);
     }
-    // Nothing else the agent wrote draws beside a closed fold: each turn's answer only (Lawrence,
-    // 2026-11-19: "in collapsed, literally everything but final assistant message should be collapsed").
+    // Nothing else the agent wrote draws beside a closed fold but answers a person reads: each turn's
+    // answer, and an earlier substantive reply (Lawrence, 2026-11-19: "in collapsed, literally
+    // everything but final assistant message should be collapsed"; Leo: "bro the text getting overly
+    // hidden bug is here again").
     // A steered turn also keeps the reply before each steer in sight (`steerDialogueIn`), so this
     // count holds for chats the person never steered.
+    // Each stretch's last reply draws as the turn's final words (`answerAt`), narration or not.
+    const lastWords = stretches.flatMap((stretch) => stretch.replies.slice(-1));
     if (!stretches.some((stretch) => stretch.steered))
       expect(
-        closed.filter((row) => row.kind === "assistant").length,
+        closed.filter(
+          (row) =>
+            row.kind === "assistant" &&
+            !isSubstantiveReply(row) &&
+            !answers.some((w) => row.text?.includes(w)) &&
+            !lastWords.some((w) => row.text?.includes(w)),
+        ).length,
         `seed ${seed}: an earlier message drew beside a closed fold\n${text}`,
-      ).toBe(answers.length);
+      ).toBe(0);
   }
 });
 
