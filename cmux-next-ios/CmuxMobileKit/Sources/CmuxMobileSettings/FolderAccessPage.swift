@@ -105,7 +105,7 @@ struct FolderAccessMacPage: View {
                         }
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityAddTraits(access.choice(for: macID) == choice ? .isSelected : [])
                     .accessibilityIdentifier("settings.folders.choice.\(choice.rawValue)")
                 }
