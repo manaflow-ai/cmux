@@ -90,6 +90,9 @@ private struct CardsPermissions: View {
             }
         }
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.cardIndex)
+        // A card taller than the screen (accessibility text sizes) scrolls under Skip: a hard edge keeps Skip on
+        // a plain bar instead of over the card's words.
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Skip") { end(model.apply()) }

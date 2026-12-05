@@ -228,12 +228,13 @@ private struct PermissionsOnboardingDemoResult: View {
                     let choice = fixture.signIns.choice(for: mac.id)
                     row("Sign-ins from \(mac.name)", choice.title, id: "permissions.demo.signin.\(mac.id)", raw: choice.rawValue)
                 }
-                row("Notifications", fixture.system.notifications.rawValue, id: "permissions.demo.notifications",
+                row("Notifications", Self.shown(fixture.system.notifications), id: "permissions.demo.notifications",
                     raw: fixture.system.notifications.rawValue)
-                row("Local network", fixture.system.localNetwork.rawValue, id: "permissions.demo.local-network",
+                row("Local network", Self.shown(fixture.system.localNetwork), id: "permissions.demo.local-network",
                     raw: fixture.system.localNetwork.rawValue)
                 let asked = fixture.system.asked.map(\.rawValue).joined(separator: ",")
-                row("iOS alerts shown", asked.isEmpty ? "None" : asked, id: "permissions.demo.asked", raw: asked.isEmpty ? "none" : asked)
+                row("iOS alerts shown", fixture.system.asked.isEmpty ? "None" : fixture.system.asked.map(\.title).joined(separator: ", "),
+                    id: "permissions.demo.asked", raw: asked.isEmpty ? "none" : asked)
             } header: {
                 Text(verbatim: applied.wrote ? "The page wrote" : "Skipped: nothing written")
             }
@@ -245,6 +246,17 @@ private struct PermissionsOnboardingDemoResult: View {
         .navigationTitle(Text(verbatim: "Setup goes on"))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permissions.demo.result")
+    }
+
+    /// An iOS answer as the row shows it (its accessibility value stays the raw state).
+    private static func shown(_ answer: PermissionAnswer) -> String {
+        switch answer {
+        case .notAsked: "Not asked"
+        case .asking: "Asking"
+        case .on: "On"
+        case .off: "Off"
+        case .unavailable: "Unavailable"
+        }
     }
 
     private func row(_ title: String, _ value: String, id: String, raw: String) -> some View {
