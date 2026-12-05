@@ -1505,6 +1505,8 @@ final class ChatRowLookup {
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
         case .worked(let line):
             hasher.combine(line.open)
+        case .prompt:
+            hasher.combine(disclosures.isOpen(PromptFold.key(rowID: row.id)))
         case .chiefContext:
             hasher.combine(disclosures.isOpen("chiefContext-\(row.id)"))
         case .whoElse(let id, _):
@@ -1724,9 +1726,11 @@ extension ChatRow {
         case .sessionStart: return 46
         case .chiefContext: return 24
         case .prompt(let text, let attachments, _, _):
-            // A reply's leading quote draws as its own block, 6 above the reply (UserBubble).
+            // A reply's leading quote draws as its own block, 6 above the reply (UserBubble). Past
+            // twenty lines it opens folded on them, with Show more (`PromptFold`).
             let drawn = NextStepAsk.replyQuote(text).map { (lines($0.quote) + lines($0.body)) * perLine + 6 } ?? lines(text) * perLine
-            return drawn + 22 + (attachments.isEmpty ? 0 : 156)
+            let folded = PromptFold.isLong(lines(text)) ? CGFloat(PromptFold.lines) * perLine + PromptFold.rowHeight : drawn
+            return folded + 22 + (attachments.isEmpty ? 0 : 156)
         case .incoming(let incoming, let attachments, _):
             return (incoming.messages.count == 1 ? 46 + lines(incoming.text) * perLine : 46 + CGFloat(incoming.messages.count) * 40)
                 + (attachments.isEmpty ? 0 : 156)

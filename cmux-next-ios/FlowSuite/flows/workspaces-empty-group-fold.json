@@ -1,0 +1,26 @@
+{
+  "id": "workspaces-empty-group-fold",
+  "title": "A workspace group with no workspace in it folds and opens on a tap of its header, as every other group does: the chevron turns, the fold is kept across live updates, a relaunch and the group's first workspace; Collapse All, Expand All and Collapse Others include it",
+  "source": [
+    "pr:74786"
+  ],
+  "kit": [
+    "CmuxMobileModelTests/WorkspaceGroupFoldsTests",
+    "CmuxMobileModelTests/WorkspaceGroupCreatorTests"
+  ],
+  "ui": [
+    "EmptyGroupFoldUITests",
+    "GroupCollapseUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceListGrouping.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroupFolds.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceRowActions.swift",
+    "cmux-next-ios/UITests/EmptyGroupFoldUITests.swift"
+  ]
+}

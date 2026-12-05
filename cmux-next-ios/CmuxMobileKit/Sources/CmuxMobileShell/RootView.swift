@@ -291,6 +291,8 @@ public struct RootView: View {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
+        // Over every page: the terminals give their sizes back to their Macs (ShellModel).
+        .onChange(of: machineInvite != nil) { _, shown in shellModel.current?.machineInviteShown = shown }
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -554,6 +556,9 @@ public struct RootView: View {
             accountUserID = nil
         }
         store.resetForSignOut()
+        // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
+        // task-owner: one removal per sign-out; nothing waits on it
+        Task { await MacSignIns.shared.forgetAll() }
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file
