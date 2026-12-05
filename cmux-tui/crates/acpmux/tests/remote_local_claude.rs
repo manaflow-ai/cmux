@@ -153,10 +153,13 @@ async fn a_web_device_cannot_control_a_claude_session_the_mac_started_but_can_re
     let r = web.prompt(&s, "hi").await;
     assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
     let text = r["error"]["message"].as_str().unwrap_or_default();
-    // The refusal says what to do from each side (#41629): start a new chat on the other device,
-    // or reopen the chat on this Mac.
-    assert!(text.contains("From another device, start a new chat there"), "{text}");
-    assert!(text.contains("close and reopen the chat"), "{text}");
+    // The refusal says the one step that works (#41629): start a new chat on the other device.
+    // It names no step that does nothing: this Mac's own app is never the refused device (a pane
+    // whose LocalApp token file was removed reconnects, `tests/local_app_origin.rs`), so it no
+    // longer says to close and reopen the chat (Leo, 2026-12-05).
+    assert!(text.contains("From another device or account, start a new chat there"), "{text}");
+    assert!(!text.contains("close and reopen"), "{text}");
+    assert_eq!(r["error"]["data"]["session"], json!(s), "{r}");
     for (m, p) in [
         ("session/set_mode", json!({"sessionId": s, "modeId": "plan"})),
         (

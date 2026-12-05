@@ -84,6 +84,30 @@ impl LocalAppAuth {
                 .is_some_and(|t| cmux_local_auth::tokens_match(t, &self.token))
     }
 
+    /// Puts this launch's token back in its file when the file is gone or holds another value,
+    /// and says whether it did. Some process removed or replaced it while this daemon served (a
+    /// stop of an earlier launch, a cleanup, a side build of the app writing the same home), so
+    /// the app, which reads the file at each connect, presented no token or a dead one, and its
+    /// own pane was served as a remote client: every Claude chat this Mac started refused its
+    /// prompts (D13, `Hub::local_claude_refusal`). Leo, 2026-12-05, on his own Mac, of that
+    /// refusal: "what is this stupid message". Only this daemon, which holds the home's lock,
+    /// writes the file, with the value it already accepts, in one rename (never a moment with
+    /// no file), so the file grants nothing it did not grant at this launch.
+    pub fn heal_file(&self) -> bool {
+        if std::fs::read_to_string(&self.path)
+            .is_ok_and(|held| cmux_local_auth::tokens_match(held.trim(), &self.token))
+        {
+            return false;
+        }
+        match crate::home_fs::write_json_private(&self.path, self.token.as_bytes()) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("could not put this launch's LocalApp token back in its file: {e}");
+                false
+            }
+        }
+    }
+
     /// The file this launch's token is in (removed when the daemon stops).
     pub fn path(&self) -> &Path {
         &self.path
@@ -143,6 +167,29 @@ pub(crate) fn create_secret(path: &Path) -> anyhow::Result<String> {
     f.sync_all()?;
     Ok(token)
 }
+
+/// The answer to a pane's first frame when its token file had to be put back
+/// ([`LocalAppAuth::heal_file`]): an error for that request (`initialize`, by its id) that says
+/// to reconnect, so the app's reconnect reads the token again. None for a frame with no id.
+pub fn reconnect_reply(frame: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(frame).ok()?;
+    let id = v.get("id").filter(|id| !id.is_null())?.clone();
+    Some(
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": -32000,
+                "message": "this Mac's app connects again: its key to this daemon was out of date",
+                "data": {"reason": RECONNECT_REASON, "retryable": true},
+            },
+        })
+        .to_string(),
+    )
+}
+
+/// `data.reason` of [`reconnect_reply`].
+pub const RECONNECT_REASON: &str = "local_app.token_renewed";
 
 /// `frame` without the token field, so the token never reaches the
 /// protocol handler, a log or a reply.
