@@ -30,6 +30,9 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Typed in the page's own field (its Terminal or Browser pick), not one of its setup actions (Sign In, Install, Log
     /// In): only these follow a Cloud chat the page was opened from to its machine (cmux#57249).
     public var picked: Bool
+    /// Browser: the machine whose localhost the tab reaches through a proxy on this Mac (a Cloud v2 chat's Cloud
+    /// browser, ``AgentPaneOpenTabMachine``); nil for every other open.
+    public var machine: AgentPaneOpenTabMachine?
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
