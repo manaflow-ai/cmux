@@ -9,6 +9,7 @@
   ],
   "paths": [
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PageKeyboard.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabZoomDriver.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ZoomPinch.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
@@ -19,6 +20,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerTextView.swift",
     "cmux-next-ios/UITests/TabZoomOutKeyboardUITests.swift"
   ]
 }
