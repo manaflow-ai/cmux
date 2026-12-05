@@ -102,10 +102,6 @@ import Testing
         return (runtime, root)
     }
 
-    static func endTurns(_ count: Int = 3) {
-        for _ in 0..<count { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-    }
-
     /// A popup page in its own popup window, with the hosts and window that keep it alive.
     struct Shown {
         let runtime: CEFRuntime
@@ -119,8 +115,16 @@ import Testing
     /// The failing order of CMUX-1255: the opener's page opens a popup; the popup window shows it and is key, and asks
     /// for its keyboard; the popup's own Chromium window is made (its placeholder goes in tree) and the popup moves into
     /// it.
-    static func showPopup() throws -> Shown {
+    static func showPopup() async throws -> Shown {
         let (runtime, root) = try Self.runtime()
+        var handedOff = false
+        var openedWindow: CmuxWindow?
+        defer {
+            if !handedOff {
+                openedWindow?.closeAfterTest()
+                try? FileManager.default.removeItem(at: root)
+            }
+        }
 
         // The opener: a pane's page whose Chromium window is live.
         let openerHost = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: runtime)
@@ -139,6 +143,7 @@ import Testing
 
         // The popup window shows the page and is key (`BrowserPopupWindows.open`), and asks for its keyboard.
         let window = CmuxWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 320), styleMask: .borderless, backing: .buffered, defer: true)
+        openedWindow = window
         popup.keyWindows = CEFKeyWindows(keyWindow: { window }, makeKey: { _ in })
         popup.contentView.frame = NSRect(x: 0, y: 0, width: 420, height: 320)
         try #require(window.contentView).addSubview(popup.contentView)
@@ -155,17 +160,22 @@ import Testing
         #expect(popupHost.hostView.inTree.pageWindowCreated(browser: Self.placeholderBrowser, calls: Fork.window.calls))
         try #require(popupHost.hostView.inTree.isInTree && popup.awaitsWindowMove,
                      "the placeholder did not go in tree before the popup's move: the order of the bug is not reproduced")
-        Self.endTurns() // the popup's move into the window
+        let deadline = ContinuousClock.now + .seconds(2)
+        while popup.awaitsWindowMove, ContinuousClock.now < deadline {
+            await Task.yield()
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
 
         try #require(!popup.awaitsWindowMove, "the popup never moved into its own window: the test proves nothing")
+        handedOff = true
         return Shown(runtime: runtime, root: root, openerHost: openerHost, popupHost: popupHost, popup: popup, window: window)
     }
 
     /// CMUX-1255: the popup's page view has the popup window's keyboard, from cmux's grant.
-    @Test func aPopupWindowsPageGetsTheKeyboardOnceItMovesIntoItsOwnWindow() throws {
+    @Test func aPopupWindowsPageGetsTheKeyboardOnceItMovesIntoItsOwnWindow() async throws {
         InTreePages.shared.setForTesting(requested: true, engine: .supported)
         defer { InTreePages.shared.setForTesting(requested: nil) }
-        let shown = try Self.showPopup()
+        let shown = try await Self.showPopup()
         defer { shown.window.closeAfterTest(); try? FileManager.default.removeItem(at: shown.root) }
         let (popup, window) = (shown.popup, shown.window)
 
@@ -182,10 +192,10 @@ import Testing
     /// window's first responder with it. Kept, the next grant found the view holding the keyboard and skipped, the focus
     /// model saw the responder in the page and asked nothing, and a press in the page changed no responder: Chromium
     /// never focused the page again.
-    @Test func aPageCmuxBlursGivesUpItsWindowsKeyboardSoTheNextGrantFocusesIt() throws {
+    @Test func aPageCmuxBlursGivesUpItsWindowsKeyboardSoTheNextGrantFocusesIt() async throws {
         InTreePages.shared.setForTesting(requested: true, engine: .supported)
         defer { InTreePages.shared.setForTesting(requested: nil) }
-        let shown = try Self.showPopup()
+        let shown = try await Self.showPopup()
         defer { shown.window.closeAfterTest(); try? FileManager.default.removeItem(at: shown.root) }
         let (popup, window) = (shown.popup, shown.window)
         let widget = try #require(Fork.window.pages[Self.popupBrowser]?.widget)
