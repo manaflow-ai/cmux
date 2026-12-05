@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { type AgentKind, newId } from "@cloud-ts/protocol";
+import { type AgentKind, type MachineSize, newId } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
@@ -12,6 +12,7 @@ import type { BridgeOptions } from "./bridge.ts";
 import { backendMissing, optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize } from "./github.ts";
+import { Prewarmer } from "./prewarm.ts";
 import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
 
 // Cloud v2 without the app's window: the commands an agent or a Chief runs to start a chat on a
@@ -375,6 +376,22 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     props: {},
     kind: "read",
     run: (c) => c.ops.machineList(),
+  },
+  {
+    tool: "cloud_prewarm",
+    cli: [["prewarm"]],
+    summary:
+      "Make a standby machine now, so the next start-chat of that size takes it and answers in seconds. Safe to repeat (it renews the standby, which the backend deletes after about ten minutes untaken). state: made, starting or ready; off when this backend makes none; refused with the plan's code.",
+    props: {
+      size: s("Machine size (default: the person's default size setting, else sm).", { enum: ["sm", "md", "lg", "xl", "2xl"] }),
+      agent: s("The agent the chat will run: claude, codex, ... (default: claude)."),
+    },
+    kind: "write",
+    run: async (c, a) => {
+      const size = (str(a, "size") ?? defaultMachineSize(c.env) ?? c.opts.size) as MachineSize;
+      const agent = str(a, "agent") ?? c.opts.agent;
+      return { ...(await new Prewarmer(c.client, c.log).warm({ size, agent }, true)), size, agent };
+    },
   },
   {
     tool: "cloud_machine_wake",

@@ -141,7 +141,8 @@ import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
-import { cloudV2MachinesCall } from "./cloudV2Machines";
+import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
+import { CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
 import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -597,6 +598,8 @@ import {
 } from "./cloudServed";
 import {
   CLOUD_V2_HARNESS,
+  cloudV2Agent,
+  cloudV2Model,
   cloudV2On,
   cloudV2Start,
   cloudV2StartHeld,
@@ -1422,6 +1425,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }),
   );
   const [cloudReservation] = useState(() => new CloudComposeReservation(callNative, browserSwitchClock));
+  // Cloud v2: typing in a Cloud draft asks the bridge for a standby machine (cloudV2Prewarm.ts), as the reserve
+  // above does for the first Cloud. `catalogRef` and the client are read when a key is typed.
+  const [cloudV2Prewarm] = useState(
+    () =>
+      new CloudV2Prewarm({
+        on: () => cloudV2On(catalogRef.current),
+        ask: (value) =>
+          directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.prewarm, value) ??
+          Promise.reject(new Error("")), // l10n-allow: never shown.
+      }),
+  );
+  /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
+  /// or one on a machine the person picked.
+  const cloudV2DraftTarget = useRef<false | CloudV2PrewarmTarget>(false);
   /// Whether this compose reserves a machine ahead, and the empty local chat its Send would replace (`emptyLocalChat`); `replaces` undefined: no chat.
   const cloudComposeEligible = useRef<false | { replaces: string | undefined }>(false);
   useEffect(() => {
@@ -5103,6 +5120,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
   cloudComposeEligible.current =
     cloudPicked && cloudOfferable && !cloudV2On(snapshot.catalog) ? { replaces: cloudReserveReplaces } : false;
+  cloudV2DraftTarget.current =
+    cloudPicked && cloudOfferable && !cloudV2MachinePick()
+      ? (() => {
+          const { size } = cloudOptions.forSend();
+          const harness = heldPick(snapshot).harness ?? switchView.intent?.harness;
+          const agent = cloudV2Agent(
+            cloudV2Model(
+              harness,
+              harness ? catalog.find((entry) => entry.id === harness)?.family : undefined,
+              undefined,
+            ),
+          );
+          return { ...(size ? { size } : {}), ...(agent ? { agent } : {}) };
+        })()
+      : false;
   const cloudPickedNotOffered = cloudPicked && !cloudOffered;
   /// New Tab Run as rows (sandboxRun.ts newTabRunModeRows): Cloud stays this chat's pick once an agent pick opened
   /// its empty session (cmux#45774).
@@ -5183,6 +5215,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
       open: async (harness, folder, picks, prompt) => {
+        // This start takes the draft's standby: the next draft asks for its own.
+        cloudV2Prewarm.sent();
         // The bridge's own start options (environment, snapshot, variables, repository) go to the
         // opened chat as given: it lists none of them.
         const { held, direct } = splitCloudV2Options(picks.options);
@@ -10301,6 +10335,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (text: string) => {
       newChatDraft.typed = text;
       const sent = postNewChatDraft();
+      if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
       if (cloudComposeEligible.current) {
         cloudReservation.typed(text, cloudComposeEligible.current.replaces);
         return sent;
@@ -10311,7 +10346,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       newChatPrewarm.typed(text, target);
       return sent;
     },
-    [newChatPrewarm, cloudReservation],
+    [newChatPrewarm, cloudReservation, cloudV2Prewarm],
   );
   // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
   // machine before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, on; `cloud.openWithoutWake`, on, skips it).
@@ -10358,6 +10393,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         cloudIdentityBound.current ? cloudChatIdentity?.id : undefined,
       );
       if (machineID && handshaken && !reconnectingRef.current) cloudTypingPrewarm.typed(text, { machineID });
+      if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
       if (cloudComposeEligible.current) {
         cloudReservation.typed(text, cloudComposeEligible.current.replaces);
         return;
@@ -10367,7 +10403,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         target?.cwd ? { ...(target.harness ? { harness: target.harness } : {}), cwd: target.cwd } : undefined,
       );
     },
-    [cloudChatIdentity, cloudTypingPrewarm, handshaken, newChatPrewarm, newTabFieldEdited, cloudReservation],
+    [
+      cloudChatIdentity,
+      cloudTypingPrewarm,
+      handshaken,
+      newChatPrewarm,
+      newTabFieldEdited,
+      cloudReservation,
+      cloudV2Prewarm,
+    ],
   );
   const onCloudTyping = useCallback(
     (text: string, sessionId?: string) => {

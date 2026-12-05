@@ -49,6 +49,7 @@ has no folder. `--environment ID|NAME` starts from an environment made with `cmu
 | `cloud stop CHAT` | `cloud_stop` | Stops the running turn. |
 | `cloud chats` | `cloud_chats` | The caller's chats. |
 | `cloud machines list` (`list-machines`) | `cloud_machine_list` | Machines with id, name, state, size. |
+| `cloud prewarm [--size S] [--agent A]` | `cloud_prewarm` | Makes a standby machine the next `start-chat` of that size takes (a first reply in seconds). `state: off` on a backend that makes none. |
 | `cloud machines wake M` (`resume-machine`) | `cloud_machine_wake` | Wakes a paused machine. |
 | `cloud machines pause M` | `cloud_machine_pause` | Pauses a machine. |
 | `cloud machines delete M` | `cloud_machine_delete` | Deletes a machine. |

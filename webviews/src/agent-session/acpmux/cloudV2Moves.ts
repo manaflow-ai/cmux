@@ -28,6 +28,8 @@ export const CLOUD_V2_OPTION = {
   /// (cloudV2Machines.ts).
   machine: "cloud_machine",
   machines: "cloud_machines",
+  /// A standby machine for the draft being written (cloudV2Prewarm.ts): `<size>:<agent>`.
+  prewarm: "cloud_prewarm",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
