@@ -28,11 +28,10 @@ nonisolated struct ListOptions: Encodable {
     var active: String?, filtering: Bool, foldsDone: Bool, foldsArchived: Bool, archiveSection: Bool, settled: [String]
     var tree: Tree?, rowLimit: Int, open: [String], showMoreOpen: Bool
 
-    /// `settled`: the settled ids the rule reads (a `fold` sends its list's members only); nil sends every one.
-    init(_ o: SidebarLayoutOptions, list: SidebarDoneFoldID?, parents: Bool = false, settled: [String]? = nil) {
+    init(_ o: SidebarLayoutOptions, list: SidebarDoneFoldID?, parents: Bool = false) {
         (active, filtering, rowLimit) = (o.activeWorkspaceID?.rawValue, o.filterMatches != nil, o.rowLimit)
         (foldsDone, foldsArchived, archiveSection) = (o.foldsDone, o.foldsArchived, o.archiveSection)
-        self.settled = settled ?? o.settled.map(\.rawValue).sorted()
+        settled = o.settled.map(\.rawValue).sorted()
         tree = o.sessionTree.map { t in
             Tree(parents: parents ? .init(uniqueKeysWithValues: t.parents.map { ($0.key.rawValue, $0.value.rawValue) }) : [:], hidesStarted: t.hidesStarted)
         }
