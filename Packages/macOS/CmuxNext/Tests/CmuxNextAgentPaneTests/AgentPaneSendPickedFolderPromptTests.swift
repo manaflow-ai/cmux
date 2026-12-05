@@ -150,13 +150,14 @@ struct AgentPaneSendPickedFolderPromptTests {
         #expect(await prompt(pane, id: 2) == nil, "the answer spent the click: the first prompt is Not sent")
     }
 
-    /// A pick with no person behind it (page script) still grants nothing and carries nothing.
+    /// A pick with no gesture behind it makes the folder one the chat may start in (cmux#74853), and
+    /// still trusts nothing and carries nothing.
     @Test func aPickWithoutThePersonCarriesNothing() async throws {
         let pane = try await pane()
         defer { pane.server.stop(); try? FileManager.default.removeItem(at: pane.base) }
 
         #expect(status(await pane.model.respond(to: .useFolder(pane.folder, confirm: false))) == "ok")
-        #expect(pane.model.transport.addedRoots.isEmpty)
+        #expect(pane.model.transport.addedRoots == [pane.folder])
         // The page then starts a chat by itself in a folder that is already a root: its first
         // prompt goes, as every send does now, and the pick still trusted nothing.
         #expect(await start(pane, id: 1, in: pane.root) == nil)
