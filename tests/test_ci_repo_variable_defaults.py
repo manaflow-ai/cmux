@@ -135,12 +135,17 @@ def is_comparison(text: str, end: int) -> bool:
 
 
 def default_chain_reaches_literal(text: str, end: int) -> bool:
-    """True when a chain of `|| vars.Y || 'literal'` ends in a literal."""
+    """True when a chain of `|| vars.Y || 'literal'` ends in a literal or a literal label list.
+
+    A literal list (`fromJSON('["cmux-linux","cmux-has-netem"]')`, the Docker jobs since #73705) is a constant
+    non-empty runs-on, as a quoted label is. feat-cmux-next's copy of this guard reads it the same way.
+    """
     rest = text[end:]
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*'[^']+'", rest) is not None
+            return re.match(r"\s*\|\|\s*(?:'[^']+'|fromJSON\('\[\s*\"[^\"']+\"(?:\s*,\s*\"[^\"']+\")*\s*\]'\))",
+                            rest) is not None
         rest = rest[chained.end():]
 
 
@@ -310,6 +315,18 @@ def self_test_pool_reads(errors: list[str]) -> None:
             errors.append(f"self-test: pool read {'accepted' if not expected else 'refused'} wrongly: {text}")
 
 
+def self_test_literal_chains(errors: list[str]) -> None:
+    overflow = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || "
+    for tail, expected in (("'cmux-linux' }}", True),
+                           ("fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}", True),
+                           ("fromJSON(vars.LINUX_LABELS) }}", False),
+                           ("fromJSON('[]') }}", False)):
+        text = overflow + tail
+        read = next(VARS_REFERENCE.finditer(text))
+        if default_chain_reaches_literal(text, read.end()) != expected:
+            errors.append(f"self-test: literal fallback {'refused' if expected else 'accepted'} wrongly: {text}")
+
+
 def main() -> int:
     errors: list[str] = []
     files = workflow_files()
@@ -318,6 +335,7 @@ def main() -> int:
         return 1
     self_test_gate_matcher(errors)
     self_test_pool_reads(errors)
+    self_test_literal_chains(errors)
     for path in files:
         check_runs_on(path, errors)
         check_cheap_defaults(path, errors)
