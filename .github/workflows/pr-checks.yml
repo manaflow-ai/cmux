@@ -15,7 +15,7 @@ name: PR checks
 # jobs (base-only, link, swift-logic, size, ui-review, split) on every push: 24 h to 2026-11-21T12Z, 10,498
 # jobs and 9,754 runner-minutes, 7,132 of them split-plan's `git fetch --unshallow origin` of every branch,
 # which now fetches only the base and head commits' recent history. Leo, 2026-11-21: "we need to absolutely
-# get that f***ing CI V2, that Borg design up and running everywhere. Like as much as possible, as fast as
+# get that CI V2, that Borg design up and running everywhere. Like as much as possible, as fast as
 # possible, as efficiently as possible".
 #
 # Every old job's conditions hold, now in the "Pick the steps" step: drafts run only split-plan (the rest

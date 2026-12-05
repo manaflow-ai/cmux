@@ -3,8 +3,8 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import Testing
 
-/// Toggle React Grab is a working action on every entrypoint (palette, View menu, keyboard, and
-/// `cmux browser toggle-react-grab` / MCP through `action run`), not a greyed-out row.
+/// Toggle React Grab stays a working action until the app FFI re-pin takes it out of the catalog: it
+/// toggles Annotate Page, which took over react-grab's hover and menu.
 @MainActor @Suite(.serialized)
 struct ReactGrabActionTests {
     @Test func toggleReactGrabIsAvailable() {

@@ -1109,7 +1109,7 @@ jobs:
   # the app's. The app compile links no test target, and fleet-test-compile.yml reads this compile only at the
   # ready-to-land label, where its 120 s no-record bound read green: #67167 (2026-11-29) landed a CmuxNext test that
   # did not compile (UnpinInEveryMenuTests.swift, a missing `await`) and every CmuxNext test compile after it was red.
-  # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". A
+  # Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". A
   # `fail` is red at once with the fleet's reason; no verdict (none, down, still running at the deadline) is a
   # warning. vars.CI_FAST_SWIFT_TEST_COMPILE=0 turns it off.
   # On a dispatch (the landing verdict) it reads the same fleet check for the pull request's head and packages, which
@@ -1232,7 +1232,7 @@ jobs:
   # the required clippy check's own script and rules, with its base-red skips), on the warm target the clippy job
   # reads: the pool's warm clippy target, else the shared rust-cache, never saved here. Lints on lines the change does
   # not touch are the base's and stay warnings. Leo, 2026-11-29: "a lot of these should be deterministic/should
-  # honestly block changes from going in, like this is lint level shit you would've seen block scompiles and
+  # honestly block changes from going in, like this is lint level stuff you would've seen block scompiles and
   # thereforeshouldnt merge": with the clippy job skipped on feat-cmux-next pull requests, eight (#65983, #66818,
   # #68807, #68452, #68993, #68105, #68642, #68475) merged lints in their own new lines and `lint (linux)` went red.
   # The panic ratchet and the frame work contracts stay in that job.
@@ -1816,7 +1816,7 @@ jobs:
   # warm). Only a lock the merge makes stale fails; one the base already has stale warns as the base's red. Before it
   # a feat-cmux-next pull request reached this check only through rust-workspaces.yml, a post-merge-tier workflow it
   # skips, so a stale lock was first seen by every --locked cargo step on the base. Leo, 2026-11-29: "this is lint
-  # level shit you would've seen block scompiles and thereforeshouldnt merge".
+  # level stuff you would've seen block scompiles and thereforeshouldnt merge".
   cargo-locks:
     name: cargo locks (every Cargo.lock matches its manifests)
     needs: [compile-route, resolve]
