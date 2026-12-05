@@ -56,3 +56,28 @@ export function pasteVariables<V extends { name: string }>(
   next.splice(index, 1, ...fresh);
   return next;
 }
+
+/** A name that reads as a credential (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, ...): such a value
+ * belongs with the secrets, which are write-only, not with plain variables anyone with the environment reads. */
+export const KEY_SHAPED = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i;
+
+/** The rows after `.env` `pairs` were pasted into row `index`: a key another row already has takes the
+ * pasted value in place (keeping that row's id and its other fields), the rest replace row `index` when it is
+ * blank or `replaceAt` (a paste into its name), else go in under it, in paste order. `make` builds a new row. */
+export function mergeDotenv<Row extends { name: string; value: string }>(
+  rows: readonly Row[],
+  index: number,
+  pairs: readonly DotenvPair[],
+  make: (pair: DotenvPair) => Row,
+  replaceAt = false,
+): Row[] {
+  const byName = new Map(pairs.map((pair) => [pair.name, pair.value]));
+  const target = rows[index];
+  const replace = target !== undefined && (replaceAt || (target.name === "" && target.value === ""));
+  const kept = rows.filter((_, at) => !(replace && at === index));
+  const next = kept.map((row) => (byName.has(row.name) ? { ...row, value: byName.get(row.name)! } : row));
+  const fresh = pairs.filter((pair) => !kept.some((row) => row.name === pair.name)).map(make);
+  const at = Math.min(replace ? index : index + 1, next.length);
+  next.splice(at, 0, ...fresh);
+  return next;
+}
