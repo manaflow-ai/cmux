@@ -1,3 +1,7 @@
+# A pull request fails here only on an ungated module it adds (scripts/ci/new_red_only.sh compares its findings with
+# the base's). Run bare, the step was red on every pull request once the base held one ungated module, so the next
+# ones merged through that noise: #71002, #71351, #72884 and the session_move_stages module each landed with this
+# step red, and feat-cmux-next's `pr pipeline / linux` stayed red on every pull request after them.
 [step.next-acpmux-test-shards]
 job = "linux"
 timeout = 300
@@ -8,5 +12,6 @@ inputs = [
   "cmux-tui/crates/acpmux/src/**/*.rs",
   "cmux-tui/crates/acpmux/build.rs",
   "tests/test_ci_acpmux_test_shards.py",
+  "scripts/ci/new_red_only.sh",
 ]
-run = 'python3 -I tests/test_ci_acpmux_test_shards.py'
+run = 'scripts/ci/new_red_only.sh next-acpmux-test-shards -- python3 -I tests/test_ci_acpmux_test_shards.py'
