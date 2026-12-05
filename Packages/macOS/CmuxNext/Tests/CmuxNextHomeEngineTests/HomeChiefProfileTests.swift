@@ -140,6 +140,16 @@ import Testing
         #expect(panel.computer.isHidden)
         #expect(!panel.computer.watchesScreen)
         #expect(!panel.planRetry.isFailing)
+        // The glyph and the line sit inside the group's fill with its padding (the UI shell's shot drew the glyph
+        // over the group's top edge).
+        panel.frame = NSRect(x: 0, y: 0, width: HomeChiefSettingsView.width, height: 800)
+        panel.layoutSubtreeIfNeeded()
+        let box = panel.gateBox.bounds
+        for view in [panel.gateGlyph, panel.gateLabel] as [NSView] {
+            let drawn = view.convert(view.bounds, to: panel.gateBox)
+            #expect(drawn.minY >= box.minY + Metrics.space3 && drawn.maxY <= box.maxY - Metrics.space3,
+                    "\(type(of: view)) at \(drawn) inside \(box)")
+        }
         // The page beside Home says the same.
         let page = HomeChiefProfileView()
         page.computerComingSoon = true
