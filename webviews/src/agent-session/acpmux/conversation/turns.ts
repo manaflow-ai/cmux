@@ -36,7 +36,7 @@ import {
   decisionIds,
   decisionOf,
 } from "./nextStepAsk";
-import { lastWrapUpCall, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
+import { askedAt as askedWhen, lastWrapUpCall, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
@@ -2919,8 +2919,7 @@ function shapeTurn(
         kind: NEXT_STEP,
         nextStep: { ask: nextStep! },
       };
-      // When the agent asked: the wrap-up call's start (its row's time is when the row's first item
-      // started, which can be before a message steered in), or the reply that asked (`markLater`).
+      // When the agent asked: the wrap-up call's (wrapUp.ts `askedAt`), or the reply that asked (`markLater`).
       const asked = wrapUpCall?.at ?? cutOff?.reply.at ?? answer?.at;
       if (asked !== undefined) askedAt.set(row, asked);
       return row;
@@ -4009,7 +4008,7 @@ function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
     return {
       ask,
       at: row.at,
-      asked: tool.startedAt ?? row.at,
+      asked: askedWhen(tool, row),
       version: callVersion(tool.id, row.version),
       drop,
     };
@@ -4020,7 +4019,7 @@ function liveWrapUp(rows: readonly AcpmuxRow[]): LiveWrapUp | undefined {
 type LiveWrapUp = {
   ask: NextStepAsk;
   at: number;
-  /// When the call started: its row's `at` is when the row's first item did (`markLater`).
+  /// When the call asked (wrapUp.ts `askedAt`), for `markLater`.
   asked: number;
   version: number;
   drop?: { id: string };

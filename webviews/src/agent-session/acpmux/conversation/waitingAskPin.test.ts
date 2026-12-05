@@ -165,6 +165,43 @@ describe("a waiting question pins above the composer once any prompt follows it"
     expect(surfaces([...rows, line("s1", "turnSummary", { status: "completed" })])).toEqual({ hat: [], pinned: [] });
   });
 
+  // A cmux_exec script's wrap-up is read from its call log once the script ends: a message steered in
+  // while the script still ran other work came before the question.
+  test("another agent's message steered in while a cmux_exec script ran, before it wrapped up: not pinned", () => {
+    const p1 = line("p1", "user", { text: "Why does capture stop on lock?" });
+    const w1 = line("w1", "activity");
+    const m1 = { ...peer("m1", "Pushed abc123; CI is running."), steer: "landed" } as AcpmuxRow;
+    const shown = { recap: "Read the lock path.", ask: QUESTION, actions: ["Yes", "No"] };
+    const script = {
+      ...w1,
+      items: [
+        {
+          id: "w1-exec",
+          kind: "tool",
+          tool: {
+            id: "w1-exec",
+            title: "mcp__cmux__cmux_exec",
+            kind: "other",
+            status: "completed",
+            startedAt: w1.at,
+            endedAt: m1.at + 500,
+            inputSummary: JSON.stringify({ script: "await cmux.terminal_wait({}); await cmux.acpmux_wrap_up({})" }),
+            output: JSON.stringify({
+              calls: 2,
+              call_log: [
+                { name: "terminal_wait", ok: true },
+                { name: "acpmux_wrap_up", ok: true, shown },
+              ],
+            }),
+          },
+        },
+      ],
+    } as unknown as AcpmuxRow;
+    const rows = [p1, script, m1, line("a2", "assistant", { text: "Read the lock path." })];
+    expect(surfaces(rows, true)).toEqual({ hat: [], pinned: [] });
+    expect(surfaces([...rows, line("s1", "turnSummary", { status: "completed" })])).toEqual({ hat: [], pinned: [] });
+  });
+
   test("a hidden bookkeeping notice steered into the asking turn: still the last row, not pinned", () => {
     const rows = [
       line("p1", "user", { text: "Why does capture stop on lock?" }),

@@ -139,9 +139,13 @@ function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
   };
 }
 
+/// When a wrap-up call asked (turns.ts `markLater`): once it completed. A `cmux_exec` script's wrap-up
+/// is read from its call log when the script ends, after whatever else it ran first; and the row's own
+/// time is when its first item started, which can be before a message steered in ahead of the call.
+export const askedAt = (tool: Tool, row: AcpmuxRow): number => tool.endedAt ?? tool.startedAt ?? row.at;
+
 /// The last wrap-up call among a turn's rows, read as its card, with the row that holds it and when
-/// the call started (`at`): when the agent asked (turns.ts `markLater`), which neither a card drawn
-/// under a later reply nor the row (its first item's start) carries.
+/// it asked (`askedAt`), which a card drawn under a later reply does not carry.
 export function lastWrapUpCall(
   rows: readonly AcpmuxRow[],
 ): { ask: NextStepAsk; row: AcpmuxRow; at: number } | undefined {
@@ -153,7 +157,7 @@ export function lastWrapUpCall(
       const tool = items[index]!.tool;
       if (tool && (isWrapUp(tool) || execWrapUp(tool))) {
         const ask = wrapUpAsk(tool);
-        if (ask) return { ask, row, at: tool.startedAt ?? row.at };
+        if (ask) return { ask, row, at: askedAt(tool, row) };
       }
     }
   }
