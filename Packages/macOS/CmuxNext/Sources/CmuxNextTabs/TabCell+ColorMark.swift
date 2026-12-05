@@ -69,11 +69,10 @@ extension TabCell {
     func applyColorMark() {
         guard let tint = item.tint else { return }
         let style = colorStyle, tokens = themeScope.tokens
-        let ground = GroupColor.chromeGround(tokens)
         if style.tabMark == .title {
             // Fitted on the strip's own chrome and every state fill over it, so it holds 4.5:1 and one color.
             guard visibility.showsTitle else { return }
-            titleLayer.foregroundColor = tint.textRGB(style.palette, tokens: tokens, on: GroupColor.titleSurfaces(tokens, over: ground)).cgColor
+            titleLayer.foregroundColor = tint.titleColor(style.palette, on: .chrome).cgColor
             return
         }
         guard let kind = drawnColorMark, let mark = colorMark?.layer else { return }
@@ -109,8 +108,7 @@ extension TabCell {
                 mark.borderColor = (color.blended(withFraction: 0.28, of: .black) ?? color).cgColor
             } else {
                 mark.borderWidth = 1.5
-                let under = fillsSelection ? tokens.selectionFill : isHovered ? tokens.hoverFill : nil
-                mark.borderColor = (under.map { $0.composited(over: ground) } ?? ground).withAlpha(1).cgColor
+                mark.borderColor = GroupColor.stateFill(on: .chrome, selected: fillsSelection, hovered: isHovered).cgColor
             }
         case .icon, .title:
             break

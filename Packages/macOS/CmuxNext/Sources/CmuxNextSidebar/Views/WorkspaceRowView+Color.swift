@@ -49,7 +49,7 @@ extension WorkspaceRowView {
                 : color.railColor(emphasized: emphasized, muted: look.ink == .muted, palette: look.palette)
             colorRail.layer?.backgroundColor = ink.withAlphaComponent(dim).cgColor
             if look.titleInk {
-                title.textColor = titleInk(color, palette: look.palette).withAlphaComponent(dim)
+                title.textColor = color.titleColor(look.palette, on: .sidebar).withAlphaComponent(dim)
             } else if look.titleTint > 0, let tinted = title.textColor.blended(withFraction: look.titleTint, of: swatch) {
                 title.textColor = tinted
             }
@@ -67,14 +67,6 @@ extension WorkspaceRowView {
         let a = Self.colorFillAlpha
         let alpha = emphasized ? a.selected : isSecondarySelected || isOnScreen ? a.soft : hovered ? a.hover : a.rest
         return rowColor.color.swatch.withAlphaComponent(alpha * dim)
-    }
-
-    /// The title's ink in `color`: the palette's color with only its lightness moved until it reads at 4.5:1 on the
-    /// sidebar and on every state fill over it (hover, multi-selection or on screen, selection), so it never changes
-    /// as the row's state does.
-    private func titleInk(_ color: GroupColor, palette: ColorStylePalette) -> NSColor {
-        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        return color.textRGB(palette, tokens: tokens, on: GroupColor.titleSurfaces(tokens, over: GroupColor.ground(tokens))).nsColor
     }
 
     /// Lays the bar out (``WorkspaceRailLook``): down the row inside its inset, or a short pill on the title's line

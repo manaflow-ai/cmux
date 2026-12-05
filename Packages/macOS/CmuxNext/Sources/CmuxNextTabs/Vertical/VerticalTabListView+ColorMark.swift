@@ -46,10 +46,7 @@ extension VerticalTabListView {
         guard style.tabMark == .badge, let token = item.tint else { return }
         let side: CGFloat = 7
         let dot = CGRect(x: iconFrame.maxX - side + 1.5, y: iconFrame.minY - 1.5, width: side, height: side)
-        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        let ground = GroupColor.ground(tokens)
-        let under = selected ? tokens.selectionFill : hovered ? tokens.hoverFill : nil
-        (under.map { $0.composited(over: ground) } ?? ground).withAlpha(1).nsColor.withAlphaComponent(alpha).setFill()
+        GroupColor.stateFill(on: .sidebar, selected: selected, hovered: hovered).withAlphaComponent(alpha).setFill()
         NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
         token.styleColor(style.palette).withAlphaComponent(alpha).setFill()
         NSBezierPath(ovalIn: dot).fill()
@@ -60,7 +57,6 @@ extension VerticalTabListView {
         let text = selected ? Palette.textPrimary : Palette.textSecondary
         let style = ColorStyle.tunable.value
         guard style.tabMark == .title, let token = item.tint else { return text }
-        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        return token.textRGB(style.palette, tokens: tokens, on: GroupColor.titleSurfaces(tokens, over: GroupColor.ground(tokens))).nsColor
+        return token.titleColor(style.palette, on: .sidebar)
     }
 }

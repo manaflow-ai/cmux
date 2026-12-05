@@ -67,6 +67,35 @@ extension GroupColor {
         styleRGB(palette, tokens: ThemeContext.active ?? ThemeScope.app.tokens).nsColor
     }
 
+    /// Where a colored mark sits: a sidebar row (and the vertical tab list), or a tab in the strip.
+    public nonisolated enum StyleSurface: Sendable {
+        case sidebar
+        case chrome
+
+        nonisolated func ground(_ tokens: ThemeTokens) -> ThemeRGB {
+            switch self {
+            case .sidebar: GroupColor.ground(tokens)
+            case .chrome: GroupColor.chromeGround(tokens)
+            }
+        }
+    }
+
+    /// The color as a title in the active theme scope: fitted to 4.5:1 on `surface` and every state fill over it
+    /// (``titleSurfaces(_:over:)``), so it keeps one color as the row or tab changes state.
+    public func titleColor(_ palette: ColorStylePalette, on surface: StyleSurface) -> NSColor {
+        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+        return textRGB(palette, tokens: tokens, on: Self.titleSurfaces(tokens, over: surface.ground(tokens))).nsColor
+    }
+
+    /// The opaque fill under a mark on `surface` in its state, in the active theme scope: a ring of it around a dot
+    /// separates the dot from the icon it sits on.
+    public static func stateFill(on surface: StyleSurface, selected: Bool, hovered: Bool) -> NSColor {
+        let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+        let ground = surface.ground(tokens)
+        let state = selected ? tokens.selectionFill : hovered ? tokens.hoverFill : nil
+        return (state.map { $0.composited(over: ground) } ?? ground).withAlpha(1).nsColor
+    }
+
     /// macOS's system colors, the ones Finder's tags draw, light and dark.
     nonisolated private static let finderHex: [GroupColor: (light: UInt32, dark: UInt32)] = [
         .grey: (0x8E8E93, 0x98989D), .red: (0xFF3B30, 0xFF453A), .orange: (0xFF9500, 0xFF9F0A),
