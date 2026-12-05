@@ -72,7 +72,9 @@ extension DemoDriver {
             MacHomeFeed.shared.seedStressRows(count: 0, macID: "mac-studio")
             setMacs([mac("mac-studio", "Mac Studio", word, minutesAgo: 5), mac("mbp", "MacBook Pro", nil, minutesAgo: 120)])
             store.tracksMacData = true
-            store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
+            // An offline Mac is never dialed, so it has no link state, as in the live app; Home reads
+            // that as offline and says the Mac's own reason.
+            store.macConnection["mac-studio"] = nil
             shell.tab = .home
         default:
             let word = String(name.dropFirst("offline-reason-".count))
