@@ -130,8 +130,8 @@ one cursor.
 Chord choice (history; superseded 2026-12-04). Go Back / Go Forward first took Ctrl-- and
 Ctrl-Shift-- (the VS Code navigation pair); Lawrence removed them on 2026-12-04 ("global focus
 history back and forth should not have ctrl +/- shortcuts"), so those keys reach the focused
-terminal, page or field everywhere. The original rationale:
-while Ctrl-Cmd arrows remain available for pane resize. Both keys run
+terminal, page or field everywhere. The original rationale: Ctrl-- and Ctrl-Shift-- followed the
+VS Code navigation pair, while Ctrl-Cmd arrows remained available for pane resize. Both keys ran
 everywhere except a focused terminal (`when: surfaceKind != terminal`,
 KeyBindingDefaults.yieldsToTerminal), so Ctrl-_ (readline/emacs undo) and Ctrl--
 reach terminal programs (PANE-FOCUS-RESIZE-KEYS-AND-GHOSTTY-KEYBINDS amendment 3). Checked against macOS,
@@ -433,7 +433,7 @@ Page visits have exactly one writer. The steps, in order:
 
 ## 9. Status (2026-10-01)
 
-Built: the location trail with Go Back / Go Forward (Ctrl-- / Ctrl-Shift--)
+Built: the location trail with Go Back / Go Forward (then Ctrl-- / Ctrl-Shift--; Opt-Cmd-, / Opt-Cmd-. since 2026-11-07, the Ctrl keys gone 2026-12-04)
 and its app wiring test; Cmd-[ / Cmd-] only in browser contexts, consumed
 elsewhere (focus.md section 5); durable page visits per browser profile
 (a reload of a tab its connection found already there, or of a tab this
