@@ -7,16 +7,19 @@
 // - leaves the field reading what was typed (no letter dropped or reordered), also typed in a burst;
 // - mounts the rows in view (a viewport each side), not every match: "o" matches most of the catalog;
 // - costs main-thread time (the key and its two frames) printed against 8 ms, one frame at 120 Hz,
-//   with a ::warning over it: perf never blocks a merge (CLAUDE.md), and the CI runner is slower than
-//   a Mac. A key over CEILING_MS fails: that is the old menu's class of cost (p95 196 ms, every match
-//   drawn), not a runner's noise.
+//   with a ::warning over it, and another over CEILING_MS. Time never fails the file: perf never
+//   blocks a merge (CLAUDE.md), and runners differ threefold (an owned runner under load took 53 ms
+//   for "o" with this fix, a Blacksmith 8-vCPU one 15 ms). What fails is the old menu's class of cost
+//   itself, counted the same on every runner: "o" mounting every match (977 rows) instead of the rows
+//   in view (the second test).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import type { VisibleListsServer } from "./support/visibleLists";
 
 /** One frame at 120 Hz: the goal, printed and warned. */
 const KEY_BUDGET_MS = 8;
-/** A key past this draws far more than the rows in view (before the fix: p50 45 ms, p95 196 ms). */
+/** Printed with a ::warning: the old menu's keys, drawing every match, took this or more on a fast
+ * runner (before the fix: p50 45 ms, p95 196 ms). */
 const CEILING_MS = 50;
 
 await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async () => {
@@ -49,8 +52,10 @@ await requireBrowserLane("model-menu-keystroke-budget.browser.test.ts", async ()
           console.log(
             `::warning title=model-menu keystroke budget::catalog x${copies}: p95 ${keys.p95} ms per key, over ${KEY_BUDGET_MS} ms (one 120 Hz frame)`,
           );
-        // His Mac's catalog holds the ceiling; ten times it is printed, so growth reads at a glance.
-        if (copies === 1) expect(keys.max, "main-thread ms per key, the slowest").toBeLessThanOrEqual(CEILING_MS);
+        if (copies === 1 && keys.max > CEILING_MS)
+          console.log(
+            `::warning title=model-menu keystroke ceiling::catalog x1: the slowest key took ${keys.max} ms, over ${CEILING_MS} ms`,
+          );
       } finally {
         await open.close();
       }
