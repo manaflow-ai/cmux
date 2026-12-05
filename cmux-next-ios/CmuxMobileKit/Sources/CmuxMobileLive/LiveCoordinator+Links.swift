@@ -869,6 +869,8 @@ extension LiveCoordinator {
         // nothing on them loads (and so makes) new keys mid-removal; then dial again.
         let hadLinks = sessions.values.contains { $0.link.target != nil }
         for session in sessions.values { session.link.send(.target(nil)) }
+        // No Mac knows this iPhone now: the sign-ins they handed over and the choices go too.
+        await MacSignIns.shared.forgetAll()
         pairing.keys.reset()
         pairing.push?.reset(user: userID)
         removedFromMacsCount += 1
@@ -961,7 +963,7 @@ extension LiveCoordinator {
     /// opens as for `touch`, and dials now even when presence, a cached list or an
     /// earlier failure says the Mac is offline. Offline is shown only after this
     /// dial fails (Leo, 2026-11-21: "we need to be able to do that ... just
-    /// connect the f***ing s*** from iOS to Mac").
+    /// connect the s*** from iOS to Mac").
     public func openSurface(macID: String) {
         touch(macID)
         sessions[macID]?.link.send(.open)
