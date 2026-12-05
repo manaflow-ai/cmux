@@ -112,6 +112,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     static let menuTapbackStart = 0.390
     /// Ask for `settle(at:)` at an engine time (event-driven cleanup).
     var requestWake: (Double) -> Void = { _ in }
+    /// cmux: the host's pane is not shown (out of its window, or hidden: a tab behind another). Work only a person would
+    /// see waits for `paneShown()` (an open thread view's long-text rows, `redrawThreadLongText`).
+    var paneHidden: () -> Bool = { false }
     var onScrollPosition: () -> Void = {}
     /// The host's hooks (HostHooks.swift); all off by default. A new hook set reports changes from the selection now.
     var hostHooks = HostHooks() { didSet { hostSelectionReported = hostSelection } }
@@ -3259,6 +3262,8 @@ extension MessagesWindowView {
     /// Rows below stay laid out during the slide (recycler overscan), never vanish.
     func setLongTextFolded(_ fold: Bool, id: ID, key: String) {
         guard let i0 = model.index[key], let spec0 = model.rows[checked: i0]?.spec, case let .part(p0) = spec0.kind, case let .text(t, _) = p0.part else { return }
+        // cmux: every other pane showing the message follows, once this one is laid out (registered first: runs last).
+        defer { MessagesWindowView.followLongTextFold(t, from: self) }
         let width = spec0.width, lh = Fixture.lineHeight, pad = Fixture.bubblePadY
         let l = LongTextStore.shared.layout(t, width: width, message: id, markdown: p0.markdownFormat)
         let head = pad + CGFloat(LongTextFold.headLines) * lh
@@ -3463,6 +3468,11 @@ extension MessagesWindowView {
             return lineages.contains(lin)
         }
         guard threadSpecs.contains(where: shows) else { return }
+        // A pane not shown derives nothing for nobody to see: the rows are derived when it shows (`paneShown`).
+        if threadHidden {
+            threadLongTextPending.formUnion(lineages)
+            return
+        }
         let now = now ?? clock()
         if now < threadFlightEnd {
             threadLongTextPending.formUnion(lineages)
@@ -3488,11 +3498,10 @@ extension MessagesWindowView {
                   band.rect.offsetBy(dx: v.frame.minX, dy: v.frame.minY).insetBy(dx: 0, dy: -4).contains(p) else { continue }
             let id = row.ref.messageId
             if model.index[spec.key] != nil {
-                setLongTextFolded(!band.folded, id: id, key: spec.key)
-            } else if band.folded {
-                LongTextFold.expand(id)
+                setLongTextFolded(!band.folded, id: id, key: spec.key) // the other panes follow there
             } else {
-                LongTextFold.collapse(id)
+                if band.folded { LongTextFold.expand(id) } else { LongTextFold.collapse(id) }
+                MessagesWindowView.followLongTextFold(t, from: self)
             }
             let back = threadScrollBack, before = threadSpecs
             if band.folded {
@@ -3508,6 +3517,7 @@ extension MessagesWindowView {
 
     /// cmux (CMUX-2276): this view or one of its ancestors is hidden (a pane not shown).
     var threadHidden: Bool {
+        if paneHidden() { return true }
         var v: UIView? = self
         while let x = v { if x.layer.isHidden { return true }; v = x.superview }
         return false
@@ -3520,6 +3530,29 @@ extension MessagesWindowView {
     static func applyLongTextHeights(_ views: ArraySlice<MessagesWindowView>, _ lineages: Set<Int>, _ apply: () -> Void) {
         guard let v = views.first else { apply(); return }
         v.applyLongTextHeights(lineages) { applyLongTextHeights(views.dropFirst(), lineages, apply) }
+    }
+}
+
+extension MessagesWindowView {
+    /// cmux: a long message's fold is one per message (`LongTextFold`): after a band changed it in `origin` (which lays
+    /// itself out: `setLongTextFolded`, `threadLongTextBandHit`), every other pane showing the text follows. Its
+    /// transcript rows take the new height, its anchor kept (`applyLongTextHeights`), and its open thread view derives
+    /// its rows again (`redrawThreadLongText`; a pane not shown, when it shows).
+    static func followLongTextFold(_ text: String, from origin: MessagesWindowView) {
+        guard let lineage = LongTextStore.shared.lineage(text) else { return }
+        for v in live.allObjects where v !== origin {
+            v.applyLongTextHeights([lineage]) {}
+            v.redrawThreadLongText([lineage])
+        }
+    }
+
+    /// cmux: the host's pane is shown again (its view unhidden, or in a window again): the long-text rows its open thread
+    /// view skipped while hidden are derived now, once.
+    func paneShown() {
+        guard !threadLongTextPending.isEmpty, !threadHidden else { return }
+        let pending = threadLongTextPending
+        threadLongTextPending = []
+        redrawThreadLongText(pending)
     }
 }
 
