@@ -33,6 +33,8 @@
   const maxSnippetNodes = 512;
   const maxSelectionRecoveryAttempts = 8;
   const maxAnnotationReferences = 8;
+  // The elements one region selects at most (a box over a whole page holds a few big containers).
+  const maxRegionElements = 24;
   const mutationEmissionInterval = 100;
   const redactedValue = "<redacted>";
   const sensitiveNamePattern = /(?:^|[-_:])(api[-_]?key|auth|authorization|credential|csrf|password|passwd|secret|session|token)(?:$|[-_:])/i;
@@ -67,12 +69,8 @@
   const selectedReferences = [];
   // Each selection gets a stable palette color by position, shared between
   // its page outline and its composer pill so users can match them.
-  const selectionPalette = [
-    "#0A84FF", "#AF52DE", "#FF9F0A", "#30D158",
-    "#FF375F", "#64D2FF", "#FFD60A", "#5E5CE6",
-    "#66D4CF", "#FF7F50", "#DA8FFF", "#B0D63F",
-    "#FF5AC8", "#A2845E",
-  ];
+  // Annotate Page is one blue (Lucas, 2026-12-04: "use blue colour pen"): hover, picks, regions and ink.
+  const selectionPalette = ["#0A84FF"];
   const selectionColor = (index) => selectionPalette[((index % selectionPalette.length) + selectionPalette.length) % selectionPalette.length];
   // Colors stick to a selection for its lifetime (assigned at pick time);
   // removals must not recolor the surviving pills/outlines.
@@ -107,7 +105,15 @@
   let suppressClicksUntil = 0;
   // Exclusive interaction modes: "select" picks elements, "draw" captures
   // freehand regions. Never both at once.
+  // The dock's mode: `select` (click an element; drag a region), `region` (drag a box), `draw`
+  // (a freehand stroke) or `erase` (click a pick to take it away). It stays until the next choice.
   let interactionMode = "select";
+  const interactionModes = ["select", "region", "draw", "erase"];
+  // The right-click menu's element, while the menu is open.
+  let menuTarget = null;
+  // A short word on the hover badge ("Copied") until `badgeFlashUntil`.
+  let badgeFlash = null;
+  let badgeFlashUntil = 0;
 
   // Comments (cmux-next; David Beyer 2026-11-20: "I like the way Codex does it ... if I wanna do a
   // lot of them, this would be visually messy"). A click opens one small comment bubble under the
@@ -121,7 +127,9 @@
     placeholder: "Add a comment", add: "Return to add", save: "Return to save",
     send: "Command-Return to send to agent", sending: "Sending…", sent: "Sent", answered: "Agent replied",
     failed: "Not answered", resolve: "Resolve", addButton: "Add", delete: "Delete", cancel: "Cancel",
-    saveButton: "Save",
+    saveButton: "Save", select: "Select", region: "Region", draw: "Draw", erase: "Erase", done: "Done",
+    comment: "Comment", copy: "Copy", copyHTML: "Copy HTML", copySelector: "Copy Selector",
+    selectParent: "Select Parent", copied: "Copied",
   };
   // The number each pick's marker shows, by its selector: its number in the agent chat's annotations
   // (`setPinNumbers`), so a marker and the chat's chip agree. A pick the chat has not echoed yet
@@ -140,18 +148,12 @@
   // still receives mouse moves over the card (tracking ignores z-order), so
   // the runtime must treat that region as hover-dead itself.
   let composerFrame = null;
-  // Annotate Page's picker: React Grab in the page world (ReactGrab.swift) hovers and picks while
-  // `grabActive`; its pick reaches this world as a `cmux-annotate-pick` DOM event. A pick counts
-  // only within `grabGestureWindow` ms of a real click or Return outside the overlay, one pick per
-  // gesture, so the page cannot open bubbles on its own.
-  let grabActive = false;
-  let grabGestureAt = -Infinity;
-  let escapeAt = -Infinity;
-  // The Escape (by its `escapeAt`) one of the two paths already handled: React Grab's turn-off or
-  // this world's key listener. One Escape closes the bubble or leaves design mode, never both.
-  let escapeHandled = null;
-  const grabGestureWindow = 3000;
-  const grabContext = new WeakMap();
+  // What the page world read about an element (React's fiber is invisible from this world): asked
+  // per element through `cmux-annotate-probe` (BrowserDesignModeScript.pageProbe), kept per element.
+  const pageContext = new WeakMap();
+  // The elements ↑ walked up from, the first one the pointer's own: the hover stays on the walked-up
+  // element while the pointer stays inside that first one.
+  let hoverTrail = [];
 
   const number = (value) => {
     const parsed = Number.parseFloat(String(value || "0"));
@@ -606,13 +608,45 @@
     return null;
   };
 
+  // The page's own words, bounded: `{components, file, line}` from the probe.
+  const boundedPageContext = (value) => {
+    if (!value || typeof value !== "object") return null;
+    const components = (Array.isArray(value.components) ? value.components : [])
+      .filter((name) => typeof name === "string" && name.length > 0)
+      .slice(0, 4)
+      .map((name) => bounded(name, 160));
+    const line = Number(value.line);
+    const sourceLocation = typeof value.file === "string" && value.file && Number.isInteger(line) && line > 0
+      ? { file: bounded(value.file, 512), line, column: null }
+      : null;
+    return components.length || sourceLocation ? { components, sourceLocation } : null;
+  };
+
+  // Asks the page world's probe about `element`: it answers synchronously in the element's
+  // `data-cmux-annotate` attribute, which this world reads and takes away. Nil without a probe
+  // (not a React page, or a page that answers nothing).
+  const pageContextFor = (element) => {
+    if (!element || element.nodeType !== 1) return null;
+    if (pageContext.has(element)) return pageContext.get(element);
+    let value = null;
+    try {
+      element.removeAttribute("data-cmux-annotate");
+      element.dispatchEvent(new CustomEvent("cmux-annotate-probe"));
+      const raw = element.getAttribute("data-cmux-annotate");
+      element.removeAttribute("data-cmux-annotate");
+      value = boundedPageContext(raw ? JSON.parse(raw) : null);
+    } catch (_) {}
+    pageContext.set(element, value);
+    return value;
+  };
+
   const baselineFor = (element) => {
     const selectors = selectorsFor(element);
     if (!selectors.length) return null;
     const react = reactContextFor(element);
     const explicit = explicitMetadataFor(element);
-    // What React Grab read in the page world, where React's fiber is (this world cannot see it).
-    const grab = grabContext.get(element);
+    // What the page world read, where React's fiber is (this world cannot see it).
+    const grab = pageContextFor(element);
     const components = react?.components?.length ? react.components : [...(grab?.components || [])];
     if (explicit?.component && !components.includes(explicit.component)) components.unshift(explicit.component);
     return {
@@ -722,13 +756,16 @@
   const regionSnapshotFor = (region) => {
     const x = region.pageX - (globalThis.scrollX || 0);
     const y = region.pageY - (globalThis.scrollY || 0);
+    const held = (region.elements || []).filter((element) => element.isConnected);
+    const heldSelectors = held.map((element) => selectorsFor(element)[0]).filter(Boolean);
     return {
       selector: `@annotation(${region.id})`,
-      selectors: [],
+      // The region's own key first, then each element it selects.
+      selectors: heldSelectors.length ? [`@annotation(${region.id})`, ...heldSelectors] : [],
       xpath: "",
       tag_name: "region",
-      dom_snippet: "",
-      text_content: "",
+      dom_snippet: bounded(held.map((element) => boundedSnippet(element)).join("\n"), maxSnippetCharacters),
+      text_content: bounded(held.map((element) => boundedTextValue(element)).filter(Boolean).join("\n"), maxTextCharacters),
       text_editable: false,
       bounds: { x, y, width: region.width, height: region.height },
       viewport: {
@@ -743,12 +780,21 @@
 
   // A pick is in snapshots once added (Return in its bubble), numbered as its pin is.
   const addedReferences = () => selectedReferences.filter((reference) => reference.added !== false);
+  // A region (Region's box, Draw's stroke) is in snapshots once added, as a pick is: its bubble
+  // opens when its capture completes (Lucas, 2026-12-04: "doesn't show anywhere to comment").
+  const addedRegions = () => regionReferences.filter((region) => region.added !== false);
+  const isRegion = (reference) => regionReferences.includes(reference);
 
   // The number a pick's pin shows: its place among added picks, or the next one for a new pick
   // whose bubble is still open.
   const pickNumber = (reference) => {
+    const picks = addedReferences().length;
+    if (isRegion(reference)) {
+      const index = addedRegions().indexOf(reference);
+      return picks + (index >= 0 ? index + 1 : addedRegions().length + 1);
+    }
     const index = addedReferences().indexOf(reference);
-    return index >= 0 ? index + 1 : addedReferences().length + 1;
+    return index >= 0 ? index + 1 : picks + addedRegions().length + 1;
   };
 
   const selectionSnapshots = () => {
@@ -762,11 +808,11 @@
         return item;
       })
       .filter(Boolean);
-    const regionItems = regionReferences.map((region, index) => {
+    const regionItems = addedRegions().map((region, index) => {
       const item = regionSnapshotFor(region);
       item.color = selectionColor(region.colorIndex || 0);
       item.number = elementItems.length + index + 1;
-      item.comment = "";
+      item.comment = region.comment || "";
       return item;
     });
     return elementItems.concat(regionItems);
@@ -815,6 +861,8 @@
 
   const emit = () => {
     const value = snapshot();
+    // The dock's count moves with every snapshot the chat gets.
+    refreshDock();
     lastMutationEmissionSignature = presentationSignature(value);
     return postSnapshot(value);
   };
@@ -1066,26 +1114,14 @@
     return path;
   };
 
-  // The overlay takes the page's pointer for cmux's own picker; under React Grab the page keeps it
-  // (the bubble and the thread cards still take theirs).
-  const overlayPointerEvents = () => (grabActive ? "none" : "auto");
-
-  const applyOverlayPointerEvents = () => {
-    overlayHost?.style.setProperty("pointer-events", overlayPointerEvents(), "important");
-    overlay?.shield.style.setProperty("pointer-events", overlayPointerEvents(), "important");
-  };
-
   const createOverlay = () => {
     if (overlayHost?.isConnected) return;
     overlayHost = document.createElement("div");
     overlayHost.setAttribute("data-cmux-design-mode", "overlay");
-    // React Grab never picks the overlay, and leaves its events (the bubble, the thread cards) alone.
-    overlayHost.setAttribute("data-react-grab-ignore", "");
-    overlayHost.setAttribute("data-react-grab-ignore-events", "");
     overlayHost.style.setProperty("all", "initial", "important");
     overlayHost.style.setProperty("position", "fixed", "important");
     overlayHost.style.setProperty("inset", "0", "important");
-    overlayHost.style.setProperty("pointer-events", overlayPointerEvents(), "important");
+    overlayHost.style.setProperty("pointer-events", "auto", "important");
     overlayHost.style.setProperty("z-index", "2147483647", "important");
     const shadow = overlayHost.attachShadow({ mode: "closed" });
 
@@ -1094,7 +1130,7 @@
       display: "block",
       position: "fixed",
       inset: "0",
-      pointerEvents: overlayPointerEvents(),
+      pointerEvents: "auto",
       cursor: "crosshair",
       background: "transparent",
     });
@@ -1164,7 +1200,7 @@
       pointerEvents: "none",
     });
     const strokePath = annotationPolyline();
-    strokePath.setAttribute("stroke", "rgb(229, 83, 75)");
+    strokePath.setAttribute("stroke", "rgb(10, 132, 255)");
     strokeSvg.append(strokePath);
 
     // The pins and the comment bubble: styled in the closed root, so the page's CSS never reaches them.
@@ -1227,6 +1263,100 @@
     const threadLayer = document.createElement("div");
     Object.assign(threadLayer.style, { position: "fixed", inset: "0", pointerEvents: "none" });
 
+    // The dock (Lucas, 2026-12-04, the lab's "icon dock"): the four modes, the count of picks, Done.
+    const dockIcons = {
+      select: icon(["M6.5 4.5L18 11.2L12.6 12.6L10.2 18L6.5 4.5Z"]),
+      region: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect x="4.5" y="5.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.875" stroke-dasharray="3 2.6"></rect></svg>`,
+      draw: icon(["M4.5 17.5C7 13.5 9 17 11 14S12.5 7 15 6S19 7.5 18.5 10"]),
+      erase: icon(["M9 19.5H19.5", "M4.9 14.6L12.6 6.9C13.4 6.1 14.6 6.1 15.4 6.9L17.6 9.1C18.4 9.9 18.4 11.1 17.6 11.9L10.9 18.6H8.4L4.9 15.1C4.7 14.9 4.7 14.7 4.9 14.6Z"]),
+      done: icon(["M7 7L17 17", "M17 7L7 17"]),
+    };
+    const dock = document.createElement("div");
+    dock.className = "dock";
+    dock.setAttribute("role", "toolbar");
+    const dockSlide = document.createElement("span");
+    dockSlide.className = "slide";
+    dock.append(dockSlide);
+    let tipTimer = 0;
+    let tipCool = 0;
+    const dockButton = (name, key, act) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.innerHTML = `${dockIcons[name]}<span class="tip"><span class="tip-text"></span><kbd>${key}</kbd></span>`;
+      button.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        act();
+      });
+      // The first tooltip waits; while one shows, the next one opens at once.
+      button.addEventListener("pointerenter", () => {
+        clearTimeout(tipTimer);
+        clearTimeout(tipCool);
+        const open = () => {
+          for (const other of dock.querySelectorAll("button[data-tip-open]")) other.removeAttribute("data-tip-open");
+          button.setAttribute("data-tip-open", "");
+        };
+        if (dock.hasAttribute("data-instant")) open();
+        else tipTimer = setTimeout(() => { open(); dock.setAttribute("data-instant", ""); }, 500);
+      });
+      button.addEventListener("pointerleave", () => {
+        clearTimeout(tipTimer);
+        button.removeAttribute("data-tip-open");
+        tipCool = setTimeout(() => dock.removeAttribute("data-instant"), 300);
+      });
+      return button;
+    };
+    const dockButtons = new Map();
+    for (const [mode, key] of [["select", "V"], ["region", "R"], ["draw", "D"], ["erase", "E"]]) {
+      const button = dockButton(mode, key, () => setInteractionMode(mode));
+      button.setAttribute("aria-pressed", "false");
+      dockButtons.set(mode, button);
+      dock.append(button);
+    }
+    const dockSeparator = document.createElement("span");
+    dockSeparator.className = "sep";
+    const dockCount = document.createElement("span");
+    dockCount.className = "count";
+    const dockClose = dockButton("done", "esc", () => {
+      try { handler?.postMessage({ type: "exit_requested" }); } catch (_) {}
+    });
+    dock.append(dockSeparator, dockCount, dockClose);
+
+    // The right-click menu (react-grab's rows).
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    menu.setAttribute("role", "menu");
+    const menuHead = document.createElement("div");
+    menuHead.className = "menu-head";
+    menu.append(menuHead);
+    const menuButtons = new Map();
+    for (const [action, key] of [["comment", "↵"], ["copy", "C"], ["html", ""], ["selector", ""], ["-", ""], ["parent", "↑"]]) {
+      if (action === "-") {
+        menu.append(document.createElement("hr"));
+        continue;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.append(document.createElement("span"));
+      if (key) {
+        const shortcut = document.createElement("kbd");
+        shortcut.textContent = key;
+        button.append(shortcut);
+      }
+      button.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        runMenuAction(action);
+      });
+      menuButtons.set(action, button);
+      menu.append(button);
+    }
+
     shadow.append(
       style,
       shield,
@@ -1242,6 +1372,8 @@
       pinLayer,
       threadLayer,
       bubble,
+      menu,
+      dock,
     );
     document.documentElement.appendChild(overlayHost);
     overlay = {
@@ -1250,7 +1382,13 @@
       margin, border, padding, content, badge,
       pinLayer, pins: [], threadLayer, threadCards: [], bubble, bubbleNumber, bubbleWhat, field, bubbleHint,
       bubbleSubmit, bubbleDelete, bubbleCancel, bubbleSave,
+      dock, dockSlide, dockButtons, dockCount, dockClose, menu, menuHead, menuButtons, boxOutlines: [],
     };
+    // The slide starts under Select without sliding there.
+    dockSlide.style.transition = "none";
+    refreshDock();
+    void dock.offsetWidth;
+    dockSlide.style.transition = "";
   };
 
   // The bubble and pins are the agent chat's comment editor and markers (webviews
@@ -1313,6 +1451,62 @@
       background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
     .thread[data-state="sent"] .resolve, .thread[data-state="answered"] .resolve, .thread[data-state="failed"] .resolve { display: inline-block; }
     @keyframes cmux-pin-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+    .dock { position: fixed; left: 50%; bottom: 16px; display: flex; box-sizing: border-box; height: 40px; padding: 4px; gap: 2px;
+      align-items: center; border-radius: 20px; background: rgba(254, 255, 255, 0.97); color: rgba(0, 0, 0, 0.72);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.16);
+      font: 12px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+      pointer-events: auto; cursor: default; user-select: none; -webkit-user-select: none; transform: translateX(-50%);
+      animation: cmux-dock-in 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+    @keyframes cmux-dock-in { from { opacity: 0; transform: translate(-50%, 8px) scale(0.97); } to { opacity: 1; transform: translateX(-50%); } }
+    .dock button { position: relative; z-index: 1; display: flex; box-sizing: border-box; width: 32px; height: 32px; margin: 0; padding: 0;
+      align-items: center; justify-content: center; border: 0; border-radius: 16px; background: transparent; color: inherit;
+      font: inherit; cursor: default; transition: color 150ms ease, background-color 150ms ease, scale 150ms ease-out; }
+    .dock button svg { display: block; }
+    .dock button:active { scale: 0.96; }
+    .dock button[aria-pressed="true"] { color: rgb(255, 255, 255); }
+    @media (hover: hover) and (pointer: fine) {
+      .dock button:not([aria-pressed="true"]):hover { background: rgba(0, 0, 0, 0.06); color: rgb(0, 0, 0); }
+    }
+    .dock .slide { position: absolute; z-index: 0; left: 0; top: 4px; width: 32px; height: 32px; border-radius: 16px;
+      background: rgb(10, 132, 255); will-change: transform; transition: transform 200ms cubic-bezier(0.645, 0.045, 0.355, 1); }
+    .dock .sep { width: 1px; height: 16px; margin: 0 4px; background: rgba(0, 0, 0, 0.14); }
+    .dock .count { min-width: 24px; padding: 0 2px; text-align: center; font-weight: 600; line-height: 32px; font-variant-numeric: tabular-nums; }
+    .dock .count[data-zero] { opacity: 0.45; }
+    .tip { position: absolute; left: 50%; bottom: calc(100% + 10px); display: flex; gap: 6px; align-items: center; padding: 4px 8px;
+      border-radius: 8px; background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255); white-space: nowrap; pointer-events: none;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2); opacity: 0; transform: translateX(-50%) scale(0.97); transform-origin: bottom center;
+      transition: opacity 125ms ease-out, transform 125ms ease-out; }
+    .tip kbd { font: inherit; opacity: 0.55; text-transform: uppercase; }
+    .dock button[data-tip-open] .tip { opacity: 1; transform: translateX(-50%); }
+    .dock[data-instant] .tip { transition-duration: 0ms; }
+    .menu { position: fixed; display: none; box-sizing: border-box; min-width: 200px; max-width: 280px; padding: 5px; border-radius: 12px;
+      background: rgba(254, 255, 255, 0.97); color: rgb(0, 0, 0);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.16);
+      font: 13px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+      pointer-events: auto; cursor: default; user-select: none; -webkit-user-select: none; transform-origin: var(--origin, left top); }
+    .menu[data-open] { animation: cmux-menu-in 150ms ease-out; }
+    @keyframes cmux-menu-in { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: none; } }
+    .menu-head { padding: 4px 9px 6px; font-size: 11px; color: rgba(0, 0, 0, 0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu button { display: flex; box-sizing: border-box; width: 100%; height: 24px; margin: 0; padding: 0 9px; gap: 16px; align-items: center;
+      border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: default; }
+    .menu button:hover { background: rgb(10, 132, 255); color: rgb(255, 255, 255); }
+    .menu button kbd { margin-left: auto; font: inherit; opacity: 0.5; }
+    .menu button:hover kbd { opacity: 0.85; }
+    .menu hr { height: 1px; margin: 4px 8px; border: 0; background: rgba(0, 0, 0, 0.1); }
+    @media (prefers-color-scheme: dark) {
+      .dock, .menu { background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.5); }
+      .dock { color: rgba(255, 255, 255, 0.75); }
+      .dock .sep { background: rgba(255, 255, 255, 0.16); }
+      .menu-head { color: rgba(255, 255, 255, 0.5); }
+      .menu hr { background: rgba(255, 255, 255, 0.12); }
+      .tip { background: rgba(60, 60, 64, 0.98); }
+    }
+    @media (prefers-color-scheme: dark) and (hover: hover) and (pointer: fine) {
+      .dock button:not([aria-pressed="true"]):hover { background: rgba(255, 255, 255, 0.08); color: rgb(255, 255, 255); }
+    }
     @media (prefers-color-scheme: dark) {
       .bubble { background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255);
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.5); }
@@ -1331,6 +1525,9 @@
       .bubble[data-open] { animation: cmux-bubble-fade 120ms ease-out; }
       .pin { animation: none; }
       .thread, .thread .state::before { animation: none; }
+      .dock, .menu[data-open] { animation: none; }
+      .dock .slide, .dock button, .tip { transition: none; }
+      .dock button:active { scale: none; }
     }
   `;
 
@@ -1344,9 +1541,12 @@
     }
     for (const outline of overlay.selectionOutlines) outline.style.display = "none";
     for (const outline of overlay.regionOutlines) outline.style.display = "none";
+    for (const outline of overlay.boxOutlines) outline.style.display = "none";
     for (const pin of overlay.pins) pin.style.display = "none";
     for (const card of overlay.threadCards) card.style.display = "none";
     overlay.bubble.style.display = "none";
+    overlay.dock.style.display = "none";
+    overlay.menu.style.display = "none";
     overlay.shield.style.display = enabled && !captureHidden ? "block" : "none";
   };
 
@@ -1418,7 +1618,9 @@
   // One numbered pin on each pick's top-left corner, kept inside the viewport.
   const refreshPins = () => {
     if (!overlay) return;
-    while (overlay.pins.length < selectedReferences.length) {
+    // Picks first, then regions: a region's pin sits on its box's top-left corner, as a pick's does.
+    const marked = [...selectedReferences, ...regionReferences];
+    while (overlay.pins.length < marked.length) {
       const pin = document.createElement("div");
       pin.className = "pin";
       pin.setAttribute("data-cmux-pin", "");
@@ -1427,14 +1629,18 @@
     }
     for (let index = 0; index < overlay.pins.length; index += 1) {
       const pin = overlay.pins[index];
-      const reference = selectedReferences[index];
-      const element = reference && referenceElement(reference, false);
-      if (!element) {
+      const reference = marked[index];
+      const region = reference && index >= selectedReferences.length ? reference : null;
+      const element = reference && !region && referenceElement(reference, false);
+      if (!element && !region) {
         pin.style.display = "none";
         continue;
       }
-      const rect = element.getBoundingClientRect();
-      const chatNumber = reference.added === false ? undefined : pinNumbers.get(reference.baseline?.selector);
+      const rect = region
+        ? { left: region.pageX - (globalThis.scrollX || 0), top: region.pageY - (globalThis.scrollY || 0) }
+        : element.getBoundingClientRect();
+      const key = region ? `@annotation(${region.id})` : reference.baseline?.selector;
+      const chatNumber = reference.added === false ? undefined : pinNumbers.get(key);
       pin.textContent = String(chatNumber ?? pickNumber(reference));
       pin.toggleAttribute("data-draft", reference.added === false);
       pin.style.display = "block";
@@ -1506,13 +1712,20 @@
   // The open bubble under its element (above when there is no room below), inside the viewport.
   const positionBubble = () => {
     if (!overlay) return;
-    const element = draft && referenceElement(draft.reference, false);
-    if (!element) {
+    const region = draft && isRegion(draft.reference) ? draft.reference : null;
+    const element = draft && !region && referenceElement(draft.reference, false);
+    if (!element && !region) {
       overlay.bubble.style.display = "none";
       return;
     }
     overlay.bubble.style.display = "";
-    const rect = element.getBoundingClientRect();
+    const rect = region
+      ? {
+        left: region.pageX - (globalThis.scrollX || 0),
+        top: region.pageY - (globalThis.scrollY || 0),
+        bottom: region.pageY - (globalThis.scrollY || 0) + region.height,
+      }
+      : element.getBoundingClientRect();
     const width = overlay.bubble.offsetWidth || 294;
     const height = overlay.bubble.offsetHeight || 44;
     const viewWidth = globalThis.innerWidth || 0;
@@ -1530,6 +1743,7 @@
 
   const refreshRegionOutlines = () => {
     if (!overlay) return;
+    drawBoxOutlines(regionReferences.flatMap((region) => region.elements || []));
     while (overlay.regionOutlines.length < regionReferences.length) {
       const outline = annotationOutline();
       overlay.regionOutlines.push(outline);
@@ -1544,7 +1758,10 @@
       }
       const tint = selectionColor(region.colorIndex || 0);
       const isHovered = hoveredSelectionIndex === selectedReferences.length + index;
-      outline.style.borderColor = tint;
+      // A box is the marquee it was drawn as; a freehand stroke gets the rounder dashed box around it.
+      outline.style.borderRadius = region.box ? "3px" : "14px";
+      outline.style.backgroundColor = region.box ? colorWithAlpha(tint, 0.07) : "transparent";
+      outline.style.borderColor = region.box ? colorWithAlpha(tint, 0.85) : tint;
       outline.style.boxShadow = isHovered
         ? `0 0 0 4px ${colorWithAlpha(tint, 0.55)}`
         : "none";
@@ -1566,7 +1783,7 @@
     for (let index = 0; index < overlay.regionInkPaths.length; index += 1) {
       const path = overlay.regionInkPaths[index];
       const region = regionReferences[index];
-      if (!region || region.pagePoints.length < 2) {
+      if (!region || region.box || region.pagePoints.length < 2) {
         path.style.display = "none";
         path.setAttribute("points", "");
         continue;
@@ -1608,7 +1825,16 @@
       "points",
       points.map((point) => `${point.x},${point.y}`).join(" "),
     );
-    overlay.strokeSvg.style.display = points.length > 1 ? "block" : "none";
+    // A box (Region, Select's drag) shows as the dashed marquee around its held elements, as the
+    // lab (Lucas, 2026-12-04: "i want it to look like this instead"); Draw keeps its stroke.
+    const box = pendingAnnotation ? pendingAnnotation.box === true : pendingPointer?.box === true;
+    if (box && points.length > 1) {
+      const bounds = boundsForPoints(points);
+      place(overlay.marqueeBox, bounds);
+      overlay.marqueeBox.style.display = "block";
+    }
+    overlay.strokeSvg.style.display = points.length > 1 && !box ? "block" : "none";
+    drawBoxOutlines(pendingAnnotation ? pendingAnnotation.elements || [] : boxElements);
     overlay.shield.style.display = enabled ? "block" : "none";
   };
 
@@ -1626,7 +1852,7 @@
     tag_name: selectedBaseline?.tag_name || (regionReferences.length ? "region" : null),
     selection_count: selectedReferences.length + regionReferences.length,
     selectors: selectedReferences.map((reference) => reference.baseline?.selector).filter(Boolean)
-      .concat(regionReferences.map((region) => regionSnapshotFor(region).selector)),
+      .concat(addedRegions().map((region) => regionSnapshotFor(region).selector)),
     hovered_selector: displaySelectorFor(hoveredElement),
     can_copy: Boolean(selectedReferences.length && selectedBaseline) || regionReferences.length > 0,
     focused: false,
@@ -1641,6 +1867,9 @@
       return;
     }
     createOverlay();
+    overlay.dock.style.display = "flex";
+    if (menuTarget) overlay.menu.style.display = "block";
+    refreshDock();
     if (["drawing", "ink_only", "capturing"].includes(annotationPhase)) {
       showAnnotationInkOnly();
       return;
@@ -1648,7 +1877,16 @@
     if (hoveredElement && !hoveredElement.isConnected) hoveredElement = null;
     const selected = resolveSelectedElement();
     refreshSelectedOutlines();
-    const element = hoveredElement?.isConnected ? hoveredElement : selected;
+    if (interactionMode === "erase") {
+      const rect = eraseRectFor(hoveredSelectionIndex);
+      if (!rect) return void hideHoverFeedback();
+      overlay.content.style.background = "rgba(229, 83, 75, 0.13)";
+      overlay.content.style.outline = "1.5px solid rgb(229, 83, 75)";
+      overlay.badge.style.display = "none";
+      place(overlay.content, rect);
+      return;
+    }
+    const element = hoveredElement?.isConnected ? hoveredElement : (interactionMode === "select" ? selected : null);
     if (!element) {
       // No hover/active element: hide only the hover feedback. Selection and
       // region outlines must stay visible (a freshly drawn region would
@@ -1674,11 +1912,14 @@
   };
 
   const positionHoverBadge = (element, rect, selected) => {
-    if (element === selected) {
+    const flash = badgeFlash && now() < badgeFlashUntil ? badgeFlash : null;
+    if (element === selected && !flash) {
       overlay.badge.style.display = "none";
       return;
     }
-    overlay.badge.textContent = truncateMiddle(elementLabel(element), 48);
+    const component = pageContextFor(element)?.components?.[0];
+    overlay.badge.textContent = flash
+      || truncateMiddle(elementLabel(element) + (component ? ` · ${component}` : ""), 64);
     overlay.badge.style.display = "block";
     const badgeRect = overlay.badge.getBoundingClientRect();
     const badgeWidth = badgeRect.width || 120;
@@ -1844,6 +2085,7 @@
   const resetPendingAnnotation = (notifyNative) => {
     const id = pendingAnnotation?.id || pendingPointer?.annotationID || null;
     pendingAnnotation = null;
+    boxElements = [];
     pendingPointer = null;
     marqueeActive = false;
     marqueePoints = [];
@@ -2026,10 +2268,18 @@
     overlay.bubbleNumber.textContent = String(pickNumber(reference));
     overlay.bubbleNumber.style.background = tint;
     overlay.bubbleNumber.style.color = contrastingTextColor(tint);
-    const words = (element?.textContent || "").replace(/\s+/g, " ").trim();
-    overlay.bubbleWhat.textContent = words
-      ? `${elementLabel(element)} · ${truncateMiddle(words, 56)}`
-      : elementLabel(element);
+    if (isRegion(reference)) {
+      // A region names what its box holds (`Region · h2, p, ul`), or only its mode.
+      const held = (reference.elements || []).map(elementLabel);
+      overlay.bubbleWhat.textContent = held.length
+        ? `${reference.box ? strings.region : strings.draw} · ${truncateMiddle(held.join(", "), 56)}`
+        : (reference.box ? strings.region : strings.draw);
+    } else {
+      const words = (element?.textContent || "").replace(/\s+/g, " ").trim();
+      overlay.bubbleWhat.textContent = words
+        ? `${elementLabel(element)} · ${truncateMiddle(words, 56)}`
+        : elementLabel(element);
+    }
     overlay.field.value = reference.comment || "";
     overlay.field.placeholder = strings.placeholder;
     overlay.field.setAttribute("aria-label", strings.placeholder);
@@ -2066,6 +2316,12 @@
     if (keep) {
       reference.comment = comment;
       reference.added = true;
+    } else if (isNew && isRegion(reference)) {
+      regionReferences.splice(regionReferences.indexOf(reference), 1);
+      hoveredSelectionIndex = null;
+      revision += 1;
+      refreshOverlay();
+      return emit();
     } else if (isNew) {
       const index = selectedReferences.indexOf(reference);
       if (index >= 0) return removeSelectionAt(index);
@@ -2138,11 +2394,16 @@
   // and its annotation the chat.
   const removeDraftPick = () => {
     if (!draft || !overlay) return;
+    const region = isRegion(draft.reference) ? draft.reference : null;
     const index = selectedReferences.indexOf(draft.reference);
     draft = null;
     overlay.bubble.removeAttribute("data-open");
     overlay.bubble.style.display = "none";
-    if (index >= 0) removeSelectionAt(index);
+    if (region) {
+      regionReferences.splice(regionReferences.indexOf(region), 1);
+      revision += 1;
+      emit();
+    } else if (index >= 0) removeSelectionAt(index);
     refreshOverlay();
   };
 
@@ -2154,8 +2415,9 @@
   };
 
   const onPointerMove = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation || grabActive) return;
-    if (overBubble(event)) {
+    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (menuTarget) return;
+    if (overChrome(event)) {
       if (hoveredElement) {
         hoveredElement = null;
         scheduleOverlayRefresh();
@@ -2187,10 +2449,8 @@
       if (marqueeActive || Math.hypot(dx, dy) > marqueeThresholdPixels) {
         if (!marqueeActive) {
           if (!pendingPointer.annotationID) {
-            interactionMode = "draw";
             pendingPointer.annotationID = String(++annotationSequence);
             annotationPhase = "drawing";
-            try { handler?.postMessage({ type: "interaction_mode_changed", mode: "draw" }); } catch (_) {}
             try {
               handler?.postMessage({ type: "annotation_drawing", id: pendingPointer.annotationID });
             } catch (_) {}
@@ -2199,14 +2459,38 @@
         }
         marqueeActive = true;
         hoveredElement = null;
-        marqueePoints.push({ x: event.clientX, y: event.clientY });
+        hoverTrail = [];
+        // A box (Select's drag, Region) is drawn as its outline; Draw keeps every point of the stroke.
+        marqueePoints = pendingPointer.box
+          ? boxPoints(pendingPointer, { x: event.clientX, y: event.clientY })
+          : [...marqueePoints, { x: event.clientX, y: event.clientY }];
+        if (pendingPointer.box) boxElements = elementsInBox(boxOf(marqueePoints));
         updateMarqueeBox();
         return;
       }
     }
-    if (interactionMode === "draw") return;
+    if (interactionMode === "erase") {
+      const index = eraseIndexAt(event.clientX, event.clientY);
+      if (index !== hoveredSelectionIndex) {
+        hoveredSelectionIndex = index;
+        scheduleOverlayRefresh();
+      }
+      return;
+    }
+    if (interactionMode !== "select") {
+      if (hoveredElement) {
+        hoveredElement = null;
+        scheduleOverlayRefresh();
+      }
+      return;
+    }
     const candidate = elementUnderPoint(event.clientX, event.clientY);
-    if (!candidate || candidate === hoveredElement) return;
+    if (!candidate) return;
+    if (hoverTrail.length) {
+      if (hoverTrail[0].isConnected && hoverTrail[0].contains(candidate)) return;
+      hoverTrail = [];
+    }
+    if (candidate === hoveredElement) return;
     hoveredElement = candidate;
     scheduleOverlayRefresh();
   };
@@ -2268,20 +2552,418 @@
   };
 
   const onPointerLeave = () => {
-    if (!enabled || captureHidden || !hoveredElement || grabActive) return;
+    if (!enabled || captureHidden || !hoveredElement) return;
     hoveredElement = null;
     scheduleOverlayRefresh();
   };
 
+  const now = () => globalThis.performance?.now?.() || Date.now();
+
+  // The elements a box (viewport `{left, top, right, bottom}`) holds whole, by their box or by what
+  // they show (`inkRect`): the outermost ones, so a held list stands for its items; visible, not
+  // empty layers, at most `maxRegionElements`. A subtree that does not meet the box is skipped.
+  const elementsInBox = (box) => {
+    const found = [];
+    const visit = (element) => {
+      if (found.length >= maxRegionElements || element === overlayHost) return;
+      const rect = element.getBoundingClientRect();
+      const sized = rect.width > 0 && rect.height > 0;
+      if (sized && (rect.right < box.left || rect.left > box.right || rect.bottom < box.top || rect.top > box.bottom)) return;
+      const holds = (part) => part.left >= box.left - 1 && part.right <= box.right + 1
+        && part.top >= box.top - 1 && part.bottom <= box.bottom + 1;
+      // A box that misses the element's own box can still hold all it shows.
+      const whole = sized && (holds(rect) || (shownElement(element) && (() => {
+        const ink = inkRect(element);
+        return Boolean(ink) && holds(ink);
+      })()));
+      if (whole && shownElement(element) && (element.children.length || !paintsNothing(element))) {
+        found.push(element);
+        return;
+      }
+      for (const child of element.children) visit(child);
+    };
+    for (const child of document.body?.children || []) visit(child);
+    return found;
+  };
+
+  const boxOf = (points) => {
+    const bounds = boundsForPoints(points);
+    return { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height };
+  };
+
+  // The elements a box being dragged selects, outlined as it grows (Lucas, 2026-12-04: "selection is
+  // still not working for region (nothing shows as selected)").
+  let boxElements = [];
+
+  // Outlines every element `elements` holds (a dragged box's, each region's), in the pick's blue.
+  const drawBoxOutlines = (elements) => {
+    if (!overlay) return;
+    const shown = elements.filter((element) => element?.isConnected);
+    while (overlay.boxOutlines.length < shown.length) {
+      const outline = selectedOutline();
+      outline.style.background = "rgba(10, 132, 255, 0.08)";
+      overlay.boxOutlines.push(outline);
+      overlay.selectionLayer.append(outline);
+    }
+    overlay.boxOutlines.forEach((outline, index) => {
+      const element = shown[index];
+      if (!element) return void (outline.style.display = "none");
+      const rect = inkRect(element) || element.getBoundingClientRect();
+      const pad = 3;
+      place(outline, { x: rect.x - pad, y: rect.y - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 });
+    });
+  };
+
+  const insideRect = (rect, x, y) => Boolean(rect && rect.width > 0
+    && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+
+  // Whether a pointer event is over cmux's own controls (the bubble, a thread card, the dock, the
+  // menu): it belongs to them, never to picking or to the page.
+  const overChrome = (event) => {
+    if (overBubble(event)) return true;
+    if (!overlay) return false;
+    if (insideRect(overlay.dock.getBoundingClientRect(), event.clientX, event.clientY)) return true;
+    return Boolean(menuTarget) && insideRect(overlay.menu.getBoundingClientRect(), event.clientX, event.clientY);
+  };
+
+  // A box dragged from `start` to `end`, as the closed outline its ink draws.
+  const boxPoints = (start, end) => [
+    { x: start.x, y: start.y }, { x: end.x, y: start.y }, { x: end.x, y: end.y }, { x: start.x, y: end.y },
+    { x: start.x, y: start.y },
+  ];
+
+  // The pick Erase takes at a point, as its snapshot index (regions after elements): a pin first,
+  // then a region, then a picked element; -1 for none.
+  const eraseIndexAt = (x, y) => {
+    if (!overlay) return -1;
+    for (let index = selectedReferences.length - 1; index >= 0; index -= 1) {
+      const pin = overlay.pins[index];
+      if (pin && pin.style.display !== "none" && insideRect(pin.getBoundingClientRect(), x, y)) return index;
+    }
+    const scrollX = globalThis.scrollX || 0;
+    const scrollY = globalThis.scrollY || 0;
+    for (let index = regionReferences.length - 1; index >= 0; index -= 1) {
+      const region = regionReferences[index];
+      const rect = { left: region.pageX - scrollX, top: region.pageY - scrollY, width: region.width, height: region.height };
+      rect.right = rect.left + rect.width;
+      rect.bottom = rect.top + rect.height;
+      if (insideRect(rect, x, y)) return selectedReferences.length + index;
+    }
+    for (let index = selectedReferences.length - 1; index >= 0; index -= 1) {
+      const element = referenceElement(selectedReferences[index], false);
+      if (element && insideRect(element.getBoundingClientRect(), x, y)) return index;
+    }
+    return -1;
+  };
+
+  // The viewport rect Erase outlines for the pick at snapshot `index`; nil for none.
+  const eraseRectFor = (index) => {
+    if (!Number.isInteger(index) || index < 0) return null;
+    if (index < selectedReferences.length) {
+      const rect = referenceElement(selectedReferences[index], false)?.getBoundingClientRect();
+      return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
+    }
+    const region = regionReferences[index - selectedReferences.length];
+    return region ? {
+      x: region.pageX - (globalThis.scrollX || 0), y: region.pageY - (globalThis.scrollY || 0),
+      width: region.width, height: region.height,
+    } : null;
+  };
+
+  const setInteractionMode = (value) => {
+    const mode = interactionModes.includes(value) ? value : "select";
+    if (mode === interactionMode) return;
+    resetPendingAnnotation(true);
+    closeMenu();
+    if (draft) finishDraft(!draft.isNew || overlay.field.value.trim().length > 0);
+    interactionMode = mode;
+    pendingPointer = null;
+    marqueeActive = false;
+    marqueePoints = [];
+    hoveredElement = null;
+    hoverTrail = [];
+    hoveredSelectionIndex = null;
+    if (overlay) {
+      overlay.marqueeBox.style.display = "none";
+      overlay.strokeSvg.style.display = "none";
+      overlay.strokePath.setAttribute("points", "");
+    }
+    refreshDock();
+    scheduleOverlayRefresh();
+  };
+
+  // What Copy puts on the clipboard: the element's name, selector, components and source, then its
+  // markup (bounded and redacted as the chat's card); Copy HTML only the markup; Copy Selector the selector.
+  const copyText = (element, kind) => {
+    const selector = selectorsFor(element)[0] || element.localName;
+    if (kind === "selector") return selector;
+    const snippet = boundedSnippet(element);
+    if (kind === "html") return snippet;
+    const context = pageContextFor(element);
+    const lines = [`${elementLabel(element)} (${selector})`];
+    if (context?.components?.length) lines.push(`in ${context.components.join(" < ")}`);
+    if (context?.sourceLocation) lines.push(`at ${context.sourceLocation.file}:${context.sourceLocation.line}`);
+    return `${lines.join("\n")}\n\n${snippet}`;
+  };
+
+  const writeClipboard = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+    if (!overlay) return false;
+    const field = document.createElement("textarea");
+    field.value = text;
+    Object.assign(field.style, { position: "fixed", left: "-9999px", top: "0", opacity: "0" });
+    overlay.shadow.append(field);
+    field.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch (_) {}
+    field.remove();
+    return copied;
+  };
+
+  const copyElement = (element, kind) => {
+    void writeClipboard(copyText(element, kind)).then((copied) => {
+      if (!copied) return;
+      hoveredElement = element;
+      badgeFlash = strings.copied;
+      badgeFlashUntil = now() + 900;
+      refreshOverlay();
+      setTimeout(() => {
+        if (now() >= badgeFlashUntil) badgeFlash = null;
+        scheduleOverlayRefresh();
+      }, 920);
+    });
+  };
+
+  // Right click in Select: react-grab's menu for the element there (Comment, Copy, Copy HTML, Copy
+  // Selector, Select Parent). The page's own menu never opens while design mode is on.
+  const onContextMenu = (event) => {
+    if (!enabled || captureHidden) return;
+    if (overChrome(event)) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (draft || pendingAnnotation || interactionMode !== "select") return;
+    const target = targetAt(event.clientX, event.clientY);
+    if (!target) return;
+    hoveredElement = target;
+    openMenu(target, event.clientX, event.clientY);
+  };
+
+  const openMenu = (element, x, y) => {
+    createOverlay();
+    menuTarget = element;
+    const component = pageContextFor(element)?.components?.[0];
+    overlay.menuHead.textContent = truncateMiddle(elementLabel(element) + (component ? ` · ${component}` : ""), 48);
+    for (const [action, button] of overlay.menuButtons) {
+      button.firstChild.textContent = {
+        comment: strings.comment, copy: strings.copy, html: strings.copyHTML, selector: strings.copySelector,
+        parent: strings.selectParent,
+      }[action];
+    }
+    overlay.menu.style.display = "block";
+    overlay.menu.removeAttribute("data-open");
+    void overlay.menu.offsetWidth;
+    overlay.menu.setAttribute("data-open", "");
+    const rect = overlay.menu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(x, (globalThis.innerWidth || 0) - rect.width - 8));
+    const top = Math.max(8, Math.min(y, (globalThis.innerHeight || 0) - rect.height - 8));
+    overlay.menu.style.left = `${left}px`;
+    overlay.menu.style.top = `${top}px`;
+    overlay.menu.style.setProperty("--origin", `${x <= left + 1 ? "left" : "right"} ${y <= top + 1 ? "top" : "bottom"}`);
+    scheduleOverlayRefresh();
+  };
+
+  const closeMenu = () => {
+    if (!menuTarget) return;
+    menuTarget = null;
+    if (overlay) {
+      overlay.menu.removeAttribute("data-open");
+      overlay.menu.style.display = "none";
+    }
+  };
+
+  const runMenuAction = (action) => {
+    const element = menuTarget;
+    closeMenu();
+    if (!element?.isConnected) return;
+    if (action === "comment") return void pickElement(element);
+    if (action === "parent") {
+      hoveredElement = element;
+      hoverTrail = hoverTrail.length && hoverTrail[0].contains(element) ? hoverTrail : [];
+      walkHover(true);
+      return;
+    }
+    copyElement(element, action);
+  };
+
+  // The dock: its mode buttons pressed for `interactionMode`, the blue slide under the pressed one,
+  // and the count of picks the chat has.
+  const refreshDock = () => {
+    if (!overlay) return;
+    for (const [mode, button] of overlay.dockButtons) {
+      const pressed = mode === interactionMode;
+      button.setAttribute("aria-pressed", String(pressed));
+      if (pressed) overlay.dockSlide.style.transform = `translateX(${button.offsetLeft}px)`;
+    }
+    const labels = { select: strings.select, region: strings.region, draw: strings.draw, erase: strings.erase };
+    for (const [mode, button] of overlay.dockButtons) {
+      button.setAttribute("aria-label", labels[mode]);
+      button.querySelector(".tip-text").textContent = labels[mode];
+    }
+    overlay.dockClose.setAttribute("aria-label", strings.done);
+    overlay.dockClose.querySelector(".tip-text").textContent = strings.done;
+    const count = addedReferences().length + addedRegions().length;
+    overlay.dockCount.textContent = String(count);
+    overlay.dockCount.toggleAttribute("data-zero", count === 0);
+    overlay.shield.style.cursor = interactionMode === "select" ? "default" : interactionMode === "erase" ? "pointer" : "crosshair";
+  };
+
+  const pointInBoxes = (element, x, y) => {
+    for (const rect of element.getClientRects()) {
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
+    }
+    return false;
+  };
+
+  const shownElement = (element) => {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility === "visible" && style.opacity !== "0";
+  };
+
+  const transparentColor = (value) => !value || value === "transparent" || /^rgba\(.*,\s*0\)$/.test(value);
+  const noneValue = (value) => !value || value === "none";
+  const replacedElements = new Set(["img", "svg", "video", "canvas", "picture", "iframe", "input", "textarea",
+    "select", "button", "object", "embed"]);
+
+  // An element that draws nothing of its own: no text, no fill, no border, no shadow, not media.
+  // A transparent layer over the page (a full-screen wrapper, a click catcher) is no pick.
+  const paintsNothing = (element) => {
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && node.nodeValue.trim()) return false;
+    }
+    return !drawsBox(element);
+  };
+
+  // An element whose own box shows: media, a fill, a border or a shadow.
+  const drawsBox = (element) => {
+    if (replacedElements.has(element.localName)) return true;
+    const style = getComputedStyle(element);
+    return !(transparentColor(style.backgroundColor) && noneValue(style.backgroundImage) && noneValue(style.boxShadow)
+      && !(parseFloat(style.borderTopWidth) || parseFloat(style.borderRightWidth)
+        || parseFloat(style.borderBottomWidth) || parseFloat(style.borderLeftWidth)));
+  };
+
+  // What an element shows on screen, in viewport coordinates: its box when the box draws, else the
+  // union of its text and its children's ink. A full-width row of short text is as wide as its text,
+  // so a box drawn around the text holds the row. Null when it shows nothing.
+  const inkRect = (element, depth = 0) => {
+    const rect = element.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0) && !element.children.length) return null;
+    if (depth > 6 || drawsBox(element)) return rect.width > 0 && rect.height > 0 ? rect : null;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    const add = (part) => {
+      if (!part || !(part.width > 0 && part.height > 0)) return;
+      left = Math.min(left, part.left); top = Math.min(top, part.top);
+      right = Math.max(right, part.right); bottom = Math.max(bottom, part.bottom);
+    };
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!node.nodeValue.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        add(typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : rect);
+      } else if (node.nodeType === Node.ELEMENT_NODE && node !== overlayHost && shownElement(node)) {
+        add(inkRect(node, depth + 1));
+      }
+    }
+    return left === Infinity ? null : { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top };
+  };
+
+  // The deepest element under the point inside `element`: children the page's hit test skips
+  // (`pointer-events: none` icons and labels, a link's inner span) still get the outline. An SVG
+  // is one pick, and an empty decorative layer is skipped.
+  const deepestAt = (element, x, y) => {
+    let node = element;
+    for (let depth = 0; depth < 48 && node.localName !== "svg"; depth += 1) {
+      const children = node.localName === "slot" ? node.assignedElements()
+        : (node.shadowRoot?.children.length ? node.shadowRoot.children : node.children);
+      let next = null;
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        const child = children[index];
+        if (child === overlayHost || !pointInBoxes(child, x, y) || !shownElement(child)) continue;
+        if (!child.children.length && getComputedStyle(child).pointerEvents === "none" && paintsNothing(child)) continue;
+        next = child;
+        break;
+      }
+      if (!next) return node;
+      node = next;
+    }
+    return node;
+  };
+
+  // The element to outline at a viewport point: every element there in paint order, the first that
+  // draws something (a transparent layer on top passes the point on), then its deepest child there.
   const elementUnderPoint = (x, y) => {
     const shield = overlay?.shield;
     shield?.style.setProperty("pointer-events", "none", "important");
     overlayHost?.style.setProperty("pointer-events", "none", "important");
+    let stack = [];
     try {
-      const candidate = document.elementFromPoint(x, y);
-      return candidate === overlayHost || overlayHost?.contains(candidate) ? null : candidate;
+      stack = document.elementsFromPoint(x, y);
+    } catch (_) {
+      const top = document.elementFromPoint(x, y);
+      stack = top ? [top] : [];
     } finally {
-      applyOverlayPointerEvents();
+      shield?.style.setProperty("pointer-events", "auto", "important");
+      overlayHost?.style.setProperty("pointer-events", "auto", "important");
+    }
+    const outside = stack.filter((element) => element !== overlayHost && !overlayHost?.contains(element));
+    const candidates = outside.filter((element) => element !== document.documentElement && element !== document.body);
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      const deepest = deepestAt(candidate, x, y);
+      if (deepest !== candidate || index === candidates.length - 1 || !paintsNothing(candidate)) return deepest;
+    }
+    return outside[0] || null;
+  };
+
+  // The pick at a point: the hovered element when ↑ walked up to it from the element there.
+  const targetAt = (x, y) => {
+    const candidate = elementUnderPoint(x, y);
+    return hoverTrail.length && candidate && hoveredElement?.contains(candidate) ? hoveredElement : candidate;
+  };
+
+  // ↑ outlines the hovered element's parent, ↓ goes back down the same way.
+  const walkHover = (up) => {
+    if (!hoveredElement?.isConnected || interactionMode !== "select") return false;
+    if (up) {
+      const parent = hoveredElement.parentElement;
+      if (!parent || parent === document.body || parent === document.documentElement) return true;
+      hoverTrail.push(hoveredElement);
+      hoveredElement = parent;
+    } else {
+      if (!hoverTrail.length) return true;
+      hoveredElement = hoverTrail.pop();
+    }
+    scheduleOverlayRefresh();
+    return true;
+  };
+
+  let wheelWalk = 0;
+  const onWheel = (event) => {
+    if (!enabled || captureHidden || !event.altKey || !hoveredElement || overChrome(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    wheelWalk += event.deltaY;
+    while (Math.abs(wheelWalk) >= 40) {
+      walkHover(wheelWalk < 0);
+      wheelWalk -= Math.sign(wheelWalk) * 40;
     }
   };
 
@@ -2290,18 +2972,33 @@
   // selects the element. Real pointer sequences suppress the trailing click;
   // a standalone synthetic click still selects (fallback for tests/automation).
   const onPointerDown = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation || grabActive) return;
-    if (overBubble(event)) return;
+    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
     if (event.button !== 0) return;
+    if (menuTarget) {
+      closeMenu();
+      suppressClicksUntil = now() + 500;
+      scheduleOverlayRefresh();
+      return;
+    }
+    if (interactionMode === "erase") {
+      suppressClicksUntil = now() + 500;
+      const index = eraseIndexAt(event.clientX, event.clientY);
+      if (index >= 0) removeSelectionAt(index);
+      hoveredSelectionIndex = eraseIndexAt(event.clientX, event.clientY);
+      scheduleOverlayRefresh();
+      return;
+    }
     const annotationID = interactionMode === "draw" ? String(++annotationSequence) : null;
     pendingPointer = {
       x: event.clientX,
       y: event.clientY,
       shift: event.shiftKey === true,
       annotationID,
+      box: interactionMode !== "draw",
     };
     marqueeActive = false;
     if (annotationID) {
@@ -2313,8 +3010,8 @@
   };
 
   const onPointerUp = (event) => {
-    if (!enabled || captureHidden || pendingAnnotation || grabActive) return;
-    if (overBubble(event) && !pendingPointer) return;
+    if (!enabled || captureHidden || pendingAnnotation) return;
+    if (overChrome(event) && !pendingPointer) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
@@ -2328,17 +3025,20 @@
       overlay.marqueeBox.style.display = "none";
     }
     if (wasMarquee) {
-      marqueePoints.push({ x: event.clientX, y: event.clientY });
+      marqueePoints = armed.box
+        ? boxPoints(armed, { x: event.clientX, y: event.clientY })
+        : [...marqueePoints, { x: event.clientX, y: event.clientY }];
       updateMarqueeBox();
       const bounds = marqueeBounds();
-      finalizeRegion(bounds, armed.annotationID);
+      finalizeRegion(bounds, armed.annotationID, armed.box === true);
       return;
     }
+    // Region needs a drag; a tap there is a no-op.
+    if (interactionMode === "region") return;
     // Draw mode never element-selects; a tap there is a no-op.
     if (interactionMode === "draw") {
       marqueePoints = [];
       annotationPhase = "idle";
-      interactionMode = "select";
       if (overlay) {
         overlay.strokeSvg.style.display = "none";
         overlay.strokePath.setAttribute("points", "");
@@ -2348,16 +3048,15 @@
     }
     // Clicks always stack: every click opens a comment bubble for its element
     // (pickElement); an added pick leaves through its bubble or the chat.
-    const candidate = elementUnderPoint(armed.x, armed.y);
+    const candidate = targetAt(armed.x, armed.y);
     if (candidate) pickElement(candidate);
   };
 
-  const finalizeRegion = (rect, id) => {
+  const finalizeRegion = (rect, id, box = false) => {
     // Accept deliberate strokes in any direction, including horizontal or
     // vertical marks whose bounding box has a zero-sized minor axis.
     if (!id || Math.max(rect.width, rect.height) < 8) {
       annotationPhase = "idle";
-      interactionMode = "select";
       marqueePoints = [];
       if (overlay) {
         overlay.strokeSvg.style.display = "none";
@@ -2372,7 +3071,10 @@
       id,
       pagePoints: marqueePoints.map((point) => ({ x: point.x + scrollX, y: point.y + scrollY })),
       colorIndex: colorSequence,
+      box,
+      elements: box ? elementsInBox(boxOf(marqueePoints)) : [],
     };
+    boxElements = [];
     marqueePoints = [];
     annotationPhase = "ink_only";
     hoveredElement = null;
@@ -2382,40 +3084,62 @@
   };
 
   const onClickFallback = (event) => {
-    if (!enabled || captureHidden || grabActive) return;
-    if (overBubble(event)) return;
+    if (!enabled || captureHidden) return;
+    if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
     if (event.button !== 0) return;
     if ((globalThis.performance?.now?.() || 0) < suppressClicksUntil) return;
-    if (interactionMode === "draw") return;
-    const candidate = elementUnderPoint(event.clientX, event.clientY);
+    if (interactionMode !== "select") return;
+    const candidate = targetAt(event.clientX, event.clientY);
     if (candidate) pickElement(candidate);
   };
 
   const blockPageGesture = (event) => {
-    if (!enabled || captureHidden || grabActive) return;
-    if (overBubble(event)) return;
+    if (!enabled || captureHidden) return;
+    if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
+  };
+
+  const editableTarget = () => {
+    const active = document.activeElement;
+    return Boolean(active && (active.isContentEditable || ["input", "textarea", "select"].includes(active.localName)));
+  };
+
+  // The dock's and the hover's keys: V, R, D, E pick a mode; ↑ and ↓ walk the hover; Return comments
+  // on the hovered element; C copies it. A page field with focus keeps its typing.
+  const onShortcutKey = (event) => {
+    if (event.metaKey || event.ctrlKey || editableTarget()) return false;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const modes = { v: "select", r: "region", d: "draw", e: "erase" };
+    if (!event.altKey && modes[key]) return setInteractionMode(modes[key]), true;
+    if (key === "ArrowUp" || key === "ArrowDown") return walkHover(key === "ArrowUp");
+    if (interactionMode !== "select" || !hoveredElement?.isConnected || event.altKey) return false;
+    if (key === "Enter") return pickElement(hoveredElement), true;
+    if (key === "c") return copyElement(hoveredElement, "copy"), true;
+    return false;
   };
 
   const onKeyDown = (event) => {
     if (!enabled || captureHidden) return;
     if (bubbleFocused()) return onBubbleKey(event);
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape") {
+      if (!draft && onShortcutKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    if (grabActive && event.isTrusted) {
-      if (escapeHandled === escapeAt) return;
-      escapeHandled = escapeAt;
-    }
+    if (menuTarget) return void closeMenu();
     if (pendingAnnotation || pendingPointer?.annotationID) {
       resetPendingAnnotation(true);
-      interactionMode = "select";
       return;
     }
     // An open bubble without focus (the page took it): Escape closes it as it would inside.
@@ -2427,82 +3151,9 @@
     handler?.postMessage({ type: "exit_requested" });
   };
 
-  const onOverlay = (event) => Boolean(overlayHost && event.composedPath?.().includes(overlayHost));
-  const now = () => globalThis.performance?.now?.() || Date.now();
-
-  // Window listeners of this world, added once per document before React Grab's (it loads after the
-  // runtime), so they run first: they note real gestures, and keep the page's right click, mouse
-  // buttons and double click from both the page and React Grab's own menu while it picks.
-  const onGrabGuard = (event) => {
-    if (!enabled || !grabActive || !event.isTrusted || onOverlay(event)) return;
-    if (event.type === "keydown") {
-      if (event.key === "Escape") escapeAt = now();
-      if (event.key === "Enter") grabGestureAt = now();
-      return;
-    }
-    if (event.type === "pointerdown") {
-      if (event.button === 0) grabGestureAt = now();
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-  };
-
-  // What React Grab's plugin read (`{components, file, line}`, the page's own words), bounded.
-  const boundedGrabContext = (value) => {
-    if (!value || typeof value !== "object") return null;
-    const components = (Array.isArray(value.components) ? value.components : [])
-      .filter((name) => typeof name === "string" && name.length > 0)
-      .slice(0, 4)
-      .map((name) => bounded(name, 160));
-    const line = Number(value.line);
-    const sourceLocation = typeof value.file === "string" && value.file && Number.isInteger(line) && line > 0
-      ? { file: bounded(value.file, 512), line, column: null }
-      : null;
-    return components.length || sourceLocation ? { components, sourceLocation } : null;
-  };
-
-  // React Grab's pick (`cmux-annotate-pick` on the element, its component in `data-cmux-annotate`):
-  // the same path as a click on the element in cmux's own picker.
-  const onGrabPick = (event) => {
-    const target = event.composedPath?.()[0] || event.target;
-    if (!target || target.nodeType !== 1) return;
-    const raw = target.getAttribute("data-cmux-annotate");
-    target.removeAttribute("data-cmux-annotate");
-    if (!enabled || !grabActive || captureHidden || pendingAnnotation) return;
-    if (now() - grabGestureAt > grabGestureWindow) return;
-    grabGestureAt = -Infinity;
-    let context = null;
-    try { context = boundedGrabContext(JSON.parse(raw || "null")); } catch (_) {}
-    if (context) grabContext.set(target, context);
-    pickElement(target);
-  };
-
-  // React Grab turned itself off with Escape (no bubble open): design mode leaves with it.
-  const onGrabExit = () => {
-    if (!enabled || !grabActive || now() - escapeAt > 1000 || escapeHandled === escapeAt) return;
-    escapeHandled = escapeAt;
-    if (draft) return void finishDraft(false);
-    handler?.postMessage({ type: "exit_requested" });
-  };
-
-  const installGrabListeners = () => {
-    const guards = globalThis.__cmuxAnnotateGuards;
-    if (guards) return void (guards.runtime = { onGrabGuard, onGrabPick, onGrabExit });
-    const shared = { runtime: { onGrabGuard, onGrabPick, onGrabExit } };
-    globalThis.__cmuxAnnotateGuards = shared;
-    for (const name of ["pointerdown", "keydown", "mousedown", "mouseup", "dblclick", "contextmenu"]) {
-      globalThis.addEventListener(name, (event) => shared.runtime?.onGrabGuard(event), true);
-    }
-    globalThis.addEventListener("cmux-annotate-pick", (event) => shared.runtime?.onGrabPick(event), true);
-    globalThis.addEventListener("cmux-annotate-exit", () => shared.runtime?.onGrabExit(), true);
-  };
-
   const bubbleTextEvents = ["keyup", "keypress", "beforeinput", "input", "compositionstart", "compositionend", "paste", "copy", "cut"];
 
   const installListeners = () => {
-    installGrabListeners();
     document.addEventListener("pointermove", onPointerMove, true);
     document.addEventListener("pointerleave", onPointerLeave, true);
     document.addEventListener("pointerdown", onPointerDown, true);
@@ -2513,10 +3164,13 @@
     overlay?.shield.addEventListener("pointerdown", onPointerDown, true);
     overlay?.shield.addEventListener("pointerup", onPointerUp, true);
     overlay?.shield.addEventListener("click", onClickFallback, true);
-    for (const name of ["mousedown", "mouseup", "dblclick", "contextmenu"]) {
+    for (const name of ["mousedown", "mouseup", "dblclick"]) {
       document.addEventListener(name, blockPageGesture, true);
       overlay?.shield.addEventListener(name, blockPageGesture, true);
     }
+    document.addEventListener("contextmenu", onContextMenu, true);
+    overlay?.shield.addEventListener("contextmenu", onContextMenu, true);
+    globalThis.addEventListener("wheel", onWheel, { capture: true, passive: false });
     document.addEventListener("keydown", onKeyDown, true);
     for (const name of bubbleTextEvents) document.addEventListener(name, onBubbleText, true);
     globalThis.addEventListener("scroll", scheduleOverlayRefresh, true);
@@ -2542,10 +3196,13 @@
     overlay?.shield.removeEventListener("pointerdown", onPointerDown, true);
     overlay?.shield.removeEventListener("pointerup", onPointerUp, true);
     overlay?.shield.removeEventListener("click", onClickFallback, true);
-    for (const name of ["mousedown", "mouseup", "dblclick", "contextmenu"]) {
+    for (const name of ["mousedown", "mouseup", "dblclick"]) {
       document.removeEventListener(name, blockPageGesture, true);
       overlay?.shield.removeEventListener(name, blockPageGesture, true);
     }
+    document.removeEventListener("contextmenu", onContextMenu, true);
+    overlay?.shield.removeEventListener("contextmenu", onContextMenu, true);
+    globalThis.removeEventListener("wheel", onWheel, { capture: true });
     pendingPointer = null;
     marqueeActive = false;
     marqueePoints = [];
@@ -2573,22 +3230,7 @@
       return emit();
     },
 
-    // React Grab picks for the page (true) or cmux's own picker does (false, also when it failed to load).
-    setGrab(on) {
-      grabActive = on === true;
-      grabGestureAt = -Infinity;
-      hoveredElement = null;
-      pendingPointer = null;
-      marqueeActive = false;
-      applyOverlayPointerEvents();
-      if (overlay) overlay.shield.style.cursor = grabActive ? "default" : "crosshair";
-      scheduleOverlayRefresh();
-      return grabActive;
-    },
-
     destroy() {
-      grabActive = false;
-      if (globalThis.__cmuxAnnotateGuards) globalThis.__cmuxAnnotateGuards.runtime = null;
       if (enabled || selectedReferences.length || regionReferences.length || edits.size || overlayHost) revision += 1;
       enabled = false;
       removeListeners();
@@ -2622,11 +3264,13 @@
       return clearSelection();
     },
 
-    // The bubble's and thread cards' words in the app's language: `{placeholder, add, save, send,
-    // sending, sent, answered, failed, resolve, addButton, delete, cancel, saveButton}`.
+    // The bubble's, thread cards', dock's and menu's words in the app's language: `{placeholder, add,
+    // save, send, sending, sent, answered, failed, resolve, addButton, delete, cancel, saveButton, select,
+    // region, draw, erase, done, comment, copy, copyHTML, copySelector, selectParent, copied}`.
     configure(words) {
       for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
-        "addButton", "delete", "cancel", "saveButton"]) {
+        "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "done", "comment", "copy",
+        "copyHTML", "copySelector", "selectParent", "copied"]) {
         if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
       }
       return snapshot();
@@ -2723,23 +3367,9 @@
       return snapshot();
     },
 
+    // The dock's mode: `select`, `region`, `draw` or `erase` (anything else is `select`).
     setMode(value) {
-      const mode = value === "draw" ? "draw" : "select";
-      if (mode !== interactionMode) {
-        resetPendingAnnotation(true);
-        interactionMode = mode;
-        pendingPointer = null;
-        marqueeActive = false;
-        marqueePoints = [];
-        hoveredElement = null;
-        hoveredSelectionIndex = null;
-        if (overlay) {
-          overlay.marqueeBox.style.display = "none";
-          overlay.strokeSvg.style.display = "none";
-          overlay.strokePath.setAttribute("points", "");
-        }
-        scheduleOverlayRefresh();
-      }
+      setInteractionMode(value);
       return snapshot();
     },
 
@@ -2903,6 +3533,10 @@
         height,
         pagePoints: pendingAnnotation.pagePoints.map((point) => ({ ...point })),
         colorIndex: pendingAnnotation.colorIndex,
+        box: pendingAnnotation.box === true,
+        elements: [...(pendingAnnotation.elements || [])],
+        added: false,
+        comment: "",
       });
       // Keep the prompt and overlay bounded during a long drawing session.
       if (regionReferences.length > maxAnnotationReferences) {
@@ -2912,8 +3546,6 @@
       colorSequence += 1;
       pendingAnnotation = null;
       annotationPhase = "captured";
-      // cmux-next has no draw-mode control: the next click picks an element again.
-      interactionMode = "select";
       if (overlay) {
         overlay.strokeSvg.style.display = "none";
         overlay.strokePath.setAttribute("points", "");
@@ -2923,6 +3555,9 @@
       // Reconcile it directly so a frame request paused during WebKit's
       // snapshot cannot strand the outline behind an outstanding frame token.
       refreshOverlay();
+      // The region waits for its comment, as a pick does: Return adds it to the chat.
+      if (draft) finishDraft(!draft.isNew || overlay.field.value.trim().length > 0);
+      openDraft(regionReferences[regionReferences.length - 1], true);
       return emit();
     },
 

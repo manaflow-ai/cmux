@@ -4,7 +4,7 @@ import CmuxNextActions
 import Testing
 
 /// Toggle React Grab stays a working action until the app FFI re-pin takes it out of the catalog: it
-/// toggles Annotate Page, whose picker react-grab is now (ReactGrab.swift).
+/// toggles Annotate Page, which took over react-grab's hover and menu.
 @MainActor @Suite(.serialized)
 struct ReactGrabActionTests {
     @Test func toggleReactGrabIsAvailable() {

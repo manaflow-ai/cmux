@@ -62,6 +62,61 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.commentSaveButton", defaultValue: "Save", bundle: .localizedModule)
     }
 
+    /// The Annotate Page dock's button for Select (click an element to comment on it).
+    public var modeSelect: String {
+        String(localized: "browser.designMode.modeSelect", defaultValue: "Select", bundle: .localizedModule)
+    }
+
+    /// The dock's button for Region (drag a box on the page).
+    public var modeRegion: String {
+        String(localized: "browser.designMode.modeRegion", defaultValue: "Region", bundle: .localizedModule)
+    }
+
+    /// The dock's button for Draw (a freehand pen).
+    public var modeDraw: String {
+        String(localized: "browser.designMode.modeDraw", defaultValue: "Draw", bundle: .localizedModule)
+    }
+
+    /// The dock's button for Erase (click a pick to take it away).
+    public var modeErase: String {
+        String(localized: "browser.designMode.modeErase", defaultValue: "Erase", bundle: .localizedModule)
+    }
+
+    /// The dock's button that turns Annotate Page off.
+    public var dockDone: String {
+        String(localized: "browser.designMode.dockDone", defaultValue: "Done", bundle: .localizedModule)
+    }
+
+    /// The right-click menu's row that opens the element's comment bubble.
+    public var menuComment: String {
+        String(localized: "browser.designMode.menuComment", defaultValue: "Comment", bundle: .localizedModule)
+    }
+
+    /// The menu's row that copies the element's name, selector and markup.
+    public var menuCopy: String {
+        String(localized: "browser.designMode.menuCopy", defaultValue: "Copy", bundle: .localizedModule)
+    }
+
+    /// The menu's row that copies the element's HTML.
+    public var menuCopyHTML: String {
+        String(localized: "browser.designMode.menuCopyHTML", defaultValue: "Copy HTML", bundle: .localizedModule)
+    }
+
+    /// The menu's row that copies the element's CSS selector.
+    public var menuCopySelector: String {
+        String(localized: "browser.designMode.menuCopySelector", defaultValue: "Copy Selector", bundle: .localizedModule)
+    }
+
+    /// The menu's row that moves the outline to the element's parent.
+    public var menuSelectParent: String {
+        String(localized: "browser.designMode.menuSelectParent", defaultValue: "Select Parent", bundle: .localizedModule)
+    }
+
+    /// The hover label after an element was copied.
+    public var copied: String {
+        String(localized: "browser.designMode.copied", defaultValue: "Copied", bundle: .localizedModule)
+    }
+
     /// The bubble's hint when the workspace's agent chat keeps comment threads (`diff-comments-threads-v1`):
     /// Command-Return adds the pick and sends it to the agent at once.
     public var commentSend: String {

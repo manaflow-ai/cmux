@@ -63,8 +63,8 @@ enum BrowserHandlers {
             if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
             return .done
         })
-        // React Grab is Annotate Page's picker now (ReactGrab.swift). The pinned app FFI still lists
-        // the old action until its re-pin, so it toggles Annotate Page; the re-pin takes it away.
+        // React Grab is part of Annotate Page now (its dock, hover and menu). The pinned app FFI still
+        // lists the old action until its re-pin, so it toggles Annotate Page; the re-pin takes it away.
         registry.bindEffect("toggleReactGrab", requires: nil, effect: { invocation in
             let entry = try context.page(invocation)
             if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
