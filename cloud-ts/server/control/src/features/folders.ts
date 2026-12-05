@@ -1,5 +1,6 @@
 import type { Ext } from "@cloud-ts/protocol";
 import type {
+  FolderArrived,
   FolderManifest,
   FolderProjection,
   FolderPutRequest,
@@ -64,6 +65,8 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
   const early = new Map<string, Set<LiveClient>>();
   const waiting = new Map<string, Waiting>();
   const fetchMs = o.fetchMs ?? PROJECTION_FETCH_MS;
+  /** Said in the chat's events once the folder is on the machine: a client reads how it came (`cloud status`, `start-chat --wait`). */
+  const arrived = (threadId: string, how: FolderArrived) => ctx.control.append(threadId, { t: "raw", kind: FOLDER_NS, data: how });
   const errno = (code: ProjectionErrorCode, status: number, message: string) => json({ error: message, code }, status);
   const okPath = (p: unknown): p is string => typeof p === "string" && p.length <= 16_384 && (p === "" || p.split("/").every((x) => x && x !== "." && x !== ".." && !x.includes("\0")));
 
@@ -259,7 +262,10 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         else {
           // `enc=gzip`: the body is packed (a listing); it is passed on as it came, and the machine's fetch unpacks it.
           const packed = rc.url.searchParams.get("enc") === "gzip";
-          w.done(new Response(await req.arrayBuffer(), { headers: { "content-type": packed ? "application/json" : "application/octet-stream", ...(packed ? { "content-encoding": "gzip" } : {}) } }));
+          // `encodeBody: "manual"`: on the edge (a Worker) a body that says it is gzip is packed again unless told it
+          // already is, and the machine then read gzip where it expected a listing. Elsewhere the field means nothing.
+          const init = { headers: { "content-type": packed ? "application/json" : "application/octet-stream", ...(packed ? { "content-encoding": "gzip" } : {}) }, ...(packed ? { encodeBody: "manual" } : {}) };
+          w.done(new Response(await req.arrayBuffer(), init as ResponseInit));
         }
         return json({ ok: true });
       },
@@ -288,12 +294,14 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           ctx.sql.run("INSERT OR REPLACE INTO folder_projections (id, owner, machine_id, name, created_at) VALUES (?, ?, ?, ?, ?)", f.id, owner, machine.id, a.projection.name, Date.now());
           const ask: MachineFolderProjectRequest = { sessionId: thread.sessionId, id: f.id, projection: a.projection };
           const r = await ctx.requestMachine<MachineFolderRestoreResponse>(machine.id, FOLDER_NS, "project", ask, restoreMs);
+          arrived(thread.id, { mode: "projected", transport: r.transport === "9p" || r.transport === "nfs4" ? r.transport : null });
           return { cwd: r.cwd };
         }
         const body: MachineFolderRestoreRequest = { sessionId: thread.sessionId, manifest: a.manifest };
         const r = await ctx.requestMachine<MachineFolderRestoreResponse>(machine.id, FOLDER_NS, "restore", body, restoreMs);
         forget(f.id);
         release(a.manifest);
+        arrived(thread.id, { mode: "copied" });
         return { cwd: r.cwd };
       } finally {
         forget(f.id);

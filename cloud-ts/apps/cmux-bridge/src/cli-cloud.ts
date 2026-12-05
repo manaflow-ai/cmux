@@ -148,10 +148,13 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   await sent;
   if (folder && folderPath) {
     const projected = folder.field.projected === true;
+    // With wait, the machine has said how it mounted a projected folder (`transport`: 9p or nfs4); without, `cloud status` says it once it has.
+    const there = out.folder && typeof out.folder === "object" ? (out.folder as { transport?: string | null }) : undefined;
     out.folder = {
       path: folderPath,
       name: folder.field.name,
       mode: projected ? "projected" : "copied",
+      ...(projected ? { transport: there?.transport ?? null } : {}),
       ...(said.length ? { detail: said.at(-1) } : {}),
       // A projected folder is read from this computer as the machine goes: only while a bridge (or `cloud serve`) runs here.
       ...(projected ? { served_while: "a cmux Cloud v2 bridge or `cloud serve` runs on this computer" } : {}),
@@ -595,7 +598,21 @@ export async function cloudCommand(words: string[], io: Io = { out: (l) => conso
 async function serve(words: string[], io: Io): Promise<number> {
   const url = words.includes("--url") ? words[words.indexOf("--url") + 1] : undefined;
   const c = cloudContext(io.env ?? process.env, { url, log: (l) => io.err(l) });
+  // Signed in before the socket opens: an account token comes with the first call, and a socket opened without
+  // one was nobody's to the control plane, so the machine was told "the person's computer is not connected".
+  try {
+    const me = await c.ops.whoami();
+    if (!me.signed_in) throw new OpError("auth.required", "cmux is signed out: sign in, then serve again", EXIT.auth);
+  } catch (e) {
+    const r = refusalOf(e, "account");
+    io.err(r.error);
+    return r.exit;
+  }
   resumeProjections(c.client, c.opts.statePath, (l) => io.err(l));
+  // A chat started after this began (`cloud start-chat --folder` in another process, which answers only until it
+  // ends) is served from here too: its folder is in the list the start wrote. Before, only folders known when
+  // this started were, and every read of a later one failed on the machine with an I/O error.
+  setInterval(() => resumeProjections(c.client, c.opts.statePath, (l) => io.err(l)), 2000);
   io.err(`serving projected folders for ${c.opts.baseUrl}; stop with ctrl-c`);
   await new Promise(() => {});
   return EXIT.ok;

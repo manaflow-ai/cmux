@@ -217,6 +217,8 @@ class Turn {
   question: Extract<ChatEvent, { t: "question" }> | undefined;
   queue: QueuedPrompt[] = [];
   options: SessionOptions | undefined;
+  /** How the chat's folder came to its machine (protocol ext/folder.ts `FolderArrived`), once it is there. */
+  folder: { mode: string; transport?: string | null } | undefined;
   prompted = false;
   private over = false; // a turn ended and another follows from the queue
   lastSeq: number;
@@ -279,6 +281,11 @@ class Turn {
       case "error":
         this.error = ev.message;
         return;
+      case "raw": {
+        const d = ev.kind === "folder" && ev.data && typeof ev.data === "object" ? (ev.data as { mode?: unknown; transport?: unknown }) : undefined;
+        if (typeof d?.mode === "string") this.folder = { mode: d.mode, ...(d.mode === "projected" ? { transport: typeof d.transport === "string" ? d.transport : null } : {}) };
+        return;
+      }
       case "status":
         if (ev.status === "error") this.error ??= ev.detail ?? "the agent failed";
         return;
@@ -310,6 +317,7 @@ class Turn {
         : {}),
       ...(this.queue.length ? { queued: this.queue.map((q) => ({ prompt_id: q.id, text: q.text })) } : {}),
       ...(this.options ? { options: optionsView(this.options) } : {}),
+      ...(this.folder ? { folder: this.folder } : {}),
       last_seq: this.lastSeq,
     };
   }

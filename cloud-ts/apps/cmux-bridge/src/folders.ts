@@ -58,6 +58,8 @@ export function resumeProjections(client: CloudClient, statePath: string, log: (
   const now = Date.now();
   for (const [id, v] of Object.entries(readServed(statePath))) {
     if (now - v.at >= SERVE_FOR_MS) continue;
+    // Called again and again by `cloud serve`: a folder served already keeps what it knows.
+    if (server?.has(id)) continue;
     try {
       serving(client, log).add(id, v.cwd);
     } catch (e) {

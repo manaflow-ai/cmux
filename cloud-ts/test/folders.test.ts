@@ -322,6 +322,8 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   expect((await app.control.exec(t.machineId!, ["git", "status", "--porcelain=v1", "--untracked-files=all"], t.cwd!)).stdout.replace(/\n$/, "")).toBe(status(repo).split("\n").filter((l) => !l.endsWith("deploy.pem")).join("\n"));
   expect(await sh("git", "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/x");
   expect(await sh("pwd")).toBe(t.cwd!);
+  // How the folder came is said in the chat's events, where `cloud status` reads it.
+  expect(app.control.events(threadId, 0).map((e) => e.ev).find((ev) => ev.t === "raw" && ev.kind === "folder")).toMatchObject({ data: { mode: "copied" } });
   // A write on the machine stays there.
   await sh("sh", "-c", "echo machine > made-on-machine.txt");
   expect(existsSync(join(repo, "made-on-machine.txt"))).toBe(false);
