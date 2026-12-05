@@ -64,4 +64,10 @@ public enum JSONValue: Sendable, Hashable, Codable {
         if case .array(let items) = self { return items }
         return nil
     }
+
+    /// An object's string members (a session record's `transport`); other members are dropped.
+    public var stringFields: [String: String]? {
+        guard case .object(let object) = self else { return nil }
+        return object.compactMapValues { if case .string(let text) = $0 { text } else { nil } }
+    }
 }
