@@ -8590,8 +8590,11 @@ WS_CHECK_DESCRIPTION = re.compile(r"(?:base red \(main [0-9a-f]{8} fails it too\
 # 9 on main 67c96e79, 7 flaky: test_timing_asserts.py") was refused "names no failed steps". A flake is a FAILED label
 # the log keeps as the head's, so the counts split the log's labels as own + discounted + flaky, and the first unit is
 # any of the head's (the flakes, which ws-check leaves out of its own, are not marked in the log this reads).
-WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?: (.*)",
-                                       re.S)
+# The owned producer (forge ws-check on datapacket-1) adds ", N by file only" (units told apart by file, not by test):
+# "13 failed after discounting 8 on main 5ed07df8, 1 by file only: test_land_judge_engine.py 8/8" was refused "names no
+# failed steps" (lw#19129, lw#19164 red_not_excused, 2026-12-05). It is read as the same form; the count is not a group.
+WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?"
+                                       r"(?:, \d+ by file only)?: (.*)", re.S)
 WS_CHECK_FLAKY_MARKER = re.compile(r" \(\+\d+ base red discounted, (\d+) flaky, main [0-9a-f]{8}\)")
 # leo-workspace tools/ws-check publish_failed ends a main commit's red status with its failed set, " [fails N: HASHES]"
 # (5 base64url characters a label), cutting the text before it so the whole stays at 139. It is no part of the step a
