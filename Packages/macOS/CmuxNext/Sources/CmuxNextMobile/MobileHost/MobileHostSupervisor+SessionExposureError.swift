@@ -1,7 +1,7 @@
 public import Foundation
 
 extension MobileHostSupervisor {
-    /// Why ``setSessionExposure(sessionID:allowed:)`` did not apply a Remote Control change.
+    /// Why ``setSessionExposure(sessionID:allowed:)`` did not change a chat's Remote Control exposure.
     public enum SessionExposureError: Error, LocalizedError, Equatable, Sendable {
         case hostUnavailable
         case rejected(String)
