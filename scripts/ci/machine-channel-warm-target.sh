@@ -39,7 +39,7 @@
 # toolchain starts cold instead of linking objects the old one made. Unset, the
 # disk is used as recorded (the thin legs).
 #
-# Pool runners (RUNNER_NAME cmux-runner-pool-*) mount no sticky disk, but keep HOME across
+# Pool runners (RUNNER_NAME cmux-runner-pool-*, or any slot with CMUX_RUNNER_HOME) mount no sticky disk, but keep HOME across
 # jobs. There DISK may be the runner slot's own directory, `pool-dir TRIPLE` prints it
 # ($HOME/.cache/cmux-next-ci/cmux-tui-fat-warm/RUNNER/TRIPLE), and it counts as mounted.
 # Why: the aarch64-apple-darwin cross leg runs on pool hosts and built cold every push,
@@ -69,14 +69,16 @@
 # fingerprint is pinned to the triple, so it keeps this output on every host.
 set -euo pipefail
 
-# A persistent runner is a pool-startup.sh slot (cmuxterm-hq build-fleet/swift-linux-builder/gha-runners): it
-# keeps HOME across jobs. GCP pool VMs name theirs cmux-runner-pool-*; owned dedicated servers run the same
-# script under their host's own name and every slot's .env sets the job-done
-# hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
-# owned server) found no warm target and rebuilt every workspace crate: 65 min.
+# A pool runner is a slot whose HOME is the slot's own directory, kept across jobs: a GCP pool VM's
+# cmux-runner-pool-* slot, or a pool-startup.sh slot on our own boxes (hetzner-2-6, ovh-3-4, owned-2-2),
+# which run under their host's name and whose runner .env sets CMUX_RUNNER_HOME and the job-done hook
+# below. Keyed on the name alone, the darwin leg on those slots found no tree and built cold: 66 min on
+# hetzner-2-6 (job 142573412669, run 46627521622), 61 and 64 min on ovh-3-4 (runs 46621536689,
+# 46631549516), 65 min on an owned server (Chip run 46640264235).
 pool_runner() {
   [[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "${HOME:-}" == /* ]] || return 1
-  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || -n "${CMUX_RUNNER_HOME:-}" \
+    || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
 }
 pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
 
