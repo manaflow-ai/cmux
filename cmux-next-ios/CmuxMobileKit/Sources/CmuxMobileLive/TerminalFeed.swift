@@ -224,7 +224,8 @@ public final class TerminalFeed {
         var resumed: Set<Int> = []
         let changedRows = changedWorkspaceIDs == nil ? nil : changedRows
         Self.each(tree, in: changedWorkspaceIDs, rows: changedRows) { workspace in
-            for tab in workspace.tabs where tab.kind == .terminal {
+            // The stubs: every workspace of the Mac is read here, and none from disk.
+            for tab in workspace.tabStubs where tab.kind == .terminal {
                 guard let surface = tree.surfaces[tab.id] else { continue }
                 if let harness = tab.harness { harnesses[surface] = harness }
                 // Only a change seen here counts: a first sight of "working" may predate the ask.
@@ -438,8 +439,8 @@ public final class TerminalFeed {
                 continue
             }
             guard let place = places[surface] else { continue }
-            guard place.tab.kind == .terminal else { continue }
-            let harness = place.tab.harness ?? harnesses[surface] ?? Self.harness(title: entry.title) ?? "terminal"
+            guard place.stub.kind == .terminal else { continue }
+            let harness = place.stub.harness ?? harnesses[surface] ?? Self.harness(title: entry.title) ?? "terminal"
             let isFresh = known == nil && hydrated && !historyIDs.contains(entry.id)
             // `entries` is oldest first, so an older Mac's events claim their rows in order.
             if isFresh, texts[entry.id] == nil, entry.source == "agent", let kept = unclaimed[surface]?.first {
@@ -546,16 +547,22 @@ public final class TerminalFeed {
         return out
     }
 
+    /// A tab and its workspace. The tab is read when asked for: the places of a whole tree
+    /// name every workspace of the Mac, and only the few a Feed row is on are read.
     struct Place {
         var workspace: Workspace
-        var tab: WorkspaceTab
+        var stub: WorkspaceTabStub
+        var tab: WorkspaceTab {
+            workspace.tabs.first { $0.id == stub.id } ?? WorkspaceTab(id: stub.id, kind: stub.kind, title: "", harness: stub.harness,
+                                                                     agentStatus: stub.agentStatus)
+        }
     }
 
     static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil, rows: [Workspace]? = nil) -> [Int: Place] {
         var places: [Int: Place] = [:]
         each(tree, in: workspaceIDs, rows: rows) { workspace in
-            for tab in workspace.tabs {
-                if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, tab: tab) }
+            for tab in workspace.tabStubs {
+                if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, stub: tab) }
             }
         }
         return places
@@ -665,7 +672,7 @@ public final class TerminalFeed {
         }
         let newest = entries.filter { $0.surface == surface && !isEcho($0) }.max { $0.createdAt < $1.createdAt }
         guard newest?.id == entry.id else { return "The agent has posted since. Reply to its newest event, or open the terminal." }
-        guard let tab = Self.places(tree)[surface]?.tab, tab.kind == .terminal, let harness = tab.harness else {
+        guard let tab = Self.places(tree)[surface]?.stub, tab.kind == .terminal, let harness = tab.harness else {
             return "The agent is no longer running in that terminal."
         }
         guard let item = store.item(id: itemID), item.harness != "terminal" else { return "Open the terminal to reply." }

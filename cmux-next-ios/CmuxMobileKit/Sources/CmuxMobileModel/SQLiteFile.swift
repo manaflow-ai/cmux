@@ -15,6 +15,9 @@ public final class SQLiteFile {
         /// A file for this run of the app only: nothing is synced, and nothing but this
         /// connection opens it.
         case scratch
+        /// A file for this run of the app only, read through a second connection while this one
+        /// writes: nothing is synced, and a reader never waits for the writer.
+        case scratchShared
     }
 
     public enum Value: Sendable {
@@ -69,6 +72,10 @@ public final class SQLiteFile {
             run("PRAGMA journal_mode = WAL")
             run("PRAGMA synchronous = NORMAL")
             // A large save's log is cut back to this once its pages are in the file.
+            run("PRAGMA journal_size_limit = 1048576")
+        case .scratchShared:
+            run("PRAGMA journal_mode = WAL")
+            run("PRAGMA synchronous = OFF")
             run("PRAGMA journal_size_limit = 1048576")
         case .scratch:
             run("PRAGMA locking_mode = EXCLUSIVE")

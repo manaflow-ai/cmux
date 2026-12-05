@@ -407,6 +407,15 @@ public final class LiveCoordinator {
         store.macLinkReport = [:]
         store.teamDataState = .loading
         serveLinkReports()
+        // A workspace's tabs this phone's disk could not give back: each Mac lists whole again.
+        WorkspacePayloads.shared.onLost { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.stopped else { return }
+                for session in self.sessions.values where session.workspaces.isBound {
+                    Task { await session.workspaces.listWhole() }
+                }
+            }
+        }
         AgentSessionDirectory.shared.newChatPicker = { [weak self] macID, harness in
             guard let self, !macID.isEmpty else { return nil }
             let owner = self.sessions[macID]

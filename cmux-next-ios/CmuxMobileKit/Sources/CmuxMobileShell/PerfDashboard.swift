@@ -149,11 +149,13 @@ const CHARTS = [
   { id: "from", title: "List window", unit: "place of its first workspace", soft: 100, series: [["listFrom", "Window starts at"]] },
   { id: "pos", title: "List position", unit: "screens from the top", soft: 5, series: [["listScreens", "Scrolled"]] },
   { id: "views", title: "List views", unit: "cells in use or kept for reuse", soft: 30, series: [["listViews", "Views"], ["listHidden", "Kept for reuse"], ["listOff", "Drawing a row off screen"]] },
+  { id: "contents", title: "Workspace contents (tabs, panes, screens)", unit: "workspaces", soft: 100, series: [["contentRows", "In memory"], ["contentDiskRows", "On disk only"]] },
+  { id: "contentops", title: "Contents moved", unit: "workspaces per second", soft: 10, series: [["contentReads", "Read back, a caller waited"], ["contentPrepared", "Read back ahead of the scroll"], ["contentWrites", "Written out"]] },
   { id: "disk", title: "The Macs' rows", unit: "rows", soft: 100, series: [["rawRows", "In memory"], ["diskRows", "On disk"]] },
-  { id: "disksize", title: "On disk", unit: "MB", soft: 1, series: [["diskMB", "The Macs' rows"], ["cacheMB", "The list's launch cache"]] },
+  { id: "disksize", title: "On disk", unit: "MB", soft: 1, series: [["diskMB", "The Macs' rows"], ["cacheMB", "The list's launch cache"], ["contentMB", "Workspace contents"]] },
   { id: "diskops", title: "Disk activity", unit: "per second", soft: 10, series: [["diskReads", "Rows read back"], ["diskWrites", "Rows written"], ["cacheRows", "Launch cache rows written"]] },
   { id: "disktime", title: "Disk time", unit: "ms per second, off the main thread", soft: 10, series: [["diskReadMs", "Reading rows"], ["diskWriteMs", "Writing rows"], ["cacheSaveMs", "Saving the launch cache"]] },
-  { id: "diskslow", title: "Slowest row read", unit: "ms, the slowest of each second", soft: 1, series: [["diskSlowestReadMs", "One row from disk"]] },
+  { id: "diskslow", title: "Slowest row read", unit: "ms, the slowest of each second", soft: 1, series: [["diskSlowestReadMs", "One of a Mac's rows"], ["contentSlowestReadMs", "One workspace's contents (a caller waited)"]] },
 ];
 const THERMAL = ["Nominal", "Fair", "Serious", "Critical"];
 const NS = "http://www.w3.org/2000/svg";
@@ -319,8 +321,8 @@ function drawTiles(view) {
     tile("Frames", fmt(last.fps), "fps", `longest frame ${fmt(last.worstFrameMs)} ms`),
     tile("Late-frame time", fmt(last.hitchMs, 1), "ms/s", `avg ${fmt(hitch, 1)} · bar 10`),
     tile("Layout shifts", shiftText, "", !shown.length ? "Workspaces list not on screen" : shifts === 0 ? "the row being read never moved by itself" : `worst ${fmt(worst, 1)} pt · bar 0.5`),
-    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · holds ${fmt(Math.min(last.listLimit, last.rows))}` : ""}${last.diskRows ? ` · ${fmt(last.diskRows)} on disk` : ""}`),
-    tile("Disk", fmt((last.diskMB || 0) + (last.cacheMB || 0), 1), "MB", `${fmt(last.diskRows || 0)} rows on disk · ${fmt(view.rows.reduce((sum, r) => sum + (r.diskReads || 0), 0))} read back · slowest ${fmt(Math.max(0, ...view.rows.map((r) => r.diskSlowestReadMs || 0)), 2)} ms`),
+    tile("Workspaces", fmt(last.rows), "rows", `list ${last.listShown ? (last.moving > 0 ? "scrolling" : "at rest") : "off screen"}${last.listLimit ? ` · holds ${fmt(Math.min(last.listLimit, last.rows))}` : ""}${last.contentDiskRows ? ` · ${fmt(last.contentDiskRows)} with contents on disk` : ""}`),
+    tile("Disk", fmt((last.diskMB || 0) + (last.cacheMB || 0) + (last.contentMB || 0), 1), "MB", `${fmt(last.contentDiskRows || 0)} workspaces' contents on disk · ${fmt(view.rows.reduce((sum, r) => sum + (r.diskReads || 0) + (r.contentReads || 0) + (r.contentPrepared || 0), 0))} read back · slowest ${fmt(Math.max(0, ...view.rows.map((r) => Math.max(r.diskSlowestReadMs || 0, r.contentSlowestReadMs || 0))), 2)} ms`),
     tile("List work", fmt(last.applyMs, 1), "ms/s", `${fmt(last.applies)} applies · ${fmt(last.cells)} cells`),
     tile("Thermal", last.thermal >= 2 ? `<span class="bad">✕ ${THERMAL[last.thermal]}</span>` : `<span class="ok">✓ ${THERMAL[last.thermal] || "Nominal"}</span>`, "", "the phone's thermal state"),
   ].join("");
@@ -483,6 +485,8 @@ function simulate() {
     const limit = bench ? (i > 160 ? 100 : i > 150 ? 200 : i > 100 ? 300 : 100) : 100, from = bench && i > 100 && i <= 140 ? (i > 120 ? 100 : 200) : 0, screens = bench ? (i > 160 ? 0.4 : i > 100 ? 9 : 0) : 0;
     samples.push({ seq: 301 - i, t, cpu: 6 + busy * 48 + wave * 5 + (i % 17 === 0 ? 30 : 0), cpuMain: 4 + busy * 31 + wave * 4, memMB: mem, availMB: 2900 - mem, heapMB: mem * 0.42,
       listLimit: limit, listFrom: from, listScreens: screens, listViews: 18 + busy * 4,
+      contentRows: Math.min(rows, 1000), contentDiskRows: Math.max(0, rows - 1000), contentMB: Math.max(0, rows - 1000) * 0.0011,
+      contentPrepared: busy && i % 5 === 0 ? 100 : 0, contentReads: busy && i % 23 === 0 ? 1 : 0, contentWrites: busy && i % 9 === 0 ? 100 : 0, contentSlowestReadMs: busy && i % 23 === 0 ? 0.11 : 0,
       rawRows: Math.min(rows, 300), diskRows: Math.max(0, rows - 300), diskMB: Math.max(0, rows - 300) * 0.0012, diskReads: busy && i % 7 === 0 ? 4 : 0,
       diskWrites: busy && i % 14 === 0 ? 75 : 0, diskReadMs: busy && i % 7 === 0 ? 0.3 : 0, diskWriteMs: busy && i % 14 === 0 ? 1.1 : 0, diskSlowestReadMs: busy && i % 7 === 0 ? 0.09 : 0,
       cacheSaves: busy && i % 2 === 0 ? 1 : 0, cacheRows: busy && i % 2 === 0 ? 38 : 0, cacheSaveMs: busy && i % 2 === 0 ? 14 : 0, cacheWrittenKB: busy && i % 2 === 0 ? 610 : 0, cacheMB: 0.31 + busy * 0.3,

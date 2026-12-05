@@ -558,6 +558,12 @@ public actor WorkspaceProjection {
         return Update(tree: current, changedWorkspaceIDs: changed, topology: topology)
     }
 
+    /// Forgets the held revisions, so the Mac's next list is a whole one and not `unchanged`
+    /// (`WorkspaceSync.listWhole`).
+    func forgetKnown() {
+        known = nil
+    }
+
     /// The Mac's row `key`. A row the disk cannot give back is asked of the Mac again: the held
     /// revisions are forgotten, so its next list is a whole one and not `unchanged`.
     private func rowValue(_ key: String) throws -> [String: Any] {
@@ -619,8 +625,8 @@ public actor WorkspaceProjection {
         // The same entries `remove` then `merge` leave, written only where
         // they differ.
         let rowMetadata = removedMetadata.removeValue(forKey: id) ?? metadata[id]
-        let tabs = rowMetadata?.tabs ?? Set(old.tabs.map(\.id))
-        let tabSurfaces = rowMetadata?.surfaces ?? Set(old.tabs.compactMap { current.surfaces[$0.id] })
+        let tabs = rowMetadata?.tabs ?? Set(old.tabStubs.map(\.id))
+        let tabSurfaces = rowMetadata?.surfaces ?? Set(old.tabStubs.compactMap { current.surfaces[$0.id] })
         Self.replaceEntries(&current.agentTabs, keys: tabs, with: parsed.agentTabs)
         Self.replaceEntries(&current.surfaces, keys: tabs, with: parsed.surfaces)
         Self.replaceEntries(&current.directories, keys: tabs, with: parsed.directories)
@@ -672,8 +678,8 @@ public actor WorkspaceProjection {
         // previous membership captured by apply so removed tabs and groups
         // are purged from the derived dictionaries.
         let rowMetadata = removedMetadata.removeValue(forKey: workspace.id) ?? metadata[workspace.id]
-        let tabs = rowMetadata?.tabs ?? Set(workspace.tabs.map(\.id))
-        let tabSurfaces = rowMetadata?.surfaces ?? Set(workspace.tabs.compactMap { tree.surfaces[$0.id] })
+        let tabs = rowMetadata?.tabs ?? Set(workspace.tabStubs.map(\.id))
+        let tabSurfaces = rowMetadata?.surfaces ?? Set(workspace.tabStubs.compactMap { tree.surfaces[$0.id] })
         for tab in tabs {
             tree.agentTabs.removeValue(forKey: tab)
             tree.surfaces.removeValue(forKey: tab)

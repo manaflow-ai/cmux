@@ -1105,6 +1105,13 @@ public final class WorkspaceSync {
                 capabilities.contains(Self.pagesCapability))
     }
 
+    /// Asks the Mac for its whole list, every row anew: a row's tabs could not be read back from
+    /// this phone's disk (`WorkspacePayloads.onLost`), and each row of a new list holds its own.
+    public func listWhole() async {
+        await projection.forgetKnown()
+        await refresh()
+    }
+
     public func refresh() async {
         if let refreshTask {
             dirty = true

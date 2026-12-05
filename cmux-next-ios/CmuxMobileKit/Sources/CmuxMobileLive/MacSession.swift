@@ -142,7 +142,7 @@ final class MacSession {
     /// chats the Mac has (``AcpmuxHub/pin(_:for:)``; past its 256, the first rows').
     static func boundChats(_ tree: DaemonTree) -> [String] {
         (tree.workspaces + tree.homeWorkspaces).flatMap { workspace in
-            workspace.tabs.compactMap { tree.agentTabs[$0.id]?.session }
+            workspace.tabStubs.compactMap { tree.agentTabs[$0.id]?.session }
         }
     }
 
@@ -150,8 +150,9 @@ final class MacSession {
     func place(sessionID: String) -> LiveFeed.Place? {
         guard let tree else { return nil }
         for workspace in tree.workspaces + tree.homeWorkspaces {
-            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
-                return LiveFeed.Place(workspaceID: workspace.id, tabID: tab.id, workspaceTitle: workspace.title, tabTitle: tab.title)
+            for stub in workspace.tabStubs where tree.agentTabs[stub.id]?.session == sessionID {
+                let title = workspace.tabs.first { $0.id == stub.id }?.title ?? ""
+                return LiveFeed.Place(workspaceID: workspace.id, tabID: stub.id, workspaceTitle: workspace.title, tabTitle: title)
             }
         }
         return nil

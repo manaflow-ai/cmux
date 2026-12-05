@@ -68,6 +68,18 @@ struct PerfSample: Codable, Equatable, Sendable {
     /// Rows the launch cache's saves wrote this second (changed rows only), and rows they only moved.
     var cacheRows = 0
     var cacheMoved = 0
+    /// The workspaces' tabs, panes and screens (`WorkspacePayloads`): how many workspaces hold
+    /// theirs in memory, how many only on disk, the database's size (MB); and this second: read
+    /// back where asked for (a caller waited), read back ahead of the need, written out, the time
+    /// callers waited (ms) and the slowest single wait (ms).
+    var contentRows = 0
+    var contentDiskRows = 0
+    var contentMB: Double = 0
+    var contentReads = 0
+    var contentPrepared = 0
+    var contentWrites = 0
+    var contentReadMs: Double = 0
+    var contentSlowestReadMs: Double = 0
     /// The Workspaces list this second: apply passes, their main-thread ms (sum, max), cells filled,
     /// heights measured by SwiftUI, inbox and list-model builds (whole, patched), row bodies run.
     var applies = 0

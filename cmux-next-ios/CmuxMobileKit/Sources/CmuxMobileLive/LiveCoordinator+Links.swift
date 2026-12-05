@@ -138,7 +138,7 @@ extension LiveCoordinator {
             // and compared each time). A changed row that is not among the listed ones (a home
             // workspace), or a Mac whose tabs were never set, takes the whole tree's.
             var tabs: [String: Set<String>] = [:]
-            for row in rows { tabs[row.id, default: []].formUnion(row.tabs.lazy.map(\.id)) }
+            for row in rows { tabs[row.id, default: []].formUnion(row.tabStubs.lazy.map(\.id)) }
             if tabs.count != ids.count || !self.feedStore.updateOpenTabs(tabs, macID: session.macID) {
                 self.feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: session.macID)
             }
@@ -1275,9 +1275,12 @@ extension LiveCoordinator {
         // must not open them again (transport-verify-20261019.md defect 7).
         // This phone's pending workspaces keep theirs.
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
-        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
+        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabStubs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        let browserTabs = tree.workspaces.flatMap { $0.tabs.filter { $0.kind == .browser } }
+        // Only a workspace with a browser tab has its tabs read (the rest may wait on disk).
+        let browserTabs = tree.workspaces.flatMap { workspace in
+            workspace.tabStubs.contains { $0.kind == .browser } ? workspace.tabs.filter { $0.kind == .browser } : []
+        }
         // Each tab's `tab_` resource id: a tab the Mac restored after a restart (a new
         // surface id) is the same tab, never a new one to place again.
         StreamedBrowserDirectory.shared.listed(

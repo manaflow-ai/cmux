@@ -53,6 +53,7 @@ final class PerfMonitor: NSObject {
     private var lastMemMB: Double?
     private var lastDisk = WorkspaceRowDiskStats()
     private var lastCache = LiveSnapshotStore.DiskStats()
+    private var lastContents = WorkspacePayloads.Stats()
     private var observers: [NSObjectProtocol] = []
 
     init(store: AppStore) {
@@ -290,6 +291,16 @@ final class PerfMonitor: NSObject {
         sample.cacheMB = Self.round2(Double(cache.bytesOnDisk) / 1_048_576)
         sample.cacheRows = max(0, cache.rowsWritten - lastCache.rowsWritten)
         sample.cacheMoved = max(0, cache.rowsMoved - lastCache.rowsMoved)
+        let contents = WorkspacePayloads.shared.stats
+        sample.contentRows = contents.memoryRows
+        sample.contentDiskRows = contents.diskRows
+        sample.contentMB = Self.round2(Double(contents.diskBytes) / 1_048_576)
+        sample.contentReads = max(0, contents.reads - lastContents.reads)
+        sample.contentPrepared = max(0, contents.prepared - lastContents.prepared)
+        sample.contentWrites = max(0, contents.writes - lastContents.writes)
+        sample.contentReadMs = Self.round2(Double(contents.readNanos &- lastContents.readNanos) / 1_000_000)
+        sample.contentSlowestReadMs = Self.round2(Double(WorkspacePayloads.shared.takeSlowestRead()) / 1_000_000)
+        lastContents = contents
         lastCache = cache
         if let places = ListApplyProbe.shared.pageWindow["workspaces"] ?? nil {
             sample.listFrom = places.lowerBound

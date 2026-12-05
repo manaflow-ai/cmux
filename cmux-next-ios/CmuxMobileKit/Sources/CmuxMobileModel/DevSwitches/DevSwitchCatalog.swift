@@ -46,5 +46,6 @@ extension DevSwitches {
         .workspacesLiveCopies,
         .workspacesLiveCull,
         .workspacesRowDisk,
+        .workspacesRowWindow,
     ]
 }

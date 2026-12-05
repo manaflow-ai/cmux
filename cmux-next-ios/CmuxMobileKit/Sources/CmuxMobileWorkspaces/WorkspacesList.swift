@@ -428,7 +428,27 @@ public struct WorkspacesList: View {
     /// its end, the one before near its start, and without the ones far from the screen.
     func showListPages(_ pages: Range<Int>) {
         guard !pages.isEmpty, pages.lowerBound >= 0 else { return }
-        if listPages != pages { listPages = pages }
+        if listPages != pages {
+            listPages = pages
+            prepareRowContents(around: pages)
+        }
+    }
+
+    /// Has the tabs, panes and screens of the workspaces in `pages` and one page past either end
+    /// read back into memory, off the main thread, where they wait on disk (`WorkspacePayloads`):
+    /// a row the scroll reaches opens from memory. A row's own drawing never reads them.
+    private func prepareRowContents(around pages: Range<Int>) {
+        let size = WorkspacesListPages.size
+        let lower = max(0, pages.lowerBound - 1) * size, upper = (pages.upperBound + 1) * size
+        var rows: [Workspace] = []
+        var place = 0
+        for run in listRuns(inbox) {
+            let end = place + run.count
+            if end > lower, place < upper { rows += run[max(lower - place, 0)..<min(upper - place, run.count)] }
+            place = end
+            if place >= upper { break }
+        }
+        WorkspacePayloads.shared.prepare(rows)
     }
 
     /// The list's workspaces in the order it shows them (`buildListModel`), for
