@@ -537,6 +537,9 @@ pub struct Acpmux {
     builtins: std::sync::atomic::AtomicBool,
     /// When `refresh_preset` last ran, by preset.
     refreshed: Mutex<HashMap<String, std::time::Instant>>,
+    /// Harnesses whose models declare no effort, after one refused it at
+    /// start: their later sessions send none.
+    no_effort: Mutex<HashSet<String>>,
     /// Whether the link may start a daemon on the socket when none answers
     /// (false: [`Acpmux::joining`]).
     starts: bool,
@@ -567,6 +570,7 @@ impl Acpmux {
             with_prompt: Mutex::new(HashSet::new()),
             builtins: std::sync::atomic::AtomicBool::new(false),
             refreshed: Mutex::new(HashMap::new()),
+            no_effort: Mutex::new(HashSet::new()),
             starts,
         }
     }
@@ -1378,6 +1382,13 @@ pub const SESSION_NEW_DEADLINE: Duration = Duration::from_secs(200);
 pub const START_WAIT_CEILING: Duration = Duration::from_secs(30 * 60);
 
 /// `session/new` with acpmux's name, harness, policy, model and preset.
+/// Whether `session/new` failed because the harness takes no `effort`: acpmux
+/// wraps its own answer as `session/new: effort "<e>" for <harness>: ...`
+/// (cursor and opencode models declare no efforts).
+fn effort_refused(error: &str) -> bool {
+    error.starts_with("session/new: effort ")
+}
+
 pub fn new_session(
     client: &RpcClient,
     spec: &SessionSpec,
@@ -1551,13 +1562,47 @@ impl AgentPort for Acpmux {
             }
             // A peer session: this daemon's presets do not exist there.
             None if spec.peer.is_some() => None,
+            // The port's turn preset is installed for one harness family:
+            // never hand a session another family's configuration (acpmux
+            // refuses Claude Code's args and system prompt on any harness
+            // except Claude Code).
             None => self
                 .preset
                 .as_ref()
                 .filter(|p| ready.contains(&p.name))
+                .filter(|p| p.harness == spec.harness)
                 .map(|p| p.name.as_str()),
         };
-        new_session_watching(&*self.client()?, spec, preset, keep_waiting)
+        let client = self.client()?;
+        // A harness whose models declare no effort refuses one at start
+        // (cursor, opencode: acpmux answers `effort "max" for <harness>`): the
+        // session runs on the harness's own level, and later sessions on it
+        // send none.
+        let mut spec = spec.clone();
+        if self
+            .no_effort
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&spec.harness)
+        {
+            spec.effort = None;
+        }
+        match new_session_watching(&client, &spec, preset, keep_waiting) {
+            Err(e) if spec.effort.is_some() && effort_refused(&e) => {
+                crate::log::log(format!(
+                    "acpmux refused {}'s effort ({}); the session runs on the harness's own level",
+                    spec.harness,
+                    spec.effort.as_deref().unwrap_or("")
+                ));
+                self.no_effort
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(spec.harness.clone());
+                spec.effort = None;
+                new_session_watching(&client, &spec, preset, keep_waiting)
+            }
+            other => other,
+        }
     }
 
     fn new_plain_session(&self, spec: &SessionSpec) -> Result<String, String> {

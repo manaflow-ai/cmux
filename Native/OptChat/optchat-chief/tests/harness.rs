@@ -743,6 +743,15 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
         turn_preset(&paths, &home, "pi", Family::Other, false, "SYS"),
         None
     );
+    // An isolated turn on another harness gets its own preset name and no
+    // Claude Code fields: acpmux refuses preset args and a system prompt on
+    // any harness except Claude Code, so a turn that swapped to an ACP harness
+    // (opencode) failed at session/new when it inherited Claude's preset.
+    let acp = turn_preset(&paths, &home, "opencode", Family::Other, true, "SYS").unwrap();
+    assert_eq!(acp.name, format!("optchat-chief-acp-{id}"));
+    assert!(acp.args.is_empty(), "another harness takes no preset args");
+    assert_eq!(acp.system_prompt, None, "and no preset system prompt");
+    assert!(acp.env.contains_key("ACPMUX_AGENT_TOOL_SERVERS"));
 }
 
 /// A plain `claude` turn signs in with the user's own Claude login. That
