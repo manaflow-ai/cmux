@@ -140,6 +140,10 @@ enum AgentChatGalleryFixtures {
     Don't change the pairing flow, and keep the relay as the last resort. Write down what you measured.
     """
 
+    /// A person's message with a log pasted in: past twenty lines it folds (`PromptFold`).
+    static let pastedLog = "Why does the reconnect take so long? Here's the link log from the last walk to the kitchen:\n\n"
+        + lines(60) { n in String(format: "09:%02d:%02d link: %@", 12 + n / 30, (n * 7) % 60, n % 5 == 0 ? "ICE checking (relay, wg, webrtc)" : "keepalive \(n) ok rtt=\(18 + n % 9) ms") }
+
     static let longAnswer = """
     ## What happens on a Wi-Fi handoff
 
@@ -363,6 +367,11 @@ enum AgentChatGalleryFixtures {
                   events: turn("t1", "Run the link tests and tell me what fails.", [say("All 31 link tests pass. Nothing fails.", "t1-m")])),
             .init(id: "user-long", group: g, title: "Long multi-paragraph prompt",
                   events: turn("t1", longPrompt, [say("I'll start with the dialer and measure before changing anything.", "t1-m")])),
+            .init(id: "user-pasted-log", group: g, title: "A pasted 60-line log: folded on 20 lines, Show more",
+                  events: turn("t1", pastedLog, [say("The reconnect waits out the 8 s ICE timeout before it tries WireGuard.", "t1-m")])),
+            .init(id: "user-pasted-log-open", group: g, title: "The pasted log opened: all of it, Show less",
+                  events: turn("t1", pastedLog, [say("The reconnect waits out the 8 s ICE timeout before it tries WireGuard.", "t1-m")]),
+                  open: [.prompts]),
             .init(id: "user-attachments", group: g, title: "Prompt with an image and a file attached",
                   events: turn("t1", "Here's the settings screen and the crash log. Why does it crash on Connect?", attachments: [image, file],
                                [say("The crash is in `LinkDialer.dial(_:)`: it force-unwraps the relay URL, which is nil when Settings has no relay.", "t1-m")])),
