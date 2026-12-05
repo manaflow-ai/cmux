@@ -341,6 +341,12 @@ public final class WorkspacePayloads: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 1) { [self] in pass() }
     }
 
+    /// One pass now, waited for, that takes every payload past the window whether or not it is
+    /// idle (the disk test reads them back and compares).
+    public func passNow() {
+        queue.sync { pass(idle: 0) }
+    }
+
     // MARK: Reading back
 
     /// The payload of `box` from disk, kept in memory from now. `ahead`: read before it was
@@ -451,7 +457,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
     /// One look at the holders (on `queue`): deletes the stored payloads nobody holds, then, with
     /// more payloads in memory than the window, writes and drops the ones used longest ago that
     /// are idle. Looks again a second later while there are still too many.
-    private func pass() {
+    private func pass(idle: UInt64 = WorkspacePayloads.idle) {
         let (boxes, dead, window) = registry.withLock { registry -> ([WorkspacePayloadBox], [UInt64], Int) in
             registry.passPending = false
             registry.window = Self.chosenWindow()
@@ -476,7 +482,7 @@ public final class WorkspacePayloads: @unchecked Sendable {
         guard held.count > window else { return measure() }
         held.sort { $0.used > $1.used }
         // A payload read after `now` was taken is in use, not idle.
-        let leaving = held[window...].filter { now > $0.used && now - $0.used >= Self.idle }
+        let leaving = held[window...].filter { now > $0.used && now - $0.used >= idle }
         let encoder = Self.encoder()
         var start = leaving.startIndex
         while start < leaving.endIndex, !diskFailed {

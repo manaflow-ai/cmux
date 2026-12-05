@@ -459,13 +459,18 @@ function drawCache(r) {
     + row("Next launch: the first screen", "rows read · ms on the main thread", `${fmt(r.firstScreenRows)} · ${fmt(r.firstScreenMs, 1)}`, r.firstScreenRows > 0 && r.firstScreenRows <= 80)
     + row("Next launch: the rest of the list", "rows · ms off the main thread", `${fmt(r.restRows)} · ${fmt(r.restMs, 1)}`)
     + row("Read back the same as saved", "rows that differ, are missing or are too many (0 passes)", fmt(r.rowsDiffering), r.rowsDiffering === 0)
+    + (r.contents ? row(`Contents of ${fmt(r.contents.workspaces)} workspaces sent out of memory`, "how many waited on disk only (0 with the window off) · ms to read them all back · microseconds each",
+                        `${fmt(r.contents.fromDisk)} · ${fmt(r.contents.readBackMs, 1)} · ${fmt(r.contents.readUs, 1)}`)
+                  + row("Contents read back the same", "workspaces whose tabs differ · tabs the disk did not give back (0 and 0 pass)",
+                        `${fmt(r.contents.differing)} · ${fmt(r.contents.lost)}`, r.contents.differing === 0 && r.contents.lost === 0) : "")
     + "</tbody></table>";
 }
 
 $("disk").addEventListener("click", async () => {
   if (demo) {
     drawCache({ rows: 5000, firstSaveMs: 310, megabytesOnDisk: 6.4, oneChangeRowsWritten: 1, oneChangeMs: 9.5, reorderRowsWritten: 0, reorderRowsMoved: 5000, reorderMs: 41,
-                firstScreenRows: 46, firstScreenMs: 3.1, restRows: 4990, restMs: 180, rowsDiffering: 0 });
+                firstScreenRows: 46, firstScreenMs: 3.1, restRows: 4990, restMs: 180, rowsDiffering: 0,
+                contents: { workspaces: 3000, fromDisk: 2000, readBackMs: 240, readUs: 120, differing: 0, lost: 0 } });
     drawDisk([
       { kind: "sqlite", rows: 10000, bytesPerRow: 1290, writeAllMs: 96, readMedianUs: 11, readP95Us: 19, readSlowestUs: 140, rewriteUsPerRow: 14, rewriteSlowestBatchMs: 1.8, megabytesOnDisk: 15.9 },
       { kind: "file", rows: 10000, bytesPerRow: 1290, writeAllMs: 14, readMedianUs: 6, readP95Us: 11, readSlowestUs: 95, rewriteUsPerRow: 2, rewriteSlowestBatchMs: 31, megabytesOnDisk: 13.1 },

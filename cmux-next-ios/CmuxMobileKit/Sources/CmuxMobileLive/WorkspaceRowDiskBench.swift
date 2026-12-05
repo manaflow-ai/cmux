@@ -49,6 +49,53 @@ public enum WorkspaceRowDiskBench {
         public var restMs: Double
         /// Rows that came back different from what was saved, missing, or too many (0 is the pass).
         public var rowsDiffering: Int
+        /// Workspace contents written out and read back (`contents`).
+        public var contents: ContentsResult?
+    }
+
+    /// Workspaces whose tabs were made to leave memory (`WorkspacePayloads`) and were then read
+    /// back and compared with what they were made from.
+    public struct ContentsResult: Codable, Sendable, Equatable {
+        public var workspaces: Int
+        /// How many had their tabs on disk only when they were read (0 with the window off).
+        public var fromDisk: Int
+        /// Reading all of them back, and one of them (microseconds).
+        public var readBackMs: Double
+        public var readUs: Double
+        /// Workspaces whose tabs came back different (0 is the pass), and tabs the disk did not give back.
+        public var differing: Int
+        public var lost: Int
+    }
+
+    /// `count` workspaces of four tabs, taken out of memory and read back, off the caller's thread.
+    public static func contents(workspaces count: Int = 3_000) async -> ContentsResult {
+        let count = max(100, min(count, 20_000))
+        return await Task.detached(priority: .userInitiated) {
+            let stamp = UUID().uuidString.prefix(8)
+            func clock() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+            let expected: [[WorkspaceTab]] = (0..<count).map { index in
+                (0..<4).map { tab in
+                    WorkspaceTab(id: "disk-test-\(stamp)-\(index)-\(tab)", kind: tab % 2 == 0 ? .agent : .terminal,
+                                 title: "codex: fix the flaky reconnect test \(index)", subtitle: "~/Development/project-\(index % 40)",
+                                 harness: tab % 2 == 0 ? "codex" : nil)
+                }
+            }
+            let held = expected.enumerated().map { index, tabs in
+                Workspace(id: "disk-test-\(stamp)-\(index)", macID: "disk-test-mac", title: "Workspace \(index)", directory: "", tabs: tabs, lastActivityAt: Date())
+            }
+            let payloads = WorkspacePayloads.shared
+            payloads.passNow()
+            let before = payloads.stats
+            let fromDisk = held.reduce(0) { $0 + ($1.contentsInMemory ? 0 : 1) }
+            let began = clock()
+            var differing = 0
+            for (index, workspace) in held.enumerated() where workspace.tabs != expected[index] { differing += 1 }
+            let took = clock() - began
+            let after = payloads.stats
+            return ContentsResult(workspaces: count, fromDisk: fromDisk, readBackMs: (Double(took) / 100_000).rounded() / 10,
+                                  readUs: fromDisk > 0 ? (Double(took) / Double(fromDisk) / 100).rounded() / 10 : 0,
+                                  differing: differing, lost: after.lost - before.lost)
+        }.value
     }
 
     /// The launch cache's round trip with `rows` workspaces of four tabs, off the caller's thread.
@@ -127,7 +174,7 @@ public enum WorkspaceRowDiskBench {
                            oneChangeRowsWritten: one.written, oneChangeMs: one.ms,
                            reorderRowsWritten: reorder.written, reorderRowsMoved: reorder.moved, reorderMs: reorder.ms,
                            firstScreenRows: firstScreen.count, firstScreenMs: firstScreenMs,
-                           restRows: loaded.count, restMs: restMs, rowsDiffering: differing)
+                           restRows: loaded.count, restMs: restMs, rowsDiffering: differing, contents: nil)
     }
 
     /// One workspace of two panes and four tabs as the Mac sends it, about 1.3 kB of JSON.
