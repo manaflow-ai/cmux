@@ -96,7 +96,7 @@ import { useChipPick } from "../lastPick";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
-import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
+import { expandHome, listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
@@ -413,6 +413,12 @@ type Props = NewTabScreenActions & {
   /// returns and shows the failure with Retry, as for a start failing while shown (App.tsx `startLeftNewTab`).
   startFailure?: Omit<NewTabStartFailure, "retry">;
 };
+
+/// A folder as the person picked or typed it, as the path every start names: `~/…` under `home` (this Mac's, when
+/// the page knows it), anything else as it is.
+export function pickedFolderPath(cwd: string, home: string | undefined): string {
+  return cwd.startsWith("~/") ? expandHome(cwd, home) : cwd;
+}
 
 /// `/`, `/Users`, a home folder: never a chat's start folder (AgentPaneStartFolders drops them).
 function homeOrAbove(cwd: string | undefined): boolean {
@@ -1151,7 +1157,7 @@ export function NewTabScreen(props: Props) {
       : inText;
     const sentAttachments = sent.attachments;
     // Only a verdict that already says signed out holds the prompt. A running check never does (Leo
-    // 2026-10-30: "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN
+    // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
     if (authBlocksSend(targetAuth)) {
@@ -2357,11 +2363,16 @@ export function NewTabScreen(props: Props) {
     if (props.startsRemote || (snapshot.origin !== undefined && snapshot.origin !== "local")) return;
     if (!githubFolderRepo(cwd)) rememberStartedProject(cwd, callNative);
   };
-  const pickProjectByPerson = (cwd?: string) => {
+  const pickProjectByPerson = (typedCwd?: string) => {
+    const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     pickProject(cwd);
     if (cwd) rememberPick(cwd);
   };
-  const pickProject = (cwd?: string, repository?: string) => {
+  const pickProject = (typedCwd?: string, repository?: string) => {
+    // A typed `~/…` (the folder menu's "Use ~/…" row) is the folder under this Mac's home: This Mac's start has
+    // the host expand it, but a Cloud start names only an absolute path (sourcePickerModel.ts cloudV2ChipFolder),
+    // so the chip read the folder and the Cloud chat started in none.
+    const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     placePicked.current = true;
     setLocalGitHubPick(cwd && repository ? { cwd, name: repository } : undefined);
     // A folder here moves the chat off another machine onto This Mac, for the next new chat too.
@@ -2622,6 +2633,9 @@ export function NewTabScreen(props: Props) {
   const folderStrip = (
     <div className="nt-location" data-project-pending={projectPending || undefined} onPointerDownCapture={touch}>
       <ComposerContext
+        // As the chat composer says it (Composer.tsx): without it the New Tab page's strip never listed Cloud v2's
+        // machines under Add project ("None yet") and never read their list for a Cloud draft.
+        cloudV2={cloudV2On(snapshot.catalog)}
         summary={{
           ...chipSnapshot.summary,
           sessionId: chipSnapshot.summary?.sessionId ?? "",
@@ -2906,7 +2920,7 @@ export function NewTabScreen(props: Props) {
         ) : (
           starting !== undefined && (
             // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
-            // "then the stupid ass layout shift"). Send's spinner shows the start.
+            // "then the stupid bad layout shift"). Send's spinner shows the start.
             <output className="acpmux-hidden-label">
               {t("switch.starting", {
                 agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,

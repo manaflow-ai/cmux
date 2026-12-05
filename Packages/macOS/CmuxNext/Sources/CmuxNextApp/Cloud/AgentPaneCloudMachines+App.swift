@@ -37,8 +37,9 @@ extension AgentPaneCloudMachines {
         }
         // Whatever status the App last saw (it lags the platform's): `decide::prewarm`, AgentPaneCloudTypingPrewarm.
         let typing = AgentPaneCloudTypingPrewarm(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
-            resume: { [weak services] id in try await services?.cloud.resumeMachine(id, origin: .script) },
-            start: { [weak services] id in guard let cloud = services?.cloud else { return }; try await CloudMachinePower.run("cloud.machine.start", machine: id, origin: .script, ops: cloud.appOps) }))
+            // Cloud v1 is off: Cloud is cloud-ts (2026-12-04). Typing in a draft wakes no v1 machine.
+            resume: { [weak services] id in if CloudService.cloudV1Off { return }; try await services?.cloud.resumeMachine(id, origin: .script) },
+            start: { [weak services] id in guard !CloudService.cloudV1Off, let cloud = services?.cloud else { return }; try await CloudMachinePower.run("cloud.machine.start", machine: id, origin: .script, ops: cloud.appOps) }))
         let wake = AgentPaneCloudWakeOnIntent(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
             resume: { id in await typing.start(id) }, pause: { [weak services] id in try? await services?.cloud.pauseMachine(id) }))
         wakeHint = { id, signal, version in await wake.hint(machine: id, signal: signal, version: version) }

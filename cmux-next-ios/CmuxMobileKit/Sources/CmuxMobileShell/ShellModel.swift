@@ -92,11 +92,13 @@ final class ShellModel {
         }
     }
     /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
-    /// by ``present(workspace:)`` when it shows a workspace over a page, so that page is built
-    /// again in place.
-    private(set) var workspacePage = 0
+    /// when code shows a workspace over a page (`navigate`'s `.workspaces` step), so that page is
+    /// built again in place.
+    var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
+    /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
+    @ObservationIgnored let navigator = ShellNavigator()
 
     var toast: CmuxMobileToast?
     var editingTeam: Team? { didSet { updateTerminalsCovered() } }
@@ -209,6 +211,13 @@ final class ShellModel {
         // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
         mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
+        // `CMUX_MOBILE_DEMO_MAC_CATALOG` (a real Mac's `_acpmux/harnesses` and `_acpmux/models`):
+        // mock chats and pickers offer that Mac's agents and models (MockMacCatalog).
+        if mockMode, let catalog = MockMacCatalog.catalog() { MockMacCatalog.install(catalog, on: mock) }
+        // `CMUX_MOBILE_MOCK_FORK_FAIL=<words>`: the next Fork Conversation is refused in those words.
+        // The environment, not a launch argument: the arguments' defaults domain parses a value as
+        // a property list, so an apostrophe in a refusal arrived as "cant\ copy\ it" (2026-12-05).
+        mock.failNextFork = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_FORK_FAIL"]
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
         if mockMode {
@@ -256,6 +265,23 @@ final class ShellModel {
             mock.failNext = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
             mock.failNextForPerson = true
         }
+        // Mock mode: each Mac says what it says about its folders in `version` (Settings > Folders on
+        // Macs reads it), as `-cmux-mobile-folders-off|older` set the mock Macs' side (MockMacFolders.swift).
+        if mockMode {
+            let folders: Set<String> = switch mock.folderHost.support {
+            case .serves: [MacFolderSupport.capability, MacFolderSupport.switchCapability]
+            case .switchedOff: [MacFolderSupport.switchCapability]
+            case .older: []
+            }
+            for mac in AppStore.mock().teams.flatMap(\.macs) { store.macCapabilities[mac.id, default: []].formUnion(folders) }
+        }
+        // `-cmux-mobile-lose-next-create`: the next workspace's link drops before the Mac answers
+        // and doesn't come back in time, as a live keyed create ends (its toast offers Retry);
+        // `-cmux-mobile-busy-next-create`: the Mac was busy; `-cmux-mobile-unreachable-next-create`:
+        // no link to the Mac came in the creation's wait.
+        if CommandLine.arguments.contains("-cmux-mobile-lose-next-create") { mock.failNextKind = .lostConnection }
+        if CommandLine.arguments.contains("-cmux-mobile-busy-next-create") { mock.failNextKind = .macBusy }
+        if CommandLine.arguments.contains("-cmux-mobile-unreachable-next-create") { mock.failNextKind = .notConnected }
         // `-cmux-mobile-task-delivery not-sent|uncertain|refused`: the next task doesn't reach its agent.
         switch UserDefaults.standard.string(forKey: "cmux-mobile-task-delivery") {
         case "not-sent": mock.taskFailure = .notSent("Not connected to the Mac")
@@ -308,6 +334,11 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        #if DEBUG
+        // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
+        // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.
+        if mockMode { MacFolderDemo.startIfRequested(creator.folders) }
+        #endif
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in
@@ -409,24 +440,9 @@ final class ShellModel {
     }
 
     /// Shows `workspace` in place of the one on screen (the Chats list's Open in New Workspace).
+    /// A page on screen is replaced in place and built again (`route(toWorkspace:)`).
     func show(workspace: Workspace) {
-        present(workspace: workspace)
-    }
-
-    /// Shows `workspace`'s page on Workspaces, on the tab its open asked for (a link, a tapped
-    /// notification, a Feed event, Open in New Workspace, a new task): one change of the path.
-    /// A page that is up is replaced in place and built again (`workspacePage`): the destination
-    /// keeps its screen state at the same place in the path, so without a new identity the same
-    /// workspace stayed on its old tab and another one kept the old workspace's tabs.
-    ///
-    /// Never empty the path and push the page on the next turn: that push landed during the pop's
-    /// transition, and the stack kept an empty page under UIKit's Back while the path stayed
-    /// empty (t13 L1, 2026-12-05: a link from a terminal page left a black page that never filled
-    /// in; WorkspaceOverPageTests, LinkOverOpenWorkspaceUITests).
-    func present(workspace: Workspace) {
-        tab = .workspaces
-        if !workspacesPath.isEmpty { workspacePage &+= 1 }
-        workspacesPath = [workspace]
+        route(toWorkspace: workspace)
     }
 
     /// New Agent Chat from Shortcuts, Siri or Spotlight (``AgentChatLauncher``): as the
@@ -474,10 +490,9 @@ final class ShellModel {
             toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That workspace is no longer open")
             return
         }
-        store.requestOpen(tabID: item.tabID, in: workspace.id)
         store.markSeen(workspace.id)
-        // Its page may be up already, on the tab it had: built again on this tab.
-        present(workspace: workspace)
+        // Its page already up selects the tab in place (ShellModel+NotificationRoute.swift).
+        showWorkspacePage(workspace, tabID: item.tabID)
         if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
             live.select(macID: workspace.macID)
         }
@@ -515,6 +530,8 @@ final class ShellModel {
             // Tab ids repeat across Macs: every call names the tab's Mac, and
             // its session uses that Mac's link only.
             terminalTabs.reconnect = { [weak live] macID in live?.retry(macID: macID) }
+            // A chat's connection toast takes the same Retry (AgentChatStore.reconnect).
+            AgentSessionDirectory.shared.reconnect = { [weak live] macID in live?.retry(macID: macID) }
             terminalTabs.sessionProvider = { [weak live] tab, macID in
                 live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID)
             }
@@ -575,16 +592,34 @@ final class ShellModel {
             }
             // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
             NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
+            // A Mac's sign-in for a page that opens here (`site-data`), asked only after the person
+            // allowed it (the page's alert, or Always Allow for that Mac in Settings → Browser).
+            NativeBrowserTabs.shared.siteData = { macID, tab, url, trigger in
+                await StreamedBrowserDirectory.shared.siteData(macID: macID, tab: tab, url: url, trigger: trigger.rawValue)
+            }
+            NativeBrowserTabs.shared.macHandsSiteData = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macHasSiteDataSwitch = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataSwitchCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macName = { [store] macID in
+                store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac")
+            }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
             NativeBrowserTabs.shared.readMacHTML = nil
+            NativeBrowserTabs.shared.siteData = nil
+            NativeBrowserTabs.shared.macHandsSiteData = { _ in false }
+            NativeBrowserTabs.shared.macHasSiteDataSwitch = { _ in false }
             ChiefComputer.shared.source = nil
             FeedRouting.shared.clearAllNotifications = nil
             FeedRouting.shared.markAllNotificationsRead = nil
             FeedRouting.shared.replyToTerminal = nil
             terminalTabs.reconnect = nil
+            AgentSessionDirectory.shared.reconnect = nil
             terminalTabs.sessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
@@ -640,6 +675,11 @@ final class ShellModel {
         if let index = workspacesPath.firstIndex(where: { $0.macID == macID }) {
             workspacesPath.removeSubrange(index...)
         }
+        // Its pages' web data on this iPhone (the sign-ins it handed over) and its choice go with it.
+        // task-owner: one removal per removed Mac; nothing waits on it
+        Task { await MacSignIns.shared.forget(macID: macID) }
+        // Its Folders on Macs choice too: a Mac paired again asks again.
+        MacFolderAccess.shared.forget(macID: macID)
     }
 
     /// Opens a tapped notification: Chief's reply on Home, an agent's event in
@@ -669,15 +709,28 @@ final class ShellModel {
             workspacesPath.removeSubrange(index...)
         }
         let mac = store.teams.flatMap(\.macs).first { $0.id == placeholder.macID }?.name ?? "the Mac"
-        let text = switch creator.refusedTaskPlace(placeholder.id) {
-        case .composer: "Couldn't start the task on \(mac). It's back in New Task."
-        case .drafts: "Couldn't start the task on \(mac). It's saved in Drafts."
-        case .mayHaveStarted: "The task may have started on \(mac). Check its workspaces before starting it again."
-        case nil: "Couldn't create a workspace on \(mac)"
-        }
-        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+        // Why, in plain words (WorkspaceCreationNotice), and Retry when a second try can work
+        // and can't make a second workspace.
+        let notice = creator.failureNotice(placeholder.id, macName: mac)
+            ?? WorkspaceCreationNotice(title: WorkspaceCreationNotice.failedTitle(mac: mac))
+        // retry-prompt-ok: the create already sent itself again for up to a minute; a Retry makes a workspace and
+        // starts a chat on the Mac, which the person may no longer want, so it is theirs to choose.
+        let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
+            self?.retryWorkspaceCreation(placeholder.id)
+        } : nil
+        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: notice.title, detail: notice.detail, action: retry)
         theme.haptics.error()
         shellLog.error("new workspace on \(mac, privacy: .public) refused: \(message, privacy: .public)")
+    }
+
+    /// Retry from a failed new workspace's toast: the same creation again (its keys too, so the
+    /// Mac answers with the workspace a first try made), its row back and opened.
+    private func retryWorkspaceCreation(_ placeholderID: String) {
+        guard let placeholder = creator.retry(placeholderID) else {
+            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: WorkspaceCreationNotice.retryUnavailable)
+            return
+        }
+        show(workspace: placeholder)
     }
 
     /// New Task's workspace stands but its task didn't get to the agent. Never sent: the task,
@@ -757,8 +810,7 @@ final class ShellModel {
             // The saved tab, never the Needs-you jump to a waiting agent
             // (that is for a user's tap, `WorkspacesList.openWorkspace`).
             if let tabID { store.requestOpen(tabID: tabID, in: workspaceID) }
-            tab = .workspaces
-            workspacesPath = [workspace]
+            route(toWorkspace: workspace)
             // Its tabs come from its Mac: link it, as a tap on the row does.
             if let live, store.teams.flatMap(\.macs).contains(where: { $0.id == workspace.macID && $0.isOnline }) {
                 live.select(macID: workspace.macID)
@@ -964,13 +1016,11 @@ final class ShellModel {
     /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
     private func openChiefComposer(with text: String) {
         ChiefSources.shared.mac.carryComposerText(text, focused: true)
-        tab = .home
-        homePath = NavigationPath(chiefConversation: nil)
+        navigate([.tab(.home), .home(NavigationPath(chiefConversation: nil))])
     }
 
     func openChiefCallSettings() {
-        tab = .settings
-        settingsPath = [.chiefCalls]
+        navigate([.tab(.settings), .settings([.chiefCalls])])
     }
 
     func invite(to team: Team) {

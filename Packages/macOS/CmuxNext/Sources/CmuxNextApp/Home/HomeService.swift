@@ -261,9 +261,12 @@ final class HomeService {
                 guard let self, let connection else { continue }
                 ensureHomeWorkspace(connection)
                 // The Chief's daemon link names this connection's socket, known only once it is up.
-                if homeWasOpened { publishAppLinks() }
+                // Before Home opens, links no running app holds are taken too (the Chief's agents
+                // outlive the app that published them).
+                if homeWasOpened { publishAppLinks() } else { claimUnclaimedAppLinks() }
             }
         }
+        observeActivation()
         observeChiefEngine()
         observeChiefTeleport()
         observeFeedRows()
