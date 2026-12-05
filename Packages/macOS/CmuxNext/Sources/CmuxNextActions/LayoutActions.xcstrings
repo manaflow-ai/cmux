@@ -10141,127 +10141,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scroll to Bottom"
+            "value": "Scroll Terminal to Bottom"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "末尾までスクロール"
+            "value": "ターミナルを末尾までスクロール"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "التمرير إلى الأسفل"
+            "value": "تمرير الطرفية إلى الأسفل"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pomakni na dno"
+            "value": "Pomakni terminal na dno"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rul til bunden"
+            "value": "Rul terminalen til bunden"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zum Ende scrollen"
+            "value": "Terminal zum Ende scrollen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desplazar al final"
+            "value": "Desplazar el terminal al final"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Défiler jusqu’en bas"
+            "value": "Faire défiler le terminal jusqu’en bas"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Scorri fino in fondo"
+            "value": "Scorri il terminale fino in fondo"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "រំកិលទៅខាងក្រោមបំផុត"
+            "value": "រំកិលទែមីណាល់ទៅខាងក្រោមបំផុត"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "맨 아래로 스크롤"
+            "value": "터미널 맨 아래로 스크롤"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rull til bunnen"
+            "value": "Rull terminalen til bunnen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Przewiń na dół"
+            "value": "Przewiń terminal na dół"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rolar até o Fim"
+            "value": "Rolar o Terminal até o Fim"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутить в конец"
+            "value": "Прокрутить терминал в конец"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เลื่อนไปล่างสุด"
+            "value": "เลื่อนเทอร์มินัลไปล่างสุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "En Alta Kaydır"
+            "value": "Terminali En Alta Kaydır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутити до кінця"
+            "value": "Прокрутити термінал до кінця"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cuộn xuống cuối"
+            "value": "Cuộn terminal xuống cuối"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滚动到底部"
+            "value": "将终端滚动到底部"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "捲動至底部"
+            "value": "將終端機捲動至底部"
           }
         }
       }
@@ -10403,127 +10403,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scroll to Top"
+            "value": "Scroll Terminal to Top"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先頭までスクロール"
+            "value": "ターミナルを先頭までスクロール"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "التمرير إلى الأعلى"
+            "value": "تمرير الطرفية إلى الأعلى"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pomakni na vrh"
+            "value": "Pomakni terminal na vrh"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rul til toppen"
+            "value": "Rul terminalen til toppen"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zum Anfang scrollen"
+            "value": "Terminal zum Anfang scrollen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desplazar al principio"
+            "value": "Desplazar el terminal al principio"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Défiler jusqu’en haut"
+            "value": "Faire défiler le terminal jusqu’en haut"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Scorri fino in cima"
+            "value": "Scorri il terminale fino in cima"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "រំកិលទៅខាងលើបំផុត"
+            "value": "រំកិលទែមីណាល់ទៅខាងលើបំផុត"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "맨 위로 스크롤"
+            "value": "터미널 맨 위로 스크롤"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rull til toppen"
+            "value": "Rull terminalen til toppen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Przewiń na górę"
+            "value": "Przewiń terminal na górę"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rolar até o Início"
+            "value": "Rolar o Terminal até o Início"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутить в начало"
+            "value": "Прокрутить терминал в начало"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เลื่อนไปบนสุด"
+            "value": "เลื่อนเทอร์มินัลไปบนสุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "En Üste Kaydır"
+            "value": "Terminali En Üste Kaydır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутити до початку"
+            "value": "Прокрутити термінал до початку"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cuộn lên đầu"
+            "value": "Cuộn terminal lên đầu"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滚动到顶部"
+            "value": "将终端滚动到顶部"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "捲動至頂部"
+            "value": "將終端機捲動至頂部"
           }
         }
       }

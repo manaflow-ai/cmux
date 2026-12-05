@@ -456,7 +456,7 @@ pub static ACTIONS: &[Action] = &[
         category: "pane",
         symbol: "square.grid.2x2",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("pane", "create", -160).style("submenu").folder("new")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("pane", "create", -160).style("submenu").folder("new")], ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "action new-new-tab-page",
         ..Action::DEFAULT

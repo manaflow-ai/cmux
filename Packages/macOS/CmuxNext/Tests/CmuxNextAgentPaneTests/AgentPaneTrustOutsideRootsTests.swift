@@ -68,13 +68,18 @@ struct AgentPaneTrustOutsideRootsTests {
         let transport = AgentPaneTransport()
         transport.deliver = { event, done in inbox.deliver(event.frames); done() }
         transport.roots = { [root] }
+        // The question names the pane's own chat: a trust frame that names a session outside the pane's is
+        // refused (`transport.session_not_in_pane`, policy.json `optionally_session_scoped`).
+        transport.sessions.add("chat-1")
         let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
         defer { transport.close(connection: id) }
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
         _ = await inbox.frame(containing: #""id":0"#)
 
         // The read needs no gesture and no root.
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 1, cwd: outside)]) == nil)
+        let read = try Self.trust(id: 1, cwd: outside)
+        let readSent = await transport.send(connection: id, frames: [read])
+        #expect(readSent == nil)
         _ = await inbox.frame(containing: #""id":1"#)
         #expect(transport.addedRoots.isEmpty, "a read made its folder a root")
 
@@ -84,7 +89,9 @@ struct AgentPaneTrustOutsideRootsTests {
 
         // One click: the folder becomes a root and the answer reaches acpmux.
         transport.gestures.record(click: true)
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 3, cwd: outside, level: "trusted")]) == nil)
+        let save = try Self.trust(id: 3, cwd: outside, level: "trusted")
+        let saveSent = await transport.send(connection: id, frames: [save])
+        #expect(saveSent == nil)
         _ = await inbox.frame(containing: #""id":3"#)
         let forwarded = try #require(server.peers.first?.frames.last(where: { $0.contains("acp.trust.set") }))
         #expect(Self.params(forwarded)?["cwd"] as? String == outside)

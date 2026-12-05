@@ -36,17 +36,23 @@ struct UndoLayoutClosesPanesTests {
         }
     }
 
-    /// Splits the focused pane and waits for the daemon's pane to show and take the focus.
+    /// Splits the focused pane into a terminal and waits for the daemon's pane to show and take the focus. The test
+    /// app starts on a New Tab page, where a person's split opens another page (`NewTabPage.splitsToPage`), which runs
+    /// no program: the split asks for a terminal, as the chat header's Terminal does.
     private static func split(_ services: AppServices) async throws -> (WorkspaceContentController, LayoutPaneID) {
         _ = try await NewTabOpenFramesTests.focusedPane(services)
         let controller = try #require(services.windows.active)
         let content = try #require(controller.workspaceContent)
         let before = Set(content.panes.keys)
-        #expect(services.registry.perform("splitRight", invocation: ActionInvocation(origin: .user)))
+        var terminal = ActionInvocation(origin: .user)
+        terminal.opensTerminal = true
+        #expect(services.registry.perform("splitRight", invocation: terminal))
         try await PinnedPageTests.until({
-            content.panes.first { !before.contains($0.key) }.map { !$0.value.pane.tabs.isEmpty
-                && $0.value.pane.handle.rawValue < ProvisionalPane.firstHandle } ?? false
-        }, report: { "the split never showed the daemon's pane" })
+            content.panes.first { !before.contains($0.key) }.map { pane in
+                pane.value.pane.handle.rawValue < ProvisionalPane.firstHandle
+                    && pane.value.pane.tabs.contains { $0.kind == .pty && !ProvisionalTab.isProvisional(surface: $0.surface) }
+            } ?? false
+        }, report: { "the split never showed the daemon's terminal pane" })
         return (content, try #require(content.panes.keys.first { !before.contains($0) }))
     }
 

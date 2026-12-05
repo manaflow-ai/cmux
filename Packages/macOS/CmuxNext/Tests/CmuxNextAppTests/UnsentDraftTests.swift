@@ -178,10 +178,10 @@ struct UnsentDraftTests {
         relaunched.windowOfTab = { key, _ in key == "tab-5" ? "window-2" : "window-1" }
         relaunched.wire(page) { "tab-3" }
         #expect(page.newTabForPage == nil, "only a New Tab page gets it")
-        // A New Tab page its host gave none (a workspace's first page, a restored one) reads its window's.
+        // A New Tab page takes no agent-chat state, the window's leftover included (#68054).
         let first = AgentPaneModel(host: MockAgentPaneHost(), newTab: AgentPaneNewTab(kind: .agent))
         relaunched.wire(first) { "tab-4" }
-        #expect(first.newTabForPage?.draft == "held prompt\n\ntyped here\n\nsecond")
+        #expect(first.newTabForPage?.draft == nil, "a New Tab page read its window's leftover")
         _ = await page.respond(to: Self.request("chat.leftoverTaken", ["text": "held prompt\n\ntyped here"]))
         #expect(relaunched.leftover(inWindow: "window-1") == "second")
         _ = await page.respond(to: Self.request("chat.leftoverTaken", ["text": "second"]))

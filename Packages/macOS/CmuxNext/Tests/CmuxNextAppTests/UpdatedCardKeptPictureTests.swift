@@ -25,13 +25,18 @@ struct UpdatedCardKeptPictureTests {
         }
     }
 
+    /// Every page the host asks for, by kind: the card's own (`.updated`) and its changes' popover
+    /// (`.updatedNotes`), which the host makes after the card's, so the last page made is not the card's.
     final class FakeSurfaces: SidebarUpdateSurfaces {
-        var islands: [FakeIsland] = []
+        var islands: [(kind: SidebarUpdateSurfaceKind, island: FakeIsland)] = []
         func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland {
             let island = FakeIsland()
-            islands.append(island)
+            islands.append((kind, island))
             return island
         }
+
+        /// The card's own page.
+        var card: FakeIsland? { islands.last { $0.kind == .updated }?.island }
     }
 
     static let card = SidebarUpdatedCard(title: "Updated to 1.0.0", whatsNewTitle: "See What's New", dismissLabel: "Close")
@@ -49,6 +54,10 @@ struct UpdatedCardKeptPictureTests {
 
     static func host(_ defaults: UserDefaults) -> (SidebarUpdatedCardHost, FakeSurfaces) {
         _ = NSApplication.shared
+        // The card's first height is the one remembered in the process's defaults, which other suites of this
+        // target write: with none, it is the host's own (``size``), the size the kept picture is of.
+        UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightKey)
+        UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightsKey)
         let host = SidebarUpdatedCardHost(frame: NSRect(origin: .zero, size: size))
         host.pictures = SidebarUpdatedCardPicture(defaults: defaults)
         host.anchor = .bottom
@@ -85,7 +94,7 @@ struct UpdatedCardKeptPictureTests {
         #expect(host.pictureLayer.contents != nil)
         #expect(host.pictureLayer.frame.size == Self.size)
         let first = Self.drawn(host)
-        let island = try #require(surfaces.islands.last)
+        let island = try #require(surfaces.card)
         #expect(island.view.alphaValue == 1, "the page's view is drawn from the first frame, under no later show")
 
         island.report(height: Self.size.height)
@@ -107,7 +116,7 @@ struct UpdatedCardKeptPictureTests {
         host.pictures.save(try Self.picture(Self.size), for: other)
         host.layout()
         #expect(!host.showsPicture)
-        #expect(try #require(surfaces.islands.last).view.alphaValue == 0)
+        #expect(try #require(surfaces.card).view.alphaValue == 0)
     }
 
     @Test func onlyAPictureWithClearCornersIsKept() throws {

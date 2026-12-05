@@ -112,7 +112,7 @@ pub static ACTIONS: &[Action] = &[
         description: Some("Shows the machine's screen from its sidebar header's menu, as the header's View screen button does: a Cloud machine's desktop (cloudOpenDesktop), or a Mac's shared screen in a Screen Sharing tab. Offered only on a header that shows View screen: a Cloud machine, or a Mac with an online screen device; a Linux or unidentified SSH machine has none. The palette and CLI reach the same screens through cloud open-desktop and Screen Sharing."),
         keywords: &["machine", "screen", "screen sharing", "screen share", "view", "remote desktop", "vnc", "desktop", "display"],
         category: "remote",
-        symbol: "display",
+        symbol: "eye",
         surfaces: CONTEXT_MENU,
         surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("machineSection", "connection", 151)], ..SurfacePlan::DEFAULT },
         targets: &["machine"],

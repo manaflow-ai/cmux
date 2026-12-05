@@ -48,21 +48,27 @@ await requireBrowserLane("gallery-agent-pane-entries.test.ts", async () => {
    * target's on-screen point, as in the gallery matrix, instead of the stage's synthetic DOM events.
    */
   const trustedGalleryInput = (page: Page) =>
-    page.exposeFunction("cmuxGalleryInput", async (action: { kind: string; x?: number; y?: number; text?: string }) => {
-      const { kind, x = 0, y = 0, text = "" } = action;
-      if (kind === "click") await page.mouse.click(x, y);
-      else if (kind === "hover" || kind === "move") await page.mouse.move(x, y);
-      else if (kind === "down") {
-        await page.mouse.move(x, y);
-        await page.mouse.down();
-      } else if (kind === "up") {
-        await page.mouse.move(x, y);
-        await page.mouse.up();
-      } else if (kind === "contextmenu") await page.mouse.click(x, y, { button: "right" });
-      else if (kind === "press") await page.keyboard.press(text);
-      else if (kind === "type") await page.keyboard.type(text);
-      else throw new Error(`gallery-agent-pane-entries: no trusted ${kind}`);
-    });
+    page.exposeFunction(
+      "cmuxGalleryInput",
+      async (action: { kind: string; x?: number; y?: number; text?: string; width?: number }) => {
+        const { kind, x = 0, y = 0, text = "" } = action;
+        if (kind === "click") await page.mouse.click(x, y);
+        else if (kind === "hover" || kind === "move") await page.mouse.move(x, y);
+        else if (kind === "down") {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+        } else if (kind === "up") {
+          await page.mouse.move(x, y);
+          await page.mouse.up();
+        } else if (kind === "contextmenu") await page.mouse.click(x, y, { button: "right" });
+        else if (kind === "press") await page.keyboard.press(text);
+        else if (kind === "type") await page.keyboard.type(text);
+        // A play's ctx.resize (the quiet row at a width, #67632): the viewport, as the matrix runner does.
+        else if (kind === "resize")
+          await page.setViewportSize({ width: Math.round(action.width ?? 0), height: page.viewportSize()!.height });
+        else throw new Error(`gallery-agent-pane-entries: no trusted ${kind}`);
+      },
+    );
 
   const count = (page: Page, selector: string) => page.locator(selector).count();
   const has = (selector: string) => async (page: Page) => (await count(page, selector)) > 0;
