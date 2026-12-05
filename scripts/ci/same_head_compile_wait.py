@@ -8,10 +8,10 @@ the push run had saved one, missed, and compiled the same crates a second time: 
 landing tier's next job, waited behind the second compile (the head landable at 41 min instead of about 22).
 
 So before the job keys and looks up its result, this finds the same job of an OLDER run on the same head that is
-still running and waits for it to finish (bounded). The lookup after it then finds that run's green result (or the
-job compiles, as before, when it failed, was cancelled or the wait ran out). Only an older run is waited for, so two
-runs never wait on each other. Exits 0 always: any read that fails is no wait. pr_router.py's same-head rule (and
-same_head_job.py) keep a job off only after an earlier run at the head FINISHED green; this is the in-flight case.
+still producing a result and waits for it to publish (bounded). Stop when the compile fails or the receipt
+step finishes, even while the job is still cleaning up. The lookup after the wait verifies the result's key
+and compiles on a miss. Only older runs are eligible, so two runs never wait on each other. A failed read is
+no wait. The completed-job checks in pr_router.py and same_head_job.py reuse earlier green runs at the head.
 
     same_head_compile_wait.py --repo OWNER/NAME --sha HEAD_SHA --run-id RUN_ID [--job-suffix NAME]
                               [--max-wait SECONDS] [--interval SECONDS]
@@ -36,6 +36,11 @@ import gh_http  # noqa: E402
 
 JOB = "compile (changed cmux-tui crates)"
 API = "https://api.github.com"
+COMPILE_STEPS = {
+    "Compile the changed cmux-tui crates and their dependents",
+    "Finish the compile at -j1 after a memory kill",
+}
+LAST_RECEIPT_STEP = "Record this compile's inputs as green"
 
 
 def read(path: str) -> dict | None:
@@ -53,8 +58,26 @@ def read(path: str) -> dict | None:
     return json.loads(body)
 
 
+def producer_stop(job: dict | None) -> str:
+    """A reason this job has no compile result left to wait for, or an empty string."""
+    if job is None:
+        return "unread"
+    if job.get("status") == "completed":
+        return job.get("conclusion") or "completed"
+    for step in job.get("steps") or []:
+        name = step.get("name")
+        if step.get("status") != "completed":
+            continue
+        conclusion = step.get("conclusion")
+        if name in COMPILE_STEPS and conclusion in {"failure", "cancelled", "timed_out"}:
+            return f"compile {conclusion}"
+        if name == LAST_RECEIPT_STEP:
+            return f"receipt step {conclusion or 'completed'}"
+    return ""
+
+
 def in_flight(repo: str, sha: str, run_id: int, suffix: str, get: Callable[[str], dict | None] = read) -> list[dict]:
-    """The running jobs named ...SUFFIX of OLDER in-progress pull_request runs on SHA."""
+    """The older in-progress pull_request jobs on SHA that can still publish a compile result."""
     found = []
     runs = get(f"/repos/{repo}/actions/runs?head_sha={sha}&status=in_progress&per_page=100") or {}
     for run in runs.get("workflow_runs") or []:
@@ -62,24 +85,24 @@ def in_flight(repo: str, sha: str, run_id: int, suffix: str, get: Callable[[str]
             continue
         jobs = get(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100") or {}
         for job in jobs.get("jobs") or []:
-            if str(job.get("name", "")).endswith(suffix) and job.get("status") == "in_progress":
-                found.append({"id": job["id"], "run": run["id"], "name": job["name"], "url": job.get("html_url", "")})
+            if (str(job.get("name", "")).endswith(suffix) and job.get("status") == "in_progress"
+                    and not producer_stop(job)):
+                found.append({"id": job["id"], "run": run["id"], "url": job.get("html_url", "")})
     return found
 
 
 def wait(repo: str, jobs: list[dict], max_wait: float, interval: float, get: Callable[[str], dict | None] = read,
          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> str:
-    """Wait until every job in JOBS has completed or MAX_WAIT passed; say which."""
+    """Wait until no job can publish another result, or until MAX_WAIT has passed."""
     end = clock() + max_wait
     left = list(jobs)
     while left:
         done = []
         for job in left:
-            now = get(f"/repos/{repo}/actions/jobs/{job['id']}")
-            if now is None or now.get("status") == "completed":
+            reason = producer_stop(get(f"/repos/{repo}/actions/jobs/{job['id']}"))
+            if reason:
                 done.append(job)
-                print(f"same-head compile wait: run {job['run']}'s compile ended "
-                      f"({(now or {}).get('conclusion') or 'unread'})")
+                print(f"same-head compile wait: done waiting on run {job['run']} ({reason})")
         left = [job for job in left if job not in done]
         if not left:
             return "finished"
@@ -100,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     jobs = in_flight(args.repo, args.sha, args.run_id, args.job_suffix)
     if not jobs:
-        print("same-head compile wait: no older run is compiling this head; no wait")
+        print("same-head compile wait: no older run can still publish a compile of this head; no wait")
         return 0
     for job in jobs:
         print(f"same-head compile wait: run {job['run']} is compiling this head ({job['url']}); waiting for it, "
