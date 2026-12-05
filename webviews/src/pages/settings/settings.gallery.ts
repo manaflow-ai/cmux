@@ -1181,7 +1181,7 @@ Object.assign(variants, {
   }),
   "cloud-environments-row-shape": variant("cloud", {
     environments: rowShapeEnvironments,
-    note: "Cloud Environments: the Default, marked, above a team environment with a long name, each with Edit.",
+    note: "Project & Setup: the Default, marked and open, above a team environment with a long name.",
     play: async (ctx) => {
       const card = ctx.find({ selector: '[data-card="cloudEnvironments"]' });
       card.setAttribute("data-gallery-capture", "");
