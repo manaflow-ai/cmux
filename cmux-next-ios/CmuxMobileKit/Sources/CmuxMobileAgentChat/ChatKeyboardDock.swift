@@ -289,6 +289,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         view.backgroundColor = .clear
         #if DEBUG
         drawnStackMarker.opacity = 0
+        drawnStackMarker.actions = ["bounds": NSNull()]
         view.layer.addSublayer(drawnStackMarker)
         markDrawnStackHeight()
         #endif
@@ -1570,10 +1571,11 @@ extension ChatTranscriptController: ChatBottomPinSource {
 
     #if DEBUG
     fileprivate func markDrawnStackHeight() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        // No transaction of its own: this runs inside SwiftUI's update of the stack (the height
+        // reporter), where committing one laid out every view waiting for layout, a row's hosted
+        // view among them, and SwiftUI aborted on the update inside its update (two crashes on
+        // Aziz's phone, 2026-12-04 21:05). The layer has no actions instead (`viewDidLoad`).
         drawnStackMarker.bounds = CGRect(x: 0, y: 0, width: 0, height: stackHeight)
-        CATransaction.commit()
     }
     #endif
 
