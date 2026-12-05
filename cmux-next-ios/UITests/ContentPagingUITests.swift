@@ -141,31 +141,34 @@ final class ContentPagingUITests: XCTestCase {
     }
 
     /// A drag on the key row scrolls it (a key further along comes into view) and stays on the
-    /// terminal; a drag back returns it.
+    /// terminal; a drag back returns it. The key it watches is the first in the row's scrolling
+    /// part, whichever the device's width shows (the 16e's row is narrower than the Pro Max's).
     @MainActor
     private func keyRow(_ app: XCUIApplication, look: String) {
-        let escape = app.buttons["terminal.key.escape"]
-        guard escape.waitForExistence(timeout: 8) else {
+        let scroller = app.scrollViews.containing(NSPredicate(format: "identifier BEGINSWITH 'terminal.key.'")).firstMatch
+        let first = scroller.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'terminal.key.'")).firstMatch
+        guard scroller.waitForExistence(timeout: 8), first.waitForExistence(timeout: 4) else {
             return check(look, "key-row", false, "no key row\n\(app.debugDescription)", app)
         }
-        let before = escape.frame
+        let key = app.buttons[first.identifier]
+        let before = key.frame
         mark(look, "key-row")
         drag(app, from: 0.85, to: 0.15, y: before.midY, velocity: 600, hold: 0.3)
         pause(1.0)
-        let after = escape.exists ? escape.frame : .null
+        let after = key.exists ? key.frame : .null
         let scrolled = after.isNull || after.minX < before.minX - 20
         check(look, "key-row", isActive(app, "t-strip-zsh", title: "zsh") && scrolled,
-              state(app) + " escape \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")", app)
+              state(app) + " \(first.identifier) \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")", app)
         mark(look, "key-row-back")
         // From the row's scrolling part (its leading keys stay put).
         drag(app, from: 0.4, to: 0.97, y: before.midY, velocity: 600, hold: 0.3)
         pause(1.0)
         // Back toward its start (how far a drag carries it is the scroll view's deceleration), and
         // the drag toward the previous tab never paged there.
-        let back = escape.exists ? escape.frame : .null
+        let back = key.exists ? key.frame : .null
         let returned = !back.isNull && (after.isNull || back.minX > after.minX + 20)
         check(look, "key-row-back", isActive(app, "t-strip-zsh", title: "zsh") && returned,
-              state(app) + " escape \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")->\(back.isNull ? "gone" : "\(Int(back.minX))")", app)
+              state(app) + " key \(Int(before.minX))->\(after.isNull ? "gone" : "\(Int(after.minX))")->\(back.isNull ? "gone" : "\(Int(back.minX))")", app)
     }
 
     // MARK: Keyboard
