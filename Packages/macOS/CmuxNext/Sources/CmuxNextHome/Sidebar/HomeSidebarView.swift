@@ -44,13 +44,8 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     public var teammates: (String) -> [HomeContact] = { _ in [] }
     /// A teammate from the search section or a teammate row was chosen: start (or open) the DM.
     public var onStartTeammate: (HomeContact) -> Void = { _ in }
-    /// Messages whose text matches a query, newest first (the list's Messages search section,
-    /// after Teammates, as in Messages). Hits in a conversation the list does not show are left out.
-    public var searchMessages: @MainActor (String) async -> [HomeSearchHit] = { _ in [] }
-    /// A message from the Messages search section was chosen: open its conversation at it.
-    public var onOpenMessage: (HomeSearchHit) -> Void = { _ in }
-    /// The Messages section's hits for the query shown now, by their list id.
-    private var messageHits: [String: HomeSearchHit] = [:]
+    /// The search's Messages section, after Teammates (``HomeSidebarMessageSearch``).
+    public let messageSearch = HomeSidebarMessageSearch()
     public var onNewMessage: () -> Void = {}
     /// The x on the New Message draft row (shown while the pointer is over it, as in Messages)
     /// was clicked: the page discards the draft (`home.closeNewMessage`).
@@ -201,18 +196,11 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
             guard let self, teammate(for: id) == nil else { return [] }
             return menuItems(ConversationID(id))
         }
-        list.searchSections = { [weak self] query in self?.teammateSection(query) ?? [] }
-        list.laterSearchSections = { [weak self] query in await self?.messageSection(query) ?? [] }
+        wireSearch()
         list.closeTitle = HomeConversationStrings.closeNewMessage
         list.onClose = { [weak self] id in
             guard let self, id == Self.draftRowID.rawValue else { return }
             onCloseDraft()
-        }
-        list.onSelectSearchResult = { [weak self] id in
-            guard let self else { return }
-            if let hit = messageHits[id] { onOpenMessage(hit); return }
-            guard let person = teammates(list.searchQuery).first(where: { $0.id.rawValue == id }) else { return }
-            onStartTeammate(person)
         }
         applyColors()
     }
@@ -336,55 +324,6 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     public static func menuItem(_ title: String, handler: @escaping () -> Void) -> NSMenuItem {
         CmuxSidebarMenuItem(title: title, handler: handler)
     }
-
-    /// The first search section under the matching conversations, at once: teammates with no DM yet.
-    private func teammateSection(_ query: String) -> [CmuxSidebarSearchSection] {
-        let people = teammates(query)
-        guard !people.isEmpty else { return [] }
-        return [CmuxSidebarSearchSection(title: HomeConversationStrings.teammatesSection, results: people.map {
-            CmuxSidebarSearchResult(id: $0.id.rawValue, title: $0.name, initials: Self.initials($0.name))
-        })]
-    }
-
-    /// The section after Teammates once the conversation owner answers: the messages whose text matches.
-    private func messageSection(_ query: String) async -> [CmuxSidebarSearchSection] {
-        let hits: [HomeSearchHit]
-        #if DEBUG || CMUX_BENCH_HOOKS
-        if let fixture = debugMessageHits {
-            let words = query.lowercased().split(separator: " ")
-            hits = fixture.filter { hit in words.allSatisfy { hit.message.plainText.lowercased().contains($0) } }
-        } else {
-            hits = await searchMessages(query)
-        }
-        #else
-        hits = await searchMessages(query)
-        #endif
-        guard !Task.isCancelled else { return [] }
-        let items = Dictionary((model.pinned + model.rows).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var shown: [String: HomeSearchHit] = [:]
-        var results: [CmuxSidebarSearchResult] = []
-        for hit in hits {
-            guard let item = items[hit.conversation] else { continue }
-            let id = Self.messageResultPrefix + hit.message.id.rawValue
-            guard shown.updateValue(hit, forKey: id) == nil else { continue }
-            results.append(Self.messageResult(hit, in: item, id: id))
-        }
-        messageHits = shown
-        return results.isEmpty ? [] : [CmuxSidebarSearchSection(title: HomeConversationStrings.messagesSection, results: results)]
-    }
-
-    /// A matching message as a search row: its conversation's name and avatar, the matched text
-    /// under it, and the message's time (Messages' message results).
-    static func messageResult(_ hit: HomeSearchHit, in item: HomeSidebarItem, id: String) -> CmuxSidebarSearchResult {
-        let entry = entry(item)
-        let snippet = hit.message.plainText.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return CmuxSidebarSearchResult(id: id, title: item.title, subtitle: snippet,
-                                       initials: entry.people.first?.initials ?? initials(item.title),
-                                       avatar: entry.avatar, date: hit.message.createdAt == .distantPast ? nil : hit.message.createdAt)
-    }
-
-    /// Message search rows' list ids (never a teammate's id).
-    static let messageResultPrefix = "message:"
 
     /// The list id of a teammate's row (a person with no DM yet).
     public static func teammateRowID(_ contact: HomeContact) -> String { teammateRowPrefix + contact.id.rawValue }
@@ -671,10 +610,6 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS
-    /// Screenshots (`debug.home.sidebar_fixture` `messages`): the message search answers from these
-    /// (a message holding every typed word matches) instead of the owner; nil asks the owner.
-    public var debugMessageHits: [HomeSearchHit]?
-
     /// Screenshots: true gives the search field the keyboard (it opens over an avatar-only list), false
     /// ends the search and takes the keyboard back.
     public func debugSearch(_ open: Bool, query: String? = nil) {

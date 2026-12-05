@@ -67,7 +67,7 @@ public struct HomeSidebarFixtureRows: Sendable {
     }
 
     /// The list's message search fixture (`debug.home.sidebar_fixture` `messages` [{row, text}],
-    /// ``HomeSidebarView/debugMessageHits``): each text as a message in `rows[row]`, an hour apart,
+    /// ``HomeSidebarMessageSearch/debugHits``): each text as a message in `rows[row]`, an hour apart,
     /// newest first; an entry naming no row or no text is left out. A message containing every
     /// typed word matches. No entries gives nil: the search goes back to the owner.
     /// - Parameters:

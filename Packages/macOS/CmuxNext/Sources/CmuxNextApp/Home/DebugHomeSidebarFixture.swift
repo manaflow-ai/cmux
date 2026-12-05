@@ -15,8 +15,7 @@ import Foundation
 /// character `mascot` picks for it (``ChiefMascotPicks``; none: its own or the default).
 /// `team` (at most 12) lists that many fixture team members with no DM after the conversations
 /// (`team: 0` removes them). `width`, `select` (an unpinned row's index), `select_pinned` (a pinned one's), `search`, `query`, `unread`, `filter_look` (`HomeFilterLook`) set the list's look (`HomeSidebarView.debugLook`),
-/// after the rows (no `count` keeps them); the answer carries the header's frames. `edge_text: true`: long names, previews, emoji, unread.
-/// `messages` [{row, text}]: ``HomeSidebarFixtureRows/messageHits(_:in:now:)``.
+/// after the rows (no `count` keeps them); the answer carries the header's frames. `edge_text: true`: long names, previews, emoji, unread. `messages` [{row, text}]: ``HomeSidebarFixtureRows/messageHits(_:in:now:)``.
 /// `new_message` (a team size) opens New Message and fills its list with fixture Chiefs and teammates;
 /// `intro` ("welcome" | "askFocus") shows that intro on the shown Chief (neither touches other rows). `chatList` shows or folds the list (Chats).
 /// `hover_draft: true` moves the synthesized pointer (`DebugHover`) onto the New Message row, so
@@ -44,7 +43,7 @@ enum DebugHomeSidebarFixture {
             page.sidebar.debugTeam = HomeSidebarFixtureRows.team(team)
             page.list.update(page.sidebar.model())
         }
-        if let messages = params["messages"]?.arrayValue { page.list.debugMessageHits = HomeSidebarFixtureRows.messageHits(messages.map { ($0["row"]?.intValue, $0["text"]?.stringValue) }, in: page.sidebar.debugRows, now: Date()) }
+        if let messages = params["messages"]?.arrayValue { page.list.messageSearch.debugHits = HomeSidebarFixtureRows.messageHits(messages.map { ($0["row"]?.intValue, $0["text"]?.stringValue) }, in: page.sidebar.debugRows, now: Date()) }
         if params["count"] != nil || params["chiefs"] != nil || params["channels"] != nil || !["width", "select", "select_pinned", "search", "unread", "team", "filter_look", "messages", "query"].contains(where: { params[$0] != nil }) {
             let count = min(HomeSidebarFixtureRows.names.count, max(0, params["count"]?.intValue ?? 5)), pinned = min(count, max(0, params["pinned"]?.intValue ?? 3))
             let chiefs = (params["chiefs"]?.arrayValue ?? []).compactMap { entry -> (id: String, name: String)? in
@@ -53,7 +52,7 @@ enum DebugHomeSidebarFixture {
                 return (id, name)
             }
             services.home.debugChiefs = Set(chiefs.map(\.id))
-            let fixture = HomeSidebarFixtureRows(me: me, now: Date())
+            let fixture = HomeSidebarFixtureRows(me: services.home.homeStore.me, now: Date())
             page.sidebar.debugRows = fixture.rows(count: count, edgeText: params["edge_text"]?.boolValue == true) + fixture.chiefRows(chiefs) + fixture.channelRows((params["channels"]?.arrayValue ?? []).compactMap(\.stringValue))
             for row in page.sidebar.debugRows.prefix(pinned) where !page.sidebar.pins.isPinned(row) { page.sidebar.setPinned(true, row.id) }
             page.list.update(page.sidebar.model())
