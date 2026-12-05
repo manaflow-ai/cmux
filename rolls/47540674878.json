@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47540674878",
+  "recorded_at": "2026-12-05T16:27:29Z",
+  "reason": "cmux-tui b5b052b29616 changes the image's cmux-tui (pinned cfecd4a54b7a)",
+  "dry_run": false,
+  "cmux_tui": "b5b052b296166bcbe55ff26b04aa6ae327d2bde9",
+  "fixes": [
+    {
+      "sha": "46b2824037e282dbd621f8650136b5bea3df214e",
+      "mergedAt": "2026-12-05T06:11:13-08:00",
+      "subject": "acpmux: wire Hub::turn_window to the per-segment turn-to-byte-offset index (#72541)"
+    },
+    {
+      "sha": "f16261bd56790c98c696848d9e3e1d7fa7e5b02e",
+      "mergedAt": "2026-12-05T13:18:18Z",
+      "subject": "acpmux: a held surge digest goes in by itself, never waits for Resume (#71461)"
+    },
+    {
+      "sha": "cb9447714386b1167be2b476502631b3b1c648d2",
+      "mergedAt": "2026-12-05T05:03:38-08:00",
+      "subject": "iPhone terminal: the Mac pane keeps the phone's grid under agent output and across reconnects (T12) (#74974)"
+    },
+    {
+      "sha": "db0ab145d3b10dd87a9cf7b16b8adddd1f88e1b7",
+      "mergedAt": "2026-12-05T04:51:53-08:00",
+      "subject": "acpmux: per-segment turn-to-byte-offset index on the NDJSON log format (#72173)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-05T16:27:29Z",
+    "snapshot_id": "sh-e7b060da98ff4d6eb2e98103902354be",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47540674878): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8792bad3232885b09f1973037d34d448e62fd898",
+    "image": "cloud-native-auto-b5b052b2-47540674878-1",
+    "revision": "ci-47540674878-1",
+    "at": "2026-12-05T16:27:29Z"
+  },
+  "rolled_back": false
+}
