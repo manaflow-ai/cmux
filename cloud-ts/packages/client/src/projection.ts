@@ -3,7 +3,7 @@ import { closeSync, constants, type FSWatcher, fstatSync, lstatSync, openSync, r
 import { lstat, readdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionChanges, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import type { FolderProjection, ProjectedEntry, ProjectionAsk, ProjectionChanged, ProjectionChanges, ProjectionErrorCode, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_NS, PROJECTION_CHANGED_DIRS, PROJECTION_FORGOT_PATHS, PROJECTION_LIST_ENTRIES, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import type { CloudClient, LiveSocket } from "./index.ts";
 
@@ -292,6 +292,8 @@ export class ProjectionSource {
   private watcher: FSWatcher | null = null;
   /** The watch could not be kept: every answer says `all`, and the machine reads again what it uses. */
   private blind = false;
+  /** Called when something changed that the machine would be told of (`serveProjections` says so to the machine). */
+  onChange?: () => void;
 
   /** The memory of what was sent starts over: which of the machine's directories a change is in can no longer be said. */
   private forgetSent() {
@@ -303,7 +305,10 @@ export class ProjectionSource {
   /** A name changed at `rel` (from the folder): its directory is one the machine reads again, if it was sent it. */
   private note(rel: string | null) {
     this.seq++;
-    if (rel === null) return void (this.allAt = this.seq);
+    if (rel === null) {
+      this.allAt = this.seq;
+      return void this.onChange?.();
+    }
     const at = rel.split(sep).join("/");
     const dir = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "";
     // A directory that came or went shows in the one above it; one that changed inside is named by what changed in it.
@@ -313,6 +318,7 @@ export class ProjectionSource {
       this.changed.clear();
       this.allAt = this.seq;
     }
+    this.onChange?.();
   }
 
   /** Begins the watch (the first `changes` question does too): begun when the folder is first served, nothing the machine is sent changes unseen. */
@@ -529,11 +535,23 @@ export type ProjectionServer = {
  * Answer the machines' questions about this computer's projected folders until `stop()`. One
  * live socket carries the questions; each answer goes back as one HTTP request.
  */
-export function serveProjections(client: CloudClient, o: { log?: (line: string) => void; refreshMs?: number; trace?: boolean } = {}): ProjectionServer {
+export function serveProjections(client: CloudClient, o: { log?: (line: string) => void; refreshMs?: number; trace?: boolean; tellMs?: number } = {}): ProjectionServer {
   const sources = new Map<string, ProjectionSource>();
   let socket: LiveSocket | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   const said = new Map<string, string>();
+  /** Folders with a change the machine was not told of yet, said together a moment later: a save is several events. */
+  const dirty = new Set<string>();
+  let telling: ReturnType<typeof setTimeout> | null = null;
+  const tell = (id: string) => {
+    dirty.add(id);
+    telling ??= setTimeout(() => {
+      telling = null;
+      const ids = [...dirty].filter((x) => sources.has(x));
+      dirty.clear();
+      if (socket && ids.length) socket.send({ op: "ext", ns: FOLDER_NS, type: "changed", body: { ids } satisfies ProjectionChanged });
+    }, o.tellMs ?? 200);
+  };
   const register = () => {
     if (socket && sources.size) socket.send({ op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [...sources.keys()] } });
     // What each folder was asked for since the last line, for the log.
@@ -580,6 +598,7 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     add(id, cwd) {
       const src = new ProjectionSource(cwd);
       if (o.trace) src.trace = (line) => o.log?.(`projection ${src.name}: ${line}`);
+      src.onChange = () => tell(id);
       src.watchFolder();
       sources.set(id, src);
       start();
@@ -591,6 +610,8 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
     ids: () => [...sources.keys()],
     stop() {
       if (timer) clearInterval(timer);
+      if (telling) clearTimeout(telling);
+      telling = null;
       socket?.close();
       socket = null;
       for (const src of sources.values()) src.stopWatching();

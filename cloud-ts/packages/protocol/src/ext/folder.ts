@@ -83,6 +83,13 @@ export type ProjectionFetch =
   | { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk; only?: boolean }
   | { op: "read"; path: string; off: number; len: number }
   | { op: "changes"; since: string };
+/**
+ * The computer also says when something changed, without being asked (Ext `changed`, ns "folder", body
+ * `ProjectionChanged`, over its live socket): the control plane passes it to the folder's machine (Ext
+ * `changed`, body `{ id }`), which then asks `changes`. Nothing is carried but the folder's id: a word that is
+ * lost costs nothing, since the machine asks by itself while the folder is in use.
+ */
+export type ProjectionChanged = { ids: string[] };
 /** The most directories one `changes` answer names; past it the answer says `all`. */
 export const PROJECTION_CHANGED_DIRS = 2000;
 /**

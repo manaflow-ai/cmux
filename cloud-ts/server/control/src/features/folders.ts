@@ -172,10 +172,20 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
       c.sql.exec("CREATE TABLE IF NOT EXISTS folder_arrivals (id TEXT PRIMARY KEY, owner TEXT, at INTEGER NOT NULL, arrival TEXT NOT NULL)");
     },
     onClientExt(client, msg: Ext) {
-      if (msg.ns !== FOLDER_NS || msg.type !== "serve") return;
+      if (msg.ns !== FOLDER_NS || (msg.type !== "serve" && msg.type !== "changed")) return;
       const ids = (msg.body as { ids?: unknown })?.ids;
       if (!Array.isArray(ids)) return;
       const owner = client.principal?.userId ?? null;
+      // Something changed in a folder on its owner's computer: its machine is told, and asks what. A machine
+      // that is asleep or not linked is not woken for it; it asks by itself when the folder is next used.
+      if (msg.type === "changed") {
+        for (const id of ids.slice(0, 256)) {
+          if (typeof id !== "string") continue;
+          const p = loadProjected(id);
+          if (p && p.owner === owner) ctx.sendToMachine(p.machineId, { op: "ext", ns: FOLDER_NS, type: "changed", body: { id } });
+        }
+        return;
+      }
       for (const id of ids.slice(0, 256)) {
         if (typeof id !== "string") continue;
         const p = loadProjected(id);

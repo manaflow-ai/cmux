@@ -4,6 +4,7 @@ import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
 import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionChanges, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { watchResume } from "../boot.ts";
 import { controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
@@ -27,13 +28,15 @@ import type { MachineApi } from "./types.ts";
 // computer is away, what was fetched still reads and the rest fails with EIO after
 // `PROJECTION_FETCH_MS`, never a hang.
 //
-// The folder stays the person's: what they change on their computer after the start shows here. While the
-// kernel is asking, the tree asks the computer what changed (`changes`, at most every `FRESH_MS`); a
+// The folder stays the person's: what they change on their computer after the start shows here. The
+// computer says when something changed (Ext `changed`), and the tree asks what (`changes`); it also asks by
+// itself while the kernel is asking (at most every `FRESH_MS`), after a pause, and now and then. A
 // directory named in the answer is marked, its count of changes goes up, and it is read again the next
 // time anything in it is asked about. Over NFS the kernel asks about a directory again every second
 // (`acdirmin`), sees the count moved, and looks its names up again: a new file, an edit, a rename and a
-// delete show within a few seconds. Over 9p the kernel never asks again (`cache=loose`), so there the
-// tree asks on a timer and has the kernel let go of what it holds when something changed.
+// delete show within a few seconds. Two things the kernel keeps that no file server can reach are let go
+// of by hand (`release`): the overlay remembers for good that a name was not there, and 9p's client
+// (`cache=loose`) never asks about anything twice.
 
 /**
  * The biggest message the kernel and the file server exchange. The kernel sets aside one unbroken piece of
@@ -77,6 +80,14 @@ const FRESH_WAIT_MS = 1500;
 const AWAY_MS = 10_000;
 /** A control plane or a computer that does not know the question is asked this seldom. */
 const UNKNOWN_MS = 5 * 60_000;
+/**
+ * How long after a change is known the kernel is made to let go of what it holds: past the second its NFS client
+ * keeps a directory's attributes (`acdirmax=1`), so a name asked for again is asked of the file server.
+ */
+const RELEASE_MS = 1200;
+/** Without a word from the computer it is asked anyway: this often while the folder is in use, this seldom while it is not. */
+const BACKGROUND_MS = 10_000;
+const IDLE_MS = 60_000;
 /** A directory that could not be read again is tried again after this long; until then it reads as it was. */
 const STALE_RETRY_MS = 5000;
 
@@ -430,9 +441,36 @@ export class ProjectedTree implements P9Tree {
   fresh(): Promise<void> | undefined {
     const now = performance.now();
     if (now - this.polledAt < FRESH_MS || now < this.quietUntil) return undefined;
-    this.polling ??= this.poll().finally(() => (this.polling = null));
+    const p = this.polling ?? this.startPoll();
     if (this.away || now - this.polledAt < FRESH_BLOCK_MS) return undefined;
-    return Promise.race([this.polling, new Promise<void>((r) => setTimeout(r, FRESH_WAIT_MS))]);
+    return Promise.race([p, new Promise<void>((r) => setTimeout(r, FRESH_WAIT_MS))]);
+  }
+
+  private askAgain = false;
+  private startPoll(): Promise<void> {
+    const p: Promise<void> = this.poll().finally(() => {
+      if (this.polling !== p) return;
+      this.polling = null;
+      // Told of a change while this one was on its way: its answer may be from before it.
+      if (this.askAgain) {
+        this.askAgain = false;
+        void this.startPoll();
+      }
+    });
+    this.polling = p;
+    return p;
+  }
+
+  /**
+   * The computer said something changed: ask what now, whatever was asked lately. `anew` (the machine just woke): a
+   * question still on its way is from before the machine slept and will not be answered; it is not waited for.
+   */
+  askNow(anew = false): Promise<void> {
+    this.quietUntil = 0;
+    if (anew) this.polling = null;
+    if (!this.polling) return this.startPoll();
+    this.askAgain = true;
+    return this.polling;
   }
 
   private async poll(): Promise<void> {
@@ -828,7 +866,12 @@ async function kernelFilesystems(): Promise<string> {
 type Server = { count: { ops: number; faults: number; fids: number }; stop(): void };
 type Mounted = { server: Server; tree: ProjectedTree; dest: string; lower: string; transport: FolderTransport };
 const mounted = new Map<string, Mounted>();
-const timers = new Map<string, ReturnType<typeof setInterval>>();
+const stops = new Map<string, () => void>();
+
+/** The person's computer said something changed in the projected folder `id`: ask what. */
+export function projectionChanged(id: unknown): void {
+  if (typeof id === "string") void mounted.get(id)?.tree.askNow();
+}
 
 /** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
 export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id)): Promise<MachineFolderRestoreResponse> {
@@ -871,22 +914,47 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   await root(["git", "config", "--system", "gc.auto", "0"]);
   await root(["git", "config", "--system", "maintenance.auto", "false"]);
   mounted.set(b.id, { server, tree, dest, lower, transport });
-  // 9p's kernel client never asks about a name again (`cache=loose`): the computer is asked what changed on a timer,
-  // and when something did the kernel is told to let go of the names and pages nothing is using, so they are asked for again.
-  let letGo = 0;
-  let changed = false;
-  if (transport === "9p") {
-    tree.onChanged = () => (changed = true);
-    const ask = setInterval(() => {
-      void tree.fresh();
-      if (!changed || performance.now() - letGo < 2 * FRESH_MS) return;
-      changed = false;
-      letGo = performance.now();
-      void root(["sysctl", "-q", "-w", "vm.drop_caches=3"]);
-    }, FRESH_MS);
-    (ask as { unref?: () => void }).unref?.();
-    timers.set(b.id, ask);
-  }
+  // What the kernel holds that the file server cannot reach is let go of once a change is known, a moment after
+  // (`RELEASE_MS`): by then the kernel's NFS client asks about the changed directory again, so a name looked up in
+  // between is not remembered as missing a second time.
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  let again = false;
+  const release = () => {
+    pending = null;
+    // The overlay's own memory of names (one that was missing stays missing there for good): a remount with nothing
+    // changed has the kernel drop the names of this mount that nothing is using. 9p: every name and page, of every mount.
+    void root(transport === "9p" ? ["sysctl", "-q", "-w", "vm.drop_caches=3"] : ["mount", "-o", "remount", dest]).then(() => {
+      if (!again || pending) return;
+      again = false;
+      pending = setTimeout(release, RELEASE_MS);
+    });
+  };
+  tree.onChanged = () => {
+    if (pending) again = true;
+    else pending = setTimeout(release, RELEASE_MS);
+  };
+  // Asked without being told to: after the machine slept (what the computer said meanwhile never came), and now and
+  // then while the folder is in use (a word that was lost on the way).
+  let ops = -1;
+  let asked = performance.now();
+  const stopResume = watchResume(
+    () => 5000,
+    () => void tree.askNow(true),
+  );
+  const ask = setInterval(() => {
+    const now = performance.now();
+    const used = server.count.ops !== ops;
+    if (transport !== "9p" && now - asked < (used ? BACKGROUND_MS : IDLE_MS)) return;
+    ops = server.count.ops;
+    asked = now;
+    void tree.fresh();
+  }, transport === "9p" ? FRESH_MS : BACKGROUND_MS);
+  (ask as { unref?: () => void }).unref?.();
+  stops.set(b.id, () => {
+    clearInterval(ask);
+    stopResume();
+    if (pending) clearTimeout(pending);
+  });
   // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
   let last = "";
   let tick = performance.now();
@@ -923,8 +991,8 @@ export async function unprojectAll() {
     await root(["umount", "-l", m.dest]);
     await root(["umount", "-l", m.lower]);
     m.server.stop();
-    clearInterval(timers.get(id));
-    timers.delete(id);
+    stops.get(id)?.();
+    stops.delete(id);
     mounted.delete(id);
   }
 }

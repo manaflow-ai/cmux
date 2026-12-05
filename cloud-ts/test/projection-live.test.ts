@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { ProjectionChanges, ProjectionFetch } from "@cloud-ts/protocol/ext/folder";
 import { serveNfs4 } from "../apps/machine/src/ext/projection-nfs4.ts";
 import { type Fetcher, FRESH_MS, lowerMount, ProjectedTree, projectionTransport } from "../apps/machine/src/ext/projection.ts";
-import { ProjectionError, ProjectionSource } from "../packages/client/src/projection.ts";
+import type { CloudClient } from "../packages/client/src/index.ts";
+import { ProjectionError, ProjectionSource, serveProjections } from "../packages/client/src/projection.ts";
 import { tmp as tempReal } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
 
@@ -205,6 +206,85 @@ test("a control plane or a computer that does not know the question changes noth
   expect(asked.filter((a) => a === "changes").length).toBe(1);
   expect([...(await tree.children(tree.root)).keys()].sort()).toEqual(["a.txt", "other", "src"]);
 });
+
+test("the computer says so when something changed in what the machine was sent: a burst is not a word for every event, and nothing is said for what it was not sent", async () => {
+  const { f } = made("tell");
+  const sentOut: { type: string; body: unknown }[] = [];
+  const client = { live: () => ({ send: (m: { type: string; body: unknown }) => sentOut.push(m), close() {} }) } as unknown as CloudClient;
+  const server = serveProjections(client, { tellMs: 500, refreshMs: 60_000 });
+  try {
+    const src = server.add("fd_tell_0001", f);
+    sources.push(src);
+    await src.list("");
+    await sleep(500); // the system's watch takes a moment to begin
+    const told = () => sentOut.filter((m) => m.type === "changed");
+    // A save is several events (a temporary file, a rename): the machine is told once.
+    writeFileSync(join(f, "src", "x.tmp"), "x\n");
+    renameSync(join(f, "src", "x.tmp"), join(f, "src", "x.txt"));
+    expect(await until(() => told().length >= 1)).toBe(true);
+    await sleep(800);
+    // The system may report one save in two rounds; never once for every event.
+    expect(told().length <= 2).toBe(true);
+    expect(told()[0]!.body).toEqual({ ids: ["fd_tell_0001"] });
+    const burst = told().length;
+    // What changes in a directory the machine was never sent is nothing to it.
+    mkdirSync(join(f, "src", "unsent"));
+    expect(await until(() => told().length > burst)).toBe(true); // the directory itself came, in `src`
+    await sleep(800);
+    const n = told().length;
+    writeFileSync(join(f, "src", "unsent", "y.txt"), "y\n");
+    await sleep(1200);
+    expect(told().length).toBe(n);
+  } finally {
+    server.stop();
+  }
+}, 60_000);
+
+test("told that something changed, the machine asks at once; a question from before it slept is not waited for", async () => {
+  const { f, src } = made("asknow");
+  let hang = false;
+  let asks = 0;
+  const tree = new ProjectedTree(
+    src.projection(),
+    async (ask) => {
+      if (ask.op === "changes") {
+        asks++;
+        if (hang) return new Promise<Response>(() => {}); // the machine slept with this one on its way
+      }
+      const a = await src.answer(ask);
+      return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+    },
+    join(dir, "cache", "asknow"),
+  );
+  let changed = 0;
+  tree.onChanged = () => changed++;
+  const top = await tree.children(tree.root);
+  await tree.askNow(); // the watch begins: anything may have changed, so what is held is marked
+  await tree.children(tree.root);
+  const before = changed;
+  await sleep(500);
+  writeFileSync(join(f, "pushed.txt"), "p\n");
+  // No pause between two questions applies: it was told.
+  expect(
+    await until(async () => {
+      await tree.askNow();
+      return (await tree.children(tree.root)).has("pushed.txt");
+    }),
+  ).toBe(true);
+  expect(changed > before).toBe(true);
+  expect(top.has("pushed.txt")).toBe(false); // the listing held before is not the one answered from now
+  // A question that will never be answered (asked before the machine slept) does not hold the next one back.
+  hang = true;
+  void tree.askNow();
+  await sleep(50);
+  hang = false;
+  const n = asks;
+  writeFileSync(join(f, "after-wake.txt"), "w\n");
+  await sleep(500);
+  await tree.askNow(true);
+  expect(asks).toBe(n + 1);
+  expect((await tree.children(tree.root)).has("after-wake.txt")).toBe(true);
+}, 60_000);
 
 // ---- the kernel's side: what its NFS client compares ----
 
