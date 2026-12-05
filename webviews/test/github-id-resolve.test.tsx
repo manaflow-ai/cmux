@@ -16,22 +16,12 @@ const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
 
 const dom = useDom();
 beforeAll(() => {
-  // The list engine schedules its frames on the pages clock: jsdom has one, Buns global does not.
-  Object.assign(globalThis, {
-    getComputedStyle: window.getComputedStyle.bind(window),
-    requestAnimationFrame: window.requestAnimationFrame.bind(window),
-    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
-  });
+  Object.assign(globalThis, { getComputedStyle: window.getComputedStyle.bind(window) });
   Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 10_000 });
   Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 });
 afterEach(() => setChipHost(undefined));
-afterAll(() => {
-  const g = globalThis as { getComputedStyle?: unknown; requestAnimationFrame?: unknown; cancelAnimationFrame?: unknown };
-  delete g.getComputedStyle;
-  delete g.requestAnimationFrame;
-  delete g.cancelAnimationFrame;
-});
+afterAll(() => void delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle);
 
 const FOLDER = "acme/workspace";
 const CMUX = "manaflow-ai/cmux";
