@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
@@ -17,14 +17,15 @@ import { fileURLToPath } from "node:url";
  *  - its statement, or the comment line above it, says why in `// visible-only-ok: <why>` (a list that has a small
  *    bound by construction: a question's options, a card's three checks).
  *
- * Files from before the rule have a count in unbounded-list-maps-baseline.tsv. A file fails with more unmarked maps
- * than its row, and with fewer until the row is lowered (`--update-baseline`), so the count only moves down.
+ * This file is the rule; the gate that runs it is check-unregistered-lists.ts (`check:unbounded-list-maps`), which
+ * holds it beside the stricter every-loop rule. Files from before the rule have a count in the third column of
+ * list-contract-baseline.tsv. A file fails with more unmarked maps than its row, and with fewer until the row is
+ * lowered (`bun scripts/check-unregistered-lists.ts --update-baseline`), so the count only moves down.
  * The per-surface runtime proof (a list mounted with thousands of entries draws a bounded number of rows) is in the
  * `*-visible-only.test.tsx` files; this check keeps a new whole-list map from landing between them.
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const baselinePath = path.join(root, "scripts/unbounded-list-maps-baseline.tsv");
 const MARKER = /visible-only-ok:\s*(?!\*\/)[^\s*]/;
 /** A receiver's last name that means a collection of the app's data, which can grow without a bound. */
 export const DATA_LIST =
@@ -148,31 +149,6 @@ export function findUnboundedListMaps(file: string, text: string): string[] {
   return hits.sort((a, b) => a - b).map((at) => `${name}:${at + 1}`);
 }
 
-export function readBaseline(
-  text: string = existsSync(baselinePath) ? readFileSync(baselinePath, "utf8") : "",
-): Map<string, number> {
-  return new Map(
-    text
-      .split("\n")
-      .filter((row: string) => row && !row.startsWith("#"))
-      .map((row: string) => {
-        const [file, count] = row.split("\t");
-        if (!file || !/^\d+$/.test(count ?? "")) throw new Error(`unbounded-list-maps-baseline.tsv: bad row "${row}"`);
-        return [file, Number(count)] as const;
-      }),
-  );
-}
-
-function writeBaseline(counts: Map<string, number>) {
-  const rows = [...counts].filter(([, count]) => count > 0).sort(([a], [b]) => a.localeCompare(b));
-  writeFileSync(
-    baselinePath,
-    "# Unbounded JSX list maps per file from before the rule (scripts/check-unbounded-list-maps.ts). Only moves down.\n" +
-      rows.map(([file, count]) => `${file}\t${count}`).join("\n") +
-      "\n",
-  );
-}
-
 export function compareToBaseline(
   found: Map<string, string[]>,
   baseline: Map<string, number>,
@@ -221,38 +197,4 @@ export function scanSources(directory = path.join(root, "src")): Map<string, str
     }
   }
   return found;
-}
-
-if (import.meta.main) {
-  const found = scanSources();
-  const counts = new Map([...found].map(([file, maps]) => [file, maps.length]));
-  const { grew, shrank } = compareToBaseline(found, readBaseline(), (file) => existsSync(path.join(root, file)));
-  if (process.argv.includes("--list")) {
-    for (const maps of found.values()) console.log(maps.join("\n"));
-    process.exit(0);
-  }
-  if (process.argv.includes("--update-baseline")) {
-    if (grew.length && existsSync(baselinePath)) {
-      console.error("check-unbounded-list-maps: refusing to raise the baseline; draw the list through VirtualList:");
-      console.error(grew.join("\n"));
-      process.exit(1);
-    }
-    writeBaseline(counts);
-    console.log(`check-unbounded-list-maps: baseline written (${counts.size} files)`);
-    process.exit(0);
-  }
-  if (grew.length) {
-    console.error(
-      'check-unbounded-list-maps: a JSX .map( draws every entry of a data list, so the list costs O(N) however little is on screen. Draw it through ui/VirtualList (only the rows near the viewport mount); a list with a small bound by construction says why in a "// visible-only-ok: <why>" comment:',
-    );
-    console.error(grew.join("\n"));
-  }
-  if (shrank.length) {
-    console.error(
-      "check-unbounded-list-maps: fewer whole-list maps than the baseline; lower it (bun scripts/check-unbounded-list-maps.ts --update-baseline):",
-    );
-    console.error(shrank.join("\n"));
-  }
-  if (grew.length || shrank.length) process.exitCode = 1;
-  else console.log(`Unbounded list maps checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }
