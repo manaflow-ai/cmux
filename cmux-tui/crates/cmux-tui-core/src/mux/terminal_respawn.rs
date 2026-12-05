@@ -152,6 +152,9 @@ pub(crate) struct TerminalRespawns {
     lazy_created: Mutex<HashMap<String, lazy::LazyCreated>>,
     /// One park of a never-started tab at a time (`lazy.rs`).
     lazy_finish: Mutex<()>,
+    /// Parked terminals whose start on a need failed, by host terminal id
+    /// (`lazy.rs`): a need does not try again until a restart is asked.
+    failed_wakes: Mutex<HashSet<String>>,
 }
 
 /// At most this many command argvs are kept; the oldest goes first.
@@ -218,6 +221,7 @@ impl TerminalRespawns {
             lazy_start: AtomicBool::new(lazy::lazy_start_from_env()),
             lazy_created: Mutex::default(),
             lazy_finish: Mutex::new(()),
+            failed_wakes: Mutex::default(),
         }
     }
 
@@ -256,6 +260,7 @@ impl TerminalRespawns {
         self.argv.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
         self.guard.lock().unwrap_or_else(PoisonError::into_inner).forget(terminal_id);
         self.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
+        self.failed_wakes.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
     }
 
     pub(crate) fn argv(&self, terminal_id: &str) -> Option<Vec<String>> {
@@ -545,6 +550,7 @@ impl Mux {
         }
         match outcome {
             Ok(Some((surface, prefill))) => {
+                self.forget_failed_wake(&terminal_id);
                 self.forget_terminal_end(public_id.as_str());
                 self.emit(MuxEvent::TreeChanged);
                 let new_incarnation =
@@ -571,6 +577,9 @@ impl Mux {
             }
             Err(error) => {
                 eprintln!("cmux-tui: terminal {terminal_id} was not respawned: {error:#}");
+                // Before the tab reads dead again: a client that re-attaches
+                // then does not start it again (`lazy.rs` `wake_lazy_tab`).
+                self.note_failed_wake(&terminal_id);
                 // No free PTY (a respawn of every terminal after a reboot or a
                 // kill of everything, more than `kern.tty.ptmx_max`): park the
                 // tabs, recorded before the end commit, as PTY reclaim parks

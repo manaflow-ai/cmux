@@ -194,6 +194,13 @@ impl Mux {
             (parked, registry.live_terminal_host_id(&public_id).ok().flatten())
         };
         let (true, Some(terminal_id)) = (parked, terminal_id) else { return false };
+        // Its last start failed (no free PTY): a client's re-attach must not
+        // try again and again, each try flipping the tab to starting and
+        // back (an app view then never settles on the end that says why).
+        // Restart, or showing its workspace, tries again.
+        if self.wake_failed(&terminal_id) {
+            return false;
+        }
         let Some(mux) = self.exit_settles.owner() else { return false };
         // Subscribed before the start, so its install is never missed.
         let events = self.subscribe_terminal_lifecycle();
@@ -228,6 +235,30 @@ impl Mux {
     #[cfg(not(unix))]
     pub(crate) fn wake_lazy_tab(&self, _surface: SurfaceId) -> bool {
         false
+    }
+
+    /// The terminals whose last start failed, until a restart is asked or
+    /// a start succeeds: a need does not start them ([`Self::wake_lazy_tab`]).
+    #[cfg(any(unix, windows))]
+    fn failed_wakes(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.terminal_respawns.failed_wakes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(unix)]
+    fn wake_failed(&self, terminal_id: &str) -> bool {
+        self.failed_wakes().contains(terminal_id)
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(in crate::mux) fn note_failed_wake(&self, terminal_id: &str) {
+        self.failed_wakes().insert(terminal_id.to_string());
+    }
+
+    /// A restart was asked, or a start succeeded: the next need of the
+    /// terminal may start it.
+    #[cfg(any(unix, windows))]
+    pub(in crate::mux) fn forget_failed_wake(&self, terminal_id: &str) {
+        self.failed_wakes().remove(terminal_id);
     }
 
     /// [`Self::wake_lazy_tab`] for the first tab of terminal `terminal`.
