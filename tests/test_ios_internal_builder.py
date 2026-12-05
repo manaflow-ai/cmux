@@ -1235,5 +1235,65 @@ class TriggerRunnerTests(unittest.TestCase):
         self.assertIn('ios_internal_builder.py dispatch --sha "$HEAD_SHA" --base "$BASE_SHA"', decide)
         self.assertNotIn("gh workflow run ios-internal-nightly.yml", decide)
 
+class GuardedHead(unittest.TestCase):
+    """The builder builds the newest commit that passed the iPhone Release compile guard (Leo, 2026-11-29: "you guys
+    absolutely need to be rushing to fix compile breaks man and compile breaking logic needs to be part of
+    fast-guards absolutely")."""
+
+    C = [c * 40 for c in "54321"]  # newest first
+
+    def pick(self, touches, verdicts):
+        return ib.guarded_head(self.C, lambda s: s in touches, lambda s: verdicts.get(s))
+
+    def test_head_that_passed_builds(self):
+        head, _ = self.pick(set(self.C), {self.C[0]: "success"})
+        self.assertEqual(head, self.C[0])
+
+    def test_failed_head_builds_the_newest_older_pass(self):
+        # run 46102799288's class: the head does not compile; the commit under it did.
+        head, why = self.pick(set(self.C), {self.C[0]: "failure", self.C[1]: "success"})
+        self.assertEqual(head, self.C[1])
+        self.assertIn("failure", why)
+
+    def test_pending_head_is_not_built_ahead_of_its_verdict(self):
+        head, _ = self.pick(set(self.C), {self.C[0]: "pending", self.C[1]: "success"})
+        self.assertEqual(head, self.C[1])
+
+    def test_non_ios_commits_on_a_pass_ride_along(self):
+        # C0 and C1 change nothing the archive compiles; C2 passed: the newest commit, C0, builds.
+        head, _ = self.pick({self.C[2], self.C[3]}, {self.C[2]: "success"})
+        self.assertEqual(head, self.C[0])
+
+    def test_non_ios_commits_on_a_failure_do_not(self):
+        head, _ = self.pick({self.C[2], self.C[3]}, {self.C[2]: "failure", self.C[3]: "success"})
+        self.assertEqual(head, self.C[3])
+
+    def test_no_pass_in_the_window_builds_nothing(self):
+        head, why = self.pick(set(self.C), {c: "failure" for c in self.C})
+        self.assertIsNone(head)
+        self.assertIn("no commit", why)
+
+    def test_guard_not_running_fails_open_to_the_head(self):
+        head, why = self.pick(set(self.C), {})
+        self.assertEqual(head, self.C[0])
+        self.assertIn("fail open", why)
+
+    def test_guard_paths_match_the_workflow_push_paths(self):
+        import yaml
+        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-ios-release-compile.yml").read_text())
+        paths = [p for p in doc[True]["push"]["paths"] if not p.startswith("!")]
+        self.assertEqual(tuple(paths), ib.GUARD_PATHS)
+        self.assertTrue(ib.guarded_path("Packages/Shared/CmuxDeviceHub/Sources/X.swift"))
+        self.assertTrue(ib.guarded_path("scripts/cmux-next/gen-device-glyph-swift.py"))
+        self.assertFalse(ib.guarded_path("cmux-next-ios/README.md"))
+        self.assertFalse(ib.guarded_path("Packages/macOS/CmuxNext/Sources/A.swift"))
+
+    def test_trigger_turns_the_guard_on_and_reads_enough_history(self):
+        text = (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text()
+        self.assertIn("IOS_INTERNAL_GUARD: ${{ vars.IOS_INTERNAL_GUARD || '1' }}", text)
+        self.assertIn(f"fetch-depth: {ib.GUARD_DEPTH}", text)
+        self.assertIn("HEAD_SHA: ${{ steps.plan.outputs.head }}", text)
+
+
 if __name__ == "__main__":
     unittest.main()

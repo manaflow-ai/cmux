@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 REPO = "manaflow-ai/cmux"
@@ -115,6 +116,65 @@ APP_DIR_NOT_SHIPPED = re.compile(
 RUST_FALLBACK = ("cmux-tui/", "cmux-next-ios/rust/crates/")
 PACKAGE_PATH = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
 PLUGIN_REPO_VAR = re.compile(r'let\s+(\w+)\s*=\s*\w+\.appending\((?:path:\s*)?"((?:\.\./)+)"\)')
+
+
+# The iPhone Release compile guard (cmux-next-ios-release-compile.yml): the build fleet compiles every
+# feat-cmux-next commit that changes GUARD_PATHS (its push paths, the same list) and the controller posts
+# GUARD_CHECK on it. The builder builds the newest first-parent commit whose iPhone sources passed it, never a newer
+# head that failed or has no verdict yet. Leo, 2026-11-29: "you guys absolutely need to be rushing to fix compile
+# breaks man and compile breaking logic needs to be part of fast-guards absolutely". 11-22..11-29: 28 of the 64
+# failed INTERNAL runs archived a commit that did not compile (runs 46102799288, 46234731244), 25-30 min each.
+# vars.IOS_INTERNAL_GUARD=0 builds the pushed head as before.
+GUARD_CHECK = "iPhone Release compile"
+GUARD_PATHS = (
+    "cmux-next-ios/**", "Packages/iOS/**", "Packages/Shared/**", "cmux-tui/crates/**", "cmux-tui/Cargo.toml",
+    "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml", "scripts/cmux-next/gen-*",
+    "webviews/src/ui/deviceGlyphKinds.json", "scripts/ci/cmux-next-ios-sim.sh",
+    ".github/workflows/cmux-next-ios-release-compile.yml",
+)
+GUARD_DEPTH = 40  # first-parent commits the trigger looks back through (its checkout's fetch-depth)
+
+
+def guarded_path(path: str) -> bool:
+    """Whether a change to `path` starts the guard's compile (its workflow's push paths, `!**/*.md` included)."""
+    import fnmatch
+    if path.endswith(".md"):
+        return False
+    for glob in GUARD_PATHS:
+        if glob.endswith("/**") and path.startswith(glob[:-2]):
+            return True
+        if fnmatch.fnmatchcase(path, glob):
+            return True
+    return False
+
+
+def guarded_head(commits: list[str], touches, verdict) -> tuple[str | None, str]:
+    """The newest commit of `commits` (first-parent, newest first) whose iPhone sources passed the guard.
+
+    touches(sha): whether the commit changes a guarded path (else its iPhone sources are its parent's).
+    verdict(sha): the guard check's conclusion on it: "success", "failure", "pending", or None (no check).
+    A commit that changes no guarded path inherits the verdict of the newest older one that does, so the answer is
+    the top of the newest run of commits that sits on a passed compile. No verdict in the whole window (the guard
+    is off or not running) answers the head: the builder builds as it did before the guard (fail open).
+    """
+    if not commits:
+        return None, "no commits to choose from"
+    top, seen, held = None, False, []
+    for sha in commits:
+        if top is None:
+            top = sha
+        if not touches(sha):
+            continue
+        v = verdict(sha)
+        seen = seen or v is not None
+        if v == "success":
+            skipped = f"; newer: {', '.join(held)}" if held else ""
+            return top, f"{top[:12]} sits on {sha[:12]}, which passed {GUARD_CHECK}{skipped}"
+        held.append(f"{sha[:12]} {v or 'no verdict'}")
+        top = None
+    if not seen:
+        return commits[0], f"no {GUARD_CHECK} verdict in the last {len(commits)} commits (the guard is not running); building the head (fail open)"
+    return None, f"no commit in the last {len(commits)} passed {GUARD_CHECK} ({', '.join(held[:6])})"
 
 
 # ---- pure logic (tests/test_ios_internal_builder.py) ----
@@ -223,6 +283,7 @@ class Decision:
     build: bool
     reason: str
     base: str | None  # last uploaded SHA: the "What to Test" range starts here
+    head: str | None = None  # the commit to build when the guard chose one older than the pushed head
 
 
 def failure_streak(runs: list[dict]) -> tuple[int, dict | None]:
@@ -678,6 +739,8 @@ def _write_outputs(decision: Decision) -> None:
     if out:
         with open(out, "a") as fh:
             fh.write(f"build={'true' if decision.build else 'false'}\n")
+            if decision.head:
+                fh.write(f"head={decision.head}\n")
             fh.write(f"base={decision.base or ''}\n")
             fh.write(f"reason={decision.reason}\n")
 
@@ -700,8 +763,46 @@ def _read_runs(runner, sleep) -> list[dict]:
         return mark_yolo(builder_runs(runner=runner, sleep=sleep), yolo_shas(runner=runner, sleep=sleep))
 
 
+def _first_parents(repo: str, head: str, depth: int = GUARD_DEPTH) -> list[str]:
+    try:
+        return _git(repo, "rev-list", "--first-parent", f"--max-count={depth}", head).split()
+    except subprocess.CalledProcessError:
+        return [head]
+
+
+def _touches_guard(repo: str, sha: str) -> bool:
+    try:
+        files = _git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", f"{sha}^", sha).split()
+    except subprocess.CalledProcessError:
+        return True  # unknown (the window's oldest commit, a root): judge it by its own verdict
+    return any(guarded_path(f) for f in files)
+
+
+def _guard_verdict(sha: str, runner=subprocess.run, sleep=time.sleep) -> str | None:
+    try:
+        data = _gh_json([f"repos/{REPO}/commits/{sha}/check-runs?check_name={urllib.parse.quote(GUARD_CHECK)}&per_page=10"],
+                        runner=runner, sleep=sleep)
+    except (subprocess.CalledProcessError, GitHubUnavailable, ValueError):
+        return None
+    runs = sorted(data.get("check_runs") or [], key=lambda r: r.get("started_at") or "", reverse=True)
+    if not runs:
+        return None
+    if runs[0].get("status") != "completed":
+        return "pending"
+    return "success" if runs[0].get("conclusion") == "success" else runs[0].get("conclusion") or "failure"
+
+
 def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, force: bool = False,
              clock=time.time, api_wait: dt.timedelta = PLAN_API_WAIT) -> int:
+    # The trigger sets IOS_INTERNAL_GUARD=1 (vars.IOS_INTERNAL_GUARD, default on); unset, the plan is the head's.
+    if os.environ.get("IOS_INTERNAL_GUARD", "0") == "1":
+        guarded, why = guarded_head(_first_parents(repo, head), lambda c: _touches_guard(repo, c),
+                                    lambda c: _guard_verdict(c, runner=runner, sleep=sleep))
+        print(f"guard: {why}")
+        if guarded is None:
+            _write_outputs(Decision(False, f"no guarded head: {why}", None))
+            return 0
+        head = guarded
     has_cmux_next_ios = _show(repo, head, PROJECT_YML) is not None
     try:
         runs = with_api_wait(lambda: _read_runs(runner, sleep), api_wait, "the builder's run list", runner=runner, sleep=sleep, clock=clock)
@@ -730,6 +831,7 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     decision = plan(head, runs, changed, has_cmux_next_ios, dt.datetime.now(dt.timezone.utc),
                     prefixes, ready,
                     since_failure=since_failure, force=force, builder_sha=tip)
+    decision = dataclasses.replace(decision, head=head)
     _write_outputs(decision)
     if decision.reason.startswith("BLOCKED"):
         # An annotation on the decide run; for a failure backoff the builder's own newest run stays red.

@@ -1,0 +1,88 @@
+name: iPhone Release compile (feat-cmux-next)
+
+# The iPhone app's Release compile of every feat-cmux-next commit that changes what the INTERNAL TestFlight archive
+# compiles, on the build fleet (cmux-next-ios-sim.sh release-build, the step ios_release_compile_guard.sh and the
+# fast gates' compile-ios job send, under the same per-commit key, so a PR head that was just compiled and merged
+# as-is attaches to that step). Detached: the controller posts the check run "iPhone Release compile" on the
+# commit when the step ends (cmux-ci run --report-check --detach, as cmux-next-ios-try-ahead.yml does), so no
+# runner waits on the fleet queue.
+#
+# The INTERNAL builder trigger (ios-internal-nightly-trigger.yml, scripts/ci/ios_internal_builder.py guarded_head)
+# builds the newest commit whose check passed, never a newer one that failed or has no verdict yet.
+# Leo, 2026-11-29: "you guys absolutely need to be rushing to fix compile breaks man and compile breaking logic needs
+# to be part of fast-guards absolutely". 11-22..11-29: 28 of 64 failed INTERNAL runs were commits that did not
+# compile for the archive, 25-30 min each.
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - "cmux-next-ios/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "cmux-tui/crates/**"
+      - "cmux-tui/Cargo.toml"
+      - "cmux-tui/Cargo.lock"
+      - "cmux-tui/rust-toolchain.toml"
+      - "scripts/cmux-next/gen-*"
+      - "webviews/src/ui/deviceGlyphKinds.json"
+      - "scripts/ci/cmux-next-ios-sim.sh"
+      - ".github/workflows/cmux-next-ios-release-compile.yml"
+      - "!**/*.md"
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: feat-cmux-next commit to compile (40 hex); empty is the branch head
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-ios-release-compile-${{ inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: send the iPhone Release compile to the build fleet
+    if: ${{ github.repository_owner == 'manaflow-ai' && format('{0}', vars.CI_IOS_RELEASE_COMPILE) != '0' }}
+    # The fleet client needs the controller's tailnet route (the gateway), as cmux-next.yml's fleet waiters run.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+      - uses: ./.github/actions/fleet-client
+        timeout-minutes: 3
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - name: Send the step; the controller posts the check
+        timeout-minutes: 4
+        env:
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          set -uo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be 40 lowercase hex, got '$SHA'"; exit 1; }
+          log="$RUNNER_TEMP/release-compile.log"
+          status=0
+          "$CMUX_CI_CLIENT" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$SHA" \
+            --artifact artifacts/ios-sim/evidence.zip --no-supersede --key "cnx-ios-release-${SHA:0:12}" \
+            --arg release-build --timeout 3600 --report-check "iPhone Release compile" --detach 2>&1 | tee "$log" \
+            || status=${PIPESTATUS[0]}
+          if [[ "$status" == 0 ]] && grep -q ') detached; check run' "$log"; then
+            echo "### iPhone Release compile of ${SHA:0:12}: sent; the check \"iPhone Release compile\" carries the verdict" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Not sent: the builder sees no verdict on this commit and builds the newest older one that passed.
+          echo "::error title=iPhone Release compile::the step for ${SHA:0:12} was not sent (client exit $status); the INTERNAL builder will not build this commit until it has a verdict: re-run this job"
+          exit 1
