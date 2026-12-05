@@ -24,6 +24,8 @@ private let rigLog = Logger(subsystem: "dev.cmux.mobile", category: "nav-rig")
 ///   Chats list pushed over the open workspace
 /// - `face TAB_ID chat|terminal`: a Claude Code or Codex terminal tab's Show Chat / Show Terminal
 /// - `tabs`: logs the live terminal pages' tab ids (for `files`)
+///
+/// A TAB_ID may be the phone's tab id or the Mac's `tab_` link id (the rig reads the Mac's).
 @MainActor
 enum PhoneNavRig {
     static let signal = "dev.cmux.mobile.nav-rig"
@@ -69,7 +71,7 @@ enum PhoneNavRig {
             guard !shell.workspacesPath.isEmpty else { return "no workspace open" }
             shell.workspacesPath.removeLast()
         case "grid": director.post(.showGrid(argument != "0"))
-        case "activate": director.post(.activate(argument))
+        case "activate": director.post(.activate(phoneTabID(argument, shell)))
         case "newtab": director.post(.newTab(argument))
         case "exit": director.post(.exit)
         case "palette": director.post(.palette(argument != "0"))
@@ -77,18 +79,26 @@ enum PhoneNavRig {
         case "chats": director.post(.agentChats(argument != "0"))
         case "face":
             let words = argument.split(separator: " ").map(String.init)
-            guard let id = words.first else { return "face needs a tab" }
+            guard let id = words.first.map({ phoneTabID($0, shell) }) else { return "face needs a tab" }
             director.post(.chatFace(id, words.dropFirst().first != "terminal"))
         case "files":
             let words = argument.split(separator: " ").map(String.init)
-            guard let id = words.first, let model = shell.terminalTabs.model(forTabID: id) else { return "no terminal \(argument)" }
+            guard let id = words.first.map({ phoneTabID($0, shell) }), let model = shell.terminalTabs.model(forTabID: id) else {
+                return "no terminal \(argument)"
+            }
             model.showArtifacts = words.dropFirst().first != "0"
         case "tabs":
-            return shell.store.workspaces.flatMap { ws in ws.tabs.filter { $0.kind == .terminal }.map { "\(ws.id)/\($0.id)" } }
+            return shell.store.workspaces.flatMap { ws in ws.tabs.map { "\(ws.id)/\($0.id)=\($0.linkIDs?.tab ?? "-")" } }
                 .joined(separator: " ")
         default: return "unknown"
         }
         return "ok"
+    }
+
+    /// The phone's id of a tab named by the Mac's `tab_` link id (else the id as given).
+    private static func phoneTabID(_ id: String, _ shell: ShellModel) -> String {
+        guard id.hasPrefix("tab_") else { return id }
+        return shell.store.workspaces.lazy.flatMap(\.tabs).first { $0.linkIDs?.tab == id }?.id ?? id
     }
 }
 #endif
