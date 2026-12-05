@@ -251,7 +251,8 @@ release workflow's push paths, the router, `build_class.py` and
    for a new action, `removal/<id>` for a removed one (the exports keep its row
    until the re-pin), `shortcut/<id>` and `shortcut-removal/<id>` for a default
    shortcut added or dropped, `fields/<id>` (one JSON pointer per line) for
-   changed fields of an existing action, `family/<family>/<id>` for a new palette
+   changed fields of an existing action, `aliases/<id>` for an existing action's
+   changed palette aliases, `family/<family>/<id>` for a new palette
    family member, `bindings/<list>` (one JSON pointer into the list per line,
    `/2/when_text`, or `/` for the whole list when rows were added or removed) for
    changed fields of a `key_binding_defaults` list. Text after a `#` is a note. `swift_parity` names the file to
