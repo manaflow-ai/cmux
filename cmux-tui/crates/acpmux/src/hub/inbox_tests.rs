@@ -2575,3 +2575,61 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
     inbox.refusals = u32::MAX;
     assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
 }
+
+/// One sender's identical blocker that already woke `FANOUT_WAKES` chats on this daemon reaches
+/// the next one as a named FYI that does not wake it (`inbox_fanout.rs`). Another blocker from the
+/// same sender still wakes.
+#[tokio::test]
+async fn a_blocker_fanned_out_past_the_cap_waits_as_an_fyi_and_a_new_one_still_wakes() {
+    let (hub, session) = hub_with_chat("fanout-receiver");
+    let broadcast = "The VM recovered after a restart. Re-read the shared brief.";
+    {
+        let mut fans = super::fanout::FANOUTS.lock().unwrap();
+        for n in 0..fanout::FANOUT_WAKES {
+            assert!(!fans.over(
+                "remote-vm-fanout-test",
+                broadcast,
+                &format!("other-{n}"),
+                now_ms()
+            ));
+        }
+    }
+    for (id, text, wakes_expected) in
+        [("fanned", broadcast, false), ("fresh", "base red on main: run 123 failed", true)]
+    {
+        let blocks = [json!({"type": "text", "text": text})];
+        let provenance =
+            crate::prompt_provenance::named_sender("remote-vm-fanout-test", &session.id);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "acpmux-outbox#1",
+            id,
+            "remote-vm-fanout-test",
+            PromptClass::Block,
+            true,
+            None,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        let class = if wakes_expected { PromptClass::Block } else { PromptClass::Fyi };
+        assert_eq!(item.class, class, "{id}: class");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+    }
+}
