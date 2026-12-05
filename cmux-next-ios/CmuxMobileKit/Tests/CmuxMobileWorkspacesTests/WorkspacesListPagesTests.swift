@@ -505,6 +505,66 @@ import UIKit
         #expect(!host.view.indexPathsForVisibleItems.isEmpty)
     }
 
+    /// A list that moves fast with no fling to read (a scroll from code, a fling UIKit sped up)
+    /// asks for the page ahead of where its speed takes it, not when it is two screens away.
+    @Test func aListMovingFastAsksAheadOfItsSpeed() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: true)
+        // Later than any step the list has seen on the real clock.
+        var now: CFTimeInterval = CACurrentMediaTime() + 10
+        host.list.coastClock = { now }
+        // Six screens from the window's end: at rest, and at a reader's pace, nothing to ask for.
+        let from = host.view.contentSize.height - host.view.bounds.height * 7
+        for step in 0..<4 {
+            now += 1.0 / 60
+            host.view.contentOffset.y = from + CGFloat(step) * 10
+            host.view.layoutIfNeeded()
+        }
+        turn()
+        #expect(host.asked.pages == [])
+        // 12,000 pt/s: the next third of a second passes the window's end.
+        for step in 0..<3 {
+            now += 1.0 / 60
+            host.view.contentOffset.y = from + 30 + CGFloat(step + 1) * 200
+            host.view.layoutIfNeeded()
+        }
+        turn()
+        #expect(host.asked.pages == [0..<2])
+    }
+
+    /// A workspace that comes above the rows on screen, at rest mid-list, applies with no
+    /// animation and leaves the row being read where it is: animated, the rows on screen jumped
+    /// by up to a row and eased back.
+    @Test func aRowComingAboveTheScreenAtRestIsNotAnimated() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        show(host, places: 0..<100, pages: 0..<1, more: false)
+        scroll(host, toLeaveBelow: 3)
+        let source = try #require(host.view.dataSource as? UICollectionViewDiffableDataSource<String, String>)
+        let top = host.view.contentOffset.y + host.view.adjustedContentInset.top
+        let reader = try #require(host.view.indexPathsForVisibleItems.sorted().first { path in
+            (host.view.layoutAttributesForItem(at: path)?.frame.midY ?? 0) > top
+        }.flatMap { source.itemIdentifier(for: $0) })
+        let place = try #require(Int(reader.dropFirst("ws.w".count)))
+        let before = try #require(onScreen(host, place))
+        // The same rows with one more above them (w1000 at the top), animated as the owner asks
+        // when a workspace comes.
+        var model = WorkspacesListModel()
+        let ids = ([1000] + Array(0..<100)).map { WorkspacesListModel.rowID("w\($0)") }
+        model.sections = [ListSectionIDs(id: "recent", items: ids)]
+        for (id, at) in zip(ids, [1000] + Array(0..<100)) { model.items[id] = WorkspacesApplyPerFrameTests.row(at) }
+        model.pageWindow = 0..<1
+        host.list.update(model: model, actions: host.actions, animated: true, membershipKey: 1)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.list.unanimatedAboveReaderCount == 1)
+        let after = try #require(onScreen(host, place))
+        #expect(abs(after - before) <= 0.5)
+        // Applied at once: no animation of the list's offset left running.
+        #expect(host.view.layer.animationKeys()?.contains { $0.hasPrefix("bounds") } != true)
+    }
+
     @Test func aListWithNoPagesNeverAsks() {
         let host = host()
         defer { host.window.isHidden = true }

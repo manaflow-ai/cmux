@@ -740,6 +740,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // At the top, at rest: a row moving to the top slides there.
             animated = !UIAccessibility.isReduceMotionEnabled
         }
+        if animated, !live, rowsAboveReaderChange(to: sections) {
+            // A row came, went or moved above the screen. Animated, the collection view moves its
+            // offset for the rows above inside the animation while the cells take their new
+            // places at once: the rows on screen jumped by up to a row and eased back (a busy
+            // 10,000-row Mac, parked mid-list, 2026-12-05). Nothing of the change is on screen
+            // to animate: it applies at once, with the row being read kept where it is.
+            animated = false
+            unanimatedAboveReaderCount += 1
+        }
         // Other pages: where the rows on screen were, to check after the apply that they stayed.
         let pageAnchor = pagesMoved && !topAfterPages ? readingAnchor() : nil
         pagesChanging = pagesMoved
@@ -755,6 +764,33 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
         // snapshot re-solved the whole list's layout for each change.
         reconfigureShown(plan.reconfigure, keepingReader: live || !animated)
+    }
+
+    /// Structure changes that were not animated because they changed the rows above the screen
+    /// (tests).
+    private(set) var unanimatedAboveReaderCount = 0
+
+    /// Whether `sections` differ from the sections shown in what comes before the first row on
+    /// screen (rows, and the headers they sit under). False at the top of the list, where
+    /// nothing is above.
+    private func rowsAboveReaderChange(to sections: [ListSectionIDs]) -> Bool {
+        guard let collectionView, let dataSource, collectionView.window != nil, !shownSections.isEmpty else { return false }
+        guard collectionView.contentOffset.y + collectionView.adjustedContentInset.top > 0.5 else { return false }
+        guard let first = collectionView.indexPathsForVisibleItems.min(),
+              let reader = dataSource.itemIdentifier(for: first) else { return true }
+        func above(_ sections: [ListSectionIDs]) -> [String]? {
+            var found: [String] = []
+            for section in sections {
+                found.append("\u{1F}" + section.id)
+                for item in section.items {
+                    if item == reader { return found }
+                    found.append(item)
+                }
+            }
+            return nil
+        }
+        guard let before = above(shownSections), let after = above(sections) else { return true }
+        return before != after
     }
 
     /// The list's top after a tap on the status bar brought the first page back
@@ -1237,7 +1273,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #if DEBUG
         collectionView?.accessibilityValue = "held=\(deferredReorderCount) rested=\(restedApplyCount) movedWhileScrolling=\(movedWhileScrollingCount)"
             + " pages=\(pageApplyCount) pageShifts=\(pageShiftCount) pageShiftMax=\(Int(pageShiftMax.rounded())) pageLost=\(pageLostCount)"
-            + " topJumps=\(topJumpCount) topAnimated=\(animatedTopJumpCount) pageAsks=\(pageAskCount) pageRecovers=\(pageRecoverCount) pageWalls=\(pageWallCount)"
+            + " topJumps=\(topJumpCount) topAnimated=\(animatedTopJumpCount) pageAsks=\(pageAskCount) pageRecovers=\(pageRecoverCount) pageWalls=\(pageWallCount) aboveReader=\(unanimatedAboveReaderCount)"
         #endif
     }
 
@@ -1304,6 +1340,31 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     static let pageBehind: CGFloat = 3
     /// Pages the list keeps at rest: more than these, and one far from the screen goes by itself.
     static let pagesKept = 3
+    /// How far ahead of a moving list its pages are asked for, in seconds of its speed, and at
+    /// most this many screens.
+    static let speedLead: CGFloat = 0.35
+    static let speedReach: CGFloat = 8
+    /// The list's last offsets seen (`askForPages` runs each layout pass of a moving list).
+    private var lastSeen: (y: CGFloat, at: CFTimeInterval, speed: CGFloat)?
+
+    /// The speed the list moves at (points a second, down the list positive), from its last two
+    /// steps: one step alone is a jump (a restore, a cut to another place), not a scroll.
+    private func scrollSpeed(at y: CGFloat) -> CGFloat {
+        let now = coastClock()
+        guard let last = lastSeen else {
+            lastSeen = (y, now, 0)
+            return 0
+        }
+        guard now > last.at else { return 0 }
+        // A step after a pause says nothing of a speed.
+        let step = now - last.at < 0.1 ? (y - last.y) / CGFloat(now - last.at) : 0
+        lastSeen = (y, now, step)
+        // Two steps the same way: the slower of them (a page's restore is one long step, against
+        // the way the list moves).
+        guard step != 0, last.speed != 0, (step > 0) == (last.speed > 0) else { return 0 }
+        return abs(step) < abs(last.speed) ? step : last.speed
+    }
+
     /// The fling the list is coasting on: the finger's speed as it lifted (points a millisecond,
     /// down the list positive), when, and how much of the speed each millisecond keeps.
     private var coast: (velocity: CGFloat, began: CFTimeInterval, rate: CGFloat)?
@@ -1360,8 +1421,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 #endif
             }
         }
+        let speed = scrollSpeed(at: collectionView.contentOffset.y)
         guard pagesAskedAt != pages else { return }
-        let travel = coastTravel()
+        // Where a finger's fling will land, or where the speed the list moves at takes it in
+        // `speedLead` seconds, whichever is further: a fling UIKit sped up (one flick after
+        // another) and a scroll no finger began (to the top, a bench's) have no lift to read.
+        var travel = coastTravel()
+        let carried = max(-Self.speedReach * screen, min(Self.speedReach * screen, speed * Self.speedLead))
+        if abs(carried) > abs(travel) { travel = carried }
         // The screen now and where the coast leaves it: the nearest and the furthest it reaches.
         let top = collectionView.contentOffset.y + min(0, travel)
         let bottom = collectionView.contentOffset.y + screen + max(0, travel)
