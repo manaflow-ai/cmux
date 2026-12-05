@@ -205,6 +205,9 @@ public struct CmuxMobileTheme: Sendable {
 
     public var palette: CmuxMobilePalette { CmuxMobilePalette(colors: colors) }
 
+    /// The app's tint, set at its root (`ShellTabs`), and on a still drawn outside it (`StillDrawing`).
+    public var tint: Color { colors.label.color }
+
     public init() {}
 
     public static let standard = CmuxMobileTheme()

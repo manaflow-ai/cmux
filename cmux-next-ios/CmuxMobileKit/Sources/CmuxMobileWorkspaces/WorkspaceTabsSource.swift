@@ -1537,7 +1537,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 feed, colorScheme: template.colorScheme, page: template.page, visibleHeight: template.visibleHeight,
                 topInset: lastInsets.top + 8,
                 bottomInset: WorkspaceTabPage.bottomInset(surface: surface(tab.id)),
-                scale: template.scale, textSize: template.textSize)
+                scale: template.scale, layoutScale: template.layoutScale, textSize: template.textSize)
             if !rasterizer.isDone(feed, key) { return (feed, key) }
         }
         return nil

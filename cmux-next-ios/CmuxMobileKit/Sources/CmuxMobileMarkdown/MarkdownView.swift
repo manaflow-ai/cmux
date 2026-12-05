@@ -171,7 +171,7 @@ struct MarkdownTableView: View {
     let margin: CGFloat
 
     var body: some View {
-        ScrollView(.horizontal) {
+        HorizontalScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(0..<table.columnCount, id: \.self) { column in

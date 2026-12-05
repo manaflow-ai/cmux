@@ -90,7 +90,7 @@ struct ShellTabs: View {
         }
         .tabBarMinimizeBehavior(.never)
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
-        .tint(theme.colors.label.color)
+        .tint(theme.tint)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.

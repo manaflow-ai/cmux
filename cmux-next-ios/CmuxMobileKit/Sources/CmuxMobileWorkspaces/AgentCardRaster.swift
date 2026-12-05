@@ -20,6 +20,10 @@ struct AgentCardRasterKey: Equatable {
     var bottomInset: CGFloat
     /// Pixels per page point: the card's on-screen resolution.
     var scale: CGFloat
+    /// The screen's scale, which the page lays its text out at; nil: `scale`. `ImageRenderer`
+    /// lays out at its own scale (the card's, smaller), and text rounded to other pixels pushed
+    /// an edited file's folder off its row in the picture (2026-12-05).
+    var layoutScale: CGFloat?
     /// What the rows load before they can be drawn as a still is ready: their sent images'
     /// thumbnails (`AgentChatPreview.picturesReady`; a picture runs no `.task`).
     var pictures = true
@@ -38,7 +42,7 @@ struct AgentCardRasterKey: Equatable {
     func sameLayout(_ other: AgentCardRasterKey) -> Bool {
         colorScheme == other.colorScheme && page == other.page && visibleHeight == other.visibleHeight
             && topInset == other.topInset && bottomInset == other.bottomInset && scale == other.scale
-            && textSize == other.textSize && display == other.display
+            && layoutScale == other.layoutScale && textSize == other.textSize && display == other.display
     }
 
     /// Whether a card for this key may show `picture`: one drawn for this
@@ -68,10 +72,10 @@ extension AgentCardRasterKey {
     /// Reads (and so observes) what the card waits for: decoded thumbnails and the chat's diffs.
     static func current(_ feed: AgentCardFeed, turns: [AgentTurn]? = nil, colorScheme: ColorScheme, page: CGSize,
                         visibleHeight: CGFloat, topInset: CGFloat, bottomInset: CGFloat, scale: CGFloat,
-                        textSize: DynamicTypeSize = .large) -> AgentCardRasterKey {
+                        layoutScale: CGFloat? = nil, textSize: DynamicTypeSize = .large) -> AgentCardRasterKey {
         let turns = turns ?? feed.turns
         return AgentCardRasterKey(turns: turns, colorScheme: colorScheme, page: page, visibleHeight: visibleHeight,
-                                  topInset: topInset, bottomInset: bottomInset, scale: scale,
+                                  topInset: topInset, bottomInset: bottomInset, scale: scale, layoutScale: layoutScale,
                                   pictures: AgentChatPreview.picturesReady(turns), diffs: feed.store.diffs.version,
                                   textSize: textSize, display: ChatDisplayPreferences.shared.settings(for: feed.store.summary))
     }
@@ -147,7 +151,7 @@ final class AgentCardRasterizer: NSObject {
     /// The card wants its picture for `key` (it shows the live preview until then).
     func want(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) {
         lastKey = key
-        if feed.raster?.key == key { return }
+        if feed.raster?.key == key || feed.liveOnly == key { return }
         queue.removeAll { $0.feed === feed }
         guard key.isDrawable else {
             if held?.id == ObjectIdentifier(feed) { held = nil }
@@ -194,7 +198,7 @@ final class AgentCardRasterizer: NSObject {
         }
         guard let (feed, key) = next else { return stop() }
         let id = ObjectIdentifier(feed)
-        guard feed.raster?.key != key, key.isDrawable else {
+        guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable else {
             dequeue(feed)
             if held?.id == id { held = nil }
             return
@@ -214,6 +218,15 @@ final class AgentCardRasterizer: NSObject {
         }
         dequeue(feed)
         held = nil
+        // Rows a picture cannot draw (math is a web view): the card stays live for these turns,
+        // and an older picture does not stand in for them.
+        guard AgentChatPreview.drawsAsStill(store: feed.store, turns: key.turns) else {
+            feed.liveOnly = key
+            feed.raster = nil
+            drawn.removeAll { $0 == id }
+            owners[id] = nil
+            return
+        }
         if let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) {
             feed.raster = (key, image)
             renders += 1
@@ -225,9 +238,9 @@ final class AgentCardRasterizer: NSObject {
         if queue.first?.feed === feed { queue.removeFirst() } else { queue.removeAll { $0.feed === feed } }
     }
 
-    /// Whether `feed` has a picture for `key` (or never can: a running turn).
+    /// Whether `feed` has a picture for `key` (or never can: an image still loading, or math).
     func isDone(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
-        feed.raster?.key == key || !key.isDrawable
+        feed.raster?.key == key || feed.liveOnly == key || !key.isDrawable
     }
 
     private func remember(_ feed: AgentCardFeed) {
@@ -252,14 +265,19 @@ final class AgentCardRasterizer: NSObject {
     }
 
     /// The card's preview as the kit lays it out (full page, top aligned,
-    /// clipped to what the card shows), at the card's pixel resolution.
+    /// clipped to what the card shows), at the card's pixel resolution and laid out at the
+    /// screen's (`layoutScale`). Drawn as a still (`StillDrawing`): the live card's rows size
+    /// against the grid's scroll view, as wide as the page, and the picture has no container of
+    /// its own.
     static func render(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> UIImage? {
         let content = AgentChatPreview(store: feed.store, turns: key.turns, topInset: key.topInset, bottomInset: key.bottomInset)
+            .stillDrawing(containerWidth: key.page.width)
             .frame(width: key.page.width, height: key.page.height)
             .frame(width: key.page.width, height: key.visibleHeight, alignment: .top)
             .clipped()
             .environment(\.colorScheme, key.colorScheme)
             .environment(\.dynamicTypeSize, key.textSize)
+            .environment(\.displayScale, key.layoutScale ?? key.scale)
         let renderer = ImageRenderer(content: content)
         renderer.scale = key.scale
         renderer.isOpaque = true
@@ -293,7 +311,7 @@ struct AgentTabCard: View {
         let key = AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
                                              visibleHeight: min(page.height, page.width * Self.cardAspect),
                                              topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
-                                             textSize: textSize)
+                                             layoutScale: displayScale, textSize: textSize)
         Group {
             // The picture, also while a newer one waits for the grid to rest:
             // building a card never lays out a page of transcript then.
