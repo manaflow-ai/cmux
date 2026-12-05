@@ -269,9 +269,27 @@ up() {
   require_secrets
   mkdir -p "$LOGS"
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && printf '### Backend bring-up\n| phase | since start |\n| --- | --- |\n' >>"$GITHUB_STEP_SUMMARY"
-  local ts_ip pg_password
-  ts_ip="$(tailscale ip -4 || true)"
+  local ts_ip pg_password bind_ip
+  if [[ -n "${CMUX_E2E_TAILSCALE_SOCKET:-}" ]]; then
+    # This job's own userspace tailscaled (tailnet-join-isolated.sh): its
+    # tailnet address is not a local interface; inbound tailnet TCP reaches
+    # the same port on loopback, so the TLS front listens there.
+    ts_ip="$(sudo -n "${CMUX_E2E_TAILSCALE_BIN:-tailscale}" --socket="$CMUX_E2E_TAILSCALE_SOCKET" ip -4 || true)"
+    bind_ip=127.0.0.1
+  else
+    ts_ip="$(tailscale ip -4 || true)"
+    bind_ip="$ts_ip"
+  fi
   [[ -n "$ts_ip" ]] || die tailnet "runner has no tailnet IPv4 address"
+  # A shared host may run another job on a port this backend needs; say so
+  # before starting anything rather than as a bind error in a service log.
+  local port busy=()
+  for port in 8443 8444 10000 5432 "$IROH_V2_PORT" "$PRESENCE_PORT" "$RELAY_PORT" 9230 9231; do
+    if ss -ltnH "( sport = :$port )" 2>/dev/null | grep -q .; then
+      busy+=("$port")
+    fi
+  done
+  [[ ${#busy[@]} -eq 0 ]] || die ports "port(s) ${busy[*]} already in use on $(hostname); another backend runs here"
   pg_password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 
   install_certificate
@@ -280,18 +298,19 @@ up() {
   # initializes.
   start_relay
   start_workers "$pg_password"
-  start_tls_forward "$ts_ip"
+  start_tls_forward "$bind_ip"
   start_postgres "$pg_password"
 
   wait_http relay "http://127.0.0.1:$RELAY_PORT/healthz" 30
   wait_http iroh-v2 "http://127.0.0.1:$IROH_V2_PORT/v2/health" 120
   wait_http presence "http://127.0.0.1:$PRESENCE_PORT/healthz" 120
   # Prove the published origins over verified TLS, not just the loopback
-  # ports. --resolve pins the name to this runner's tailnet address, exactly
-  # as the macOS runner's /etc/hosts entry does.
-  wait_http iroh-v2-tls "https://$NAME:8443/v2/health" 30 --resolve "$NAME:8443:$ts_ip"
-  wait_http presence-tls "https://$NAME:8444/healthz" 30 --resolve "$NAME:8444:$ts_ip"
-  wait_http relay-tls "https://$NAME:10000/healthz" 30 --resolve "$NAME:10000:$ts_ip"
+  # ports. --resolve pins the name to the address the TLS front listens on:
+  # this runner's tailnet address, as the macOS runner's /etc/hosts entry
+  # does, or loopback behind a userspace tailscaled.
+  wait_http iroh-v2-tls "https://$NAME:8443/v2/health" 30 --resolve "$NAME:8443:$bind_ip"
+  wait_http presence-tls "https://$NAME:8444/healthz" 30 --resolve "$NAME:8444:$bind_ip"
+  wait_http relay-tls "https://$NAME:10000/healthz" 30 --resolve "$NAME:10000:$bind_ip"
   phase ready "https://$NAME:8443 (iroh-v2), :8444 (presence), :10000 (relay) on $ts_ip"
 }
 
