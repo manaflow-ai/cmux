@@ -192,6 +192,7 @@
 .github/workflows/internal-token-staging.yml
 .github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
+.github/workflows/ios-cmux-testflight.yml
 .github/workflows/ios-e2e.yml
 .github/workflows/ios-fast-verdict-dispatch.yml
 .github/workflows/ios-internal-nightly-trigger.yml
@@ -311,6 +312,7 @@ Packages/iOS/AGENTS.md
 Packages/iOS/CmuxConversation/**
 Packages/iOS/CmuxConversation/Package.swift
 Packages/iOS/CmuxConversation/Sources/**
+Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Audio.swift
 Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift
 Packages/iOS/CmuxMobileBilling/Sources/**
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/BillingModel.swift
@@ -570,12 +572,14 @@ cmux-next-ios/scripts/app_review_pick_step.sh
 cmux-next-ios/scripts/asc_ensure_signing.py
 cmux-next-ios/scripts/asc_review_package.py
 cmux-next-ios/scripts/asc_submit_review.sh
+cmux-next-ios/scripts/check-production-binary.sh
+cmux-next-ios/scripts/check-usage-strings.sh
 cmux-next-ios/scripts/demo-build.sh
 cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
@@ -629,6 +633,7 @@ cmux-tui/crates/acpmux/src/byo_endpoint.rs
 cmux-tui/crates/acpmux/src/chats/watch.rs
 cmux-tui/crates/acpmux/src/cli/help_examples/session.rs
 cmux-tui/crates/acpmux/src/cli/send_relay.rs
+cmux-tui/crates/acpmux/src/codex_cloud_auth.rs
 cmux-tui/crates/acpmux/src/daemon.rs
 cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
 cmux-tui/crates/acpmux/src/deliver.rs
