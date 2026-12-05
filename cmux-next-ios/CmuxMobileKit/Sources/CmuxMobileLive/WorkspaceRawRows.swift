@@ -47,6 +47,8 @@ final class WorkspaceRawRows {
     private let limit: Int
     private let directory: URL?
     private var hot: [String: Hot] = [:]
+    /// Rows in memory that the file also holds as they are (read back and not changed since).
+    private var cleanHot = 0
     private var clock: UInt64 = 0
     private var file: WorkspaceRowFile?
     /// The file refused a write: every row then stays in memory.
@@ -70,12 +72,13 @@ final class WorkspaceRawRows {
     }
 
     /// Rows in memory and on disk (tests).
-    var counts: (memory: Int, disk: Int) { (hot.count, file?.count ?? 0) }
+    var counts: (memory: Int, disk: Int) { (hot.count, (file?.count ?? 0) - cleanHot) }
 
     /// Every row anew (a whole list from the Mac), in the Mac's order: the first `limit` stay in
     /// memory, the rest go to disk in one write.
     func reset(_ rows: [(key: String, value: [String: Any])]) {
         hot = [:]
+        cleanHot = 0
         file?.removeAll()
         diskFailed = false
         var records: [(key: String, data: Data)] = []
@@ -88,8 +91,9 @@ final class WorkspaceRawRows {
             }
         }
         if !records.isEmpty {
+            let written = records.count
             if write(records) {
-                note { $0.writes += records.count }
+                note { $0.writes += written }
             } else {
                 // Nothing is lost: the rows stay in memory, as before there was a file.
                 for row in rows[min(limit, rows.count)...] {
@@ -114,6 +118,7 @@ final class WorkspaceRawRows {
         }
         note { $0.reads += 1 }
         hot[key] = Hot(value: value, used: clock, dirty: false)
+        cleanHot += 1
         evict()
         report()
         return value
@@ -121,13 +126,16 @@ final class WorkspaceRawRows {
 
     func set(_ value: [String: Any], for key: String) {
         clock += 1
+        if let old = hot[key], !old.dirty { cleanHot -= 1 }
+        // The file's copy is the row as it was: only the one in memory counts now.
+        file?.remove(key)
         hot[key] = Hot(value: value, used: clock, dirty: true)
         evict()
         report()
     }
 
     func remove(_ key: String) {
-        hot.removeValue(forKey: key)
+        if let old = hot.removeValue(forKey: key), !old.dirty { cleanHot -= 1 }
         file?.remove(key)
         report()
     }
@@ -146,10 +154,14 @@ final class WorkspaceRawRows {
             records.append((key, data))
         }
         if !records.isEmpty {
+            let written = records.count
             guard write(records) else { return }
-            note { $0.writes += records.count }
+            note { $0.writes += written }
         }
-        for (key, _) in leaving { hot.removeValue(forKey: key) }
+        for (key, row) in leaving {
+            hot.removeValue(forKey: key)
+            if !row.dirty { cleanHot -= 1 }
+        }
     }
 
     private func write(_ records: [(key: String, data: Data)]) -> Bool {
@@ -166,7 +178,7 @@ final class WorkspaceRawRows {
     }
 
     private func report() {
-        let now = (memory: hot.count, disk: file?.count ?? 0, bytes: file?.bytes ?? 0)
+        let now = (memory: hot.count, disk: (file?.count ?? 0) - cleanHot, bytes: file?.bytes ?? 0)
         guard now != reported else { return }
         let was = reported
         reported = now
@@ -306,7 +318,10 @@ final class WorkspaceRowFile {
         let next = url.appendingPathExtension("next")
         guard FileManager.default.createFile(atPath: next.path, contents: nil,
                                              attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]),
-              let writer = try? FileHandle(forUpdating: next) else { return }
+              let writer = try? FileHandle(forUpdating: next) else {
+            try? FileManager.default.removeItem(at: next)
+            return
+        }
         var moved: [String: Place] = [:]
         var offset: UInt64 = 0
         do {

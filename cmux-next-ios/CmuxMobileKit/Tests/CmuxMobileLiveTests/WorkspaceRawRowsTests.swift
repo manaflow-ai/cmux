@@ -45,7 +45,8 @@ import Testing
             #expect(value["pinned"] as? Bool == (index % 2 == 0))
         }
         #expect(rows.counts.memory <= 8)
-        #expect(rows.counts.memory + rows.counts.disk >= 100)
+        // A row read back is counted once, in memory, though the file still holds it.
+        #expect(rows.counts.memory + rows.counts.disk == 100)
     }
 
     @Test func aRowChangedWhileInMemoryKeepsItsChangeOnDisk() throws {

@@ -284,6 +284,8 @@ public actor WorkspaceProjection {
             }
             guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
             let row = Row(entity)
+            // Two rows under one key would share one raw row: only a whole list sorts that out.
+            guard rowIndex(key: row.key) == nil else { throw ProjectionError.needsSnapshot }
             let index = min(max(delta.index ?? rows.count, 0), rows.count)
             rows.insert(row, at: index)
             raw.set(entity, for: row.key)
@@ -306,6 +308,7 @@ public actor WorkspaceProjection {
         }
         guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
         let row = Row(entity)
+        if row.key != oldID, rowIndex(key: row.key) != nil { throw ProjectionError.needsSnapshot }
         let oldHandle = rows[index].handle
         rows[index] = row
         if row.key != oldID { raw.remove(oldID) }
