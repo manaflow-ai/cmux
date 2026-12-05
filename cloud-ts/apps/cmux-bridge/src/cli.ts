@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
 import type { FromControl } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
+import { serveShared } from "./browser-shared.ts";
+import { streamDial } from "./browser.ts";
 import { DEFAULT_URL, HARNESS_ID, backendEnv, cmuxBeside, optionsFromEnv } from "./config.ts";
 import { SessionStore } from "./state.ts";
 
@@ -95,6 +97,24 @@ function flags(argv: string[]): Record<string, string | true> {
     }
   }
   return out;
+}
+
+/**
+ * `browser-proxy --file STATE`: the Cloud browser's proxy for this computer's bridges (browser-shared.ts). A bridge
+ * starts it; it signs in as the bridge does and ends by itself.
+ */
+async function browserProxy(f: Record<string, string | true>) {
+  if (typeof f.file !== "string") throw new Error("browser-proxy is started by the bridge: --file STATE");
+  const o = optionsFromEnv(process.env);
+  const opts: { baseUrl: string; token?: string; team?: string; space?: string; fetch?: typeof fetch } = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
+  const auth = accountAuth(opts, o.tokenCommand);
+  const dial = streamDial(opts);
+  const served = await serveShared(f.file, async (machineId, port) => {
+    // The socket reads the token as it is: the first call of an account signed in by command mints it.
+    if (auth.byCommand && !opts.token) await opts.fetch!(new URL("/v1/health", o.baseUrl)).catch(() => undefined);
+    return dial(machineId, port);
+  });
+  if (served === "served-by-another") process.exit(0);
 }
 
 /** Cursor home, erase the screen, erase the scrollback. */
@@ -199,6 +219,8 @@ export async function main(argv: string[]) {
     }
     case "term":
       return term(f);
+    case "browser-proxy":
+      return browserProxy(f);
     // Cloud v2 for an agent or a script: start a chat, talk to it, run a command on its machine (cli-cloud.ts).
     case "cloud":
       process.exit(await (await import("./cli-cloud.ts")).cloudCommand(rest));

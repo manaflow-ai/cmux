@@ -21,6 +21,7 @@ import type {
 import { SIZES } from "@cloud-ts/protocol";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
+import { SharedBrowser } from "./browser-shared.ts";
 import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
 import { backendMissing } from "./config.ts";
 import type { LocalChats } from "./acpmux.ts";
@@ -61,6 +62,8 @@ export type BridgeOptions = {
   space?: string;
   /** With no `token`: the command that prints the cmux account's token (auth.ts). */
   tokenCommand?: string[];
+  /** The Cloud browser's proxy as a process the computer's bridges share (browser-shared.ts): its state file and how it is started. None: this bridge's own. */
+  sharedBrowser?: { file: string; start: (file: string) => void };
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
   terminalCommand?: string;
   /** Harness a new chat runs on the machine unless the chat picks another. */
@@ -170,7 +173,7 @@ export class Bridge {
   /** Moves, GitHub, host calls and the start's Cloud options (extras.ts). */
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
-  private readonly browser: BrowserProxy;
+  private readonly browser: BrowserProxy | SharedBrowser;
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
@@ -183,7 +186,8 @@ export class Bridge {
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
-    this.browser = new BrowserProxy(streamDial(opts), (line) => this.log(line));
+    const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
+    this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
     this.logins = new ModelLogins({
       source:
