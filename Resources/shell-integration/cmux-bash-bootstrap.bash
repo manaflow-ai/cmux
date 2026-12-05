@@ -37,7 +37,10 @@
 # released starship keeps this bootstrap in STARSHIP_PROMPT_COMMAND and evaluates
 # it again on every prompt. Skipped when a user hook made PROMPT_COMMAND an
 # exported array: ghostty.bash then appends a ";__ghostty_hook" element that
-# never runs, so no later prompt would put the directory title back.
+# never runs, so no later prompt would put the directory title back. Bash
+# before 5.1 runs only the first element of an array, with the same result.
+# Also skipped when a startup file sourced ghostty.bash itself: its hook is
+# then queued behind this bootstrap and runs on this prompt anyway.
 #
 # INJECTION CONSTRAINT: the app and the test both drop full-line `#` comments and
 # blank lines before exporting this as PROMPT_COMMAND (so users never see a wall
@@ -47,6 +50,7 @@
 PROMPT_COMMAND="${PROMPT_COMMAND##*__cmux_bash_bootstrap_marker__}"
 _CMUX_BOOTSTRAP_WELCOME_FILE="${CMUX_SHOW_WELCOME_FILE:-}"; unset CMUX_SHOW_WELCOME_FILE
 while [[ "$PROMPT_COMMAND" == [[:space:]\;]* ]]; do PROMPT_COMMAND="${PROMPT_COMMAND#?}"; done
+[[ "${PROMPT_COMMAND[*]}" == *__ghostty_hook* ]] && _CMUX_BASH_GHOSTTY_HOOK_PRIMED=1
 if [[ "${CMUX_LOAD_GHOSTTY_BASH_INTEGRATION:-0}" == "1" && -n "${GHOSTTY_RESOURCES_DIR:-}" ]]; then
     _cmux_ghostty_bash="$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
     [[ -r "$_cmux_ghostty_bash" ]] && source "$_cmux_ghostty_bash"
@@ -64,6 +68,7 @@ if [[ -z "${_CMUX_BASH_GHOSTTY_HOOK_PRIMED:-}" ]] && declare -F __ghostty_hook >
     _CMUX_BASH_GHOSTTY_HOOK_PRIMED=1
     case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
         *'=";__ghostty_hook 2>/dev/null"'*) ;;
+        "declare -a"*) (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) && __ghostty_hook 2>/dev/null ;;
         *) __ghostty_hook 2>/dev/null ;;
     esac
 fi
