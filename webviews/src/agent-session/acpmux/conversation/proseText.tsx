@@ -4,6 +4,7 @@ import { UrlChip } from "../chips/LinkChips";
 import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
 import { BareReferenceChip } from "../chips/BareReferenceChip";
+import { sentenceAround } from "../chips/referenceRank";
 import { proseIds } from "./proseIds";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { splitMentions } from "../started/startedSessions";
@@ -57,6 +58,7 @@ function linkedGithubText(
           number={reference.bare}
           href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
+          sentence={sentenceAround(text, reference.start, reference.end)}
           {...(reference.named !== undefined ? { repositoryName: reference.named } : {})}
         />,
       );
