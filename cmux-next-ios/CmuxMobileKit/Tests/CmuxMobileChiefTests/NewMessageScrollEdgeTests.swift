@@ -83,6 +83,12 @@ import UIKit
         #expect(bottom.first?.edge == .bottom)
         #expect(!list.topEdgeEffect.isHidden)
         #expect(!list.bottomEdgeEffect.isHidden)
+        // iOS 27: the automatic style, a navigation bar's: the soft one ended its blur halfway down
+        // To: and the bar (ConversationComposeViewController.edgeStyle).
+        if #available(iOS 27.0, *) {
+            #expect(list.topEdgeEffect.style == .automatic)
+            #expect(list.bottomEdgeEffect.style == .automatic)
+        }
     }
 
     /// The refusal line under To: joins it as a top edge element while it shows, and the rows

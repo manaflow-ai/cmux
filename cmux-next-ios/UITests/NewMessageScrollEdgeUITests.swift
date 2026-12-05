@@ -113,6 +113,104 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
         }
     }
 
+    /// The edges cover To: and the message bar (T1, 2026-12-05, after T25's audit of the top bars):
+    /// mid-list, rows pass under both, and the system's edges must soften them under To:'s lower
+    /// half and the bar's upper half too, as a titled navigation bar's edge covers its title. Three
+    /// places 40 pt apart, each taken with the edges and with every edge hidden (the edge probe,
+    /// `-cmux-scroll-edge-probe`); ``EdgeProfile`` gives how much of the content still shows (1 = as
+    /// sharp as with no edge). With the soft style the blur ended about halfway down To: and the bar
+    /// (ConversationComposeViewController.edgeStyle). The probe's report names the two edge
+    /// containers: each holds its element (To:, the bar) and serves an edge in the automatic style.
+    @MainActor func testTheEdgesCoverToAndTheMessageBar() {
+        for look in ["light", "dark"] {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            XCUIDevice.shared.orientation = .portrait
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
+                                    "-cmux-mobile-demo", "new-message-many", "-cmux-scroll-edge-probe"]
+            app.launch()
+            app.passFirstRunSetup(appearTimeout: 6)
+            let compose = app.buttons["home.compose"].firstMatch
+            XCTAssertTrue(compose.waitForExistence(timeout: 30), "\(look): compose button\n\(app.debugDescription)")
+            _ = app.buttons["home.row.conv-chief-26"].waitForExistence(timeout: 10)
+            compose.tap()
+            let list = app.tables["conversation.compose.suggestions"]
+            let probe = app.descendants(matching: .any)["scroll.edge.probe"]
+            guard list.waitForExistence(timeout: 10), probe.waitForExistence(timeout: 5) else {
+                XCTFail("\(look): New Message's list and the edge probe\n\(app.debugDescription)")
+                app.terminate()
+                continue
+            }
+            pause(1.5)
+            attach(app, "\(look)-edges-0-rest")
+
+            // Into the list's middle, then 40 pt on twice: rows under To: and under the bar.
+            var pairs: [(shown: XCUIScreenshot, hidden: XCUIScreenshot)] = []
+            var reports: [String] = []
+            for k in 1...3 {
+                drag(list, by: k == 1 ? -app.frame.height * 0.2 : -40)
+                pause(1.2)
+                let report = probe.value as? String ?? ""
+                let shown = XCUIScreen.main.screenshot()
+                probe.tap()
+                pause(0.8)
+                let hidden = XCUIScreen.main.screenshot()
+                probe.tap()
+                pause(0.8)
+                pairs.append((shown, hidden))
+                reports.append(report)
+                attach(shown, "\(look)-edges-\(k)-mid")
+                attach(hidden, "\(look)-edges-\(k)-hidden")
+                attach(text: report, "\(look)-edges-\(k)-mid.txt")
+            }
+
+            let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }
+            let to = edges.first { $0.edge == "top" && $0.container.hasSuffix("ComposeRecipientField") }
+            let bar = edges.first { $0.edge == "bottom" && $0.container.hasSuffix("ComposerHostView") }
+            guard let to, let bar else {
+                XCTFail("\(look): no edge container on To: (\(to == nil ? "missing" : "found")) or on the message bar (\(bar == nil ? "missing" : "found")):\n\(reports.first ?? "")")
+                app.terminate()
+                continue
+            }
+            for edge in [to, bar] {
+                XCTAssertGreaterThan(edge.elements, 0, "\(look): the \(edge.edge) edge container \(edge.container) holds no element")
+                XCTAssertEqual(edge.style, "automatic", "\(look): the list's \(edge.edge) edge style under \(edge.container)")
+            }
+            let profile = EdgeProfile(pairs: pairs, points: app.frame.size, through: bar.frame.maxY + 16)
+            let underTo = profile.mean(from: to.frame.maxY - 24, to: to.frame.maxY)
+            let overBar = profile.mean(from: bar.frame.minY, to: bar.frame.minY + 24)
+            func f(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "-" }
+            let line = "to=\(Int(to.frame.minY))-\(Int(to.frame.maxY)) bar=\(Int(bar.frame.minY))-\(Int(bar.frame.maxY)) "
+                + "under_to=\(f(underTo)) below_to=\(f(profile.mean(from: to.frame.maxY + 16, to: to.frame.maxY + 48))) "
+                + "over_bar=\(f(overBar)) above_bar=\(f(profile.mean(from: bar.frame.minY - 48, to: bar.frame.minY - 16))) profile="
+                + profile.bands.map { "\(Int($0.y)):\(f($0.shown))" }.joined(separator: ",")
+            print("CMUX_EDGE_PROFILE \(look)-new-message-edges \(line)")
+            attach(text: line, "profile-\(look)-new-message-edges.txt")
+            if let underTo {
+                XCTAssertLessThanOrEqual(underTo, EdgeProfile.footLimit,
+                                         "\(look): \(f(underTo)) of the rows still shows under To:'s lower 24 pt (\(line))")
+            } else {
+                XCTFail("\(look): no row moved under To: to measure (\(line))")
+            }
+            if let overBar {
+                XCTAssertLessThanOrEqual(overBar, EdgeProfile.footLimit,
+                                         "\(look): \(f(overBar)) of the rows still shows under the message bar's upper 24 pt (\(line))")
+            } else {
+                XCTFail("\(look): no row moved under the message bar to measure (\(line))")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Moves the rows by `dy` points (up negative), from the middle of the list, held before lifting
+    /// so nothing flings.
+    @MainActor private func drag(_ list: XCUIElement, by dy: CGFloat) {
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                    withVelocity: .slow, thenHoldForDuration: 0.4)
+    }
+
     /// Drags the rows down until the first one is back at `restY` (where it rested before any
     /// scroll). Each drag goes 40 pt past what is left, so it never ends inside the touch's slop
     /// (a smaller drag does not scroll at all), and holds before lifting, so nothing flings: the
@@ -137,9 +235,20 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
     }
 
     private func attach(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attach(XCUIScreen.main.screenshot(), name)
+    }
+
+    private func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+        let shot = XCTAttachment(screenshot: screenshot)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    private func attach(text: String, _ name: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
