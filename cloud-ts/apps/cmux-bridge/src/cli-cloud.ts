@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
 import { type AgentKind, newId } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
+import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
@@ -34,6 +35,8 @@ export type CloudContext = {
   opts: BridgeOptions;
   env: Env;
   auth: AccountAuth;
+  /** `--no-model-login` on this command: no login is sent, at the start or when the backend asks again. */
+  noModelLogin?: boolean;
   /** Lines the work says on the way (a folder's packing, a projection): stderr for the CLI, nothing for MCP. */
   log: (line: string) => void;
 };
@@ -85,17 +88,22 @@ function modelLogin(c: CloudContext): ModelLoginSource {
   return firstLogin([...(c.opts.credentialsCommand ? [commandLogin(c.opts.credentialsCommand)] : []), envLogin(c.env)], c.log);
 }
 
+/** Sends a chat its model login (again): a backend that restarted holds none for it. Never throws. */
+async function putLogin(c: CloudContext, chat: string): Promise<void> {
+  if (c.noModelLogin) return;
+  try {
+    const t = await c.ops.thread(chat);
+    const login = await modelLogin(c)(t.agent, t.model ?? undefined);
+    if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
+  } catch {
+    // No such chat, or a backend without the model route: the command itself says what is wrong.
+  }
+}
+
 /** A follow-up prompt: the chat's model login goes first, since a backend that restarted holds none for it. */
 async function send(c: CloudContext, a: Json): Promise<Json> {
-  if (a.model_login !== false) {
-    try {
-      const t = await c.ops.thread(a.chat as string);
-      const login = await modelLogin(c)(t.agent, t.model ?? undefined);
-      if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
-    } catch {
-      // No such chat, or a backend without the model route: the send below says what is wrong.
-    }
-  }
+  if (a.model_login === false) c.noModelLogin = true;
+  await putLogin(c, a.chat as string);
   return c.ops.chatSend({ thread: a.chat as string, text: a.prompt as string, steer: a.steer === true, wait: a.wait === true, timeout_s: a.timeout as number | undefined });
 }
 
@@ -133,6 +141,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   }
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
+  if (a.model_login === false) c.noModelLogin = true;
   const login = a.model_login !== false ? await modelLogin(c)(agent, str(a, "model")) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
@@ -467,7 +476,15 @@ export function cloudContext(env: Env = process.env, o: { url?: string; team?: s
   if (!opts.token && !opts.tokenCommand) opts.tokenCommand = [cmuxCli(named), "--json", "auth", "token"];
   const auth = accountAuth(opts, opts.tokenCommand);
   const client = new CloudClient(opts);
-  return { ops: new Ops(client), client, opts, env: named, auth, log: o.log ?? (() => {}) };
+  const c: CloudContext = { ops: undefined as unknown as Ops, client, opts, env: named, auth, log: o.log ?? (() => {}) };
+  // A backend that lost a chat's model login (it restarted mid-turn) asks for it on the chat: a command waiting on
+  // that chat sends it again, and the agent's model call goes on.
+  c.ops = new Ops(client, {
+    onEvent: (threadId, e) => {
+      if (e.ev.t === "raw" && e.ev.kind === MODEL_LOGIN_EVENT) void putLogin(c, threadId);
+    },
+  });
+  return c;
 }
 
 // ---------- errors ----------

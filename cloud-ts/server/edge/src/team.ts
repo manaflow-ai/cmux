@@ -191,7 +191,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
       for (const t of this.control.listThreads()) {
         if (t.status !== "starting" || t.marks.session_sent !== undefined) continue;
         this.adopted.orphans++;
-        this.control.append(t.id, { t: "error", message: "The start was interrupted by a control plane restart. Send the prompt again." });
+        this.control.append(t.id, { t: "error", message: "The start was interrupted by a control plane restart. Send the prompt again.", code: "cloud_start_failed", details: { retryable: true } });
         this.control.updateThread(t.id, { status: "error" });
       }
     }

@@ -96,6 +96,7 @@ function remember(sessionId: string) {
 function endSession(sessionId: string) {
   sessions.get(sessionId)?.close();
   sessions.delete(sessionId);
+  startedBy.delete(sessionId);
   if (index[sessionId] === null) return;
   index[sessionId] = null;
   writeFileSync(indexPath, JSON.stringify(index));
@@ -363,6 +364,10 @@ function announce(sessionId: string, warmHit: boolean, ms: number, resumed: bool
 
 type Start = { host: AgentHost; opts: StartOpts };
 const opening = new Map<string, { key: string; p: Promise<AgentSession | null> }>();
+// The start request each live session was made by. The control plane sends a start again when this machine links
+// again before it heard the session was ready (the answer may have been lost with the link): the same request for
+// a session that is running is answered, not run a second time.
+const startedBy = new Map<string, string>();
 
 /**
  * Starts (or loads, with `opts.load` / `opts.resume`) a session. `key` names the request: the
@@ -380,6 +385,7 @@ function openSession(sessionId: string, key: string, prepare: () => Start | Prom
     const { host, opts } = await prepare();
     sessions.get(sessionId)?.close();
     sessions.delete(sessionId);
+    startedBy.delete(sessionId);
     let started: AgentSession | undefined; // set once the start returned; events before that are the start's own
     const { session, warmHit } = await host.start(opts, (ev) => {
       sessionEvent(sessionId, ev);
@@ -443,13 +449,20 @@ async function handle(m: ToMachine) {
     case "session.start": {
       const host = hosts[m.agent];
       if (!host) return sessionError(m.sessionId, `no harness ${m.agent} on this machine`);
-      const starting = openSession(m.sessionId, JSON.stringify(m), async () => {
+      const key = JSON.stringify(m);
+      // Sent again (see `startedBy`): a session this request already made says it is ready once more; one whose
+      // start is still under way is joined, and its first prompt is the first request's to send.
+      if (sessions.has(m.sessionId) && startedBy.get(m.sessionId) === key && !opening.has(m.sessionId)) return announce(m.sessionId, false, 0, false);
+      const joined = opening.get(m.sessionId)?.key === key;
+      const starting = openSession(m.sessionId, key, async () => {
         let opts: StartOpts = { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env, config: m.config, resume: m.resume };
         // Machine extensions may change the start (a moved chat loads its session instead of creating one).
         for (const e of MACHINE_EXTS) opts = { ...opts, ...((await e.beforeSessionStart?.(opts, api)) ?? {}) };
         return { host, opts };
       });
       const session = await starting;
+      if (joined) return;
+      if (session) startedBy.set(m.sessionId, key);
       // Pipelined first prompt: no extra round trip between "ready" and "send".
       if (session && (m.prompt || m.content?.length)) void session.prompt(m.prompt ?? "", { content: m.content, promptId: m.promptId });
       return;
