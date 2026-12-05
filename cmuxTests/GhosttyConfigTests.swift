@@ -3188,6 +3188,7 @@ final class GhosttyMouseFocusTests: XCTestCase {
                 appIsActive: true,
                 windowIsKey: true,
                 alreadyFirstResponder: false,
+                findFieldHasFocus: false,
                 visibleInUI: true,
                 hasUsableGeometry: true,
                 hiddenInHierarchy: false
@@ -3203,6 +3204,7 @@ final class GhosttyMouseFocusTests: XCTestCase {
                 appIsActive: true,
                 windowIsKey: true,
                 alreadyFirstResponder: false,
+                findFieldHasFocus: false,
                 visibleInUI: true,
                 hasUsableGeometry: true,
                 hiddenInHierarchy: false
@@ -3218,6 +3220,23 @@ final class GhosttyMouseFocusTests: XCTestCase {
                 appIsActive: true,
                 windowIsKey: true,
                 alreadyFirstResponder: false,
+                findFieldHasFocus: false,
+                visibleInUI: true,
+                hasUsableGeometry: true,
+                hiddenInHierarchy: false
+            )
+        )
+    }
+
+    func testShouldNotRequestFirstResponderWhileThePaneFindFieldHasFocus() {
+        XCTAssertFalse(
+            GhosttyNSView.shouldRequestFirstResponderForMouseFocus(
+                focusFollowsMouseEnabled: true,
+                pressedMouseButtons: 0,
+                appIsActive: true,
+                windowIsKey: true,
+                alreadyFirstResponder: false,
+                findFieldHasFocus: true,
                 visibleInUI: true,
                 hasUsableGeometry: true,
                 hiddenInHierarchy: false
@@ -3233,6 +3252,7 @@ final class GhosttyMouseFocusTests: XCTestCase {
                 appIsActive: true,
                 windowIsKey: true,
                 alreadyFirstResponder: false,
+                findFieldHasFocus: false,
                 visibleInUI: true,
                 hasUsableGeometry: false,
                 hiddenInHierarchy: false
@@ -3245,6 +3265,7 @@ final class GhosttyMouseFocusTests: XCTestCase {
                 appIsActive: true,
                 windowIsKey: true,
                 alreadyFirstResponder: false,
+                findFieldHasFocus: false,
                 visibleInUI: true,
                 hasUsableGeometry: true,
                 hiddenInHierarchy: true

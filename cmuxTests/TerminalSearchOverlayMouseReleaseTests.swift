@@ -77,6 +77,32 @@ struct TerminalSearchOverlayMouseReleaseTests {
         }
     }
 
+    @Test("A pane reports its find field as first responder only while the field has focus")
+    func paneReportsItsFindFieldAsFirstResponderOnlyWhileTheFieldHasFocus() async throws {
+        try await withFocusedTerminal { surface, hostedView, window in
+            hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
+            #expect(await AppKitTestEventPump().waitUntil {
+                guard hostedView.debugHasSearchOverlay(), surface.surface != nil,
+                      let overlay = hostedView.debugSearchOverlayHostingViewForTesting() else {
+                    return false
+                }
+                return editableTextField(in: overlay) != nil
+            })
+
+            let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
+            let overlay = try #require(hostedView.debugSearchOverlayHostingViewForTesting())
+            let field = try #require(editableTextField(in: overlay))
+
+            // Focus-follows-mouse asks this before it takes first responder
+            // for the terminal on a mouse move.
+            try #require(window.makeFirstResponder(field))
+            #expect(hostedView.findFieldIsFirstResponder(in: window))
+
+            try #require(window.makeFirstResponder(terminalView))
+            #expect(!hostedView.findFieldIsFirstResponder(in: window))
+        }
+    }
+
     private func withFocusedTerminal(
         _ body: (TerminalSurface, GhosttySurfaceScrollView, NSWindow) async throws -> Void
     ) async throws {
@@ -160,6 +186,14 @@ struct TerminalSearchOverlayMouseReleaseTests {
             preconditionFailure("Failed to create \(type) mouse event")
         }
         return event
+    }
+
+    private func editableTextField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        for subview in view.subviews {
+            if let field = editableTextField(in: subview) { return field }
+        }
+        return nil
     }
 
     private func surfaceView(in hostedView: GhosttySurfaceScrollView) -> NSView? {
