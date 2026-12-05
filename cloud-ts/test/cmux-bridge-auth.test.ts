@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { accountAuth, parseMinted, tokenCommand } from "../apps/cmux-bridge/src/auth.ts";
 import { terminalCommand } from "../apps/cmux-bridge/src/config.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 
 // The bridge signing in as the cmux account, with no token typed: cmux's daemon gives the bridge
 // the command that prints the account's token (`cmux --json auth token`), and a control plane
@@ -17,7 +17,7 @@ const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 const dir = `/tmp/cloud-ts-bridge-auth-test-${process.pid}`;
 const tokenFile = `${dir}/token.json`;
 
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 let jwks: ReturnType<typeof Bun.serve>;
 let key: CryptoKeyPair;
 

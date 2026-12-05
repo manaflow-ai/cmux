@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { FOLDER_MAX_BYTES } from "@cloud-ts/protocol/ext/folder";
@@ -7,7 +7,7 @@ import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { restoreFolder } from "../apps/machine/src/ext/folder.ts";
 import { FolderError, isProjectFolder, prepareFolder, uploadFolder } from "../packages/client/src/folder.ts";
 import { type BlobIO, sha256 } from "../packages/client/src/move-git.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { git, tmp as tempReal } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
 
@@ -17,7 +17,7 @@ import { removeDir } from "./tmp.ts";
 // HTTP as a VM would.
 
 const dir = tempReal("cloud-ts-folders-");
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 const kept: Record<string, string | undefined> = {};
 
 beforeAll(async () => {

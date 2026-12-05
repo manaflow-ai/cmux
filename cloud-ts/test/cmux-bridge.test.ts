@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { gitRepoOf, promptText, repoOf, splitModel, promptParts } from "../apps/cmux-bridge/src/bridge.ts";
 import { passwordSession } from "../packages/client/src/auth.ts";
-import { start } from "../server/control/src/main.ts";
+import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { makeRepo } from "./repo-fixture.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -17,7 +17,7 @@ import { removeDir, tempDir } from "./tmp.ts";
 
 const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
 const dir = tempDir("bridge-test");
-let app: Awaited<ReturnType<typeof start>>;
+let app: Plane;
 const kept: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
