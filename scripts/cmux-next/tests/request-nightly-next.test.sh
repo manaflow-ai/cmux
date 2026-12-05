@@ -1084,10 +1084,16 @@ echo '[{"status":"completed","conclusion":"cancelled","event":"push"}]' > "$TMP/
 RUN_ID=131 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
   || fail "a tip whose only run is a cancelled push must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
+# A queued or running push run does not count: the next push cancels it as superseded
+# (2026-12-05: the tip had a running push run at every tick, none backfilled, no tree).
+echo '[{"status":"in_progress","conclusion":null,"event":"push"}]' > "$TMP/gh-runs-json"
+RUN_ID=132 request --tree-ready "$pending"
+[[ "$status" == 0 ]] && backfilled && ! dispatched "$pending" \
+  || fail "a tip whose only run is a running push must be backfilled:" "$out" "$(cat "$TMP/gh.log")"
 # A green backfill dispatch that published nothing is not re-dispatched every tick,
 # and neither is a cancelled one; a skipped backfill says why.
 for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dispatch"}' \
-           '{"status":"completed","conclusion":"failure","event":"push"}' '{"status":"in_progress","conclusion":null,"event":"push"}' \
+           '{"status":"completed","conclusion":"failure","event":"push"}' \
            '{"status":"completed","conclusion":"success","event":"workflow_dispatch"}'; do
   echo "[$run]" > "$TMP/gh-runs-json"
   RUN_ID=130 request --tree-ready "$pending"

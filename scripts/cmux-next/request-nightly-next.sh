@@ -903,6 +903,11 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
   # the tip with NIGHTLY_NEXT_TREE_AT_INSTALL.
   # A green workflow_dispatch run (this backfill's own build) still counts:
   # if it published nothing, re-dispatching it every tick would not help.
+  # A queued or running push run does not count (2026-12-05: the tip's push run was
+  # queued or running at each tick, so no backfill ran; the next push then cancelled it
+  # as superseded and the tip moved on, so for hours no commit had a tree: "68 refused,
+  # no published cmux-tui tree"). Only a dispatch, whose run no push supersedes, or a
+  # failed push run stops the backfill; the 25-minute gap bounds the dispatches.
   # Only on a confirmed miss: the CDN answers 404 for the tip's tree (verify-key
   # exit 1), never on a read failure.
   if [[ -n "$origin_tip" && "$origin_tip" == "$sha" ]] \
@@ -911,7 +916,7 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
     bash "$script_dir/pin-cmux-tui.sh" verify-key "$tip_key" >/dev/null 2>&1 || tip_verify=$?
     if (( tip_verify == 1 )) \
         && tip_runs="$(gh run list --repo "$repo" --workflow cmux-tui-artifacts.yml --commit "$sha" --limit 5 --json status,conclusion,event \
-             --jq '[.[] | select(.status != "completed" or .event == "workflow_dispatch" or (.conclusion != "success" and .conclusion != "cancelled"))] | length' 2>/dev/null)" \
+             --jq '[.[] | select(.event == "workflow_dispatch" or (.status == "completed" and .conclusion != "success" and .conclusion != "cancelled"))] | length' 2>/dev/null)" \
         && [[ "$tip_runs" =~ ^[0-9]+$ ]] \
         && { (( tip_runs == 0 )) || (( tip_runs - $(starved_runs "$sha") <= 0 )); }; then
       backfill "the feat-cmux-next tip ${sha:0:12} has no cmux-tui-artifacts run"
