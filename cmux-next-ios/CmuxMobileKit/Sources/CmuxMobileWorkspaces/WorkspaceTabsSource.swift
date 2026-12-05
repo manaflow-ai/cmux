@@ -111,6 +111,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
     /// The chrome insets the pages were last laid out with, for cards.
     @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
+    private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
     var pageHeight: CGFloat = 874
     var pageWidth: CGFloat = 402
@@ -1275,6 +1277,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     func remember(_ insets: EdgeInsets, pageSize: CGSize) {
         if insets != lastInsets { lastInsets = insets }
+        if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
     }
 

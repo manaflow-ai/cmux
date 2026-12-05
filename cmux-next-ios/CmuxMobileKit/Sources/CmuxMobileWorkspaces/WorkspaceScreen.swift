@@ -119,6 +119,11 @@ public struct WorkspaceScreen: View {
             // Back), placed by `ToastPlacement`: on a page at the top, under the status bar,
             // where a page has no controls and the keyboard never reaches; in the grid just
             // above its bottom controls.
+            // The open page's own notice (`WorkspacePageNotice`): a terminal's or a chat's connection
+            // line, a send that did not go; under the page's top bar, never in its dock.
+            .overlay(alignment: .top) {
+                if !showsGrid { WorkspacePageNotice(source: source) }
+            }
             .overlay { toast }
             // The Mac created the tab (+ in the grid or the page menu): open it.
             .onChange(of: source.openedTab) { _, id in
@@ -223,24 +228,11 @@ public struct WorkspaceScreen: View {
 
     private var toast: some View {
         let placement = ToastPlacement(screen: showsGrid ? .grid : .page)
-        // The page's own notice (a terminal's or a chat's: a send that did not go, the connection's
-        // line with Retry), under the workspace's short-lived one; never in the page's dock.
-        let pageNotice = showsGrid ? nil : source.activePageNotice
-        return VStack(spacing: 0) {
-            ZStack(alignment: showsGrid ? .bottom : .top) { workspaceToast(placement) }
-            if let pageNotice {
-                // Its slot pads itself 8 pt above and below: the page toast's own inset
-                // (`ToastPlacement.inset`), or the gap under the workspace's toast.
-                ConnectionToast(pageNotice)
-                    .id(source.activeTabID)
-                    .transition(.opacity.combined(with: .offset(y: -12)))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: pageNotice?.state)
+        return ZStack(alignment: showsGrid ? .bottom : .top) { workspaceToast(placement) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
     }
 
     @ViewBuilder

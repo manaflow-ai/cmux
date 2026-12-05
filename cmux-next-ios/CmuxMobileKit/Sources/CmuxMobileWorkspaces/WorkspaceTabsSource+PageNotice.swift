@@ -2,6 +2,7 @@
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
+import SwiftUI
 
 /// The open page's own notice for the workspace's top toast (`WorkspaceScreen`): what a terminal
 /// or chat used to say in its dock, a send that did not go and the connection's line, said over
@@ -27,6 +28,22 @@ extension WorkspaceTabsSource {
         case .browser, .simulator:
             return nil
         }
+    }
+}
+
+/// The open page's notice (``WorkspaceTabsSource/activePageNotice``) as the connection banner's
+/// toast over the page, just under its top bar (the page's own top inset, `pageTopInset`): it
+/// covers neither Back nor the title, and never the page's key row or composer. Its own view, so
+/// what it reads (the active tab, its terminal or chat) redraws only it.
+struct WorkspacePageNotice: View {
+    let source: WorkspaceTabsSource
+
+    var body: some View {
+        ConnectionToast(source.activePageNotice)
+            .id(source.activeTabID)
+            .padding(.top, source.pageTopInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(edges: .top)
     }
 }
 #endif
