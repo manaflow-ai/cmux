@@ -238,8 +238,7 @@ class GitHubBlockedPublishTests(unittest.TestCase):
             shutil.copy2(ROOT / rel, dst)
         (self.work / ".github").mkdir(exist_ok=True)
         (self.work / ".github" / "release-thanks.json").write_text(
-            '{"maintainers": [], "bots": [], "exclude_companies": []}
-', encoding="utf-8")
+            '{"maintainers": [], "bots": [], "exclude_companies": []}\n', encoding="utf-8")
 
         # Failing gh shim that records every invocation.
         self.bin_dir = self.tmp / "bin"
@@ -432,8 +431,7 @@ class GitHubBlockedPublishTests(unittest.TestCase):
     def test_known_bad_list_from_mirror_holds_build_with_github_blocked(self) -> None:
         self.r2.put(f"{PREFIX}config/switches.json", json.dumps({"writer": "mac", "dev_ring": "off"}).encode())
         # Commit a real fix after head_sha, then list (head_sha, fix_sha) in the mirror's feat-cmux-next branch.
-        (self.seed / "Sources" / "App.swift").write_text("let v = 3
-", encoding="utf-8")
+        (self.seed / "Sources" / "App.swift").write_text("let v = 3\n", encoding="utf-8")
         _git(self.seed, "add", "Sources/App.swift")
         _git(self.seed, "commit", "-q", "-m", "fix: repair regression after head_sha")
         fix_sha = _git(self.seed, "rev-parse", "HEAD")
