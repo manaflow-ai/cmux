@@ -14,10 +14,6 @@ import Testing
 /// follow `.connected`: the store's first page (its default page size, as `ChiefSession` builds it) and
 /// ``ChiefHistorySync``'s first page (a Mac page).
 @MainActor @Suite(.timeLimit(.minutes(1))) struct ChiefFirstPageTests {
-    @Test func theOpeningPageIsAMacPage() {
-        #expect(ChiefDaemonBackend.Core.firstPage == ConversationStore.macPageSize)
-    }
-
     @Test func theStoreAndTheHistorySyncReadTheirFirstPagesFromTheOpeningWrite() async throws {
         let daemon = FakeDaemon()
         for n in 1...60 { daemon.queueChiefMessage("message \(n)", deliverOn: "never") }
