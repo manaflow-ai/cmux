@@ -34,8 +34,7 @@ import Testing
     private static func missingKeys(in menu: NSMenu, _ registry: ActionRegistry, where name: String) -> [String] {
         rows(menu).compactMap { item in
             guard let run = ActionRegistry.menuRun(of: item), run.arguments.isEmpty, item.toolTip == nil else { return nil }
-            let source = ContextMenuEssentials.sharedShortcuts[run.id] ?? run.id
-            guard let expected = registry.shortcutDisplay(for: source) else { return nil }
+            guard let expected = registry.shortcutDisplay(for: run.id) else { return nil }
             let shown = shownKeys(item, in: registry)
             return shown == expected ? nil : "\(name) > \(item.title) [\(run.id.rawValue)]: shows \(shown ?? "nothing"), bound \(expected)"
         }

@@ -126,9 +126,10 @@ struct ContextMenuEssentialsTests {
         }
     }
 
-    /// #44931: the row right after Pin is Mark as Read on a row with an unread dot, else Mark as Unread (classic's pair),
-    /// and it shows classic's Toggle Unread key, Option-Command-U, which the person can rebind.
-    @Test func markAsReadOrUnreadFollowsPinWithClassicsKey() throws {
+    /// #44931: the row right after Pin is Mark as Read on a row with an unread dot, else Mark as Unread (classic's pair).
+    /// Neither shows Option-Command-U: that key toggles the active tab only (Lawrence, 2026-12-03), so a workspace row
+    /// that showed it promised a whole-workspace read the key no longer does.
+    @Test func markAsReadOrUnreadFollowsPinWithoutTheTabKey() throws {
         let registry = registry()
         var unread: Set<String> = []
         for id: ActionID in ["palette.markWorkspaceRead", "palette.markWorkspaceUnread", "toggleUnread"] { registry.bind(id, invoke: { _ in }) }
@@ -146,12 +147,10 @@ struct ContextMenuEssentialsTests {
         unread = ["dot"]
         let read = try rowAfterPin("dot")
         #expect(ActionRegistry.menuRun(of: read)?.id == "palette.markWorkspaceRead")
-        #expect(read.keyEquivalent == "u" && read.keyEquivalentModifierMask == [.option, .command])
+        #expect(read.keyEquivalent.isEmpty, "Mark as Read shows \(read.keyEquivalentModifierMask) \(read.keyEquivalent), a tab key")
         let mark = try rowAfterPin("plain")
         #expect(ActionRegistry.menuRun(of: mark)?.id == "palette.markWorkspaceUnread")
-        #expect(mark.keyEquivalent == "u" && mark.keyEquivalentModifierMask == [.option, .command])
-        registry.setShortcutOverride(Shortcut("u", modifiers: [.control, .option]), for: "toggleUnread")
-        #expect(try rowAfterPin("plain").keyEquivalentModifierMask == [.control, .option], "a rebound Toggle Unread shows its new key")
+        #expect(mark.keyEquivalent.isEmpty, "Mark as Unread shows \(mark.keyEquivalentModifierMask) \(mark.keyEquivalent), a tab key")
     }
 
     /// Leo 2026-10-29: "I feel like there's a much better way of doing things than just all of these

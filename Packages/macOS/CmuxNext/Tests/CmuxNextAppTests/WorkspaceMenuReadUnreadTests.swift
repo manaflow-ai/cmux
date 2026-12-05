@@ -7,8 +7,8 @@ import Testing
 
 /// https://github.com/manaflow-ai/cmux/issues/44931: the sidebar workspace row's right-click menu had no Mark as Read /
 /// Mark as Unread at its top level (8611011c8add moved both into Options ▸, then #19754 put Options under More).
-/// Classic's row menu has them right after Pin, and its Toggle Unread key is Option-Command-U. NEXT shows the one that
-/// fits the row's unread dot right after Pin, with that key. The menu comes from the app's own registry and runs
+/// Classic's row menu has them right after Pin. NEXT shows the one that fits the row's unread dot right after Pin; it
+/// shows no Option-Command-U, which toggles the active tab only (Lawrence, 2026-12-03, ToggleUnreadActiveTabTests). The menu comes from the app's own registry and runs
 /// against a same-tree cmux-tui daemon: a click sets or clears the workspace's mark in the daemon (its dot), and the
 /// next menu offers the other row.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
@@ -24,7 +24,7 @@ struct WorkspaceMenuReadUnreadTests {
         return menu.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { (ActionRegistry.menuRun(of: $0)?.id, $0) }
     }
 
-    /// The row right after Pin, which must be `id`, show its title and Option-Command-U, and be the only one of the pair.
+    /// The row right after Pin, which must be `id`, show its title and no Option-Command-U, and be the only one of the pair.
     private static func rowAfterPin(_ services: AppServices, _ workspace: WorkspaceModel, is id: ActionID,
                                     sourceLocation: SourceLocation = #_sourceLocation) throws -> NSMenuItem {
         let rows = topRows(services, workspace), ids = rows.map(\.id)
@@ -34,8 +34,8 @@ struct WorkspaceMenuReadUnreadTests {
         #expect(!ids.contains(other), "the row offers both \(id) and \(other): \(ids)", sourceLocation: sourceLocation)
         let item = rows[pin + 1].item
         #expect(item.title == services.registry.descriptor(for: id)?.title, sourceLocation: sourceLocation)
-        #expect(item.keyEquivalent == classicKey.key && item.keyEquivalentModifierMask == classicKey.modifiers,
-                "\(item.title) shows \(item.keyEquivalentModifierMask) \(item.keyEquivalent), not Option-Command-U", sourceLocation: sourceLocation)
+        #expect(item.keyEquivalent.isEmpty,
+                "\(item.title) shows \(item.keyEquivalentModifierMask) \(item.keyEquivalent), the active tab's key", sourceLocation: sourceLocation)
         return item
     }
 
@@ -76,8 +76,8 @@ struct WorkspaceMenuReadUnreadTests {
         }
     }
 
-    /// Option-Command-U is Toggle Unread, as in classic: on a read workspace it marks the focused tab unread (the row's
-    /// dot shows), and pressed again it reads the workspace (the dot goes), as the row's Mark as Read does.
+    /// Option-Command-U is Toggle Unread: on a read workspace it marks the focused tab unread (the row's dot shows), and
+    /// pressed again it reads that tab (the dot goes). It acts on the tab only (ToggleUnreadActiveTabTests).
     @Test func optionCommandUTogglesTheUnreadDot() async throws {
         try await AppHarnessWindows.withApp { services, _ in
             #expect(services.registry.effectiveShortcut(for: "toggleUnread") == Self.classicKey)
