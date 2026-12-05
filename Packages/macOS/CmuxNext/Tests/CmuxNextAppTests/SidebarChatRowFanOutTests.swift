@@ -73,7 +73,8 @@ import Testing
             services.windows.registry.provisional[state.id] = keys
             feed = SidebarRowFeed(schedule: { [frames] work in frames.work.append(work) })
             pass()
-            frame()
+            // Every setup frame: a flush maps `SidebarRowFeed.flushRowBudget` rows a frame, so none spills into a measure.
+            for _ in 0..<100 where !frames.work.isEmpty { frame() }
         }
 
         func pass() {
