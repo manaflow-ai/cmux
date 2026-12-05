@@ -32,7 +32,7 @@
 // section, unfolds the area that hides it, and marks it for a moment (useFocusScroll).
 // A curated change whose highlight carries a before/after pair shows it under its line
 // (MediaCompare.tsx); the sheet shows no other pictures.
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, Fragment, memo, useMemo } from "react";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { Button } from "../../ui/Button";
 import { Icon } from "../settings/icons";
@@ -43,6 +43,7 @@ import {
   groupByDay,
   isFiller,
   mergedView,
+  releaseTitle,
   rowKind,
   titleKey,
   type MediaRef,
@@ -92,9 +93,12 @@ export function SheetPage({
   return (
     <KeyboardScope className={`cls cls-${layout} cls-prs-${links}`} handleKeyDown={journalKeys}>
       <main aria-labelledby="cls-title" ref={main}>
-        <h1 className="cls-title" id="cls-title">
-          {strings.t("changelog.page.title")}
-        </h1>
+        <header className="cls-masthead">
+          <h1 className="cls-title" id="cls-title">
+            {strings.t("changelog.page.releaseNotes")}
+          </h1>
+          <p className="cls-lede">{strings.t("changelog.page.releaseNotesLede")}</p>
+        </header>
         {s.failed && <p className="cl-error">{s.failed}</p>}
         {s.builds.length === 0 && !s.failed && <p className="cl-muted">{strings.t("changelog.page.noHistory")}</p>}
         <div className="cls-days" ref={list} onFocus={shown.onFocus}>
@@ -221,7 +225,12 @@ const SheetDay = memo(function SheetDay({
 }: SheetDayProps) {
   const loaded = builds.map((b) => s.loaded[b.build]).filter((n): n is ReleaseNotes => !!n);
   const pending = builds.some((b) => !s.loaded[b.build] && !s.unavailable[b.build]);
-  const rows = sheetRows(mergedView(loaded, strings.language), strings);
+  const view = mergedView(loaded, strings.language);
+  const rows = sheetRows(view, strings);
+  // The day's own headline and picture lead it, as a release post does (Lawrence 2026-11-23, with
+  // Conductor's and Linear's changelogs: a dated rail, a big title, the picture, then the changes).
+  const headline = releaseTitle(loaded, strings.language) ?? view.hero?.title;
+  const heroMedia = view.hero?.media && !view.hero.media.before ? view.hero.media : undefined;
   const installed = builds.some((b) => b.build === s.current);
   const key = `${day}/${builds[0]!.build}`;
   const [versions, setVersions] = useKept(kept, `${key}/versions`);
@@ -232,8 +241,11 @@ const SheetDay = memo(function SheetDay({
       data-index={index}
       aria-label={dayLabel(day, strings.language)}
     >
-      <h2 className="cls-date">
-        <time dateTime={day}>{dayLabel(day, strings.language)}</time>
+      <div className="cls-rail">
+        <h2 className="cls-date">
+          <span className="cls-dot" aria-hidden="true" data-installed={installed ? "" : undefined} />
+          <time dateTime={day}>{dayLabel(day, strings.language)}</time>
+        </h2>
         {installed && <span className="cl-installed">{strings.t("changelog.page.current")}</span>}
         <Button
           size="sm"
@@ -245,34 +257,38 @@ const SheetDay = memo(function SheetDay({
           {strings.t("changelog.build.versions")}
           <span className="cl-count">{builds.length}</span>
         </Button>
-      </h2>
-      {versions && <SheetBuilds builds={builds} all={s.builds} s={s} store={store} strings={strings} />}
-      {pending && rows.length === 0 ? (
-        <div
-          className="clj-placeholder"
-          aria-busy="true"
-          style={
-            {
-              "--cls-rows": placeholderRows(builds),
-              "--cls-areas": placeholderAreas(builds),
-            } as CSSProperties
-          }
-        />
-      ) : rows.length === 0 ? (
-        <Maintenance strings={strings} />
-      ) : (
-        byArea(rows).map((group) => (
-          <SheetArea
-            key={group.area ?? ""}
-            area={group.area}
-            rows={group.items}
-            strings={strings}
-            entry={entry}
-            kept={kept}
-            keptKey={`${key}/${group.area ?? "other"}`}
+      </div>
+      <div className="cls-body">
+        {headline && rows.length > 0 && <p className="cls-headline">{headline}</p>}
+        {heroMedia && rows.length > 0 && <Media media={heroMedia} className="cls-hero-media" strings={strings} />}
+        {versions && <SheetBuilds builds={builds} all={s.builds} s={s} store={store} strings={strings} />}
+        {pending && rows.length === 0 ? (
+          <div
+            className="clj-placeholder"
+            aria-busy="true"
+            style={
+              {
+                "--cls-rows": placeholderRows(builds),
+                "--cls-areas": placeholderAreas(builds),
+              } as CSSProperties
+            }
           />
-        ))
-      )}
+        ) : rows.length === 0 ? (
+          <Maintenance strings={strings} />
+        ) : (
+          byArea(rows).map((group) => (
+            <SheetArea
+              key={group.area ?? ""}
+              area={group.area}
+              rows={group.items}
+              strings={strings}
+              entry={entry}
+              kept={kept}
+              keptKey={`${key}/${group.area ?? "other"}`}
+            />
+          ))
+        )}
+      </div>
     </section>
   );
 }, sameSheetDay);
@@ -454,7 +470,10 @@ export function focusReady(s: ChangelogSnapshot): boolean {
 function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, listed: boolean, pinned: readonly number[]) {
   const main = useRef<HTMLElement>(null);
   const handled = useRef<string>(undefined);
-  const mark = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> }>(undefined);
+  const mark = useRef<{
+    el: HTMLElement;
+    timer: ReturnType<typeof setTimeout>;
+  }>(undefined);
   const key = focus ? `${focus.area ?? ""}\n${focus.entry ?? ""}\n${focus.n ?? ""}` : undefined;
   useEffect(() => {
     const root = main.current;
@@ -472,7 +491,10 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
     if (!row && (listed || !pinned.every((index) => root.querySelector(`.cls-day[data-index="${index}"]`)))) return;
     handled.current = key;
     if (!target) return;
-    target.scrollIntoView?.({ block: row ? "center" : "start", behavior: lessMotion() ? "auto" : "smooth" });
+    target.scrollIntoView?.({
+      block: row ? "center" : "start",
+      behavior: lessMotion() ? "auto" : "smooth",
+    });
     if (mark.current) {
       clearTimeout(mark.current.timer);
       mark.current.el.removeAttribute("data-focus");
