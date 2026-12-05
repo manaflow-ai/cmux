@@ -99,6 +99,8 @@ final class NewTabPlusTapUITests: XCTestCase {
         }
         shot(app, "plus-\(kind)-0-page")
         let screen = app.windows.firstMatch.frame
+        // Read once, here: the tab grid hides the strip, and a query of it then fails the test.
+        let stripFrame = strip.frame
         var rows: [String] = []
         var misses: [String] = []
         var shown = Set<Moment>()
@@ -109,11 +111,11 @@ final class NewTabPlusTapUITests: XCTestCase {
                 let row = "\(n) \(moment.rawValue) +\(delay)s: SETUP (\(value(strip)))"
                 rows.append(row)
                 misses.append(row)
-                print("CMUX_PLUS \(kind) \(row)")
+                note(kind, n, row)
                 continue
             }
             let before = value(strip)
-            let touches = makeStrokes(moment, delay: delay, plus: plus, screen: screen, strip: strip.frame, app: app, n: n)
+            let touches = makeStrokes(moment, delay: delay, plus: plus, screen: screen, strip: stripFrame, app: app, n: n)
             let sent = Touches.play(touches)
             let menu = newTabMenu(app)
             let opened = sent && menu.waitForExistence(timeout: 3)
@@ -121,7 +123,7 @@ final class NewTabPlusTapUITests: XCTestCase {
             let row = "\(n) \(moment.rawValue) +\(delay)s: \(opened ? "menu" : sent ? "MISS" : "NOT SENT") "
                 + "| before [\(before)] | after [\(after)]"
             rows.append(row)
-            print("CMUX_PLUS \(kind) \(row) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+            note(kind, n, row)
             if opened {
                 if !shown.contains(moment) {
                     shown.insert(moment)
@@ -237,12 +239,22 @@ final class NewTabPlusTapUITests: XCTestCase {
         app.descendants(matching: .any)["tabs.newTabMenu"]
     }
 
-    /// The strip's accessibility value, or "absent" (the tab grid hides it). Checked first: a
-    /// snapshot of a missing element fails the test.
+    /// One tap's row, as it happens (a test that stops early keeps the rows before it).
+    @MainActor
+    private func note(_ kind: String, _ n: Int, _ row: String) {
+        print("CMUX_PLUS \(kind) \(row) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        let attachment = XCTAttachment(string: row)
+        attachment.name = "plus-\(kind)-row-\(n)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// The strip's accessibility value, or "absent" (the tab grid hides it).
     @MainActor
     private func value(_ strip: XCUIElement) -> String {
         guard strip.exists else { return "absent" }
-        return (strip.value as? String) ?? "-"
+        // `snapshot()` throws, where `value` fails the test, if it went in between.
+        return ((try? strip.snapshot())?.value as? String) ?? "absent"
     }
 
     @MainActor
