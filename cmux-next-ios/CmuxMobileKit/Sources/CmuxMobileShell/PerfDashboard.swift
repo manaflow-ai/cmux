@@ -417,7 +417,7 @@ async function post(path) {
   try {
     const response = await fetch(path, { method: "POST", headers: { "X-Cmux-Perf": "1" }, signal: AbortSignal.timeout(15000) });
     if (response.ok) { S.state = await response.json(); drawControls(); drawRuns(); }
-  } catch (error) { $("running").textContent = "The phone did not answer."; }
+  } catch (error) { $("running").textContent = "Can't reach the phone. Keep the app open and in front."; }
 }
 
 $("start").addEventListener("click", () => demo ? null : post(`/api/bench/start?preset=${encodeURIComponent($("preset").value)}&seconds=${$("seconds").value}&scroll=${$("scroll").value}&whole=${$("whole").checked ? 1 : 0}`));
