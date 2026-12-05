@@ -133,6 +133,18 @@
       ]
     },
     {
+      "id": "terminal-keybar-customize",
+      "title": "Customize Keys: the key row's trailing key opens the sheet; remove, reorder, add from the catalog, custom keys, kept after a relaunch, Reset to Default",
+      "source": ["aziz:keybar-customize-2026-12-03"],
+      "kit": ["CmuxMobileTerminalTests/KeyBarLayoutTests"],
+      "ui": ["KeyBarCustomizeUITests"],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift"
+      ]
+    },
+    {
       "id": "composer-grow-and-controls",
       "title": "Both composers grow upward, scroll past their line cap, and keep the approved control layout",
       "source": ["regression:21"],
