@@ -21,8 +21,8 @@ enum TabSearchFactsBuilder {
     /// are named again, and the workspace list is read again only after it changed (ask-bdd706af47).
     static func titles(_ services: AppServices, cache: ControlWorkspaceInfoCache?) -> [String: String] {
         let resolver = TabTitleResolver(services: services)
-        guard let cache else { return titles(services.machines.allWorkspaces.map(\.0), resolver) }
-        return cache.tabTitles.titles({ services.machines.allWorkspaces.map(\.0) }) { titles([$0], resolver) }
+        guard let cache else { return titles(services.machines.daemons.flatMap(\.store.workspaces), resolver) }
+        return cache.tabTitles.titles({ services.machines.daemons.flatMap(\.store.workspaces) }) { titles([$0], resolver) }
     }
 
     /// The strip's names (`TabTitleResolver`) of the agent chats in `workspaces`, by tab id: their

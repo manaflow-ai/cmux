@@ -62,8 +62,11 @@ public final class ControlWorkspaceInfoCache {
     public var onStale: @MainActor () -> Void = {}
     /// Runs synchronously inside the mutation that staled an entry, a memo, a list or chat titles (any thread).
     private nonisolated let markStale: @Sendable () -> Void
-    /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish.
+    /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish
+    /// through the same coalesced hop (``scheduleStale()``).
     public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.scheduleStale() }
+    /// Stale hops that ran (``onStale`` calls) since the cache was made (tests read the per-batch delta).
+    private(set) var staleHops = 0
     /// Workspaces a topology pass looked up, rebuilt or applied app facts
     /// to, since the cache was made (tests read the per-publish delta).
     private(set) var workspaceVisits = 0
@@ -130,8 +133,8 @@ public final class ControlWorkspaceInfoCache {
 
     /// Runs ``onStale`` on the main actor after the mutation that staled an entry, a memo or a workspace's chat titles:
     /// once for every one of them that went stale before the hop runs, since the publish it schedules reads them all.
-    /// One write that every entry read (a map's key set the chat titles look up) staled each of 1,200 workspaces at
-    /// once and queued one main-actor task per workspace. Runs synchronously inside the mutation; any thread.
+    /// One hop per stale mark queued one main-actor task per workspace for a batch that touched each of them, and with
+    /// a CLI read waiting each ran a whole publish (field hang d29608eff0). Runs synchronously inside the mutation; any thread.
     nonisolated func scheduleStale() {
         markStale()
         guard !staleHop.exchange(true, ordering: .acquiringAndReleasing) else { return }
@@ -140,6 +143,7 @@ public final class ControlWorkspaceInfoCache {
             guard let self else { return }
             // Cleared before the publish is scheduled: a mark after this queues the next hop.
             staleHop.store(false, ordering: .releasing)
+            staleHops += 1
             onStale()
         }
     }

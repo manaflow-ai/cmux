@@ -299,6 +299,21 @@ public struct WorkspaceInbox: Hashable, Sendable {
         }
     }
 
+    /// Whether a row before and after a change sorts alike (`isNewer`, `newestFirst`), its position
+    /// aside: a row in its Mac's sidebar order sorts by its place there and not by its time, so a
+    /// busy agent's new activity time (every title spinner tick) keeps it where it is.
+    /// Its group too: the Mac's order shows a row in its group's run, under that group's header.
+    static func sortsAlike(_ a: Workspace, _ b: Workspace) -> Bool {
+        guard a.group == b.group else { return false }
+        switch (a.sidebarIndex, b.sidebarIndex) {
+        case let (x?, y?): return x == y && a.macID == b.macID
+        case (nil, nil):
+            return a.hasActivityTime == b.hasActivityTime && (!a.hasActivityTime || a.lastActivityAt == b.lastActivityAt)
+                && a.focusOrder == b.focusOrder
+        default: return false
+        }
+    }
+
     /// Newest activity first. A row with no known activity time (live: no
     /// event since the phone connected) goes after every row with one, in
     /// the Mac's focus order, then the Mac's own order.
@@ -429,9 +444,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 let samePlace: Bool
                 switch to {
                 case .pinned: samePlace = was.pinIndex == ws.pinIndex
-                case .needsYou, .recent:
-                    samePlace = was.sidebarIndex == ws.sidebarIndex && was.hasActivityTime == ws.hasActivityTime
-                        && was.lastActivityAt == ws.lastActivityAt && was.focusOrder == ws.focusOrder
+                case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws)
                 }
                 if samePlace {
                     replace(ws, in: to)
@@ -439,8 +452,10 @@ public struct WorkspaceInbox: Hashable, Sendable {
                     continue
                 }
             }
-            // It leaves its list, joins another, or moves within one.
-            if isMacOrder, from == .recent || to == .recent { return nil }
+            // It leaves its list, joins another, or moves within one. A move in the Mac's own order
+            // (a row it places) builds whole; a row the Mac does not place sorts by its time after
+            // those, and moves like a row of a newest-first list (the sections are made again below).
+            if isMacOrder, from == .recent || to == .recent, ws.sidebarIndex != nil { return nil }
             if to == .recent, ws.sidebarIndex != nil { return nil }
             if let from { remove(id, from: from) }
             if let to {
@@ -454,6 +469,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
         }
         if !isMacOrder {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
+        } else if moved {
+            recentSections = RecentSection.runs(recent)
         }
         var result = PatchResult(moved: moved, membership: membership)
         if moved {

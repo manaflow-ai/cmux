@@ -48,7 +48,9 @@ public final class ControlTabTitleCache {
     private nonisolated let onStale: @Sendable () -> Void
 
     /// `onStale` runs synchronously inside the mutation that staled a kept workspace's titles or the list (the
-    /// publisher's tracking does not re-read them): it only enqueues the publish, once per burst (``ControlWorkspaceInfoCache``).
+    /// publisher's tracking does not re-read them): it only enqueues the publish, coalesced with every other stale mark
+    /// of the batch (``ControlWorkspaceInfoCache/scheduleStale()``). A hop per workspace here ran one publish per
+    /// workspace while a CLI read waited (field hang d29608eff0).
     public init(onStale: @escaping @Sendable () -> Void) {
         self.onStale = onStale
     }
