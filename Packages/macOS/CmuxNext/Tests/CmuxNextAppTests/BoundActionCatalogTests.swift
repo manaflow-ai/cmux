@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextOnboarding
+import CmuxNextPages
 import Testing
 
 /// Every handler the app binds has its row in the catalog the app links (the pinned cmux-app-ffi
@@ -81,6 +82,12 @@ struct BoundActionCatalogTests {
     /// not only on a first run, and leaves the first-run flag alone.
     @Test func makeCmuxYoursOpensTheWalkAgain() {
         _ = NSApplication.shared
+        // The window shows only with its page: a test run with no built web bundle has no onboarding page, and the
+        // window then closes unshown (OnboardingWindowController.present). A fixture root stands in, as the agent page's does.
+        let root = FileManager.default.temporaryDirectory.appending(path: "onboarding-page-test-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? Data("<html><body></body></html>".utf8).write(to: root.appending(path: "index.html"))
+        PageID.registerBundledRoot(root, for: PageDescriptor.onboarding.id)
         let defaults = UserDefaults.standard
         let key = OnboardingWindowPresenter.makeItYoursShownKey
         let saved = defaults.object(forKey: key)
