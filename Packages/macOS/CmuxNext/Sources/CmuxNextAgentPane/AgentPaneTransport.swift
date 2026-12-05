@@ -148,6 +148,10 @@ import CmuxPagePushBound
     /// Home folders of the chat's machine the person chose by Use Home Folder (cx-1bhjj): only
     /// these may be trusted or started in there. Never this Mac's roots (``addedRoots``).
     public internal(set) var remoteHomeChosen: Set<String> = []
+    /// When this chat last sent a prompt (`session/prompt`, epoch ms): only the person's Send passes the gate. A
+    /// chat tab reports no agent status (`AgentRoster/lastPromptBySurface` is for terminals), so a file's
+    /// "Add to chat" reads this to find the chat a person messaged last (`ChatQuoteDelivery`).
+    public internal(set) var lastPromptSentMs: UInt64?
     /// How long a start's gesture waits for its first prompt (the start may take 75 s).
     static let startCreditLifetime: TimeInterval = 120
     /// Told when an allow went to another daemon run without the person's proof: that daemon
