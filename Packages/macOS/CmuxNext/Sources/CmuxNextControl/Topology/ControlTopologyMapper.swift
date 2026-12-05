@@ -20,13 +20,18 @@ public struct ControlPageFacts {
     public var title: @MainActor (TabModel) -> String?
     /// The browser tabs of other panes a pane's strip also lists (`browser.page.mirror`), in strip order.
     public var mirroredTabs: @MainActor (PaneModel) -> [String]
+    /// Whether an agent tab still shows the New Tab page (no chat yet). The daemon lists
+    /// both as `conversation`, so only the app can tell them apart.
+    public var newTabPage: @MainActor (TabModel) -> Bool
 
     public init(appOnlyTabs: @escaping @MainActor (PaneModel) -> [ControlPageTabInfo] = { _ in [] },
                 title: @escaping @MainActor (TabModel) -> String? = { _ in nil },
-                mirroredTabs: @escaping @MainActor (PaneModel) -> [String] = { _ in [] }) {
+                mirroredTabs: @escaping @MainActor (PaneModel) -> [String] = { _ in [] },
+                newTabPage: @escaping @MainActor (TabModel) -> Bool = { _ in false }) {
         self.appOnlyTabs = appOnlyTabs
         self.title = title
         self.mirroredTabs = mirroredTabs
+        self.newTabPage = newTabPage
     }
 }
 
@@ -338,6 +343,8 @@ enum ControlTopologyMapper {
         if let page = model.page {
             info.page = page
             if let title = pages.title(model) { info.title = title }
+        } else if model.kind == .conversation, model.agentSession != nil {
+            info.isNewTabPage = pages.newTabPage(model)
         }
         return info
     }
