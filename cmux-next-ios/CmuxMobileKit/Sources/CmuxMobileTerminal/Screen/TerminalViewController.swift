@@ -1467,9 +1467,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     /// DEBUG: the dock as the page lays it out (`terminal.dock.probe`): its frames, what hides
-    /// it, and the views above it that cover it.
+    /// it, the views above it that cover it, and what a finger at the key row's and the composer's
+    /// centres would touch (`dock` when it is this page's dock, `offscreen` outside the window, or
+    /// the view that takes the touch instead).
     var dockProbeLine: String {
         func r(_ rect: CGRect) -> String { "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width))x\(Int(rect.height))" }
+        func touch(_ target: UIView) -> String {
+            guard let window = view.window, !target.isHidden else { return "none" }
+            let point = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: window)
+            guard window.bounds.contains(point) else { return "offscreen" }
+            guard let hit = window.hitTest(point, with: nil) else { return "nothing" }
+            return hit.isDescendant(of: bottomStack) ? "dock" : "\(type(of: hit))"
+        }
         var hidden: [String] = []
         var node: UIView? = bottomStack
         while let current = node {
@@ -1487,6 +1496,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             + "window=\(view.window != nil) insets=\(Int(embeddedInsets.top)),\(Int(embeddedInsets.bottom)) "
             + "chromeHidden=\(model.chromeHidden) composerPresented=\(model.composerPresented) coldFrame=\(model.coldFrame != nil) "
             + "link=\(model.connectionState) tui=\(model.isTUI) keyboardShown=\(keyboardTracker.isShown) "
+            + "touchKeyRow=\(touch(keyBarClip)) touchComposer=\(touch(composerHost.view)) "
             + "hidden=[\(hidden.joined(separator: " "))] above=[\(above.joined(separator: " "))]"
     }
 
