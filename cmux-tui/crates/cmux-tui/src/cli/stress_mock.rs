@@ -11,7 +11,7 @@
 //! cmux dev stress-mock clear  --tag TAG [--json]
 //! ```
 //!
-//! `seed` gives the mock a harness of its own, `codex-mock` (`codex-mock.toml` in
+//! `seed` gives the mock a harness of its own, `codex-stress-mock` (`codex-stress-mock.toml` in
 //! `<ACPMUX_HOME>/harnesses`: a DEV build's own folder, read by no other build), beside the
 //! build's Codex: a Codex chat a person starts while the rig runs is the real Codex, never the mock
 //! (2026-12-05 00:42Z: with the mock in Codex's own ids, Aziz's phone chat sat on "Starting

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// chat started while the rig runs is the real Codex. Until 2026-12-05 the mock took Codex's own
 /// ids ([`LEGACY_CODEX_NAMES`]), and a Codex chat Aziz started on his phone mid-rig sat on
 /// "Starting agent" (00:42Z): it was the mock's, on a daemon the rig reloaded every 8 s.
-pub(super) const PROFILE: &str = "codex-mock";
+pub(super) const PROFILE: &str = "codex-stress-mock";
 
 /// The ids an older seed wrote the mock under (every name acpmux gives Codex,
 /// `config/discover.rs`): `clear` and the next seed take those files back off, so the build's

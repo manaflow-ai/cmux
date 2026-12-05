@@ -78,7 +78,7 @@ fn shipped_channels_and_odd_tags_are_refused() {
 fn the_profile_runs_the_mock_under_its_own_id_with_its_knobs() {
     let text = profile_toml(Path::new("/opt/m \"x\"/cmux-mock-codex"), 2.5, 90, Path::new("/s"));
     let v: toml::Value = toml::from_str(&text).expect("valid TOML");
-    assert_eq!(v["id"].as_str(), Some("codex-mock"));
+    assert_eq!(v["id"].as_str(), Some("codex-stress-mock"));
     assert_ne!(v["id"].as_str(), Some("codex"), "never Codex's own id");
     assert_eq!(v["name"].as_str(), Some("Codex stress mock"));
     assert_eq!(v["family"].as_str(), Some("codex"));
@@ -119,11 +119,11 @@ fn the_mock_must_be_named_like_codex() {
 fn acpmux_loads_the_profile_as_a_codex_harness() {
     use acpmux::config::profiles::{ProfileSource, parse_profile_toml};
     let text = profile_toml(Path::new("/opt/bin/cmux-mock-codex"), 1.0, 120, Path::new("/s"));
-    let path = Path::new("/h/harnesses/codex-mock.toml");
+    let path = Path::new("/h/harnesses/codex-stress-mock.toml");
     let (id, profile, meta, warnings) =
-        parse_profile_toml(&text, path, Some("codex-mock"), ProfileSource::UserFile)
+        parse_profile_toml(&text, path, Some("codex-stress-mock"), ProfileSource::UserFile)
             .expect("acpmux accepts it");
-    assert_eq!(id, "codex-mock");
+    assert_eq!(id, "codex-stress-mock");
     assert_eq!(profile.argv, ["/opt/bin/cmux-mock-codex", "app-server"]);
     assert_eq!(profile.family.as_deref(), Some("codex"));
     assert_eq!(profile.env.get("CMUX_MOCK_CODEX_SPEED").map(String::as_str), Some("1"));
@@ -144,8 +144,8 @@ fn no_completion_for_the_stress_profile_can_run_a_real_codex() {
     let text = profile_toml(Path::new(mock), 1.0, 120, Path::new("/s"));
     let (id, profile, _meta, _warnings) = parse_profile_toml(
         &text,
-        Path::new("/h/harnesses/codex-mock.toml"),
-        Some("codex-mock"),
+        Path::new("/h/harnesses/codex-stress-mock.toml"),
+        Some("codex-stress-mock"),
         ProfileSource::UserFile,
     )
     .expect("acpmux accepts it");
@@ -204,7 +204,7 @@ fn seeding_never_touches_the_builds_codex_profiles() {
     std::fs::write(&codex, own).expect("write");
     let mock = Path::new("/opt/bin/cmux-mock-codex");
     let (path, changed) = t.write_profile(mock, 1.0, 120).expect("seed's profile");
-    assert_eq!(path, t.profile_file_for("codex-mock"));
+    assert_eq!(path, t.profile_file_for("codex-stress-mock"));
     assert!(changed);
     assert!(std::fs::read_to_string(&path).unwrap_or_default().contains("cmux-mock-codex"));
     assert_eq!(std::fs::read_to_string(&codex).unwrap_or_default(), own, "Codex's own, untouched");
@@ -222,8 +222,9 @@ fn seeding_never_touches_the_builds_codex_profiles() {
     t.restore_profile().expect("clear's restore");
     assert!(!path.exists());
     assert_eq!(std::fs::read_to_string(&codex).unwrap_or_default(), own);
-    // A `codex-mock` profile the person wrote is never written over.
-    std::fs::write(&path, "id = \"codex-mock\"\ncommand = \"/opt/theirs\"\n").expect("theirs");
+    // A `codex-stress-mock` profile the person wrote is never written over.
+    std::fs::write(&path, "id = \"codex-stress-mock\"\ncommand = \"/opt/theirs\"\n")
+        .expect("theirs");
     assert!(t.write_profile(mock, 1.0, 120).is_err());
     t.restore_profile().expect("clear");
     assert!(std::fs::read_to_string(&path).unwrap_or_default().contains("/opt/theirs"));
@@ -286,7 +287,7 @@ fn acpmux_loads_the_mock_beside_every_codex_id() {
         ..Default::default()
     });
     let ids: Vec<&String> = loaded.profiles.keys().collect();
-    assert_eq!(ids, ["codex-mock"], "the build's folder holds the mock only");
+    assert_eq!(ids, ["codex-stress-mock"], "the build's folder holds the mock only");
     let (profile, _) = loaded.profiles.get(plan::PROFILE).expect("the mock loads");
     assert_eq!(profile.argv, [mock.to_string_lossy().as_ref(), "app-server"]);
     assert_eq!(profile.env.get("CODEX_PATH").map(String::as_str), Some("/opt/bin/cmux-mock-codex"));
@@ -299,14 +300,14 @@ fn the_seed_checks_the_mock_is_its_own_harness_and_only_that() {
     let mock = Path::new("/opt/bin/cmux-mock-codex");
     let good = serde_json::json!({"harnesses": {
         "codex": {"argv": ["/Users/p/.local/bin/codex", "app-server"], "family": "codex"},
-        "codex-mock": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
+        "codex-stress-mock": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
         "claude": {"argv": ["/Users/p/.local/bin/claude"], "family": "claude"},
     }});
     assert!(mock_harness_problems(&good, mock).is_empty());
     // An older seed's mock still in Codex's place: a real Codex chat would get the mock.
     let taken = serde_json::json!({"harnesses": {
         "codex": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
-        "codex-mock": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
+        "codex-stress-mock": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
     }});
     assert_eq!(
         mock_harness_problems(&taken, mock),
@@ -315,9 +316,12 @@ fn the_seed_checks_the_mock_is_its_own_harness_and_only_that() {
     let missing = serde_json::json!({"harnesses": {
         "codex": {"argv": ["/Users/p/.local/bin/codex"], "family": "codex"},
     }});
-    assert_eq!(mock_harness_problems(&missing, mock), ["acpmux has no codex-mock harness"]);
-    let other = serde_json::json!({"harnesses": {"codex-mock": {"argv": ["/opt/x"]}}});
-    assert_eq!(mock_harness_problems(&other, mock), ["codex-mock runs /opt/x, not the mock"]);
+    assert_eq!(mock_harness_problems(&missing, mock), ["acpmux has no codex-stress-mock harness"]);
+    let other = serde_json::json!({"harnesses": {"codex-stress-mock": {"argv": ["/opt/x"]}}});
+    assert_eq!(
+        mock_harness_problems(&other, mock),
+        ["codex-stress-mock runs /opt/x, not the mock"]
+    );
     assert_eq!(mock_harness_problems(&serde_json::json!({}), mock).len(), 1);
 }
 
@@ -331,12 +335,14 @@ fn clear_finds_the_rigs_chats_by_harness_and_project_folder() {
     let in_projects = projects.join("api-server-003").to_string_lossy().into_owned();
     let beside = projects.with_file_name("projects-old").to_string_lossy().into_owned();
     let reply = serde_json::json!({"sessions": [
-        {"sessionId": "mock-1", "harness": "codex-mock", "cwd": in_projects},
-        {"sessionId": "mock-2", "harness": "codex-mock", "cwd": "/elsewhere"},
+        {"sessionId": "mock-1", "harness": "codex-stress-mock", "cwd": in_projects},
+        {"sessionId": "mock-2", "harness": "codex-stress-mock", "cwd": "/elsewhere"},
         {"sessionId": "legacy", "harness": "codex", "cwd": in_projects},
         {"sessionId": "person", "harness": "codex", "cwd": "/Users/p/Development/app"},
         {"sessionId": "beside", "harness": "codex", "cwd": beside},
         {"sessionId": "claude", "harness": "claude", "cwd": "/Users/p"},
+        // 2026-12-05 chat-bench put its own fake Codex beside the real one as `codex-mock`.
+        {"sessionId": "bench", "harness": "codex-mock", "cwd": "/Users/p/scratch/chat-bench-fake"},
     ]});
     assert_eq!(lifecycle::rig_rows(&reply, &projects), ["mock-1", "mock-2", "legacy"]);
     assert!(lifecycle::rig_rows(&serde_json::json!({}), &projects).is_empty());
