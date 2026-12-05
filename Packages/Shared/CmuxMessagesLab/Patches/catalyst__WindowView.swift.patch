@@ -276,7 +276,7 @@
          MessagesWindowView.widthPasses += 1
          ownWidthPasses += 1
          rowsWidth = bounds.width
-@@ -650,17 +764,151 @@
+@@ -650,19 +764,153 @@
          // last measurement (MeasureCache estimates). Measuring every loaded message took most
          // of each frame (dogfood 2026-10-08: about 250 lost frames in a 4 s divider drag). The
          // exact rows for the whole window follow off main (`measureWindow`).
@@ -300,8 +300,8 @@
          model.set(rows, at: clock(), ghosts: false)
          collection.reloadData()
          if near != nil, rows.contains(where: \.estimated) { measureWhenSettled() }
-+    }
-+
+     }
+ 
 +    /// cmux: the width pass of a width change (a pane resize, a divider drag, a live window resize: one per frame).
 +    /// Only the rows within two screens of the viewport are measured again, exactly, at the new width; every other
 +    /// row keeps what it has (its last size, at the width it was measured for) until the width rests, when
@@ -426,9 +426,11 @@
 +        let y = collection.contentOffset.y - layout.rowsTop
 +        let span = model.range(y - reach, y + cvHeight + reach)
 +        return model.rows.slice(span.lowerBound, span.upperBound).contains { !$0.ghost && $0.spec.width != rowsWidth }
-     }
- 
++    }
++
      /// The last rows derived for a width change and what they were derived from. The messages
+     /// array is kept (a copy): while this copy shares its buffer, the store's array cannot have
+     /// changed in place, so the same buffer means the same messages.
 @@ -672,6 +920,17 @@
      /// The rows at the new width: re-measured from the last width change's rows when the state,
      /// the day and the strings are the same (RowBuilder.rewidth: the derivation over every loaded
@@ -447,11 +449,10 @@
      private func widthRows(_ st: AppState, now: Date, near: Range<Int>?) -> [RowSpec] {
          let msgs = st.conversation.messages
          let day = Format.dayInterval(now), strings = ObjectIdentifier(MessagesLabLocalization.bundle)
-@@ -682,7 +941,30 @@
-            let rows = RowBuilder.rewidth(d.rows, messages: st.ui.streams.isEmpty ? msgs : msgs + st.ui.streams.map(\.message),
+@@ -683,6 +942,29 @@
                                           width: bounds.width, exact: near, scale: renderScale) {
              return rows
-+        }
+         }
 +        // cmux: while a reply streams, each chunk changes `streams` and nothing else. The rows of every
 +        // other message stay: they are re-measured, and only the newest message's rows and the trailing rows
 +        // (the stream, typing, notice) are derived again. Deriving every loaded message per chunk made each
@@ -473,7 +474,7 @@
 +                widthDerived = (msgs, st.me, st.atNewest, st.ui.typing, st.ui.notice, st.ui.streams, day, strings, rows)
 +                return rows
 +            }
-         }
++        }
 +        MessagesWindowView.widthRowsDerived += 1  // cmux
          let rows = RowBuilder.rows(st, messages: msgs, now: now, width: bounds.width, exact: near, scale: renderScale)
          widthDerived = (msgs, st.me, st.atNewest, st.ui.typing, st.ui.notice, st.ui.streams, day, strings, rows)
@@ -526,10 +527,11 @@
          // Ask 11: the final message takes its streaming bubble's rows before the rows are compared (HostHooks.swift).
          if case let .streamEnd(id, m?) = action { renameStreamRows(StreamBubble.messageID(id), to: m.id) }
          defer { hostSelectionAfter(action) } // HostHooks.swift (ask 10): nothing runs without the hook but an id compare
-@@ -901,6 +1201,18 @@
+@@ -900,6 +1200,18 @@
+         // (RowCell.crispEdge). `.sending` and `.sent` (the send itself) keep the crisp edge.
          if case let .status(id, st) = action, st != .sending, st != .sent, crispSends.values.contains(id) {
              releaseCrisp { $0 == id }
-         }
++        }
 +        // cmux: also every crisp send whose message is past sent in the new state (delivered, read or failed), whatever
 +        // the action: Home sends one status per update (HomeDiff.keepNewestStatus: two sends delivered together give
 +        // only the newer one a status) and a rebuild's replaceWindow carries statuses with no status action. Sends are
@@ -541,10 +543,9 @@
 +                switch m.status { case .delivered?, .read?, .failed?: past.insert(m.id); default: break }
 +            }
 +            if !past.isEmpty { releaseCrisp { past.contains($0) } }
-+        }
+         }
          // this view's width (several Home tabs), not the process-wide `Metrics.current`.
          if case let .setDraft(text) = action { MorphBubble.prepare(draft: text, width: bounds.width, scale: renderScale) }
-         // Rows configured in this transaction draw now (RowCell.transitionDepth).
 @@ -949,6 +1261,9 @@
          case .setDraft, .attach, .removeDraftAttachment, .reply, .closeThread, .openThreadPath: rowsChange = false
          case .appendText, .remeasureCustom(_, false): animate = false
@@ -789,21 +790,22 @@
      /// Cells follow the model without UIKit animation; small changes keep
      /// their cells (batch update), large ones reload.
      private func applyRowChanges(oldKeys: [String]) {
-@@ -1511,7 +1958,14 @@
+@@ -1511,8 +1958,15 @@
          for case let cell as RowCell in collection.visibleCells {
              if let b = map[cell.key] { cell.renameRow(to: b) }
          }
 +        onRowsRenamed(map)
      }
-+
+ 
 +    /// cmux: rows renamed in place (a stream's final message took its rows), old key -> new key; the
 +    /// transcript selection follows (TranscriptSelection.renameRows).
 +    var onRowsRenamed: ([String: String]) -> Void = { _ in }
 +    /// cmux: a cell was configured for a row (decorate); the transcript selection draws its part in it.
 +    var onCellDecorated: (RowCell) -> Void = { _ in }
- 
++
      /// Live container motions: (displacement, spring, begin, end, rows it covered). A row that
      /// shows up while one runs (inserted later, or outside its band) gets the opposite motion,
+     /// so it moves as it did with per-row springs.
 @@ -1689,22 +2143,41 @@
      }
  
@@ -1108,7 +1110,7 @@
                  let from = v.frame.midY
                  v.frame.origin.y += src.midY - from
                  ThreadBackdrop.fly(v.layer, fromY: from, toY: v.frame.midY, tau: MessagesWindowView.threadCloseTau)
-@@ -2180,12 +2712,67 @@
+@@ -2180,12 +2712,68 @@
                  ThreadBackdrop.fade(v.layer, from: 1, to: 0, duration: 0.25)
              }
          }
@@ -1163,7 +1165,8 @@
 +    /// cmux (CMUX-2276): marks a thread copy for drawing: a copy many spaces tall only over its reach (its canvas is as
 +    /// tall as the copy; the rest keeps its pixels), a shorter one whole.
 +    func markThreadCopy(_ v: CanvasView) {
-+        guard let reach = threadReach(v) else { v.setNeedsDisplay(); return }
++        // A hidden pane's copy: the whole copy when it shows again (UIView.setNeedsDisplay keeps the request).
++        guard let reach = threadReach(v), !threadHidden else { v.setNeedsDisplay(); return }
 +        var r = CGRect(x: 0, y: reach.lowerBound, width: v.bounds.width, height: reach.upperBound - reach.lowerBound).intersection(v.bounds)
 +        guard !r.isNull, !r.isEmpty else { return }
 +        // The rect is y-down, as the drawing; a layer whose contents are not flipped takes it y-up (UIView.draw flips).
@@ -1177,7 +1180,7 @@
      // MARK: Hit testing
  
      /// `outline`: the drawn balloon (RowDraw.balloon, computed in row coordinates as the cell draws it), same space as
-@@ -2213,6 +2800,32 @@
+@@ -2213,6 +2801,32 @@
          return nil
      }
  
@@ -1210,7 +1213,7 @@
      /// The soft mask (SoftBalloon) of a hit's balloon in this view's coordinates, where its cell or thread copy draws it
      /// (with the cell's window snap, RowCell.rowSnap), or nil (a balloon with the crisp shape): the menu highlight's
      /// shape (cx-3cb soft-copies).
-@@ -2236,6 +2849,15 @@
+@@ -2236,6 +2850,15 @@
  
      /// The layer the hit row's soft mask masks (the cell's fill container), for a copy of that mask elsewhere in the
      /// window to draw its image the same way up (MenuHighlight); nil in the thread view or without a visible cell.
@@ -1226,7 +1229,7 @@
      func softMaskOwner(_ h: Hit) -> CALayer? {
          guard !threadOpen else { return nil }
          for case let cell as RowCell in collection.visibleCells where cell.spec?.key == h.key { return cell.fillContainer }
-@@ -2252,12 +2874,29 @@
+@@ -2252,12 +2875,29 @@
                  let r = cell.convert(cell.bounds, to: self)
                  if pv.outgoing {
                      if p.x >= r.minX + spec.metrics.rightEdge - max(pv.box.width, 90) { return pv.root }
@@ -1257,7 +1260,7 @@
      func threadContentContains(_ p: CGPoint) -> Bool {
          threadViews.contains { $0.frame.insetBy(dx: 0, dy: RowDraw.margin).contains(p) }
              || threadHeaderView?.frame.contains(p) == true
-@@ -2284,7 +2923,8 @@
+@@ -2284,7 +2924,8 @@
              return .handled
          }
          // A hosted row that takes clicks (TranscriptCustomRowProvider.tapped: cmux's run card).
@@ -1267,7 +1270,7 @@
              return .handled
          }
          let s = store.state
-@@ -2299,11 +2939,19 @@
+@@ -2299,11 +2940,19 @@
          for (v, spec) in zip(threadViews, threadSpecs) where v.frame.insetBy(dx: 0, dy: RowDraw.margin).contains(p) {
              switch spec.kind {
              case let .replies(_, ref, _):
@@ -1288,7 +1291,7 @@
                  let path = s.ui.threadPath
                  let keep = target < 0 ? path.count - 1 : target
                  guard keep >= 0, keep < path.count else { return .handled }
-@@ -2317,6 +2965,11 @@
+@@ -2317,6 +2966,11 @@
  
      /// The host's thread header changed (title, status, owner): the open thread view asks
      /// `HostHooks.threadHeader` again.
@@ -1300,7 +1303,7 @@
      func threadHeaderDidChange() {
          guard store.state.ui.threadMode == .tree, store.state.ui.openThread != nil, threadClosing == 0 else { return }
          threadForceRebuild = true
-@@ -2417,6 +3070,13 @@
+@@ -2417,6 +3071,13 @@
  
      /// Which breadcrumb item is under `x` (row coordinates): -1 the back control, i the i-th name
      /// (0: the root), nil none. The same widths as the separator drawing (RowDraw.drawStatic).
@@ -1314,7 +1317,7 @@
      static func crumbTarget(x: CGFloat, bold: String, rest: String, names: [String], spec: RowSpec) -> Int? {
          let parts = RowDraw.receiptParts(bold, " " + rest)
          guard let b = parts.first, let r = parts.last else { return nil }
-@@ -2515,12 +3175,21 @@
+@@ -2515,12 +3176,21 @@
          return l
      }
  
@@ -1337,7 +1340,7 @@
          let delay = open ? ThreadBackdrop.openDelay : 0
          let t = CABasicAnimation(keyPath: "opacity"); t.fromValue = a0; t.toValue = a1; t.duration = d; t.timingFunction = fn
          // Without a wait, start at the commit as the row flights do (`fly`, `fade`): a begin
-@@ -2529,7 +3198,6 @@
+@@ -2529,7 +3199,6 @@
          if delay > 0 { t.beginTime = CACurrentMediaTime() + delay; t.fillMode = .backwards }
          tint.add(t, forKey: "thread")
          if let blur {
@@ -1345,7 +1348,7 @@
              let b = CABasicAnimation(keyPath: "filters.gaussianBlur.inputRadius"); b.fromValue = r0; b.toValue = r1; b.duration = d; b.timingFunction = fn
              if delay > 0 { b.beginTime = CACurrentMediaTime() + delay; b.fillMode = .backwards }
              blur.add(b, forKey: "thread")
-@@ -2564,6 +3232,8 @@
+@@ -2564,6 +3233,8 @@
      /// A click on a long message's band: "Show all N lines" expands it, "Show less" folds it
      /// again (true: handled).
      func longTextBandHit(_ p: CGPoint) -> Bool {
@@ -1354,7 +1357,7 @@
          for case let cell as RowCell in collection.visibleCells {
              guard let t = cell.tiled, t.folded || t.lessBand, let spec = cell.spec, case let .part(row) = spec.kind else { continue }
              let r = cell.convert(t.bandRect, to: self)
-@@ -2727,7 +3397,7 @@
+@@ -2727,7 +3398,7 @@
          let textTop = Fixture.bubblePadY
          if case let .part(p) = spec0.kind, case let .text(t, _) = p.part, p.text == nil {
              let l = LongTextStore.shared.layout(t, width: spec0.width, message: p.ref.messageId, markdown: p.markdownFormat)
@@ -1363,7 +1366,7 @@
              inner = (l, l.anchor(atTextY: y), y)
          }
          apply()
-@@ -2769,9 +3439,71 @@
+@@ -2769,9 +3440,85 @@
          refreshVisibleCells()
          updateThumb()
          CATransaction.commit()
@@ -1403,9 +1406,12 @@
 +
 +    /// cmux (CMUX-2276): a click on a long text's band in the open thread view ("Show all N lines", "Show less") folds or
 +    /// expands it there. The fold is one per message: the transcript's row folds with it, in place as on its own band.
++    /// The expanded text's 41st line takes the band's place (its head stays; the rows grow toward the root), as the
++    /// transcript's band does; a fold keeps the last line where "Show less" was (the rows under it stay).
 +    func threadLongTextBandHit(_ p: CGPoint) -> Bool {
++        guard threadArea.contains(p) else { return false } // a copy's part under the header or the field is not shown
 +        for (v, spec) in zip(threadViews, threadSpecs) {
-+            guard TiledBubble.applies(spec), case let .part(row) = spec.kind,
++            guard TiledBubble.applies(spec), case let .part(row) = spec.kind, case let .text(t, _) = row.part,
 +                  let band = TiledBubble.wholeBand(spec, row: row, body: RowDraw.bodyRect(spec)),
 +                  band.rect.offsetBy(dx: v.frame.minX, dy: v.frame.minY).insetBy(dx: 0, dy: -4).contains(p) else { continue }
 +            let id = row.ref.messageId
@@ -1416,9 +1422,20 @@
 +            } else {
 +                LongTextFold.collapse(id)
 +            }
++            if band.folded {
++                let grown = LongTextStore.shared.size(t, width: spec.width, message: id, markdown: row.markdownFormat, scale: renderScale).height - spec.height
++                threadScrollBack += max(0, grown) // rebuildThread clamps it to the new range
++            }
 +            rebuildThread(store.state, at: clock())
 +            return true
 +        }
++        return false
++    }
++
++    /// cmux (CMUX-2276): this view or one of its ancestors is hidden (a pane not shown).
++    var threadHidden: Bool {
++        var v: UIView? = self
++        while let x = v { if x.layer.isHidden { return true }; v = x.superview }
 +        return false
 +    }
  }

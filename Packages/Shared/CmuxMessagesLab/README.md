@@ -71,8 +71,7 @@ and render-server field animation, blurred header and native scrolling.
   Key state per pane (806ef0c, in f79bdbe; cx-95476): each pane sets its own window view's
   inactive state from its own window (`Cmux/PaneHost+KeyState.swift`); the theme's bubbles use the key palette in both states. Known limits for Home's one-view-per-pane model (still process-wide
   upstream): `Fixture.lightAppearance` (one light/dark palette for every pane), `Metrics.current`,
-  `LongTextCenter.handler` (the last view made gets the long-text height
-  changes), `DisplayScale.colorSpace` (two displays of different colour
+  `DisplayScale.colorSpace` (two displays of different colour
   spaces share one), and the display-change handler
   (`ChatController.followDisplay`, `Cmux/PaneHost+Scale.swift`, the Home
   handler rule from 1674e3f scale-redraw: in one

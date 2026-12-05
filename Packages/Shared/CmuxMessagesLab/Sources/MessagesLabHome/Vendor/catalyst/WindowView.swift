@@ -2762,7 +2762,8 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// cmux (CMUX-2276): marks a thread copy for drawing: a copy many spaces tall only over its reach (its canvas is as
     /// tall as the copy; the rest keeps its pixels), a shorter one whole.
     func markThreadCopy(_ v: CanvasView) {
-        guard let reach = threadReach(v) else { v.setNeedsDisplay(); return }
+        // A hidden pane's copy: the whole copy when it shows again (UIView.setNeedsDisplay keeps the request).
+        guard let reach = threadReach(v), !threadHidden else { v.setNeedsDisplay(); return }
         var r = CGRect(x: 0, y: reach.lowerBound, width: v.bounds.width, height: reach.upperBound - reach.lowerBound).intersection(v.bounds)
         guard !r.isNull, !r.isEmpty else { return }
         // The rect is y-down, as the drawing; a layer whose contents are not flipped takes it y-up (UIView.draw flips).
@@ -3475,9 +3476,12 @@ extension MessagesWindowView {
 
     /// cmux (CMUX-2276): a click on a long text's band in the open thread view ("Show all N lines", "Show less") folds or
     /// expands it there. The fold is one per message: the transcript's row folds with it, in place as on its own band.
+    /// The expanded text's 41st line takes the band's place (its head stays; the rows grow toward the root), as the
+    /// transcript's band does; a fold keeps the last line where "Show less" was (the rows under it stay).
     func threadLongTextBandHit(_ p: CGPoint) -> Bool {
+        guard threadArea.contains(p) else { return false } // a copy's part under the header or the field is not shown
         for (v, spec) in zip(threadViews, threadSpecs) {
-            guard TiledBubble.applies(spec), case let .part(row) = spec.kind,
+            guard TiledBubble.applies(spec), case let .part(row) = spec.kind, case let .text(t, _) = row.part,
                   let band = TiledBubble.wholeBand(spec, row: row, body: RowDraw.bodyRect(spec)),
                   band.rect.offsetBy(dx: v.frame.minX, dy: v.frame.minY).insetBy(dx: 0, dy: -4).contains(p) else { continue }
             let id = row.ref.messageId
@@ -3488,9 +3492,20 @@ extension MessagesWindowView {
             } else {
                 LongTextFold.collapse(id)
             }
+            if band.folded {
+                let grown = LongTextStore.shared.size(t, width: spec.width, message: id, markdown: row.markdownFormat, scale: renderScale).height - spec.height
+                threadScrollBack += max(0, grown) // rebuildThread clamps it to the new range
+            }
             rebuildThread(store.state, at: clock())
             return true
         }
+        return false
+    }
+
+    /// cmux (CMUX-2276): this view or one of its ancestors is hidden (a pane not shown).
+    var threadHidden: Bool {
+        var v: UIView? = self
+        while let x = v { if x.layer.isHidden { return true }; v = x.superview }
         return false
     }
 }

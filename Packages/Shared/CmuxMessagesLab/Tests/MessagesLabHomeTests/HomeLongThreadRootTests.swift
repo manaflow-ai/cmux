@@ -210,6 +210,10 @@ import Testing
         let (_, after) = try rootCopy(demo, root: root)
         #expect(!LongTextFold.isFolded(root, layoutOf(after)), "a click on the thread view's band left the root folded")
         #expect(after.height > before + 100, "the root's copy did not grow (\(before) to \(after.height))")
+        // The 41st line takes the band's place (the head stays), as the transcript's band does.
+        let (v2, _) = try rootCopy(demo, root: root)
+        let line41 = v2.frame.minY + RowDraw.bodyRect(after).minY + Fixture.bubblePadY + CGFloat(LongTextFold.headLines) * Fixture.lineHeight
+        #expect(abs(line41 - (v.frame.minY + band.rect.minY)) < 1, "line 41 is at \(line41), the band was at \(v.frame.minY + band.rect.minY)")
     }
 
     /// The second half of the recording: under the long thread, a short message of mine and three Chief replies
