@@ -28,7 +28,20 @@ tool="$(dirname "$0")/../../cmux-next/bundle-size.py"
 # the size and the DMG come through the API (scripts/ci/github-release-download.sh), else as before.
 previous_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TRACK}/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
 release_tools="$(dirname "$0")/.."
-previous="$(python3 -I "$release_tools/github_release_asset.py" --size "$previous_url" 2>/dev/null || true)"
+# nightly-next runs this beside the uploads after the feed, with no token (one-job.sh deltas-start's rule for
+# background work): the baseline is then the nearest earlier build this Mac keeps for the deltas
+# (PREVIOUS_DMG_CACHE, nightly_next_previous_dmgs.py --prefetch), no download at all.
+previous_dmg=""
+if [ -n "${PREVIOUS_DMG_CACHE:-}" ] && [ -d "$PREVIOUS_DMG_CACHE" ]; then
+  previous_dmg="$(for f in "$PREVIOUS_DMG_CACHE/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-"*.dmg; do
+    b="${f##*-}"; b="${b%.dmg}"
+    case "$b" in ''|*[!0-9]*) continue ;; esac
+    if [ "$b" -lt "${NIGHTLY_BUILD:-0}" ]; then echo "$b $f"; fi
+  done | sort -n | tail -1 | cut -d' ' -f2-)" || previous_dmg=""
+fi
+previous=""
+[ -z "$previous_dmg" ] || previous="$(stat -f %z "$previous_dmg" 2>/dev/null || true)"
+[ -n "$previous" ] || previous="$(python3 -I "$release_tools/github_release_asset.py" --size "$previous_url" 2>/dev/null || true)"
 [ -n "$previous" ] || previous="$(curl -sfIL --max-time 20 "$previous_url" 2>/dev/null \
   | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }' || true)"
 # No array: macOS /bin/bash 3.2 under `set -u` fails on an empty one.
@@ -72,7 +85,9 @@ if [ -n "$previous_arg" ] && [ "$SECONDS" -lt 120 ]; then
     new="$RUNNER_TEMP/bundle-size-files.json.gz"
     mkdir -p "$prev_mnt"
     trap 'hdiutil detach "$prev_mnt" -force >/dev/null 2>&1; rm -f "$prev_dmg"' EXIT
-    if [ -f "$release_tools/github-release-download.sh" ]; then
+    if [ -n "$previous_dmg" ]; then
+      ln "$previous_dmg" "$prev_dmg" 2>/dev/null || cp "$previous_dmg" "$prev_dmg" || exit 0
+    elif [ -f "$release_tools/github-release-download.sh" ]; then
       bash "$release_tools/github-release-download.sh" "$previous_url" "$prev_dmg" --max-time 100 2>/dev/null || exit 0
     else
       curl -sfL --max-time 100 -o "$prev_dmg" "$previous_url" || exit 0

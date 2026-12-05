@@ -148,6 +148,10 @@ class WiringTest(unittest.TestCase):
                 for name, env in wanted.items():
                     if f"nightly-steps/{name}" in str(step.get("run") or ""):
                         seen[name] += 1
+                        if "background_build.py" in str(step.get("run")):
+                            # Beside other steps a background run gets no token (one-job.sh deltas-start's rule).
+                            self.assertNotIn(env, step.get("env") or {}, step.get("name"))
+                            continue
                         self.assertEqual((step.get("env") or {}).get(env), "${{ github.token }}", step.get("name"))
         self.assertTrue(all(seen.values()), seen)
 

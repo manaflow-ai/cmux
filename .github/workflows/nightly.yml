@@ -6559,6 +6559,12 @@ jobs:
       - *x31
       - *x32
       - *x33
+      # The deltas' bases onto this Mac while the app builds, so the keyless prebuild after notarization starts
+      # from kept copies (run 47451759537: 58-73 s of downloads in a window it missed; the build went full-only).
+      - name: Prefetch the nearest delta bases while the app builds (no key, no token)
+        if: needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" delta-bases -- python3 "$PUBLISH_TOOLING/ci/nightly_next_previous_dmgs.py" --prefetch --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/appcast-${NIGHTLY_VARIANT}.xml" --base "$NIGHTLY_NEXT_FEED_BASE" --prefix "$CHANNEL_DMG_PREFIX" --variant "$NIGHTLY_VARIANT" --count 3 --cache-dir "$HOME/.cmux-nightly-next-dmg-cache"
       # Why: docs/ci/nightly-workflow-notes.md#note-48
       - &one-release-build
         name: Build nightly app (Release)
@@ -6658,6 +6664,13 @@ jobs:
       - *lint-report
       - *set-up-node
       - *x56
+      - name: Finish the delta base prefetch before any signing secret
+        if: ${{ !env.LEFT_SLOT }}
+        continue-on-error: true
+        run: |
+          s="$RUNNER_TEMP/nightly-helper-builds"
+          [ -f "$s/delta-bases.pid" ] || exit 0
+          python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$s" delta-bases --timeout 90 || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$s" delta-bases
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
@@ -6853,14 +6866,15 @@ jobs:
           TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
-      - name: Bundle size budget
+      # Beside the uploads below, not before them (74 s of the job's tail in run 47451759537, and every job after
+      # this one waits for its end). No token: the baseline is the nearest earlier build this Mac keeps.
+      - name: Start the bundle size budget beside the uploads (no key, no token)
+        id: size-budget-start
         if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true
-        timeout-minutes: 5
         env:
           BUDGET_VARIANT: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
-          GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
+        run: GITHUB_STEP_SUMMARY="$RUNNER_TEMP/bundle-size-step-summary.md" PREVIOUS_DMG_CACHE="$HOME/.cmux-nightly-next-dmg-cache" python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" size-budget -- bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
       # Not the rolling-name DMG (note-32). Fed: no DMG, R2 has it. Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -6902,6 +6916,17 @@ jobs:
       - *x48
       - *x49
       - *x41
+      # Its verdict, annotations and summary, as the step reported them before it ran in the background.
+      - name: Bundle size budget
+        if: ${{ !cancelled() && steps.size-budget-start.outcome == 'success' && !env.NEWER_PUSH_WAITING }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          s="$RUNNER_TEMP/nightly-helper-builds"; rc=0
+          python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$s" size-budget --timeout 240 || rc=$?
+          python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$s" size-budget
+          cat "$RUNNER_TEMP/bundle-size-step-summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          exit "$rc"
       - *x50
       # The .pkg here, from the local DMG: no second whole-Mac hold. Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
       - name: Refuse stray processes before the notary key
