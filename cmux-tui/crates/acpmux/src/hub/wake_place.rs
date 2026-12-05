@@ -76,6 +76,18 @@ pub(crate) fn decide(
     registry: Option<&Value>,
     here: &str,
 ) -> Decision {
+    decide_with(facts, verdict, registry, here, crate::placement_deny::refuses)
+}
+
+/// [`decide`], with `paused` saying which hosts the placement deny list refuses: none of them is a
+/// target, so a wake never moves a chat onto a paused host.
+pub(crate) fn decide_with(
+    facts: &Facts,
+    verdict: &Value,
+    registry: Option<&Value>,
+    here: &str,
+    paused: impl Fn(&str) -> bool,
+) -> Decision {
     let past_cap = facts.max.is_some_and(|max| facts.live as u64 >= max);
     let held = facts.held.is_some();
     let mut d = Decision { past_cap, held, to: None, stays: None };
@@ -92,7 +104,7 @@ pub(crate) fn decide(
         None
     };
     if d.stays.is_none() {
-        match crate::rebalance::targets(verdict, registry, here).into_iter().next() {
+        match crate::rebalance::targets_with(verdict, registry, here, paused).into_iter().next() {
             Some(target) => d.to = Some(target.name),
             None => d.stays = Some("no other host has room"),
         }

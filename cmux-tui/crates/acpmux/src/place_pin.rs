@@ -69,6 +69,13 @@ pub fn effective(stored: Option<PlaceMode>, here: &str, created_at: u64, cutoff:
     })
 }
 
+/// The pin a new chat starts with: this machine (`here`) when its creator named this machine
+/// (`_meta.acpmux.pinHere`, `acpmux new --machine NAME`), so no wake or rebalance moves it; none
+/// otherwise (Auto).
+pub fn for_create(pin_here: bool, here: &str) -> Option<PlaceMode> {
+    pin_here.then(|| PlaceMode::Machine { id: here.to_owned() })
+}
+
 /// The pin the migration gives one chat, or None to leave it as it is: a pin it has stays; else
 /// its pick in the older pin file; else this machine.
 pub fn plan(
