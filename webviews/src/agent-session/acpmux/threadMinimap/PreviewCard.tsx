@@ -127,6 +127,10 @@ export const PreviewCard = React.forwardRef<
     /// The prompt is not loaded yet (a pending tick, model.ts `pendingTurns`): the card holds a blank
     /// line where its words go, and they fade in there when they arrive.
     pending?: boolean;
+    /// A pending prompt that did not arrive within the rail's bound (ThreadMinimap PENDING_CARD_MS): the
+    /// blank line gives way to an error and a Retry, so the card never sits as a skeleton for good (Leo,
+    /// 2026-12-04: "THESE NEVER LOAD IN THE SCROLL RAIL WHY THEY NEED TO BE ABLE TO LOAD").
+    onRetry?(): void;
     /// The rail row the card is open on: the fade of arriving words is this row's, never replayed on
     /// the row the card moves to.
     row?: number;
@@ -158,6 +162,7 @@ export const PreviewCard = React.forwardRef<
     scroller,
     prompt,
     pending = false,
+    onRetry,
     row,
     from,
     reply,
@@ -464,7 +469,8 @@ export const PreviewCard = React.forwardRef<
       data-pending={pending || undefined}
       data-arrived={arrived || undefined}
       data-open={(open && canOpen) || undefined}
-      aria-busy={pending || undefined}
+      aria-busy={(pending && !onRetry) || undefined}
+      data-failed={(pending && onRetry !== undefined) || undefined}
       // Its transform is `place`'s, written before paint; on the right with no layer it is pinned to
       // the right edge (left: auto; right: 0) and `place` counts `x` in from there.
       style={cardStyle}
@@ -502,7 +508,14 @@ export const PreviewCard = React.forwardRef<
       )}
       {prompt !== undefined && (
         <div className="acpmux-minimap__title">
-          {pending ? (
+          {pending && onRetry ? (
+            <span className="acpmux-minimap__prompt acpmux-minimap__failed" role="status">
+              {t("minimap.previewFailed")}
+              <Button variant="ghost" size="sm" className="acpmux-minimap__retry" onClick={onRetry}>
+                {t("checkpoint.retry")}
+              </Button>
+            </span>
+          ) : pending ? (
             <span className="acpmux-minimap__prompt" data-pending="" aria-hidden />
           ) : (
             <span className="acpmux-minimap__prompt">{prompt}</span>
