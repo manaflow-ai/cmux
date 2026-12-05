@@ -68,7 +68,7 @@ use bound_warns::BoundWarns;
 pub(crate) use disk::tests::{
     thread_allocations, thread_peak_bytes, thread_peak_start, thread_peak_take,
 };
-use disk::{Head, Key, Writer, record_bytes, seq_of};
+use disk::{Head, Key, Rec, Writer, record_bytes, seq_of};
 #[cfg(debug_assertions)]
 pub(crate) use restore::reads_fail;
 /// A listed row as the owner compares its copy with it (`journal_restore_tests.rs`).
@@ -87,7 +87,9 @@ pub(crate) const TOTAL_BYTES: u64 = if cfg!(test) { 40 << 10 } else { 64 << 20 }
 /// Bytes of records held in memory, every copy together. At 16 MB, 2,000 live copies did not
 /// fit: each fan-out round unloaded and read back about 2,000 of them from disk (17k rereads in
 /// one coord-sim fan-in run); at 64 MB that run read none back (cmux#49864). The cost is up to
-/// 48 MB more resident memory, only while that many copies are live.
+/// 48 MB more resident memory, only while that many copies are live. Records are held as their
+/// text (`disk::Rec`), so the bytes counted are the bytes resident: as trees they were about
+/// eight times that (the owner's Mac, 2026-12-02: 64 MB of text, about 500 MB of heap).
 const MEMORY_BYTES: u64 = if cfg!(test) { 24 << 10 } else { 64 << 20 };
 /// Copies a bound evicted whose generation the store remembers, so the read-ahead does not read
 /// such a chat again (`Store::covers`).
@@ -653,11 +655,8 @@ fn session_events() -> usize {
 struct Kept {
     head: Head,
     /// Its records once read (`Store::load`); None while they are only on disk.
-    records: Option<BTreeMap<u64, Value>>,
-    /// Its records' lines as its last write encoded them (`disk::encode_with`): only records
-    /// that came or changed since are serialized again. Never more than `records` holds, and
-    /// dropped with them, so not charged apart.
-    lines: disk::Lines,
+    /// Each as its compact text (`disk::Rec`), the file's own line: not a tree.
+    records: Option<BTreeMap<u64, Rec>>,
     /// Bytes of `records`, and of its file on disk (0: none).
     memory: u64,
     disk: u64,
@@ -696,7 +695,6 @@ impl Kept {
         Self {
             head,
             records: None,
-            lines: disk::Lines::new(),
             memory,
             disk,
             own,
@@ -1347,16 +1345,14 @@ impl Store {
             let Some(seq) = seq_of(&r) else { continue };
             // One the copy holds as it is already came before (a page again): a write told it,
             // or will.
-            let same = held.get(&seq) == Some(&r);
+            let rec = Rec::new(&r);
+            let same = held.get(&seq) == Some(&rec);
             if crate::hub::open_delivery::of_a_prompt(&r) && !same {
                 c.fresh.insert(seq);
             }
-            if !same {
-                c.lines.remove(&seq);
-            }
-            let bytes = record_bytes(&r);
-            if let Some(old) = held.insert(seq, r) {
-                let old_bytes = record_bytes(&old);
+            let bytes = rec.bytes();
+            if let Some(old) = held.insert(seq, rec) {
+                let old_bytes = old.bytes();
                 c.memory -= old_bytes;
                 *memory -= old_bytes;
             }
@@ -1397,8 +1393,7 @@ impl Store {
         let mut opener_changed = false;
         while held.len() > events || c.memory > SESSION_BYTES {
             let Some((seq, old)) = held.pop_first() else { break };
-            c.lines.remove(&seq);
-            let old_bytes = record_bytes(&old);
+            let old_bytes = old.bytes();
             c.memory -= old_bytes;
             *memory -= old_bytes;
             c.head.first_seq = c.head.first_seq.max(seq.saturating_add(1));
@@ -1412,8 +1407,8 @@ impl Store {
             }
             // Keep only the latest evicted prompt, not steers. This preserves the opener
             // when a long live turn pushes its own prompt out of the bounded record run.
-            if starts_turn(&old) {
-                c.head.turn_opener = Some(old);
+            if old.starts_turn() {
+                c.head.turn_opener = Some(old.value());
                 opener_changed = true;
             }
             cut = true;
@@ -1438,7 +1433,6 @@ impl Store {
                 if let Some(c) = self.copies.get_mut(&key) {
                     crate::gauges::peer_notices().snapshot_unloads.fetch_add(1, Ordering::Relaxed);
                     c.records = None;
-                    c.lines = disk::Lines::new();
                     self.memory -= std::mem::take(&mut c.memory);
                 }
                 continue;
@@ -1529,7 +1523,7 @@ impl Store {
         };
         match read {
             Ok(Some((mut head, records))) => {
-                let bytes: u64 = records.values().map(record_bytes).sum();
+                let bytes: u64 = records.values().map(Rec::bytes).sum();
                 // What it covers holds every record it has, whatever an earlier run wrote.
                 let (lo, hi) =
                     (records.keys().next().copied(), records.keys().next_back().copied());
@@ -1541,7 +1535,6 @@ impl Store {
                 if let Some(c) = self.copies.get_mut(key) {
                     c.head = head;
                     c.records = Some(records);
-                    c.lines = disk::Lines::new();
                     c.memory = bytes;
                 }
                 self.memory += bytes;
@@ -1819,7 +1812,7 @@ impl Store {
         }
         let Some(c) = self.copies.get_mut(key) else { return Ok(()) };
         let Some(records) = &c.records else { return Ok(()) };
-        let bytes = disk::encode_with(&c.head, records, &mut c.lines);
+        let bytes = disk::encode(&c.head, records);
         let (hash, last) = (disk::content_hash(&c.head, &bytes), (c.written, c.disk));
         // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
         let head = match bytes.iter().position(|b| *b == b'\n') {
@@ -1882,7 +1875,7 @@ impl Store {
         let records: Vec<Value> = c
             .records
             .as_ref()
-            .map(|held| c.fresh.iter().filter_map(|s| held.get(s)).cloned().collect())
+            .map(|held| c.fresh.iter().filter_map(|s| held.get(s)).map(Rec::value).collect())
             .unwrap_or_default();
         let link = c.fresh_link.unwrap_or_default();
         let since = c.head.since;

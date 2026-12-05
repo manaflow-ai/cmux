@@ -388,7 +388,7 @@ impl Store {
             let Some(records) = self.copies.get(&key).and_then(|c| c.records.as_ref()) else {
                 continue;
             };
-            let past: Vec<Value> = records.range(last + 1..).map(|(_, r)| r.clone()).collect();
+            let past: Vec<Value> = records.range(last + 1..).map(|(_, r)| r.value()).collect();
             // One past what one restore takes too: it stays held (`with_proofs`).
             if !past.is_empty() {
                 out.push((key.1, generation, last, past));
