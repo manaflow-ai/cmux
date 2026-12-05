@@ -109,6 +109,13 @@ class HybridSignTest(unittest.TestCase):
         self.assertIn("ML-DSA-87", result.stderr)
         self.assertFalse(out.exists())
 
+    def test_a_named_partner_that_is_not_yet_required_still_needs_its_key(self) -> None:
+        # One key signs several kinds of file; a reader whose ratchet armed refuses its classical-only files.
+        result, out = self.sign(self.keys(required=False))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ratchet", result.stderr)
+        self.assertFalse(out.exists())
+
     def test_verify_refuses_a_stripped_file_when_the_partner_is_required(self) -> None:
         result, out = self.sign(self.keys(required=None))
         self.assertEqual(result.returncode, 0, result.stderr)

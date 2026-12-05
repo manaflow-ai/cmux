@@ -295,19 +295,21 @@ def is_openssl_with_ml_dsa(version):
 
 def pq_signatures(payload, args, partners, classical_ids):
     """[(ML-DSA-87 key id, signature)] of `payload` by the --pq-key (or $CMUX_PQ_SIGNING_KEY) when the keys
-    file names it as the partner of a key that signed; fails when a required partner has no key, so no file
-    goes out that its readers refuse. A key the file does not name is skipped with a warning."""
+    file names it as the partner of a key that signed. Once the keys file names a partner, every signer must
+    sign with it, required or not: one key signs several kinds of file, and a reader whose ratchet a hybrid
+    file armed refuses that key's classical-only files of every kind. A key the file does not name is skipped
+    with a warning (its public half has not shipped)."""
     wanted = {cid: partners[cid] for cid in classical_ids if cid in partners}
     pem_text = None
     if args.pq_key:
         pem_text = open(args.pq_key).read()
     elif os.environ.get("CMUX_PQ_SIGNING_KEY", "").strip():
         pem_text = os.environ["CMUX_PQ_SIGNING_KEY"]
-    required = [pq_id for pq_id, _, req in wanted.values() if req]
+    required = [pq_id for pq_id, _, _ in wanted.values()]
     if pem_text is None:
         if required:
-            fail(f"the keys file requires the ML-DSA-87 signature of {', '.join(required)}, and no ML-DSA-87 key "
-                 "was given (--pq-key or CMUX_PQ_SIGNING_KEY)")
+            fail(f"the keys file names the ML-DSA-87 partner {', '.join(required)}, and no ML-DSA-87 key was given "
+                 "(--pq-key or CMUX_PQ_SIGNING_KEY): readers whose ratchet armed would refuse a classical-only file")
         return []
     binary, version = openssl_binary()
     if not is_openssl_with_ml_dsa(version):
