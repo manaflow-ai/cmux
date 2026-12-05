@@ -1109,6 +1109,7 @@ pub fn read(reading: Reading, output: &Output) -> Value {
             if let Some(refusal) = verdict.refusal() {
                 reply.insert("refusal".into(), Value::String(refusal.to_owned()));
             }
+            super::target_ask::name_agent(object.as_ref(), &mut reply);
             reply.insert("verdict".into(), to_value(&verdict));
         }
         Reading::Reservation => {

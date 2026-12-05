@@ -4,18 +4,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A lane-gh broker ping over a live kept circuit, the request sent after the stream's ANSWER
-/// and sent behind its OPEN (`dial_service_early`), interleaved, from this machine's own home
+/// and sent behind its OPEN (`dial_service_early`), interleaved, from a joined test home
 /// to the broker owner's daemon (run on demand, never in CI):
-/// `CARRIER_BROKER_PEER=<daemonId> cargo test -p acpmux --features hub-carrier --lib
+/// `ACPMUX_HOME=<joined test home> CARRIER_BROKER_PEER=<daemonId> cargo test -p acpmux --features hub-carrier --lib
 /// broker_early_live -- --ignored --nocapture`. A dialer only, as `carrier_stages_live`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "dials a live peer from this machine's home"]
+#[ignore = "dials a live peer from a joined test home"]
 async fn broker_early_live() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let peer = std::env::var("CARRIER_BROKER_PEER").expect("CARRIER_BROKER_PEER=<daemonId>");
     let runs: usize =
         std::env::var("CARRIER_BROKER_RUNS").ok().and_then(|p| p.parse().ok()).unwrap_or(30);
-    let home = crate::config::default_home();
+    let home = std::path::PathBuf::from(
+        std::env::var_os("ACPMUX_HOME").expect("ACPMUX_HOME=<joined test home>"),
+    );
     let config = crate::config::Config::load_from(&home.join("config.json")).unwrap();
     let relay = config.mesh_relay.clone().expect("this home is not joined");
     let tickets = Arc::new(PlatformTickets {
@@ -70,22 +72,24 @@ async fn broker_early_live() {
     );
 }
 
-/// Where one cold circuit's time goes, stage by stage, dialed from this machine's own home
+/// Where one cold circuit's time goes, stage by stage, dialed from a joined test home
 /// to a live peer (run on demand, never in CI: it spends real tickets):
-/// `CARRIER_STAGES_PEER=<daemonId> cargo test -p acpmux --features hub-carrier --lib
+/// `ACPMUX_HOME=<joined test home> CARRIER_STAGES_PEER=<daemonId> cargo test -p acpmux --features hub-carrier --lib
 /// carrier_stages_live -- --ignored --nocapture`. A dialer only: it registers nothing, takes
 /// no key lock (it reads the node key as the cmux link's path does) and leaves the running
 /// daemon alone. `hello_ms` (service hello to its answer, the far side's sshd connect
 /// included) is what a stream open on an already-open circuit costs: one OPEN, one ANSWER.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "dials a live peer from this machine's home"]
+#[ignore = "dials a live peer from a joined test home"]
 async fn carrier_stages_live() {
     let peer = std::env::var("CARRIER_STAGES_PEER").expect("CARRIER_STAGES_PEER=<daemonId>");
     let port: u16 =
         std::env::var("CARRIER_STAGES_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(22);
     let runs: usize =
         std::env::var("CARRIER_STAGES_RUNS").ok().and_then(|p| p.parse().ok()).unwrap_or(5);
-    let home = crate::config::default_home();
+    let home = std::path::PathBuf::from(
+        std::env::var_os("ACPMUX_HOME").expect("ACPMUX_HOME=<joined test home>"),
+    );
     let config = crate::config::Config::load_from(&home.join("config.json")).unwrap();
     let relay = config.mesh_relay.clone().expect("this home is not joined");
     let tickets = Arc::new(PlatformTickets {
