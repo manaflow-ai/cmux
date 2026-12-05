@@ -22,7 +22,65 @@
 # tests/test_ci_cmux_tui_mac_legs_cargo_groups.py.
 set -euo pipefail
 
+uncached=false
+if [[ "${1:-}" == --uncached ]]; then
+  uncached=true
+  shift
+fi
 t=${1:?usage: $0 TRIPLE}
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+source_root="$(cd "$script_dir/../.." && pwd)"
+products=(cmux-tui cmux-tui-hook cmux-tui-host cmux-holder cmux-app-host cmux-relay chatmux-relay acpmux-standalone acpmux)
+[[ ! -f crates/cmux-launch-preread/Cargo.toml ]] || products+=(cmux-launch-preread)
+
+client_products_complete() {
+  local directory="$1" product
+  for product in "${products[@]}"; do
+    [[ -f "$directory/$product" && -x "$directory/$product" && ! -L "$directory/$product" ]] || return 1
+    if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed && "$product" != acpmux ]]; then
+      [[ -d "$directory/$product.dSYM" && ! -L "$directory/$product.dSYM" ]] || return 1
+    fi
+  done
+}
+
+# The adapter receives only final products. Cargo's dependency directories never enter the envelope.
+# Restored products still pass through the caller's binary checks, packaging and attestation.
+if [[ "$uncached" == false && -n "${CMUX_COMPILE_CACHE_HELPER:-}" && -f "$script_dir/lib/compile-output-cache.sh" ]]; then
+  source "$script_dir/lib/compile-output-cache.sh"
+  cache_temp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-client-products.XXXXXX")" || \
+    exec bash "$script_dir/cmux-tui-mac-cargo-builds.sh" --uncached "$t"
+  cache_output="$cache_temp/products"
+  trap 'rm -rf -- "$cache_temp"' EXIT
+  export CMUX_CLIENT_CACHE_OUTPUT_DIR="$cache_output"
+  cmux_compile_cache_run client-tree "$source_root" "$cache_output" cmux-tui -- \
+    bash "$script_dir/cmux-tui-mac-cargo-builds.sh" --uncached "$t"
+  if ! client_products_complete "$cache_output"; then
+    # Staging the optional cache must not turn a successful compile into a failure.
+    [[ ! -f "${cache_output}.produced" ]] || exit 0
+    echo "compile-output-cache: incomplete client products; running producer" >&2
+    bash "$script_dir/cmux-tui-mac-cargo-builds.sh" --uncached "$t"
+    if ! client_products_complete "$cache_output"; then
+      echo "compile-output-cache: client staging unavailable" >&2
+      exit 0
+    fi
+  fi
+  install_client_products() {
+    mkdir -p "target/$t/release" || return 1
+    for product in "${products[@]}"; do
+      cp -p "$cache_output/$product" "target/$t/release/$product" || return 1
+      if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed && "$product" != acpmux ]]; then
+        rm -rf -- "target/$t/release/$product.dSYM" || return 1
+        cp -Rp "$cache_output/$product.dSYM" "target/$t/release/" || return 1
+      fi
+    done
+  }
+  if ! install_client_products; then
+    echo "compile-output-cache: client install unavailable; running producer" >&2
+    unset CMUX_CLIENT_CACHE_OUTPUT_DIR
+    bash "$script_dir/cmux-tui-mac-cargo-builds.sh" --uncached "$t"
+  fi
+  exit 0
+fi
 CONCURRENT_MIN_BYTES=$((40 * 1024 * 1024 * 1024))
 mem=$(sysctl -n hw.memsize 2>/dev/null || true)
 [[ "$mem" =~ ^[0-9]+$ ]] || mem=0
@@ -92,3 +150,18 @@ else
 fi
 # As the Linux legs: the build id only in this binary, staged as acpmux.
 cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
+if [[ "$uncached" == true && -n "${CMUX_CLIENT_CACHE_OUTPUT_DIR:-}" ]]; then
+  touch "${CMUX_CLIENT_CACHE_OUTPUT_DIR}.produced" || true
+  rm -rf -- "$CMUX_CLIENT_CACHE_OUTPUT_DIR" || exit 0
+  client_products_complete "target/$t/release" || exit 0
+  staged_products="$(mktemp -d "${CMUX_CLIENT_CACHE_OUTPUT_DIR}.stage.XXXXXX")" || exit 0
+  trap 'rm -rf -- "$staged_products"' EXIT
+  for product in "${products[@]}"; do
+    cp -p "target/$t/release/$product" "$staged_products/" || exit 0
+    if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed && "$product" != acpmux ]]; then
+      cp -Rp "target/$t/release/$product.dSYM" "$staged_products/" || exit 0
+    fi
+  done
+  client_products_complete "$staged_products" || exit 0
+  mv "$staged_products" "$CMUX_CLIENT_CACHE_OUTPUT_DIR" || exit 0
+fi
