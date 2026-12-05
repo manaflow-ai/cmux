@@ -63,7 +63,7 @@ NAME="${CMUX_E2E_BACKEND_NAME:-}"
 STATE="${CMUX_E2E_BACKEND_STATE_DIR:-${RUNNER_TEMP:-/tmp}/e2e-backend}"
 LOGS="$STATE/logs"
 # macOS ships LibreSSL, which lacks s_client -starttls postgres; Homebrew's OpenSSL 3 has it.
-OPENSSL="$(brew --prefix openssl@3 2>/dev/null)/bin/openssl"
+OPENSSL="$(brew --prefix openssl@3 2>/dev/null || true)/bin/openssl"
 [[ -x "$OPENSSL" ]] || OPENSSL=openssl
 
 IROH_V2_PORT=8787
@@ -133,7 +133,7 @@ install_certificate() {
 # Postgres binaries: CMUX_E2E_PG_BIN, else Homebrew's postgresql@16/17, else PATH.
 pg_bin() {
   local dir
-  for dir in "${CMUX_E2E_PG_BIN:-}" "$(brew --prefix postgresql@16 2>/dev/null)/bin" "$(brew --prefix postgresql@17 2>/dev/null)/bin"; do
+  for dir in "${CMUX_E2E_PG_BIN:-}" "$(brew --prefix postgresql@16 2>/dev/null || true)/bin" "$(brew --prefix postgresql@17 2>/dev/null || true)/bin"; do
     [[ -n "$dir" && -x "$dir/initdb" ]] && { echo "$dir"; return 0; }
   done
   dirname "$(command -v initdb)" 2>/dev/null || die postgres "no initdb: brew install postgresql@16"

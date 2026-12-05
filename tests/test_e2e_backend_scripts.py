@@ -150,47 +150,12 @@ class BackendScriptContractTests(unittest.TestCase):
         self.assertIn("CMUX_E2E_TLS_KEY", result.stderr)
         self.assertNotIn(secret, result.stdout + result.stderr)
 
-    def test_backend_up_hold_times_out_cleanly_and_accepts_completion(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            done_file = Path(directory) / "done"
-            base_env = {
-                "CMUX_E2E_BACKEND_NAME": "cmux-e2e-backend.example.ts.net",
-                "CMUX_E2E_BACKEND_STATE_DIR": directory,
-                "CMUX_E2E_BACKEND_DONE_FILE": str(done_file),
-                "CMUX_E2E_WAIT_TIMEOUT_SECONDS": "0",
-            }
-            timed_out = self.run_script(BACKEND_UP, "hold", env=base_env)
-            done_file.touch()
-            completed = self.run_script(BACKEND_UP, "hold", env=base_env)
-
-        self.assertEqual(timed_out.returncode, 0, timed_out.stderr)
-        self.assertIn("wait-timeout", timed_out.stdout)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn("completion signal received", completed.stdout)
-
-    def test_backend_up_hold_empty_state_dir_has_no_crash_noise(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            result = self.run_script(
-                BACKEND_UP,
-                "hold",
-                env={
-                    "CMUX_E2E_BACKEND_NAME": "cmux-e2e-backend.example.ts.net",
-                    "CMUX_E2E_BACKEND_STATE_DIR": directory,
-                    "CMUX_E2E_BACKEND_DONE_FILE": str(Path(directory) / "done"),
-                    "CMUX_E2E_WAIT_TIMEOUT_SECONDS": "1",
-                },
-            )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("cat:", result.stderr)
-        self.assertNotIn("backend crash: *", result.stderr)
-
     def test_backend_up_rejects_unknown_commands(self) -> None:
         result = self.run_script(BACKEND_UP, "unknown", env={
             "CMUX_E2E_BACKEND_NAME": "cmux-e2e-backend.example.ts.net",
         })
         self.assertEqual(result.returncode, 2)
-        self.assertRegex(result.stderr, r"usage: .*backend-up\.sh up\|hold\|down")
+        self.assertRegex(result.stderr, r"usage: .*backend-up\.sh up\|down")
 
     def test_backend_up_cleanup_does_not_require_the_backend_name(self) -> None:
         result = self.run_backend_up_fixture("down")
