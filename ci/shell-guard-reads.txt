@@ -63,6 +63,8 @@ ci/steps.toml
 ci/swift_incremental_diagnostics.py
 ci/verify-binary-archs.sh
 ci/zig-tarball-r2.sh
+cloud-ts/.gitignore
+cloud-ts/apps/cmux-bridge/src/main.ts
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift
@@ -312,6 +314,7 @@ scripts/cmux-next/build-agent-activity-web.sh
 scripts/cmux-next/build-agent-pane-web.sh
 scripts/cmux-next/build-app-ffi.sh
 scripts/cmux-next/build-cef-shim.sh
+scripts/cmux-next/build-cloud-v2-bridge.sh
 scripts/cmux-next/build-cmux-tui-client.sh
 scripts/cmux-next/build-mobile-host.sh
 scripts/cmux-next/build-optchat-chief.sh
@@ -320,6 +323,7 @@ scripts/cmux-next/build-pages-web.sh
 scripts/cmux-next/build-screen-sharing-helper.sh
 scripts/cmux-next/build-web-bundles.sh
 scripts/cmux-next/build-web-host.sh
+scripts/cmux-next/bundle-acpmux.sh
 scripts/cmux-next/bundle-cmux-tui.sh
 scripts/cmux-next/bundle-screen-sharing-helper.sh
 scripts/cmux-next/bundle-size-budget.json

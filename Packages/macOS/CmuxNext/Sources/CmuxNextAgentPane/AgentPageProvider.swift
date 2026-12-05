@@ -53,6 +53,8 @@ public nonisolated struct AgentPageOps {
             "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.handoffTurn",
             // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
             "cloud.forkFirst",
+            // The chat's viewer annotations after each change (annotations/viewerAnnotationBridge.ts).
+            "annotations.changed",
             // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
             "cloud.plan.subscribe",
             // The composer streams every upload (cloudUploads.ts); without these the page fell back to one frame, which refuses a file over 24 MiB (#28647).
@@ -159,6 +161,8 @@ public final class AgentPageProvider: PageProvider {
     /// The ids of browser picks that left the composer (`designSelection.released {ids}`): removed
     /// or sent. ``AgentPaneView`` passes them to the browser, which takes their pins off the page.
     public var onDesignSelectionReleased: @MainActor ([String]) -> Void = { _ in }
+    /// The chat's viewer annotations (`annotations.changed {annotations}`), for the viewers of their files.
+    public var onViewerAnnotationsChanged: @MainActor (JSONValue) -> Void = { _ in }
     /// The page's flicker events (`diag.flicker`, `{events}`), for the pane's ring file
     /// (``AgentPageFlickerLog/recordPage(_:page:pid:)``). ``AgentPaneView`` sets it; until then they are dropped.
     public var onFlicker: @MainActor (JSONValue) -> Void = { _ in }
@@ -449,6 +453,10 @@ public final class AgentPageProvider: PageProvider {
             if !ids.isEmpty { onDesignSelectionReleased(Array(ids)) }
             return .object(["ok": .bool(true)])
         }
+        if method == "annotations.changed" {
+            onViewerAnnotationsChanged(params)
+            return .object(["ok": .bool(true)])
+        }
         if method.hasPrefix("chat.draftAttachments") { return try await Self.draftAttachments(method, params: params, op: op) }
         if AgentPaneUnsentPrompts.handles(method: method) {
             switch await AgentPaneUnsentPrompts.reply(to: method, params: params) {
@@ -469,33 +477,5 @@ public final class AgentPageProvider: PageProvider {
         // page params. Pass it through only at this seam so shared-page user-only writes survive a
         // long native menu, while the legacy bridge still uses its pane gesture credit.
         return try Self.value(of: await model.respond(to: request, userGesture: context.userGesture))
-    }
-
-    /// `params` less a `chat.subagentPane`'s `handOver` (``AgentPaneTailCache/keepHandOver(of:params:pageGeneration:)``);
-    /// every other method's params as they are.
-    nonisolated static func withoutHandOver(_ params: JSONValue, of method: String) -> JSONValue {
-        guard method == "chat.subagentPane", case .object(var members) = params,
-              members.removeValue(forKey: "handOver") != nil else { return params }
-        return .object(members)
-    }
-
-    /// The value of an ``AgentPaneReply``, or its failure as a ``PageError``. The model's code and
-    /// message are kept; its `origin` and `details` travel in the error's details.
-    public nonisolated static func value(of reply: [String: Any]) throws -> JSONValue {
-        if reply["ok"] as? Bool == true {
-            guard let value = reply["value"] else { return .null }
-            guard let json = JSONValue(foundation: value) else {
-                throw PageError(code: "native.failed", message: "The agent pane reply is not JSON")
-            }
-            return json
-        }
-        let error = reply["error"] as? [String: Any] ?? [:]
-        var details: [String: JSONValue] = [:]
-        if let origin = error["origin"] as? String { details["origin"] = .string(origin) }
-        if let inner = error["details"].flatMap(JSONValue.init(foundation:)) { details["details"] = inner }
-        throw PageError(code: error["code"] as? String ?? "native.failed",
-                        message: error["userMessage"] as? String ?? "",
-                        retryable: error["retryable"] as? Bool ?? false,
-                        details: details.isEmpty ? nil : .object(details))
     }
 }

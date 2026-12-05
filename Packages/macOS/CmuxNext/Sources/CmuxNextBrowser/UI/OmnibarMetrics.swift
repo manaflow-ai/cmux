@@ -117,9 +117,19 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     /// ``current`` derived afresh from the density, Interface Size and cmux.json's overrides.
     @MainActor static var derived: OmnibarMetrics {
         let overrides = OmnibarGlassAppearance.current
-        return OmnibarMetrics(tokens: Metrics.tokens, height: overrides.height, fontSize: overrides.fontSize,
+        // The field is a tab tall with the tab title's size, in the tab row (the compact layout) and in its own row
+        // under the tabs (Lucas 2026-12-04: "for separate ... the search bar is the same height as the new tab and
+        // also the same font size"; Default drew a 34 pt bar with 14 pt text under 30 pt tabs).
+        let height = overrides.height ?? Double(Metrics.tabHeight)
+        let fontSize = overrides.fontSize ?? Double(Typography.tabTitleSize(Metrics.tokens) * Typography.userScale)
+        var metrics = OmnibarMetrics(tokens: Metrics.tokens, height: height, fontSize: fontSize,
                               textScale: Typography.userScale, rowHeight: Metrics.tokens.tokens["omnibarHeight"].map { Metrics.scale(CGFloat($0)) } ?? Metrics.tabHeight, glyphSide: Metrics.toolbarGlyphSize,
                               buttonSide: Metrics.tabBarControlSide)
+        // Exact, where the rules above round to whole points: Compact's and Spacious's tab title is a half point off one.
+        // A text size the person set keeps the room it needs: the bar grows past the tab for it.
+        if overrides.height == nil { metrics.barHeight = max(Metrics.tabHeight, overrides.fontSize == nil ? 0 : Self.minimumBarHeight(fontSize: metrics.fontSize)) }
+        if overrides.fontSize == nil { metrics.fontSize = Typography.tabTitle.pointSize }
+        return metrics
     }
 
     private static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
