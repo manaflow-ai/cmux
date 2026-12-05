@@ -76,9 +76,9 @@ public struct ChiefConversationScreen: View {
     }()
     #endif
 
-    public var body: some View { content.tracksFeatureUsage(.chat) }
+    public var body: some View { screenBody.tracksFeatureUsage(.chat) }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var screenBody: some View {
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
                                     back: { dismiss() }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a

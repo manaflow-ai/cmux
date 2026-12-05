@@ -40,9 +40,9 @@ public struct LiveCallScreen: View {
         return nil
     }
 
-    public var body: some View { content.tracksFeatureUsage(.voice) }
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
             topBar
             header
@@ -429,9 +429,9 @@ public struct LiveCallPill: View {
         self.session = session
     }
 
-    public var body: some View { content.tracksFeatureUsage(.voice) }
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var screenBody: some View {
         Button {
             call.isMinimized = false
         } label: {

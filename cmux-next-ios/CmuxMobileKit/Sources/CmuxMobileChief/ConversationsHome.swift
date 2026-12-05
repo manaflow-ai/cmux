@@ -1174,9 +1174,9 @@ struct MacConversationScreen: View {
         return kept
     }
 
-    var body: some View { content.tracksFeatureUsage(.chat) }
+    var body: some View { screenBody.tracksFeatureUsage(.chat) }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var screenBody: some View {
         Group {
             // One branch for the kept and the live session: the screen stays as it goes live.
             // A failed first open shows the conversation too (its title, what this phone kept and

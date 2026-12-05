@@ -54,9 +54,9 @@ public struct ChiefCallScreen: View {
         }
     }
 
-    public var body: some View { content.tracksFeatureUsage(.voice) }
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 12) {
             Text(String(name.prefix(1)).uppercased())
                 .font(.system(size: 44, weight: .semibold))
