@@ -27,7 +27,7 @@ extension DaemonStore {
 
     /// How many terminals run in this store's tree: the no-free-PTY notice says how much of a full
     /// PTY table is cmux's (one PTY each).
-    public var runningTerminalCount: Int { liveTabs.count(where: { $0.kind == .pty && !$0.dead }) }
+    public var runningTerminalCount: Int { liveTabs.count(where: \.isLiveTerminal) }
 
     /// The hide of `ids` ended (the close went out, or the tabs came back).
     public func releaseHeldTabs(_ ids: Set<String>) { heldTabIDs.subtract(ids) }

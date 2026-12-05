@@ -61,7 +61,7 @@ final class TerminalLinkWatch {
             _ = store.tab(surface: surface)?.dead
             _ = store.tab(surface: surface)?.end
             _ = store.tab(surface: surface)?.terminalState
-            _ = model?.workingDirectory
+            _ = (model?.workingDirectory, session?.view.noFreePtyCmuxTerminals == nil ? nil : store.runningTerminalCount)
         } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the watch
             Task { @MainActor [weak self] in self?.changed() }

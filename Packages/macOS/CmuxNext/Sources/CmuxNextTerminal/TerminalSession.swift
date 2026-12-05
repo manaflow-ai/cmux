@@ -525,7 +525,7 @@ public final class TerminalSession {
         #endif
         switch event {
         case .replay(let data):
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || surfaceView.lane?.cursorHidden == true { swapSurface() }
             surfaceView.lane?.processOutput(data, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
@@ -536,7 +536,7 @@ public final class TerminalSession {
             // this view attaches in snapshot mode (S2b), the VT part is
             // replayed and on-screen Kitty images come back only when the
             // program draws them again.
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || surfaceView.lane?.cursorHidden == true { swapSurface() }
             surfaceView.lane?.processOutput(replay.vt, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
@@ -563,11 +563,11 @@ public final class TerminalSession {
         case .resize(let columns, let rows):
             guard columns > 0, rows > 0 else { return }
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
-        case .exited: // An ended process (or none: no free PTY) takes no input: no cursor (TerminalOutputLane.hideCursor).
-            surfaceHasContent = (!model.hasExited && surfaceView.lane?.hideCursor() == true) || surfaceHasContent; model.hasExited = true
+        case .exited: model.hasExited = true // A scripted IO's end; a daemon's view reports `.status(.exited)`.
         case .status(let status):
             model.connection = status
-            surfaceHasContent = (status == .exited && !model.hasExited && surfaceView.lane?.hideCursor() == true) || surfaceHasContent; model.hasExited = status == .exited
+            if status == .exited, !model.hasExited { surfaceView.lane?.hideCursor() } // no process, no input
+            model.hasExited = status == .exited
             surfaceView.updateReflowPreview()
             view.showStatus(status)
             view.showSizedFor(sizing.linkChanged(connected: status == .connected))

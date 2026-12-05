@@ -11,6 +11,7 @@
 #![cfg(unix)]
 
 pub mod client;
+pub mod error_code;
 pub mod holder;
 pub mod link;
 pub mod pty;

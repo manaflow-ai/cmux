@@ -114,7 +114,7 @@ pub fn spawn_may_have_started(error: &io::Error) -> bool {
 /// answer for a full table: `open a PTY: ` and the errno ENXIO, EAGAIN, -6
 /// or ENOSPC, unless the table it names (`N PTYs open of LIMIT`) had room.
 pub fn spawn_found_no_free_pty(error: &io::Error) -> bool {
-    use crate::holder::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
+    use crate::error_code::{PTY_EXHAUSTED, SPAWN_FAILED};
     let Some(refusal) = error.get_ref().and_then(|inner| inner.downcast_ref::<NotStarted>()) else {
         return false;
     };

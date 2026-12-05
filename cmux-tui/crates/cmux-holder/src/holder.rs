@@ -50,22 +50,8 @@ const LINK_END_READS: usize = 16;
 /// on Linux: its async flip buffer can hold last output; there EOF ends it.
 const ENDS_ON_CHILD_EXIT: bool = !cfg!(target_os = "linux");
 
-/// Error codes of [`Kind::Error`].
-pub mod error_code {
-    pub const UNKNOWN_KIND: u16 = 1;
-    pub const BAD_TOKEN: u16 = 2;
-    pub const NO_COMMON_VERSION: u16 = 3;
-    pub const UNKNOWN_CHAN: u16 = 4;
-    pub const BAD_PAYLOAD: u16 = 6;
-    pub const SPAWN_FAILED: u16 = 8;
-    pub const CHAN_IN_USE: u16 = 9;
-    /// Another daemon authenticated and took this link's place.
-    pub const SUPERSEDED: u16 = 10;
-    /// Out of descriptors on [`crate::wire::STREAM_FAULT`]: ends the link. Passing descriptors
-    /// costs none ([`Terminal::descriptors`]).
-    pub const NO_DESCRIPTORS: u16 = 11;
-    pub const PTY_EXHAUSTED: u16 = 12; // No free PTY (`pty::spawn_error`); old daemons: SPAWN_FAILED.
-}
+/// Error codes of [`Kind::Error`] (`crate::error_code`).
+pub use crate::error_code;
 
 struct Terminal {
     id: [u8; 16],
