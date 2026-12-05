@@ -104,6 +104,12 @@ struct LinkShiftDragTests {
             board.clearContents()
             write(board)
             changes += 1
+            // Its types too reached this process late: the first read after the write listed none (2026-12-05 run,
+            // "last_types": []). A real drag's source writes long before the first hit test; this one waits, bounded.
+            let deadline = Date().addingTimeInterval(2)
+            while (board.types ?? []).isEmpty, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
         }
 
         func dragLink(_ raw: String = "https://example.com/a") {
