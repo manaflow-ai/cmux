@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.hintsTipBody" : {
+      "comment" : "Agent pane: the composer outcome hints experiment's one-time feature tip sentence (at most 12 words)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتب / للأوامر و@ للملفات؛ اضغط Return لاختيار صف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upišite / za naredbe i @ za datoteke; Return bira red."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv / for kommandoer og @ for filer; Retur vælger en række."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tippe / für Befehle und @ für Dateien; die Eingabetaste wählt eine Zeile aus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type / for commands and @ for files; Return picks a row."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribe / para comandos y @ para archivos; Intro selecciona una fila."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tapez / pour les commandes et @ pour les fichiers ; Retour sélectionne une ligne."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digita / per i comandi e @ per i file; Invio seleziona una riga."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ でコマンド、@ でファイルを表示し、Return で行を選択します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "វាយ / សម្រាប់ពាក្យបញ្ជា និង @ សម្រាប់ឯកសារ; ចុច Return ដើម្បីជ្រើសរើសជួរដេក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령어는 /, 파일은 @를 입력하세요. Return 키로 행을 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv / for kommandoer og @ for filer; Retur velger en rad."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wpisz /, aby wybrać polecenie, lub @, aby wybrać plik; Return wybiera wiersz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digite / para comandos e @ para arquivos; Return seleciona uma linha."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите / для команд и @ для файлов; Return выбирает строку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พิมพ์ / สำหรับคำสั่งและ @ สำหรับไฟล์ กด Return เพื่อเลือกแถว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komutlar için /, dosyalar için @ yazın; Return bir satır seçer."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введіть / для команд і @ для файлів; Return вибирає рядок."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập / để chọn lệnh và @ để chọn tệp; Return chọn một hàng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入 / 查看命令，输入 @ 查看文件；按 Return 选择一行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入 / 查看指令，輸入 @ 查看檔案；按 Return 選取一列。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
