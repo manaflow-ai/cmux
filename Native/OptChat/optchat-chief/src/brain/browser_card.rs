@@ -105,7 +105,13 @@ pub(crate) fn browser_step(step: &Value) -> Option<BrowserStep> {
                 .and_then(|i| i.get("machine"))
                 .and_then(Value::as_str)
                 .and_then(machine_target);
-            (CardSurface::Computer, target, computer_op_line(op), None, None)
+            (
+                CardSurface::Computer,
+                target,
+                computer_op_line(op),
+                None,
+                None,
+            )
         } else if lower_name.ends_with("cloud_computer_control") {
             // Who holds the desktop is no step on it.
             return None;
@@ -645,8 +651,12 @@ mod tests {
         assert_eq!(step.step, "Clicking on the screen");
         let own = json!({"tool": {"name": "cloud_computer", "input": {"op": "screenshot"}}});
         let step = browser_step(&own).unwrap();
-        assert_eq!((step.target, step.step.as_str()), (None, "Taking a screenshot"));
-        let control = json!({"tool": {"name": "cloud_computer_control", "input": {"action": "status"}}});
+        assert_eq!(
+            (step.target, step.step.as_str()),
+            (None, "Taking a screenshot")
+        );
+        let control =
+            json!({"tool": {"name": "cloud_computer_control", "input": {"action": "status"}}});
         assert!(browser_step(&control).is_none());
         let shot = browser_step(&bash(
             "cmux --json cloud computer screenshot --target machine:m_42 --out /tmp/m.png",

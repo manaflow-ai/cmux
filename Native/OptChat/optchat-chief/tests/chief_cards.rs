@@ -275,6 +275,7 @@ fn send_with_sign_in_posts_a_secure_store_card() {
                 url: Some("https://www.linkedin.com/login".into()),
             }),
             long: false,
+            delay_seconds: None,
         })
     });
     while !worker.is_finished() {

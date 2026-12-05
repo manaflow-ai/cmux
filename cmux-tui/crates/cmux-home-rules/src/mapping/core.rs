@@ -376,10 +376,9 @@ pub fn wire_parts(parts: &[MessagePart], plain_texts: &[Option<String>]) -> Vec<
                     runs: Vec::new(),
                 },
                 // A person never sends a card (agents post them): its text.
-                MessagePart::Card { .. } => Part::Text {
-                    text: given().unwrap_or_else(|| "card".into()),
-                    runs: Vec::new(),
-                },
+                MessagePart::Card { .. } => {
+                    Part::Text { text: given().unwrap_or_else(|| "card".into()), runs: Vec::new() }
+                }
             }
         })
         .collect()

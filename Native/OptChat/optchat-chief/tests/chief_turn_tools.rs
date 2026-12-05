@@ -252,7 +252,10 @@ fn turn_tools_send_with_a_delay_queues_it_on_the_owner_and_posts_nothing_now() {
     };
     let sp = spawner(&h);
     let refused = run(&mut h, move || sp.send(sign_in));
-    assert!(refused.is_err_and(|e| e.contains("sign-in card")), "nothing queued");
+    assert!(
+        refused.is_err_and(|e| e.contains("sign-in card")),
+        "nothing queued"
+    );
     assert_eq!(h.owner.lock().unwrap().scheduled.len(), 1, "nothing queued");
     // Next-step chips go with the scheduled message, as a card after its text.
     let sp = spawner(&h);
@@ -281,12 +284,17 @@ fn turn_tools_next_step_lines_do_not_count_against_the_length_gate() {
     running(&mut h, "what next?");
     let prose = "The deploy finished and the smoke test passed on every region.";
     let chips = (0..3)
-        .map(|i| format!("[next: Show me the full deploy log for region number {i} with every line in it]"))
+        .map(|i| {
+            format!(
+                "[next: Show me the full deploy log for region number {i} with every line in it]"
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let sp = spawner(&h);
     let text = format!("{prose}\n{chips}");
-    let answer = run(&mut h, move || sp.send(send(&text))).expect("short prose posts the first time");
+    let answer =
+        run(&mut h, move || sp.send(send(&text))).expect("short prose posts the first time");
     assert!(answer.starts_with("outcome:"), "{answer}");
     h.agents.hold(false);
     h.agents.release();
