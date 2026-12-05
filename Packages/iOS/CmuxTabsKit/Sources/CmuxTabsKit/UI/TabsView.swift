@@ -473,8 +473,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // stays mounted through the zoom and on the grid, so a keyboard its own view holds (a
             // streamed browser, a web page's field) stayed up over the grid until this (Aziz,
             // 2026-12-04). Only once the zoom heads to the grid (Tabs, a pinch or bar drag let go
-            // toward it): a pinch let go short of it leaves the keyboard where it was.
-            if heading, keyboard > 0 { endPageEditing() }
+            // toward it): a pinch let go short of it leaves the keyboard where it was. Whatever the
+            // keyboard's height: a terminal's composer, resigned by UIKit as the pinch started and
+            // given the keyboard back 70 ms later (`PageKeyboard`), had its keyboard queued behind
+            // the hide, so the height read 0 when the pinch was let go and the keyboard rose over
+            // the grid.
+            if heading { PageKeyboard.end() }
+        }
+        // A keyboard a page takes back while the zoom heads to the grid or rests on it goes again:
+        // UIKit hands a page's field the keyboard back whenever SwiftUI moves the page's view
+        // (`PageKeyboard`), and that can come after the zoom turned toward the grid. Not while a
+        // tab is being made from the grid: the new page puts its keyboard up as it opens.
+        .onChange(of: keyboard) { _, height in
+            if height > 0, zoomState.headingToOverview, pendingNewTab == nil { PageKeyboard.end() }
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
