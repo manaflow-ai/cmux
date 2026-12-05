@@ -341,6 +341,10 @@ impl OsDeviceStore {
 impl DeviceStore for OsDeviceStore {
     fn load(&self) -> Result<Option<cmux_vault_e2e::client::DeviceRecord>, String> {
         if Self::keychain() {
+            // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+            if acpmux::vault::store::keychain_locked() {
+                return Err("the login keychain is locked; unlock it, then try again".into());
+            }
             // -g: the password on stderr, never in argv.
             let output = cmux_process::Command::new("/usr/bin/security")
                 .args([

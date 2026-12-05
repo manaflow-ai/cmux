@@ -180,6 +180,8 @@ impl ClaudeBorrow {
             found.push(login);
         }
         if self.logins.keychain
+            // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+            && !acpmux::vault::store::keychain_locked()
             // The item Claude Code writes through /usr/bin/security; bounded, so a keychain that asks
             // to unlock never holds a call. The password is the credentials document; it never
             // leaves this process.
