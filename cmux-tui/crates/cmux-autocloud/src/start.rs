@@ -106,6 +106,9 @@ pub fn create_params(name: &str) -> CloudMachineCreateParams {
     }
 }
 
+/// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). No machine is resumed or made here.
+const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
+
 /// The person's AutoCloud machine, running: the remembered one when it is still there (resumed if
 /// paused), else a new one (always with `fresh`). Returns its id. `say` gets each step.
 pub async fn ensure_machine(
@@ -116,6 +119,10 @@ pub async fn ensure_machine(
     fresh: bool,
     say: &mut dyn FnMut(&str),
 ) -> Result<String> {
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if CLOUD_V1_OFF {
+        bail!("AutoCloud is not available: Cloud chats start from the chat composer now");
+    }
     let ua = concat!("cmux-autocloud/", env!("CARGO_PKG_VERSION"));
     let (base, http) =
         cmux_cloud_client::http(api, Some(bearer), team, ua, Duration::from_secs(120))
