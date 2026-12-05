@@ -14,5 +14,5 @@ pub const SUPERSEDED: u16 = 10;
 /// costs none (the holder's `Terminal::descriptors`).
 pub const NO_DESCRIPTORS: u16 = 11;
 /// A SPAWN found no free PTY on the machine ([`crate::pty::is_no_free_pty`],
-/// [`crate::pty::spawn_error`]). A daemon that does not know it reads it as [`SPAWN_FAILED`].
+/// `pty::spawn_error`). A daemon that does not know it reads it as [`SPAWN_FAILED`].
 pub const PTY_EXHAUSTED: u16 = 12;

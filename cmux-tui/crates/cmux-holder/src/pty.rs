@@ -177,7 +177,7 @@ fn open_pty(
 /// on Linux). ENOSPC is Linux's word for it.
 const PTY_TABLE_FULL: [i32; 4] = [libc::ENXIO, libc::EAGAIN, -6, libc::ENOSPC];
 
-/// A PTY open refused because the machine has no free PTY ([`PTY_TABLE_FULL`]).
+/// A PTY open refused because the machine has no free PTY (`PTY_TABLE_FULL`).
 #[derive(Debug)]
 pub struct NoFreePty(String);
 
