@@ -22,6 +22,19 @@ struct AutoRetryTests {
         for _ in 0..<50 { await Task.yield() }
     }
 
+    /// Waits until the retry's own sleep is on the clock, ending at `deadline` (from the clock's zero). The notice
+    /// timer sleeps on the same clock, so ``ManualClock/waitForSleeper(within:)`` alone can return before the retry's
+    /// task has read `now`; an advance then moves the retry's deadline by the advance, and it never comes.
+    private static func waitForRetry(_ clock: ManualClock, at deadline: Duration) async throws {
+        try await clock.waitForSleeper()
+        var turns = 0
+        while !clock.sleeperDeadlines.contains(where: { $0.offset == deadline }), turns < 1_000 {
+            await Task.yield()
+            turns += 1
+        }
+        #expect(clock.sleeperDeadlines.contains { $0.offset == deadline }, "the retry sleeps until \(deadline)")
+    }
+
     @Test func aFailureRetriesAfterTheBackoffWithNoButtonAndNoLine() async throws {
         let clock = ManualClock()
         let attempts = Counter()
@@ -29,11 +42,12 @@ struct AutoRetryTests {
         retry.failed()
         #expect(retry.isFailing)
         #expect(!retry.showsNotice, "nothing shows at first")
-        try await clock.waitForSleeper()
+        try await Self.waitForRetry(clock, at: .seconds(1))
         clock.advance(by: .seconds(1))
         await Self.settle()
         #expect(attempts.count == 1)
         retry.failed()
+        try await Self.waitForRetry(clock, at: .seconds(3))
         clock.advance(by: .seconds(1))
         await Self.settle()
         #expect(attempts.count == 1, "the second spacing is longer (2 s)")
