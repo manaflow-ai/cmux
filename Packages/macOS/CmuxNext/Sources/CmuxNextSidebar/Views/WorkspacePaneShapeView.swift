@@ -11,14 +11,54 @@ import CmuxNextWakeups
 ///
 /// While the card shows, its pictures refresh every ``SidebarTabThumbnails/refreshInterval``; a tile keeps its picture until a newer one
 /// lands, so it never flashes back to the mark.
+///
+/// Leo 2026-11-27 (ask-41ab071a20): "this hover preview is a bit shit". The 64 pt strip was 3.4:1 against a
+/// screen near 1.6:1, so a tile showed a sliver from each pane's top: a terminal's oldest lines rather than its prompt,
+/// and a chat's header at a size nobody can read. ``Style`` holds the gallery's answers; ``Style/chosen`` is the default.
 final class WorkspacePaneShapeView: NSView {
-    /// The miniature's height; its width is the card's text column.
-    static let height: CGFloat = 64
+    /// How the miniature is drawn: its height, which end of a pane a tile keeps, and whether a chat shows words.
+    struct Style: Hashable, Sendable {
+        /// Which part of a pane's picture a cropped tile keeps.
+        enum Anchor: Hashable, Sendable {
+            /// Every picture from its top (the strip before 2026-11-29).
+            case top
+            /// Each kind's newest end: a terminal's and a chat's bottom (the prompt, the latest reply), a page's top.
+            case newest
+        }
+
+        var name: String
+        /// The miniature's height; its width is the card's text column.
+        var height: CGFloat
+        var anchor: Anchor
+        /// A chat's tile says its title and folder instead of a picture of its transcript too small to read (the same
+        /// call #64979 made for the tab strip's card).
+        var chatsInWords: Bool
+
+        /// The strip before 2026-11-29: 64 pt, every picture from its top, chats pictured.
+        static let strip = Style(name: "Strip 64 pt, top of each pane (before)", height: 64, anchor: .top, chatsInWords: false)
+        /// The screen's own shape at the text column (16:10 of 216 pt).
+        static let screen = Style(name: "Screen-shaped 135 pt, newest end", height: 135, anchor: .newest, chatsInWords: false)
+        /// The strip's height, but each pane's newest end and chats in words.
+        static let compactWords = Style(name: "Strip 64 pt, newest end, chats in words", height: 64, anchor: .newest, chatsInWords: true)
+        /// Tall enough that a pane in a two-by-two split still reads as its screen, chats in words.
+        static let chosen = Style(name: "96 pt, newest end, chats in words · chosen", height: 96, anchor: .newest, chatsInWords: true)
+
+        static let variants: [Style] = [.strip, .screen, .compactWords, .chosen]
+    }
+
+    var style = Style.chosen {
+        didSet {
+            guard style != oldValue else { return }
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+
     static let gap: CGFloat = 3
     static let cornerRadius: CGFloat = 4
     static let markSize: CGFloat = 12
     /// The size pictures are asked at: a tile is at most the card's text column wide, at 2x.
-    static let pictureSize = CGSize(width: 640, height: 320)
+    static let pictureSize = CGSize(width: 640, height: 400)
 
     var shape: SidebarPaneShape? {
         didSet {
@@ -47,7 +87,7 @@ final class WorkspacePaneShapeView: NSView {
     private let refreshTimer = DemandTimer(owner: "sidebar.hover-card.pane-pictures")
 
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: style.height) }
 
     init() {
         super.init(frame: .zero)
@@ -68,7 +108,7 @@ final class WorkspacePaneShapeView: NSView {
     /// show). The last pictures draw meanwhile.
     func refreshThumbnails() {
         guard let shape, thumbnails.provider != nil else { return stopRefreshing() }
-        for tab in shape.tabs {
+        for tab in pictured(shape) {
             Task { [weak self, thumbnails] in  // task-owner: one bounded picture request; a closed card ignores it
                 if await thumbnails.refresh(tab, maxPixelSize: Self.pictureSize) { self?.needsDisplay = true }
             }
@@ -77,10 +117,23 @@ final class WorkspacePaneShapeView: NSView {
         refreshTimer.scheduleIfIdle(after: thumbnails.refreshInterval) { @MainActor [weak self] in self?.refreshTick() }
     }
 
-    /// The tab whose picture tile `index` shows, when it has one (tests).
+    /// The front tabs whose tiles show pictures: every one, but a chat's under ``Style/chatsInWords``.
+    func pictured(_ shape: SidebarPaneShape) -> [TabID] {
+        guard style.chatsInWords else { return shape.tabs }
+        var seen = Set<TabID>()
+        return shape.frames(in: .zero, gap: 0).compactMap { $0.pane.kind == .harness ? nil : $0.pane.tab }.filter { seen.insert($0).inserted }
+    }
+
+    /// The picture pane `pane`'s tile shows, when it has one.
+    private func picture(for pane: SidebarPaneShape.Pane) -> CGImage? {
+        if style.chatsInWords, pane.kind == .harness { return nil }
+        return pane.tab.flatMap { thumbnails.image(for: $0) }
+    }
+
+    /// The picture tile `index` shows, when it has one (tests).
     func thumbnail(ofTile index: Int) -> CGImage? {
-        guard let panes = shape?.frames(in: .zero, gap: 0), panes.indices.contains(index), let tab = panes[index].pane.tab else { return nil }
-        return thumbnails.image(for: tab)
+        guard let panes = shape?.frames(in: .zero, gap: 0), panes.indices.contains(index) else { return nil }
+        return picture(for: panes[index].pane)
     }
 
     /// What `tab`'s tile says while it has no picture: a chat's or terminal's title over its folder, a page's title
@@ -131,8 +184,8 @@ final class WorkspacePaneShapeView: NSView {
                 let path = NSBezierPath(roundedRect: frame, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
                 fill.setFill()
                 path.fill()
-                let picture = pane.tab.flatMap { thumbnails.image(for: $0) }
-                if let picture { Self.draw(picture, filling: frame, clippedTo: path) }
+                let picture = picture(for: pane)
+                if let picture { Self.draw(picture, filling: frame, from: Self.edge(of: pane.kind, style.anchor), clippedTo: path) }
                 (pane.focused ? focus : edge).setStroke()
                 path.lineWidth = pane.focused ? 1.5 : 1
                 path.stroke()
@@ -192,11 +245,20 @@ final class WorkspacePaneShapeView: NSView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// Draws `image` over `frame`, scaled to fill it and kept to its top (a page's head, a chat's header), clipped to
-    /// the tile's rounded `path`. The view is flipped; a CGImage draws bottom-up.
-    private static func draw(_ image: CGImage, filling frame: CGRect, clippedTo path: NSBezierPath) {
+    /// The edge of a pane's picture a cropped tile keeps.
+    enum Edge: Hashable, Sendable { case top, bottom }
+
+    /// A terminal's prompt and a chat's latest reply are at its bottom; a page's head is at its top.
+    static func edge(of kind: SidebarWorkspaceKind?, _ anchor: Style.Anchor) -> Edge {
+        guard anchor == .newest else { return .top }
+        return kind == .browser || kind == nil ? .top : .bottom
+    }
+
+    /// Draws `image` over `frame`, scaled to fill it and kept to `edge`, clipped to the tile's rounded `path`. The
+    /// view is flipped; a CGImage draws bottom-up.
+    private static func draw(_ image: CGImage, filling frame: CGRect, from edge: Edge, clippedTo path: NSBezierPath) {
         guard let context = NSGraphicsContext.current?.cgContext, image.width > 0, image.height > 0 else { return }
-        let rect = fillRect(for: CGSize(width: image.width, height: image.height), in: frame)
+        let rect = fillRect(for: CGSize(width: image.width, height: image.height), in: frame, from: edge)
         context.saveGState()
         path.addClip()
         context.interpolationQuality = .high
@@ -206,13 +268,14 @@ final class WorkspacePaneShapeView: NSView {
         context.restoreGState()
     }
 
-    /// Where a picture of `size` draws to fill `frame` (flipped space): scaled to cover it, centered across, top on
-    /// the frame's top.
-    static func fillRect(for size: CGSize, in frame: CGRect) -> CGRect {
+    /// Where a picture of `size` draws to fill `frame` (flipped space): scaled to cover it, centered across, its
+    /// `edge` on the frame's.
+    static func fillRect(for size: CGSize, in frame: CGRect, from edge: Edge = .top) -> CGRect {
         guard size.width > 0, size.height > 0 else { return frame }
         let scale = max(frame.width / size.width, frame.height / size.height)
         let drawn = CGSize(width: size.width * scale, height: size.height * scale)
-        return CGRect(x: frame.midX - drawn.width / 2, y: frame.minY, width: drawn.width, height: drawn.height)
+        let y = edge == .top ? frame.minY : frame.maxY - drawn.height
+        return CGRect(x: frame.midX - drawn.width / 2, y: y, width: drawn.width, height: drawn.height)
     }
 
     func applyColors() { needsDisplay = true }
