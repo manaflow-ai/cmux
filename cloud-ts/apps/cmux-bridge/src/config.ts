@@ -175,7 +175,8 @@ const COMPILED = import.meta.dir.startsWith("/$bunfs") || /^[A-Za-z]:[\\/]~BUN/.
  * The shell command that opens a machine's terminal (cli.ts `term`), less the thread it names:
  * what the chat's terminal button runs in a cmux terminal tab. It carries where the control plane
  * is and how to sign in by command, never a token: a bridge given a fixed token has none here
- * unless CMUX_CLOUD_V2_TERM_COMMAND names one (`terminalLauncher` is its way).
+ * unless CMUX_CLOUD_V2_TERM_COMMAND names one (`terminalLauncher` is its way). `--clear` has the
+ * terminal wipe the tab first, so the machine's shell does not start under this command line.
  */
 export function terminalCommand(env: Record<string, string | undefined>, bun = process.execPath, compiled = COMPILED): string | undefined {
   if (env.CMUX_CLOUD_V2_TERM_COMMAND) return env.CMUX_CLOUD_V2_TERM_COMMAND;
@@ -184,7 +185,7 @@ export function terminalCommand(env: Record<string, string | undefined>, bun = p
   // own environment must not pick another one.
   const named: Record<string, string | undefined> = { ...env, CMUX_CLOUD_V2_URL: controlPlaneUrl(env) };
   const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_TEAM", "CMUX_BUILD_SPACE"].flatMap((k) => (named[k] ? [`${k}=${sh(named[k]!)}`] : []));
-  return ["env", ...vars, "BUN_OPTIONS=", selfCommand(bun, compiled), "term"].join(" ");
+  return ["env", ...vars, "BUN_OPTIONS=", selfCommand(bun, compiled), "term", "--clear"].join(" ");
 }
 
 /**
@@ -200,7 +201,7 @@ export function terminalLauncher(env: Record<string, string | undefined>, stateD
   const vars = ["CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_STATE", "CMUX_BUILD_SPACE"].flatMap((k) => (named[k] ? [`export ${k}=${sh(named[k]!)}`] : []));
   try {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-    writeFileSync(file, ["#!/bin/sh", "# Written by the cmux Cloud v2 bridge: opens a machine's terminal with the bridge's settings.", ...vars, "unset BUN_OPTIONS CMUX_CLOUD_V2_TOKEN_COMMAND", `exec ${self} term "$@"`, ""].join("\n"), { mode: 0o700 });
+    writeFileSync(file, ["#!/bin/sh", "# Written by the cmux Cloud v2 bridge: opens a machine's terminal with the bridge's settings.", ...vars, "unset BUN_OPTIONS CMUX_CLOUD_V2_TOKEN_COMMAND", `exec ${self} term --clear "$@"`, ""].join("\n"), { mode: 0o700 });
     chmodSync(file, 0o700);
     return sh(file);
   } catch {

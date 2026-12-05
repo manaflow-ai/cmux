@@ -97,6 +97,14 @@ function flags(argv: string[]): Record<string, string | true> {
   return out;
 }
 
+/** Cursor home, erase the screen, erase the scrollback. */
+export const TERM_WIPE = "\x1b[H\x1b[2J\x1b[3J";
+
+/** Whether `term` wipes the screen before the machine's first output: asked for, and on a terminal. */
+export function termWipes(f: Record<string, string | true>, tty: boolean): boolean {
+  return f.clear === true && tty;
+}
+
 async function term(f: Record<string, string | true>) {
   const o = optionsFromEnv({ ...process.env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
   const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
@@ -113,9 +121,17 @@ async function term(f: Record<string, string | true>) {
     if (process.stdin.isTTY) process.stdin.setRawMode(false);
     process.exit(code);
   };
+  // `--clear`: the tab a chat opens was typed this command (twice, when the local shell was still
+  // starting), and the local `clear` before it depends on that shell's TERM. Wipe the screen and its
+  // scrollback just before the machine's first bytes, and only on a real terminal.
+  let wipe = termWipes(f, process.stdout.isTTY === true);
   const live = client.live((m: FromControl) => {
-    if (m.op === "term.data" && m.termId === termId) process.stdout.write(Buffer.from(m.data, "base64"));
-    else if (m.op === "term.exit" && m.termId === termId) done(m.code ?? 0);
+    if (m.op === "term.data" && m.termId === termId) {
+      if (wipe) process.stdout.write(TERM_WIPE);
+      wipe = false;
+      process.stdout.write(Buffer.from(m.data, "base64"));
+    }
+    if (m.op === "term.exit" && m.termId === termId) done(m.code ?? 0);
     else if (m.op === "error") {
       process.stderr.write(`${m.message}\n`);
       done(1);
