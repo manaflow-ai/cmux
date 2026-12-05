@@ -91,17 +91,20 @@ public final class TerminalModel {
         didSet { updateCovered() }
     }
     /// Sends one attachment to the Mac and returns its path there (the
-    /// link's `upload` service). Nil hides the attachment menu: without a
-    /// Mac to receive them there is nothing honest to attach.
+    /// link's `upload` service). Nil until the page has a Mac to send to:
+    /// Send then keeps the attachments and says so.
     public var uploader: (@MainActor (_ payload: LinkUpload.Payload, _ name: String) async throws -> String)?
-    /// The composer shows its `+` menu: a Mac can receive attachments, or
-    /// the DEBUG mock stands in for one so layout captures match live (SPEC M4).
+    /// The composer shows its `+` menu: on every terminal of a Mac, from the
+    /// page's first frame, connected or not (the composer is whole in every
+    /// state of the link; a `+` that came with the live session moved the
+    /// field on every launch). Only the App Review demo's scripted shell,
+    /// which has no Mac behind it, has none; the DEBUG mock stands in for a
+    /// Mac so layout captures match live (SPEC M4).
     var attachmentsAvailable: Bool {
-        if uploader != nil { return true }
         #if DEBUG
-        return session is MockTerminalSession
+        return true
         #else
-        return false
+        return !(session is MockTerminalSession)
         #endif
     }
     #if DEBUG
@@ -545,6 +548,10 @@ public final class TerminalModel {
     /// Grid sizes this page sent the Mac (`TerminalViewController.sendResize`),
     /// for demos and UI tests.
     public internal(set) var ptyResizesSent = 0
+    /// How long a full-screen app's own redraw took to reach the screen after
+    /// the soft keyboard stopped (ms, one per keyboard move that changed its
+    /// rows), for demos and UI tests (`TerminalViewController.keyboardStopped`).
+    public internal(set) var keyboardRedrawMs: [Int] = []
     #if DEBUG
     /// DEBUG: the terminal demo driver's last step (`TerminalDemoDriver`).
     var demoNote = "start"

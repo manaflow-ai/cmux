@@ -32,7 +32,10 @@ extension ConversationViewController: ConversationAudioHost {
         store.sendAudio(data: data, info: info, replyToID: replyTarget?.id) != nil
     }
 
-    func canSendRecordedAudio() -> Bool { true }
+    func canSendRecordedAudio() -> Bool {
+        // A held send keeps the review up; agreeing sends it.
+        sendGateAllows(retry: { [weak self] in self?.audioComposer.send() })
+    }
 }
 
 /// Whether composers offer audio messages: the record button in the field and its record flow.
@@ -567,6 +570,9 @@ final class ConversationAudioComposer {
     }
 
     func noteConversationChanged() {}
+
+    /// Nothing is ever recorded, so there is nothing to send; the send gate's retry calls this.
+    func send() {}
 
     func cancel() {}
 }

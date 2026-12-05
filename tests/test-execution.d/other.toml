@@ -1440,8 +1440,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_testflight_build_checkers.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_testflight_build_checkers.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_tour_requirements.py"
