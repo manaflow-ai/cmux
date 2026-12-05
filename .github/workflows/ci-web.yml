@@ -249,7 +249,7 @@ jobs:
           fi
 
       # The react-apps-check shards this run starts (webviews_pr_shards.py). Leo, 2026-11-21: "id rather we simply cut
-      # shit now and revisit later." Over 11-13..19 shards 2 to 12 were 20.5% of pull request runner-minutes and never
+      # stuff now and revisit later." Over 11-13..19 shards 2 to 12 were 20.5% of pull request runner-minutes and never
       # caught a red no other check caught (cmuxterm-hq docs/ci/bottleneck-and-skip-candidates-2026-11-21.md). A pull
       # request runs shard 1 (the shard-independent checks) and each shard holding a test its change touches; a
       # build or runner input, the full-ci label, a push and a failed pick run all REACT_APPS_SHARDS. An edit to this
@@ -2211,7 +2211,7 @@ jobs:
   # agent-pane-send-motion-contract timeout alone on shard 1, ended at 15.0 min; the rest 7.5-8.8 min), and 12
   # setups for 21 more jobs than the step table's budget allows. The split puts the 600 s file first on shard 1
   # and about as many seconds again on shard 2; 4 dev-server lanes take the rest beside it.
-  # Off pull requests unless the full-ci label asks for it. Leo, 2026-11-21: "id rather we simply cut shit now and
+  # Off pull requests unless the full-ci label asks for it. Leo, 2026-11-21: "id rather we simply cut stuff now and
   # revisit later." Over 11-13..19 these 2 shards were 1.10% of pull request runner-minutes and caught no red (0 of
   # 2,950 heads; cmuxterm-hq docs/ci/bottleneck-and-skip-candidates-2026-11-21.md): they only make a verdict sooner,
   # and react-apps-base-check replays the same base reds itself when no early result is there. Not in its needs, so

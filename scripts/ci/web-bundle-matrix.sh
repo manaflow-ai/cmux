@@ -6,8 +6,8 @@
 # Why: 2026-11-26 and -27 the nightly died for hours at "Build the web bundles (cmux-next)" on a duplicate
 # `layoutGeometry` import in VirtualTranscript.tsx: two pull requests each added the import, each was green
 # alone, and nothing built the merged tree's bundles before the nightly did. Seven lanes opened a fix.
-# Leo: "you guys can think of every possible way bundles can break and just run all that shit in parallel
-# or some shit on a couple cores".
+# Leo: "you guys can think of every possible way bundles can break and just run all that stuff in parallel
+# or some stuff on a couple cores".
 #
 # It is a build check of what ships, not a policy: it runs the nightly's own builders (every one
 # scripts/cmux-next/build-web-bundles.sh runs) into a scratch directory, and beside them the checks that
