@@ -9,6 +9,11 @@ public struct TerminalTabContext {
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input.
     public var isInteractive: Bool
+    /// Something of the workspace covers the settled page: its chat face, or a sheet that takes
+    /// the screen. The person is not looking at the terminal, so its size goes back to the Mac.
+    public var isCovered: Bool = false
+    /// A live page beside the active one (a warm neighbour of the horizontal tabs).
+    public var isNeighbour: Bool = false
     /// A pinch is driving the tab zoom: suspend the terminal's own pinch.
     public var isZoomGestureActive: Bool
     /// Finger travel on the page (positive = finger down); collapses and
