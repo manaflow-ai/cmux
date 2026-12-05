@@ -224,6 +224,7 @@ final class ChatScrollBench: NSObject {
     }
 
     private var frameCounts: [String: Double] = [:]
+    private var frameCpuStart = 0.0
     private var lastFrameCounts: [String: Double] = [:]
 
     @objc private func perfEvent(_ note: Notification) {
@@ -311,12 +312,16 @@ final class ChatScrollBench: NSObject {
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
-            var frame: [String: Any] = ["ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
+            // The main thread's own CPU time over the frame: far under the frame's length, the thread
+            // was waiting (for the host's CPU, or on something else), not working.
+            var frame: [String: Any] = ["ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0),
+                                        "mainCpuMs": num((Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000, 0)]
             for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
             stats.worstFrames.append(frame)
             stats.worstFrames.sort { (($0["ms"] as? NSNumber)?.doubleValue ?? 0) > (($1["ms"] as? NSNumber)?.doubleValue ?? 0) }
             if stats.worstFrames.count > 5 { stats.worstFrames.removeLast() }
         }
+        frameCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         lastFrameCounts = frameCounts
         frameCounts = [:]
         // This tick's own layout pass is part of the frame now starting.

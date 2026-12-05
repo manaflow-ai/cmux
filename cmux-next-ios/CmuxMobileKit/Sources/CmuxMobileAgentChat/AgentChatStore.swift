@@ -1229,7 +1229,10 @@ public final class AgentChatStore {
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
             let start = ContinuousClock.now
-            defer { earlierApplyTime += start.duration(to: .now) }
+            defer {
+                earlierApplyTime += start.duration(to: .now)
+                Self.perfCount("chat.macPageMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
+            }
             isLoadingEarlier = false
             sourceHasEarlier = hasEarlier
             refreshEarlierHistory()
@@ -1637,6 +1640,14 @@ public final class AgentChatStore {
         return end
     }
 
+    /// A number for the developer performance dashboard and the scroll bench (the transcript's
+    /// `ChatPerfSignal.count`, which is iOS only; this file also builds for the Mac's tests).
+    private static func perfCount(_ name: String, _ by: Double) {
+        #if DEBUG
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
     // MARK: Spill, newer side
     //
     // A reader far up in the history holds the turns around them; the newer ones go to disk too,
@@ -1728,6 +1739,8 @@ public final class AgentChatStore {
 
     /// A page of newer turns (oldest first) goes back after the window, before the newest turns.
     private func restoreNewer(_ page: [AgentTurn]) {
+        let began = ContinuousClock.now
+        defer { Self.perfCount("chat.restoreMs", Double(began.duration(to: .now).components.attoseconds) / 1e15) }
         isLoadingNewer = false
         let edge = newerEdge ?? turns.count
         newerOnDisk = page.isEmpty ? 0 : max(0, newerOnDisk - page.count)
@@ -1851,7 +1864,10 @@ public final class AgentChatStore {
     /// A page of spilled turns (newest first) goes back in front of the shown ones.
     private func restoreSpilled(_ page: [AgentTurn]) {
         let start = ContinuousClock.now
-        defer { earlierApplyTime += start.duration(to: .now) }
+        defer {
+            earlierApplyTime += start.duration(to: .now)
+            Self.perfCount("chat.restoreMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
+        }
         isLoadingEarlier = false
         isPoppingEarlier = false
         defer { collapseIfAsked() }
