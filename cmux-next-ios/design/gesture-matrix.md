@@ -40,7 +40,7 @@ rows' statuses are unverified until they come back.
 | 6 | Agent chat (tab) | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule) | `EdgeBackSwipe` kit tests; no UI drag on the composer text yet |
 | 7 | Terminal | wide output x horizontal pan | output pans, no back | FIXED (left-edge rule; in the strip the scroll waits for the back swipe) | `WorkspaceEdgeBackSwipeTests`; UI: row 8's suite |
 | 8 | Terminal | wide TUI x horizontal pan | TUI pans, no back | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests.testWideTUI` |
-| 9 | Browser (native) | page x horizontal swipe | mid-screen: the page's; from the edge: page history, then the workspace | FIXED (left-edge rule, Safari's history rule) | `WorkspaceEdgeBackSwipeUITests.testWebPageWithHistory`, `testWebPage` |
+| 9 | Browser (native) | page x horizontal swipe | mid-screen: the page's; from the edge: page history, then the workspace | PARTIAL (left-edge rule: mid-screen is the page's and the edge is the page's own swipe; WebKit's swipe does not complete the history step yet, "Left edge") | `WorkspaceEdgeBackSwipeUITests.testWebPageWithHistory`, `testWebPage` |
 | 10 | Artifacts | code x horizontal scroll | code scrolls, no back | OK (artifacts are presented modally: no back swipe under them) | |
 | 11 | Artifacts (multi-file) | code x horizontal scroll vs file pager | code scrolls; pager from outside the code | OPEN | cluster C |
 | 12 | Browser (streamed) | page x horizontal pan | page pans, no back; an edge swipe sends the Mac nothing | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests.testStreamedBrowser` (edge probe's wheel count) |
@@ -88,8 +88,8 @@ rows' statuses are unverified until they come back.
 | 54 | Shell tabs | content x tab switch | tab bar only | OK | |
 | 55 | Workspace | leading edge x back | back, from every tab kind; a cancelled swipe keeps keyboard, dock and scroll | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests` (every kind, light and dark) |
 
-Totals: 56 cells. Rows 5-9, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05); 10 is OK (modal); 11, 13,
-14 and the rows of clusters B and C stay open.
+Totals: 56 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
+history step stays open); 10 is OK (modal); 11, 13, 14 and the rows of clusters B and C stay open.
 
 ## Left edge
 
@@ -106,29 +106,32 @@ One owner per touch that starts at the leading edge of a workspace (`EdgeBackSwi
 2. In the strip the back swipe wins: the page's pans, swipes and scroll views wait for it to fail (the pops' delegate,
    `shouldBeRequiredToFailBy`, asked only for a touch the swipe tracks). The simulator streamed into a tab takes raw
    touches, so it holds a finger in the strip until the swipe begins (dropped) or fails (sent from where it went down).
-3. A web page on this iPhone with history (`allowsBackForwardNavigationGestures && canGoBack`) walks its history
-   from the edge, as Safari does; with none the swipe leaves the workspace. The Mac's streamed browser has no
+3. A web page on this iPhone with history (`allowsBackForwardNavigationGestures && canGoBack`) keeps the edge for
+   its own swipe through its history, as Safari does; with none the swipe leaves the workspace. WebKit's swipe does
+   not complete the step yet (table below). The Mac's streamed browser has no
    phone-side history: its edge swipe leaves, and its page gets no wheel input from it.
 4. The swipe is the pops' delegate only while the workspace is the screen on top; it hands them back to their own
    delegates when the workspace leaves (as Chief does). The terminal's key bar keeps its drags
    (`NavigationPopExclusion`).
 
-| Tab kind | Edge swipe | Mid-screen rightward drag | Before (2026-12-05 base) | Test |
+| Tab kind | Edge swipe | Mid-screen rightward drag | Before (base b04a67d4, iPhone 17 Pro Max) | Test |
 |---|---|---|---|---|
-| Terminal, keyboard down / up | back; a cancelled one keeps keyboard, dock, scroll | the page's | | `testTerminal`, `testTerminalKeyboard` |
-| Agent chat, keyboard down / up | back; same | the page's (code and table scrollers) | | `testAgentChat`, `testAgentChatKeyboard` |
-| Web page (native), no history | back | the page's | | `testWebPage` |
-| Web page (native), with history | the page goes back, then the workspace | the page's | | `testWebPageWithHistory` |
-| Streamed browser | back; the Mac gets no wheel input | the page pans | | `testStreamedBrowser` |
-| Simulator | back; the simulator gets no touch | the simulator's | | `testSimulator` |
-| Screen Sharing | back | the list's | | `testScreenSharing` |
-| Still connecting | back | nothing competes | | `testStillConnecting` |
-| New tab | back | as its kind | | `testNewTab` |
-| Overview grid | back | a card's swipe | | `testOverviewGrid` |
-| Wide full-screen terminal app | back | the app pans | | `testWideTUI` |
+| Terminal, keyboard down / up | back; a cancelled one keeps keyboard, first responder, dock, scroll | the page's | no failure in the suite | `testTerminal`, `testTerminalKeyboard` |
+| Agent chat, keyboard down / up | back; same | the page's (code and table scrollers, question cards) | a mid-screen drag left the workspace | `testAgentChat`, `testAgentChatKeyboard` |
+| Web page (native), no history | back | the page's | no failure in the suite | `testWebPage` |
+| Web page (native), with history | the page's own swipe takes it; the workspace stays. WebKit's swipe slides the last page in, then snaps back without the history step (OPEN: same on the base; the toolbar's Page Back goes back). With the history used up, the swipe leaves | the page's | a mid-screen drag left the workspace; the edge swipe did nothing | `testWebPageWithHistory` (`history` is an expected failure) |
+| Streamed browser | back; the Mac gets no wheel input | the page pans | the edge swipe never left and sent the Mac wheel input (about 20 events a swipe) | `testStreamedBrowser` |
+| Simulator | back; the simulator gets no touch | the simulator's | no failure in the suite | `testSimulator` |
+| Screen Sharing | back | the list's | no failure in the suite | `testScreenSharing` |
+| Still connecting | back | nothing competes | a mid-screen drag left the workspace | `testStillConnecting` |
+| New tab | back | as its kind | a mid-screen drag left the workspace | `testNewTab` |
+| Overview grid | back | a card's swipe | no failure in the suite | `testOverviewGrid` |
+| Wide full-screen terminal app | back | the app pans | the edge swipe never left (the app's pan took it) | `testWideTUI` |
 
-The UI tests are `WorkspaceEdgeBackSwipeUITests` (light and dark, each with a mid-screen drag, a cancelled and a
-completed edge swipe); the decisions are unit tested in `WorkspaceEdgeBackSwipeTests`.
+The UI tests are `WorkspaceEdgeBackSwipeUITests` (light and dark, each with a cancelled edge swipe, a mid-screen
+drag and a completed edge swipe, on iPhone 17 Pro Max and iPhone 16e); the decisions are unit tested in
+`WorkspaceEdgeBackSwipeTests`. On the base the suite failed 8 of 13 kinds; with the rule, all but WebKit's history
+step pass.
 
 ## Open clusters
 
