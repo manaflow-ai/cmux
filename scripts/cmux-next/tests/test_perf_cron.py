@@ -2509,6 +2509,49 @@ class IncompleteTests(OneRunRule):
         self.assertEqual(state["last"]["sha"], "b" * 40)
 
 
+class DeathStageTests(OneRunRule):
+    """death_stage: the one stage an incomplete measurement died in, from its parts' reasons (idea w49-08; the 17
+    incomplete tips behind the 2026-11-29 perf-cron red, replayed: 0 of 17 named one, 17 of 17 after)."""
+
+    def test_a_build_failure_names_the_build_and_its_own_reason(self):
+        e = {"failed_parts": ["build", "chat-anim", "motion", "web-ui"],
+             "failed_why": {"build": "step exited 65", "chat-anim": "build_failed", "motion": "build_failed",
+                            "web-ui": "chat: exit 1"}}
+        self.assertEqual(cron.death_stage(e), {"stage": "build", "parts": 3, "of": 4, "why": "step exited 65"})
+
+    def test_parts_skipped_for_a_missing_tree_die_at_the_tree(self):
+        tree = "no published cmux-tui tree of abc for 2 h"
+        e = {"failed_parts": ["build", "motion", "switch"],
+             "failed_why": {"build": tree, "motion": "build_failed", "switch": tree}}
+        self.assertEqual(cron.death_stage(e)["stage"], "tree")
+
+    def test_the_stage_holding_most_parts_wins_and_a_tie_names_the_earlier_stage(self):
+        e = {"failed_parts": ["a", "b", "c"], "failed_why": {
+            "a": "no measure host took a Mac part for 2 h", "b": f"x {cron.PRODUCT_FIX_MARK} at y", "c": "z: exit 1"}}
+        self.assertEqual(cron.death_stage(e)["stage"], "host")
+        e["failed_parts"].append("d")
+        e["failed_why"]["d"] = f"w {cron.PRODUCT_FIX_MARK} at y"
+        self.assertEqual(cron.death_stage(e)["stage"], "gave-way")
+
+    def test_no_failed_part_is_no_death(self):
+        self.assertIsNone(cron.death_stage({"failed_parts": []}))
+
+    def test_finish_records_it_on_the_history_row_and_the_stale_issue_names_it(self):
+        state = cron.empty_state(T0)
+        state["current"] = cron.new_measurement("a" * 40, "tip", [], at(0))
+        state["current"]["parts"] = {"build": {"state": "failed", "why": "step exited 1"},
+                                     "stress": {"state": "build_failed"}, "diff-viewer": {"state": "done"}}
+        cron.finish_measurement(state, {"diff.stream.p95": row(20.0)}, 8.33, "bench", "r", at(0), budgets_mod)
+        self.assertEqual(state["history"][-1]["died_at"]["stage"], "build")
+        self.assertIn("build 1 (newest: build: step exited 1)", cron.streak_deaths(state["history"][-1:]))
+
+    def test_the_streak_counts_stages_and_reads_entries_stored_before_died_at(self):
+        old = {"failed_parts": ["a"], "failed_why": {"a": "no measure host took a Mac part for 2 h"}}
+        new = {"died_at": {"stage": "tree", "parts": 3, "of": 4, "why": "no published cmux-tui tree of b for 2 h"}}
+        self.assertEqual(cron.streak_deaths([old, new, new]),
+                         "tree 2, host 1 (newest: tree: no published cmux-tui tree of b for 2 h)")
+
+
 class MissingResultTests(unittest.TestCase):
     def report(self, d, state, part_dir):
         with open(os.path.join(d, "state.json"), "w") as f:
