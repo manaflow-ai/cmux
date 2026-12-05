@@ -728,7 +728,12 @@ async fn splice(
                     // Forward it in order after earlier mutations, then let the
                     // daemon own its requested timeout while later commands run.
                     // Its response keeps the original ID and needs no cache invalidation.
-                    if is_terminal_wait(&line) {
+                    // A terminal view request (attach, size claim, lease refresh,
+                    // liveness ping) goes the same way: its answer rides behind the
+                    // terminal's own output, and on a slow link waiting for it held
+                    // every later lease refresh here until the daemon's 8 s lease ran
+                    // out and the Mac pane flipped back to its own grid (T12).
+                    if is_terminal_wait(&line) || is_terminal_view_request(&line) {
                         if ready_tx.send(Verdict::Rewrite(line)).await.is_err() {
                             return;
                         }
@@ -997,6 +1002,23 @@ fn is_terminal_wait(line: &[u8]) -> bool {
     serde_json::from_slice::<Value>(line)
         .ok()
         .is_some_and(|request| request.get("cmd").and_then(Value::as_str) == Some("wait-for"))
+}
+
+/// The requests a phone's terminal view sends on its attach channel: the attach,
+/// its size claim and lease refresh (`resize-surface`), the release, the activity
+/// note and the liveness `ping`. None changes a workspace, group or layout the
+/// ownership cache holds, and none is a barrier for a later request: the side
+/// worker forwards each in order and goes on without waiting for its answer.
+/// The answer still reaches the phone, after the output already on its way.
+fn is_terminal_view_request(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line).ok().is_some_and(|request| {
+        matches!(
+            request.get("cmd").and_then(Value::as_str),
+            Some(
+                "attach-surface" | "resize-surface" | "release-surface-size" | "note-size-activity" | "ping"
+            )
+        )
+    })
 }
 
 /// Reads do not dirty the cached state. Unknown operations conservatively do.
