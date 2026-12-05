@@ -173,7 +173,7 @@ def decide(pairs: list[dict], contains: Callable[[str], Optional[bool]], sha: st
 def _repo_matches(git_dir: str, repo: str) -> bool:
     try:
         out = subprocess.run(["git", "-C", git_dir, "config", "--get", "remote.origin.url"],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, timeout=10, start_new_session=True)
     except (subprocess.SubprocessError, OSError):
         return False
     if out.returncode != 0:
@@ -199,12 +199,12 @@ def local_list(repo: str, ref: str, path: str) -> Optional[str]:
             continue
         try:
             shallow = subprocess.run(["git", "-C", git_dir, "rev-parse", "--is-shallow-repository"],
-                                     capture_output=True, text=True, timeout=30)
+                                     capture_output=True, text=True, timeout=30, start_new_session=True)
             if shallow.returncode != 0 or shallow.stdout.strip() != "false":
                 continue
             for spec in (f"refs/heads/{ref}:{path}", f"refs/remotes/origin/{ref}:{path}", f"{ref}:{path}"):
                 shown = subprocess.run(["git", "-C", git_dir, "show", spec],
-                                       capture_output=True, text=True, timeout=30)
+                                       capture_output=True, text=True, timeout=30, start_new_session=True)
                 if shown.returncode == 0:
                     return shown.stdout
         except (subprocess.SubprocessError, OSError):

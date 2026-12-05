@@ -26,7 +26,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 import urllib.error
@@ -63,16 +62,19 @@ def _backoff_seconds() -> list[float]:
     return [float(x) for x in raw]
 
 
+def _guard_module():
+    spec = importlib.util.spec_from_file_location("nightly_next_guard", GUARD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def read_switches(endpoint: str, bucket: str, key: str) -> bytes | None:
+    guard = _guard_module()
     try:
-        guard = subprocess.run(
-            [sys.executable, str(GUARD), "r2-key", bucket, key],
-            capture_output=True, text=True, timeout=30,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise RuntimeError(f"nightly-next-guard timed out checking {bucket}/{key}") from error
-    if guard.returncode != 0:
-        raise RuntimeError(guard.stderr.strip() or f"nightly-next-guard refused {bucket}/{key}")
+        guard.check_r2_key(bucket, key)
+    except Exception as error:  # noqa: BLE001
+        raise RuntimeError(f"nightly-next guard refused: {error}") from error
     module = _uploader_module()
     args = argparse.Namespace(
         endpoint_url=endpoint,
