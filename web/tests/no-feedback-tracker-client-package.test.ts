@@ -48,7 +48,14 @@ describe("no feedback tracker client package", () => {
   });
 
   test("no manifest or lockfile in the repository names it", () => {
-    const listed = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
+    const specs = ["package.json", "package-lock.json", "bun.lock", "pnpm-lock.yaml", "yarn.lock"]
+      .concat(["Cargo.toml", "Cargo.lock"])
+      .map((name) => `*${name}`);
+    const listed = execFileSync("git", ["ls-files", "-z", "--", ...specs], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
     const files = listed.split("\0").filter((file: string) => MANIFEST.test(file));
     expect(files.length).toBeGreaterThan(0);
     const hits = files.flatMap((file: string) =>
