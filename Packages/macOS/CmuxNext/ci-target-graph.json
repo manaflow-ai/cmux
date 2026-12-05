@@ -446,6 +446,7 @@
         "CmuxNextTerminalComments",
         "CmuxNextTerminalFind",
         "CmuxNextTerminalGeometry",
+        "CmuxNextTerminalSharing",
         "CmuxNextUpdater",
         "CmuxNextVSCodeServer",
         "CmuxNextWakeups",
@@ -582,6 +583,7 @@
         "CmuxNextPalette",
         "CmuxNextProcessEnvironment",
         "CmuxNextRemote",
+        "CmuxNextRemoteFetch",
         "CmuxNextRemoteLocalhostService",
         "CmuxNextRemoteViewSessions",
         "CmuxNextScreenshots",
@@ -595,6 +597,7 @@
         "CmuxNextTabs",
         "CmuxNextTaskManagerPage",
         "CmuxNextTerminalGeometry",
+        "CmuxNextTerminalSharing",
         "CmuxNextTestExitTrace",
         "CmuxNextTestSupport",
         "CmuxNextUpdater",
@@ -2652,6 +2655,19 @@
       ],
       "packages": [],
       "reads": []
+    },
+    "CmuxNextTerminalSharing": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextTerminalSharing",
+      "targets": [
+        "CmuxNextActions",
+        "CmuxNextCompat",
+        "CmuxNextDaemon",
+        "CmuxNextDevices",
+        "CmuxNextSettings",
+        "CmuxNextTerminal"
+      ],
+      "packages": []
     },
     "CmuxNextTerminalTests": {
       "kind": "test",

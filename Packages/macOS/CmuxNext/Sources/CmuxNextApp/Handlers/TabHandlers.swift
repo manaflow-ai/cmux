@@ -8,6 +8,7 @@ import CmuxNextDaemonService
 import CmuxNextFiles
 import CmuxNextLayout
 import CmuxNextTabs
+import CmuxNextTerminalSharing
 import CmuxNextWindowRules
 
 /// Tab actions (category `.tab` except `tabGroup.*`): create, close,
@@ -23,6 +24,7 @@ enum TabHandlers {
         TabHandlers.bindMoreActions(into: registry, context: ctx)
         PaneTabBarHandlers.bind(into: registry, context: ctx)
         TabRestart.bind(into: registry, context: ctx)
+        ConnectedDevicesAction.bind(into: registry, settings: ctx.services.settings, refuse: { ctx.refuse($0) }, notATerminal: RefusalStrings.notATerminal) { ctx.daemonTab($0).flatMap { ctx.services.cache.existingTerminal($0.tab.id)?.session } }
         registry.bindEffect("debug.tabBarPlayground", effect: { [playground = TabBarPlaygroundWindow()] _ in playground.show(); return .done })
     }
 

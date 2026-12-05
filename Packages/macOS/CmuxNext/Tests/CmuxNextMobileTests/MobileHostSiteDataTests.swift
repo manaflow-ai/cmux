@@ -65,7 +65,9 @@ struct MobileHostSiteDataTests {
         done
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let exporter: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = hasExporter ? { _ in
+        // `@Sendable` on the literal: through the ternary the closure is not typed from the declaration, and the
+        // package compile refused it as "converting non-Sendable function value" (merged compile of cmux#75015).
+        let exporter: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = hasExporter ? { @Sendable _ in
             MobileHostSiteData(profileID: "personal", agentsProfile: false, incognito: false, cookies: [], localStorage: [])
         } : nil
         let supervisor = MobileHostSupervisor()

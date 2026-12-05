@@ -823,6 +823,13 @@ final class AgentTabStore {
     /// The tab still shows the new tab page (it has not become a chat).
     func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
 
+    /// Promotes an in-place New Tab composer tab into a live Agent Chat tab with zero reload.
+    func promoteNewTabToChat(_ key: String, machine: String? = nil) {
+        let scoped = resolvedKey(tabKey(key, machine: machine))
+        guard newTabPages.removeValue(forKey: scoped) != nil else { return }
+        views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
+    }
+
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.
     func standaloneView(seed: AgentPaneSeed, session: String? = nil) -> AgentPaneView? {
