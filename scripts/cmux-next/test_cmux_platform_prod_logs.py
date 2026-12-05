@@ -667,6 +667,22 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_a_confirmed_inbound_repause_keeps_timing_and_fixed_reason_only(self):
+        row = logs.line(event({"msg": "cloud.machine.inbound_repause_confirmed", "team": TEAM, "machine": VM,
+                               "reason": "idle", "wake_observed_at": 1794400000100,
+                               "pause_asked_at": 1794400000200, "at": 1794400003300,
+                               "provider": "secret", "raw": {"token": "hunter2"}}))
+        self.assertEqual(row["log"], {"msg": "cloud.machine.inbound_repause_confirmed", "team": logs.base.tag(TEAM),
+                                      "machine": logs.base.tag(VM), "reason": "idle",
+                                      "wake_observed_at": 1794400000100, "pause_asked_at": 1794400000200,
+                                      "at": 1794400003300})
+        self.assertNotIn("hunter2", json.dumps(row))
+        for reason in ("person", "other", 7):
+            row = logs.line(event({"msg": "cloud.machine.inbound_repause_confirmed", "reason": reason,
+                                   "wake_observed_at": -1, "pause_asked_at": 10**15, "at": True}))
+            self.assertEqual(row["log"], {"msg": "cloud.machine.inbound_repause_confirmed",
+                                          **({"reason": reason} if reason in ("person",) else {})})
+
     def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
         # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
         # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
