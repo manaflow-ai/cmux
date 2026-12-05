@@ -481,7 +481,7 @@ pub(in crate::cli) fn browser_host_at(
     mutation: bool,
 ) -> Result<Value, CallFailure> {
     use std::io::Write;
-    let mut stream = std::os::unix::net::UnixStream::connect(&socket).map_err(|error| {
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).map_err(|error| {
         CallFailure::local(
             FailureKind::NotRun,
             "browser_host.unavailable",
