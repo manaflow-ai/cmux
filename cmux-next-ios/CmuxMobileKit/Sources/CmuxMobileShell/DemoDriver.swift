@@ -384,6 +384,16 @@ struct DemoDriver {
             shell.tab = .home
             let codex = ProcessInfo.processInfo.environment["CMUX_MOBILE_START_TAB"] == "t-codex"
             shell.homePath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
+        case "harness-switch":
+            // What's New clip (2026-12-05-iphone-switch-agent-and-fork): an empty Claude Code tab on a
+            // Mac that also offers Codex; its picker's pick of Codex's model makes Codex the chat's agent.
+            let script = DemoStartScript("bound", catalog: DemoStartScript.twoAgentCatalog)
+            AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
+            shell.tab = .home
+            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            await pause(3.5)
+            let macID = shell.store.workspace(id: "ws-cmux")?.macID ?? ""
+            AgentSessionDirectory.shared.existingStore(id: "t-claude", macID: macID)?.setHarness("codex", model: "luna-2")
         case "kbd-chat":
             shell.tab = .home
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -437,6 +447,7 @@ struct DemoDriver {
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
         case "tab-chip-menu": await tabChipMenu()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
+        case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
         default: break
         }
@@ -1483,12 +1494,26 @@ final class DemoStartScript {
     /// What each tab's first message started its chat with (the picks before it).
     private(set) var starts: [String: AgentChatStart] = [:]
 
-    init(_ script: String) {
+    /// A made-up Mac with two agents a phone can start, for the harness switch's clip.
+    static let twoAgentCatalog = AgentCatalog(harnesses: [
+        AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
+                           models: [AgentModelChoice(id: "opus-9", name: "Opus 9", efforts: ["low", "medium", "high"], defaultEffort: "high"),
+                                    AgentModelChoice(id: "sonnet-9", name: "Sonnet 9", efforts: ["low", "medium", "high"], defaultEffort: "medium")],
+                           defaultModel: "opus-9", askingModes: ["default", "plan"], startEffort: "high",
+                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan")]),
+        AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
+                           models: [AgentModelChoice(id: "luna-2", name: "Luna 2", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
+                                    AgentModelChoice(id: "sol-2", name: "Sol 2", efforts: ["low", "medium", "high"], defaultEffort: "high")],
+                           defaultModel: "sol-2", askingModes: ["ask"], startEffort: "medium",
+                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask")]),
+    ])
+
+    init(_ script: String, catalog shown: AgentCatalog? = nil) {
         self.script = script
         let environment = ProcessInfo.processInfo.environment
         let seconds = Double(environment["CMUX_MOBILE_START_PAUSE"] ?? "") ?? 2
         pause = .milliseconds(Int(seconds * 1000))
-        catalog = environment["CMUX_MOBILE_DEMO_MAC_CATALOG"].flatMap { text in
+        catalog = shown ?? environment["CMUX_MOBILE_DEMO_MAC_CATALOG"].flatMap { text in
             guard let data = text.data(using: .utf8), let reply = try? JSONDecoder().decode(JSONValue.self, from: data),
                   let harnesses = reply["harnesses"] else { return nil }
             return AgentCatalog(harnesses: harnesses, models: reply["models"])
@@ -1564,6 +1589,14 @@ final class DemoStartScript {
     private func startedAgent(_ summary: AgentSessionSummary, start: AgentChatStart?) -> MockAgentSession {
         guard let catalog, let choices = AgentNewChatChoices(catalog: catalog, harness: start?.harness ?? summary.harness) else {
             return MockAgentSession(summary: summary, richFirstTurn: true, history: false)
+        }
+        // Started on another harness than the tab's: the Mac binds the tab with the harness the
+        // chat runs (`agent-session-start`), so its tree then lists that agent, and the rebuilt
+        // chat's header and picker mark name it. The demo has no tree; its started chat does so.
+        var summary = summary
+        if choices.harness.id != summary.harness {
+            summary.harness = choices.harness.id
+            summary.agentName = choices.harness.name
         }
         let picks = start ?? AgentChatStart()
         let efforts = choices.efforts(picks)

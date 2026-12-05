@@ -88,6 +88,7 @@ extension IPhoneHostService {
             }
         }
         defer {
+            followDaemonColdStart()
             followWorkspaceFolders()
             followBrowserWorkspaceSource()
             followNewChatPicks()
@@ -117,6 +118,13 @@ extension IPhoneHostService {
                 } catch DaemonError.endpointBlocked(let reason) {
                     throw DaemonSocketBlocked(reason: reason)
                 }
+            },
+            daemonColdStart: { [weak daemon] in
+                guard let daemon else { return IPhoneHostDaemonColdStart() }
+                return IPhoneHostDaemonColdStart(
+                    firstConnectionPending: daemon.connection == nil && daemon.startup == .connecting && !daemon.policyBlock.isBlocked,
+                    expectedSocket: daemon.expectedSocket, restoringMs: daemon.recovery.restoring?.waitedMs,
+                    connected: daemon.connection != nil)
             },
             acpmux: {
                 guard let host = await acpmuxHost(),
