@@ -9,7 +9,7 @@ export const LINK_TARGET_WAIT_MS = 4_000;
 /** How long the spotlight highlight stays before fading out. */
 export const LINK_HIGHLIGHT_MS = 2_600;
 /** Smooth fade-out window (slightly longer than --cmux-motion-large 240ms) before attributes clear. */
-const SPOTLIGHT_FADE_MS = 280;
+const SPOTLIGHT_FADE_MS = 280; // motion-allow: a timer that clears attributes after the CSS fade, not a duration anything plays
 
 /** The element a target selector names: a card slot is `display: contents`, so its first child. */
 export function linkTargetElement(root: ParentNode, selector: string): HTMLElement | null {
