@@ -430,7 +430,7 @@ pub(super) fn watch_app_events(
 /// The browser host's listener (`cmux-browser-host`'s `default_socket_path`):
 /// `CMUX_BROWSER_HOST_SOCKET`, else `$XDG_RUNTIME_DIR/cmux/browser-host.sock`,
 /// else `$TMPDIR/cmux-<uid>/browser-host.sock`.
-pub(super) fn browser_host_socket() -> std::path::PathBuf {
+pub(in crate::cli) fn browser_host_socket() -> std::path::PathBuf {
     let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(path) = env("CMUX_BROWSER_HOST_SOCKET") {
         return path.into();
@@ -469,8 +469,18 @@ pub(super) fn browser_host(
     timeout: Duration,
     mutation: bool,
 ) -> Result<Value, CallFailure> {
+    browser_host_at(&browser_host_socket(), method, params, timeout, mutation)
+}
+
+/// [`browser_host`] on the host listening on `socket`.
+pub(in crate::cli) fn browser_host_at(
+    socket: &std::path::Path,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    mutation: bool,
+) -> Result<Value, CallFailure> {
     use std::io::Write;
-    let socket = browser_host_socket();
     let mut stream = std::os::unix::net::UnixStream::connect(&socket).map_err(|error| {
         CallFailure::local(
             FailureKind::NotRun,

@@ -80,12 +80,12 @@ final class AppBrowserHost {
             provider.reportTabCreated(targetID: tab.id, openerTargetID: parent.id)
         }
         leaseObservation = provider.observeLeases { [cursorLeases, inputBridge, leaseBoard, weak services] targetID, lease in
-            // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103).
+            // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103). Its badge is the session's label.
             services?.cache.hibernation?.noteLease(targetID, held: lease != nil)
             AgentCursorPresenceColors.shared.leaseChanged(target: targetID, session: lease?.session, terminal: lease?.terminal)
             cursorLeases.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
             inputBridge.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
-            leaseBoard.set(lease.map { .init($0, agent: AgentCursorSessionLabel(sessionID: $0.session, unnamed: AgentCursorTagLinks.unnamed).text) }, for: targetID)
+            leaseBoard.set(lease.map { .init($0, agent: AgentCursorSessionLabel(sessionID: $0.label.isEmpty ? $0.session : $0.label, unnamed: AgentCursorTagLinks.unnamed).text) }, for: targetID)
         }
         // The page's Take Over and Hand Back: the person's `lease.user` ops (origin user, host-applied).
         leaseBoard.perform = { [weak provider] in provider?.requestLeaseAction($0 == .takeOver ? .takeOver : .handBack, targetID: $1) }
