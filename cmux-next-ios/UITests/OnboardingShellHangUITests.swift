@@ -36,6 +36,9 @@ final class OnboardingShellHangUITests: XCTestCase {
     @MainActor func testSetupThenTabsStayResponsiveDark() { walk("dark", .stressFleet) }
     @MainActor func testSetupThenTabsStayResponsiveLight() { walk("light", .stressFleet) }
     @MainActor func testSetupThenTabsStayResponsiveLiveFloodDark() { walk("dark", .liveFlood) }
+    /// A phone that used the app before keeps its last place: a workspace on a Mac this account
+    /// no longer lists (an old dev Mac), so the launch restore waits for that Mac.
+    @MainActor func testSetupThenTabsStayResponsiveRestoreWaitingDark() { walk("dark", .stressFleet, savedPlace: true) }
 
     /// The busy Mac: the phone's stress fleet (500 rows in eight groups, a change every 125 ms through
     /// `updateWorkspaces`), or the list rig's fake Mac on the real live path (`LiveFloodRig`: 545 rows,
@@ -47,7 +50,7 @@ final class OnboardingShellHangUITests: XCTestCase {
     private struct Hold { let t: Double, ms: Double }
 
     @MainActor
-    private func walk(_ look: String, _ load: Load) {
+    private func walk(_ look: String, _ load: Load, savedPlace: Bool = false) {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
@@ -69,11 +72,17 @@ final class OnboardingShellHangUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_PING_MS"] = "100"
         app.launchEnvironment["CMUX_MOBILE_STALL_WATCHDOG"] = "1"
         app.launchEnvironment["CMUX_MOBILE_STALL_LOG"] = stallLog
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                                "-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "NO",
                                 "-cmux-mobile-setup-approval", "demo",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-devswitch.stress.mockAgents", load == .stressFleet ? "on" : "off"]
+        if savedPlace {
+            // The saved place as the app writes it (JSON data), read before anything this launch saves.
+            let json = #"{"rootTab":"workspaces","workspaceID":"ws-old-dev-mac","macID":"mac-old-dev"}"#
+            app.launchArguments += ["-cmuxMobile.lastOpenLocation", "<" + json.utf8.map { String(format: "%02x", $0) }.joined() + ">"]
+        } else {
+            app.launchArguments += ["-cmux-mobile-no-restore"]
+        }
         app.launch()
         defer { app.terminate() }
 
@@ -85,10 +94,11 @@ final class OnboardingShellHangUITests: XCTestCase {
         if team.waitForExistence(timeout: 10) { team.tap() }
         let cta = app.buttons["setup.pair-mac.cta"]
         XCTAssertTrue(cta.waitForExistence(timeout: 15), "Connect your Mac\n\(app.debugDescription)")
-        let ready = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " is ready")).firstMatch
+        // The ready Mac's row is one combined element ("<Mac> is ready" and its detail).
+        let ready = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "is ready")).firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 15), "Connect your Mac says the Mac is ready\n\(app.debugDescription)")
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the ride settles")], timeout: 1.5)
-        let name = "ONBOARDHANG-\(load.rawValue)-\(look)"
+        let name = "ONBOARDHANG-\(load.rawValue)\(savedPlace ? "-saved" : "")-\(look)"
         shot(app, "\(name)-connect-mac-ready")
         let setupEnded = Date()
         cta.tap()
@@ -100,6 +110,7 @@ final class OnboardingShellHangUITests: XCTestCase {
         // The stress rows are seeded when the shell opens.
         let workspaces = tabBar.buttons["Workspaces"], settings = tabBar.buttons["Settings"], home = tabBar.buttons["Home"]
         var switches: [(String, Double)] = []
+        var bounces: [String] = []
         func go(_ button: XCUIElement, _ name: String, shows: XCUIElement) {
             let start = Date()
             button.tap()
@@ -109,6 +120,11 @@ final class OnboardingShellHangUITests: XCTestCase {
             print("ONBOARDHANG \(load.rawValue) \(look) tap \(name): \(String(format: "%.2f", seconds)) s\(shown ? "" : " (never showed)")")
             XCTAssertTrue(shown, "\(name) never showed after its tap (\(String(format: "%.1f", seconds)) s)\n\(app.debugDescription)")
             XCTAssertLessThan(seconds, 3, "\(name) took \(String(format: "%.1f", seconds)) s to show after its tap")
+            // And it stays: nothing sends the person back to another tab on its own.
+            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the tab stays")], timeout: 1.5)
+            let stayed = shows.exists && button.isSelected
+            if !stayed { bounces.append(name) }
+            XCTAssertTrue(stayed, "\(name) did not stay on screen after its tap\n\(app.debugDescription)")
         }
         let list = app.collectionViews["workspaces.list"]
         let settingsBar = app.navigationBars["Settings"]
@@ -133,8 +149,8 @@ final class OnboardingShellHangUITests: XCTestCase {
         let holds = readHolds(after: setupEnded.timeIntervalSince1970 - 1)
         let worst = holds.map(\.ms).max() ?? 0
         let over250 = holds.filter { $0.ms >= 250 }
-        let summary = "load=\(load.rawValue) look=\(look) holds>=100ms=\(holds.count) holds>=250ms=\(over250.count) worstMs=\(Int(worst)) "
-            + "heldMs=\(Int(holds.map(\.ms).reduce(0, +))) switches=" + switches.map { "\($0.0):\(String(format: "%.2f", $0.1))" }.joined(separator: ",")
+        let summary = "load=\(load.rawValue)\(savedPlace ? "-saved" : "") look=\(look) holds>=100ms=\(holds.count) holds>=250ms=\(over250.count) worstMs=\(Int(worst)) "
+            + "heldMs=\(Int(holds.map(\.ms).reduce(0, +))) bounces=\(bounces.joined(separator: ",")) switches=" + switches.map { "\($0.0):\(String(format: "%.2f", $0.1))" }.joined(separator: ",")
         print("ONBOARDHANG \(summary)")
         note(summary + "\n" + holds.map { "\(String(format: "%.3f", $0.t)) \(Int($0.ms)) ms" }.joined(separator: "\n"), "\(name)-main-thread")
         XCTAssertLessThan(worst, 1000, "the main thread was held \(Int(worst)) ms at once after setup: \(summary)")
