@@ -111,17 +111,23 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     func createChatWorkspace(_ request: NewWorkspaceRequest, start: AgentChatStart, placeholder: Workspace,
                              client: DaemonClient, deadline: ContinuousClock.Instant) async throws -> Workspace {
         let folders = Set((sync.tree?.directories ?? [:]).values)
+        // A plain New Agent Chat on a Mac that starts a tab's chat from its first message: any
+        // folder, as on the Mac. The phone refuses none; the Mac's daemon judges the folder at the
+        // first send (`agent-session-start`): a folder it can open starts there, the home folder
+        // after the Mac's own "Start in your home folder?", and no folder is the workspace's own.
+        if request.task == nil, supportsAppTabStart(on: request.macID) {
+            let cwd = Self.macFolder(request.directory, known: folders)
+            if request.directory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false, cwd == nil {
+                throw WorkspaceCreationError(Self.chatFolderRefusal, isForPerson: true)
+            }
+            return try await createUnboundChatWorkspace(start, cwd: cwd, request: request, placeholder: placeholder,
+                                                        client: client, deadline: deadline)
+        }
         guard let cwd = Self.chatFolder(request.directory, known: folders) else {
             throw WorkspaceCreationError(Self.chatFolderRefusal, isForPerson: true)
         }
         guard !Self.isHomeOrAbove(cwd) else {
             throw WorkspaceCreationError("Agent chats start in a project folder, not the home folder. Pick a project folder.", isForPerson: true)
-        }
-        // A plain New Agent Chat opens at once on a Mac that starts a tab's chat from its first
-        // message: the tab is made unbound, and the chat's first send starts it there.
-        if request.task == nil, supportsAppTabStart(on: request.macID) {
-            return try await createUnboundChatWorkspace(start, cwd: cwd, request: request, placeholder: placeholder,
-                                                        client: client, deadline: deadline)
         }
         // A Retry of a create whose answer was lost reuses the chat its first try started, so the
         // keyed tab it sends again names the same chat (the Mac replays it) and no second chat runs.
@@ -283,6 +289,28 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines), !directory.isEmpty else { return nil }
         if known.contains(directory) { return directory }
         return known.sorted().first { DaemonTree.abbreviated($0) == directory }
+    }
+
+    /// `directory` as an absolute folder on the Mac, for a chat the Mac's daemon judges: one of its
+    /// workspace folders (``chatFolder(_:known:)``), an absolute folder (``absoluteFolder(_:)``), or
+    /// `~` / `~/…` under the Mac's home folder, read from its workspace folders (`/Users/<name>/…`).
+    /// Nil when it is none of these, or names no folder at all.
+    nonisolated static func macFolder(_ directory: String?, known: Set<String>) -> String? {
+        if let folder = chatFolder(directory, known: known) ?? absoluteFolder(directory) { return folder }
+        guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines),
+              directory == "~" || directory.hasPrefix("~/"),
+              !directory.split(separator: "/").contains(".."),
+              let home = known.sorted().lazy.compactMap(macHome).first else { return nil }
+        let rest = directory.dropFirst(1).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return rest.isEmpty ? home : "\(home)/\(rest)"
+    }
+
+    /// The home folder `path` sits in (`/Users/<name>` or `/home/<name>`), else nil.
+    nonisolated static func macHome(of path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home", !parts[2].isEmpty,
+              parts[2] != "Shared" else { return nil }
+        return "/\(parts[1])/\(parts[2])"
     }
 
     /// `directory` when it is an absolute folder (`/…`, no `..` part), else nil.
@@ -1597,7 +1625,7 @@ extension LiveWorkspaceCreationBackend {
 
     /// New Agent Chat in a folder on a Mac that starts a tab's chat from its first message: an
     /// empty workspace and its unbound chat tab, at once; the chat's first send starts it in `cwd`.
-    func createUnboundChatWorkspace(_ start: AgentChatStart, cwd: String, request: NewWorkspaceRequest, placeholder: Workspace,
+    func createUnboundChatWorkspace(_ start: AgentChatStart, cwd: String?, request: NewWorkspaceRequest, placeholder: Workspace,
                                     client: DaemonClient, deadline: ContinuousClock.Instant) async throws -> Workspace {
         do {
             var agent: [String: String] = [:]
