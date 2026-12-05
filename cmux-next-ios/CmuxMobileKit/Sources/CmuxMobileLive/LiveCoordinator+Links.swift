@@ -128,7 +128,7 @@ extension LiveCoordinator {
         session.workspaces.onRows = { [weak self, weak session] tree, ids, agentChanged in
             guard let self, let session, self.sessions[session.macID] === session else { return }
             session.tree = tree
-            let rows = tree.workspaces.filter { ids.contains($0.id) }
+            let rows = session.workspaces.changedRows(in: tree, ids: ids)
             self.store.updateWorkspaces(macID: session.macID, rows: rows, keepingPlaces: session.workspaces.rowsAheadOfTree)
             // A tab closed inside a workspace: its Feed rows go. Only the changed rows' tabs are
             // read (a busy Mac changes rows many times a second; the whole tree's tabs were built
@@ -141,7 +141,8 @@ extension LiveCoordinator {
             }
             if agentChanged {
                 session.terminalFeed.treeChanged(tree, macID: session.macID,
-                                                connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids)
+                                                connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids,
+                                                changedRows: session.workspaces.publishedRows?.all)
             } else {
                 session.terminalFeed.updateTreeMetadata(tree)
             }

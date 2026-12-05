@@ -936,7 +936,10 @@ public struct WorkspacesList: View {
     /// Asks before closing, in a popover pointing at the row (Mail).
     func confirmClose(_ ws: Workspace) {
         let present = {
-            closingFrame = rowFrames.frame(of: ws.id) ?? .zero
+            // Where the row is, from its cell (`WorkspacesListControl.rowFrame`). Each row used to
+            // carry a UIKit probe view for this: one more platform view to make, place and trait
+            // for every row a fast scroll brings on screen.
+            closingFrame = rowFrames.anchor.flatMap { listControl.rowFrame(WorkspacesListModel.rowID(ws.id), in: $0) } ?? .zero
             closing = ws
         }
         // At accessibility sizes the popover is about as tall as the screen
@@ -1391,8 +1394,6 @@ struct WorkspaceListRow: View, Equatable {
                 ConnectTimeline.shared.mark(model.isStale ? "workspace_row_cached" : "workspace_row_live")
             }
         }
-        // Where the row is, so the close popover can point at it.
-        .background { FrameProbe(id: ws.id) { host.rowFrames.rows[ws.id] = WeakProbe(view: $0) } }
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
@@ -1535,11 +1536,12 @@ struct WorkspacesFilterMenu: View, Equatable {
     }
 }
 
-/// Where rows are, read when Close is tapped: each row and the anchor
-/// overlay carry a UIKit probe view, and the row's probe is converted into
+/// Where a Mac's fold line is, read when it unfolds: the line and the anchor
+/// overlay carry a UIKit probe view, and the line's probe is converted into
 /// the overlay's space at that moment. (SwiftUI geometry callbacks inside
 /// list cells did not follow scrolling, so a stored frame went stale.) A
-/// plain reference: registering never re-renders the list.
+/// plain reference: registering never re-renders the list. A workspace row's
+/// place comes from its cell instead (`WorkspacesListControl.rowFrame`).
 final class RowFrames {
     var rows: [String: WeakProbe] = [:]
     weak var anchor: FrameProbe.Probe?

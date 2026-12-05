@@ -12,12 +12,26 @@ public actor WorkspaceProjection {
         /// True when membership/order changed and callers should refresh the
         /// sidebar's structure as well as the changed rows.
         public var topology: Bool
+        /// The rows of `changedWorkspaceIDs` as `tree` holds them, when the projection read them
+        /// out (a run of events: `Batch`). Nil: find them in `tree`.
+        public var changedRows: ChangedRows?
 
         public init(tree: DaemonTree, changedWorkspaceIDs: Set<String>, topology: Bool = false) {
             self.tree = tree
             self.changedWorkspaceIDs = changedWorkspaceIDs
             self.topology = topology
         }
+    }
+
+    /// A publication's changed rows, read where the projection's index says they are. Finding
+    /// them on the main thread was a pass over every row of the Mac for each frame's handful: the
+    /// store's rows, the Feed's statuses and its places each made one, 10,000 rows a pass.
+    public struct ChangedRows: Sendable {
+        /// Rows of `tree.workspaces`.
+        public var listed: [Workspace] = []
+        /// Rows of `tree.homeWorkspaces`.
+        public var home: [Workspace] = []
+        public var all: [Workspace] { home.isEmpty ? listed : listed + home }
     }
 
     public enum ProjectionError: Error, Equatable, Sendable {
@@ -203,7 +217,17 @@ public actor WorkspaceProjection {
                 break
             }
         }
-        let update = published ? tree.map { Update(tree: $0, changedWorkspaceIDs: ids, topology: topology) } : nil
+        var update = published ? tree.map { Update(tree: $0, changedWorkspaceIDs: ids, topology: topology) } : nil
+        if let current = update?.tree {
+            var rows = ChangedRows()
+            rows.listed.reserveCapacity(ids.count)
+            // (A closed workspace has no row.)
+            for id in ids {
+                guard let slot = slot(of: id, in: current) else { continue }
+                if slot.home { rows.home.append(current.homeWorkspaces[slot.index]) } else { rows.listed.append(current.workspaces[slot.index]) }
+            }
+            update?.changedRows = rows
+        }
         return Batch(update: update, applied: applied, failure: failure)
     }
 

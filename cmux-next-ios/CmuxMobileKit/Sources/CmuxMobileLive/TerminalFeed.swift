@@ -196,7 +196,10 @@ public final class TerminalFeed {
     /// The Mac's tree arrived (`connection` names the daemon channel it came
     /// on): a new connection reads the ledger (history); a changed unread
     /// marker reads it again (a new notification, or a read on the Mac).
-    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil) {
+    /// `changedRows`: the rows of `changedWorkspaceIDs` as `tree` holds them, when the caller has
+    /// them (`WorkspaceSync.publishedRows`): they are read instead of every row of the tree.
+    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil,
+                            changedRows: [Workspace]? = nil) {
         if macID != self.macID {
             texts = [:]
             textOrder = []
@@ -219,7 +222,8 @@ public final class TerminalFeed {
         }
         self.tree = tree
         var resumed: Set<Int> = []
-        Self.each(tree, in: changedWorkspaceIDs) { workspace in
+        let changedRows = changedWorkspaceIDs == nil ? nil : changedRows
+        Self.each(tree, in: changedWorkspaceIDs, rows: changedRows) { workspace in
             for tab in workspace.tabs where tab.kind == .terminal {
                 guard let surface = tree.surfaces[tab.id] else { continue }
                 if let harness = tab.harness { harnesses[surface] = harness }
@@ -236,7 +240,7 @@ public final class TerminalFeed {
         markers = tree.notificationMarkers
         // One Feed change for the whole tree, not one per item it touches.
         store.batch {
-            apply(changedWorkspaceIDs: changedWorkspaceIDs)
+            apply(changedWorkspaceIDs: changedWorkspaceIDs, changedRows: changedRows)
             // Back at work or no longer waiting: the asks shown on that terminal were answered there.
             // An ask that arrives later waits again.
             guard !resumed.isEmpty else { return }
@@ -419,9 +423,9 @@ public final class TerminalFeed {
     /// Maps the ledger onto the Feed: history merges in, a row new to this
     /// connection goes on top, the Mac's reads mark items read, and a
     /// terminal waiting for input is resolved once it moved on.
-    private func apply(changedWorkspaceIDs: Set<String>? = nil) {
+    private func apply(changedWorkspaceIDs: Set<String>? = nil, changedRows: [Workspace]? = nil) {
         guard let tree, !macID.isEmpty else { return }
-        let places = Self.places(tree, workspaceIDs: changedWorkspaceIDs)
+        let places = Self.places(tree, workspaceIDs: changedWorkspaceIDs, rows: changedRows)
         var history: [FeedItem] = []
         var fresh: [FeedItem] = []
         for entry in entries {
@@ -547,9 +551,9 @@ public final class TerminalFeed {
         var tab: WorkspaceTab
     }
 
-    static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil) -> [Int: Place] {
+    static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil, rows: [Workspace]? = nil) -> [Int: Place] {
         var places: [Int: Place] = [:]
-        each(tree, in: workspaceIDs) { workspace in
+        each(tree, in: workspaceIDs, rows: rows) { workspace in
             for tab in workspace.tabs {
                 if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, tab: tab) }
             }
@@ -561,7 +565,12 @@ public final class TerminalFeed {
     /// Feed), or only those in `ids`, each read where it is. The two lists joined into one was a
     /// copy of every workspace of the Mac, made twice for each frame an agent reported in: a
     /// tenth of the main thread with a 10,000-workspace Mac at work.
-    static func each(_ tree: DaemonTree, in ids: Set<String>?, _ body: (Workspace) -> Void) {
+    /// `rows`: the rows of `ids`, when the caller already has them (no pass over the tree).
+    static func each(_ tree: DaemonTree, in ids: Set<String>?, rows: [Workspace]? = nil, _ body: (Workspace) -> Void) {
+        if ids != nil, let rows {
+            for index in rows.indices { body(rows[index]) }
+            return
+        }
         for list in [tree.workspaces, tree.homeWorkspaces] {
             for index in list.indices where ids?.contains(list[index].id) ?? true { body(list[index]) }
         }

@@ -127,6 +127,12 @@ final class WorkspacesListControl {
     func reveal(_ itemID: String) {
         controller?.reveal(itemID)
     }
+
+    /// Where an item's content is drawn now (its cell, less the item's insets), in `view`'s
+    /// space; nil when it is not on screen.
+    func rowFrame(_ itemID: String, in view: UIView) -> CGRect? {
+        controller?.rowFrame(itemID, in: view)
+    }
 }
 
 /// The Workspaces list (SPEC 11.1) as a UIKit collection view: a plain list
@@ -574,6 +580,17 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // headers, Mac lines and placeholders draw none (as the SwiftUI list did).
         cell.showsSeparator = item.isRow
         shown[ObjectIdentifier(cell)] = (id, item)
+    }
+
+    /// Where an item's content is drawn now (`WorkspacesListControl.rowFrame`).
+    func rowFrame(_ itemID: String, in view: UIView) -> CGRect? {
+        guard let collectionView, collectionView.window != nil, let item = items[itemID],
+              let indexPath = dataSource?.indexPath(for: itemID), let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+        let margins = Self.margins(item)
+        let flipped = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let insets = UIEdgeInsets(top: margins.top, left: flipped ? margins.trailing : margins.leading,
+                                  bottom: margins.bottom, right: flipped ? margins.leading : margins.trailing)
+        return cell.convert(cell.bounds.inset(by: insets), to: view)
     }
 
     /// Each item's measured height for its value, width and text size.

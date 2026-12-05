@@ -204,8 +204,20 @@ public final class WorkspaceSync {
         var changedWorkspaceIDs: Set<String>
         var agentChanged: Bool
         var topology: Bool
+        /// The changed rows, while one update is all the frame holds (`WorkspaceProjection.ChangedRows`).
+        var changedRows: WorkspaceProjection.ChangedRows?
     }
     @ObservationIgnored private var pendingPublication: PendingPublication?
+    /// The changed rows of the publication `onRows` is being called with, when the projection
+    /// read them out (`changedRows(in:ids:)`). Nil outside that call, and for a frame that
+    /// gathered more than one update.
+    @ObservationIgnored public private(set) var publishedRows: WorkspaceProjection.ChangedRows?
+
+    /// The rows of `tree.workspaces` a publication changed: the ones the projection read out for
+    /// it, else found in `tree` (a pass over every row).
+    public func changedRows(in tree: DaemonTree, ids: Set<String>) -> [Workspace] {
+        publishedRows?.listed ?? tree.workspaces.filter { ids.contains($0.id) }
+    }
     /// Runs a publication at the next display frame (tests run it by hand).
     @ObservationIgnored var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
     /// Live publications made (tests: at most one a frame).
@@ -862,11 +874,14 @@ public final class WorkspaceSync {
             pending.changedWorkspaceIDs.formUnion(update.changedWorkspaceIDs)
             pending.agentChanged = pending.agentChanged || agentChanged
             pending.topology = pending.topology || update.topology
+            // Two updates' rows: the newer tree has them all, read there.
+            pending.changedRows = nil
             pendingPublication = pending
             return
         }
         pendingPublication = PendingPublication(tree: update.tree, changedWorkspaceIDs: update.changedWorkspaceIDs,
-                                                agentChanged: agentChanged, topology: update.topology)
+                                                agentChanged: agentChanged, topology: update.topology,
+                                                changedRows: update.changedRows)
         let serial = connectionSerial
         pendingSerial = serial
         nextFrame { [weak self] in
@@ -903,6 +918,8 @@ public final class WorkspaceSync {
 
     /// Hands the frame's publication to the readers: its rows, or its whole tree.
     private func deliver(_ pending: PendingPublication) {
+        publishedRows = pending.changedRows
+        defer { publishedRows = nil }
         if !pending.topology, !topologyHeld, let onRows {
             onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
             return
