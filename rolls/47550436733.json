@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47550436733",
+  "recorded_at": "2026-12-05T18:01:20Z",
+  "reason": "cmux-tui 248c91e3fb15 changes the image's cmux-tui (pinned fe4a1f03583b)",
+  "dry_run": false,
+  "cmux_tui": "248c91e3fb15cb5f3b2c7cafc398edf84ff28cec",
+  "fixes": [
+    {
+      "sha": "a10e3df007a3d020e6f7e5b587ad88048d0ed056",
+      "mergedAt": "2026-12-05T16:49:13Z",
+      "subject": "acpmux: read older pages of hub-only chats once, from a copy (#71577)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-05T18:01:20Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
