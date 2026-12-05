@@ -37,7 +37,7 @@ const AHEAD_DIR_BYTES = 8 * 1024 * 1024;
 
 /**
  * Entries of the folder held in memory at most (`CLOUD_TS_PROJECTION_NODES`; otherwise by the machine's
- * memory, about an eighth of it). A walk of a folder of millions of files (`find`, `du`) passes
+ * memory, about an eighth of it), plus what the newest answer brought. A walk of a folder of millions of files (`find`, `du`) passes
  * every one of them through here: past this, the directories read longest ago are forgotten,
  * deepest first, and asked of the computer again if something comes back to them.
  */
@@ -45,7 +45,7 @@ export const nodeCap = (env: Record<string, string | undefined> = process.env, m
   Math.max(1000, Number(env.CLOUD_TS_PROJECTION_NODES) || Math.min(4_000_000, Math.max(200_000, Math.floor(mem / 8 / 400))));
 
 /** `blocks`: the pieces of the file this machine holds (in the cache file named by its ino). */
-type Node = P9Node & { parent: Node | null; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean };
+type Node = P9Node & { parent: Node | null; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
 export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
 
 const errnoOf = (code: unknown) => (typeof code === "string" && code in ERRNO ? ERRNO[code as keyof typeof ERRNO] : ERRNO.EIO);
@@ -119,13 +119,25 @@ export class ProjectedTree implements P9Tree {
 
   private adopt(dir: Node, entries: ProjectedEntry[]): Map<string, Node> {
     const kids = new Map<string, Node>();
+    const kept = dir.keptDirs;
+    dir.keptDirs = undefined;
     for (const e of entries) {
       if (!e || typeof e.n !== "string" || !e.n || e.n === "." || e.n === ".." || e.n.includes("/") || e.n.includes("\0")) continue;
-      kids.set(e.n, this.node(e, dir));
+      // A directory the kernel knows from before this one was forgotten is the same one again: the kernel
+      // goes on asking by the old one, and must find under it what an answer brings for its path.
+      const old = e.t === "d" ? kept?.get(e.n) : undefined;
+      if (old) {
+        const ms = Number(e.mt) || 0;
+        old.mode = Number(e.m) & 0o7777;
+        old.mtime = Math.floor(ms / 1000);
+        old.mtimeNs = Math.floor(ms % 1000) * 1e6;
+        kids.set(e.n, old);
+      } else kids.set(e.n, this.node(e, dir));
     }
     dir.kids = kids;
     dir.lower = undefined;
     this.stats.nodes += kids.size;
+    dir.batch = this.batch;
     this.held.set(dir, true);
     if (dir.parent) dir.parent.listedKids = (dir.parent.listedKids ?? 0) + 1;
     // Listings that came before this one, for directories in it: they have their place now.
@@ -155,6 +167,7 @@ export class ProjectedTree implements P9Tree {
     // Listings waiting for a parent that has not come are not counted: at the cap they go first.
     if (this.early.size > 500) this.early.clear();
     const drop = (d: Node) => {
+      for (const k of d.kids!.values()) if (k.t === "d" && k.known) (d.keptDirs ??= new Map()).set(k.name, k);
       this.stats.nodes -= d.kids!.size;
       this.stats.forgotten++;
       d.kids = undefined;
@@ -168,19 +181,29 @@ export class ProjectedTree implements P9Tree {
       this.held.delete(d);
       if (d.parent?.listedKids) d.parent.listedKids--;
     };
-    const free = (d: Node) => d !== keep && d !== this.root && !d.listedKids && !this.listing.has(d) && d.kids !== undefined;
+    // Where a walk is now, and every directory above that: the kernel is still reading names out of them
+    // (it lists a directory, then goes into its directories one by one), though all below them may be gone.
+    const inUse = new Set<Node>();
+    for (const from of [keep, this.lastOpened]) for (let at: Node | null = from; at && !inUse.has(at); at = at.parent) inUse.add(at);
+    const free = (d: Node) => !inUse.has(d) && d !== this.root && !d.listedKids && !this.listing.has(d) && d.kids !== undefined;
     // First what was opened, longest ago first: a walk is done with it. A directory goes only after
-    // the ones in it, so a second look takes what the first one freed.
-    for (let pass = 0; pass < 2 && this.stats.nodes > target; pass++) {
+    // the ones in it, so another look takes what the last one freed.
+    for (let pass = 0; pass < 8 && this.stats.nodes > target; pass++) {
+      const before = this.stats.nodes;
       for (const d of this.held.keys()) {
         if (this.stats.nodes <= target) break;
         if (d.opened && free(d)) drop(d);
       }
+      if (this.stats.nodes === before) break;
     }
-    // Then what came ahead of a walk and was never opened, the last to come first: it is the furthest from where the walk is.
+    // Then what came unasked and was never opened, the longest held first: the top of some other part of
+    // the folder, or what came ahead of another walk. Never what the answer just taken in brought: that is
+    // what the walk that asked reads next, and dropping it would make it ask for each directory by itself.
     if (this.stats.nodes > target) {
-      const ahead = [...this.held.keys()];
-      for (let i = ahead.length - 1; i >= 0 && this.stats.nodes > target; i--) if (free(ahead[i]!)) drop(ahead[i]!);
+      for (const d of this.held.keys()) {
+        if (this.stats.nodes <= target) break;
+        if (d.batch !== this.batch && free(d)) drop(d);
+      }
     }
     this.full = this.stats.nodes > this.cap ? this.stats.nodes + Math.ceil(this.cap / 20) : 0;
   }
@@ -189,12 +212,19 @@ export class ProjectedTree implements P9Tree {
   /** Above zero: directories are opened and then the ones in them. Below: the ones in them are left alone. */
   private depthLean = 0;
 
+  known(node: P9Node) {
+    (node as Node).known = true;
+  }
+
   /** The file server's word that `dir` is being read from its start: how the folder is being walked shows in the order. */
   opened(dir: P9Node) {
     const d = dir as Node;
     const last = this.lastOpened;
     if (last === d) return;
     this.lastOpened = d;
+    // The directories above the one being read are in use too: with several walks at once (a search's
+    // threads), each keeps its own way down from being forgotten.
+    for (let at: Node | null = d; at; at = at.parent) this.touch(at);
     if (!last) return;
     if (d.parent === last) this.depthLean = Math.min(6, this.depthLean + 1);
     else if (last.kids && this.hasDirs(last) && !this.below(d, last)) this.depthLean = Math.max(-6, this.depthLean - 1);
@@ -220,6 +250,9 @@ export class ProjectedTree implements P9Tree {
 
   /** Directories dropped before they were opened, to tell the computer with the next question. */
   private forgotAhead: string[] = [];
+
+  /** Counts the answers taken in: a directory knows which one brought it. */
+  private batch = 0;
 
   /** Nothing could be forgotten at this many entries (all of it is above something held): not tried again until there are more. */
   private full = 0;
@@ -268,6 +301,7 @@ export class ProjectedTree implements P9Tree {
         const t0 = performance.now();
         const r = (await (await this.ask({ op: "list", path, ...(forgot.length ? { forgot } : {}), ...(walk ? { walk } : {}) })).json()) as ProjectionListing;
         this.stats.listMs += Math.round(performance.now() - t0);
+        this.batch++;
         const own = r?.dirs?.[path];
         if (!Array.isArray(own)) throw new P9Error(ERRNO.EIO);
         const kids = this.adopt(d, own);
@@ -278,6 +312,8 @@ export class ProjectedTree implements P9Tree {
           let at: Node | undefined = this.root;
           for (const name of rel.split("/")) at = at?.kids?.get(name);
           if (at && at.t === "d" && !at.kids && !this.listing.has(at)) this.adopt(at, entries);
+          // Held already, and in this answer again: it is ahead of the walk that asked, as what the answer brought new is.
+          else if (at?.kids) at.batch = this.batch;
           else if (!at && this.early.size < EARLY_MAX) this.early.set(rel, entries);
         }
         this.forget(d);
@@ -458,8 +494,17 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     stall = Math.max(stall, Math.round(now - tick - 250));
     tick = now;
   }, 250);
+  let shrunk = 0;
+  let shrinks = 0;
   const report = setInterval(() => {
-    const line = JSON.stringify({ ops: server.count.ops, faults: server.count.faults, ...tree.stats, walk: tree.walk() ?? null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
+    // The kernel holds on to every name it was told (a `du` or an `ls -l` of everything: every file), and this
+    // process to what the kernel holds. Past the cap the kernel is asked to let go of the names nothing is using.
+    if (server.count.fids > tree.cap && performance.now() - shrunk > 60_000) {
+      shrunk = performance.now();
+      shrinks++;
+      void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
+    }
+    const line = JSON.stringify({ ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
     if (line === last) return;
     last = line;
     try {

@@ -515,11 +515,11 @@ test("a machine holds a bounded number of entries: the directories read longest 
   }
   const src = new ProjectionSource(f);
   const asked: ProjectionFetch[] = [];
-  const tree = new ProjectedTree(src.projection(), async (ask) => { asked.push(ask); if (ask.op === "list") return Response.json(await src.list(ask.path, 2000, ask.forgot)); const a = await src.answer(ask); return new Response((a as { bytes: Uint8Array<ArrayBuffer> }).bytes); }, join(dir, "cache", "many"), 1200);
+  const tree = new ProjectedTree(src.projection(), async (ask) => { asked.push(ask); if (ask.op === "list") return Response.json(await src.list(ask.path, 2000, ask.forgot, ask.walk)); const a = await src.answer(ask); return new Response((a as { bytes: Uint8Array<ArrayBuffer> }).bytes); }, join(dir, "cache", "many"), 1200);
   const top = await tree.children((await tree.children(tree.root)).get("all")!);
   // The first answer brought 2,000 entries of the 2,881: over the cap, the oldest leaves went, the top stayed.
-  expect(tree.stats.nodes).toBeLessThanOrEqual(1200);
-  expect(tree.stats.forgotten).toBeGreaterThan(0);
+  // What one answer brought is never dropped while it is the newest (the walk reads it next): the bound is the cap and one answer.
+  expect(tree.stats.nodes).toBeLessThanOrEqual(1200 + 2000);
   expect(top.size).toBe(40);
   // A file held open from before its directory was forgotten still reads.
   const d0 = await tree.children((await tree.children(top.get("d0")!)).get("sub")!);
@@ -528,9 +528,69 @@ test("a machine holds a bounded number of entries: the directories read longest 
   let files = 0;
   for (const d of top.values()) for (const s of (await tree.children(d)).values()) files += (await tree.children(s)).size;
   expect(files).toBe(2800);
-  expect(tree.stats.nodes).toBeLessThanOrEqual(1200);
+  expect(tree.stats.forgotten).toBeGreaterThan(0);
+  expect(tree.stats.nodes).toBeLessThanOrEqual(1200 + 2000);
   expect(new TextDecoder().decode(await tree.read(file, 0, 10))).toBe("0.3\n");
-  // And it took a handful of questions, not one per directory.
+  // What an answer brings ahead of the walk is kept when the next answer comes, also where the two overlap:
+  // a walk at the cap asks once per answer's worth, never once per directory.
+  const over = new ProjectionSource(f);
+  const overAsked: string[] = [];
+  const small = new ProjectedTree(over.projection(), async (ask) => { if (ask.op !== "list") throw new Error("no reads here"); overAsked.push(ask.path); return Response.json(await over.list(ask.path, 400, ask.forgot, "deep")); }, join(dir, "cache", "many2"), 600);
+  const overTop = await small.children((await small.children(small.root)).get("all")!);
+  for (const d of overTop.values()) {
+    small.opened(d);
+    for (const s of (await small.children(d)).values()) {
+      small.opened(s);
+      await small.children(s);
+    }
+  }
+  expect(small.stats.forgotten).toBeGreaterThan(20);
+  expect(overAsked.length).toBeLessThan(20); // 2,881 entries, 400 an answer: 8 or so, not the 40 directories one by one
+
+  // A directory the kernel was told of is the same one after its parent was forgotten and read again: the
+  // kernel asks by the one it holds, and finds under it what a later answer brought for its path.
+  const again = new ProjectionSource(f);
+  const twice = new ProjectedTree(again.projection(), async (ask) => { if (ask.op !== "list") throw new Error("no reads here"); return Response.json(await again.list(ask.path, 400, ask.forgot, ask.walk)); }, join(dir, "cache", "many3"), 600);
+  const allDir = (await twice.children(twice.root)).get("all")!;
+  const first = new Map(await twice.children(allDir));
+  for (const d of first.values()) {
+    twice.known(d);
+    twice.opened(d);
+    for (const s of (await twice.children(d)).values()) {
+      twice.known(s);
+      twice.opened(s);
+      await twice.children(s);
+    }
+  }
+  expect(twice.stats.forgotten).toBeGreaterThan(20);
+  const listsBefore = twice.stats.lists;
+  // The second walk goes by the nodes the first one was handed, as the kernel does.
+  for (const d of first.values()) {
+    twice.opened(d);
+    expect((await twice.children(allDir)).get(d.name)).toBe(d);
+    for (const s of (await twice.children(d)).values()) {
+      twice.opened(s);
+      expect((await twice.children(s)).size).toBe(70);
+    }
+  }
+  expect(twice.stats.lists - listsBefore).toBeLessThan(20);
+
+  // The directories above where a walk is are never forgotten, however long ago they were read: the kernel
+  // goes on asking for names in them, and a forgotten one would be read from the computer again each time.
+  const lists = () => asked.filter((a) => a.op === "list").length;
+  const all = (await tree.children(tree.root)).get("all")!;
+  const walkAgain = lists();
+  for (const d of top.values()) {
+    tree.opened(d);
+    for (const s of (await tree.children(d)).values()) {
+      tree.opened(s);
+      await tree.children(s);
+      expect((all as unknown as { kids?: unknown }).kids).toBeDefined();
+      expect((d as unknown as { kids?: unknown }).kids).toBeDefined();
+    }
+  }
+  expect(lists() - walkAgain).toBeLessThan(15);
+
   expect(asked.filter((a) => a.op === "list").length).toBeLessThan(15);
 });
 

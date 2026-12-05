@@ -89,6 +89,8 @@ export class ProjectionSource {
   readonly stats = { lists: 0, dirs: 0, reads: 0, bytes: 0, refused: 0, ready: 0 };
   /** Credential-named files that were listed after all, by full path: git tracks them. */
   private readonly shown = new Set<string>();
+  /** Set to hear of every listing (`CMUX_CLOUD_V2_PROJECTION_TRACE`). */
+  trace?: (line: string) => void;
 
   constructor(cwd: string) {
     this.root = realpathSync(resolve(cwd));
@@ -219,10 +221,13 @@ export class ProjectionSource {
     // a count of files): for as long as it lasts they come along unasked too. A search that skips
     // them (`rg`, `git status`) never asks for one, and is not sent them.
     const now = Date.now();
-    if (HEAVY.has(at.name)) this.heavyAsks.push(now);
     while (this.heavyAsks.length && now - this.heavyAsks[0]! > SCAN_MS) this.heavyAsks.shift();
+    // Once it is such a walk, any question from inside one of them says it still is (the directories themselves come unasked now).
+    if (HEAVY.has(at.name) || (this.heavyAsks.length >= SCAN_ASKS && inHeavy(path))) this.heavyAsks.push(now);
+    if (this.heavyAsks.length > SCAN_ASKS * 2) this.heavyAsks.splice(0, this.heavyAsks.length - SCAN_ASKS * 2);
     const scan = this.heavyAsks.length >= SCAN_ASKS;
 
+    const t0 = performance.now();
     const r = this.ready;
     this.ready = null;
     let out: Filled | undefined;
@@ -252,6 +257,7 @@ export class ProjectionSource {
       result.catch(() => {});
       this.ready = { path: out.next, budget, walk, ctl, result };
     }
+    this.trace?.(`list ${path || "."} walk=${walk ?? "-"} scan=${scan} forgot=${forgot.length} ${r && r.path === path ? "ready" : r ? `expected ${r.path}` : "cold"} -> ${Object.keys(out.dirs).length} dirs, ${Object.values(out.dirs).reduce((n, e) => n + e.length, 0)} entries, ${Math.round(performance.now() - t0)} ms, next ${out.next ?? "-"}`);
     return { dirs: out.dirs };
   }
 
@@ -271,8 +277,11 @@ export class ProjectionSource {
      * holds nothing under a directory it asks for (it forgets a directory's entries only after
      * all that is below them), so under the asked one what was sent before is read and sent again.
      */
+    // In a walk's order nothing counts as sent: the machine may have forgotten what an earlier walk was
+    // sent (it forgets what a walk is done with), and a second walk must not ask for every directory by itself.
+    const inOrder = walk !== undefined || scan;
     const read = (rel: string): Promise<ProjectedEntry[] | null | undefined> =>
-      !under(rel) && this.sent.has(rel)
+      !inOrder && !under(rel) && this.sent.has(rel)
         ? Promise.resolve(null)
         : this.listOne(full(rel)).catch((e) => {
             if (rel === path) throw e;
@@ -302,7 +311,7 @@ export class ProjectionSource {
       return kids;
     };
 
-    if (walk ? true : scan) {
+    if (inOrder) {
       // A walk goes depth first, in the order the names were told: the answer goes on from the
       // asked directory the same way, through what comes after it, up to the folder itself. What
       // it brings is what the walk reads next, not the top of every other subtree, and it ends
@@ -426,7 +435,7 @@ export type ProjectionServer = {
  * Answer the machines' questions about this computer's projected folders until `stop()`. One
  * live socket carries the questions; each answer goes back as one HTTP request.
  */
-export function serveProjections(client: CloudClient, o: { log?: (line: string) => void; refreshMs?: number } = {}): ProjectionServer {
+export function serveProjections(client: CloudClient, o: { log?: (line: string) => void; refreshMs?: number; trace?: boolean } = {}): ProjectionServer {
   const sources = new Map<string, ProjectionSource>();
   let socket: LiveSocket | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -476,6 +485,7 @@ export function serveProjections(client: CloudClient, o: { log?: (line: string) 
   return {
     add(id, cwd) {
       const src = new ProjectionSource(cwd);
+      if (o.trace) src.trace = (line) => o.log?.(`projection ${src.name}: ${line}`);
       sources.set(id, src);
       start();
       register();

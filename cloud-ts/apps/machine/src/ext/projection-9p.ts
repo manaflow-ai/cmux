@@ -37,6 +37,8 @@ export type P9Tree = {
   read(file: P9Node, off: number, len: number): Promise<Uint8Array>;
   /** A name the listing does not have as spelled, found another way (a disk that ignores case). */
   fold?(dir: P9Node, name: string): P9Node | undefined;
+  /** The kernel was told of `node` by name: it may hold on to it from now on. */
+  known?(node: P9Node): void;
   /** A directory was opened to be read from its start (a walk's step). */
   opened?(dir: P9Node): void;
 };
@@ -169,7 +171,7 @@ class Conn {
     private readonly tree: P9Tree,
     private readonly ids: { uid: number; gid: number },
     private readonly send: (d: Uint8Array) => void,
-    private readonly count: { ops: number; faults: number },
+    private readonly count: { ops: number; faults: number; fids: number },
   ) {}
 
   async handle(msg: Uint8Array) {
@@ -240,9 +242,13 @@ class Conn {
             break;
           }
           at = next;
+          this.tree.known?.(at);
           qids.push(at);
         }
-        if (qids.length === n) this.fids.set(newfid, { node: at });
+        if (qids.length === n) {
+          this.fids.set(newfid, { node: at });
+          this.count.fids = this.fids.size;
+        }
         const out = w(16 + 13 * qids.length).u16(qids.length);
         for (const q of qids) out.qid(q);
         return out.done();
@@ -304,6 +310,7 @@ class Conn {
         return w(64).u32(0x01021997).u32(4096).u64(1 << 28).u64(0).u64(0).u64(1 << 24).u64(0).u64(0).u32(255).done();
       case T.clunk:
         this.fids.delete(r.u32());
+        this.count.fids = this.fids.size;
         return w().done();
       case T.fsync:
         return w().done();
@@ -324,13 +331,13 @@ class Conn {
   }
 }
 
-/** `faults`: calls that failed for a reason of this server's own (a bug), not of the tree. */
-export type P9Server = { path: string; count: { ops: number; faults: number }; stop(): void };
+/** `faults`: calls that failed for a reason of this server's own (a bug), not of the tree. `fids`: nodes the kernel holds on to now. */
+export type P9Server = { path: string; count: { ops: number; faults: number; fids: number }; stop(): void };
 
 /** Serve `tree` on a unix socket at `path`; files and directories are shown as owned by `ids`. */
 export function serveP9(tree: P9Tree, path: string, ids: { uid: number; gid: number }): P9Server {
   rmSync(path, { force: true });
-  const count = { ops: 0, faults: 0 };
+  const count = { ops: 0, faults: 0, fids: 0 };
   type State = { conn: Conn; inbox: Buffer; out: Uint8Array[]; };
   const flush = (socket: import("bun").Socket<State>) => {
     const st = socket.data;

@@ -48,7 +48,7 @@ function remember(statePath: string, id: string, cwd: string) {
 }
 
 let server: ProjectionServer | null = null;
-const serving = (client: CloudClient, log: (line: string) => void) => (server ??= serveProjections(client, { log }));
+const serving = (client: CloudClient, log: (line: string) => void) => (server ??= serveProjections(client, { log, trace: Boolean(process.env.CMUX_CLOUD_V2_PROJECTION_TRACE) }));
 
 /**
  * Serve again the projected folders of chats started earlier (by this bridge process or
