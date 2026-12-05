@@ -382,7 +382,14 @@ import Testing
         let band = demo.convert(CGRect(x: body.maxX - 140, y: body.maxY, width: 140, height: 30), to: nil) // window, y up
         let screen = try #require(Self.windowServerImage(r.window), "the window server gave no image of the test window")
         let onScreen = try receiptRows(screen, band: band, imageTop: r.window.frame.height, scale: r.window.backingScaleFactor)
-        let offscreen = try receiptRows(render(r.view), band: band, imageTop: r.view.bounds.height, scale: 2)
+        let picture = try render(r.view)
+        let offscreen = try receiptRows(picture, band: band, imageTop: r.view.bounds.height, scale: 2)
+        // Both pictures beside the shots (the GUI-host step returns them): what each check read.
+        let out = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(".build/long-thread-root-shots", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try write(screen, to: out.appendingPathComponent("3-receipt-on-screen.png"))
+        try write(picture, to: out.appendingPathComponent("4-receipt-offscreen.png"))
         #expect((5...10).contains(onScreen), "on screen the receipt under the thread root covers \(onScreen) pt rows (one label: about 8)")
         #expect(offscreen >= onScreen + 3, "offscreen the check sees the transcript's receipt 4 pt above the copy's: \(offscreen) pt rows, on screen \(onScreen)")
     }
