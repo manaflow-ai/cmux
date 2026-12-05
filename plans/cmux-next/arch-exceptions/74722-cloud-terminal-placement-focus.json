@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-04",
+  "row": "app_lines",
+  "allow": 12,
+  "why": "Follow-up inside #74722 to an independent review's should-fix findings on RemoteTerminalService.openTerminal (App-only, beside the 74722-cloud-split-parity exception): a placementOwner flag so a Cloud terminal that LinkOpener or HomeDockOpens moves into place is not selected in the source pane first (the local tab's selectHere rule; otherwise Ctrl-` from the chat dock drew the tab in the chat's pane, then moved it), and the tab reported to finished and the split sizing only once it is in its place. The lines are a parameter threaded through the three Cloud call sites, the focusesHere predicate the tests read, and doc comments. Removal: moves with RemoteTerminalService and CloudTool to CmuxNextCloud behind a CloudActionHost (architecture-refactor-DESIGN.md B4).",
+  "author": "cloud-split-parity lane (claude opus 5.5, #74722)",
+  "owner": "Cloud chats lane (cmux#57249 / #74722)",
+  "receipt": "Review (independent reviewer, claude opus 5.5 subagent): SHIP at 42d9afee798d1552c27a37d3f416656a1bb10244",
+  "expiry": "2027-02-28"
+}
