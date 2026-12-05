@@ -678,7 +678,7 @@ jobs:
       # 'true' when gate-products built this commit's products. The leg takes them and builds nothing
       # only when they were built by this Mac's Xcode build ("Take the fleet's products" sets BUILD_HERE).
       FLEET_PRODUCTS: ${{ needs.gate-products-fleet.outputs.use == 'true' }}
-      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && startsWith(needs.plan.outputs.label, 'glaeda-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && (startsWith(needs.plan.outputs.label, 'glaeda-') || startsWith(needs.plan.outputs.label, 'mac-')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
     steps:
       - name: Result paths
         run: |
