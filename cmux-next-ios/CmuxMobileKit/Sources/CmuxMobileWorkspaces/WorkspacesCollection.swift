@@ -774,10 +774,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// screen (rows, and the headers they sit under). False at the top of the list, where
     /// nothing is above.
     private func rowsAboveReaderChange(to sections: [ListSectionIDs]) -> Bool {
-        guard let collectionView, let dataSource, collectionView.window != nil, !shownSections.isEmpty else { return false }
+        guard let collectionView, collectionView.window != nil, !shownSections.isEmpty else { return false }
         guard collectionView.contentOffset.y + collectionView.adjustedContentInset.top > 0.5 else { return false }
-        guard let first = collectionView.indexPathsForVisibleItems.min(),
-              let reader = dataSource.itemIdentifier(for: first) else { return true }
+        // The row being read (`readingAnchor`), not the first cell UIKit holds: that one can sit
+        // under the navigation bar, and a row coming between it and the row being read is above
+        // the screen too.
+        guard let reader = readingAnchor()?.ids.first?.id else { return true }
         func above(_ sections: [ListSectionIDs]) -> [String]? {
             var found: [String] = []
             for section in sections {

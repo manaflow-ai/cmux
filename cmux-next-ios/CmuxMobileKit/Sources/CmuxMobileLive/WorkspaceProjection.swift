@@ -169,6 +169,44 @@ public actor WorkspaceProjection {
 
     /// Applies one typed tree/title/agent event. `nil` means the event changes
     /// no workspace row (for example a replayed add).
+    /// What a run of events came to (`apply(_:agents:activity:)` with several).
+    public struct Batch: Sendable {
+        /// The rows the applied events changed, in the tree after the last of them.
+        public var update: Update?
+        /// How many of the events were applied: all of them, or the ones before `failure`'s.
+        public var applied: Int
+        /// Why the event at `applied` could not be applied (the caller lists the workspaces again).
+        public var failure: (any Error)?
+    }
+
+    /// Applies `events` in order, in one call, and gives the rows they changed once. A busy Mac
+    /// sends hundreds of events a second; one call an event copied the whole list of rows once an
+    /// event (the caller still held the tree before it), 10,000 rows at a time. Here the tree is
+    /// copied once for the run: the events after the first change it in place (`publish`). It
+    /// stops at the first event that cannot be applied, with the ones before it applied.
+    public func apply(_ events: [DaemonEvent], agents: AgentStates, activity: [Int: Date]) -> Batch {
+        var ids = Set<String>()
+        var topology = false
+        var published = false
+        var applied = 0
+        var failure: (any Error)?
+        for event in events {
+            do {
+                if let update = try apply(event, agents: agents, activity: activity) {
+                    ids.formUnion(update.changedWorkspaceIDs)
+                    topology = topology || update.topology
+                    published = true
+                }
+                applied += 1
+            } catch {
+                failure = error
+                break
+            }
+        }
+        let update = published ? tree.map { Update(tree: $0, changedWorkspaceIDs: ids, topology: topology) } : nil
+        return Batch(update: update, applied: applied, failure: failure)
+    }
+
     public func apply(_ event: DaemonEvent, agents: AgentStates, activity: [Int: Date]) throws -> Update? {
         guard tree != nil else { throw ProjectionError.needsSnapshot }
         let oldAgents = self.agents
@@ -445,6 +483,11 @@ public actor WorkspaceProjection {
     /// membership or arrangement inputs changed.
     private func publish(changed IDs: Set<String>, topology: Bool) throws -> Update? {
         guard var current = tree, !IDs.isEmpty else { return nil }
+        // The stored tree lets go of its rows while they change: with no one else holding them
+        // (a run of events, after its first), a row is written in place instead of into a copy
+        // of the whole list. It takes them back however this ends.
+        tree = nil
+        defer { tree = current }
         var changed = Set<String>()
         // The tree's membership or order changed, so its slots are stale.
         var reshaped = false
@@ -488,7 +531,6 @@ public actor WorkspaceProjection {
         }
         current.revision = revision
         current.registryID = registryID
-        tree = current
         return Update(tree: current, changedWorkspaceIDs: changed, topology: topology)
     }
 

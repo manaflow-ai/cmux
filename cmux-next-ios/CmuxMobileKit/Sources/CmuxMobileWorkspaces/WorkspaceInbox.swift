@@ -502,7 +502,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
         var recentBeforeMoves: [String]?
     }
 
-    mutating func patch(ids: Set<String>, old: [Workspace], new: [Workspace], order: [String: Int],
+    /// Each row's state before the change is the one the lists hold (`rowsByID`), not a copy of
+    /// the store's rows as they were: a memo that kept those rows made the store copy its whole
+    /// list for the next row it wrote in place, and released the copy before it, 10,000 rows a
+    /// frame on a busy Mac (2026-12-05).
+    mutating func patch(ids: Set<String>, new: [Workspace], order: [String: Int],
                         macs: [MacDevice], query: String, context: Context) -> PatchResult? {
         let byID = Dictionary(macs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -514,12 +518,18 @@ public struct WorkspaceInbox: Hashable, Sendable {
         var replaced: [Place: [String: Workspace]] = [:]
         var recentBeforeMoves: [String]?
         for id in ids {
-            guard let position = order[id], position < new.count, position < old.count,
-                  new[position].id == id, old[position].id == id, old[position].macID == new[position].macID else { return nil }
-            let was = old[position], ws = new[position]
+            guard let position = order[id], position < new.count, new[position].id == id else { return nil }
+            let ws = new[position]
             // Not in scope: in no list before or after.
             guard scope.macID == nil || scope.macID == ws.macID, let mac = byID[ws.macID] else { continue }
             guard mac.isOnline else { return nil }
+            guard let was = rowsByID[id] else {
+                // In no list. A row a search left out and still leaves out changes nothing; any
+                // other (one that joins the lists) builds whole.
+                if statuses[id] == nil, !Self.matches(ws, macName: mac.name, query) { continue }
+                return nil
+            }
+            guard was.macID == ws.macID else { return nil }
             // Any change of the row's group (another group, or its fold, name or color) builds whole:
             // the group's header and the rows it shows read the section's group, not the rows', and
             // a fold hides or shows rows. Swapping only the member rows left a tapped header on its
@@ -760,7 +770,11 @@ extension WorkspaceInbox {
             }
         }
 
+        /// The last input and its inbox. The input is kept without its rows when a revision
+        /// stands in for them (`kept`).
         private var last: (input: Input, inbox: WorkspaceInbox)?
+        /// How many rows the last input had.
+        private var lastCount = 0
         /// Each workspace's first position in the last input's list, by id; nil with an id twice.
         private var order: [String: Int]?
         private var lastIDs: [String] = []
@@ -801,7 +815,7 @@ extension WorkspaceInbox {
             if let patched = patched(input) {
                 builds += 1
                 patches += 1
-                last = (input, patched)
+                last = (kept(input), patched)
                 return patched
             }
             lastPatchedRows = nil
@@ -832,8 +846,19 @@ extension WorkspaceInbox {
                 lastNeedsYou = needsYou
                 needsYouKey &+= 1
             }
-            last = (input, inbox)
+            last = (kept(input), inbox)
             return inbox
+        }
+
+        /// `input` as the memo keeps it: without its rows when it carries the store's revision,
+        /// which is what the next input is compared by. The memo's hold on the store's rows made
+        /// the store copy all of them for the next row it wrote in place (`patch`).
+        private func kept(_ input: Input) -> Input {
+            lastCount = input.workspaces.count
+            guard input.workspacesRevision != nil else { return input }
+            var input = input
+            input.workspaces = []
+            return input
         }
 
         /// The last inbox with only the store's changed rows updated, when nothing else of the
@@ -844,7 +869,7 @@ extension WorkspaceInbox {
                   let previous = lastInput.workspacesRevision,
                   changes.since == previous, input.workspacesRevision != nil,
                   lastInput.scope == input.scope, lastInput.query == input.query, lastInput.macs == input.macs,
-                  lastInput.context == input.context, lastInput.workspaces.count == input.workspaces.count,
+                  lastInput.context == input.context, lastCount == input.workspaces.count,
                   var inbox = last?.inbox else { return nil }
             // What the update is compared with after it, read before it: the last inbox is then
             // the memo's only hold on its rows, so the update writes them in place. Updating a
@@ -852,7 +877,7 @@ extension WorkspaceInbox {
             let before = (needsYou: inbox.needsYou.map(\.id), pinned: inbox.pinned.map(\.id),
                           recent: inbox.recent.count, moveRuns: inbox.moveRuns, showsMacNames: inbox.showsMacNames)
             last = nil
-            guard let result = inbox.patch(ids: changes.ids, old: lastInput.workspaces, new: input.workspaces, order: order,
+            guard let result = inbox.patch(ids: changes.ids, new: input.workspaces, order: order,
                                            macs: input.macs, query: input.query, context: input.context) else { return nil }
             rowsEvaluated += changes.ids.count
             lastPatch = result.membership || inbox.showsMacNames != before.showsMacNames ? nil

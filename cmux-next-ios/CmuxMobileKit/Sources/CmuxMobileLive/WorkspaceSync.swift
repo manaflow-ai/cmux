@@ -130,6 +130,30 @@ public final class WorkspaceSync {
             return treeChanged
         }
 
+        /// The oldest event when `take` says so, else nothing (it stays the oldest). Never the
+        /// pending `treeChanged`: it goes by itself (`popFirst`).
+        mutating func popFirst(if take: (DaemonEvent) -> Bool) -> QueuedEvent? {
+            while head < entries.count, entries[head] == nil { head += 1 }
+            guard head < entries.count, let entry = entries[head], take(entry.event) else {
+                compact()
+                return nil
+            }
+            return popFirst()
+        }
+
+        /// Puts `first` back ahead of the events waiting, oldest first: events taken for a run
+        /// that stopped before them. A title among them that a newer waiting one covers is dropped.
+        mutating func putBack(_ first: [QueuedEvent]) {
+            guard !first.isEmpty else { return }
+            let waiting = entries[head...].compactMap { $0 }
+            entries = []
+            head = 0
+            spent = 0
+            titlePlace = [:]
+            live = 0
+            for entry in first + waiting { append(entry) }
+        }
+
         private mutating func compact() {
             if head == entries.count {
                 spent += head
@@ -701,31 +725,84 @@ public final class WorkspaceSync {
         queued.removeAll(where: isBeforeSnapshot)
     }
 
+    /// Whether an event goes to the projection in a run with the ones around it: the ones that
+    /// change rows. The others take a step of their own (a notification and a coarse change ask
+    /// for the list again, a resubscribe asks the Mac first).
+    private nonisolated static func batches(_ event: DaemonEvent) -> Bool {
+        switch event {
+        case .titleChanged, .agentChanged, .delta: true
+        default: false
+        }
+    }
+
+    /// Events in one run at most: what a busy 10,000-row Mac sends in a few frames.
+    static let batchLimit = 512
+    /// Runs of events sent to the projection (tests).
+    @ObservationIgnored private(set) var eventRuns = 0
+
+    /// A long list (`pacedTopologyRows` or more) with a publication waiting for its frame: the
+    /// next run of events waits for that frame too. Each run costs one copy of the whole list
+    /// (the tree it changes is the one the last publication holds) and the last tree's release:
+    /// a few a frame on a 10,000-row Mac kept a core busy and the list behind. The screen shows
+    /// one state a frame, and events that wait meanwhile supersede each other (`EventQueue`).
+    /// Only while the frame that will publish is this line's: a frame that never publishes holds
+    /// nothing back.
+    private var holdsForFrame: Bool {
+        guard let pending = pendingPublication, pendingSerial == connectionSerial else { return false }
+        return pending.tree.workspaces.count >= Self.pacedTopologyRows
+    }
+    /// The line whose frame publishes `pendingPublication` (`holdsForFrame`).
+    @ObservationIgnored private var pendingSerial = -1
+
     private func drain() {
         guard !initializing, refreshTask == nil, updateTask == nil, let client else { return }
+        guard !holdsForFrame else { return }
         let projection = projection
         updateTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.client === client { updateTask = nil } }
             do {
-                while self.client === client, refreshTask == nil, !Task.isCancelled {
+                // (A long list: one run a frame, `holdsForFrame`. The frame's publication drains again.)
+                while self.client === client, refreshTask == nil, !Task.isCancelled, !holdsForFrame {
                     if pendingChanged {
                         pendingChanged = false
                         let update = try await projection.updateAgents(agents: agents, activity: activity)
                         guard self.client === client, !Task.isCancelled else { return }
                         if let update { publish(update, agentChanged: true) }
-                    } else if let event = queued.popFirst()?.event {
+                    } else if let first = queued.popFirst() {
+                        let event = first.event
                         var agentChanged = false
+                        if Self.batches(event) {
+                            // The events waiting go to the projection in one call (`Batch`), as far
+                            // as the first that needs a step of its own.
+                            var run = [first]
+                            while run.count < Self.batchLimit, let next = queued.popFirst(if: Self.batches) { run.append(next) }
+                            for entry in run {
+                                // (A title was stamped as activity when it arrived: `enqueue`.)
+                                guard case .agentChanged(let surface, let state, let agent, let updatedAt, let harnessSession) = entry.event
+                                else { continue }
+                                if updatedAt == nil, agents.bySurface[surface]?.state != state { activity[surface] = Date() }
+                                let next = AgentState(state: state, agent: agent, updatedAt: updatedAt, harnessSession: harnessSession)
+                                notePrompt(surface, from: agents.bySurface[surface], to: next)
+                                agents.bySurface[surface] = next
+                                agentChanged = true
+                            }
+                            eventRuns += 1
+                            let batch = await projection.apply(run.map(\.event), agents: agents, activity: activity)
+                            guard self.client === client, !Task.isCancelled else { return }
+                            if let update = batch.update { publish(update, agentChanged: agentChanged) }
+                            if let failure = batch.failure {
+                                // The event that could not be applied asks for the list again, as it
+                                // did by itself; the ones after it wait for that list.
+                                queued.putBack(Array(run.dropFirst(batch.applied + 1)))
+                                throw failure
+                            }
+                            continue
+                        }
                         switch event {
-                        case .titleChanged:
-                            // Stamped as activity when it arrived (`enqueue`).
+                        case .titleChanged, .agentChanged, .delta:
+                            // In a run, above.
                             break
-                        case .agentChanged(let surface, let state, let agent, let updatedAt, let harnessSession):
-                            if updatedAt == nil, agents.bySurface[surface]?.state != state { activity[surface] = Date() }
-                            let next = AgentState(state: state, agent: agent, updatedAt: updatedAt, harnessSession: harnessSession)
-                            notePrompt(surface, from: agents.bySurface[surface], to: next)
-                            agents.bySurface[surface] = next
-                            agentChanged = true
                         case .notification(let post):
                             onNotification?(post)
                         case .treeChanged:
@@ -791,6 +868,7 @@ public final class WorkspaceSync {
         pendingPublication = PendingPublication(tree: update.tree, changedWorkspaceIDs: update.changedWorkspaceIDs,
                                                 agentChanged: agentChanged, topology: update.topology)
         let serial = connectionSerial
+        pendingSerial = serial
         nextFrame { [weak self] in
             guard let self, owns(serial) else { return }
             flushPublication()
@@ -804,7 +882,27 @@ public final class WorkspaceSync {
         guard let pending = pendingPublication else { return }
         pendingPublication = nil
         publications += 1
+        // The tree before this one, kept until every reader below has the new one, then let go
+        // off the main thread (`letGo`).
+        var replaced = tree
         tree = pending.tree
+        deliver(pending)
+        Self.letGo(&replaced)
+        // The events a long list held for this frame (`holdsForFrame`).
+        if !queued.isEmpty || pendingChanged { drain() }
+    }
+
+    /// Lets a long list's replaced tree go off the main thread. The projection copied its rows
+    /// for the tree after it, so this was the last hold on them: releasing 10,000 rows, each
+    /// with its titles and tabs, took a few milliseconds of every frame a busy Mac changed.
+    private nonisolated static func letGo(_ tree: inout DaemonTree?) {
+        guard let held = tree, held.workspaces.count >= pacedTopologyRows else { return }
+        tree = nil
+        Task.detached(priority: .utility) { _ = held }
+    }
+
+    /// Hands the frame's publication to the readers: its rows, or its whole tree.
+    private func deliver(_ pending: PendingPublication) {
         if !pending.topology, !topologyHeld, let onRows {
             onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
             return
