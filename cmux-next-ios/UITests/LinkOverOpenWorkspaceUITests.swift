@@ -16,16 +16,18 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
     static func id(_ prefix: String, _ number: Int) -> String { prefix + String(format: "%032x", number) }
 
     /// Terminal tabs of three mock workspaces, and an agent tab of the first.
-    static let cmuxZsh = (url: "cmux://tab/\(id("tab_", 17))", workspace: "ws-cmux")
-    static let webDev = (url: "cmux://tab/\(id("tab_", 33))", workspace: "ws-web")
-    static let iosBuild = (url: "cmux://tab/\(id("tab_", 48))", workspace: "ws-ios")
-    static let cmuxClaude = (url: "cmux://tab/\(id("tab_", 16))", workspace: "ws-cmux")
+    static let cmuxZsh = (url: "cmux://tab/\(id("tab_", 17))", workspace: "ws-cmux", tab: "t-zsh")
+    static let webDev = (url: "cmux://tab/\(id("tab_", 33))", workspace: "ws-web", tab: "t-dev")
+    static let iosBuild = (url: "cmux://tab/\(id("tab_", 48))", workspace: "ws-ios", tab: "t-ios-build")
+    static let cmuxClaude = (url: "cmux://tab/\(id("tab_", 16))", workspace: "ws-cmux", tab: "t-claude")
 
     @MainActor
     func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-tabbar-probe"]
+        // The top bar's paged strip: its chips say which tab the page is on.
+        app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<true/>"]
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
@@ -33,24 +35,28 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
         return app
     }
 
-    /// The workspace's page is on screen and stays: its container, no system navigation bar's
-    /// Back (the page draws its own chrome), no New Task button (it shows only on the list), and
-    /// the tab bar is not drawn.
+    /// The workspace's page is on screen, on the tab the link names, and stays: its container, the
+    /// tab's chip selected, no system navigation bar's Back (the page draws its own chrome), no New
+    /// Task button (it shows only on the list), and the tab bar is not drawn.
     @MainActor
-    func expectPage(_ app: XCUIApplication, _ workspace: String, _ step: String) {
+    func expectPage(_ app: XCUIApplication, _ workspace: String, tab: String, _ step: String) {
         let page = app.descendants(matching: .any)["workspace.\(workspace)"]
         let shown = page.waitForExistence(timeout: 15)
         // A page that showed must still be there a moment later (the blank page came within 50 ms).
         let stays = shown && XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: page)],
                                               timeout: 3) != .completed
+        let chip = app.buttons["tabs.strip.chip.\(tab)"].firstMatch
+        let onTab = XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: chip)],
+                                     timeout: 10) == .completed
         let blankBack = app.navigationBars.buttons["BackButton"].exists
         let newTask = app.buttons["workspaces.newTask"].exists
         let probe = (app.staticTexts["shell.tabbar.probe"].firstMatch.value as? String) ?? "no probe"
-        let ok = shown && stays && !blankBack && !newTask && probe.hasPrefix("gone")
-        print("CMUX_LINK_OVER_PAGE \(step) \(workspace): \(ok ? "ok" : "BLANK") shown=\(shown) stays=\(stays) back=\(blankBack) newTask=\(newTask) [\(probe)]")
+        let ok = shown && stays && onTab && !blankBack && !newTask && probe.hasPrefix("gone")
+        print("CMUX_LINK_OVER_PAGE \(step) \(workspace)/\(tab): \(ok ? "ok" : "BLANK") shown=\(shown) stays=\(stays) onTab=\(onTab) back=\(blankBack) newTask=\(newTask) [\(probe)]")
         attach(app, ok ? step : "FAIL-\(step)")
         XCTAssertTrue(shown, "\(step): workspace.\(workspace) never showed\n\(app.debugDescription)")
         XCTAssertTrue(stays, "\(step): workspace.\(workspace) went away")
+        XCTAssertTrue(onTab, "\(step): the page is not on \(tab), the tab the link names")
         XCTAssertFalse(blankBack, "\(step): a page with the system Back button (the blank page)")
         XCTAssertFalse(newTask, "\(step): New Task shows, so the shell thinks the list is on screen")
         XCTAssertTrue(probe.hasPrefix("gone"), "\(step): the tab bar is drawn over the page [\(probe)]")
@@ -62,10 +68,10 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
     func testLinkWhileAWorkspaceIsUpOpensItsPage() {
         let app = launch()
         app.open(URL(string: Self.cmuxZsh.url)!)
-        expectPage(app, Self.cmuxZsh.workspace, "01-from-list")
+        expectPage(app, Self.cmuxZsh.workspace, tab: Self.cmuxZsh.tab, "01-from-list")
         for (index, link) in [Self.webDev, Self.iosBuild, Self.cmuxZsh, Self.cmuxClaude].enumerated() {
             app.open(URL(string: link.url)!)
-            expectPage(app, link.workspace, String(format: "%02d-over-page", index + 2))
+            expectPage(app, link.workspace, tab: link.tab, String(format: "%02d-over-page", index + 2))
         }
     }
 
