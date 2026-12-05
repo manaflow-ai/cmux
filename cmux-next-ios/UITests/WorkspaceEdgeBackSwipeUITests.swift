@@ -267,7 +267,8 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         case .webPage, .webPageHistory: marker = app.staticTexts["Page one"]
         case .streamed: marker = app.descendants(matching: .any)["browser.stream"]
         case .simulator: marker = app.descendants(matching: .any)["simulator.stream"]
-        case .screenSharing: marker = app.descendants(matching: .any)["screenSharing.tabPage"]
+        // The found Macs, not "Finding your Macs…": the list fills in a few seconds after the page.
+        case .screenSharing: marker = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'screenSharing.mac.'")).firstMatch
         case .connecting, .newTab: marker = tabsButton(app)
         case .grid: marker = app.staticTexts["workspace.grid.title"]
         }
