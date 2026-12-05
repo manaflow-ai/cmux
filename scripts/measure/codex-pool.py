@@ -44,6 +44,7 @@ from pathlib import Path
 MAX_BODY = 8 << 20
 MARKER = re.compile(r"POOLBENCH_[0-9]+")
 SLOW = re.compile(r"POOLSLOW_[0-9]+")
+TOOL = re.compile(r"POOLTOOL_[0-9]+")
 
 
 def emit(arm, stage, **fields):
@@ -73,6 +74,22 @@ def alive(pid):
         return True
 
 
+def cpu_s(pids):
+    """CPU seconds (user + system) the processes used so far."""
+    if not pids:
+        return 0.0
+    out = subprocess.run(["ps", "-o", "time=", "-p", ",".join(map(str, pids))],
+                         capture_output=True, text=True).stdout
+    total = 0.0
+    for t in out.split():
+        days, _, hms = t.rpartition("-")
+        parts = [float(x) for x in hms.split(":")]
+        while len(parts) < 3:
+            parts.insert(0, 0.0)
+        total += (int(days) if days else 0) * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return total
+
+
 def pct(values, p):
     values = sorted(values)
     return round(values[min(len(values) - 1, int(p / 100 * len(values)))] * 1000, 1)
@@ -86,8 +103,9 @@ class Provider:
     def __init__(self):
         self.requests = 0
         self.errors = []
-        # A prompt naming POOLSLOW_n is held the first time (until the server is killed).
+        # A prompt naming POOLSLOW_n is held the first time, until released or 60 s.
         self.held = {}
+        self.release = {}
 
     async def respond(self, reader, writer):
         try:
@@ -113,9 +131,35 @@ class Provider:
         marker = markers[-1] if markers else "none"
         slow = SLOW.findall(text)
         if slow and slow[-1] not in self.held:
-            self.held[slow[-1]] = asyncio.Event()
-            self.held[slow[-1]].set()
-            await asyncio.sleep(60)
+            self.held[slow[-1]] = time.monotonic()
+            release = self.release.setdefault(slow[-1], asyncio.Event())
+            try:
+                await asyncio.wait_for(release.wait(), 60)
+            except asyncio.TimeoutError:
+                pass
+        # A prompt naming POOLTOOL_n (as its last input) runs `sleep 30` through the shell tool.
+        try:
+            req = json.loads(body)
+        except ValueError:
+            req = {}
+        items = req.get("input") or []
+        last = items[-1] if items else {}
+        tools = [t.get("name") or t.get("type") for t in req.get("tools", [])]
+        if last.get("type") != "function_call_output" and TOOL.search(json.dumps(last)):
+            self.requests += 1
+            rid = f"resp_{self.requests}"
+            name = "exec_command" if "exec_command" in tools else "shell"
+            args = {"cmd": "sleep 30"} if name == "exec_command" else {"command": ["sleep", "30"]}
+            item = {"type": "function_call", "id": f"fc_{self.requests}", "call_id": f"call_{self.requests}",
+                    "name": name, "arguments": json.dumps(args)}
+            data = sse({"type": "response.created", "response": {"id": rid}})
+            data += sse({"type": "response.output_item.done", "item": item})
+            data += sse({"type": "response.completed", "response": {"id": rid, "usage": {
+                "input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}})
+            writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                         f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode() + data)
+            await writer.drain()
+            return
         self.requests += 1
         rid = f"resp_{self.requests}"
         item = {"type": "message", "role": "assistant", "id": f"msg_{self.requests}",
@@ -145,6 +189,8 @@ class Chat:
         self.pending = {}
         self.completed = asyncio.Event()
         self.last_completed = None
+        self.started = []
+        self.tool_started = asyncio.Event()
         self.reader = asyncio.create_task(self.pump())
 
     async def pump(self):
@@ -157,6 +203,11 @@ class Chat:
                     f = self.pending.pop(msg["id"], None)
                     if f and not f.done():
                         f.set_result(msg)
+                elif msg.get("method") == "item/started":
+                    kind = (msg.get("params") or {}).get("item", {}).get("type")
+                    self.started.append(kind)
+                    if kind == "commandExecution":
+                        self.tool_started.set()
                 elif msg.get("method") == "turn/completed":
                     self.last_completed = msg
                     self.completed.set()
@@ -179,10 +230,10 @@ class Chat:
             raise RuntimeError(f"{method}: {msg['error']}")
         return msg["result"]
 
-    async def turn(self, tid, marker):
+    async def turn(self, tid, marker, **extra):
         self.completed.clear()
         await self.rpc("turn/start", {"threadId": tid, "input": [
-            {"type": "text", "text": marker, "text_elements": []}]})
+            {"type": "text", "text": marker, "text_elements": []}], **extra})
         await asyncio.wait_for(self.completed.wait(), 90)
         return self.last_completed["params"]["turn"]
 
@@ -206,14 +257,15 @@ class Arm:
         self.marker += 1
         return f"POOLBENCH_{self.marker}"
 
-    async def spawn(self, chat_no, stderr=None):
+    async def spawn(self, chat_no, stderr=None, codex=None, extra_env=None):
         env = dict(self.env)
+        env.update(extra_env or {})
         env.update(ACPMUX_SESSION_ID=f"bench-chat-{chat_no}",
                    ACPMUX_CODEX_POOL_THREAD_ENV="ACPMUX_SESSION_ID")
         if self.name == "own":
             argv = [self.codex, "app-server"]
         else:
-            argv = [self.acpmux, "codex-link", "--", self.codex, "app-server"]
+            argv = [self.acpmux, "codex-link", "--", codex or self.codex, "app-server"]
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=self.workspace, env=env, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=stderr or asyncio.subprocess.DEVNULL, limit=MAX_BODY)
@@ -258,15 +310,20 @@ class Arm:
 
         # Duress: one live chat runs turns while N chats sit idle and attached.
         lat = []
+        load0, cpu0 = os.getloadavg()[0], cpu_s(self.server_pids())
         for _ in range(args.turns):
             t0 = time.monotonic()
             await live.turn(lt, self.next_marker())
             lat.append(time.monotonic() - t0)
         emit(self.name, "duress_live_turn_with_idle_attached", idle=n,
-             turn_p50_ms=pct(lat, 50), turn_p95_ms=pct(lat, 95))
+             turn_p50_ms=pct(lat, 50), turn_p95_ms=pct(lat, 95), turn_max_ms=pct(lat, 100),
+             turns_ms=[round(x * 1000) for x in lat], load1=[round(load0, 1), round(os.getloadavg()[0], 1)],
+             cpus=os.cpu_count(), server_cpu_s=round(cpu_s(self.server_pids()) - cpu0, 2))
 
         if self.name == "pool" and args.crash:
             await self.crash(args, provider, live, lt, chats, threads, live_err)
+        if self.name == "pool" and args.upgrade:
+            await self.upgrade(args, provider)
 
         # Hibernate every idle chat (acpmux ends its harness; the relay unsubscribes).
         t0 = time.monotonic()
@@ -359,6 +416,93 @@ class Arm:
              idle_turns_ok=ok, idle_turns_failed=failed,
              idle_turn_p50_ms=pct(lat, 50) if lat else None)
 
+        # A turn that had started a command when the server is killed ends as failed, with why,
+        # and the chat's next turn runs.
+        pids = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
+                              capture_output=True, text=True).stdout.split()
+        live.tool_started.clear()
+        task = asyncio.create_task(live.turn(lt, f"{self.next_marker()} POOLTOOL_{self.marker}",
+                                             sandboxPolicy={"type": "dangerFullAccess"}))
+        await asyncio.wait_for(live.tool_started.wait(), 60)
+        t0 = time.monotonic()
+        os.kill(int(pids[0]), 9)
+        try:
+            turn = await asyncio.wait_for(task, 60)
+            status, why = turn.get("status"), (turn.get("error") or {}).get("message", "")
+        except Exception as exc:  # noqa: BLE001 - a hang is what this stage must never see
+            status, why = repr(exc), ""
+        ended = time.monotonic() - t0
+        try:
+            nxt = (await live.turn(lt, self.next_marker())).get("status")
+        except Exception as exc:  # noqa: BLE001
+            nxt = repr(exc)
+        emit(self.name, "crash_kill9_after_tool", live_turn=status, ended_ms=round(ended * 1000),
+             says_restarted="restarted" in why, next_turn=nxt)
+
+    async def upgrade(self, args, provider):
+        """Upgrade Codex under a running turn: the turn finishes on the old server, new and woken
+        chats go to a server of the new binary, and the old one ends once idle."""
+        bin_dir = self.tmp / "upgrade-bin"
+        bin_dir.mkdir(exist_ok=True)
+        wrapper = bin_dir / "codex"
+        real = shutil.which(self.codex) or self.codex
+
+        def install(version):
+            new = bin_dir / "codex.new"
+            new.write_text(f"#!/bin/sh\n# {version}\nexec {real} \"$@\"\n")
+            new.chmod(0o755)
+            os.replace(new, wrapper)
+
+        def server_of(err):
+            err.flush()
+            found = re.search(r"shared Codex app-server (\S+)", open(err.name).read())
+            return found.group(1) if found else None
+
+        def pid_of(name):
+            out = subprocess.run(["pgrep", "-f", f"listen unix://.*{name}.sock"],
+                                 capture_output=True, text=True).stdout.split()
+            return int(out[0]) if out else None
+
+        idle_env = {"ACPMUX_CODEX_POOL_SERVER_IDLE_SECS": "4"}
+        install("v1")
+        err_a = open(self.tmp / "upgrade-a.err", "w")
+        a = await self.spawn(9001, stderr=err_a, codex=str(wrapper), extra_env=idle_env)
+        ta = (await a.rpc("thread/start", {"cwd": str(self.workspace), "model": "mock-model",
+                                           "approvalPolicy": "never", "sandbox": "read-only"}))["thread"]["id"]
+        old = server_of(err_a)
+        old_pid = pid_of(old)
+        marker = f"POOLSLOW_{self.marker}"
+        task = asyncio.create_task(a.turn(ta, f"{self.next_marker()} {marker}"))
+        while marker not in provider.held:
+            await asyncio.sleep(0.01)
+        install("v2")
+        err_b = open(self.tmp / "upgrade-b.err", "w")
+        b = await self.spawn(9002, stderr=err_b, codex=str(wrapper), extra_env=idle_env)
+        tb = (await b.rpc("thread/start", {"cwd": str(self.workspace), "model": "mock-model",
+                                           "approvalPolicy": "never", "sandbox": "read-only"}))["thread"]["id"]
+        new = server_of(err_b)
+        provider.release.setdefault(marker, asyncio.Event()).set()
+        a_turn = (await asyncio.wait_for(task, 60)).get("status")
+        b_turn = (await b.turn(tb, self.next_marker())).get("status")
+        old_alive_during_turn = pid_of(old) == old_pid
+        # A goes idle (hibernate) and wakes: on the new binary's server, with its thread.
+        await a.stop()
+        err_a2 = open(self.tmp / "upgrade-a2.err", "w")
+        a2 = await self.spawn(9001, stderr=err_a2, codex=str(wrapper), extra_env=idle_env)
+        r = await a2.rpc("thread/resume", {"threadId": ta})
+        woke_on = server_of(err_a2)
+        a2_turn = (await a2.turn(ta, self.next_marker())).get("status")
+        t0 = time.monotonic()
+        while pid_of(old) and time.monotonic() - t0 < 60:
+            await asyncio.sleep(0.5)
+        emit(self.name, "upgrade_drain", new_chat_on_new_server=new != old and new is not None,
+             running_turn_on_old=a_turn, old_server_kept_through_turn=old_alive_during_turn,
+             new_server_turn=b_turn, woken_chat_on_new_server=woke_on == new,
+             woken_thread=r["thread"]["id"] == ta, woken_turn=a2_turn,
+             old_server_ended_after_idle_s=round(time.monotonic() - t0, 1) if not pid_of(old) else None)
+        await a2.stop()
+        await b.stop()
+
 
 async def main_async(args):
     with tempfile.TemporaryDirectory(prefix="cxpb-", dir="/tmp", ignore_cleanup_errors=True) as tmp:
@@ -412,7 +556,9 @@ def main():
                    help="thread_unload_delay_secs (Codex's default is 60)")
     p.add_argument("--unload-wait", type=float, default=3.0)
     p.add_argument("--no-crash", dest="crash", action="store_false",
-                   help="skip the kill -9 stage")
+                   help="skip the kill -9 stages")
+    p.add_argument("--no-upgrade", dest="upgrade", action="store_false",
+                   help="skip the upgrade drain stage")
     args = p.parse_args()
     args.codex = shutil.which(args.codex) or sys.exit("codex not found")
     asyncio.run(main_async(args))

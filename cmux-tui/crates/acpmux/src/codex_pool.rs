@@ -68,6 +68,8 @@ pub const THREAD_ENV: &str = "ACPMUX_CODEX_POOL_THREAD_ENV";
 pub const SWITCH_ENV: &str = "ACPMUX_CODEX_POOL";
 /// A server with no loaded thread for this long ends.
 pub const SERVER_IDLE: Duration = Duration::from_secs(180);
+/// Another [`SERVER_IDLE`] in seconds, in the launch's env (a measurement's drain).
+pub const SERVER_IDLE_ENV: &str = "ACPMUX_CODEX_POOL_SERVER_IDLE_SECS";
 /// How often the keeper asks the server for its loaded threads.
 const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// The longest a relay waits for a server it started to listen.
@@ -1083,6 +1085,11 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut ends: std::collections::VecDeque<tokio::time::Instant> = Default::default();
     let mut idle = Duration::ZERO;
+    let server_idle = std::env::var(SERVER_IDLE_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(SERVER_IDLE, Duration::from_secs);
+    let watch = WATCH_EVERY.min(server_idle).max(Duration::from_secs(1));
     loop {
         // Codex listens on a fresh path; a crashed one leaves its socket file behind.
         let _ = std::fs::remove_file(socket);
@@ -1095,7 +1102,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
             .spawn()
             .with_context(|| format!("start {program}"))?;
         eprintln!("acpmux codex-pool-serve: {} pid {:?}", socket.display(), child.id());
-        let mut tick = tokio::time::interval(WATCH_EVERY);
+        let mut tick = tokio::time::interval(watch);
         tick.tick().await;
         let stop = loop {
             tokio::select! {
@@ -1115,12 +1122,12 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                 }
                 _ = tick.tick() => {
                     match loaded_threads(socket).await {
-                        Ok(0) => idle += WATCH_EVERY,
+                        Ok(0) => idle += watch,
                         Ok(_) => idle = Duration::ZERO,
                         // Not answering yet (starting) or busy: no change.
                         Err(_) => {}
                     }
-                    if idle >= SERVER_IDLE {
+                    if idle >= server_idle {
                         eprintln!("acpmux codex-pool-serve: no loaded thread for {}s; ending", idle.as_secs());
                         end_server(&mut child).await;
                         forget_chats(socket);
