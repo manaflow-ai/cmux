@@ -183,6 +183,8 @@ describe("cmux-next docs", () => {
       // acpmux's sessions and daemon (cmux-tui/crates/acpmux/docs/cli-sessions.md, cli-daemon.md),
       // and `cmux device` (src/devices/mod.rs).
       "cmux acp ls", "cmux acp new", "cmux acp send", "cmux acp wait", "cmux acp last", "cmux acp daemon",
+      // `cmux agent session VERB` runs acpmux's `session VERB` (cmux-tui/crates/acpmux/docs/cmux-commands.md).
+      "cmux agent session",
       "cmux device list", "cmux device doctor", "cmux device revoke",
       // The Rust CLI's sign-in and chat commands, as cmux setup's cloud_chat prompt writes them
       // (docs/chief-setup-prompts.md), and classic's machine verbs.

@@ -18,6 +18,16 @@ cmux acp wait fix-tests --print                   # wait for the turn, print the
 cmux acp last fix-tests                           # the last reply
 ```
 
+Every acpmux command runs as cmux agent COMMAND too, with the same flags and output. Manage one session with cmux agent session:
+
+```bash
+cmux agent session info fix-tests                    # state, model, folder
+cmux agent session stop fix-tests                    # stop it; it stays resumable
+cmux agent session pause fix-tests                   # its idle agent exits now; session wake brings it back
+cmux agent session move fix-tests --machine big-box  # with its history, queue and worktree (also cmux move)
+cmux agent session settle fix-tests                  # archived, on the Settled shelf
+```
+
 ## Harnesses
 
 A harness is the agent program a session runs: Claude Code, Codex, and other agents. acpmux talks to agents with the Agent Client Protocol (ACP), and through adapters to agents that speak their own protocol. Each harness is a profile in ~/.config/cmux/harnesses/ that says how to start it.
@@ -52,6 +62,7 @@ The daemon also keeps the cost ledger: when a turn ends, it adds the turn's cost
 | --- | --- |
 | [`cmux-tui/crates/acpmux`](https://github.com/manaflow-ai/cmux/tree/feat-cmux-next/cmux-tui/crates/acpmux) | The agent daemon and its CLI |
 | [`cmux-tui/crates/acpmux/docs/cli-sessions.md`](https://github.com/manaflow-ai/cmux/blob/feat-cmux-next/cmux-tui/crates/acpmux/docs/cli-sessions.md) | Every session command |
+| [`cmux-tui/crates/acpmux/docs/cmux-commands.md`](https://github.com/manaflow-ai/cmux/blob/feat-cmux-next/cmux-tui/crates/acpmux/docs/cmux-commands.md) | Every acpmux command and its cmux spelling |
 | [`cmux-tui/crates/acpmux/docs/cli-harnesses.md`](https://github.com/manaflow-ai/cmux/blob/feat-cmux-next/cmux-tui/crates/acpmux/docs/cli-harnesses.md) | Harness profiles and how to add one |
 | [`cmux-tui/crates/acpmux/docs/cli-hosts.md`](https://github.com/manaflow-ai/cmux/blob/feat-cmux-next/cmux-tui/crates/acpmux/docs/cli-hosts.md) | Machine commands |
 | [`cmux-tui/crates/acpmux/harnesses`](https://github.com/manaflow-ai/cmux/tree/feat-cmux-next/cmux-tui/crates/acpmux/harnesses) | The harness profiles cmux ships |
