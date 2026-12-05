@@ -177,7 +177,7 @@ impl Hub {
     /// may all be handed to the daemon as waits (`wait_handoff.rs`, `adaptive-v1` alone).
     fn idle_holds_work(&self, session: &Session, shells: bool) -> bool {
         match self.idle_policy() {
-            IdlePolicyKind::Static => self.holds_work_below(session),
+            IdlePolicyKind::Static | IdlePolicyKind::PerTurn => self.holds_work_below(session),
             IdlePolicyKind::AdaptiveV1 => {
                 (shells && self.any_process_running(session))
                     || session
