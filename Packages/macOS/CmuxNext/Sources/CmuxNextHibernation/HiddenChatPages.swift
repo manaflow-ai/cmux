@@ -65,7 +65,7 @@ package protocol HiddenChatPagesHost: AnyObject {
 ///   with flat or no growth in cpu/memory/even disk"). The least recently seen goes first.
 ///
 /// Proven idle: the turn watch is up, the turn neither runs nor waits on the person, and no subagent or
-/// background command of it runs (``HiddenChatPagesHost/pageTurnBusy(_:)``). A working chat, a pinned tab
+/// background command of it runs (``HiddenChatPagesHost/pageTurnBusy(_:)``). A working chat (the ``busyCap`` most recently seen), a pinned tab
 /// (unless `browser.hibernation` includes them) and what the App keeps (``HiddenChatPagesHost/pageMayRelease(_:onScreen:)``)
 /// keep their page; one holding an unsaved send or edit stays and is asked again. Draft, chips, shell text and scroll
 /// place return when the chat shows. No page goes before ``minimumHidden`` (the composer's last keys reach acpmux);
@@ -92,6 +92,15 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static func warmHidden(_ pressure: MemoryPressureLevel) -> Int { pressure == .normal ? 6 : 2 }
     /// This planner's idle wait at normal pressure, ``idleRelease`` (tests of the freeze alone set it past their clock).
     package var idleWait: Double = HiddenChatPages<Host>.idleRelease
+    /// How many hidden working chats keep their page: the most recently seen. A working chat past them lets its page go
+    /// as an idle one does (its turn runs on in acpmux; showing it builds a new page, which acpmux replays), so open
+    /// chats cost at most this many hidden pages however many agents work (Leo, 2026-11-30: "there may well be
+    /// hundreds of chats. we need to cap a few dozen based off recency"). About 66 MB a page: 24 is about 1.6 GB.
+    package static var busyHiddenCap: Int { 24 }
+    /// This planner's ``busyHiddenCap`` (tests set a small one).
+    package var busyCap: Int = HiddenChatPages<Host>.busyHiddenCap
+    /// The hidden working chats within ``busyCap``, the most recently seen, as of the last plan.
+    private var busyKept: Set<String> = []
     /// Tab `key` is the chat face of a session whose terminal face its pane draws now (Toggle Terminal and Chat): its
     /// page neither freezes nor goes, so the swap back shows it at once (Leo, 2026-11-12: two live views of one
     /// session, instant both ways). The App sets it; at most one page per pane that draws such a terminal.
@@ -306,7 +315,9 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         retryAt = retryAt.filter { hiddenAt[$0.key] != nil }
         var next: Double?
         // The least recently seen first: under pressure the oldest hidden chat goes before the others.
-        let due = hiddenAt.sorted(by: { $0.value < $1.value })
+        let byAge = hiddenAt.sorted(by: { $0.value < $1.value })
+        busyKept = Set(byAge.map(\.key).filter { host.pageTurnBusy($0) }.suffix(max(0, busyCap)))
+        let due = byAge
             .filter { !releasing.contains($0.key) && keepsPage($0.key, onScreen: false) == nil }
         // The warm set (``warmHidden(_:)``): a chat its release kept, one due at once and an excess New Tab take no place.
         let warm = Set(due.map(\.key).filter { key in retryAt[key] == nil && !workspaceDue.contains(key) && !host.pageArchived(key)
@@ -357,7 +368,8 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         // No watch, no known turn: a chat that looks idle may be working.
         if !host.pageTurnsKnown() { return .agentTurnsUnknown }
         // Working (its turn, a permission or question, a subagent or background command): it keeps its page.
-        if host.pageTurnBusy(key) { return .agentBusy }
+        // Past the cap only the most recently seen keep it (``busyCap``); a page not hidden yet counts as kept.
+        if host.pageTurnBusy(key), hiddenAt[key] == nil || busyKept.contains(key) { return .agentBusy }
         return nil
     }
 
