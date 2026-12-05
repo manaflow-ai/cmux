@@ -24,11 +24,11 @@ import Testing
         private final class Held { var work: [() -> Void] = [] }
         private let held = Held()
 
-        @MainActor init(_ r: HomeChatRig) {
-            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+        @MainActor init(_ r: HomeChatRig, height: CGFloat = 900) {
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: height), styleMask: [.titled], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
             view = MessagesLabHomeView(store: r.store, conversation: HomeChatRig.conversation, me: r.me, wake: HomeChatRig.NoWake(), replies: .streaming)
-            view.frame = NSRect(x: 0, y: 0, width: 700, height: 900)
+            view.frame = NSRect(x: 0, y: 0, width: 700, height: height)
             window.contentView = view
             view.layoutSubtreeIfNeeded()
             view.controller.nextFrame = { [held] f in held.work.append(f) }
@@ -182,7 +182,7 @@ import Testing
         let demoB = try #require(b.view.controller.demo)
         let copy = try #require(threadRow(demoA, root))
         let v = try #require(zip(demoA.threadViews, demoA.threadSpecs).first { $0.1.key == copy.key }?.0)
-        guard case let .part(row) = copy.kind else { return }
+        guard case let .part(row) = copy.kind else { Issue.record("the thread copy is not a part row"); return }
         let band = try #require(TiledBubble.wholeBand(copy, row: row, body: RowDraw.bodyRect(copy)))
         _ = demoA.scrollThread(by: demoA.threadArea.midY - (v.frame.minY + band.rect.midY))
         let took = demoA.threadLongTextBandHit(CGPoint(x: band.rect.midX + v.frame.minX, y: band.rect.midY + v.frame.minY))
@@ -193,6 +193,65 @@ import Testing
         #expect(!folded, "pane A's thread band left the message folded")
         #expect(abs(inB.height - expectedHeight(inB, scale: demoB.renderScale)) < 0.5,
                 "pane B's row kept \(inB.height) pt after pane A's thread band expanded the message")
+    }
+
+    /// The y of the top of a pane's transcript viewport in the long message's text (from the text's top), as the
+    /// transcript's anchor reads it (`applyLongTextHeights`).
+    private func textYAtTop(_ demo: MessagesWindowView, _ key: String) throws -> CGFloat {
+        let i = try #require(demo.model.index[key])
+        return demo.collection.contentOffset.y + demo.rowsTopInset - MessagesWindowView.cvTop - demo.layout.contentTop(i) - Fixture.bubblePadY
+    }
+
+    /// Pane B is scrolled up into the folded message's tail when pane A expands it: the line at the top of pane B
+    /// stays there (pane B's viewport keeps its text, as the pane that took the click does).
+    @Test func anotherPaneKeepsTheLineAtItsTopWhenTheFoldChanges() async throws {
+        let (r, root) = try await rig()
+        defer { r.stop() }
+        defer { LongTextFold.collapse(root) }
+        let b = Pane(r, height: 420)
+        defer { b.stop() }
+        await drain { r.frame(); b.frame() }
+        let demoA = try #require(r.view.controller.demo), demoB = try #require(b.view.controller.demo)
+        let row = try #require(transcriptRow(demoB, root))
+        let i = try #require(demoB.model.index[row.key])
+        let lh = Fixture.lineHeight, line = 5
+        let folded = CGFloat(LongTextFold.headLines) * lh + LongTextFold.bandHeight + CGFloat(line) * lh // tail line 5
+        demoB.setOffset(demoB.layout.contentTop(i) + Fixture.bubblePadY + folded - demoB.rowsTopInset + MessagesWindowView.cvTop)
+        demoB.userScrolled()
+        b.frame()
+        try #require(abs(try textYAtTop(demoB, row.key) - folded) < 1, "pane B could not scroll to the folded tail")
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        #expect(took, "pane A's band took no click")
+        await drain { r.frame(); b.frame() }
+        let total = LongTextStore.shared.layout(Self.text(row), width: row.width, message: root, markdown: false).totalLines
+        let expanded = CGFloat(LongTextFold.tailFirst(total) + line) * lh
+        let top = try textYAtTop(demoB, row.key)
+        print("HomeLongTextFoldPanesTests: pane B's top after pane A's expand: text y \(top), its line at \(expanded)")
+        #expect(abs(top - expanded) < 1, "pane B's top moved to text y \(top); its line is at \(expanded) in the expanded text")
+    }
+
+    /// Pane B is not shown (a tab behind another) when pane A expands the message: pane B lays out nothing then, and
+    /// its row takes the expanded height when it shows.
+    @Test func aHiddenPaneFollowsAFoldWhenShown() async throws {
+        let (r, root) = try await rig()
+        defer { r.stop() }
+        defer { LongTextFold.collapse(root) }
+        let b = Pane(r)
+        defer { b.stop() }
+        await drain { r.frame(); b.frame() }
+        let demoA = try #require(r.view.controller.demo), demoB = try #require(b.view.controller.demo)
+        let before = try #require(transcriptRow(demoB, root)).height
+        b.view.isHidden = true
+        let took = demoA.longTextBandHit(try transcriptBand(demoA, root))
+        #expect(took, "pane A's band took no click")
+        await drain { r.frame() }
+        let whileHidden = try #require(transcriptRow(demoB, root)).height
+        b.view.isHidden = false
+        await drain { r.frame(); b.frame() }
+        let inB = try #require(transcriptRow(demoB, root))
+        print("HomeLongTextFoldPanesTests: pane B's row hidden: \(before) to \(whileHidden) pt; shown: \(inB.height) pt")
+        #expect(whileHidden == before, "the hidden pane laid its row out (\(before) to \(whileHidden) pt)")
+        #expect(abs(inB.height - expectedHeight(inB, scale: demoB.renderScale)) < 0.5, "pane B's row kept \(inB.height) pt when shown")
     }
 
     private static func text(_ spec: RowSpec) -> String {
@@ -214,7 +273,7 @@ import Testing
         let demo = try openThread(r.view, frames: { r.frame() }, root: root)
         await drain { r.frame() }
         let copy = try #require(threadRow(demo, root))
-        guard case let .part(p) = copy.kind, case let .text(t, _) = p.part else { return }
+        guard case let .part(p) = copy.kind, case let .text(t, _) = p.part else { Issue.record("the thread copy is not a text row"); return }
         let layout = LongTextStore.shared.layout(t, width: copy.width, message: root, markdown: p.markdownFormat)
         r.view.isHidden = true
         let before = demo.threadRowPasses
