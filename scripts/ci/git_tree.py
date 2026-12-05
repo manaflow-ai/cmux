@@ -95,7 +95,8 @@ class GitTree:
                 batch.wait(timeout=GIT_SECONDS)
                 batch.stdout.close()
 
-    def _git(self, *args: str) -> bytes:
+    def git(self, *args: str) -> bytes:
+        """Read Git objects without fetching from a promisor remote."""
         try:
             done = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, env=_env(),
                                   stdin=subprocess.DEVNULL, timeout=GIT_SECONDS)
@@ -109,7 +110,7 @@ class GitTree:
     def entries(self) -> dict[str, tuple[str, str]]:
         """{path: (mode, object id)} of every entry of the tree, directories included."""
         if self._entries is None:
-            out = self._git("ls-tree", "-r", "-t", "-z", "--full-tree", self.ref)
+            out = self.git("ls-tree", "-r", "-t", "-z", "--full-tree", self.ref)
             entries: dict[str, tuple[str, str]] = {}
             for record in out.split(b"\0"):
                 if not record:

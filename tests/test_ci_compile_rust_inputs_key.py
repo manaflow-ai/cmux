@@ -14,7 +14,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -33,6 +36,10 @@ spec = importlib.util.spec_from_file_location("compile_rust_inputs_key", ROOT / 
 inputs_key = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inputs_key)
 git_tree = inputs_key.git_tree
+_clippy_spec = importlib.util.spec_from_file_location(
+    "cmux_tui_clippy_changed", ROOT / ".github/scripts/cmux-tui-clippy-changed.py")
+clippy = importlib.util.module_from_spec(_clippy_spec)
+_clippy_spec.loader.exec_module(clippy)
 
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
 WS = ["cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml"]
@@ -70,9 +77,9 @@ class Repo:
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "x")
 
-    def key(self, names: list[str]) -> str:
+    def key(self, names: list[str], base: str = "HEAD") -> str:
         with git_tree.GitTree(self.root) as tree:
-            return inputs_key.key(tree, names, WS)
+            return inputs_key.key(tree, base, names, WS)
 
 
 class InputsKeyTest(unittest.TestCase):
@@ -84,11 +91,67 @@ class InputsKeyTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_a_base_commit_outside_the_inputs_keeps_the_key(self):
-        before = self.repo.key(["a"])
+        root = self.repo.root
+        base = git(root, "rev-parse", "HEAD")
+        source = "cmux-tui/crates/a/src/lib.rs"
+        patch_text = "pub fn a2() {}\n"
+        self.repo.write(source, patch_text)
+        self.repo.commit()
+        before = self.repo.key(["a"], base)
+        git(root, "checkout", "-b", "advanced-base", base)
         self.repo.write("cmux-tui/crates/c/src/lib.rs", "pub fn c() { let _ = 1; }\n")
         self.repo.write("docs/notes.md", "unrelated\n")
         self.repo.commit()
-        self.assertEqual(self.repo.key(["a"]), before)
+        advanced = git(root, "rev-parse", "HEAD")
+        self.repo.write(source, patch_text)
+        self.repo.commit()
+        self.assertEqual(self.repo.key(["a"], advanced), before)
+
+    def test_same_source_tree_with_different_lint_ownership_cannot_reuse_either_receipt(self):
+        root = self.repo.root
+        base = git(root, "rev-parse", "HEAD")
+        source = "crates/a/src/lib.rs"
+        lint_source = "pub fn a() { let _ = 1; }\n"
+        self.repo.write(f"cmux-tui/{source}", lint_source)
+        self.repo.commit()
+        base_with_lint = git(root, "rev-parse", "HEAD")
+        self.repo.write(f"cmux-tui/{source}", lint_source + "pub fn a2() {}\n")
+        self.repo.commit()
+
+        lint = {"file": source, "line": 1, "column": 1, "code": "test", "message": "fixture"}
+        with redirect_stdout(StringIO()):
+            self.assertEqual(clippy.changed_line_lints(root, base, [lint], "a"), 1)
+            self.assertEqual(clippy.changed_line_lints(root, base_with_lint, [lint], "a"), 0)
+        with git_tree.GitTree(root) as tree:
+            self.assertNotEqual(inputs_key.whole_tree_key(tree, base), inputs_key.whole_tree_key(tree, base_with_lint))
+        self.assertNotEqual(self.repo.key(["a"], base), self.repo.key(["a"], base_with_lint))
+
+    def test_a_missing_comparison_publishes_no_key(self):
+        root = self.repo.root
+        out = root / "github_output"
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}):
+            self.assertEqual(inputs_key.main(["--repo", str(root), "--base", "missing", "--whole-tree"]), 0)
+        self.assertFalse(out.exists())
+
+    def test_a_pass_that_omitted_a_base_red_dependent_cannot_write_a_receipt(self):
+        root = self.repo.root
+        base = git(root, "rev-parse", "HEAD")
+        self.repo.write("cmux-tui/crates/b/src/lib.rs", "pub fn b2() {}\n")
+        self.repo.commit()
+        out = root / "github_output"
+        workspace = {"cmux-tui/crates/a": "a", "cmux-tui/crates/b": "b"}
+        verdict = clippy.ClippyRun(0, [], None, [], 0, 0)
+        command = ["--repo", str(root), "--base", base, "--lints-on-changed-lines"]
+        with (patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}),
+              patch.object(clippy, "workspace_of", return_value=(workspace, {"b": {"a"}}, set(), {}, {}, {})),
+              patch.object(clippy, "run_split", return_value=verdict),
+              patch.object(clippy, "trusted_base_reds", return_value=({"a": {}}, base)) as base_reds,
+              redirect_stdout(StringIO())):
+            self.assertEqual(clippy.main(command), 0)
+            self.assertFalse(out.exists())
+            base_reds.return_value = ({}, base)
+            self.assertEqual(clippy.main(command), 0)
+        self.assertEqual(out.read_text(encoding="utf-8"), "reusable=true\n")
 
     def test_a_change_to_a_path_dependency_changes_the_key(self):
         before = self.repo.key(["a"])
@@ -124,7 +187,7 @@ class InputsKeyTest(unittest.TestCase):
         out = Path(self.tmp.name) / "github_output"
         out.write_text("", encoding="utf-8")
         done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/compile_rust_inputs_key.py"), "--names",
-                               str(names), "--repo", self.tmp.name], capture_output=True, text=True,
+                               str(names), "--repo", self.tmp.name, "--base", "HEAD"], capture_output=True, text=True,
                               env={**os.environ, "GITHUB_OUTPUT": str(out)})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("no key", done.stderr)
@@ -136,7 +199,10 @@ class WorkflowTest(unittest.TestCase):
         steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["compile-rust"]["steps"]
         ids = [s.get("id") for s in steps]
         names = [s.get("name") for s in steps]
+        tree = steps[ids.index("tree-key")]
+        self.assertIn('compile_rust_inputs_key.py --whole-tree --base "$(git rev-parse HEAD^1)"', tree["run"])
         at = ids.index("inputs-key")
+        self.assertIn('compile_rust_inputs_key.py --names "$names" --base "$(git rev-parse HEAD^1)"', steps[at]["run"])
         self.assertEqual(ids[at + 1], "inputs")
         self.assertLess(names.index("Set up pinned Rust"), at)
         self.assertIn("github.event_name == 'pull_request'", steps[at]["if"])
@@ -151,6 +217,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(s["with"]["job"] for s in saves), ["compile-rust", "compile-rust-inputs"])
         for save in saves:
             self.assertIn("steps.compile.outcome == 'success'", save["if"])
+            self.assertIn("steps.compile.outputs.reusable == 'true'", save["if"])
+            self.assertIn("steps.compile-serial.outcome == 'success' && steps.compile-serial.outputs.reusable == 'true'",
+                          save["if"])
             self.assertIn("github.event_name == 'pull_request'", save["if"])
 
 
