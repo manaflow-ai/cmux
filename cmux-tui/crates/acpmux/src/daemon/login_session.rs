@@ -27,6 +27,32 @@ unsafe extern "C" {
     fn SessionGetInfo(session: i32, session_id: *mut u32, attributes: *mut u32) -> i32;
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const std::ffi::c_void);
+}
+
+/// Whether this process's login has no window server session: `CGSessionCopyCurrentDictionary`
+/// is NULL. In a login that ended it is (seen 2026-12-04 in an ended session 100024, where
+/// `launchctl print gui/<uid>` also failed, "141: Reentrancy avoided", so the login at the
+/// screen could not be read from there). The login at the screen, and a fast user switch's
+/// login in the background, get their session's dictionary.
+fn window_server_session_gone() -> bool {
+    // SAFETY: no arguments; the result is a +1 CFDictionary or NULL.
+    let dict = unsafe { CGSessionCopyCurrentDictionary() };
+    if dict.is_null() {
+        return true;
+    }
+    // SAFETY: `dict` is the non-NULL +1 reference the copy returned, released once.
+    unsafe { CFRelease(dict) };
+    false
+}
+
 /// Whether this process's security session reaches the login GUI (and so the
 /// login keychain). None when it cannot be read (`SessionGetInfo` failed).
 pub(crate) fn in_login_session() -> Option<bool> {
@@ -87,19 +113,28 @@ pub(crate) fn domain_session_id(print: &str) -> Option<u32> {
     None
 }
 
-/// A daemon whose login ended: the session it runs in, and the login at the screen now.
+/// A daemon whose login ended: the session it runs in, and the login at the screen now (None
+/// when launchd could not be read from the ended login, which happens there).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ended {
     pub(crate) daemon: u32,
-    pub(crate) login: u32,
+    pub(crate) login: Option<u32>,
 }
 
 /// Whether a daemon in session `daemon` outlived its login, with `login` the session of the
-/// GUI login now: both known and not equal. No GUI login, or a session that does not read,
-/// is never an ended login: nothing is said on a guess.
-pub(crate) fn ended_verdict(daemon: Option<u32>, login: Option<u32>) -> Option<Ended> {
+/// GUI login now: both known and not equal. When the login at the screen does not read,
+/// `window_server_gone` (this session has no window server session) still proves it. No GUI
+/// login, or a session that does not read, is never an ended login: nothing is said on a guess.
+pub(crate) fn ended_verdict(
+    daemon: Option<u32>,
+    login: Option<u32>,
+    window_server_gone: bool,
+) -> Option<Ended> {
     match (daemon, login) {
-        (Some(daemon), Some(login)) if daemon != login => Some(Ended { daemon, login }),
+        (Some(daemon), Some(login)) if daemon != login => {
+            Some(Ended { daemon, login: Some(login) })
+        }
+        (Some(daemon), None) if window_server_gone => Some(Ended { daemon, login: None }),
         _ => None,
     }
 }
@@ -138,27 +173,31 @@ pub(crate) fn ended() -> Option<Ended> {
     ended_with(std::time::Instant::now(), crate::store::now_ms(), || {
         // A daemon outside a GUI login (an ssh login) has no login to have outlived: no
         // `launchctl` for it, on every failing turn.
-        let Some(own) = own_gui_session_id() else { return (None, None) };
+        let Some(own) = own_gui_session_id() else { return (None, None, false) };
         let login = gui_domain_print(&gui_domain()).as_deref().and_then(domain_session_id);
-        (Some(own), login)
+        // Asked only when launchd did not answer: inside an ended login it does not.
+        let gone = login.is_none() && window_server_session_gone();
+        (Some(own), login, gone)
     })
 }
 
-/// [`ended`] at `now` with the two session ids from `read` (this daemon's GUI session, the
-/// login at the screen), for tests. Both must read for an answer to be kept.
+/// [`ended`] at `now` with what `read` finds (this daemon's GUI session, the login at the
+/// screen, whether this session's window server session is gone), for tests. An answer is kept
+/// only when this daemon's session read and either the login read or the window server proved
+/// the login ended.
 pub(crate) fn ended_with(
     now: std::time::Instant,
     now_ms: u64,
-    read: impl FnOnce() -> (Option<u32>, Option<u32>),
+    read: impl FnOnce() -> (Option<u32>, Option<u32>, bool),
 ) -> Option<Ended> {
     let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = |c: &Checked| now.saturating_duration_since(c.at) < ENDED_FOR;
     if let Some(kept) = last_checked().filter(fresh) {
         return kept.ended;
     }
-    let (daemon, login) = read();
-    let ended = ended_verdict(daemon, login);
-    if daemon.is_some() && login.is_some() {
+    let (daemon, login, window_server_gone) = read();
+    let ended = ended_verdict(daemon, login, window_server_gone);
+    if daemon.is_some() && (login.is_some() || ended.is_some()) {
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(Checked { at: now, at_ms: now_ms, ended });
     }

@@ -219,5 +219,8 @@ fn status_names_an_ended_login_and_its_fix() {
         "a current login says nothing (the shape `hub/views.rs` reports)"
     );
     assert_eq!(ended_login_line(&serde_json::Value::Null), None, "before any check, nothing");
-    assert_eq!(ended_login_line(&serde_json::json!({"daemonSession": 1})), None);
+    let gone =
+        ended_login_line(&serde_json::json!({"daemonSession": 100024, "loginSession": null}))
+            .expect("the window server proved it: no login id");
+    assert!(gone.contains("session 100024; it has no window server session"), "{gone}");
 }

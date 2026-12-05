@@ -688,7 +688,7 @@ impl Hub {
             tracing::warn!(
                 session = %session.id,
                 daemon_session = ended.daemon,
-                login_session = ended.login,
+                login_session = ?ended.login,
                 "this daemon's macOS login ended: its agents cannot read the login keychain; \
                  quit and reopen cmux, or `acpmux daemon shutdown`"
             );

@@ -306,7 +306,7 @@ fn an_ended_login_retypes_a_sign_in_failure() {
     let mut e = RpcError::internal("Not logged in · Please run /login");
     annotate(&mut e, None);
     assert_eq!(kind_of(&e), Some(kind::AUTH_SIGNED_OUT), "today's typing, before the check");
-    login_session_ended(&mut e, 100024, 103876);
+    login_session_ended(&mut e, 100024, Some(103876));
     assert_eq!(kind_of(&e), Some(kind::LOGIN_SESSION_ENDED));
     let data = e.data.as_ref().unwrap();
     assert_eq!(data["recovery"], login_session_ended_recovery());
@@ -336,7 +336,7 @@ fn only_a_retyped_error_reads_as_an_ended_login() {
     assert!(!is_login_session_ended(&e));
     annotate(&mut e, None);
     assert!(!is_login_session_ended(&e), "no other typing claims it");
-    login_session_ended(&mut e, 100024, 103876);
+    login_session_ended(&mut e, 100024, Some(103876));
     assert!(is_login_session_ended(&e));
     // The fix it names starts a new process: a restart execs in place, still in the ended login.
     let recovery = login_session_ended_recovery();
@@ -351,7 +351,7 @@ fn an_ended_login_drops_a_starts_sign_in_reason() {
     let mut e = RpcError::internal("Not logged in · Please run /login");
     assert!(start_sign_in(&mut e, "claude"));
     assert_eq!(e.data.as_ref().unwrap()["reason"], SIGN_IN_REQUIRED);
-    login_session_ended(&mut e, 100024, 103876);
+    login_session_ended(&mut e, 100024, Some(103876));
     let data = e.data.as_ref().unwrap();
     assert!(data.get("reason").is_none(), "{data}");
     assert_eq!(data["errorKind"], kind::LOGIN_SESSION_ENDED);
@@ -384,7 +384,7 @@ fn the_shutdown_command_names_a_builds_own_home_and_binary() {
 #[test]
 fn an_ended_login_keeps_the_agents_data() {
     let mut e = RpcError::internal("Not logged in").with_data(serde_json::json!("raw agent data"));
-    login_session_ended(&mut e, 1, 2);
+    login_session_ended(&mut e, 1, Some(2));
     let data = e.data.as_ref().unwrap();
     assert_eq!(data[AGENT_DATA], "raw agent data");
     assert_eq!(data["errorKind"], kind::LOGIN_SESSION_ENDED);
@@ -406,7 +406,7 @@ fn a_retyped_cause_leads_the_turns_card_fields() {
     follow_retyped_cause(&e, &mut fields);
     assert_eq!(fields, before, "an error acpmux did not retype keeps the agent's fields");
     assert_eq!(agent_words(&e), said);
-    login_session_ended(&mut e, 100024, 103876);
+    login_session_ended(&mut e, 100024, Some(103876));
     assert_eq!(agent_words(&e), said, "the chunks are matched by what the agent streamed");
     follow_retyped_cause(&e, &mut fields);
     assert_eq!(fields["errorText"], json!(e.message));

@@ -75,14 +75,29 @@ fn a_nested_cut_off_or_doubled_context_reads_as_unknown() {
 #[test]
 fn a_daemon_outlived_its_login_only_when_both_sessions_read_and_differ() {
     assert_eq!(
-        ended_verdict(Some(100024), Some(103876)),
-        Some(Ended { daemon: 100024, login: 103876 }),
+        ended_verdict(Some(100024), Some(103876), false),
+        Some(Ended { daemon: 100024, login: Some(103876) }),
         "the 2026-12-03 daemon: started before a WindowServer crash, still running after"
     );
-    assert_eq!(ended_verdict(Some(103876), Some(103876)), None);
-    assert_eq!(ended_verdict(None, Some(103876)), None, "its own session did not read");
-    assert_eq!(ended_verdict(Some(100024), None), None, "no GUI login at the screen");
-    assert_eq!(ended_verdict(None, None), None);
+    assert_eq!(ended_verdict(Some(103876), Some(103876), false), None);
+    assert_eq!(ended_verdict(None, Some(103876), false), None, "its own session did not read");
+    assert_eq!(ended_verdict(Some(100024), None, false), None, "no GUI login at the screen");
+    assert_eq!(ended_verdict(None, None, false), None);
+}
+
+/// Inside the ended login launchd does not answer (`launchctl print gui/501`: "141: Reentrancy
+/// avoided", 2026-12-04), so the login at the screen does not read there. A session whose
+/// window server session is gone has ended all the same; the window server alone, with no
+/// session of its own read, proves nothing, and a login that read wins over it.
+#[test]
+fn a_gone_window_server_session_proves_the_login_ended_when_launchd_does_not_answer() {
+    assert_eq!(
+        ended_verdict(Some(100024), None, true),
+        Some(Ended { daemon: 100024, login: None }),
+        "the 2026-12-04 daemon in session 100024"
+    );
+    assert_eq!(ended_verdict(None, None, true), None, "its own session did not read");
+    assert_eq!(ended_verdict(Some(103876), Some(103876), true), None, "the login read: current");
 }
 
 #[test]
@@ -106,38 +121,44 @@ fn a_check_is_reused_for_its_window_then_read_again() {
     forget_checked();
     let t0 = std::time::Instant::now();
     let reads = std::cell::Cell::new(0);
-    let read = |ids: (Option<u32>, Option<u32>)| {
+    let read = |ids: (Option<u32>, Option<u32>, bool)| {
         let reads = &reads;
         move || {
             reads.set(reads.get() + 1);
             ids
         }
     };
-    let ended = Some(Ended { daemon: 100024, login: 103876 });
-    assert_eq!(ended_with(t0, 1, read((Some(100024), Some(103876)))), ended);
+    let ended = Some(Ended { daemon: 100024, login: Some(103876) });
+    assert_eq!(ended_with(t0, 1, read((Some(100024), Some(103876), false))), ended);
     let within = t0 + std::time::Duration::from_secs(29);
-    assert_eq!(ended_with(within, 2, read((Some(1), Some(1)))), ended, "reused");
+    assert_eq!(ended_with(within, 2, read((Some(1), Some(1), false))), ended, "reused");
     assert_eq!(reads.get(), 1);
     assert_eq!(last_checked().map(|c| (c.at_ms, c.ended)), Some((1, ended)));
     let after = t0 + std::time::Duration::from_secs(31);
-    assert_eq!(ended_with(after, 3, read((Some(1), Some(1)))), None, "read again");
+    assert_eq!(ended_with(after, 3, read((Some(1), Some(1), false))), None, "read again");
     assert_eq!(reads.get(), 2);
     assert_eq!(last_checked().map(|c| (c.at_ms, c.ended)), Some((3, None)));
     forget_checked();
 }
 
 /// An answer that could not read both sessions is never kept: status would show it as a
-/// current login, and the next failing turn would not look again.
+/// current login, and the next failing turn would not look again. One the window server proved
+/// is kept, with no login id.
 #[test]
 fn an_unread_session_is_not_kept() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     forget_checked();
     let t0 = std::time::Instant::now();
-    assert_eq!(ended_with(t0, 1, || (Some(100024), None)), None);
-    assert_eq!(ended_with(t0, 1, || (None, Some(103876))), None);
+    assert_eq!(ended_with(t0, 1, || (Some(100024), None, false)), None);
+    assert_eq!(ended_with(t0, 1, || (None, Some(103876), false)), None);
     assert_eq!(last_checked(), None);
-    let ended = ended_with(t0, 2, || (Some(100024), Some(103876)));
-    assert_eq!(ended, Some(Ended { daemon: 100024, login: 103876 }), "the next turn looks again");
+    let ended = ended_with(t0, 2, || (Some(100024), Some(103876), false));
+    let both = Some(Ended { daemon: 100024, login: Some(103876) });
+    assert_eq!(ended, both, "the next turn looks again");
+    forget_checked();
+    let gone = Some(Ended { daemon: 100024, login: None });
+    assert_eq!(ended_with(t0, 3, || (Some(100024), None, true)), gone);
+    assert_eq!(last_checked().map(|c| (c.at_ms, c.ended)), Some((3, gone)), "kept");
     forget_checked();
 }
 

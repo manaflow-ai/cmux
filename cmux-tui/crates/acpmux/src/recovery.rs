@@ -182,10 +182,11 @@ pub fn is_login_session_ended(e: &RpcError) -> bool {
 
 /// Types `e` as [`kind::LOGIN_SESSION_ENDED`] and says why in its message, replacing a sign-in
 /// failure's kind and text: the agent was not signed out, its daemon was cut off from the login.
-/// `daemon` is the session the daemon runs in, `login` the session of the login at the screen.
+/// `daemon` is the session the daemon runs in, `login` the session of the login at the screen
+/// (None when the ended login could not read it).
 /// The agent's own words move to `details.agentMessage`: the chat picks its card from the
 /// message's words (webviews `failureCopy.ts`), and "Please run /login" would offer Sign in.
-pub fn login_session_ended(e: &mut RpcError, daemon: u32, login: u32) {
+pub fn login_session_ended(e: &mut RpcError, daemon: u32, login: Option<u32>) {
     let said = std::mem::take(&mut e.message);
     let recovery = login_session_ended_recovery();
     e.message = format!(
