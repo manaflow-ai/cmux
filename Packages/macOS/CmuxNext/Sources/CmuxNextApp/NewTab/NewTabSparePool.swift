@@ -41,6 +41,12 @@ final class NewTabSparePool {
     }
     /// The app's level (``MemoryPressureEvents``, no copy here) is not normal: no spare until a normal reading (`debug.new_tab memory_pressure`).
     var pressured: Bool { memoryPressure.isPressured }
+
+    /// Keeps `count` prewarmed New Tab pages parked during onboarding; `nil` restores capacity 1.
+    func setOnboardingPrewarm(count: Int?, in window: NSWindow?) {
+        guard let count, count > 1 else { slot.capacity = 1; return }
+        usedThisSession = true; slot.capacity = count; if let window { retarget(window) }; warmNative(); scheduleWarm()
+    }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
     private var held = false
     private let parking = PageOffscreenParking()

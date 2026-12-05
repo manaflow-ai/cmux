@@ -549,6 +549,10 @@ enum AgentHandlers {
         }
         // Open as Text applies on the file's machine, including Cloud Markdown.
         let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true")
+        // `cmux open` run from an agent chat: a quote or annotation from the file's viewer goes back to that chat, also off screen.
+        if target == .tab, let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session), let url = AgentPaneFileOpen.resolve(path) {
+            context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
+        }
         // A pane no window shows (an agent's workspace off screen): a tab there, the view unchanged (user, 2026-11-18).
         if !paneless, target == .tab, let parked = context.parkedPane(invocation) {
             if let reason = context.services.viewers.openFile(URL(fileURLWithPath: path), parkedIn: parked, userChose: invocation.origin == .user,
@@ -576,10 +580,6 @@ enum AgentHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.pathNotAbsolute(path))
             }
             guard let url = AgentPaneFileOpen.resolve(path) else { throw ActionFailure(message: MiscHandlerStrings.fileNotFound(path)) }
-            // `cmux open` run from an agent chat: a quote from the file's viewer goes back to that chat.
-            if let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session) {
-                context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
-            }
             if let reason = context.services.viewers.openFile(url, on: nil, from: pane, userChose: invocation.origin == .user, asText: asText) { throw ActionFailure(message: reason) }
             return
         }

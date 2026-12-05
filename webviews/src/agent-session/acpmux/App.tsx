@@ -320,7 +320,6 @@ import { transcriptBackground, type TranscriptBackground } from "./summary/sessi
 import { openSourceFile } from "./session-info/sourcesSectionModel";
 import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
-import { toggleRemoteControl, useRemoteControl } from "./remoteControl";
 import { HybridChip, NewTabHybridChip } from "./hybrid/HybridMounts";
 import { useSessionInfoCloud } from "./hybrid/useSessionInfoCloud";
 import {
@@ -896,6 +895,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
 import { replyElsewhere } from "./homeInboxModel";
@@ -1786,6 +1786,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       .then((value) => {
         const repository = typeof value?.repository === "string" && value.repository ? value.repository : undefined;
         knownGithubRepositories.set(cwd, repository);
+        rememberRepositories([repository]);
         if (current) setGithubRepository(repository);
       })
       .catch(() => {});
@@ -6265,16 +6266,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     t,
   );
-  // Session Info's Remote Control: the App's iPhone host switch (remoteControl.ts), for a chat on this
-  // Mac; none in Quick Chat, for peer or Cloud chats, or when this Mac can't serve phones.
-  const remoteControlState = useRemoteControl();
-  const sessionInfoRemoteControl = useMemo(
-    () =>
-      !quick && sessionInfoLocal && remoteControlState
-        ? { on: remoteControlState.on, set: (on: boolean) => void toggleRemoteControl(on, callNative) }
-        : undefined,
-    [quick, sessionInfoLocal, remoteControlState],
-  );
   // Session Info's cloud controls (RFD 0075): where the chat may run, via chatPlace.set; where the app
   // reports a place they sit in Remote Control's row.
   const sessionInfoCloud = useSessionInfoCloud(snapshot.sessionId, notices.transient);
@@ -6365,7 +6356,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     onSaveEnvironment: undefined,
     // A failed MCP server's Reconnect in Connectors, where acpmux offers it (Claude Code chats).
     onReconnectMcp: snapshot.reconnectsMcp ? reconnectMcp : undefined,
-    remoteControl: sessionInfoRemoteControl,
+    // No Remote Control row: it only repeated Settings > Mobile's iPhone switch for the whole Mac, and the
+    // phone already drives every chat. Leo, 2026-12-01: "so we can just remove it... if we're not doing
+    // that yet we can maybe omit/hide it for now" (its AutoCloud slider is #71141).
     cloud: quick ? undefined : sessionInfoCloud,
     // A Usage row opens that chat, this Mac's or a peer's, beside this one or in the tab showing it.
     onOpenChat: openSenderChat,
@@ -10209,6 +10202,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () =>
       callNative<{ projects?: string[]; repos?: unknown; machine?: boolean }>("project.list").then(async (result) => {
         const projects = listedProjects(result);
+        // Their repositories name themselves in replies (`hq #12`, githubReferences.ts).
+        rememberRepositories(projects.map((project) => project.repo?.github));
         const machine = result?.machine === true;
         // The host lists only its newest folders (AgentPaneOmnibar.maximumEntries), and the page drops a
         // default the list omits (a removed worktree, cmux#51272). A page of this Mac with no folder asks

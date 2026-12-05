@@ -119,6 +119,11 @@ public struct WorkspaceScreen: View {
             // Back), placed by `ToastPlacement`: on a page at the top, under the status bar,
             // where a page has no controls and the keyboard never reaches; in the grid just
             // above its bottom controls.
+            // The open page's own notice (`WorkspacePageNotice`): a terminal's or a chat's connection
+            // line, a send that did not go; under the page's top bar, never in its dock.
+            .overlay(alignment: .top) {
+                if !showsGrid { WorkspacePageNotice(source: source) }
+            }
             .overlay { toast }
             // The Mac created the tab (+ in the grid or the page menu): open it.
             .onChange(of: source.openedTab) { _, id in
@@ -128,7 +133,8 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(.hidden)
-            .background(InteractivePopEnabler())
+            // The back swipe: from the leading edge only, ahead of the page's own drags there.
+            .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
             .onAppear {
@@ -223,50 +229,53 @@ public struct WorkspaceScreen: View {
 
     private var toast: some View {
         let placement = ToastPlacement(screen: showsGrid ? .grid : .page)
-        return ZStack(alignment: showsGrid ? .bottom : .top) {
-            if let title = source.pendingTabTitle {
-                // A tab on its way: the grid keeps its cards until the Mac lists it.
-                HStack(spacing: 8) {
-                    CmuxSpinner().controlSize(.small)
-                    Text(Self.openingText(title))
-                }
-                .font(theme.type.meta.weight(.semibold))
-                .foregroundStyle(theme.colors.label.color)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 40)
-                .glassEffect(.regular, in: .capsule)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.updatesFrequently)
-                .padding(showsGrid ? .bottom : .top, placement.inset)
-                .transition(.opacity)
-            } else if let text = source.toastText {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
-                    Text(text).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(theme.type.meta.weight(.semibold))
-                .foregroundStyle(theme.colors.label.color)
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(minHeight: 40)
-                .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
-                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-                .accessibilityElement(children: .combine)
-                .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
-                    withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { source.clearNotice() }
-                }
-                .padding(.horizontal, 20)
-                .padding(showsGrid ? .bottom : .top, placement.inset)
-                .transition(.opacity.combined(with: .offset(y: showsGrid ? 12 : -12)))
-                .id(text)
+        return ZStack(alignment: showsGrid ? .bottom : .top) { workspaceToast(placement) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
+            .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
+    }
+
+    @ViewBuilder
+    private func workspaceToast(_ placement: ToastPlacement) -> some View {
+        if let title = source.pendingTabTitle {
+            // A tab on its way: the grid keeps its cards until the Mac lists it.
+            HStack(spacing: 8) {
+                CmuxSpinner().controlSize(.small)
+                Text(Self.openingText(title))
             }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label.color)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 40)
+            .glassEffect(.regular, in: .capsule)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+            .padding(showsGrid ? .bottom : .top, placement.inset)
+            .transition(.opacity)
+        } else if let text = source.toastText {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label.color)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 40)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .accessibilityElement(children: .combine)
+            .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
+                withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { source.clearNotice() }
+            }
+            .padding(.horizontal, 20)
+            .padding(showsGrid ? .bottom : .top, placement.inset)
+            .transition(.opacity.combined(with: .offset(y: showsGrid ? 12 : -12)))
+            .id(text)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: showsGrid ? .bottom : .top)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.toastText)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: source.pendingTabTitle)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: showsGrid)
     }
 
     /// "Opening a Claude chat…" for "New Claude Chat".
@@ -298,6 +307,7 @@ public struct WorkspaceScreen: View {
         case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
         case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
         case .screenSharing(let shown): source.showingScreenSharing = shown
+        case .screenSharingTab: source.openScreenSharingTab()
         case nil: break
         }
     }
@@ -330,6 +340,8 @@ public final class WorkspaceDemoDirector {
         case rename(String, Bool)
         /// The Screen Sharing sheet, open or closed.
         case screenSharing(Bool)
+        /// The Screen Sharing tab (the sheet's Open as Tab).
+        case screenSharingTab
     }
 
     public private(set) var command: Command?
@@ -355,50 +367,6 @@ final class SourceHolder {
         let source = make()
         built = source
         return source
-    }
-}
-
-/// SwiftUI disables the navigation controller's back swipes while the bar
-/// is hidden. A workspace hides the bar (TabsKit draws its own chrome, with
-/// the back chevron bottom-leading) but must still swipe back like any
-/// pushed screen: this re-enables the edge pop and, on iOS 26, the
-/// full-width content pop, every time SwiftUI could have reset them (appear
-/// and layout), with a delegate that allows them only when there is
-/// something to pop.
-private struct InteractivePopEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.enable() }
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            enable()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            enable()
-        }
-
-        func enable() {
-            guard let navigation = navigationController else { return }
-            if let pop = navigation.interactivePopGestureRecognizer {
-                pop.isEnabled = true
-                pop.delegate = self
-            }
-            if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer {
-                content.isEnabled = true
-                content.delegate = self
-            }
-        }
-
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard (navigationController?.viewControllers.count ?? 0) > 1 else { return false }
-            // Not from the terminal's key bar (R4-1): its keys scroll and its
-            // joystick drags sideways.
-            let window = view.window
-            return !NavigationPopExclusion.shared.excludes(NavigationPopExclusion.startPoint(of: recognizer, in: window), in: window)
-        }
     }
 }
 
