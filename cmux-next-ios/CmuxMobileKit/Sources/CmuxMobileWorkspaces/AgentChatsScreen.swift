@@ -387,7 +387,7 @@ struct AgentChatsScreen: View {
         content
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .navigationBarOwned(.visible)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
