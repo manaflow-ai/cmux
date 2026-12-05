@@ -220,6 +220,25 @@ import Testing
         #expect(abs(line41 - (v.frame.minY + band.rect.minY)) < 1, "line 41 is at \(line41), the band was at \(v.frame.minY + band.rect.minY)")
     }
 
+    /// The fold is one per message: expanded elsewhere (another pane's band) while this view's rows keep the folded size,
+    /// the copy draws the fold its balloon was sized for (head, band, tail), not 265 lines cut off at its bottom.
+    @Test func aFoldChangedElsewhereKeepsTheCopysFold() async throws {
+        let (r, root) = try await rig()
+        defer { r.stop() }
+        defer { LongTextFold.collapse(root) }
+        let demo = try openThread(r, root: root)
+        await drain(r)
+        LongTextFold.expand(root) // no rebuild in this view
+        let (v, spec) = try rootCopy(demo, root: root)
+        let rows = try lightRows(v)
+        let body = RowDraw.bodyRect(spec)
+        let lh = Fixture.lineHeight, textTop = body.minY + Fixture.bubblePadY
+        let headEnd = textTop + CGFloat(LongTextFold.headLines) * lh
+        let bandEnd = headEnd + LongTextFold.bandHeight
+        #expect(light(rows, headEnd, bandEnd) >= 40, "the copy sized folded draws no band after a fold change elsewhere")
+        #expect(light(rows, bandEnd, bandEnd + lh) >= 40, "the copy sized folded draws no tail after a fold change elsewhere")
+    }
+
     /// The second half of the recording: under the long thread, a short message of mine and three Chief replies
     /// arrive while the transcript sits at its newest row. The newest bubble ends above the message box.
     @Test func theNewestReplyEndsAboveTheMessageBox() async throws {
