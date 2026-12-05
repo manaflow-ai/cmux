@@ -242,6 +242,8 @@ class LandTest(unittest.TestCase):
         self.assertIn("GH013", posts[0]["body"])
         self.assertEqual(out["_branch_calls"], [f"start revert/pr-49052 {self.tip[:7]}",
                                                 "+HEAD:refs/heads/revert/pr-49052"])
+        # the revert unblocks the NIGHTLY: labelled so an App approves it at compile-green
+        self.assertIn(("POST", "repos/o/r/issues/9/labels", {"labels": ["nightly-blocker"]}), api.calls)
 
     def test_teammate_culprit_opens_a_held_pr(self) -> None:
         api = FakeApi(author="lawrencecchen")
