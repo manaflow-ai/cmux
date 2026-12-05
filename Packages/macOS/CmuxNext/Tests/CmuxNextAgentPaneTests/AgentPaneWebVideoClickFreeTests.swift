@@ -258,16 +258,16 @@ struct AgentPaneWebVideoClickFreeTests {
         let held = HeldFetches(body: Self.mp4)
         pane.model.replyLinks.mediaFetcher = held
         let clip = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/\(UUID().uuidString).mp4"
-        async let first = Self.ask(pane, "media.load", ["src": clip, "auto": true])
-        async let second = Self.ask(pane, "media.load", ["src": clip, "auto": true])
+        let first = Task { @MainActor in Self.src(await Self.ask(pane, "media.load", ["src": clip, "auto": true])) }
+        let second = Task { @MainActor in Self.src(await Self.ask(pane, "media.load", ["src": clip, "auto": true])) }
         // The first download is held open while the second ask reaches the host (a second download
         // would start in these turns); a passing run never depends on how many it takes.
         while held.started == 0 { await Task.yield() }
         for _ in 0..<50 { await Task.yield() }
         held.open()
-        let replies = await [first, second]
+        let played = [await first.value, await second.value]
         #expect(held.started == 1)
-        #expect(Self.src(replies[0]) != nil && Self.src(replies[0]) == Self.src(replies[1]), "\(replies)")
+        #expect(played[0] != nil && played[0] == played[1], "\(played)")
     }
 
     @Test func aRecordingOnTheDesktopNamedInAChatIsPlacedWhereItPlays() async throws {
