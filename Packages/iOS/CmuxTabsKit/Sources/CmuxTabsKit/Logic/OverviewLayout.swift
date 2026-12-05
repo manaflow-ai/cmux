@@ -124,6 +124,43 @@ struct OverviewLayout: Equatable, Sendable {
                       width: rect.width * k, height: rect.height * k)
     }
 
+    // MARK: The bars' edges
+
+    /// The top band the grid scrolls under: the status bar and the top row (Back, the title,
+    /// More), down to where the first row starts. The grid's scroll view takes it as a bar
+    /// (`safeAreaBar`), so the system's scroll edge effect softens the cards under it, as
+    /// Safari's overview does; nothing is drawn there and nothing is cut at its edge.
+    var topEdgeBand: CGFloat { pinnedTop }
+    /// The bottom band: the bar ((+), the count, Done) from 12 pt above it to the screen's
+    /// bottom, where the last row stops.
+    var bottomEdgeBand: CGFloat { bottomPadding }
+
+    /// Points over which the live page (the active card on the grid, drawn above the grid)
+    /// fades into a band, as the scroll edge softens the cards drawn in the grid.
+    static let edgeFade: CGFloat = 20
+
+    /// How much of the live page shows at screen `y` with the grid `shown` (0 page, 1 grid):
+    /// all of it on the page; on the grid it fades out over `edgeFade` points into the top band
+    /// (gone under the top row) and into the bottom bar (gone under its controls), so a card
+    /// scrolled under a bar goes soft like its neighbours instead of being cut at a line.
+    func pageAlpha(atY y: CGFloat, shown: Double) -> CGFloat {
+        let s = CGFloat(min(1, max(0, shown)))
+        let topEnd = topEdgeBand, topStart = topEnd - Self.edgeFade
+        let bottomStart = size.height - bottomEdgeBand, bottomEnd = bottomStart + Self.edgeFade
+        let top = y >= topEnd ? 1 : y <= topStart ? 0 : (y - topStart) / Self.edgeFade
+        let bottom = y <= bottomStart ? 1 : y >= bottomEnd ? 0 : (bottomEnd - y) / Self.edgeFade
+        return 1 - s * (1 - min(top, bottom))
+    }
+
+    /// `pageAlpha` as gradient stops down the screen (locations 0...1), for a mask.
+    func pageFadeStops(shown: Double) -> [(location: CGFloat, alpha: CGFloat)] {
+        guard size.height > 0 else { return [(0, 1), (1, 1)] }
+        let topEnd = topEdgeBand, bottomStart = size.height - bottomEdgeBand
+        let ys = [0, topEnd - Self.edgeFade, topEnd, bottomStart, bottomStart + Self.edgeFade, size.height]
+            .map { min(size.height, max(0, $0)) }
+        return ys.map { (location: $0 / size.height, alpha: pageAlpha(atY: $0, shown: shown)) }
+    }
+
     /// Whether the card and its title row are fully on screen between the
     /// top controls and the bottom bar.
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {

@@ -65,8 +65,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
     private var scrollView: ChatTranscriptCollectionView { list.collectionView }
-    /// Workspace chats have no navigation bar to provide a native top edge.
-    private let topShelf = UIView()
+    /// Workspace chats have no navigation bar to provide a native top edge: TabsKit's top bar is
+    /// drawn over the page, and this strip under it shapes the system's edge to the bar
+    /// (`TopBarEdgeShelf`).
+    private let topShelf = TopBarEdgeShelf()
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
     private let topFade = EdgeFadeView(edge: .top)
@@ -317,6 +319,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
+        // Under TabsKit's bar (`.external`) on iOS 27, `topShelf` makes it `.automatic`.
         scrollView.topEdgeEffect.style = .soft
         list.scrollDelegate = self
         // Safari's bottom bar: a tap on the page while the field is being edited ends the
@@ -330,12 +333,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         setContentScrollView(scrollView, for: .top)
 
         if placement == .external {
-            topShelf.isUserInteractionEnabled = false
+            topShelf.scrollView = scrollView
             view.addSubview(topShelf)
-            let topEdge = UIScrollEdgeElementContainerInteraction()
-            topEdge.scrollView = scrollView
-            topEdge.edge = .top
-            topShelf.addInteraction(topEdge)
             if #unavailable(iOS 27) {
                 topFade.isUserInteractionEnabled = false
                 topFade.isAccessibilityElement = false

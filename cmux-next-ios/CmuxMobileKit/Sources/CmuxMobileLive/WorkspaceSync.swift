@@ -43,6 +43,9 @@ public final class WorkspaceSync {
     /// may have: the event stream started again, so output in between was not
     /// heard. Grid cards read the Mac's screen only after this.
     @ObservationIgnored public var onTerminalOutput: (@MainActor (String?) -> Void)?
+    /// cmux on the Mac is still starting: its host holds this line's setup until the daemon answers, and says
+    /// each step (`mac-starting`). The coordinator keeps the list waiting and says so.
+    @ObservationIgnored var onMacStarting: (@MainActor (MacStarting) -> Void)?
     /// The tabs of each surface in `tree`, built on the first output after it changes.
     @ObservationIgnored private var tabsBySurface: [Int: [String]]?
     private var client: DaemonClient?
@@ -518,6 +521,10 @@ public final class WorkspaceSync {
         guard event != .other else { return }
         if case .surfaceOutput(let surface) = event {
             terminalOutput(surface)
+            return
+        }
+        if case .macStarting(let starting) = event {
+            onMacStarting?(starting)
             return
         }
         let entry = QueuedEvent(event: event, sequence: sequence)

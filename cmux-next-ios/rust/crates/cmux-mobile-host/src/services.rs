@@ -607,6 +607,16 @@ async fn daemon(
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
+    // A cold Mac (T16): the app started hostd before its own daemon answered. The channel waits
+    // here, telling the phone each step ("mac-starting"), instead of a refusal for a socket that
+    // is not there yet or a list the restoring daemon holds past the phone's deadline.
+    if config.default_socket.is_some() && session == config.default_session {
+        let mut readiness = crate::daemon_ready::subscribe();
+        crate::daemon_ready::wait_ready(&mut readiness, crate::daemon_ready::STALL, |now| async move {
+            sender.send(Bytes::from(now.event_line())).await.is_ok()
+        })
+        .await?;
+    }
     splice(
         &path,
         session,
@@ -728,6 +738,7 @@ async fn splice(
             let verdict = owned_check(cache, &line, verdict);
             match verdict {
                 Verdict::Refuse(answer) => {
+                    crate::creation_log::log_refused(&line, answer.as_bytes());
                     if ready_tx.send(Verdict::Refuse(answer)).await.is_err() {
                         return;
                     }
@@ -737,7 +748,12 @@ async fn splice(
                     // Forward it in order after earlier mutations, then let the
                     // daemon own its requested timeout while later commands run.
                     // Its response keeps the original ID and needs no cache invalidation.
-                    if is_terminal_wait(&line) {
+                    // A terminal view request (attach, size claim, lease refresh,
+                    // liveness ping) goes the same way: its answer rides behind the
+                    // terminal's own output, and on a slow link waiting for it held
+                    // every later lease refresh here until the daemon's 8 s lease ran
+                    // out and the Mac pane flipped back to its own grid (T12).
+                    if is_terminal_wait(&line) || is_terminal_view_request(&line) {
                         if ready_tx.send(Verdict::Rewrite(line)).await.is_err() {
                             return;
                         }
@@ -756,6 +772,7 @@ async fn splice(
                     // Only this worker waits. Terminal sends, daemon replies,
                     // close handling and size release remain live on their tasks.
                     if !matches!(tokio::time::timeout(SIDE_COMPLETION_WAIT, completion).await, Ok(Ok(()))) {
+                        side_completion.expired();
                         return;
                     }
                 }
@@ -777,6 +794,7 @@ async fn splice(
                     match ready {
                         Verdict::Rewrite(mut line) => {
                             if let Some(answer) = daemon_exposure_refusal(&line, request_exposure.as_ref()) {
+                                crate::creation_log::log_refused(&line, &answer);
                                 if refusals.send(answer).await.is_err() { return; }
                                 continue;
                             }
@@ -821,12 +839,17 @@ async fn splice(
                     continue;
                 }
                 if let Some(answer) = daemon_exposure_refusal(&line, request_exposure.as_ref()) {
+                    crate::creation_log::log_refused(&line, &answer);
                     if refusals.send(answer).await.is_err() {
                         return;
                     }
                     continue;
                 }
                 let (verdict, canonical) = policy.evaluate(&line);
+                // Every request hostd refuses itself is logged with its reason.
+                if let Verdict::Refuse(answer) = &verdict {
+                    crate::creation_log::log_refused(&line, answer.as_bytes());
+                }
                 if let Some(canonical) = canonical {
                     line = canonical;
                 }
@@ -864,6 +887,7 @@ async fn splice(
                     let request = checked.unwrap().clone();
                     if side_tx.try_send((request, verdict)).is_err() {
                         let mut answer = side_busy(&line).into_bytes();
+                        crate::creation_log::log_refused(&line, &answer);
                         answer.push(b'\n');
                         if refusals.send(answer).await.is_err() {
                             return;
@@ -1006,6 +1030,23 @@ fn is_terminal_wait(line: &[u8]) -> bool {
     serde_json::from_slice::<Value>(line)
         .ok()
         .is_some_and(|request| request.get("cmd").and_then(Value::as_str) == Some("wait-for"))
+}
+
+/// The requests a phone's terminal view sends on its attach channel: the attach,
+/// its size claim and lease refresh (`resize-surface`), the release, the activity
+/// note and the liveness `ping`. None changes a workspace, group or layout the
+/// ownership cache holds, and none is a barrier for a later request: the side
+/// worker forwards each in order and goes on without waiting for its answer.
+/// The answer still reaches the phone, after the output already on its way.
+fn is_terminal_view_request(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line).ok().is_some_and(|request| {
+        matches!(
+            request.get("cmd").and_then(Value::as_str),
+            Some(
+                "attach-surface" | "resize-surface" | "release-surface-size" | "note-size-activity" | "ping"
+            )
+        )
+    })
 }
 
 /// Reads do not dirty the cached state. Unknown operations conservatively do.

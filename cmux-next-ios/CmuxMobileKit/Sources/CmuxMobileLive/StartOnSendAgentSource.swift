@@ -190,6 +190,14 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             running?.cancel()
             running = nil
             giveBack(AgentStartCopy.stopped)
+        case .setHarness:
+            // Only before the start: once it runs, the chat's agent is the one it started (the
+            // composer opens a new chat on another).
+            guard phase == .idle else {
+                emit(.clientError(AgentStartCopy.busy(summary.agentName)))
+                return
+            }
+            picker?.pick(intent)
         case .setModel, .setMode, .setConfigOption:
             // Before the start: the first message runs with it. While it starts: the started chat
             // gets it after its first messages.
