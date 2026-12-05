@@ -8,6 +8,7 @@ import {
   cloudV2Agent,
   cloudV2Meta,
   cloudV2ModelId,
+  cloudV2OwnModels,
   cloudV2PickerEntries,
   cloudV2StartHeld,
   cloudV2StartPush,
@@ -71,7 +72,7 @@ test("the model chip names the model, not the bridge's `<agent>/<model>` id", ()
 });
 
 test("the model picker never lists the bridge as an agent: a new chat hides it, a v2 chat shows its agent's name", () => {
-  const entries = [
+  const entries: { id: string; name: string; mark?: string }[] = [
     { id: "claude", name: "Claude Code" },
     { id: "codex", name: "Codex" },
     { id: CLOUD_V2_HARNESS, name: "Cloud v2" },
@@ -80,21 +81,61 @@ test("the model picker never lists the bridge as an agent: a new chat hides it, 
   const name = (agent: string) => names[agent];
   expect(cloudV2PickerEntries(entries, { harness: "claude" }, name).map((e) => e.id)).toEqual(["claude", "codex"]);
   expect(cloudV2PickerEntries(entries, undefined, name).map((e) => e.id)).toEqual(["claude", "codex"]);
+  // The entry's mark is the agent's: its rail tab and the account's corner never draw the bridge's "CV".
   expect(cloudV2PickerEntries(entries, { harness: CLOUD_V2_HARNESS, model: "codex/default" }, name)).toEqual([
-    { id: CLOUD_V2_HARNESS, name: "Codex" },
+    { id: CLOUD_V2_HARNESS, name: "Codex", mark: "codex" },
   ]);
   // An entry with a family takes the agent's, so the picker draws the agent's mark.
   expect(
     cloudV2PickerEntries(
-      [{ id: CLOUD_V2_HARNESS, name: "Cloud v2", family: CLOUD_V2_HARNESS }],
+      [
+        { id: CLOUD_V2_HARNESS, name: "Cloud v2", family: CLOUD_V2_HARNESS } as {
+          id: string;
+          name: string;
+          family: string;
+          mark?: string;
+        },
+      ],
       { harness: CLOUD_V2_HARNESS, model: "claude/claude-opus-5-5" },
       name,
     ),
-  ).toEqual([{ id: CLOUD_V2_HARNESS, name: "Claude Code", family: "claude" }]);
-  // An agent the page cannot name keeps the entry's own name.
+  ).toEqual([{ id: CLOUD_V2_HARNESS, name: "Claude Code", family: "claude", mark: "claude" }]);
+  // A chat that has said no model yet: the agent it last showed, if the caller knows one.
+  expect(cloudV2PickerEntries(entries, { harness: CLOUD_V2_HARNESS }, name, "claude")).toEqual([
+    { id: CLOUD_V2_HARNESS, name: "Claude Code", mark: "claude" },
+  ]);
+  // No agent known: the caller's word for the place, else the entry's own name.
+  expect(
+    cloudV2PickerEntries(entries, { harness: CLOUD_V2_HARNESS }, (agent) => (agent ? names[agent] : "Cloud")),
+  ).toEqual([{ id: CLOUD_V2_HARNESS, name: "Cloud" }]);
   expect(cloudV2PickerEntries(entries, { harness: CLOUD_V2_HARNESS }, name)).toEqual([
     { id: CLOUD_V2_HARNESS, name: "Cloud v2" },
   ]);
+});
+
+// The person's screenshot (2026-12-05): a running Claude chat on Cloud v2 listed "Codex default" among its models.
+test("a v2 chat's picker lists its own agent's models only", () => {
+  const listed = [
+    { id: "claude/claude-opus-5-5", name: "Opus 5.5" },
+    { id: "claude/claude-fable-5-2", name: "Fable 5.2" },
+    { id: "codex/default", name: "Codex default" },
+  ];
+  expect(cloudV2OwnModels(listed, "claude").map((model) => model.id)).toEqual([
+    "claude/claude-opus-5-5",
+    "claude/claude-fable-5-2",
+  ]);
+  expect(cloudV2OwnModels(listed, "codex").map((model) => model.id)).toEqual(["codex/default"]);
+  // No agent known, or a list of bare ids (a configured list): as given.
+  expect(cloudV2OwnModels(listed, undefined)).toBe(listed);
+  const bare = [{ id: "opus" }, { id: "sonnet" }];
+  expect(cloudV2OwnModels(bare, "claude")).toBe(bare);
+  // The entry a v2 chat's picker lists carries only those.
+  const [entry] = cloudV2PickerEntries(
+    [{ id: CLOUD_V2_HARNESS, name: "Cloud v2", models: listed }],
+    { harness: CLOUD_V2_HARNESS, model: "claude/claude-opus-5-5" },
+    () => "Claude Code",
+  );
+  expect(entry?.models.map((model) => model.id)).toEqual(["claude/claude-opus-5-5", "claude/claude-fable-5-2"]);
 });
 
 test("with Cloud v2 off the picker's entries are the ones given", () => {
