@@ -369,10 +369,14 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's x86_64 Linux build
     needs: [plan, build-x86_64]
-    # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
-    concurrency:
-      group: cmux-machine-channel-point-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
-      cancel-in-progress: false
+    # NO_RUN_CANCEL: no job-level group per ref. GitHub keeps one pending job per group and cancels the one a newer
+    # push replaces, and a job cancelled that way cancels its whole run: a point waiting behind another run's point (or
+    # for a runner) took the run's aarch64 build with it, mid-compile, so on a busy branch no run reached the channel
+    # (seen 2026-12-05: an aarch64 build was cancelled seconds after its run's pending point-x86_64 was replaced).
+    # Concurrent writers are safe without it: cmux-machine-channel-point.sh replaces the channel only over the exact
+    # bytes it read (--replace-sha256; a lost race reads again) and only forward (web-ota-pointer.py newer), so a
+    # writer in another workflow or group cannot be overwritten either.
+    # Detector: tests/test_cmux_machine_channel_no_run_cancel.py.
     # This run's build (NO_SELF_WAITER), the merged PR head's (PR_HEAD_FAST_LANE) or the twin's; a pull request run points nothing.
     if: ${{ !cancelled() && github.event_name == 'push' && (needs.build-x86_64.result == 'success' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '') }}
     # A pool runner, never Freestyle: `cmux-has-netem` is on every pool VM and on no fsr-* VM (docs/ci/cmux-next-workflow-notes.md
@@ -479,10 +483,7 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's Linux builds
     needs: [plan, build-x86_64, build-aarch64, point-x86_64]
-    # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
-    concurrency:
-      group: cmux-machine-channel-point-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
-      cancel-in-progress: false
+    # No group per ref (NO_RUN_CANCEL, see point-x86_64): the point script's compare-and-swap keeps writers apart.
     if: ${{ !cancelled() && github.event_name == 'push' && ((needs.build-x86_64.result == 'success' && needs.build-aarch64.result == 'success') || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}  # a pool runner, as point-x86_64
     timeout-minutes: 10
