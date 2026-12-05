@@ -5,7 +5,7 @@ use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{Key, open};
+use crate::{Key, open, open_with_partners};
 
 const PAYLOAD: &[u8] = br#"{"schema":1,"purpose":"cmux-test","seq":1}"#;
 
@@ -85,48 +85,50 @@ impl Signer {
 #[test]
 fn a_hybrid_file_opens_with_both_signatures_checked() {
     let signer = Signer::new();
-    register([signer.partner(true)]);
-    assert_eq!(open(&signer.hybrid(), &signer.trust()).unwrap(), PAYLOAD);
+    let partners = vec![signer.partner(true)];
+    assert_eq!(open_with_partners(&signer.hybrid(), &signer.trust(), &partners).unwrap(), PAYLOAD);
 }
 
 #[test]
 fn a_required_partner_refuses_a_file_with_the_ml_dsa_signature_stripped() {
     let signer = Signer::new();
-    register([signer.partner(true)]);
-    let refused = open(&signer.classical_only(), &signer.trust()).unwrap_err();
+    let partners = vec![signer.partner(true)];
+    let refused =
+        open_with_partners(&signer.classical_only(), &signer.trust(), &partners).unwrap_err();
     assert!(refused.contains("ML-DSA-87"), "{refused}");
 }
 
 #[test]
 fn a_bad_ml_dsa_signature_refuses_even_when_ed25519_checks() {
     let signer = Signer::new();
-    register([signer.partner(false)]);
+    let partners = vec![signer.partner(false)];
     let mut sig = signer.pq_sig(PAYLOAD);
     sig[100] ^= 1;
     let body = signer.envelope(vec![signer.classical_entry(PAYLOAD), signer.pq_entry(&sig)]);
-    let refused = open(&body, &signer.trust()).unwrap_err();
+    let refused = open_with_partners(&body, &signer.trust(), &partners).unwrap_err();
     assert!(refused.contains("does not check"), "{refused}");
 }
 
 #[test]
 fn an_ml_dsa_signature_over_other_bytes_refuses() {
     let signer = Signer::new();
-    register([signer.partner(false)]);
+    let partners = vec![signer.partner(false)];
     let body = signer
         .envelope(vec![signer.classical_entry(PAYLOAD), signer.pq_entry(&signer.pq_sig(b"other"))]);
-    assert!(open(&body, &signer.trust()).is_err());
+    assert!(open_with_partners(&body, &signer.trust(), &partners).is_err());
 }
 
 #[test]
 fn the_ratchet_arms_on_the_first_hybrid_file_and_never_lets_go() {
     let signer = Signer::new();
-    register([signer.partner(false)]);
+    let partners = vec![signer.partner(false)];
     // Before any hybrid file: the transition still takes the ed25519-only file.
-    assert!(open(&signer.classical_only(), &signer.trust()).is_ok());
+    assert!(open_with_partners(&signer.classical_only(), &signer.trust(), &partners).is_ok());
     assert!(!ratchet_armed(&signer.classical_id()));
-    assert!(open(&signer.hybrid(), &signer.trust()).is_ok());
+    assert!(open_with_partners(&signer.hybrid(), &signer.trust(), &partners).is_ok());
     assert!(ratchet_armed(&signer.classical_id()));
-    let refused = open(&signer.classical_only(), &signer.trust()).unwrap_err();
+    let refused =
+        open_with_partners(&signer.classical_only(), &signer.trust(), &partners).unwrap_err();
     assert!(refused.contains("signed with ML-DSA-87 before"), "{refused}");
 }
 
@@ -141,9 +143,9 @@ fn a_key_with_no_partner_opens_as_before() {
 #[test]
 fn an_ml_dsa_signature_alone_never_opens_a_file() {
     let signer = Signer::new();
-    register([signer.partner(true)]);
+    let partners = vec![signer.partner(true)];
     let body = signer.envelope(vec![signer.pq_entry(&signer.pq_sig(PAYLOAD))]);
-    assert!(open(&body, &signer.trust()).is_err());
+    assert!(open_with_partners(&body, &signer.trust(), &partners).is_err());
 }
 
 #[test]
@@ -178,9 +180,9 @@ fn a_partner_under_the_wrong_id_is_not_trusted() {
     let signer = Signer::new();
     let mut partner = signer.partner(true);
     partner.id = "0000000000000000".to_owned();
-    register([partner]);
+    let partners = vec![partner];
     // The bad row was dropped, so the key has no partner and the classical file opens.
-    assert!(open(&signer.classical_only(), &signer.trust()).is_ok());
+    assert!(open_with_partners(&signer.classical_only(), &signer.trust(), &partners).is_ok());
 }
 
 #[test]
@@ -198,15 +200,37 @@ fn a_keys_file_names_its_partners() {
 
 #[test]
 fn the_ratchet_file_keeps_its_keys_across_runs() {
+    // Its own Ratchet, not the process one: other tests arm that one while this runs.
     let dir = std::env::temp_dir().join(format!("cmux-pq-ratchet-{}", std::process::id()));
     let path = dir.join("ratchet.json");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&path, r#"{"schema":1,"armed":["feedfacecafebeef"]}"#).unwrap();
-    persist_ratchet_at(path.clone());
-    assert!(ratchet_armed("feedfacecafebeef"));
+    let mut ratchet = Ratchet::default();
+    ratchet.load(path.clone());
+    assert!(ratchet.armed("feedfacecafebeef"));
+    ratchet.arm("0123456789abcdef");
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("feedfacecafebeef"));
+    assert!(text.contains("feedfacecafebeef") && text.contains("0123456789abcdef"), "{text}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_partner_passed_for_one_call_does_not_hold_for_the_next() {
+    let signer = Signer::new();
+    let partners = vec![signer.partner(true)];
+    assert!(open_with_partners(&signer.classical_only(), &signer.trust(), &partners).is_err());
+    assert!(open(&signer.classical_only(), &signer.trust()).is_ok());
+}
+
+#[test]
+fn an_ml_dsa_entry_without_its_alg_is_refused() {
+    let signer = Signer::new();
+    let partners = vec![signer.partner(false)];
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let entry =
+        json!({"key_id": key_id(&signer.pq_raw()), "sig": b64.encode(signer.pq_sig(PAYLOAD))});
+    let body = signer.envelope(vec![signer.classical_entry(PAYLOAD), entry]);
+    assert!(open_with_partners(&body, &signer.trust(), &partners).is_err());
 }
 
 #[test]

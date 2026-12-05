@@ -266,8 +266,6 @@ def sign(args):
     payload = open(args.payload, "rb").read()
     json.loads(payload)
     signed = [signature_of(payload, args.key, keys, args.keys)]
-    partners = load_partners(args.keys)
-    pq_signed = pq_signatures(payload, args, partners, [k for k, _ in signed])
     for pem in args.extra_key or []:
         try:
             key_id, sig = signature_of(payload, pem, keys, args.keys)
@@ -276,6 +274,7 @@ def sign(args):
             continue
         if key_id not in [k for k, _ in signed]:
             signed.append((key_id, sig))
+    pq_signed = pq_signatures(payload, args, load_partners(args.keys), [k for k, _ in signed])
     envelope = {"schema": SCHEMA, "payload": base64.b64encode(payload).decode(),
                 "signatures": [{"key_id": k, "sig": base64.b64encode(sig).decode()} for k, sig in signed]
                 + [{"key_id": k, "alg": ML_DSA_87, "sig": base64.b64encode(sig).decode()} for k, sig in pq_signed]}
@@ -294,48 +293,51 @@ def is_openssl_with_ml_dsa(version):
 
 
 def pq_signatures(payload, args, partners, classical_ids):
-    """[(ML-DSA-87 key id, signature)] of `payload` by the --pq-key (or $CMUX_PQ_SIGNING_KEY) when the keys
-    file names it as the partner of a key that signed. Once the keys file names a partner, every signer must
-    sign with it, required or not: one key signs several kinds of file, and a reader whose ratchet a hybrid
-    file armed refuses that key's classical-only files of every kind. A key the file does not name is skipped
-    with a warning (its public half has not shipped)."""
-    wanted = {cid: partners[cid] for cid in classical_ids if cid in partners}
-    pem_text = None
-    if args.pq_key:
-        pem_text = open(args.pq_key).read()
-    elif os.environ.get("CMUX_PQ_SIGNING_KEY", "").strip():
-        pem_text = os.environ["CMUX_PQ_SIGNING_KEY"]
-    required = [pq_id for pq_id, _, _ in wanted.values()]
-    if pem_text is None:
-        if required:
-            fail(f"the keys file names the ML-DSA-87 partner {', '.join(required)}, and no ML-DSA-87 key was given "
-                 "(--pq-key or CMUX_PQ_SIGNING_KEY): readers whose ratchet armed would refuse a classical-only file")
+    """[(ML-DSA-87 key id, signature)] of `payload` by each --pq-key (and $CMUX_PQ_SIGNING_KEY, PEM text) that the
+    keys file names as the partner of a key that signed (--key and every --extra-key). Once the keys file names a
+    partner, every signer must sign with it, required or not: one key signs several kinds of file, and a reader
+    whose ratchet a hybrid file armed refuses that key's classical-only files of every kind. A key the file does
+    not name is skipped with a warning (its public half has not shipped)."""
+    wanted = {partners[cid][0]: partners[cid][1] for cid in classical_ids if cid in partners}
+    pems = [open(path).read() for path in args.pq_key or []]
+    if os.environ.get("CMUX_PQ_SIGNING_KEY", "").strip():
+        pems.append(os.environ["CMUX_PQ_SIGNING_KEY"])
+    if not pems and not wanted:
         return []
-    binary, version = openssl_binary()
-    if not is_openssl_with_ml_dsa(version):
-        fail(f"ML-DSA-87 signing needs OpenSSL 3.5 or newer; {binary} is {version}")
+    signed = {}
+    if pems:
+        binary, version = openssl_binary()
+        if not is_openssl_with_ml_dsa(version):
+            fail(f"ML-DSA-87 signing needs OpenSSL 3.5 or newer; {binary} is {version}")
     with tempfile.TemporaryDirectory() as tmp:
-        pem = os.path.join(tmp, "pq.pem")
-        fd = os.open(pem, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(pem_text)
-        ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
-        if not ok or not der.startswith(ML_DSA_87_SPKI_PREFIX) or len(der) != len(ML_DSA_87_SPKI_PREFIX) + ML_DSA_87_KEY_LEN:
-            fail(f"the ML-DSA-87 signing key is not an ML-DSA-87 private key {binary} ({version}) can read")
-        raw = der[len(ML_DSA_87_SPKI_PREFIX):]
-        pq_id = hashlib.sha256(raw).hexdigest()[:16]
-        if not any(pid == pq_id and key == raw for pid, key, _ in wanted.values()):
-            if required:
-                fail(f"the ML-DSA-87 signing key {pq_id} is not the required partner {', '.join(required)}")
-            print(f"::warning::web-ota-pointer: ML-DSA-87 signing key {pq_id} skipped: the keys file does not name "
-                  "it as a signing key's partner", file=sys.stderr)
-            return []
         data = os.path.join(tmp, "payload")
         open(data, "wb").write(payload)
-        ok, sig = openssl("pkeyutl", "-sign", "-inkey", pem, "-rawin", "-in", data)
-    if not ok or len(sig) != ML_DSA_87_SIG_LEN:
-        fail("openssl could not sign the payload with ML-DSA-87")
-    return [(pq_id, sig)]
+        for index, pem_text in enumerate(pems):
+            pem = os.path.join(tmp, f"pq{index}.pem")
+            fd = os.open(pem, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                handle.write(pem_text)
+            ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
+            if not ok or not der.startswith(ML_DSA_87_SPKI_PREFIX) or len(der) != len(ML_DSA_87_SPKI_PREFIX) + ML_DSA_87_KEY_LEN:
+                binary, version = openssl_binary()
+                fail(f"an ML-DSA-87 signing key is not an ML-DSA-87 private key {binary} ({version}) can read")
+            raw = der[len(ML_DSA_87_SPKI_PREFIX):]
+            pq_id = hashlib.sha256(raw).hexdigest()[:16]
+            if wanted.get(pq_id) != raw:
+                print(f"::warning::web-ota-pointer: ML-DSA-87 signing key {pq_id} skipped: the keys file does not name "
+                      "it as a signing key's partner", file=sys.stderr)
+                continue
+            if pq_id in signed:
+                continue
+            ok, sig = openssl("pkeyutl", "-sign", "-inkey", pem, "-rawin", "-in", data)
+            if not ok or len(sig) != ML_DSA_87_SIG_LEN:
+                fail("openssl could not sign the payload with ML-DSA-87")
+            signed[pq_id] = sig
+    missing = sorted(set(wanted) - set(signed))
+    if missing:
+        fail(f"the keys file names the ML-DSA-87 partner {', '.join(missing)}, and no ML-DSA-87 key for it was given "
+             "(--pq-key or CMUX_PQ_SIGNING_KEY): readers whose ratchet armed would refuse a classical-only file")
+    return list(signed.items())
 
 
 def pq_check(tmp, data, payload_path, classical_id, partners, signatures):
@@ -607,7 +609,8 @@ def main(argv):
     for name in ("--payload", "--key", "--keys", "--out"):
         s.add_argument(name, required=True)
     s.add_argument("--extra-key", action="append", help="also sign with this key when KEYS lists it (rotation)")
-    s.add_argument("--pq-key", help="the ML-DSA-87 partner's private key (else $CMUX_PQ_SIGNING_KEY, PEM text)")
+    s.add_argument("--pq-key", action="append",
+                   help="an ML-DSA-87 partner's private key (repeatable; $CMUX_PQ_SIGNING_KEY, PEM text, adds one)")
     v = sub.add_parser("verify")
     v.add_argument("--pointer", required=True)
     v.add_argument("--keys", required=True)
@@ -661,7 +664,9 @@ def run(args):
         if not args.current or not os.path.exists(args.current):
             return 0
         try:
-            current = verified_payload(args.current, keys, new["channel"], purpose, check_expiry=False)
+            # The published file is read on its ed25519 signature alone: it may predate the ML-DSA-87 partner,
+            # and a refusal here would skip the ordering check instead of keeping it.
+            current = verified_payload(args.current, keys, new["channel"], purpose, check_expiry=False, partners={})
         except Refused as error:
             # A pointer no trusted key covers (a rotated key, a broken upload) is replaced.
             print(f"replacing the published pointer: {error}", file=sys.stderr)
@@ -721,8 +726,9 @@ def run(args):
                   file=sys.stderr)
     elif args.command == "sequence":
         try:
+            # The published file, on its ed25519 signature alone (as `newer` reads the current file).
             value = verified_payload(args.pointer, load_keys(args.keys), args.channel, LINUX_RELEASE,
-                                     check_expiry=False)
+                                     check_expiry=False, partners={})
             print(release_sequence(value))
         except (Refused, OSError) as error:
             print(f"no current sequence: {error}", file=sys.stderr)
@@ -731,7 +737,7 @@ def run(args):
         keys = load_keys(args.keys)
         new = verified_payload(args.pointer, keys)
         purpose = new.get("purpose")
-        current = verified_payload(args.current, keys, purpose=purpose, check_expiry=False)
+        current = verified_payload(args.current, keys, purpose=purpose, check_expiry=False, partners={})
         # A Linux release file's sequence and the version that carries it are the signing run's too.
         skip = SIGNING_TIME_FIELDS + (LINUX_RELEASE_SIGNING_FIELDS if purpose == LINUX_RELEASE else ())
         if args.same_tree:

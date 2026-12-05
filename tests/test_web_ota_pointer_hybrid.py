@@ -151,6 +151,57 @@ class HybridSignTest(unittest.TestCase):
         verify = self.script("verify", "--pointer", str(out), "--keys", str(keys))
         self.assertEqual(verify.returncode, 0, verify.stderr)
 
+    def test_newer_still_orders_against_a_classical_published_file(self) -> None:
+        # The published file predates the partner; once the partner is required it must still be compared.
+        old_payload = {"schema": 1, "channel": "every-merge", "key": "a" * 64, "archive": f"web-bundles-{'b' * 64}.tar.gz",
+                       "sha256": "b" * 64, "size": 42, "outputs": "c" * 64, "abi": 2, "commit": "2" * 40,
+                       "committed_at": 1_760_000_100, "published_at": 1_760_000_160}
+        self.payload.write_text(json.dumps(old_payload))
+        result, published = self.sign(self.keys(required=None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        current = self.tmp / "current.json"
+        published.rename(current)
+        older = {**old_payload, "commit": "1" * 40, "committed_at": 1_760_000_000, "published_at": 1_760_000_060}
+        self.payload.write_text(json.dumps(older))
+        keys = self.keys(required=True)
+        result, new = self.sign(keys, "--pq-key", str(self.pq))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        newer = self.script("newer", "--pointer", str(new), "--keys", str(keys), "--current", str(current))
+        self.assertNotEqual(newer.returncode, 0, newer.stderr)
+        self.assertNotIn("replacing the published pointer", newer.stderr)
+
+    def test_an_extra_keys_partner_signs_too(self) -> None:
+        extra = self.tmp / "ed2.pem"
+        extra_pq = self.tmp / "pq2.pem"
+        self.run_openssl("genpkey", "-algorithm", "ed25519", "-out", str(extra))
+        self.run_openssl("genpkey", "-algorithm", "ML-DSA-87", "-out", str(extra_pq))
+        ed2 = self.run_openssl("pkey", "-in", str(extra), "-pubout", "-outform", "DER")[len(ED25519_SPKI_PREFIX):]
+        pq2 = self.run_openssl("pkey", "-in", str(extra_pq), "-pubout", "-outform", "DER")[-2592:]
+        ed2_id, pq2_id = hashlib.sha256(ed2).hexdigest()[:16], hashlib.sha256(pq2).hexdigest()[:16]
+        keys = json.loads(self.keys(required=True).read_text())
+        keys["keys"].append({"id": ed2_id, "ed25519": base64.b64encode(ed2).decode(),
+                             "ml_dsa_87": {"id": pq2_id, "key": base64.b64encode(pq2).decode(), "required": True}})
+        path = self.tmp / "keys-two.json"
+        path.write_text(json.dumps(keys))
+        result, out = self.sign(path, "--extra-key", str(extra), "--pq-key", str(self.pq), "--pq-key", str(extra_pq))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ids = {s["key_id"] for s in json.loads(out.read_text())["signatures"]}
+        self.assertEqual(ids, {self.ed_id, self.pq_id, ed2_id, pq2_id})
+        # Without the extra key's partner key, nothing is signed.
+        result, out = self.sign(path, "--extra-key", str(extra), "--pq-key", str(self.pq))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(pq2_id, result.stderr)
+
+    def test_an_ml_dsa_entry_without_its_alg_is_refused(self) -> None:
+        keys = self.keys(required=False)
+        result, out = self.sign(keys, "--pq-key", str(self.pq))
+        envelope = json.loads(out.read_text())
+        for entry in envelope["signatures"]:
+            entry.pop("alg", None)
+        out.write_text(json.dumps(envelope))
+        verify = self.script("verify", "--pointer", str(out), "--keys", str(keys))
+        self.assertNotEqual(verify.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

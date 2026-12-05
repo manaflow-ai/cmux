@@ -48,6 +48,16 @@ struct Signature {
 /// The exact payload bytes of the envelope `body` when a `keys` signature covers them; else
 /// why not.
 pub fn open(body: &[u8], keys: &[Key]) -> Result<Vec<u8>, String> {
+    open_with_partners(body, keys, &[])
+}
+
+/// [`open`], with the ML-DSA-87 partners of this call's keys file (`hybrid::partners_from_json`)
+/// beside the compiled [`hybrid::PARTNERS`]; they hold for this call only.
+pub fn open_with_partners(
+    body: &[u8],
+    keys: &[Key],
+    partners: &[hybrid::Partner],
+) -> Result<Vec<u8>, String> {
     let envelope: Envelope =
         serde_json::from_slice(body).map_err(|_| "the channel file is not an envelope")?;
     if envelope.schema != SCHEMA {
@@ -81,7 +91,7 @@ pub fn open(body: &[u8], keys: &[Key]) -> Result<Vec<u8>, String> {
         if UnparsedPublicKey::new(&ED25519, key).verify(&payload, sig).is_err() {
             continue;
         }
-        match hybrid::check(id, &payload, &entries) {
+        match hybrid::check(id, &payload, &entries, partners) {
             Ok(()) => return Ok(payload),
             Err(why) => refusal = Some(why),
         }

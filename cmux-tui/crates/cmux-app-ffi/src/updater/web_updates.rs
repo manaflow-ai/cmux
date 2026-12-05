@@ -288,9 +288,11 @@ pub fn open_envelope(envelope: &str, keys: &str, ratchet: Option<PathBuf>) -> Re
     if let Some(path) = ratchet {
         ratchet_once(path);
     }
-    cmux_signed_envelope::hybrid::register(cmux_signed_envelope::hybrid::partners_from_json(keys));
+    let partners = cmux_signed_envelope::hybrid::partners_from_json(keys);
     let trusted = cmux_signed_envelope::keys_from_json(keys);
-    cmux_signed_envelope::open(envelope.as_bytes(), &trusted).map(|_| ()).map_err(Refusal::Unsigned)
+    cmux_signed_envelope::open_with_partners(envelope.as_bytes(), &trusted, &partners)
+        .map(|_| ())
+        .map_err(Refusal::Unsigned)
 }
 
 fn ratchet_once(path: PathBuf) {

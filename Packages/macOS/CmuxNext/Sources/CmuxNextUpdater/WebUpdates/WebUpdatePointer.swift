@@ -170,7 +170,9 @@ nonisolated public struct WebUpdateKeys: Sendable {
         let url = Bundle.module.url(forResource: "web-update-keys", withExtension: "json")
         // Beside the web update store (WebUpdateStore.standard), per app identity: a dev build's
         // ratchet never touches nightly's.
-        let ratchet = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        // Only inside an app bundle: a test host keeps the ratchet in memory, never in a real support folder.
+        let inApp = Bundle.main.bundleURL.pathExtension == "app"
+        let ratchet = !inApp ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appending(path: Bundle.main.bundleIdentifier ?? "cmux-next", directoryHint: .isDirectory)
             .appending(path: "web-updates/pq-ratchet.json", directoryHint: .notDirectory)
         return WebUpdateKeys(json: url.flatMap { try? Data(contentsOf: $0) } ?? Data(), ratchet: ratchet)

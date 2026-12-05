@@ -12,7 +12,9 @@
 //! file with the ed25519 one, so old apps and hosts keep updating. A reader built with this file
 //! pairs each trusted ed25519 key with its ML-DSA-87 partner ([`Partner`], [`PARTNERS`]):
 //!
-//! - A partner's signature that is present must check. A bad one refuses the file even when the
+//! - Partners are the compiled [`PARTNERS`] plus the ones the caller passes for this one file
+//!   ([`crate::open_with_partners`], from its keys file); nothing a call passes outlives the call.
+//! - A partner's signature that is present must check (and say `"alg": "ml-dsa-87"`). A bad one refuses the file even when the
 //!   ed25519 signature is good: a file is never opened on its classical half while its
 //!   post-quantum half fails.
 //! - A partner marked `required` (CI signs every file of that key with both) refuses a file that
@@ -76,11 +78,11 @@ pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
         && UnparsedPublicKey::new(&ML_DSA_87, key).verify(message, signature).is_ok()
 }
 
-/// [`PARTNERS`] and any [`register`]ed partners, decoded. A row whose key is not 2592 bytes or
-/// whose id is not its [`key_id`] is left out, so no key is trusted under another key's id.
+/// [`PARTNERS`], decoded. A row whose key is not 2592 bytes or whose id is not its [`key_id`] is
+/// left out, so no key is trusted under another key's id.
 pub fn partners() -> Vec<Partner> {
     let b64 = base64::engine::general_purpose::STANDARD;
-    let mut out: Vec<Partner> = PARTNERS
+    PARTNERS
         .iter()
         .filter_map(|(classical_id, id, key, required)| {
             let key = b64.decode(key).ok()?;
@@ -91,26 +93,7 @@ pub fn partners() -> Vec<Partner> {
                 required: *required,
             })
         })
-        .collect();
-    out.extend(registered().lock().map(|list| list.clone()).unwrap_or_default());
-    out
-}
-
-/// Adds partners at run time: a keys file's `ml_dsa_87` entries ([`partners_from_json`]) and tests.
-/// A partner whose key or id does not check is dropped.
-pub fn register(partners: impl IntoIterator<Item = Partner>) {
-    let Ok(mut list) = registered().lock() else { return };
-    for partner in partners {
-        let valid = partner.key.len() == PUBLIC_KEY_LEN && key_id(&partner.key) == partner.id;
-        if valid && !list.contains(&partner) {
-            list.push(partner);
-        }
-    }
-}
-
-fn registered() -> &'static Mutex<Vec<Partner>> {
-    static LIST: OnceLock<Mutex<Vec<Partner>>> = OnceLock::new();
-    LIST.get_or_init(|| Mutex::new(Vec::new()))
+        .collect()
 }
 
 /// The partners a keys file names: `{"keys": [{"id": "…", "ed25519": "…", "ml_dsa_87": {"id":
@@ -178,15 +161,22 @@ fn ratchet() -> &'static Mutex<Ratchet> {
 /// each new arming. Keys only ever join; a file that does not parse arms nothing and is kept.
 pub fn persist_ratchet_at(path: PathBuf) {
     let Ok(mut ratchet) = ratchet().lock() else { return };
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
-    {
-        for id in value["armed"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
-            ratchet.armed.insert(id.to_owned());
+    ratchet.load(path);
+}
+
+impl Ratchet {
+    /// Adds the keys `path` holds and keeps the ratchet there from now on.
+    fn load(&mut self, path: PathBuf) {
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            for id in value["armed"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+                self.armed.insert(id.to_owned());
+            }
         }
+        self.file = Some(path);
+        self.save();
     }
-    ratchet.file = Some(path);
-    ratchet.save();
 }
 
 /// Whether the ratchet is armed for the ed25519 key `classical_id`.
@@ -207,16 +197,21 @@ pub(crate) fn check(
     classical_id: &str,
     payload: &[u8],
     entries: &[Entry<'_>],
+    extra: &[Partner],
 ) -> Result<(), String> {
-    let partners: Vec<Partner> =
-        partners().into_iter().filter(|p| p.classical_id == classical_id).collect();
+    let valid = |p: &&Partner| p.key.len() == PUBLIC_KEY_LEN && key_id(&p.key) == p.id;
+    let partners: Vec<Partner> = partners()
+        .into_iter()
+        .chain(extra.iter().filter(valid).cloned())
+        .filter(|p| p.classical_id == classical_id)
+        .collect();
     if partners.is_empty() {
         return Ok(());
     }
     let mut good = false;
     for entry in entries {
         let Some(partner) = partners.iter().find(|p| p.id == entry.key_id) else { continue };
-        if entry.alg.is_some_and(|alg| alg != ALG) || !verify(&partner.key, payload, entry.sig) {
+        if entry.alg != Some(ALG) || !verify(&partner.key, payload, entry.sig) {
             return Err(format!("the ML-DSA-87 signature by {} does not check", partner.id));
         }
         good = true;
