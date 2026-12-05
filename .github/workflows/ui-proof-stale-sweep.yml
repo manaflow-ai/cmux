@@ -38,7 +38,7 @@ jobs:
     name: sweep stale cmux/ui-proof pending
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
     # The step holds the CI pool tokens (secrets), so the job leads with the one-job secret JIT label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (feat-cmux-next scripts/ci/gh_http.py)
