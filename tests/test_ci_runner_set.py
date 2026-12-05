@@ -48,6 +48,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'compile-check'}),
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (owned-pool-unfit, #73949): each gate takes a one-job high-memory VM',
+     {'gates'}),
     'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
      {'CLAAssistant'}),
     'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
