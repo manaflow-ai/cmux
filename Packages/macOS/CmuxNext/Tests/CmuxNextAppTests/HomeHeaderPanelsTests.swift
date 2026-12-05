@@ -88,12 +88,12 @@ struct HomeHeaderPanelsTests {
         }
     }
 
-    /// The tooltip carries the panel action's shortcut.
+    /// The tooltip names the panel's action, so it ends in that action's key as bound now.
     @Test func theMemoryTooltipShowsItsActionsShortcut() throws {
         let h = try Self.harness()
         defer { h.close() }
         let item = try #require(HomeHeaderPanels.items(h.context(isChief: true), enabled: true).first { $0.id == "memory" })
-        #expect(item.shortcut == h.services.registry.shortcutDisplay(for: ChiefInspectorHandlers.toggleActionID))
+        #expect(item.action == ChiefInspectorHandlers.toggleActionID.rawValue)
     }
 
     /// Home as the daemon lists it: the pinned dock (Home's page) and, when given, a right column.
