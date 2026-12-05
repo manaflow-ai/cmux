@@ -882,6 +882,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         reload()
     }
 
+    /// Called once the chat's first page is in the list (`showOldest`).
+    private var topJump: (() -> Void)?
+
+    /// The reader goes to the chat's first turn (Jump to top) while it is on this phone's disk:
+    /// the list becomes the chat's first page at once, laid out before it shows, and `landed` is
+    /// called when it is in. False: the first turn is in memory (or still on the Mac), and the
+    /// list scrolls there.
+    func showOldest(_ landed: @escaping () -> Void) -> Bool {
+        guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() else { return false }
+        topJump = landed
+        return true
+    }
+
+    /// The rows at the top get their layouts now, so a jump there meets rows already drawn.
+    func prepareTop() {
+        for id in shownIDs.prefix(Self.steadyPrimeRows) {
+            guard let row = rows[id], lookup.eligible(row) else { continue }
+            lookup.layouts.makeNow(row, revision: revisions[id] ?? 0, expanded: lookup.expanded(id))
+        }
+    }
+
     /// The first and last turns with a row on screen.
     private func turnsOnScreen() -> (first: String, last: String)? {
         let visible = collectionView.indexPathsForVisibleItems.map(\.item)
@@ -1108,6 +1129,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A reader back on the newest turn (a prompt sent, a chat opened again) with newer turns
         // on disk: the window they were reading becomes older history (`collapseToNewest`).
         if source.pagesHistory, surface.following, store.newerOnDisk > 0 { store.collapseToNewest() }
+        // Jump to top is reading the chat's first page off disk: the rows the reader left stay
+        // until it lands, so the page changes once and never shows empty.
+        if source.pagesHistory, store.newerOnDisk > 0, store.isLoadingNewer, store.shownTurns.isEmpty { return }
         let turns = source.turns()
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0
@@ -1359,9 +1383,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let both = Set(shownIDs).intersection(ids)
             snapshot.reconfigureItems(reconfigure.filter { both.contains($0) })
             snapshot.reloadItems(reloadIDs.filter { both.contains($0) })
+            // Rows the reader sees go away while others they see stay (a turn finished and its
+            // tool calls fold into "Worked for 5s"): the rows below travel to their new places
+            // on the disclosure's spring. Cut there, the page jumped under the reader (Aziz,
+            // 2026-12-04). A page spilled or a jump to either end leaves nothing seen in place.
+            let seen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
+            let kept = Set(ids)
+            let folds = loaded && foldSprings == 0 && !UIAccessibility.isReduceMotionEnabled
+                && seen.contains { !kept.contains($0) } && seen.contains { kept.contains($0) }
             shownIDs = ids
             snapshotApplies += 1
-            dataSource.apply(snapshot, animatingDifferences: false)
+            if folds {
+                foldSprings += 1
+                UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.dataSource.apply(snapshot, animatingDifferences: true)
+                } completion: { [weak self] _ in
+                    guard let self else { return }
+                    self.foldSprings -= 1
+                }
+            } else {
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
         } else if !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
             // The same rows, only content changed (a streamed token): the cell on screen for each
             // is drawn again in place, and a row with none is drawn when it comes into view
@@ -1400,6 +1442,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         #endif
         loaded = true
+        if let landed = topJump, !ids.isEmpty {
+            topJump = nil
+            landed()
+        }
         if !heldMissing.isEmpty { prepare(heldMissing, urgent: true) }
         if !missing.isEmpty { prepare(missing, urgent: false) }
         queueWarmUp(weighed)
@@ -1589,9 +1635,26 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
         }
         var boundary = end
+        if opens, topJump != nil {
+            // Jump to top: the list opens on the chat's first turns. They go in at once (two
+            // screens of them); the turns after wait for their heights, as a page below does.
+            boundary = 0
+            end = 0
+            var rowsIn = 0
+            var heightIn: CGFloat = 0
+            while end < staged.count {
+                if let turn = shownTurns[staged[end]] {
+                    let primes = rowsIn < Self.steadyPrimeRows || heightIn < screen * 2
+                    guard primes || turn.unready.isEmpty || steadyForcesWaiting else { break }
+                    rowsIn += turn.ids.count
+                    heightIn += turn.items.reduce(0) { $0 + $1.estimate + $1.gap }
+                }
+                end += 1
+            }
+        }
         var rowsIn = 0
         var heightIn: CGFloat = 0
-        for index in (0..<end).reversed() {
+        for index in (0..<end).reversed() where !(opens && topJump != nil) {
             guard let turn = shownTurns[staged[index]] else { continue }
             let shownBefore = firstCommitted.map { index >= $0 } ?? false
             if !shownBefore {

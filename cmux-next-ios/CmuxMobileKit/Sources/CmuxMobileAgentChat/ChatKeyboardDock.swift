@@ -669,7 +669,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // the stack's growth reaches here (`stackHeightFrame`), so the content moves with it.
             // This reverses cmux#42737's "a new composer line moves nothing": that kept the
             // reader's rows still while the taller composer covered the ones above it.
-            y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+            // A rubber band past either end, with the stack still: the bounce owns the offset.
+            // Clamped into range here, on every layout pass a streamed token brings, the pull past
+            // the top snapped back with no bounce (Aziz, 2026-12-04).
+            let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
+                && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
+            if !bouncing {
+                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+            }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
         lastOffsetY = scrollView.contentOffset.y
@@ -1338,11 +1345,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         guard !toTop else {
             stopChase()
             surface.following = false
+            // The chat's first turns are on disk: the list becomes its first page, already laid
+            // out, and the reader is put on it (no scroll through rows that are not there).
+            if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
+            list.prepareTop()
             view.layoutIfNeeded()
             scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
             return
         }
         jumpToBottom(animated: animated)
+    }
+
+    /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is
+    /// on its first row.
+    private func landAtTop() {
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: -pinnedTop) }
+        lastOffsetY = scrollView.contentOffset.y
+        updateJump()
     }
 
     /// Jump to bottom (I57, Aziz 2026-12-04: "jump to bottom must always work animatedly, sometimes

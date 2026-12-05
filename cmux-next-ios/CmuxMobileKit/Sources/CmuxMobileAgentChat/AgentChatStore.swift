@@ -1775,6 +1775,53 @@ public final class AgentChatStore {
         refreshDerived()
     }
 
+    /// The chat's first turns are on this phone's disk, and none is still on the Mac: a jump to
+    /// the top can show them at once (`collapseToOldest`).
+    public var oldestOnDisk: Bool { turnsOnDisk > 0 && !sourceHasEarlier }
+
+    /// The reader goes to the chat's first turn (Jump to top) while it is on disk: the older
+    /// history, then the turns the reader was on, all become newer history on disk in order, and
+    /// the first page comes back. Only that page is read: the jump costs the same however long
+    /// the chat is. Whether it started.
+    @discardableResult
+    public func collapseToOldest() -> Bool {
+        guard oldestOnDisk, let spill, !isLoadingEarlier, !isLoadingNewer, gapFiller == nil else { return false }
+        var edge = newerEdge ?? turns.count
+        if newerOnDisk == 0 {
+            // The newest turns stay in memory, with any running turn or open ask and all after it.
+            edge = max(0, turns.count - Self.liveKeep)
+            if let live = turns[..<edge].firstIndex(where: { turn in
+                turn.status == .running || Self.openPermission(turn) != nil || Self.openQuestion(turn) != nil
+            }) {
+                edge = live
+            }
+            guard edge < turns.count else { return false }
+            liveFirstID = turns[edge].id
+        }
+        let newer = newerSpill ?? makeNewerSpill()
+        newerSpill = newer
+        let window = Array(turns[..<edge])
+        // Each is older than what the newer spill holds: on top, the chat's first turns last.
+        newer.push(window)
+        newer.adopt(spill)
+        diffs.forget(window)
+        let entries: [(id: String, completed: Bool)] = window.map { ($0.id, $0.status == .completed) }
+        newerSpilled = spilledTurns + entries + newerSpilled
+        newerSpilledIDs.formUnion(spilledTurnIDs)
+        newerSpilledIDs.formUnion(window.map(\.id))
+        newerOnDisk += turnsOnDisk + window.count
+        turns.removeFirst(edge)
+        self.spill = nil
+        turnsOnDisk = 0
+        spilledTurns = []
+        spilledTurnIDs = []
+        revision &+= 1
+        refreshEarlierHistory()
+        refreshDerived()
+        loadNewer()
+        return true
+    }
+
     /// A page of spilled turns (newest first) goes back in front of the shown ones.
     private func restoreSpilled(_ page: [AgentTurn]) {
         let start = ContinuousClock.now
