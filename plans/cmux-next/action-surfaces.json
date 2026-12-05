@@ -34765,6 +34765,37 @@
       "args" : [
 
       ],
+      "cli" : "guiOnly",
+      "cli_name" : "action agent-pane-toggle-verbose-transcript",
+      "context_menu" : "guiOnly",
+      "context_menus" : [
+
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "agentPane.toggleVerboseTranscript",
+      "main_menu" : null,
+      "mcp" : "guiOnly",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.agents",
+        "order" : 109,
+        "title" : "Agents",
+        "title_key" : "category.agents",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Show Verbose Transcript",
+      "title_key" : "action.agentPane.toggleVerboseTranscript",
+      "title_table" : "ActionCatalog"
+    },
+    {
+      "args" : [
+
+      ],
       "cli" : "clipboard",
       "cli_name" : "action agent-chat-copy-identifier",
       "context_menu" : "offered",
@@ -36338,9 +36369,16 @@
 
       ],
       "default_chord" : null,
-      "default_shortcut" : null,
+      "default_shortcut" : {
+        "key" : "y",
+        "modifiers" : [
+          "opt",
+          "shift",
+          "cmd"
+        ]
+      },
       "id" : "cloudMove",
-      "main_menu" : null,
+      "main_menu" : "file",
       "mcp" : "offered",
       "palette" : "offered",
       "palette_section" : {
@@ -36369,9 +36407,16 @@
 
       ],
       "default_chord" : null,
-      "default_shortcut" : null,
+      "default_shortcut" : {
+        "key" : "y",
+        "modifiers" : [
+          "ctrl",
+          "shift",
+          "cmd"
+        ]
+      },
       "id" : "cloudBringBack",
-      "main_menu" : null,
+      "main_menu" : "file",
       "mcp" : "offered",
       "palette" : "offered",
       "palette_section" : {

@@ -505,10 +505,8 @@ fn a_personal_workspace_keeps_its_own_remote_localhost_choice() {
 fn forgetting_a_session_takes_its_sidebar_section_and_placements() {
     use cmux_layout_reducer::sidebar_doc::{Doc, PINNED_SECTION_ID, machine_section_id};
     let mux = personal_mux();
-    let own = run(&mux, json!({"cmd":"identify"})).unwrap()["registry_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let own =
+        run(&mux, json!({"cmd":"identify"})).unwrap()["registry_id"].as_str().unwrap().to_string();
     run(&mux, json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"cloud","machine":"vm-1"}}))
         .unwrap();
     let apply = |ops: Value| {
@@ -549,7 +547,9 @@ fn forgetting_a_session_takes_its_sidebar_section_and_placements() {
     assert!(after.machine_section("remote-1").is_none(), "the section outlived its machine");
     assert!(after.item(&pinned).is_none(), "its pinned workspace stayed");
     assert!(
-        after.items_unordered().all(|item| item.body.workspace().is_none_or(|r| r.session_id != "remote-1"))
+        after
+            .items_unordered()
+            .all(|item| item.body.workspace().is_none_or(|r| r.session_id != "remote-1"))
     );
     assert!(after.machine_section("remote-2").is_some(), "another machine's section went");
 

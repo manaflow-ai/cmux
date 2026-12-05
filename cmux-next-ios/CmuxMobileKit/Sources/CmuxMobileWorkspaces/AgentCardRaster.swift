@@ -2,6 +2,7 @@
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxTabsKit
 import Observation
 import QuartzCore
 import SwiftUI
@@ -26,8 +27,8 @@ struct AgentCardRasterKey: Equatable {
     /// The chat's diffs as drawn (`ChatDiffCache.version`): an edit's snippet and the
     /// edited-files card draw once their diff lands, and the picture is drawn again then.
     var diffs = 0
-    /// The person's text size: `ImageRenderer` draws with a default environment, so the
-    /// picture is drawn at this one, as the page is (the card's own environment's).
+    /// The person's text size: a still is drawn outside the card's view tree, so the picture
+    /// is drawn at this one, as the page is (the card's own environment's).
     var textSize: DynamicTypeSize = .large
     /// The chat's Text and Width (its text size step and column), which its page draws in.
     var display = ChatDisplaySettings()
@@ -252,18 +253,23 @@ final class AgentCardRasterizer: NSObject {
     }
 
     /// The card's preview as the kit lays it out (full page, top aligned,
-    /// clipped to what the card shows), at the card's pixel resolution.
+    /// clipped to what the card shows), at the card's pixel resolution. Drawn as
+    /// its page draws (`TabsKitStill`), with the app's tint: `ImageRenderer` drew
+    /// the answer's More button as a yellow prohibited sign, a prompt's bubble as
+    /// a gray bar down the right edge and the share glyph blue (Aziz, 2026-12-04).
+    /// Its moving views (a running subagent's dots, the Working row's spinner and
+    /// shimmer) at rest (`cmuxMobileStill`), as every tab preview draws them.
     static func render(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> UIImage? {
         let content = AgentChatPreview(store: feed.store, turns: key.turns, topInset: key.topInset, bottomInset: key.bottomInset)
             .frame(width: key.page.width, height: key.page.height)
             .frame(width: key.page.width, height: key.visibleHeight, alignment: .top)
             .clipped()
+            .cmuxMobileTint()
+            .cmuxMobileStill()
             .environment(\.colorScheme, key.colorScheme)
             .environment(\.dynamicTypeSize, key.textSize)
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = key.scale
-        renderer.isOpaque = true
-        return renderer.uiImage
+        return TabsKitStill.image(content, layout: CGSize(width: key.page.width, height: key.visibleHeight), scale: key.scale,
+                                  style: key.colorScheme == .dark ? .dark : .light)
     }
 }
 
@@ -280,6 +286,14 @@ struct AgentTabCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var textSize
+    /// Drawn into a still (the dock's, a dragged card): the preview itself, the whole page the
+    /// still shows (a picture holds only the grid card's share of it), and no request for a
+    /// picture or count of cards shown, for a card that is never on screen. It reads the chat's
+    /// turns as they are now, not the feed's copy (which catches up only while the grid rests):
+    /// the dock showed a chat that filled in after its card was made as its empty state ("What
+    /// should Greeting Message do?"). The still's own watch draws it again when they change, at
+    /// most every `QuickSlidePreviewStore.minInterval`.
+    @Environment(\.tabsKitStill) private var still
 
     private struct PictureRequest: Equatable {
         var key: AgentCardRasterKey
@@ -290,10 +304,17 @@ struct AgentTabCard: View {
     static let cardAspect: CGFloat = 249.3 / 177.0
 
     var body: some View {
-        let key = AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
-                                             visibleHeight: min(page.height, page.width * Self.cardAspect),
-                                             topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
-                                             textSize: textSize)
+        if still {
+            AgentChatPreview(store: feed.store, topInset: topInset, bottomInset: bottomInset)
+        } else {
+            onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
+                                                visibleHeight: min(page.height, page.width * Self.cardAspect),
+                                                topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
+                                                textSize: textSize))
+        }
+    }
+
+    private func onScreen(_ key: AgentCardRasterKey) -> some View {
         Group {
             // The picture, also while a newer one waits for the grid to rest:
             // building a card never lays out a page of transcript then.

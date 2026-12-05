@@ -2023,6 +2023,30 @@ jobs:
       - name: Start the time budget
         run: echo "CLIPPY_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
+      # Controller-placed clippy-changed: reuse the controller verdict (including required_checks) before running
+      # the heavy Rust setup and clippy steps on Actions; any missing or unavailable answer falls back to Actions below.
+      - name: Read controller clippy-changed verdict
+        id: controller
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_TUI_SPEC_CLIPPY_CONTROLLER) != '0' }}
+        timeout-minutes: 25
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-clippy-changed --wait 1200 --no-record 60)" || word=none
+          case "$word" in
+            pass)
+              echo "verdict=pass" >> "$GITHUB_OUTPUT"
+              echo "- clippy (changed cmux-tui packages): passed on controller placement at \`$HEAD_SHA\`" >> "$GITHUB_STEP_SUMMARY" ;;
+            fail)
+              echo "::error title=cmux-tui clippy (controller)::clippy (changed cmux-tui packages) failed at $HEAD_SHA on controller placement (see the controller log above)"
+              exit 1 ;;
+            *)
+              echo "::notice title=cmux-tui clippy::no controller verdict ($word); running on Actions fallback" ;;
+          esac
+
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}
         env:
@@ -2088,18 +2112,22 @@ jobs:
           echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux build dependencies
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         # Persistent fleet images already carry these packages. Avoid network and
         # sudo work on that path; cold runners still install every missing package.
         # The kept copy: a replayed commit from before the helper has no scripts/ci/apt-ensure.sh.
         run: bash "$RUNNER_TEMP/apt-ensure.sh" clang libclang-dev pkg-config
 
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install zig
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         run: ./scripts/install-zig-ci.sh
 
       - name: Set up pinned Rust
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       # A cmux-runner-pool slot shows cargo every host thread (up to 96) under a 24 GiB memory.max, so
@@ -2107,6 +2135,7 @@ jobs:
       # 2026-11-28) and 62 clippy jobs ran into the 40 min timeout in 24 h. One cargo job per 3 GiB of
       # the slot's memory, as cmux-tui.yml does (#64782); nothing is set where every core fits.
       - name: Cap cargo jobs at this runner's memory
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         shell: bash
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
@@ -2140,7 +2169,7 @@ jobs:
 
       - name: Mount the warm clippy target (other runs, read-only)
         id: warm-read
-        if: startsWith(runner.name, 'blacksmith') && !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next')
+        if: ${{ steps.controller.outputs.verdict != 'pass' && startsWith(runner.name, 'blacksmith') && !((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -2184,7 +2213,7 @@ jobs:
       # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
       - name: Locate the pool warm clippy target
         id: pool-warm
-        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
+        if: ${{ steps.controller.outputs.verdict != 'pass' && format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2198,7 +2227,7 @@ jobs:
       # Skipped when the warm target above is linked.
       - name: Cache cargo build
         id: rust-cache
-        if: steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true'
+        if: ${{ steps.controller.outputs.verdict != 'pass' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cache-bin: false
@@ -2219,7 +2248,7 @@ jobs:
 
       # An entry saved before the save-if above may hold cmux-tui/target as a link into another pool slot's tree.
       - name: Drop a cmux-tui/target link the cargo cache restored
-        if: steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true'
+        if: ${{ steps.controller.outputs.verdict != 'pass' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         continue-on-error: true
         run: |
           if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
@@ -2229,7 +2258,7 @@ jobs:
       # from R2 (cmux-ci-cache-next), as cmux-next.yml's fast-tier-cargo.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        if: ${{ steps.controller.outputs.verdict != 'pass' && github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2302,7 +2331,7 @@ jobs:
       # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
       - name: Seed the clippy target from the base's clippy build
         id: clippy-seed
-        if: ${{ github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.controller.outputs.verdict != 'pass' && github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.linked != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         run: |
@@ -2320,6 +2349,7 @@ jobs:
       # arrives as its own commit, linted strictly (the script's --autofixed-ok).
       - name: cargo clippy --all-targets on changed cmux-tui packages
         id: clippy
+        if: ${{ steps.controller.outputs.verdict != 'pass' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           # The autofix's full rebuild is tried only when it ends 10 min before CLIPPY_JOB_MINUTES (the job's env).
