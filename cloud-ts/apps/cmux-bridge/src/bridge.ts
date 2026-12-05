@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import { CloudClient, CloudError, type LiveSocket } from "@cloud-ts/client";
 import type {
   AgentKind,
@@ -313,6 +314,8 @@ export class Bridge {
     const answer = { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
     // The composer's repository picker reads this (extras.ts `announcePicker`), once cmux has the answer.
     if (!moved) setTimeout(() => this.extras.announcePicker(s as ExtSession, cwd, () => this.announce(s)), 50);
+    // The composer's machine list reads this the same way (extras.ts `announceMachines`).
+    if (!moved) setTimeout(() => this.extras.announceMachines(s as ExtSession, cwd, () => this.announce(s)), 60);
     return answer;
   }
 
@@ -570,7 +573,8 @@ export class Bridge {
       await this.extras.beforePrompt(s as ExtSession);
       if (!s.threadId) {
         const extra = await this.extras.startFields(s as ExtSession);
-        const brings = !s.repo && !s.start?.noFolder && bringsFolder(s.cwd, this.o.env ?? process.env);
+        // A chat picked onto a folder of one of the person's machines starts there: nothing of this computer is brought.
+        const brings = !s.repo && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
         // Reading the folder comes before the thread exists: the start card shows its folder step meanwhile.
         if (brings) {
           s.stage = "folder";
@@ -1084,13 +1088,18 @@ export function gitRepoOf(cwd: string | undefined): RepoRef | undefined {
 /**
  * A prompt's ACP content blocks as what a thread takes: the words as `text`, images and
  * embedded files as `content` parts (the machine hands them to the harness as ACP blocks
- * again). A link to a file on this computer stays a mention: the machine cannot read it.
+ * again). A link to a file on this computer (an attachment: cmux sends every file that is not an
+ * image as a link to where it kept it) is read here and sent as a file part, since the machine
+ * cannot read this computer; one too big to send stays a mention that says so, and a link that is
+ * no readable file here stays the mention it was.
+ * `read` reads a linked file (tests give their own).
  */
-export function promptParts(blocks: unknown): { text: string; content: PromptPart[] } {
+export function promptParts(blocks: unknown, read: (path: string) => LinkedFile | undefined = readLinked): { text: string; content: PromptPart[] } {
   if (typeof blocks === "string") return { text: blocks, content: [] };
   const out: string[] = [];
   const content: PromptPart[] = [];
   const nameOf = (uri: string) => decodeURIComponent(uri.replace(/[?#].*$/, "").split("/").pop() || "file");
+  let sent = 0;
   for (const b of (Array.isArray(blocks) ? blocks : []) as Json[]) {
     // cmux adds context blocks about this computer and its own tool servers to every prompt.
     // Neither is true on the Cloud machine, so they stay here.
@@ -1098,8 +1107,21 @@ export function promptParts(blocks: unknown): { text: string; content: PromptPar
     if (b.type === "text") out.push(String(b.text ?? ""));
     else if (b.type === "image" && typeof b.data === "string") {
       content.push({ type: "image", mimeType: String(b.mimeType ?? "image/png"), data: b.data, ...(typeof b.uri === "string" ? { uri: b.uri } : {}) });
-    } else if (b.type === "resource_link") out.push(`@${String(b.uri ?? b.name ?? "")}`);
-    else if (b.type === "resource") {
+    } else if (b.type === "resource_link") {
+      const uri = String(b.uri ?? "");
+      const path = localPath(uri);
+      const file = path ? read(path) : undefined;
+      const name = typeof b.name === "string" && b.name ? b.name : nameOf(uri);
+      const whole = file && (file.text !== undefined || file.data !== undefined);
+      if (file && whole && sent + file.bytes <= MAX_LINKED_TOTAL) {
+        sent += file.bytes;
+        const mime = typeof b.mimeType === "string" ? { mimeType: b.mimeType } : {};
+        content.push(file.text !== undefined ? { type: "file", name, text: file.text, ...mime } : { type: "file", name, data: file.data!, ...mime });
+        out.push(`@${name}`);
+      } else if (file) out.push(`@${name} (a file on the person's computer, too big to attach)`);
+      // Not a file here (a folder, a path that is gone, another kind of link): a mention, as given.
+      else out.push(`@${String(b.uri ?? b.name ?? "")}`);
+    } else if (b.type === "resource") {
       const r = (b.resource ?? {}) as Json;
       const uri = String(r.uri ?? "");
       const mime = typeof r.mimeType === "string" ? { mimeType: r.mimeType } : {};
@@ -1109,6 +1131,44 @@ export function promptParts(blocks: unknown): { text: string; content: PromptPar
     }
   }
   return { text: out.join(""), content };
+}
+
+/** A linked file as read: its text when it is text, else its bytes in base64; neither for one too big to send. */
+export type LinkedFile = { bytes: number; text?: string; data?: string };
+
+/** The most of one linked file, and of one prompt's linked files together, that is sent to the machine. */
+export const MAX_LINKED_FILE = 5 * 1024 * 1024;
+export const MAX_LINKED_TOTAL = 16 * 1024 * 1024;
+
+/** The path on this computer a link names (`file:///...`, or a bare absolute path); none for any other link. */
+export function localPath(uri: string): string | undefined {
+  if (uri.startsWith("/")) return uri;
+  if (!/^file:\/\//i.test(uri)) return undefined;
+  try {
+    const url = new URL(uri);
+    return url.host && url.host !== "localhost" ? undefined : decodeURIComponent(url.pathname);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads a linked file: a regular file, its size alone when bigger than `MAX_LINKED_FILE`; none for anything else. */
+export function readLinked(path: string): LinkedFile | undefined {
+  try {
+    const st = statSync(path);
+    if (!st.isFile()) return undefined;
+    if (st.size > MAX_LINKED_FILE) return { bytes: st.size };
+    const raw = readFileSync(path);
+    // Text is sent as text (every harness reads it); anything with a NUL or that is not UTF-8 goes as bytes.
+    if (!raw.includes(0)) {
+      try {
+        return { bytes: raw.length, text: new TextDecoder("utf-8", { fatal: true }).decode(raw) };
+      } catch {}
+    }
+    return { bytes: raw.length, data: raw.toString("base64") };
+  } catch {
+    return undefined;
+  }
 }
 
 /** The words of a prompt alone. */
