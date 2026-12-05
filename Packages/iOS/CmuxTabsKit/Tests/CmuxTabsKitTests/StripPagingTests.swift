@@ -201,7 +201,10 @@ struct StripPagingTests {
     /// One tab: New Tab is its neighbor, in its place when that shows enough of it, else held.
     @Test func newTabBesideOneTab() {
         let short = StripPaging(widths: [116, 96], gap: 10, anchor: 129, viewport: 258)
-        #expect(short.heldLastStart(offset: 0, peek: 44)! == 129 + 58 + 10)
+        // The sum is typed: left to itself in #expect, `129 + 58 + 10` became an Int (the failure printed
+        // it as 197 and the left side as 197.0), and the two compared unequal (Xcode 27.2, step 3486eb44).
+        let beside: CGFloat = 129 + 58 + 10
+        #expect(short.heldLastStart(offset: 0, peek: 44) == beside)
         let long = StripPaging(widths: [166, 96], gap: 10, anchor: 129, viewport: 258)
         #expect(long.heldLastStart(offset: 0, peek: 44)! == 214)
         #expect(StripPaging(widths: [], gap: 10, anchor: 129, viewport: 258).heldLastStart(offset: 0, peek: 44) == nil)
