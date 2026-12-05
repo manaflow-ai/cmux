@@ -86,9 +86,13 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
     }
 
     /// Takes the newest page off disk (newest first), or nothing when the spill is empty.
+    ///
+    /// A reader is waiting for it (they scrolled to the rows held): the read runs at their priority,
+    /// and so do the writes queued ahead of it. At the queue's own (utility) a busy device left a
+    /// fling standing at the list's end for over a second (the chat scroll bench, 600 turns).
     public func pop() async -> [Row] {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: read()) }
+            queue.async(qos: .userInitiated, flags: .enforceQoS) { continuation.resume(returning: read()) }
         }
     }
 
@@ -106,7 +110,7 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
     /// Takes the oldest page off disk (newest first), or nothing when the spill is empty.
     public func popBottom() async -> [Row] {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: readBottom()) }
+            queue.async(qos: .userInitiated, flags: .enforceQoS) { continuation.resume(returning: readBottom()) }
         }
     }
 
