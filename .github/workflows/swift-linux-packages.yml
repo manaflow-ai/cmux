@@ -525,9 +525,13 @@ jobs:
               echo "not run: $((left > 0 ? left : 0)) s of the job's time left" > "$RUNNER_TEMP/mac-rows/$n.log"
               rc=124
             else
+              # A `whole` row with no test filter has an empty third field: the controller refuses an empty
+              # --arg (HTTP 400 "arg \"\" is not allowed"), so every such row failed before it was sent (run
+              # 47550391938, CmuxConnectivityTelemetry and CmuxMobileKit). The rerun script reads a missing
+              # third argument as no filter.
               bash scripts/ci/timeout.sh --kill-after=30 "$left" \
                 python3 "$client/ci-client.py" run --class light --kinds mac \
-                --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" --arg="$extra" \
+                --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" ${extra:+"--arg=$extra"} \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
                 --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
             fi

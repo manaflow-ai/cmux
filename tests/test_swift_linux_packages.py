@@ -174,11 +174,63 @@ def check_script(failures: list[str]) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def check_mac_fallback_args(failures: list[str]) -> None:
+    """The mac-fallback job's fleet submission, run with a stand-in client: a `whole` row with no test filter sends
+    no empty --arg. The controller refuses one (HTTP 400 `arg "" is not allowed`), so before 2026-12-05 every such
+    row (CmuxConnectivityTelemetry, CmuxMobileKit) failed before it was sent and the run went red on the fallback
+    itself (run 47550391938)."""
+    import json
+    import yaml
+
+    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["mac-fallback"]
+    step = next((st for st in job["steps"] if st.get("name") == "Rerun the Linux failures on a fleet Mac"), None)
+    if step is None:
+        failures.append(f"{WORKFLOW.name}: mac-fallback has no 'Rerun the Linux failures on a fleet Mac' step")
+        return
+    scratch = Path(tempfile.mkdtemp(prefix="swift-mac-fallback-"))
+    try:
+        (scratch / "scripts/ci").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/ci/timeout.sh", scratch / "scripts/ci/timeout.sh")
+        # The fetch writes a client that records its arguments, one JSON line per submission.
+        (scratch / "scripts/ci/fleet_client_fetch.py").write_text(
+            "import pathlib, sys\n"
+            "d = pathlib.Path(sys.argv[2]); d.mkdir(parents=True, exist_ok=True)\n"
+            "(d / 'ci-client.py').write_text('import json, os, sys\\n'\n"
+            "    'open(os.environ[\"FAKE_CLIENT_LOG\"], \"a\").write(json.dumps(sys.argv[1:]) + \"\\\\n\")\\n')\n")
+        (scratch / "handed").mkdir()
+        (scratch / "handed/linux-failed-x.tsv").write_text(
+            "whole\tPackages/Shared/Nothing\t\n"
+            "whole\tvendor/stack-auth-swift-sdk-prerelease\tRefreshLifecycleTests\n"
+            "suite\tPackages/Shared/Listed\tListedTests\n")
+        log = scratch / "client.log"
+        env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(scratch / "tmp"),
+               "GITHUB_STEP_SUMMARY": str(scratch / "summary.md"), "JOB_STARTED_AT": str(int(time.time())),
+               "JOB_MINUTES": "40", "HEAD_SHA": "0" * 40, "CONTROLLER": "http://controller.invalid",
+               "CMUX_CI_CONTROLLER": "http://controller.invalid"}
+        (scratch / "tmp").mkdir()
+        r = subprocess.run(["bash", "-uo", "pipefail", "-c", step["run"]], cwd=scratch, env=env,
+                           capture_output=True, text=True, timeout=120)
+        sent = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        if r.returncode != 0 or len(sent) != 3:
+            failures.append(f"mac-fallback sent {len(sent)} of 3 rows (exit {r.returncode}): {r.stdout[-600:]}{r.stderr[-600:]}")
+        for argv in sent:
+            args = [a.split("=", 1)[1] for a in argv if a.startswith("--arg=")]
+            if "" in args:
+                failures.append(f"mac-fallback sent an empty --arg, which the controller refuses: {argv}")
+            if args[1:2] == ["vendor/stack-auth-swift-sdk-prerelease"] and args[2:] != ["RefreshLifecycleTests"]:
+                failures.append(f"mac-fallback dropped a row's test filter: {argv}")
+            if args[1:2] == ["Packages/Shared/Nothing"] and args != ["whole", "Packages/Shared/Nothing"]:
+                failures.append(f"mac-fallback sent a filterless row with more than its kind and package: {argv}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def main() -> int:
     failures: list[str] = []
     check_rows(failures)
     check_workflow(failures)
     check_script(failures)
+    check_mac_fallback_args(failures)
     for f in failures:
         print(f"FAIL: {f}")
     if failures:
