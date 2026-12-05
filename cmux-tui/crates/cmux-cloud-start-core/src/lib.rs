@@ -28,6 +28,7 @@ pub mod machine_route;
 pub mod moves;
 pub mod one_pane;
 pub mod recover;
+pub mod reserve_row;
 pub mod sequence;
 pub mod spare_setup;
 pub mod spare_shapes;

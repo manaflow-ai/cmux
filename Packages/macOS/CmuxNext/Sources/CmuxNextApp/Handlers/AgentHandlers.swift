@@ -487,17 +487,19 @@ enum AgentHandlers {
                 }
                 let surface: SurfaceID?
                 var workspace: WorkspaceKey?
+                let store = pane.daemon.store
                 switch TerminalForkPlacement(destination) {
                 case let .split(down, swap):
-                    surface = try await connection.split(handle, direction: down ? .down : .right, options: options).surface
+                    let target = try await store.daemonTarget(handle)
+                    surface = try await connection.split(target, direction: down ? .down : .right, options: options).surface
                     // A split always opens right/below; swap to put the fork first.
-                    if swap { try await connection.swapPane(handle, with: .direction(down ? .down : .right)) }
+                    if swap { try await connection.swapPane(target, with: .direction(down ? .down : .right)) }
                 case let .column(left):
-                    surface = try await connection.newColumn(beside: handle, left: left, options: options).surface
+                    surface = try await connection.newColumn(beside: try await store.daemonTarget(handle), left: left, options: options).surface
                 case .row:
-                    surface = try await RowCommands(connection).newRow(below: handle, height: rowHeight, options: options).surface
+                    surface = try await RowCommands(connection).newRow(below: try await store.daemonTarget(handle), height: rowHeight, options: options).surface
                 case .tab:
-                    surface = try await connection.newTab(in: handle, options: options).surface
+                    surface = try await connection.newTab(in: try await store.daemonTarget(handle), options: options).surface
                 case .workspace:
                     workspace = key
                     surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in

@@ -6,6 +6,7 @@ import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
 import { chatMachine, chatPlace } from "./chatMachine";
+import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
@@ -94,6 +95,7 @@ import {
   type CmuxCommand,
   type CmuxCommandResult,
 } from "./cmuxCommands";
+import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import {
   applyCommand,
@@ -2319,9 +2321,9 @@ function ComposerFrame({
     });
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
-    // `/customize …` goes as the ask it stands for (customizeCommand.ts).
+    // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
-      withAnnotations(customizeMessage(marked.text) ?? marked.text, sentAnnotations),
+      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
       sent,
       steer,
       kept,
@@ -2888,6 +2890,7 @@ function ComposerFrame({
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
       {...(runMode ? { runMode } : {})}
+      cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
       {...(onRepick ? { onRepick } : {})}
@@ -3762,8 +3765,9 @@ function ComposerFrame({
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
             {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
-                launch: off, a started chat's composer has no machine picker. */}
-            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId ? (
+                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
+                machine and does not move from this chip: no chip for it either way. */}
+            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
                   session={snapshot.sessionId}
