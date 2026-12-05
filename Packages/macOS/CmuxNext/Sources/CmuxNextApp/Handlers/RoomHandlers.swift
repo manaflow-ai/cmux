@@ -163,7 +163,7 @@ enum RoomHandlers {
         bind("space.previous") { _ in try step(-1, context) }
         bind("space.selectByNumber") { invocation in
             guard let number = invocation["index"]?.intValue, let state = context.activeWindow?.state else { return }
-            let order = context.services.machines.local.store.profileIDs
+            let order = context.services.windows.spaces(of: state) // the window's own spaces, as its strip lists them
             // 9 and past the end are the last space (`targets::ordinal`).
             guard let index = WindowRules().ordinal(number, count: order.count, pastEnd: .clamp), order.indices.contains(index) else { return }
             context.services.windows.switchProfile(order[index], in: state)

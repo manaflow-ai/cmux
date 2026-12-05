@@ -1,0 +1,13 @@
+{
+  "caption": "Each window keeps its own spaces: a new space in one window leaves the other as it was.",
+  "launch_args": ["--showcase"],
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Show the switcher once a window has two spaces", "cmux": ["settings", "set", "sidebar.showSpaces", "true"], "wait": 1},
+    {"title": "One window, one space: no space UI", "wait": 1.5, "clip": true},
+    {"title": "New Space from the command palette", "cmux": ["action", "run", "space.new", "--focus"], "wait": 2, "clip": true},
+    {"title": "A second window starts in a space of its own", "cmux": ["action", "run", "newWindow", "--focus"], "wait": 2, "clip": true},
+    {"title": "Stills", "wait": 1}
+  ],
+  "crop": [0, 0, 0.3, 1]
+}

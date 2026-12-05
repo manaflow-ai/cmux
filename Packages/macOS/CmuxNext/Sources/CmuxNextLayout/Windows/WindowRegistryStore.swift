@@ -41,6 +41,10 @@ public final class WindowRegistryStore {
     /// gather: those a Move Space to This Window took workspaces from and left open, and a window opened for moved
     /// content while it waits for a space of its own (`holdOwnSpace`). Not saved: a relaunch shares again.
     @ObservationIgnored public private(set) var gatherSources: Set<String> = []
+    /// Windows opened as a view of a space (Open Space in New Window): the only ones that list another window's
+    /// workspaces as guests. Every other window lists only its own (Lawrence 2026-12-03: "each window should have its own
+    /// space"). Not saved: a view owns nothing, so a relaunch does not bring it back.
+    @ObservationIgnored public private(set) var views: Set<String> = []
     @ObservationIgnored private var gathering = false
 
     public init() {}
@@ -58,6 +62,9 @@ public final class WindowRegistryStore {
         }
         return try body()
     }
+
+    /// Window `id` opens as a view of a space (`views`); a transition that closes it forgets it.
+    public func openedView(_ id: String) { views.insert(id) }
 
     /// Window `id` entered a space (`WindowState.onProfileChange`): outside a gather it views shared spaces again.
     public func spaceEntered(_ id: String) { if !gathering { gatherSources.remove(id) } }
@@ -83,6 +90,7 @@ public final class WindowRegistryStore {
         if next != value {
             let before = value
             value = next
+            if !views.isEmpty { views = views.filter { next.window($0)?.isOpen == true } }
             // The answers follow from the lists, the incognito windows and the discarded workspaces alone: a window
             // that comes to the front, moves or closes with its list kept changes none.
             if !Self.sameAnswers(before, next) { refreshWorkspaceAnswers() }
