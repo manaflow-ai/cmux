@@ -155,13 +155,14 @@ public final class ConnectTimeline: @unchecked Sendable {
     /// The attempt ends without having reached usable (the next attempt begins, or the app leaves
     /// the front): one `launch` record that says so.
     private func endAttempt() {
-        let (population, facts) = lock.withLock { () -> (LatencyRecorder.Population?, LaunchFacts) in
-            guard !attemptDone else { return (nil, facts) }
+        // Not named `population` / `facts`: a local of that name hides the method and the property inside its own initializer.
+        let (endedPopulation, endedFacts) = lock.withLock { () -> (LatencyRecorder.Population?, LaunchFacts) in
+            guard !attemptDone else { return (nil, self.facts) }
             attemptDone = true
-            return (population(), facts)
+            return (self.population(), self.facts)
         }
-        guard let population else { return }
-        submit(launchRecord(population: population, ttuMs: nil, facts: facts))
+        guard let endedPopulation else { return }
+        submit(launchRecord(population: endedPopulation, ttuMs: nil, facts: endedFacts))
     }
 
     private func launchRecord(population: LatencyRecorder.Population, ttuMs: Double?, facts: LaunchFacts) -> TelemetryRecord {
