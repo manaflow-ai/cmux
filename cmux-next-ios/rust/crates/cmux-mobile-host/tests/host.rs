@@ -725,6 +725,22 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     let mut bad_tab = link.open("browser", serde_json::json!({"tab": "../x"})).await.unwrap();
     assert_eq!(drain(&mut bad_tab).await.1, "bad_request");
 
+    // site-data is served, and off until the Mac app's switch says on (this hostd has no
+    // app): the person's own trigger gets `off`, not one byte and not `unknown_service`.
+    for trigger in ["open_on_iphone", "allowed_on_iphone"] {
+        let args = serde_json::json!({"surface": "s9", "url": "https://example.org/", "trigger": trigger});
+        let mut site_data = link.open("site-data", args).await.unwrap();
+        assert_eq!(drain(&mut site_data).await, (Vec::new(), "off".to_owned()), "{trigger}");
+    }
+
+    // folders is served, and off until the Mac app's Let iPhones Browse Folders says on
+    // (this hostd has no app): every op gets `off`, never a listing or `unknown_service`.
+    for op in ["status", "grant", "list"] {
+        let args = serde_json::json!({"op": op, "path": "/", "trigger": "allowed_on_iphone"});
+        let mut folders = link.open("folders", args).await.unwrap();
+        assert_eq!(drain(&mut folders).await, (Vec::new(), "off".to_owned()), "{op}");
+    }
+
     // default deny
     let mut shell = link.open("shell", serde_json::json!({})).await.unwrap();
     assert_eq!(drain(&mut shell).await.1, "unknown_service");

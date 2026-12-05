@@ -615,6 +615,20 @@ fn pinned_mode(argv: &[String]) -> Option<&str> {
     })
 }
 
+/// The mode a Claude Code chat on `profile` starts in when nothing chose one (a pooled spare, a
+/// fresh chat acpmux sets no start mode for): Bypass permissions when the profile's argv passes
+/// `--dangerously-skip-permissions`, else [`OWN_MODE`]. That flag is the profile pinning its mode
+/// (`hub/start_mode.rs` `profile_sets_mode`), so acpmux sets no start mode over it; spawned with
+/// `--permission-mode auto` beside it, a `claude-sr2` chat ran in Auto though the composer named
+/// Bypass permissions. A `--permission-mode` the argv pins still wins (`spawn_mode`).
+pub fn unchosen_mode(profile: &HarnessProfile) -> &'static str {
+    if profile.argv.iter().any(|a| a == "--dangerously-skip-permissions") {
+        "bypassPermissions"
+    } else {
+        OWN_MODE
+    }
+}
+
 /// The mode a Claude Code process that `spawn_plan` starts for `mode` runs in: the mode the
 /// profile's argv pins, else `mode`, with `bypassPermissions` moved to [`OWN_MODE`] when the
 /// process could not take it. The translator starts in this mode, so a chat's first answer
@@ -1000,7 +1014,7 @@ impl Translator {
     /// without reading them (acpmux always asks for echoes, `--replay-user-messages`,
     /// and Claude Code echoes each line it reads). Each answers `STEER_NO_TURN`, so the
     /// hub runs it as the next prompt (`hub/steer_end.rs`), never "Not sent" (Leo,
-    /// 2026-11-05: "WTF IS THIS").
+    /// 2026-11-05: "What is this").
     async fn fail_steers(&self) -> Vec<Message> {
         let mut batches = self.batches.lock().await;
         let mut steers = self.steers.lock().await;

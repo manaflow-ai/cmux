@@ -14,11 +14,6 @@ path = "tests/test_ios_app_review_gate.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_billing_gate.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_billing_gate.py"
-
-[[test]]
 path = "tests/test_ios_appstore_ensure_signing.py"
 lane = "linux-guard"
 
@@ -39,6 +34,11 @@ path = "tests/test_ios_archive_inputs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_billing_gate.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_billing_gate.py"
+
+[[test]]
 path = "tests/test_ios_chief_benchmark_route.py"
 lane = "linux-guard"
 
@@ -55,6 +55,10 @@ path = "tests/test_ios_ffi_cache.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_ffi_xcode_default.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_flow_manifest_suites.py"
 lane = "linux-guard"
 
@@ -62,6 +66,10 @@ lane = "linux-guard"
 path = "tests/test_ios_gate_screen_diff.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Pins scripts/ci/ios_gate_screen_diff.py, the App Review gate report's warn-only screen diff against feat-cmux-next (identical, changed justified and unjustified, new, removed, no baseline, every PNG filter); run python3 tests/test_ios_gate_screen_diff.py yourself after changing it (under a second, no build, no Pillow)."
+
+[[test]]
+path = "tests/test_ios_cmux_testflight.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_internal_archive_mirror_fetch.py"
@@ -122,6 +130,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_live_broker_transport.py"
 
 [[test]]
+path = "tests/test_ios_live_build_slots.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_live_lease_log.py"
 lane = "linux-guard"
 
@@ -143,6 +155,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_registry_files.py"
 
 [[test]]
+path = "tests/test_ios_release_stubs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
@@ -160,7 +176,7 @@ path = "tests/test_ios_selected_test_execution.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_ffi_xcode_default.py"
+path = "tests/test_ios_sim_appearance.py"
 lane = "linux-guard"
 
 [[test]]
@@ -169,6 +185,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_sim_create.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_keyboard.py"
 lane = "linux-guard"
 
 [[test]]
@@ -192,6 +212,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_enospc.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_enospc.py"
 
 [[test]]
 path = "tests/test_ios_sim_warm_dd.py"

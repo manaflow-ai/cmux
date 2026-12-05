@@ -3577,6 +3577,16 @@
       "title" : "Tint with Desktop Wallpaper",
       "type" : "boolean"
     },
+    "browser.addressBarLayout" : {
+      "default" : "separate",
+      "description" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.",
+      "enum" : [
+        "separate",
+        "compact"
+      ],
+      "title" : "Search Bar Layout",
+      "type" : "string"
+    },
     "browser.agentMouse.maxMoveMs" : {
       "default" : 350,
       "description" : "The longest time one agent pointer move takes with human motion. Short moves take less.",
@@ -6033,6 +6043,12 @@
       "title" : "Approve Phone Requests Automatically",
       "type" : "boolean"
     },
+    "mobile.phoneFolderAccess" : {
+      "default" : true,
+      "description" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+      "title" : "Let iPhones Browse Folders",
+      "type" : "boolean"
+    },
     "mobile.siteDataHandoff" : {
       "default" : false,
       "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
@@ -8285,7 +8301,7 @@
     },
     "tabs.verticalTabs" : {
       "default" : false,
-      "description" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace.",
+      "description" : "Tabs in a list beside the panes, in every workspace.",
       "title" : "Use Vertical Tabs for All Workspaces",
       "type" : "boolean"
     },
