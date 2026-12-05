@@ -86,19 +86,11 @@ public struct KeychainModelKeyStore: ModelKeyStoring {
 extension SettingsModels {
     /// Continue with ChatGPT: acpmux starts the attempt and its callback listener, OpenAI's sign-in page
     /// opens in cmux's own browser (the person's when there is none), and acpmux's answer is awaited off the main thread
-    /// (`chatgpt.wait`, a long poll the loop calls again while pending). `id`: an existing
-    /// chatgpt-plan connection to sign in again; `servesCloud` (Cloud Models signing a disabled, signed-out
-    /// plan in again) turns that connection on first, as the device code sign-in did.
+    /// (`chatgpt.wait`, a long poll the loop calls again while pending). `id`: a chatgpt-plan to sign in again.
     func connectChatGPT(id: String?, servesCloud: Bool = false) async throws -> JSONValue {
         let environment = try await requireDaemonEnvironment()
         if let attempt = chatgptAttempt { await endAttempt(attempt, environment) }
-        if servesCloud, let id,
-           let plan = connections.first(where: { $0["id"]?.stringValue == id && $0["kind"]?.stringValue == "chatgpt-plan" }),
-           plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
-            var enable: [String: any Sendable] = ["id": id, "enabled": true]
-            if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
-            _ = try await daemon(environment, .accountSet, enable)
-        }
+        if servesCloud, let id { try await enableSignedOutPlan(id, kind: "chatgpt-plan", environment) }
         var params: [String: any Sendable] = [:]
         if let id, !id.isEmpty { params["id"] = id }
         let reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
