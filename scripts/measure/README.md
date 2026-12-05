@@ -290,6 +290,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `codec-study` | Corpus and Swift helpers for codec-study.sh. | - | 2026-11-08 | active |
 | `braid-dial-loss.sh` | The hedged remote dial (cmux-remote `connect_tcp`, Braid race) under netem packet loss in this run's own namespaces: p50/p95 and failures per loss level, optional before_ref arm interleaved. | RFD 0127 cut 1 | 2026-11-26 | active |
 | `cloud-machine-directory.py` | Before and after CLI directory benchmark with a guest-program provider. | - | 2026-11-12 | active |
+| `git-cache-bench.sh` | A clone straight from GitHub against the per-VM git cache proxy (cold, then the second clone), n=3, and 4 clones at once; capped, bytes pulled per clone. | Leo ask-6b8661d57a | 2026-11-25 | active |
 | `cloud-machine-read.py` | Two built binaries through the same fake-provider file-read route. | - | 2026-11-12 | active |
 | `hub-link-proof.py` | AutoCloud hub proof: a client's links to the fleet (ssh clients by destination, ssh_carry children, acpmux sockets by remote host) split into hub and fleet links, while throwaway chats on 3+ machines answer a nonce; PASS when fleet links stay 0 and hub links 1. `count` is read-only and safe on a person's Mac. | Leo 2026-12-01 autocloud-hub | 2026-12-01 | active |
 
