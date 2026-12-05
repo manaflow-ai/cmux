@@ -476,7 +476,7 @@ final class CloudService {
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
     @ObservationIgnored private(set) lazy var confirm = CloudMachineConfirm(self) // a machine the app doesn't hold, asked of its own record
-    @ObservationIgnored private(set) lazy var goneSessions = GoneMachineSessions(records: { [weak self] in self?.machines.local.store.personal.sessions ?? [] }, forget: { [weak self] in guard let connection = self?.machines.local.connection else { throw CancellationError() }; _ = try await connection.forgetSession($0, force: true) }) // a gone machine's home record and sidebar section (issue 74711)
+    @ObservationIgnored private(set) lazy var goneSessions = GoneMachineSessions(home: machines.local) // a gone machine's home record and sidebar section (issue 74711)
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
