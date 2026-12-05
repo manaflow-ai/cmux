@@ -23,6 +23,11 @@ class HomeChiefCardButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// The button's frame is the shape it draws (its layer's fill and corner), so layout sizes the frame itself. An
+    /// image-only NSButton otherwise reports its SF Symbol's alignment insets, and a side constraint then drew a circle
+    /// as an oval up to 8.5 pt taller than wide.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     /// Draws the button's state, in its theme.
     func applyTheme() {}
 
