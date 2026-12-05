@@ -840,9 +840,13 @@ export function NewTabScreen(props: Props) {
   // host's start folder; never the inherited home ~ nor the private agent-home folder (cx-7fje0,
   // cx-nn3e). Before the host handshake names the start folder, a tab inheriting a project names it
   // (the handshake starts its chat there), so the first frame shows it.
+  const cloudModeNow = props.runMode?.mode === "cloud";
+  // A folder picked here is the pick even once the host made it the tab's own (`props.cwd`): with Cloud picked the
+  // host grants the pick without moving the start folder, and the chip named the pick while the send took the
+  // start folder of before (a click on "scratch" started the chat in the folder picked earlier).
   const localAskFolder = none
     ? undefined
-    : project && project !== props.cwd
+    : project && (project !== props.cwd || (picked && cloudModeNow))
       ? project
       : (props.startCwd ?? (props.startPending && !folderless && !homeOrAbove(props.cwd) ? props.cwd : undefined));
   const cloudMode = props.runMode?.mode === "cloud";
