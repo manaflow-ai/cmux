@@ -28,6 +28,13 @@ struct AcpmuxRecords {
                 AgentSubagentChange($0, at: at).map(AgentSessionEvent.subagent)
             }
             guard let update = msg["params"]?["update"] ?? msg["update"] else { return events }
+            // acpmux's note of a compaction of the chat's context (`direct/sessionUpdates.ts`
+            // `compactionOf`): one line where it happened. A subagent's stays in its own transcript.
+            if update["sessionUpdate"]?.stringValue == "compaction" {
+                guard mux?["subagent"]?.stringValue == nil, let compaction = Self.compaction(update) else { return events }
+                let seq = record["seq"]?.numberValue.map { String(Int($0)) } ?? UUID().uuidString
+                return events + [.notice(AgentNotice(id: "compaction-\(seq)", kind: .compaction(compaction), at: at))]
+            }
             // A harness's housekeeping call draws nothing on the Mac (hiddenTools.ts): its to-do
             // tool and Codex's sleep. Its updates then find no call and draw nothing either.
             if Self.isHousekeepingCall(update) { return events }
@@ -39,6 +46,7 @@ struct AcpmuxRecords {
             }
             return events
         case "mux":
+            if let notice = Self.notice(kind, msg, seq: record["seq"]?.numberValue, at: at) { return [.notice(notice)] }
             var events = mux(kind, msg, at: at)
             // A fork through this turn names its record (`acp.session.fork {throughSeq}`).
             if kind == "turn_result", let turnID = msg["turnId"]?.stringValue, let seq = record["seq"]?.numberValue {
@@ -52,6 +60,40 @@ struct AcpmuxRecords {
             return events
         default:
             return []
+        }
+    }
+
+    /// A `compaction` session update's state, sizes and, for a failed one, why; nil for a state
+    /// acpmux does not send (`compactionOf`).
+    static func compaction(_ update: JSONValue) -> AgentNotice.Compaction? {
+        guard let raw = update["state"]?.stringValue, let state = AgentNotice.Compaction.State(rawValue: raw) else { return nil }
+        func count(_ key: String) -> Int? { update[key]?.numberValue.flatMap { $0.isFinite ? Int($0) : nil } }
+        let trigger = update["trigger"]?.stringValue.flatMap { $0 == "auto" || $0 == "manual" ? $0 : nil }
+        let reason = update["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let error = state == .failed ? update["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        return AgentNotice.Compaction(state: state, trigger: trigger, reason: reason, error: error?.isEmpty == false ? error : nil,
+                                      preTokens: count("preTokens"), postTokens: count("postTokens"))
+    }
+
+    /// A mux record the Mac's pane draws as one note (`direct.ts`): `failover`, `policy_unenforced`
+    /// and `host_notice` (never a recovered sleep's, `source: resume`). Nil for any other record.
+    static func notice(_ kind: String, _ msg: JSONValue, seq: Double?, at: Date) -> AgentNotice? {
+        let id = { (prefix: String) in "\(prefix)-\(seq.map { String(Int($0)) } ?? UUID().uuidString)" }
+        switch kind {
+        case "failover":
+            guard let from = msg["from"]?.stringValue, let to = msg["to"]?.stringValue else { return nil }
+            return AgentNotice(id: id("failover"), kind: .failover(from: from, to: to), at: at)
+        case "policy_unenforced":
+            guard let policy = msg["policy"]?.stringValue else { return nil }
+            // acpmux's (unshown) reason says whether OpenCode's own settings decide.
+            let ownSettings = msg["reason"]?.stringValue?.hasPrefix("opencode") ?? false
+            return AgentNotice(id: id("policy-unenforced"), kind: .policyUnenforced(policy: policy, ownSettings: ownSettings), at: at)
+        case "host_notice":
+            guard msg["source"]?.stringValue != "resume",
+                  let text = msg["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return AgentNotice(id: id("host-notice"), kind: .host(text), at: at)
+        default:
+            return nil
         }
     }
 
@@ -167,6 +209,13 @@ struct AcpmuxRecords {
         case "turn_started":
             guard let turnID = msg["turnId"]?.stringValue else { return [] }
             return [.turnStarted(turnId: turnID, at: at)]
+        case "turn_retrying":
+            // The harness retries the turn's failed model request (acpmux hub/turn_retry.rs): the
+            // live line says the model is unreachable or full, never "Working" (`readTurnRetry`).
+            let line = msg["line"]?.stringValue
+            return [.retrying(attempt: Int(msg["attempt"]?.numberValue ?? 0), maxAttempts: Int(msg["maxRetries"]?.numberValue ?? 0),
+                              status: msg["errorStatus"]?.numberValue.map { Int($0) },
+                              busy: line == "busy" ? true : (line == "unavailable" ? false : nil))]
         case "turn_result":
             guard let turnID = msg["turnId"]?.stringValue else { return [] }
             let status: AgentTurn.Status = switch msg["status"]?.stringValue {

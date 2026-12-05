@@ -287,6 +287,9 @@ enum MacTurnFold {
         switch row {
         case .subagents, .question: true
         case .permission(let record): record.resolution == nil
+        // A move to the fallback harness, a policy the harness cannot keep, a host's line; a
+        // compaction is the turn's work and folds with it (turns.ts `staysOut`).
+        case .notice(let notice): notice.staysOutOfFold
         default: false
         }
     }
