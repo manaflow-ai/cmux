@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import { floorEnd, roomUnder, type RoomUnderInput, roomUnderRows, rowsMoved, tailHoldFor } from "./roomUnder";
+import {
+  floorEnd,
+  TAIL_HOLD_MAX_PX,
+  roomUnder,
+  type RoomUnderInput,
+  roomUnderRows,
+  rowsMoved,
+  tailHoldFor,
+} from "./roomUnder";
 
 // A followed chat: rows 1000 px under 32 px of padding, a 600 px view, a 200 px stack over its foot
 // whose room under the last row (with the rest gap) is 220 px. Nothing held.
@@ -267,6 +275,17 @@ describe("tailHoldFor (issue 66758)", () => {
     expect(first.hold).toBe(0);
     const shrunk = tailHoldFor(running, first.next, 272);
     expect(shrunk.hold).toBe(128);
+  });
+  test("shrinks one after the other never hold more than TAIL_HOLD_MAX_PX", () => {
+    let base = tailHoldFor(running, undefined, 1000).next;
+    let tail = 1000;
+    for (let step = 0; step < 12; step += 1) {
+      tail -= 90;
+      const next = tailHoldFor(running, base, tail);
+      expect(next.hold).toBeLessThanOrEqual(TAIL_HOLD_MAX_PX);
+      base = next.next;
+    }
+    expect(base?.hold).toBe(TAIL_HOLD_MAX_PX);
   });
   test("growth fills the held room before anything moves", () => {
     const shrunk = tailHoldFor(running, { prompt: "p", tail: 272, hold: 128 }, 352);
