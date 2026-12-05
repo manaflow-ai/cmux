@@ -327,6 +327,54 @@ fn idle_wake_the_watch_sleeps_until_the_first_grace_ends_and_with_none_has_no_de
     assert_eq!(watch.next_due([&away_unseen], NOW, GRACE_MS), None, "never seen: never reads dead");
 }
 
+/// A lane whose link went stale, read over a second route: a machine that answers is degraded
+/// (no death told), one the probe found silent is dead, and one no probe could read is unknown,
+/// never dead (a probe with no data must not read as a valid zero).
+#[test]
+fn a_second_route_reads_degraded_dead_or_unknown_never_absent_as_dead() {
+    let away = |n: &str| {
+        json!({"name": n, "status": "unreachable", "lastSeen": NOW - 11 * MIN,
+               "tags": {"spawnedBy": "coord"}})
+    };
+    let failed = json!({"name": "lane-f", "status": "failed", "tags": {"spawnedBy": "coord"}});
+    let (a, b, c) = (away("lane-a"), away("lane-b"), away("lane-c"));
+    let mut w = Watch::default();
+    let rows = [
+        ("ka", "vm-up", &a),
+        ("kb", "vm-down", &b),
+        ("kc", "vm-dark", &c),
+        ("kf", "vm-up", &failed),
+    ];
+    let n = w.pass(rows, NOW, GRACE_MS, |_| true, |_| false);
+    let rows_told = n.iter().filter(|n| n.dead.host_down).count();
+    assert_eq!(rows_told, 2, "vm-up has a row that reads (failed), so its stale link is not down");
+    let probe = |h: &str| match h {
+        "vm-up" => SecondRoute::Answers,
+        "vm-down" => SecondRoute::Silent,
+        _ => SecondRoute::Unknown,
+    };
+    let out = second_route_verdict(n, probe);
+    let by = |h: &str| out.iter().find(|n| n.host == h).cloned();
+    // Stale link, machine answers elsewhere: degraded, nothing told for it.
+    assert!(out.iter().all(|n| !(n.host == "vm-up" && n.dead.host_down)));
+    // Every route silent: dead, with the death line.
+    let down = by("vm-down").expect("dead machine told");
+    assert_eq!(down.dead.why, UNREACHABLE_WHY);
+    assert!(down.text(NOW).starts_with("[lane death]"), "{}", down.text(NOW));
+    // No probe had data: unknown, never told as a death.
+    let dark = by("vm-dark").expect("unknown still told");
+    assert_eq!(dark.dead.why, UNKNOWN_WHY);
+    let t = dark.text(NOW);
+    assert!(t.starts_with("[lane unknown]") && !t.contains("died"), "{t}");
+    // A lane whose agent failed is a death whatever its machine's routes say.
+    assert!(out.iter().any(|n| n.key == "kf"));
+
+    // A stale link the second route answers, alone: nothing told.
+    let only = w.pass([("ka2", "vm-up2", &a)], NOW, GRACE_MS, |_| true, |_| false);
+    assert_eq!(only.len(), 1);
+    assert!(second_route_verdict(only, |_| SecondRoute::Answers).is_empty());
+}
+
 #[test]
 fn a_silent_machine_whose_last_reading_was_overloaded_reads_overloaded_not_dead() {
     // 2026-11-30T20:15:00Z: a 32-core lane VM at load 147.
