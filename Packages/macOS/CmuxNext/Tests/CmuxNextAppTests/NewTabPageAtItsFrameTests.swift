@@ -450,6 +450,9 @@ struct NewTabPageAtItsFrameTests {
             let end = try #require(ends, "the hold ended before the row could wait for its end")
             #expect(end.agrees && end.shown == back.rawValue, "the switch back ended the hold with the strip's selected cell \(end.cell) while the pane shows \(end.shown ?? "none")")
         }
+        // The limit of a hold whose tab is no longer selected (2c4fbec): the second tab must be a cold page of its own, whose
+        // show waits for the next frame. From the untouched first page the second key took that page's view in its own turn
+        // (`NewTabHoldMovesItsPageTests`): the same view showed under the second tab's id, and the hold owned the selection.
         try await Self.withAnEmptyPool("cn-page-at-frame-limit-elsewhere") { services, _, pane, _ in
             Self.dropNewTabPictures()
             let clock = ManualClock()
@@ -460,8 +463,10 @@ struct NewTabPageAtItsFrameTests {
             try #require(pane.view.content is AgentPaneView, "setup: the pane shows no page at the first tab's frame")
             let armed = await Self.sleeps(on: clock)
             try #require(armed, "setup: the first cold page's hold set no limit on the test's clock")
-            try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
+            NewTabOpenFramesTests.useEachNewTabPage(services) // the person used the first page: the next key makes its own
+            let tab = try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
             let atKey = Self.selectionState(pane, kept: kept)
+            try #require(pane.currentTabKey != tab.rawValue && !pane.view.paintHold.ownsSelection, "setup: the second tab showed in its key's turn: \(atKey)")
             // No picture is held: a picture of the first page's look made that page stand in at the first limit, and the
             // hold ended there with the strip agreeing (the next block), so this block never reached the second limit.
             var ends: [(agrees: Bool, cell: [String], shown: String?)] = [], atLimit = "not reached"
