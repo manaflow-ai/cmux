@@ -3,7 +3,7 @@ import Observation
 
 /// When a dropped connection may say so on screen: nothing while it is down
 /// for less than ``threshold`` (a blip on a phone network, a reattach after
-/// the app comes back), then one quiet line near the composer. The cached
+/// the app comes back), then one quiet line in the page's top toast. The cached
 /// screen (terminal frame, chat rows, list rows) stays on screen the whole
 /// time; this only decides when the small status line appears.
 ///
@@ -51,5 +51,22 @@ public final class QuietStatusGate {
             self.pending = nil
             self.isShown = true
         }
+    }
+}
+
+/// How long a dropped link waits before its top toast says so (Aziz, 2026-12-04: a Mac app restart
+/// links again in 2-3 s, yet "Reconnecting…" showed each time). A reconnect the link keeps trying
+/// ("Connecting…", "Reconnecting…") shows only once the link has been down for ``delay``; a link
+/// back within it shows nothing, not even "Connected". What does not wait: a hard failure (the Mac
+/// offline or signed out, a refusal) and a send the person is waiting on. A page's own quiet line
+/// waits longer still (``QuietStatusGate/threshold``).
+public enum LinkNoticeGrace {
+    /// About 3-4 s: past a Mac app restart's 2-3 s relink.
+    public static let delay: Duration = .milliseconds(3500)
+
+    /// How much longer a reconnect's toast waits after the link has been down for `downFor`
+    /// (zero: it shows now).
+    public static func remaining(downFor: Duration) -> Duration {
+        max(.zero, delay - downFor)
     }
 }

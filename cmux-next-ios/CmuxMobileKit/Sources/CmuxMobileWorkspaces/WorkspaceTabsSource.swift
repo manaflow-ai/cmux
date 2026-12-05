@@ -1823,7 +1823,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
 
-    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" in the top toast, with
     /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
     /// launch, a link still coming up) may name a shell the Mac has started again since: until
     /// the Mac answers, the page shows the terminal opening (its last frame).

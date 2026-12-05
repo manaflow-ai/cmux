@@ -1,0 +1,89 @@
+#if os(iOS)
+import CmuxMobileArtifacts
+import CmuxMobileDesign
+import Foundation
+import Testing
+@testable import CmuxMobileTerminal
+
+/// Aziz, 2026-12-04: "no reconnecting or mini-notifications should appear here in the composer
+/// bar, move everything to the top overlaying toast". What the terminal page used to say in its
+/// dock is its top toast's notice (``TerminalModel/pageNotice``): the same words and identifiers,
+/// the button the line had (Retry, Restart Shell Here), and a dismissal that clears a note.
+@MainActor
+@Suite struct TerminalPageNoticeTests {
+    @MainActor final class Flag { var on = false }
+
+    private func makeModel(delay: Duration = .zero) -> TerminalModel {
+        TerminalModel(session: TerminalShowsCacheTests.Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
+                      quietStatus: QuietStatusGate(delay: delay))
+    }
+
+    @Test func anAttachedTerminalSaysNothing() {
+        let model = makeModel()
+        model.ingest(.connection(.attached))
+        #expect(model.pageNotice == nil)
+    }
+
+    /// The connection's line, with Retry while the phone reaches for the Mac, spinner and all.
+    @Test func theConnectionLineIsTheToastWithRetry() async throws {
+        let model = makeModel()
+        let retried = Flag()
+        model.reconnect = { retried.on = true }
+        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
+        let notice = try #require(model.pageNotice)
+        #expect(notice.state.text == "Reconnecting to Demo Mac…")
+        #expect(notice.state.showsSpinner)
+        #expect(notice.state.offersRetry && notice.state.actionTitle == nil, "the button reads Retry")
+        #expect(notice.state.elementID == "terminal.connectionLine")
+        #expect(notice.state.actionID == "terminal.retry")
+        notice.action?()
+        for _ in 0..<100 where !retried.on { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(retried.on)
+        model.ingest(.connection(.offline(mac: "Demo Mac")))
+        #expect(model.pageNotice?.state.showsSpinner == false, "an offline Mac is not being reached")
+        model.ingest(.connection(.attached))
+        #expect(model.pageNotice == nil, "gone once attached")
+    }
+
+    /// Still the quiet bound's: an outage shorter than it says nothing.
+    @Test func theLineStillWaitsForTheQuietBound() {
+        let model = makeModel(delay: QuietStatusGate.threshold)
+        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
+        #expect(model.pageNotice == nil)
+    }
+
+    @Test func anEndedShellOffersRestartShellHere() async throws {
+        let model = makeModel()
+        model.ingest(.connection(.attached))
+        let restarted = Flag()
+        model.restartShell = { restarted.on = true }
+        model.shellEnded = true
+        let notice = try #require(model.pageNotice)
+        #expect(notice.state.text == "Process exited")
+        #expect(notice.state.actionTitle == TerminalModel.restartShellTitle)
+        #expect(notice.state.actionID == "terminal.restartShell")
+        notice.action?()
+        for _ in 0..<100 where !restarted.on { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(restarted.on)
+    }
+
+    /// A send that did not go says so at once, over the connection's line; a dismissal clears it.
+    @Test func aSendThatDidNotGoComesFirstAndADismissalClearsIt() throws {
+        let model = makeModel()
+        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
+        model.composerNotice = TerminalConnectionState.composerSendNotSentNotice
+        model.attachmentError = "Couldn't send log.txt: the Mac refused it"
+        let notSent = try #require(model.pageNotice)
+        #expect(notSent.state.text == TerminalConnectionState.composerSendNotSentNotice)
+        #expect(notSent.state.elementID == "terminal.composer.notSent")
+        #expect(!notSent.state.offersRetry, "Send retries it: the draft is back in the composer")
+        notSent.dismiss?()
+        #expect(model.composerNotice == nil)
+        let failed = try #require(model.pageNotice)
+        #expect(failed.state.elementID == "terminal.composer.attachmentError")
+        failed.dismiss?()
+        #expect(model.attachmentError == nil)
+        #expect(model.pageNotice?.state.elementID == "terminal.connectionLine", "the connection's line is left")
+    }
+}
+#endif
