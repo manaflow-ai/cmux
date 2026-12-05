@@ -142,7 +142,7 @@ import { hatPillPlace } from "./hatPillPlace.experiment";
 import { cloudV2CatalogCall, routeCloudCatalog } from "./cloudV2Catalog";
 import { cloudV2GitHubCall } from "./cloudV2GitHub";
 import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
-import { CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
+import { CLOUD_V2_PREWARM_KEEP_MS, CloudV2Prewarm, type CloudV2PrewarmTarget } from "./cloudV2Prewarm";
 import { cloneFolderPickKept, githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
@@ -1443,8 +1443,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       new CloudV2Prewarm({
         on: () => cloudV2On(catalogRef.current),
         ask: (value) =>
-          directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.prewarm, value) ??
-          Promise.reject(new Error("")), // l10n-allow: never shown.
+          directClient.current?.cloudV2Ask(
+            CLOUD_V2_HARNESS,
+            CLOUD_V2_OPTION.prewarm,
+            value,
+            CLOUD_V2_PREWARM_KEEP_MS,
+          ) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
       }),
   );
   /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
