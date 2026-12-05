@@ -77,7 +77,7 @@ import Testing
     }
 
     /// A text reply to a working chat steers its turn, as Send in the chat does; it never queues
-    /// behind the turn (Leo, 2026-11-05: "WHY THE F*** ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING").
+    /// behind the turn (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
     @Test func aTextReplySteersTheRunningTurn() {
         #expect(PushReplyPlan.promptMeta(promptID: "r1")
             == .object(["acpmux": .object(["promptId": .string("r1"), "steer": .bool(true), "resend": .bool(true)])]))

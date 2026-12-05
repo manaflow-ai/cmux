@@ -16,7 +16,7 @@ import { useAutoRetry } from "./autoRetry";
 /// one's decision (Leo, 2026-11-22: "vacuous decisions like that should be just done"). Still
 /// connecting (the grace, chatUnavailable.ts): nothing, an empty area where the chat opens once it
 /// is listed; never "unavailable" (Leo 2026-10-21: "second pic is weird has "this chat isn't
-/// available"") and no spinner or "Reconnecting…" (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT
+/// available"") and no spinner or "Reconnecting…" (Leo, 2026-10-29: "Stop showing nonsense
 /// ON LOAD"). Not listed and never seen here (it may be deleted, or in an acpmux this tab is
 /// not routed to): "Can't find this chat", never "deleted". Every case but loading keeps what MissingChat.tsx
 /// offered (Lawrence, 86dec887282): the chat's short session id, so a person knows which chat it was,
@@ -85,7 +85,7 @@ export function ChatUnavailableState({
   // A machine whose link just dropped: its offline line with Reconnect shows only after
   // LINK_DOWN_SAID_MS, the time acpmux takes to notice a dead link and redial it, so a link back on
   // its own never shows the state (Leo, 2026-11-14: "i also want all our connectivity stuff to shut
-  // the fuck up").
+  // the mess up").
   const offlineShown = useLinkDownSaid(
     unavailable.reason === "offline",
     undefined,
