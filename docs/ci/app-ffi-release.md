@@ -165,6 +165,24 @@ newest. A red there now means that a release or its pin did not happen: look
 at the `app FFI release` runs of the commits it lists. Pull requests and the
 pre-push gate run the check without the flag, as before.
 
+## Nightly links the FFI it just built when no release is published
+
+`check_app_ffi_ops.py --check-modified` (the nightly gate in
+`scripts/ci/nightly-steps/app-build-release.sh`) reports stale-in-pin when an
+op the app calls has its module changed after the pinned CCmuxAppFFI.
+`nightly-app-ffi-tip-pin.sh` links the published `cmux-app-ffi-<sha>` of
+HEAD's FFI sources when that release exists, rewriting the pin in the checkout
+only. When the wait ends and no release is published, the same script builds
+CCmuxAppFFI from this checkout (`build-app-ffi.sh`), seeds SwiftPM's artifact
+cache under that pin's GitHub URL, and rewrites the uncommitted pin to the
+last FFI-input commit and the zip's checksum. The second `--check-modified`
+sees no FFI-input diff between that commit and HEAD, and the binary SwiftPM
+links is the zip just built. A Rust merge cannot leave the push nightly red
+on stale-in-pin for lack of a release. `CMUX_NIGHTLY_APP_FFI_FROM_SOURCE=0`
+keeps the old failure. `--check-only` (what `request-nightly-next.sh` asks
+before promoting) still requires the published release and builds nothing, so
+the scheduled promotion stays on the fast link.
+
 Before this, every pin went through the pull request, whose CI took over an
 hour; an FFI change landing in that hour made the pin stale before it could
 land, and base stayed red on "Check the app FFI pin" (cmux#39863 re-pinned

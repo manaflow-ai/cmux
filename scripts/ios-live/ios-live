@@ -29,7 +29,14 @@
 # cmux11s-mac-mini first, then the reserved ios pool aws-m4pro-7,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
-# IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold.
+# IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
+# on its Data volume takes no new slot (a take goes on to the next host; yours still renews) and starts no test run.
+# With less than the floor plus a cold slot (35 GiB) free it hands out only built slots, and its supervisor holds the
+# others and trims finished runs and free slots' build products (scripts/ios-live/README.md, "Disk cap").
+# A host runs at most IOS_LIVE_BUILD_SLOTS builds at once (default a quarter of its cores): an FFI or app build, or a
+# test run's compile, waits for a build slot, says so once, and a test counts the wait in its "waited" time. Every FFI
+# restore and build uses the host's FFI cache (its fleet worker's, else ~/ios-live/cache), read from the fleet's store.
+# `ios-live test` runs on an iPhone 17 Pro unless you pass device=NAME, and prints the device first.
 #
 # Person slots: one person's own iPhone, which they and their agents share and which nobody else
 # gets. It never lapses and is never reset; a supervisor on its host keeps it booted with the app
@@ -115,14 +122,28 @@ else
     echo "$n"
   }
   for h in "${hosts[@]}"; do slots_for "$h" >/dev/null || exit 1; done
-  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps every slot warm at the tip (the keeper
-  # builds a free, stale slot at most every 10 min; a held slot is never touched), so a take finds a warm phone.
+  [[ "${IOS_LIVE_WARM_SLOTS:-0}" =~ ^[0-9]{1,3}$ && "${IOS_LIVE_WARM_EVERY:-0}" =~ ^[0-9]{1,7}$ ]] \
+    || die "bad IOS_LIVE_WARM_SLOTS ${IOS_LIVE_WARM_SLOTS:-} or IOS_LIVE_WARM_EVERY ${IOS_LIVE_WARM_EVERY:-} (whole numbers)"
+  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps its first two slots warm at the tip (the
+  # keeper builds a free, stale one at most every 30 min; a held slot is never touched), so a take finds a warm phone.
+  # Two, not every slot: six warm builds every 10 min held aws-m4pro-1 (14 cores) at load 600-1000 (2026-12-04).
+  # IOS_LIVE_WARM_SLOTS and IOS_LIVE_WARM_EVERY may lower the count and lengthen the interval, never more than 2 slots or
+  # less than 1800 s: the host's supervisor (supervisor_version 6 on) keeps to those whatever host.conf says, so the client
+  # sends what will happen, and host.conf says so too.
   host_env() {
-    local n; n="$(slots_for "$1")"
+    local n w e; n="$(slots_for "$1")"; w=$(( n < 2 ? n : 2 ))
     printf 'IOS_LIVE_SLOTS_PER_HOST=%s ' "$n"
     if [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 && ",$preview_hosts," == *",$1,"* ]]; then
-      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "${IOS_LIVE_WARM_SLOTS:-$n}" "${IOS_LIVE_WARM_EVERY:-600}"
+      w=$((10#${IOS_LIVE_WARM_SLOTS:-$w})); e=$((10#${IOS_LIVE_WARM_EVERY:-1800}))
+      (( w <= 2 )) || w=2
+      (( e >= 1800 )) || e=1800
+      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "$w" "$e"
     fi
+    # Builds at once on the host (host.sh default: a quarter of its cores); sent only when you set it.
+    [[ -z "${IOS_LIVE_BUILD_SLOTS:-}" ]] || printf 'IOS_LIVE_BUILD_SLOTS=%q ' "$IOS_LIVE_BUILD_SLOTS"
+    # The Data floor in GiB (default 40): a host with less free takes no new slot or test run. Always sent, so another
+    # caller's floor in the host's host.conf never decides yours.
+    printf 'IOS_LIVE_MIN_FREE_GIB=%q ' "${IOS_LIVE_MIN_FREE_GIB:-40}"
   }
   # The slot you hold: HOST SLOT, in a file named for you (one per owner, so sessions never share).
   held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
@@ -320,9 +341,13 @@ now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 # since T0: seconds since T0 (now's format), in perl as now is: bc is not on every client (a Linux host has none).
 since() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time - $ARGV[0]' "$1"; }
 
+# floor_said OUT: host.sh's Data floor refusal in OUT ("Data N GiB free, under the M GiB floor; ..."), or its disk cap's
+# ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), else nothing.
+floor_said() { grep -m 1 -o 'Data [0-9]* GiB free, under the [0-9]* GiB .*' < <(printf '%s\n' "$1") || true; }
+
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
-  local minutes="${1:-20}" h n rc order=()
+  local minutes="${1:-20}" h n rc out floor order=()
   [[ -n "$host" ]] && order+=("$host")
   for h in "${hosts[@]}"; do [[ "$h" == "$host" ]] || order+=("$h"); done
   # Two passes: a slot that is already built (warm: a swap in ~16 s) on any host, then any free slot.
@@ -330,15 +355,17 @@ slot_take() {
   for pass in built any; do
     for h in "${order[@]}"; do
       host="$h"; slot=""; rc=0
-      n="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
-      n="$(grep . < <(printf '%s\n' "$n") | tail -n 1 | tr -d '[:space:]' || true)"
+      out="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
+      n="$(grep . < <(printf '%s\n' "$out") | tail -n 1 | tr -d '[:space:]' || true)"
       if [[ "$rc" == 0 && "$n" =~ ^[0-9]+$ ]]; then
         mkdir -p "$(dirname "$held_file")"
         echo "$h $n" >"$held_file"
         echo "$h/$n"; return 0
       fi
       [[ "$pass" == built && "$rc" == 3 ]] && continue
-      [[ "$rc" == 3 ]] && echo "ios-live: $h: every slot is held" >&2 || echo "ios-live: $h did not answer (rc $rc)" >&2
+      # Exit 3 is every slot held, or the host under its Data floor (IOS_LIVE_MIN_FREE_GIB), which host.sh says on stdout.
+      floor="$(floor_said "$out")"
+      if [[ "$rc" == 3 ]]; then echo "ios-live: $h: ${floor:-every slot is held}" >&2; else echo "ios-live: $h did not answer (rc $rc)" >&2; fi
     done
   done
   die "no free slot on ${hosts[*]} (ios-live slots)"
@@ -413,7 +440,7 @@ pair_take() {
   pair_list
   err="$(mktemp)"  # the last refusal, shown when the wait runs out
   if [[ -s "$pair_held_file" ]]; then order+=("$(cat "$pair_held_file")"); fi
-  for p in "${pairs[@]}"; do [[ " ${order[*]} " == *" $p "* ]] || order+=("$p"); done
+  for p in "${pairs[@]}"; do [[ " ${order[*]-} " == *" $p "* ]] || order+=("$p"); done
   deadline=$(( $(date +%s) + ${IOS_LIVE_PAIR_WAIT:-900} ))
   while :; do
     for p in "${order[@]}"; do
@@ -560,15 +587,36 @@ case "$cmd" in
       fi
       tmp="$(mktemp)"; ref="$(make_patch "$tmp" "$pushed")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }
     fi
-    id="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@" | grep . | tail -n 1 | tr -d '[:space:]')" \
-      || { rm -f "${tmp:-/nonexistent}"; die "test-start failed on $host/${slot:-$person}"; }
+    rc=0; out="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@")" || rc=$?
     rm -f "${tmp:-/nonexistent}"
+    # Exit 3: the host is under its Data floor (host.sh says so on stdout); the slot cannot run a test now.
+    floor="$(floor_said "$out")"
+    if [[ "$rc" == 3 && -n "$floor" ]]; then echo "ios-live: $host: $floor" >&2; exit 3; fi
+    [[ "$rc" == 0 ]] || die "test-start failed on $host/${slot:-$person}"
+    id="$(grep . < <(printf '%s\n' "$out") | tail -n 1 | tr -d '[:space:]' || true)"
     [[ "$id" =~ ^[0-9TZ-]+$ ]] || die "test-start gave no run id ($id)"
+    # The device first (host.sh test_device unless you name one with device=NAME).
+    dev="$(sed -n 's/^device: //p' < <(printf '%s\n' "$out") | tail -n 1)"
+    [[ -z "$dev" ]] || echo "ios-live: device $dev"
     echo "ios-live: test $id on $host/${slot:-$person} at ${ref:0:12}${tmp:+ + your change}: $*"
+    said_wait=""
     while :; do
       sleep "${IOS_LIVE_TEST_POLL:-20}"
       st="$(host_sh test-status "$id" | grep . | tail -n 1)" || st="unreachable"
-      case "$st" in done*) break ;; esac
+      case "$st" in
+        done*) break ;;
+        # The run ended with no exit code from its step and none will come (host.sh test-status): it died before the
+        # step (a checkout that failed), or could not write its result (aws-m4pro-1, 2026-12-04: a full disk, and this
+        # loop polled for 30-60 min), or was killed. Exit 3, as for a host under its Data floor: no verdict on the
+        # change, and `cmux ios verify` sends the shard to the fleet.
+        died*)
+          host_sh test-summary "$id" || true
+          echo "ios-live: the test run on $host/${slot:-$person} died without a result (${st#died }); run $id, no verdict" >&2
+          exit 3 ;;
+      esac
+      if [[ -z "$said_wait" && "$st" == *"waiting for a build slot"* ]]; then
+        said_wait=1; echo "ios-live: test $id waits for a build slot on $host (IOS_LIVE_BUILD_SLOTS builds at once there)"
+      fi
       # Hold the slot for as long as the run takes.
       host_sh lease beat "$owner" 30 >/dev/null 2>&1 || true
     done

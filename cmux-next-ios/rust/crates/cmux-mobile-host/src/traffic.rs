@@ -104,7 +104,7 @@ impl Kind {
             "daemon" => Kind::Terminal,
             "chief" | "acpmux" => Kind::Chat,
             "cloud-acpmux" | "cloud-directory" => Kind::CloudChat,
-            "browser" => Kind::Browser,
+            "browser" | "site-data" => Kind::Browser,
             "surface" => {
                 let tab = args.get("tab").and_then(Value::as_str).unwrap_or_default();
                 if crate::surface::cloud_desktop_of(tab).is_some() { Kind::Desktop } else { Kind::Simulator }
@@ -343,6 +343,7 @@ mod tests {
             assert_eq!(kind.index(), index);
         }
         assert_eq!(Kind::of_service("daemon", &json!({})), Kind::Terminal);
+        assert_eq!(Kind::of_service("site-data", &json!({})), Kind::Browser);
         assert_eq!(Kind::Simulator.video(), Kind::SimulatorVideo);
         assert_eq!(Kind::Browser.video(), Kind::BrowserVideo);
     }

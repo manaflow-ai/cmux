@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::consts::STREAM_COPY_MS;
-use cmux_auto_session::holder::{self, Change, Chat, CopyState, Effect, Event, Side, State};
+use cmux_auto_session::holder::{self, Change, Chat, Effect, Event, Side, State};
 use cmux_auto_session::wire::{Assignment, Holder, SessionView};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
@@ -280,8 +280,8 @@ impl<C: AutoCloud + 'static> Loop<C> {
             } else if let Some(chat) = self.chats.get(&id).map(|tracked| tracked.chat)
                 && chat.may_run()
             {
-                // A copy that did not get there is sent again with the renewal.
-                let again = chat.copy == CopyState::Failed && !chat.too_large;
+                // A copy that did not get there is sent again with the renewal (`copy_again`).
+                let again = super::chats::copy_again(&chat, self.closed_here(&id));
                 self.read_work(&id, again.then_some(Change::QueueChanged));
             }
         }
@@ -401,6 +401,14 @@ impl<C: AutoCloud + 'static> Loop<C> {
             return;
         }
         self.switch(id, true, None, None).await;
+    }
+
+    /// Whether the person closed the chat's session on this machine.
+    pub(super) fn closed_here(&self, id: &str) -> bool {
+        use crate::store::SessionStatus;
+        self.hub.auto_session(id).is_some_and(|session| {
+            session.read_meta(|m| m.close.is_some() || m.status == SessionStatus::Closed)
+        })
     }
 
     /// Asks for the chat's `needsRun` to be read; `change` is what it is read for. One read
