@@ -368,6 +368,9 @@ public final class AgentChatStore {
     private var currentMessageID: String?
     /// Retained output belongs to the failed attempt, even when chunks carry no message ID.
     private var startsNewAttempt = false
+    /// acpmux's next attempt (`auto_resume`) whose turn before it is not shown (an older page has
+    /// it): its `userMessage` opens a turn without the attempt's instructions as the person's words.
+    @ObservationIgnored private var unplacedAttemptID: String?
     /// The turn the latest `userMessage` opened (nil for a steer into a running turn): the one a `promptFrom` may mark.
     @ObservationIgnored private var promptedTurnID: String?
     /// The steer the latest `userMessage` put into a running turn: the one a `promptFrom` may mark.
@@ -942,8 +945,14 @@ public final class AgentChatStore {
         if gapFiller != nil { noteNewer(event) }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
-            guard let index = turns.indices.last, turns[index].id == previousTurnID,
-                  turns[index].status == .failed else { break }
+            // acpmux's next attempt continues the turn it names whatever the chat has of that
+            // turn's end (a read that stopped at a long turn's prompt has no result for it yet, so
+            // it shows running): its prompt is acpmux's words to the agent, never the person's, and
+            // the Mac draws no row for it (direct.ts, conversation/turns.ts).
+            guard let index = turns.indices.last, turns[index].id == previousTurnID else {
+                unplacedAttemptID = turnID
+                break
+            }
             // Keep the original input and partial work: the daemon may continue a cut turn.
             // Its new user_message is an attempt, not another user-authored turn.
             turns[index].id = turnID
@@ -967,12 +976,14 @@ public final class AgentChatStore {
             // A steer into a running turn shares its id: only the message that opened the turn is its prompt.
             promptedTurnID = nil
             steeredPrompt = nil
+            let unplacedAttempt = unplacedAttemptID == turnId
+            unplacedAttemptID = nil
             // A turn on disk (`spillOlder`) is not new: a replay that brings its prompt again
             // must not add it a second time, at the bottom.
             if let index = turns.firstIndex(where: { $0.id == turnId }) {
                 // Another prompt id is a message steered in: it draws where it went in (once, a
                 // replay brings it again). A retried attempt's message is not one.
-                if !startsNewAttempt, let opened = turns[index].promptID, opened != promptId,
+                if !startsNewAttempt, !unplacedAttempt, let opened = turns[index].promptID, opened != promptId,
                    !turns[index].items.contains(where: { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }) {
                     let sent = Self.sentAttachments(sentAttachments[promptId], recorded: attachments)
                     turns[index].items.append(.steer(SteeredMessage(promptID: promptId, text: text, attachments: sent, at: at)))
@@ -987,9 +998,16 @@ public final class AgentChatStore {
                 }
                 promptedTurnID = turnId
                 startsNewAttempt = false
-                turns.append(AgentTurn(id: turnId, prompt: text, promptID: promptId,
-                                       attachments: Self.sentAttachments(sentAttachments[promptId], recorded: attachments),
-                                       promptAt: at))
+                var turn = AgentTurn(id: turnId, prompt: text, promptID: promptId,
+                                     attachments: Self.sentAttachments(sentAttachments[promptId], recorded: attachments),
+                                     promptAt: at)
+                if unplacedAttempt {
+                    // acpmux's attempt at a turn not shown: its work draws, its instructions do
+                    // not (a card with no message draws no prompt row).
+                    turn.prompt = ""
+                    turn.incoming = AgentIncoming(messages: [], raw: text)
+                }
+                turns.append(turn)
             }
             // The turn holds them now.
             sentAttachments[promptId] = nil
@@ -1004,6 +1022,12 @@ public final class AgentChatStore {
         case .dequeued(let promptId):
             queue.removeAll { $0.id == promptId }
             if gapFiller != nil { gapLeftQueue.insert(promptId) }
+        case .steerWithdrawn(let promptId):
+            removeItem { if case .steer(let m) = $0 { m.promptID == promptId } else { false } }
+            if steeredPrompt?.promptID == promptId { steeredPrompt = nil }
+        case .messageSuperseded(let messageId):
+            // Later chunks under the new id start their own row (`currentMessageID` is still the old id).
+            removeItem { if case .message(let id, _) = $0 { id == messageId } else { false } }
         case .queueUpdated(let promptId, let text):
             // Newer than any edit the gap holds, whether or not the gap showed the prompt yet.
             if gapFiller != nil { gapLaterQueueText[promptId] = text }
@@ -1961,6 +1985,14 @@ public final class AgentChatStore {
             }
         }
         return false
+    }
+
+    /// Takes the items that `matches` out of the newest turn that has one.
+    private func removeItem(_ matches: (TurnItem) -> Bool) {
+        for turnIndex in turns.indices.reversed() where turns[turnIndex].items.contains(where: matches) {
+            turns[turnIndex].items.removeAll(where: matches)
+            return
+        }
     }
 
     private func updateItems(_ transform: (TurnItem) -> TurnItem?) {
