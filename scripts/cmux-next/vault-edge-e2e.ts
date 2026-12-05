@@ -228,7 +228,10 @@ export async function main(opts: Options): Promise<number> {
   }
   const codeOf = (r: { status: number; json: any }) => {
     const c = [r.json?.code, r.json?.error?.code, r.json?.value?.error?.code].find((x) => typeof x === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(x))
-    return `HTTP ${r.status}${c ? ` ${c}` : ""}`
+    // The platform's message names why (vault.grant_refused: the vault's own reason, which never holds a value); without
+    // it run 47391992704 showed only the code. The step's note still goes through redact and is capped at 300 chars.
+    const m = [r.json?.message, r.json?.error?.message, r.json?.value?.error?.message].find((x) => typeof x === "string" && x.length > 0)
+    return `HTTP ${r.status}${c ? ` ${c}` : ""}${m && r.status >= 400 ? `: ${String(m).replace(/\s+/g, " ").slice(0, 200)}` : ""}`
   }
   const stackHeaders = { "x-stack-project-id": DEV_STACK_PROJECT, "x-stack-publishable-client-key": DEV_STACK_CLIENT_KEY, "x-stack-access-type": "client" }
 
