@@ -218,7 +218,7 @@
       "guideline": "5.1.2",
       "title": "Collected data types or purposes that are not Apple's identifiers; tracking without domains or ATT",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/AryanAliPro/never-reject"],
-      "app_status": "Nine types, all App Functionality, no tracking: the six account and content types, and CrashData, PerformanceData and OtherDiagnosticData for Sentry (not linked to the user).",
+      "app_status": "Ten types, no tracking: the six account and content types (App Functionality), CrashData, PerformanceData and OtherDiagnosticData (App Functionality) and ProductInteraction (Analytics) for Sentry and cmux's own diagnostics store, all linked to the user because cmux team accounts' records carry their user id; UserID and DeviceID also carry Analytics.",
       "status": "gated",
       "new_detector": true,
       "detectors": ["lint:privacy.collected-data", "lint:privacy.tracking"]
@@ -246,9 +246,9 @@
       "guideline": "5.1.2",
       "title": "App Privacy (nutrition label) does not match what the app collects",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/truongduy2611/app-store-preflight-skills"],
-      "app_status": "The manifest declares email, name, user ID, device ID, photos or videos, other user content, and (Sentry) crash data, performance data and other diagnostic data, not linked to the user. Connectivity incident reports send device model and OS diagnostics. Sentry reports from an App Store build are off until the person shares diagnostics (TelemetryPreference.appStoreDefaultOn is false).",
+      "app_status": "The manifest declares email, name, user ID, device ID, photos or videos, other user content, and (Sentry and cmux's diagnostics store) crash data, performance data, other diagnostic data and product interaction, linked to the user (team accounts' records carry their user id; an App Store person's carry only a random per-install code). Connectivity incident reports send device model and OS diagnostics. Sentry reports from an App Store build are off until the person shares diagnostics (TelemetryPreference.appStoreDefaultOn is false).",
       "status": "follow-up",
-      "follow_up": "Before the App Store default is turned on, add Crash Data, Performance Data and Other Diagnostic Data (App Functionality, not linked to the user, no tracking) to the App Store Connect privacy label, which matches the manifest. A label lives in App Store Connect, so the gate cannot read it today."
+      "follow_up": "Before the App Store default is turned on, add Crash Data, Performance Data, Other Diagnostic Data (App Functionality) and Product Interaction (Analytics), all linked to the user and not used for tracking, and Analytics on Device ID and User ID, to the App Store Connect privacy label, which matches the manifest. A label lives in App Store Connect, so the gate cannot read it today."
     },
     {
       "id": "unused-entitlements",
