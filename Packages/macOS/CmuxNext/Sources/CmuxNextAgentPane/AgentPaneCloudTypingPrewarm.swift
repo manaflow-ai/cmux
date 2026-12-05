@@ -5,7 +5,7 @@ import os
 /// (`cloud_handler_prewarm`, cmux-cloud-handlers `decide::prewarm`), logs every skip with its reason, and starts the
 /// machine whatever status the App last saw. That status lags the platform's (a machine the idle window paused still
 /// reads `running` until the next list), so a prewarm that started only a machine seen `paused` almost never ran
-/// (production census, 2026-12-04). Leo, 2026-12-03: "use the fucking tech".
+/// (production census, 2026-12-04). Leo, 2026-12-03: "use the tech".
 @MainActor
 public final class AgentPaneCloudTypingPrewarm {
     public struct Port {

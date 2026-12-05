@@ -354,9 +354,12 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
         let own = live.ownDeviceIDs
         var out: [SettingsDevice] = []
         for device in all where device.kind == "mac" {
-            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: device.online ?? false,
-                                      lastSeenAt: device.lastSeenDate, addedAt: device.createdDate, isThisDevice: false, receivesNotifications: false,
-                                      machineID: device.machineId, teamID: device.teamId))
+            // An online Mac that said it sleeps is asleep (``MacPresenceReading``), as on every other surface.
+            let reading = device.reading
+            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: reading.isOnline,
+                                      lastSeenAt: device.lastSeenOrOfflineDate, addedAt: device.createdDate,
+                                      isThisDevice: false, receivesNotifications: false,
+                                      machineID: device.machineId, teamID: device.teamId, offlineReason: reading.offlineReason))
         }
         let phones = all.filter { $0.kind == "phone" }
         let presence = phones.filter { $0.name.hasSuffix(Self.presenceSuffix) }
@@ -413,7 +416,7 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
         store.teams.flatMap(\.macs).reduce(into: [SettingsDevice]()) { out, mac in
             guard !out.contains(where: { $0.id == mac.id }) else { return }
             out.append(SettingsDevice(ids: [mac.id], kind: .mac, name: mac.name, online: mac.isOnline, lastSeenAt: mac.lastSeenAt,
-                                      isThisDevice: false, receivesNotifications: false))
+                                      isThisDevice: false, receivesNotifications: false, offlineReason: mac.offlineReason))
         }
     }
 
