@@ -44,3 +44,57 @@ fn row_at(ordinals: &Ordinals, index: u64, cols: u64) -> String {
     let n = (1..=n).rev().find(|n| ordinals.of(*n, 0).unwrap() <= index).unwrap();
     expected_row(n, index - ordinals.of(n, 0).unwrap(), cols)
 }
+
+/// A render frame showing the stream from index `top` on.
+fn frame_at(ordinals: &Ordinals, top: u64, o: &Options) -> Value {
+    let cols = u64::from(o.cols);
+    let rows: Vec<Value> = (0..u64::from(o.rows))
+        .map(|i| json!({"row": i, "runs": [{"text": row_at(ordinals, top + i, cols)}]}))
+        .collect();
+    json!({"event": "render-state", "size": {"rows": o.rows, "cols": o.cols}, "rows": rows})
+}
+
+/// cloud-journey-prod run 46636541782 (claude stub): over a Cloud link the first scroll back from the bottom
+/// showed its `scroll-changed` and frame on the bulk lane well after the request. The probe took its top from
+/// the bottom frame it still held 100 ms later (727), so the scroll's own frame (667, offset 667) read as
+/// "daemon jump: top Some(727) -> Some(667)". The top is the first scrolled-back frame's; a later move nobody
+/// asked for is still a jump.
+#[test]
+fn a_late_frame_of_the_first_scroll_back_is_not_a_jump() {
+    let o = opts();
+    let ordinals = Ordinals::new(last_line(&o));
+    let (near, far) = UnixStream::pair().unwrap();
+    let (sender, events) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let control =
+            Link { conn: Conn::Control, writer: near, paused: Arc::new(AtomicBool::new(false)) };
+        let mut probe = Probe::new(&o, scope, sender.clone(), events, control);
+        probe.handle(Conn::Render, frame_at(&ordinals, 727, &o));
+        assert!(probe.daemon.at_bottom);
+        // The daemon: answers the scroll at once on the control lane, then its scroll-changed
+        // and frame come late on the bulk lane.
+        let daemon_frames = sender.clone();
+        let scrolled = frame_at(&ordinals, 667, &o);
+        scope.spawn(move || {
+            let mut line = String::new();
+            BufReader::new(far).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["cmd"], "scroll-surface");
+            let _ =
+                daemon_frames.send((Conn::Control, Some(json!({"id": request["id"], "ok": true}))));
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = daemon_frames.send((
+                Conn::Render,
+                Some(json!({"event": "scroll-changed", "offset": 667, "at_bottom": false})),
+            ));
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = daemon_frames.send((Conn::Render, Some(scrolled)));
+        });
+        probe.scroll_daemon(-60).unwrap();
+        assert_eq!((probe.d.jumps, probe.daemon.top), (0, Some(667)), "{:?}", probe.d.notes);
+        assert_eq!(probe.daemon.solicited, 0);
+        // A move with no scroll of the probe's is still a jump.
+        probe.handle(Conn::Render, frame_at(&ordinals, 640, &o));
+        assert_eq!(probe.d.jumps, 1, "{:?}", probe.d.notes);
+    });
+}
