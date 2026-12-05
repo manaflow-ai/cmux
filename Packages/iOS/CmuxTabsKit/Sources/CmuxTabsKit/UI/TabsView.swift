@@ -151,9 +151,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var gridBottom: CGFloat = 0
     private var gridSafeTop: CGFloat { max(safeTop, gridTop) }
     private var gridSafeBottom: CGFloat { max(safeBottom, gridBottom) }
-    /// The grid's scroll position. At the top by edge, not by point: the grid's scroll view
-    /// has the bars' bands as insets (`OverviewLayout.topEdgeBand`), and a point is the scroll
-    /// view's raw content offset (`gridPositionY`).
+    /// The grid's scroll position. A point is the layout's offset (0 at the top): the scroll view
+    /// measures it from below its insets, the bars' bands (`OverviewLayout.topEdgeBand`), not as
+    /// its raw content offset.
     @State private var overviewPosition = ScrollPosition(edge: .top)
     @State private var menuExpanded = false
     @State private var menuContent = false
@@ -828,17 +828,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
             t.disablesAnimations = true
-            withTransaction(t) { overviewPosition = ScrollPosition(y: gridPositionY(offset, layout: grid)) }
+            withTransaction(t) { overviewPosition = ScrollPosition(y: offset) }
             // The zoom aims at the new slot from its first frame.
             gridScroll.offset = offset
         }
-    }
-
-    /// The grid's scroll position for `offset` (the layout's, 0 at the top): a position's point
-    /// is the scroll view's raw content offset, which starts at minus its top inset (the top
-    /// bar's band, plus anything the reading saw beyond it).
-    private func gridPositionY(_ offset: CGFloat, layout: OverviewLayout) -> CGFloat {
-        offset - layout.topEdgeBand - gridScroll.insetTop
     }
 
     /// Tabs button: page -> grid, or reverse a zoom that is heading to the page.
