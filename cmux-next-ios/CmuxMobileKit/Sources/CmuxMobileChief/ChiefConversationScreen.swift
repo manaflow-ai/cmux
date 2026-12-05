@@ -2,6 +2,7 @@
 import CmuxConversationCore
 import CmuxMobileArtifacts
 import CmuxConversationUI
+import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSupport
 import SwiftUI
@@ -85,7 +86,7 @@ public struct ChiefConversationScreen: View {
             // showed leaves none for the next visit (its text stays).
             .onDisappear { session.dropCarriedComposerFocus() }
             .ignoresSafeArea()
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarOwned(.hidden)
             .navigationBarBackButtonHidden()
             .navigationDestination(isPresented: $showsInfo) {
                 // Message: back to the conversation with the keyboard up.
@@ -105,8 +106,8 @@ public struct ChiefConversationScreen: View {
     var focusedComposer = false
 }
 
-/// The transcript's start header in place of Messages' "iMessage / Encrypted":
-/// none, for Chief as for people.
+/// Chief's service line in the transcript's start header, replacing
+/// Messages' "iMessage / Encrypted".
 extension ConversationPresentationOptions {
     /// A conversation with people (New Message's DM or group): the Messages placeholder, no Chief header menu.
     /// No start line: the header already names the person, and naming the service says nothing new.
@@ -114,12 +115,11 @@ extension ConversationPresentationOptions {
         ConversationPresentationOptions(placeholder: String(localized: "Message"), serviceTitle: "", serviceSubtitle: "")
     }
 
-    /// No start line: the header already says Chief, and the Mac's Chief transcript has none.
     public static var chief: ConversationPresentationOptions {
         ConversationPresentationOptions(
             placeholder: String(localized: "Message Chief"),
-            serviceTitle: "",
-            serviceSubtitle: "",
+            serviceTitle: "Chief",
+            serviceSubtitle: String(localized: "mobile.chief.serviceSubtitle", defaultValue: "Runs your agents", bundle: .module),
             // The header's trailing button is Chief's page menu (Invite to cmux, the zoom).
             trailingSymbol: ChiefPageMenu.symbol,
             header: ConversationHeaderPresentation(

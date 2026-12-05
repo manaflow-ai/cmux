@@ -3,6 +3,7 @@ import CmuxAgentBrands
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxMobileSupport
 import CmuxMobileTransport
 import PhotosUI
 import SwiftUI
@@ -39,6 +40,8 @@ struct ChatComposer: View {
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
+    /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
+    @Environment(\.chatPromptSent) private var promptSent
     @State private var planMode = false
     /// Accessibility sizes give the model pill its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -78,6 +81,11 @@ struct ChatComposer: View {
             card
         }
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: collapsed)
+        // A list coming, going or changing its rows moves the stack's top on the composer's spring,
+        // the one the transcript rides (`DrawnHeightReporter`). Typing gives no animation: the list
+        // was drawn whole at once over the rows, which then rose to it over the spring (I36's
+        // accessory row on a 16e, 2026-12-04).
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: suggestionsShown)
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
@@ -116,6 +124,26 @@ struct ChatComposer: View {
             ranOfflineSendDemo = true
             text = "Run the tests and summarize the results."
             send(steer: false)
+        }
+        // `-cmux-mobile-composer-demo send-transition` (the What's New clip of T18's send motion):
+        // a draft typed and deleted a letter at a time, so the send arrow comes and goes by itself.
+        .task {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-cmux-mobile-composer-demo"),
+                  arguments.indices.contains(index + 1), arguments[index + 1] == "send-transition" else { return }
+            let draft = "Ship it"
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .seconds(1.2))
+                for count in 1...draft.count {
+                    text = String(draft.prefix(count))
+                    try? await Task.sleep(for: .milliseconds(140))
+                }
+                try? await Task.sleep(for: .seconds(1.2))
+                for count in stride(from: draft.count - 1, through: 0, by: -1) {
+                    text = String(draft.prefix(count))
+                    try? await Task.sleep(for: .milliseconds(90))
+                }
+            }
         }
         #endif
         // A returned prompt the Mac turned out to have run: out of the composer again,
@@ -264,10 +292,18 @@ struct ChatComposer: View {
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
                 // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
-                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
-                if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty { primaryButton }
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does. Both grow in
+                // and fade, and shrink and fade out (`composerSendTransition`, T18): the voice
+                // button and send cross-fade in the same trailing place.
+                if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                    voiceButton.composerSendTransition()
+                }
+                if primaryState != .empty { primaryButton.composerSendTransition() }
             }
+            // The row makes room for the send button on the same spring, so the context ring
+            // beside it glides rather than jumps; with Reduce Motion it moves at once and only
+            // the button fades (its transition carries its own fade).
+            .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: sendSlot)
             // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
             // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
             // capsule is the 44 pt row plus 1 pt each side, 46 pt (CMUX-46: a true capsule, its
@@ -538,6 +574,12 @@ struct ChatComposer: View {
 
     private enum PrimaryState { case empty, send, stop, queue }
 
+    /// What the row's trailing controls are: the send button shown or not, and voice beside it.
+    /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
+    private var sendSlot: [Bool] {
+        [primaryState != .empty, (primaryState == .empty || primaryState == .stop) && voice.isAvailable]
+    }
+
     private var primaryState: PrimaryState {
         if store.isRunning { return hasContent ? .queue : .stop }
         return hasContent ? .send : .empty
@@ -635,6 +677,7 @@ struct ChatComposer: View {
         text = ""
         attachments = []
         sendCount += 1
+        promptSent.run()
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
 
@@ -664,6 +707,11 @@ struct ChatComposer: View {
         let own = cmuxCommands.map { ACPAvailableCommand(name: $0.name, description: $0.summary, hint: $0.hint) }
         let names = Set(cmuxCommands.map(\.name))
         return own + store.availableCommands.filter { !names.contains($0.name.lowercased()) }
+    }
+
+    /// What the list over the card shows: the slash commands' row count, or an `@` mention list.
+    private var suggestionsShown: [Int] {
+        [slashMatches.count, ComposerMention(text: text) == nil ? 0 : 1]
     }
 
     private var slashMatches: [ACPAvailableCommand] {
@@ -1056,3 +1104,13 @@ extension ComposerVoiceStyle {
     }
 }
 #endif
+
+/// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
+/// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
+struct ChatPromptSentAction {
+    let run: @MainActor () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+}

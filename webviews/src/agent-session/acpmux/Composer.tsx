@@ -6,6 +6,7 @@ import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
 import { chatMachine, chatPlace } from "./chatMachine";
+import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
@@ -94,6 +95,7 @@ import {
   type CmuxCommand,
   type CmuxCommandResult,
 } from "./cmuxCommands";
+import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import {
   applyCommand,
@@ -1681,7 +1683,7 @@ function ComposerFrame({
   // Re-read whenever the native action map is installed or replaced (a reconnect), via a
   // subscription, not a render: a drop and reconnect ("Waiting for the agent service") redrew
   // the composer only to run this (Leo, 2026-11-22: "idk if the waiting for agent service
-  // bullshit has anything to do with it").
+  // nonsense has anything to do with it").
   useEffect(() => {
     // A counter object, not a captured `let`: the React Compiler cannot lower `++` on a captured
     // variable and skipped the whole component.
@@ -2238,7 +2240,7 @@ function ComposerFrame({
       return true;
     }
     // A file still attaching (path asked of the host, bytes streaming to the chat's machine) never holds the send: the prompt goes now with a stand-in and reaches the agent once the file is its chip (composer/sendBehind.ts;
-    // Leo, 2026-11-17: "I CAN'T EVEN FUCKING SEND A MESSAGE WHILE THE FUCKING THING LOADS").
+    // Leo, 2026-11-17: "I can't even send a message while the thing loads").
     let wentAhead = false;
     if (pending.length > 0 && !isCommand && onBindSendAhead) {
       const gesture = kept ?? onBindSendAhead();
@@ -2295,8 +2297,8 @@ function ComposerFrame({
     });
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
-    // `/customize …` goes as the ask it stands for (customizeCommand.ts).
-    const taken = onSend(customizeMessage(marked.text) ?? marked.text, sent, steer, kept);
+    // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
+    const taken = onSend(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sent, steer, kept);
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
@@ -2831,6 +2833,7 @@ function ComposerFrame({
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
       {...(runMode ? { runMode } : {})}
+      cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
       {...(onRepick ? { onRepick } : {})}
@@ -3223,7 +3226,7 @@ function ComposerFrame({
       <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
     </button>
   ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
-    // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
+    // One send control in both looks (Leo 2026-10-31: "The two send
     // BUTTONS"): mid-turn the empty prompt's slot is Stop, the first letter makes it Send (does what Return does: steers if the agent steers, else queues).
     // Quiet footer hides Send at rest unless Always Show Composer Buttons is on; its slot sits before the mic (Claude desktop's ↵), so the mic keeps the right edge. Codex's look always draws ↑ after the mic (quietActions off).
     // Right-click or long press opens its menu (composer/SendMenu.tsx).
@@ -3698,8 +3701,9 @@ function ComposerFrame({
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
             {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
-                launch: off, a started chat's composer has no machine picker. */}
-            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId ? (
+                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
+                machine and does not move from this chip: no chip for it either way. */}
+            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
                   session={snapshot.sessionId}

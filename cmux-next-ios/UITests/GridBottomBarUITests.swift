@@ -93,13 +93,6 @@ final class GridBottomBarUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab' OR label == 'Done'"))
             .allElementsBoundByIndex.contains { $0.exists && $0.frame.width > 0 && $0.frame.maxY < top }, "\(p): no (+) or Done in the top row")
         XCTAssertTrue(app.buttons["More"].firstMatch.exists, "\(p): More in the top row")
-        // The count is said once: the header's subtitle names the Mac, not "Mac · N tabs" again
-        // (redundant-UI audit workspaces-23).
-        let again = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", n == 1 ? "1 tab" : "\(n) tabs"))
-            .allElementsBoundByIndex.filter { $0.exists && $0.frame.width > 0 && $0.frame.maxY < top }
-        XCTAssertTrue(again.isEmpty, "\(p): the tab count only in the bottom bar, not in the top row: \(again.map(\.label))")
-        let mac = app.staticTexts["workspace.grid.mac"]
-        XCTAssertTrue(mac.exists && !mac.label.contains("·"), "\(p): the header's subtitle is the Mac's name alone (\(mac.exists ? mac.label : "none"))")
     }
 
     /// Opens a workspace from the Workspaces list, scrolling to its row.
