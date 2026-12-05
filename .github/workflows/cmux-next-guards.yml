@@ -2590,6 +2590,16 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-create ')) }}
         run: python3 -I tests/test_ios_sim_create.py
 
+      - name: The UI-test iPhone's appearance is primed so XCUIDevice.appearance works (ios-sim-appearance.sh)
+        id: tt-ios-sim-appearance
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-appearance ')) }}
+        run: python3 -I tests/test_ios_sim_appearance.py
+
+      - name: The UI-test iPhone skips the keyboard's slide-to-type card (ios-sim-keyboard.sh)
+        id: tt-ios-sim-keyboard
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-keyboard ')) }}
+        run: python3 -I tests/test_ios_sim_keyboard.py
+
       - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
         id: tt-ios-sim-one-build
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-one-build ')) }}

@@ -157,7 +157,8 @@ extension SidebarArrangement {
     }
 }
 
-/// Group edits this phone made that the Mac's list has not shown back yet.
+/// Group edits this phone made that the Mac's list has not shown back yet. A group's fold is
+/// not one: it is this phone's own and never goes to the Mac (`WorkspaceGroupFolds`).
 ///
 /// The phone shows a group change at once and sends it to the Mac. Until the
 /// Mac's list carries it, a tree refresh (a terminal title, an agent event, a
@@ -303,8 +304,8 @@ struct PendingGroupEdits: Sendable {
     /// The Mac's group carries the edit (its place among groups may differ).
     static func shows(_ incoming: MacWorkspaceGroup?, _ expected: MacWorkspaceGroup?) -> Bool {
         guard let incoming, let expected else { return incoming == nil && expected == nil }
+        // Not the fold: it is this phone's own (`WorkspaceGroupFolds`), never an edit sent to the Mac.
         return incoming.id == expected.id && incoming.name == expected.name && incoming.color == expected.color
-            && incoming.isCollapsed == expected.isCollapsed
     }
 
     /// The edit over the Mac's group: the Mac's place, the edit's fields.
@@ -316,7 +317,6 @@ struct PendingGroupEdits: Sendable {
         }
         incoming.name = expected.name
         incoming.color = expected.color
-        incoming.isCollapsed = expected.isCollapsed
         return incoming
     }
 }
@@ -401,13 +401,12 @@ extension WorkspaceCreator {
         }
     }
 
-    /// Collapse Workspace Group / Expand Workspace Group (the Mac's sidebar folds too).
+    /// Collapse Workspace Group / Expand Workspace Group: this phone's view only. The Mac's
+    /// sidebar keeps its own fold, so nothing is sent and nothing can fail (Aziz, 2026-12-04:
+    /// "they're independent and are just modes of viewing the same data").
     public func setGroupCollapsed(_ group: MacWorkspaceGroup, on macID: String, _ collapsed: Bool) {
         guard group.isCollapsed != collapsed else { return }
-        let failure = collapsed ? "Couldn't collapse \(group.displayName)" : "Couldn't expand \(group.displayName)"
-        updateGroup(group, on: macID, failure: failure, { $0.isCollapsed = collapsed }) { grouper in
-            try await grouper.updateGroup(group, on: macID, name: nil, color: nil, collapsed: collapsed)
-        }
+        store.setGroupCollapsed(group.id, on: macID, collapsed)
     }
 
     /// Ungroup Workspaces / Delete Group: the members leave the group at once
@@ -428,20 +427,26 @@ extension WorkspaceCreator {
             .filter { seen.insert($0.id).inserted }
     }
 
-    /// Collapse All Groups (true) / Expand All Groups (false) on one Mac.
+    /// Every group of one Mac whose header the list draws: those its rows show, then those the Mac
+    /// lists with no row here (``emptyGroups(on:)``). Each folds on this phone the same way.
+    public func foldableGroups(on macID: String) -> [MacWorkspaceGroup] {
+        shownGroups(on: macID) + emptyGroups(on: macID)
+    }
+
+    /// Collapse All Groups (true) / Expand All Groups (false) on one Mac, empty groups too.
     public func setAllGroupsCollapsed(on macID: String, _ collapsed: Bool) {
-        for group in shownGroups(on: macID) { setGroupCollapsed(group, on: macID, collapsed) }
+        for group in foldableGroups(on: macID) { setGroupCollapsed(group, on: macID, collapsed) }
     }
 
     /// Collapse Other Groups: every other group of the Mac folds and this one opens (the
     /// Mac's `groupsToggledByCollapsingOthers`).
     public func collapseOtherGroups(keeping group: MacWorkspaceGroup, on macID: String) {
-        for other in shownGroups(on: macID) { setGroupCollapsed(other, on: macID, other.id != group.id) }
+        for other in foldableGroups(on: macID) { setGroupCollapsed(other, on: macID, other.id != group.id) }
     }
 
     /// Whether Collapse Other Groups would change anything for `group`.
     public func canCollapseOthers(keeping group: MacWorkspaceGroup, on macID: String) -> Bool {
-        shownGroups(on: macID).contains { $0.id == group.id ? $0.isCollapsed : !$0.isCollapsed }
+        foldableGroups(on: macID).contains { $0.id == group.id ? $0.isCollapsed : !$0.isCollapsed }
     }
 
     /// The open workspaces of `groups` on one Mac (Close Workspaces in Group, Close Other Groups).
@@ -510,13 +515,17 @@ extension WorkspaceCreator {
                 let back = store.groupEdits.refused(old, generation: generation)
                 var undone = false
                 for ws in old {
-                    guard let group = back[ws.id], let shown = store.updateWorkspace(ws.id, { $0.group = group }) else { continue }
+                    // Under this phone's fold as it is now: a fold made while the edit was out is
+                    // not what the refusal undoes.
+                    guard let mac = back[ws.id] else { continue }
+                    let group = store.groupFolds.shown(mac, on: ws.macID)
+                    guard let shown = store.updateWorkspace(ws.id, { $0.group = group }) else { continue }
                     if shown.group != group { undone = true }
                 }
-                // Said only when it changes what shows. A tap a later one replaced, or one whose
-                // workspaces already show what the Mac holds, says nothing: eight quick folder taps,
-                // all refused when their channel closed, ended on the open folder the last one
-                // asked for under "Couldn't expand …" (2026-11-28).
+                // Said only when it changes what shows. An edit a later one replaced, or one whose
+                // workspaces already show what the Mac holds, says nothing (eight quick folder taps,
+                // all refused when their channel closed, each said so on 2026-11-28; folds are this
+                // phone's own since 2026-12-04 and never fail).
                 if undone { onManageFailure?(workspace, failure, Self.message(error)) }
             }
         }
@@ -525,9 +534,10 @@ extension WorkspaceCreator {
 }
 
 #if DEBUG
-/// Mock mode: every group change is accepted after the mock latency; no groups to list.
+/// Mock mode: every group change is accepted after the mock latency; the groups a fixture lists
+/// (`listedGroups`), none by default.
 extension MockWorkspaceCreationBackend: WorkspaceGroupBackend {
-    public func groups(on macID: String) -> [MacWorkspaceGroup] { [] }
+    public func groups(on macID: String) -> [MacWorkspaceGroup] { listedGroups[macID] ?? [] }
     public func place(_ workspace: Workspace, in group: MacWorkspaceGroup?) async throws { try await rename(workspace, to: workspace.title) }
     public func moveToNewGroup(_ workspace: Workspace, name: String, color: WorkspaceColor) async throws { try await rename(workspace, to: workspace.title) }
     public func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup {
