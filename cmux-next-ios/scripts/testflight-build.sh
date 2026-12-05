@@ -803,10 +803,12 @@ check_app() {  # <CmuxMobileApp.app>
   [[ "$(plutil -extract CmuxMobileCloudAPIBase raw "$info" 2>/dev/null)" == "$cloud_api_base" ]] || bad+=("CmuxMobileCloudAPIBase (want $cloud_api_base)")
   [[ "$(plutil -extract CmuxMobileSourceCommit raw "$info" 2>/dev/null)" == "$sha" ]] || bad+=("CmuxMobileSourceCommit (want $sha)")
   [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info")" == false ]] || bad+=("ITSAppUsesNonExemptEncryption (project.yml explains false)")
-  local k; for k in NSCameraUsageDescription NSPhotoLibraryUsageDescription NSPhotoLibraryAddUsageDescription \
-      NSMicrophoneUsageDescription NSLocalNetworkUsageDescription UILaunchScreen; do
-    plutil -extract "$k" raw "$info" >/dev/null 2>&1 || plutil -extract "$k" xml1 -o /dev/null "$info" 2>/dev/null || bad+=("$k")
-  done
+  # Which purpose strings the app needs follows its code (I56 took the microphone's out of Release), so
+  # the built commit's checker says, not this script's copy (the builder's stale copy failed every
+  # INTERNAL nightly from 2026-12-04 21:47Z demanding the microphone purpose string).
+  local k usage
+  usage=$(bash "$(built_checker cmux-next-ios/scripts/check-usage-strings.sh)" "$app") || die "$app: the purpose-string check could not run"
+  while IFS= read -r k; do [[ -n $k ]] && bad+=("$k"); done <<< "$usage"
   plutil -extract CFBundleIcons.CFBundlePrimaryIcon xml1 -o /dev/null "$info" 2>/dev/null || bad+=("CFBundleIcons (app icon)")
   [[ -f "$app/Assets.car" ]] || bad+=("Assets.car")
   plutil -lint -s "$app/PrivacyInfo.xcprivacy" 2>/dev/null || bad+=("PrivacyInfo.xcprivacy")

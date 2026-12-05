@@ -2206,6 +2206,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_rust_merge_compile.py
 
+      - name: Validate registered ios release stubs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_release_stubs.py
+
+      - name: Validate registered testflight build checkers
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_testflight_build_checkers.py
+
       - name: Validate registered mirror checkout keeps credentials
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mirror_checkout_keeps_credentials.py
@@ -2728,6 +2736,10 @@ jobs:
       - name: Validate iOS live lease history log
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_lease_log.py
+
+      - name: Validate iOS live build slots and FFI cache folder
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_build_slots.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
