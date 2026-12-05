@@ -196,6 +196,18 @@ class ArchiveKeepsSwiftPackagesTest(unittest.TestCase):
         self.assertNotIn("RUNNER_TEMP", match.group(1))
         self.assertTrue(match.group(1).startswith("$HOME/"))
 
+    def test_fallback_keeps_cargo_target_under_home(self) -> None:
+        run = step("Archive")["run"]
+        match = re.search(r'export CMUX_MOBILE_RUST_TARGET="([^"]+)"', run)
+        self.assertIsNotNone(match, "the archive names a kept cargo target directory")
+        self.assertNotIn("RUNNER_TEMP", match.group(1))
+        self.assertTrue(match.group(1).startswith("$HOME/"))
+        text = BUILD_SCRIPT.read_text()
+        self.assertIn("rust_target=${CMUX_MOBILE_RUST_TARGET:-$cache/cmux-mobile-rust-target}", text)
+        self.assertIn('ln -s "$rust_target" "$work/src/cmux-next-ios/rust/target"', text)
+        self.assertNotIn('ln -s "$cache/cmux-mobile-rust-target"', text)
+        self.assertIn("CMUX_MOBILE_RUST_TARGET_MAX_GB", text)
+
     def test_build_script_resolves_from_kept_clones_before_network(self) -> None:
         text = BUILD_SCRIPT.read_text()
         self.assertIn("spm_cache=${CMUX_MOBILE_SPM_CACHE:-$cache/spm}", text)
