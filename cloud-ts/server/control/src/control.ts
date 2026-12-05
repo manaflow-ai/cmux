@@ -680,6 +680,15 @@ export class Control {
    * same message, so no round trip separates "agent ready" from "prompt sent".
    */
   createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
+    // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
+    // retried a request whose answer it lost) answers the thread the first one made, and makes no second
+    // machine. One that failed does not count: starting the chat again is how a person retries it.
+    const ref = typeof req.clientRef === "string" && req.clientRef ? req.clientRef.slice(0, 200) : undefined;
+    if (ref) {
+      for (const had of this.threads.values()) {
+        if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) return had;
+      }
+    }
     const t0 = performance.now();
     const id = newId("th");
     const t: ThreadInfo = {

@@ -75,3 +75,19 @@ test("a deployment names the folder a repository is checked out in", () => {
   expect(repoDir(repo, { CLOUD_TS_REPO_DIR: "../{name}" })).toBeUndefined();
   expect(repoDir({ ...repo, owner: "" }, { CLOUD_TS_REPO_DIR: "src/{owner}/{name}" })).toBeUndefined();
 });
+
+test("a start sent twice under one clientRef is one thread", async () => {
+  const post = async (clientRef: string) =>
+    (
+      (await (
+        await fetch(`${app.url}/v1/threads`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+          body: JSON.stringify({ agent: "echo", prompt: "hi", clientRef }),
+        })
+      ).json()) as { thread: { id: string } }
+    ).thread.id;
+  const first = await post("chat-1");
+  expect(await post("chat-1")).toBe(first);
+  expect(await post("chat-2")).not.toBe(first);
+});
