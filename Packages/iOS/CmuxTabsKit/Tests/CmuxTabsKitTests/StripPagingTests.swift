@@ -216,9 +216,11 @@ struct StripPagingTests {
     /// One tab: New Tab is its neighbor, in its place when that shows enough of it, else held.
     @Test func newTabBesideOneTab() {
         let short = StripPaging(widths: [116, 96], gap: 10, anchor: 129, viewport: 258)
-        #expect(short.heldLastStart(offset: 0, peek: 44)! == 129 + 58 + 10)
+        // Within a point's thousandth: the held spot is a blend of floating-point offsets (exactly
+        // 197 printed as 197.0 and still compared unequal on cmux13s, 2026-12-05).
+        #expect(abs(short.heldLastStart(offset: 0, peek: 44)! - (129 + 58 + 10)) < 0.001)
         let long = StripPaging(widths: [166, 96], gap: 10, anchor: 129, viewport: 258)
-        #expect(long.heldLastStart(offset: 0, peek: 44)! == 214)
+        #expect(abs(long.heldLastStart(offset: 0, peek: 44)! - 214) < 0.001)
         #expect(StripPaging(widths: [], gap: 10, anchor: 129, viewport: 258).heldLastStart(offset: 0, peek: 44) == nil)
     }
 }
