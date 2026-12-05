@@ -19,7 +19,7 @@ impl Book {
         // most one more of those; a change to a live one spends no room.
         if let Some(d) = self.deliveries.get(id) {
             self.sweep_at = self.sweep_at.min(d.sweep_due());
-            if d.settled() && !d.open_on_peer {
+            if d.settled() {
                 self.cap_room = self.cap_room.saturating_sub(1);
             }
         }
