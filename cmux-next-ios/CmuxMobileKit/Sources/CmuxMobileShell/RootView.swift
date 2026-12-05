@@ -272,6 +272,7 @@ public struct RootView: View {
         // (@manaflow.ai, @cmux.com) record verbosely, everyone else sampled and text-free.
         .onChange(of: auth.isResolved && auth.isSignedIn && !auth.isMock ? auth.user?.email : nil, initial: true) { _, email in
             ConnectivityTelemetry.shared.startOnPhone()
+            PhoneSurfaceLatency.start()
             ConnectivityTelemetry.shared.setAccount(email: email)
             PhoneTelemetryUplinkStart.run(auth: auth)
         }

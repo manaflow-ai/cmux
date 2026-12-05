@@ -290,6 +290,7 @@ extension LiveCoordinator {
         guard session.currentLink === link, sessions[macID] === session else { return }
         // Served: allowed, also by a Mac that predates pairing or a phone without keys.
         if macAccess[macID] != .allowed { macAccess[macID] = .allowed }
+        PhoneSurfaceLatency.linkServed(link)  // samples of the feature surfaces are tagged with how this link travels
         for relay in session.cloudChats.values { relay.bind(link) }
         #if DEBUG
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
