@@ -44,9 +44,9 @@ nonisolated extension RefusalStrings {
 
 // The Dock sidebar (cmux#74660): Toggle Right Dock (Cmd-Opt-B) seeds a new right dock from dock.json.
 nonisolated extension RefusalStrings {
-    /// dock.json is there but does not load (bad JSON, a control with no id or command); the Dock opens one terminal.
+    /// dock.json is there but does not load (bad JSON, a control with no id or command): says the Dock opened one terminal.
     public static var dockConfigBroken: String {
-        text("handlers.refusal.dockConfigBroken", "Could not load the Dock config. Check dock.json and try again.")
+        text("handlers.refusal.dockConfigBroken", "dock.json has an error, so the Dock opened with one terminal.")
     }
 
     /// The name of the workspace Toggle Right Dock opens on an empty right edge (the Dock sidebar).

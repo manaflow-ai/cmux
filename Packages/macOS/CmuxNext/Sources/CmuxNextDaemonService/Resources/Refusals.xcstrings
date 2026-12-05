@@ -36333,127 +36333,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not load the Dock config. Check dock.json and try again."
+            "value": "dock.json has an error, so the Dock opened with one terminal."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "تعذّر تحميل إعدادات Dock. تحقق من dock.json وحاول مرة أخرى."
+            "value": "يحتوي dock.json على خطأ، لذا فُتح Dock بطرفية واحدة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Učitavanje Dock konfiguracije nije uspjelo. Provjerite dock.json i pokušajte ponovo."
+            "value": "dock.json sadrži grešku, pa se Dock otvorio s jednim terminalom."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock-konfigurationen kunne ikke indlæses. Tjek dock.json, og prøv igen."
+            "value": "dock.json indeholder en fejl, så Dock åbnede med én terminal."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Die Dock-Konfiguration konnte nicht geladen werden. Überprüfe dock.json und versuche es erneut."
+            "value": "dock.json enthält einen Fehler, daher wurde das Dock mit einem Terminal geöffnet."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "No se pudo cargar la configuración de Dock. Comprueba dock.json e inténtalo de nuevo."
+            "value": "dock.json tiene un error, así que el Dock se abrió con una sola terminal."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Impossible de charger la configuration du Dock. Vérifiez dock.json et réessayez."
+            "value": "dock.json contient une erreur : le Dock s’est ouvert avec un seul terminal."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Impossibile caricare la configurazione del Dock. Controlla dock.json e riprova."
+            "value": "dock.json contiene un errore, quindi il Dock si è aperto con un solo terminale."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dock設定を読み込めませんでした。dock.jsonを確認してからもう一度お試しください。"
+            "value": "dock.json にエラーがあるため、Dock はターミナル 1 つで開きました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "មិនអាចផ្ទុកការកំណត់រចនាសម្ព័ន្ធ Dock បានទេ។ ពិនិត្យ dock.json រួចព្យាយាមម្ដងទៀត។"
+            "value": "dock.json មានកំហុស ដូច្នេះ Dock បានបើកជាមួយទែមីណាល់មួយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock 구성을 불러오지 못했습니다. dock.json을 확인한 후 다시 시도하세요."
+            "value": "dock.json에 오류가 있어 Dock이 터미널 하나로 열렸습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock-konfigurasjonen kunne ikke lastes inn. Sjekk dock.json, og prøv igjen."
+            "value": "dock.json inneholder en feil, så Dock åpnet med én terminal."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nie można załadować konfiguracji Dock. Sprawdź dock.json i spróbuj ponownie."
+            "value": "dock.json zawiera błąd, więc Dock otworzył się z jednym terminalem."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Não foi possível carregar a configuração do Dock. Verifique o dock.json e tente novamente."
+            "value": "O dock.json tem um erro, então o Dock abriu com um único terminal."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Не удалось загрузить конфигурацию Dock. Проверьте dock.json и повторите попытку."
+            "value": "В dock.json есть ошибка, поэтому Dock открылся с одним терминалом."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ไม่สามารถโหลดการตั้งค่า Dock ได้ ตรวจสอบ dock.json แล้วลองอีกครั้ง"
+            "value": "dock.json มีข้อผิดพลาด Dock จึงเปิดพร้อมเทอร์มินัลเดียว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dock yapılandırması yüklenemedi. dock.json dosyasını kontrol edip yeniden deneyin."
+            "value": "dock.json bir hata içeriyor, bu yüzden Dock tek bir terminalle açıldı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Не вдалося завантажити конфігурацію Dock. Перевірте dock.json і повторіть спробу."
+            "value": "У dock.json є помилка, тому Dock відкрився з одним терміналом."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Không thể tải cấu hình Dock. Hãy kiểm tra dock.json rồi thử lại."
+            "value": "dock.json có lỗi nên Dock đã mở với một terminal."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "无法加载 Dock 配置。请检查 dock.json 后重试。"
+            "value": "dock.json 有错误，因此 Dock 仅打开了一个终端。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "無法載入 Dock 設定。請檢查 dock.json 後再試一次。"
+            "value": "dock.json 有錯誤，因此 Dock 只開啟了一個終端機。"
           }
         }
       }
