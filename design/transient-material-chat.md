@@ -1,7 +1,7 @@
 # Shared transient material: chat adoption
 
 Chat visuals do not hold this work (Leo, 2026-11-14: "dont ever stop work on
-f***ing customization / visuals of chat itself has zero f***ing bearing on
+customization / visuals of chat itself has zero bearing on
 open/draft pr creation abd code itself"). Web and Mac adopt the material here.
 iOS waits for Aziz's review (Leo, 2026-11-14: "we should hold off for ios changes
 merging automatically and let aziz know and just leave open"). This is the
