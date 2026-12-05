@@ -81,13 +81,12 @@ fn predates(error: &CallError) -> bool {
     matches!(error, CallError::Refused { code, .. } if code == "agent_transfer.bad_request")
 }
 
-/// The words a Move to Cloud of an sr2 chat stops with, before anything moves.
-pub(super) const SR2_STAYS: &str = "This chat uses sr2 and stays on this Mac.";
+/// The words a Move to Cloud of an internal-router chat stops with, before anything moves.
+pub(super) const SR2_STAYS: &str = "This chat stays on this Mac.";
 
 /// Whether the chat whose `_acpmux/info` is `info` runs on sr2: its route or sign-in is sr2's
-/// account pool (`acpmux::session_status`), or its harness profile is the sr2 launcher
-/// (`claude-sr2`, `claude-sr2-pipe`). Such a chat never moves to a Cloud machine: that would put
-/// the internal multi-account logins on a Cloud VM.
+/// label (`acpmux::session_status`), or its harness profile is the sr2 launcher
+/// (`claude-sr2`, `claude-sr2-pipe`). Such a chat does not move to a Cloud machine.
 pub(super) fn uses_sr2(info: &Value) -> bool {
     let says_sr2 = |key: &str| info[key].as_str().is_some_and(|text| text.starts_with("SR2"));
     says_sr2("route")
