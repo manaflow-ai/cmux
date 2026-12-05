@@ -13,6 +13,7 @@ import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { SendBlock } from "../src/agent-session/acpmux/useFolderTrustAsk";
 import type { QueueEdit } from "../src/agent-session/acpmux/model";
 import type { Dictation } from "../src/agent-session/acpmux/dictation";
+import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -217,20 +218,62 @@ test("a refused steer lets the next Return try the same prompt again", async () 
   expect(edits.map(([id]) => id)).toEqual(["p-1", "p-1"]);
 });
 
-test("a teammate's prompt, one already steering, a trust-held one and one still sending are not steered by Return", async () => {
+test("Return passes over a teammate's prompt and one already steering to the person's first", async () => {
   const { edits } = await returnOn(
     steering({
       isWorking: true,
       queue: queue(
         { id: "p-next", prompt: "Already sent now", next: true },
         { id: "p-theirs", prompt: "Ana's", author: { id: "ana", name: "Ana" } },
-        { id: "p-held", prompt: "Held for trust", held: true },
-        { id: "p-sending", prompt: "Not queued by acpmux yet", sending: true },
         { id: "p-mine", prompt: "Mine" },
+        { id: "p-later", prompt: "Later" },
       ),
     }),
   );
   expect(edits).toEqual([["p-mine", { op: "send_now" }]]);
+});
+
+test("a first row held for trust steers nothing on Return, not the row after it", async () => {
+  const { edits } = await returnOn(
+    steering({
+      isWorking: true,
+      queue: queue({ id: "p-held", prompt: "Held for trust", held: true }, { id: "p-mine", prompt: "Mine" }),
+    }),
+  );
+  expect(edits).toEqual([]);
+});
+
+test("a first row that is the agent's own command steers nothing on Return (acpmux would stop the turn for it)", async () => {
+  const { edits } = await returnOn(
+    steering({
+      isWorking: true,
+      commands: [{ name: "compact", description: "Compact the conversation" }],
+      queue: queue({ id: "p-compact", prompt: "/compact" }, { id: "p-mine", prompt: "Mine" }),
+    }),
+  );
+  expect(edits).toEqual([]);
+});
+
+test("a first row the pane still holds is steered by Return, through the pane's own path", async () => {
+  const { edits } = await returnOn(
+    steering({
+      isWorking: true,
+      queue: queue({ id: "starting-1", prompt: "On its way", sending: true }, { id: "p-mine", prompt: "Mine" }),
+    }),
+  );
+  expect(edits).toEqual([["starting-1", { op: "send_now" }]]);
+});
+
+test("with Follow-Up Messages on Queue, Return on an empty prompt steers nothing", async () => {
+  setComposerSettings({ followUpMode: "queue" });
+  try {
+    const { edits } = await returnOn(
+      steering({ isWorking: true, queue: queue({ id: "p-1", prompt: "Use the cache" }) }),
+    );
+    expect(edits).toEqual([]);
+  } finally {
+    setComposerSettings({ followUpMode: "steer" });
+  }
 });
 
 test("a typed prompt still goes on Return, and an idle chat's Return steers nothing", async () => {

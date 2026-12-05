@@ -2958,23 +2958,35 @@ function ComposerFrame({
   };
   // Enter sends unless it picks a command (slashCommands.ts returnPicks): with the list shown it takes the highlighted row, unless the typed word is that row's full name with no arguments (Return runs it) or a `$word` the arrows did not choose. Esc closes the list.
   const returnSends = () => !open || !returnPicks(matches[selected], query ?? "", arrowed, typedSlash?.mark);
+  // A queued prompt that is one of the agent's own commands (its name in the chat's command list).
+  const agentCommand = (prompt: string) => {
+    const name = /^\/(\S+)/.exec(prompt.trim())?.[1]?.toLowerCase();
+    return name !== undefined && (commands ?? []).some((command) => command.name.toLowerCase() === name);
+  };
   // Return on an empty prompt mid-turn steers the person's first queued prompt into the turn, as the Claude app does
   // (https://github.com/manaflow-ai/cmux/issues/34765): the queued row's Steer, from the keyboard. Only for an agent
-  // that steers (Return never stops a turn), with nothing typed, staged or still being read, and not while dictating
-  // (that Return ends the dictation and sends its words). Not a teammate's prompt, one already steering, one held for
-  // the folder's trust or a waking machine, one still on its way, or one to retry. A held key's repeats steer none.
-  const queuedToSteer = () =>
-    steers && onQueueChange && !hasDraft && !(dictation && isActive(dictation.state))
-      ? ownQueue(snapshot.queue).find(
-          (entry) =>
-            !entry.author &&
-            !entry.next &&
-            !entry.held &&
-            !entry.sending &&
-            !entry.retry &&
-            !steeredOnReturn.current.has(entry.id),
-        )
-      : undefined;
+  // that steers (Return never stops a turn) and with Follow-Up Messages on Steer (on Queue, Return holds for the
+  // turn's end), with nothing typed, staged or still being read, and not while dictating (that Return ends the
+  // dictation and sends its words). It takes the first of the person's rows not already steering, never a later one
+  // past it: one held for the folder's trust or a waking machine, one to retry, and one of the agent's own commands
+  // (`/compact`, which acpmux runs by stopping the turn: hub/queue_edit.rs) are left to their own buttons. A row the
+  // pane still holds steers through the pane's own path (PaneComposer `startingSends.steer`).
+  const queuedToSteer = () => {
+    // The same rule as a typed Return's (followUpMode.ts), asked as if Return steered a draft.
+    if (
+      !steers ||
+      returnQueues(followUpMode, { ...followUp, returnSteers: true }) ||
+      !onQueueChange ||
+      hasDraft ||
+      (dictation && isActive(dictation.state))
+    )
+      return;
+    const first = ownQueue(snapshot.queue).find(
+      (entry) => !entry.author && !entry.next && !steeredOnReturn.current.has(entry.id),
+    );
+    if (!first || first.held || first.retry || agentCommand(first.prompt)) return;
+    return first;
+  };
   const steerQueuedOnReturn = (event: { preventDefault(): void; repeat?: boolean }) => {
     const entry = queuedToSteer();
     if (!entry || !onQueueChange) return false;
