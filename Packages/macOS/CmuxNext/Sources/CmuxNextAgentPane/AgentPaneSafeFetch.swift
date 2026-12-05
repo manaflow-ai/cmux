@@ -27,12 +27,27 @@ nonisolated struct AgentPaneSafeFetch: AgentPaneImageFetching {
     var guarded = GuardedRemoteFetch(maximumBytes: AgentPaneSafeFetch.maximumBytes, timeout: AgentPaneSafeFetch.timeout,
                                      accept: GuardedRemoteFetch.imageAccept)
 
-    /// The fetch for a reply's web video or audio: the same rules, a larger cap, a longer timeout.
+    /// The cap of a web video or audio file fetched without a click (``clickFreeMediaHops(_:)``):
+    /// a PR clip is a few megabytes, and a file past this waits for the person's Load, which
+    /// fetches up to ``maximumMediaBytes``. The page asks for metadata and the first frame only, from
+    /// the host's copy; the cap bounds what a reply can make this Mac download on its own.
+    static let maximumAutoMediaBytes = 32 << 20
+    static let autoMediaTimeout: Duration = .seconds(30)
+
+    /// The cap and timeout of a fetch held to listed hosts (``fetch(_:within:)``, the loads that
+    /// need no click); nil: the same as any fetch.
+    var withinMaximumBytes: Int?
+    var withinTimeout: Duration?
+
+    /// The fetch for a reply's web video or audio: the same rules, a larger cap, a longer timeout;
+    /// one with no click (``fetch(_:within:)``) the smaller ``maximumAutoMediaBytes``.
     static var media: AgentPaneSafeFetch {
         var fetch = AgentPaneSafeFetch()
         fetch.guarded.maximumBytes = maximumMediaBytes
         fetch.guarded.timeout = mediaTimeout
         fetch.guarded.accept = GuardedRemoteFetch.mediaAccept
+        fetch.withinMaximumBytes = maximumAutoMediaBytes
+        fetch.withinTimeout = autoMediaTimeout
         return fetch
     }
 
@@ -72,6 +87,40 @@ nonisolated struct AgentPaneSafeFetch: AgentPaneImageFetching {
         return GuardedRemoteFetch.isListed(url, in: clickFreeImageHosts)
     }
 
+    /// Web video and audio that load in a chat without a click under `agentPane.images.remote` =
+    /// `click`, by the address they are written as (the page gets these prefixes from
+    /// `link.inspect`'s policy and asks with `auto: true`; this test decides). The same reason as
+    /// ``clickFreeImageHosts``: these tell no one but GitHub that a chat was read. A PR's clip on
+    /// raw.githubusercontent.com (our `pr-media` branch) and a GitHub user attachment (a video
+    /// dropped in an issue or PR, `github.com/user-attachments/assets/<id>`, which GitHub redirects
+    /// to its asset store with a signed, five-minute address; an attachment of a private repository
+    /// needs a GitHub session this fetch never sends, so it fails and waits for Load). The rest of
+    /// github.com stays behind the click: a release asset's download count shows its owner each
+    /// fetch. Lawrence, 2026-12-04, of a PR clip drawn as an empty card with Load video: "can we
+    /// handle videos better".
+    static let clickFreeMediaSources: [String] = ["https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/"]
+
+    /// The hosts a click-free load of web media `src` may reach (its first request and each
+    /// redirect), nil when `src` is not one that loads without a click. A raw file stays on
+    /// raw.githubusercontent.com; a user attachment is exactly `/user-attachments/assets/<id>`
+    /// (no `..`, query or fragment that could make github.com serve another path) and may be
+    /// redirected only to GitHub's asset hosts.
+    static func clickFreeMediaHops(_ src: String) -> Set<String>? {
+        guard let url = URL(string: src) else { return nil }
+        if src.hasPrefix("https://raw.githubusercontent.com/"), src.count > "https://raw.githubusercontent.com/".count {
+            let hops: Set<String> = ["raw.githubusercontent.com"]
+            return GuardedRemoteFetch.isListed(url, in: hops) ? hops : nil
+        }
+        if src.wholeMatch(of: /https:\/\/github\.com\/user-attachments\/assets\/[A-Za-z0-9-]{8,64}/) != nil {
+            let hops: Set<String> = [
+                "github.com", "github-production-user-asset-6210df.s3.amazonaws.com",
+                "objects.githubusercontent.com", "private-user-images.githubusercontent.com",
+            ]
+            return GuardedRemoteFetch.isListed(url, in: ["github.com"]) ? hops : nil
+        }
+        return nil
+    }
+
     func fetch(_ url: URL) async -> Result<Data, AgentPaneReplyError> {
         await Self.fetch(url, with: guarded)
     }
@@ -79,6 +128,8 @@ nonisolated struct AgentPaneSafeFetch: AgentPaneImageFetching {
     func fetch(_ url: URL, within hosts: Set<String>) async -> Result<Data, AgentPaneReplyError> {
         var restricted = guarded
         restricted.hosts = hosts
+        if let withinMaximumBytes { restricted.maximumBytes = min(restricted.maximumBytes, withinMaximumBytes) }
+        if let withinTimeout { restricted.timeout = min(restricted.timeout, withinTimeout) }
         return await Self.fetch(url, with: restricted)
     }
 
