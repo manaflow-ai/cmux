@@ -402,9 +402,12 @@ public final class LiveCoordinator {
         AgentSessionDirectory.shared.newChatPicker = { [weak self] macID, harness in
             guard let self, !macID.isEmpty else { return nil }
             let owner = self.sessions[macID]
-            return NewChatPicker(read: { [weak self] in
-                self?.newChatChoices(macID: macID, harness: { harness }) ?? (nil, AsyncStream { $0.finish() })
-            }, fullAccess: { [weak owner] in owner?.acpmux.fullAccess ?? false })
+            let read: NewChatPicker.Read = { [weak self] in
+                guard let self else { return LiveCoordinator.noChoices() }
+                return self.newChatChoices(macID: macID, harness: { harness })
+            }
+            let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
+            return NewChatPicker(read: read, fullAccess: fullAccess)
         }
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
@@ -471,13 +474,23 @@ public final class LiveCoordinator {
         let tabHarness: @MainActor () -> String? = { [weak owner] in owner?.tree?.agentTabs[tabID]?.harness }
         // The source, once made: its picker names the harness whose choices the start applies.
         let made = StartOnSendSourceRef()
+        let startWith: @MainActor (Bool, AgentChatStart) async throws -> AppTabStartResult = { [weak self, weak owner] homeConfirmed, picks in
+            guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
+            let shown: AgentHarnessChoice? = made.source?.picker?.choices?.harness
+            return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
+                                                        homeConfirmed: homeConfirmed, picks: picks, choice: shown)
+        }
+        // The composer's picker before the first message: the Mac's own choices for the tab's agent.
+        var choices: NewChatPicker.Read?
+        if !macID.isEmpty {
+            choices = { [weak self] in
+                guard let self else { return LiveCoordinator.noChoices() }
+                return self.newChatChoices(macID: macID, harness: tabHarness)
+            }
+        }
+        let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
         let hooks = StartOnSendAgentSource.Hooks(
-            startWith: { [weak self, weak owner] homeConfirmed, picks in
-                guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
-                return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
-                                                            homeConfirmed: homeConfirmed, picks: picks,
-                                                            choice: made.source?.picker?.choices?.harness)
-            },
+            startWith: startWith,
             sessionSource: { [weak self, weak owner] session in
                 guard let self, let owner else { return nil }
                 return self.agentSource(owner, session: session, summary: summary)
@@ -492,11 +505,8 @@ public final class LiveCoordinator {
                 if !owner.creation.canManage(on: owner.macID) { try? await Task.sleep(for: .seconds(1)) }
                 return ready && owner.creation.canManage(on: owner.macID)
             },
-            // The composer's picker before the first message: the Mac's own choices for the tab's agent.
-            choices: macID.isEmpty ? nil : { [weak self] in
-                self?.newChatChoices(macID: macID, harness: tabHarness) ?? (nil, AsyncStream { $0.finish() })
-            },
-            fullAccess: { [weak owner] in owner?.acpmux.fullAccess ?? false })
+            choices: choices,
+            fullAccess: fullAccess)
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
         let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in
@@ -504,6 +514,11 @@ public final class LiveCoordinator {
         }, hooks: hooks)
         made.source = source
         return source
+    }
+
+    /// No choices: the coordinator is gone.
+    static func noChoices() -> (kept: AgentNewChatChoices?, answers: AsyncStream<AgentNewChatChoices?>) {
+        (nil, AsyncStream<AgentNewChatChoices?> { $0.finish() })
     }
 
     /// The Mac's choices for a new chat of `harness` (nil: the Mac's default agent): the catalog this

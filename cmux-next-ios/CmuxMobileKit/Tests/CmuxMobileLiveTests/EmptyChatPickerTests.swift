@@ -84,7 +84,7 @@ import Testing
                         continuation.yield(catalog.flatMap { AgentNewChatChoices(catalog: $0, harness: harness) })
                         continuation.finish()
                     }
-                    return (shown, answers)
+                    return (kept: shown, answers: answers)
                 },
                 fullAccess: { [self] in fullAccess })
         }
@@ -347,7 +347,14 @@ import Testing
 
     @Test func aTabOpenedHereShowsTheMacsChoicesAndHandsItsPicksOver() async throws {
         let catalog = try Self.macCatalog()
-        let picker = NewChatPicker(read: { (nil, AsyncStream { $0.yield(AgentNewChatChoices(catalog: catalog, harness: "claude")); $0.finish() }) })
+        let read: NewChatPicker.Read = {
+            let answers = AsyncStream<AgentNewChatChoices?> { continuation in
+                continuation.yield(AgentNewChatChoices(catalog: catalog, harness: "claude"))
+                continuation.finish()
+            }
+            return (kept: nil, answers: answers)
+        }
+        let picker = NewChatPicker(read: read)
         let source = PendingTabAgentSource(summary: Self.summary("claude"), picker: picker)
         let store = AgentChatStore(source: source)
         try await waitUntil { !store.models.isEmpty }

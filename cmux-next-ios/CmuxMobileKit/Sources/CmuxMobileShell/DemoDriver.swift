@@ -1525,23 +1525,31 @@ final class DemoStartScript {
                 try? await Task.sleep(for: pause)
                 return true
             },
-            choices: catalog == nil ? nil : { [self] in
-                // As the live app: the kept catalog at once, then the Mac's answer, which is kept.
-                let shown = kept.entry(account: "demo", mac: "mac-studio").flatMap { AgentNewChatChoices(catalog: $0.catalog, harness: harness) }
-                let (answers, continuation) = AsyncStream<AgentNewChatChoices?>.makeStream()
-                Task { @MainActor [self] in
-                    try? await Task.sleep(for: catalogDelay)
-                    if let catalog {
-                        kept.save(catalog, account: "demo", mac: "mac-studio")
-                        continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness))
-                    }
-                    continuation.finish()
-                }
-                return (shown, answers)
-            })
+            choices: choices(harness: harness))
         let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
         if script == "stay-offline" { source.macWaits = 400 }
         return source
+    }
+
+    /// As the live app reads a new chat's choices: the kept catalog at once, then the scripted
+    /// Mac's answer after its delay, which is kept. nil without a catalog: no picker before the
+    /// first message, as before.
+    private func choices(harness: String) -> NewChatPicker.Read? {
+        guard catalog != nil else { return nil }
+        return { [self] in
+            let shown: AgentNewChatChoices? = kept.entry(account: "demo", mac: "mac-studio")
+                .flatMap { AgentNewChatChoices(catalog: $0.catalog, harness: harness) }
+            let (answers, continuation) = AsyncStream<AgentNewChatChoices?>.makeStream()
+            Task { @MainActor [self] in
+                try? await Task.sleep(for: catalogDelay)
+                if let catalog {
+                    kept.save(catalog, account: "demo", mac: "mac-studio")
+                    continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness))
+                }
+                continuation.finish()
+            }
+            return (kept: shown, answers: answers)
+        }
     }
 
     /// The demo agent a start runs: with the Mac's catalog, on the model and effort the first
