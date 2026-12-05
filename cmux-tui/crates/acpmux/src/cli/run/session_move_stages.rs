@@ -60,7 +60,7 @@ impl Stages {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod tests {
     use super::*;
     use std::time::Duration;

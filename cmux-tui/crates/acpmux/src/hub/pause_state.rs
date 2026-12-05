@@ -25,6 +25,31 @@ pub(crate) enum PauseState {
     Stranded { cause: &'static str, error: String },
 }
 
+/// Which model pool of an account a quota error says is out, and whether another one has room,
+/// with the reset its error names (from `ended_at`, the turn's end): Antigravity's "Third-party
+/// quota reached. Please switch to Gemini models ... Resets in 4h25m5s." is its Claude and GPT
+/// pool, "Individual quota reached ... Resets in 11m24s." its Gemini pool. Leo, 2026-12-03: "if
+/// u guys use agy ... my account still has stuff": a row said only "stranded: rate limit" while
+/// the account's Gemini models still had room.
+pub(crate) fn pool_note(error: &str, ended_at: Option<u64>) -> Option<String> {
+    let lower = error.to_ascii_lowercase();
+    let (pool, other) = if lower.contains("third-party quota") {
+        ("Claude pool", lower.contains("switch to gemini").then_some("Gemini has room"))
+    } else if lower.contains("individual quota") {
+        ("Gemini pool", None)
+    } else {
+        return None;
+    };
+    let until = ended_at
+        .and_then(|at| super::auto_resume::reset_hint::reset_at(error, None, at))
+        .map(|at| format!(" until {}", resumes_line(Some(at))))
+        .unwrap_or_default();
+    Some(match other {
+        Some(other) => format!("{pool} out{until}; {other}"),
+        None => format!("{pool} out{until}"),
+    })
+}
+
 /// The class of a failed turn's error, for a stranded row: one of `resume_cause`'s
 /// (`capacity`, `rate_limit`, `transport`, `agent_exited`, `context`, `disk`),
 /// `auth` (a sign-in failure), `refused` (a bad or refused request), else `error`.
@@ -123,6 +148,18 @@ pub(crate) fn short_line(state: &PauseState) -> String {
             format!("paused: {}, resumes {}", reason.replace('_', " "), resumes_line(*resumes_at))
         }
         PauseState::Stranded { cause, .. } => format!("stranded: {}", cause.replace('_', " ")),
+    }
+}
+
+/// [`short_line`] of a row, with the model pool its quota error names ([`pool_note`]):
+/// "stranded: rate limit; Claude pool out until 12:10Z; Gemini has room".
+pub(crate) fn row_line(row: &Value, state: &PauseState) -> String {
+    let line = short_line(state);
+    let last = &row["lastTurn"];
+    let error = last.get("errorText").and_then(Value::as_str).unwrap_or_default();
+    match pool_note(error, last.get("endedAt").and_then(Value::as_u64)) {
+        Some(note) => format!("{line}; {note}"),
+        None => line,
     }
 }
 

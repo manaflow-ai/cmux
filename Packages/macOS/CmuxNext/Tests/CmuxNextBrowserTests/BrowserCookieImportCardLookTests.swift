@@ -2,63 +2,116 @@ import AppKit
 @testable import CmuxNextBrowser
 @testable import CmuxNextDesign
 import Testing
+import WebKit
 
-/// Lawrence, 2026-10-31, on NIGHTLY: "border here looks bad" (the Import Cookies banner over a
-/// page). The banner drew the theme-tinted overlay glass with a square gray veil clipped inside
-/// it, so its edge read as a dark, heavy outline whose corners did not follow the glass, and it
-/// cast no shadow. It keeps the dialog radius and the popups' shadow, with no veil of its own.
+/// The Import Cookies card at the bottom of a browser page. It floats on the window's overlay host,
+/// above every pane, so it is drawn natively like every other toast and dialog.
 ///
-/// Leo, 2026-11-06, on NIGHTLY: "The bottom import is unthemed." The neutral gray glass and the
-/// browser's plain gray text buttons ignored the app theme, where the browser's other prompts (the
-/// prompt bar, notices, the cookie consent panel) draw the theme's glass tint. The banner takes the
-/// theme's glass and the app's standard dialog buttons: Import in the theme's accent, Not now in its gray.
+/// Lawrence, 2026-12-01, on a hint over a terminal: "is this a webview? if so we need to make it native
+/// swift". The card drew its line and answers in a transparent WebKit page inside native glass: a web
+/// overlay over native surfaces, with its own WebContent process, a wait for the page to measure itself
+/// before it could show, and web type and buttons next to the native toasts. It draws them natively now.
 ///
-/// Leo, 2026-11-07: "This thing, um, this looks kind of ugly, to be honest. Like this isn't styled
-/// well." Its lines and answers are a React page on the design scale (webviews/src/pages/cookie-import;
-/// the row's look is CookieImportCard.test.tsx's); this view hosts it: the glass, the shadow, the
-/// size the page reports, and the page's answers back to the chrome.
-///
-/// Leo, 2026-11-08: "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much irrelevant
-/// shit". It is a toast: the toast surface's glass, the window toasts' material on the same overlay
-/// host, and one line (no detail, no Keep in sync: that is Settings > Browser > Import).
+/// Earlier asks it keeps: Leo, 2026-11-08: "i dont like this. 1. looks bad. 2. not glass. 3. talks about too
+/// much irrelevant shit" (one line, the toasts' glass). Lawrence, 2026-11-09: the dialog card's grammar
+/// (the line in the title's weight, Never for Chrome quiet, Not now gray, Import the filled primary). Leo,
+/// 2026-11-24: "with yet another kind of \"glass\"" (the window toasts' own glass).
 @MainActor @Suite(.serialized) struct BrowserCookieImportCardLookTests {
-    /// The card's page, as the host sees it: the states pushed and a hook to send messages back.
-    @MainActor final class FakePage: BrowserChromeWebContent {
-        let view: NSView = NSView()
-        var onMessage: ((String, [String: Any]) -> Void)?
-        var pushed: [[String: Any]] = []
-        var closed = false
-        func push(_ state: [String: Any]) { pushed.append(state) }
-        func focus() {}
-        func close() { closed = true }
-        func send(_ kind: String, _ params: [String: Any]) { onMessage?(kind, params) }
-    }
-
     static let offer = BrowserCookieImportOffer(icons: [], title: "Import sign-ins from Google Chrome",
                                                 importTitle: "Import…", notNowTitle: "Not now", neverTitle: "Never for Chrome")
 
-    static func card(_ page: FakePage = FakePage(), offer: BrowserCookieImportOffer = offer) -> BrowserCookieImportCard {
-        let card = BrowserCookieImportCard(offer: offer) { page }
-        card.frame = NSRect(x: 0, y: 0, width: 460, height: 110)
-        card.layoutSubtreeIfNeeded()
+    static func card(offer: BrowserCookieImportOffer = offer, width: CGFloat = 460) -> BrowserCookieImportCard {
+        let card = BrowserCookieImportCard(offer: offer)
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 400))
+        holder.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            card.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            // Required, as the page's sides hold the card (`PageFloatingOverlays.pin`).
+            card.widthAnchor.constraint(equalToConstant: width),
+        ])
+        holder.layoutSubtreeIfNeeded()
+        holder.layoutSubtreeIfNeeded()  // a row that stacked in the first pass takes its height in the next
         return card
     }
 
-    @Test func theCardSendsItsPageTheOffersLinesInOnePush() throws {
-        let page = FakePage()
-        let card = Self.card(page)
-        let state = try #require(page.pushed.last)
-        #expect(page.pushed.count == 1)
-        #expect(state["title"] as? String == "Import sign-ins from Google Chrome")
-        #expect(state["detail"] == nil && state["keepInSyncTitle"] == nil, "one line: no detail, no Keep in sync")
-        #expect(state["importTitle"] as? String == "Import…")
-        #expect(state["notNowTitle"] as? String == "Not now")
-        #expect(state["neverTitle"] as? String == "Never for Chrome")
-        #expect(state["icon"] == nil, "an offer with no icon sends none")
-        #expect(card.content != nil)
+    static func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
 
-    @Test func theBrowsersIconGoesToThePageAsAnInlinePNG() throws {
+    static func buttons(in card: NSView) -> [NSButton] {
+        descendants(of: card).compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+    }
+
+    static func button(_ title: String, in card: NSView) -> NSButton? {
+        buttons(in: card).first { $0.accessibilityLabel() == title }
+    }
+
+    @Test func theCardDrawsItsLineAndAnswersNativelyWithNoWebPage() throws {
+        let card = Self.card()
+        #expect(!Self.descendants(of: card).contains { $0 is WKWebView }, "no web page in the card")
+        let lines = Self.descendants(of: card).compactMap { ($0 as? ChromeLabel)?.stringValue }
+        #expect(lines.contains("Import sign-ins from Google Chrome"))
+        #expect(Self.buttons(in: card).compactMap { $0.accessibilityLabel() } == ["Never for Chrome", "Not now", "Import…"],
+                "the three answers, in reading order")
+    }
+
+    @Test func anOfferWithNoNeverShowsOnlyNotNowAndImport() {
+        var offer = Self.offer
+        offer.neverTitle = nil
+        let card = Self.card(offer: offer)
+        #expect(Self.buttons(in: card).compactMap { $0.accessibilityLabel() } == ["Not now", "Import…"])
+    }
+
+    /// The card's window is never key: every answer takes the first click, as the window toasts' buttons do.
+    @Test func everyAnswerTakesTheFirstClick() {
+        let card = Self.card()
+        for button in Self.buttons(in: card) {
+            #expect(button.acceptsFirstMouse(for: nil), "\(button.accessibilityLabel() ?? "") needs a second click in a window that is not key")
+        }
+    }
+
+    @Test func eachAnswerReachesTheChromeAndAClosingCardAnswersNothingMore() throws {
+        let card = Self.card()
+        var answers: [BrowserCookieImportChoice] = []
+        card.onChoice = { answers.append($0) }
+        for title in ["Never for Chrome", "Not now", "Import…"] { try #require(Self.button(title, in: card)).performClick(nil) }
+        #expect(answers == [.never, .notNow, .importCookies])
+        card.isDismissing = true
+        try #require(Self.button("Import…", in: card)).performClick(nil)
+        #expect(answers.count == 3, "a closing card answers nothing more")
+    }
+
+    /// It knows its size when made, so it shows at once at its final height: never empty, never growing. In a narrow
+    /// pane, or with longer labels, the answers stack at the trailing edge instead of being cut or spilling out.
+    @Test(arguments: [(460, "en"), (300, "en"), (220, "en"), (300, "de")])
+    func theCardHoldsItsLineAndAnswersInsideItsGlass(_ points: Int, _ language: String) throws {
+        let width = CGFloat(points)
+        var offer = Self.offer
+        if language == "de" {
+            offer = BrowserCookieImportOffer(icons: [], title: "Anmeldungen aus Google Chrome importieren",
+                                             importTitle: "Importieren…", notNowTitle: "Nicht jetzt", neverTitle: "Nie für Chrome")
+        }
+        do {
+            let card = Self.card(offer: offer, width: width)
+            #expect(card.frame.height > 0)
+            let glass = try #require(card.glass)
+            for button in Self.buttons(in: card) {
+                let frame = button.convert(button.bounds, to: card)
+                #expect(card.bounds.contains(frame), "\(button.accessibilityLabel() ?? "") inside the card at \(width) pt (\(language))")
+                #expect(glass.frame.contains(frame))
+                #expect(frame.width >= button.fittingSize.width - 0.5, "\(button.accessibilityLabel() ?? "") cut at \(width) pt (\(language))")
+            }
+            // The primary answer ends at the trailing edge, as a dialog's does (it sat at the leading edge in the
+            // 2026-12-02 capture: the row stretched to the card's width).
+            let primary = try #require(Self.button(offer.importTitle, in: card))
+            let edge = card.bounds.maxX - BrowserCookieImportCard.padding
+            #expect(abs(primary.convert(primary.bounds, to: card).maxX - edge) <= 1,
+                    "\(offer.importTitle) at the trailing edge at \(width) pt (\(language))")
+        }
+    }
+
+    @Test func theBrowsersIconShowsBesideTheLine() throws {
         let icon = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             NSColor.systemBlue.setFill()
             rect.fill()
@@ -66,72 +119,41 @@ import Testing
         }
         var offer = Self.offer
         offer.icons = [icon]
-        let page = FakePage()
-        _ = Self.card(page, offer: offer)
-        let url = try #require(page.pushed.last?["icon"] as? String)
-        #expect(url.hasPrefix("data:image/png;base64,"))
-        #expect(BrowserCookieImportCard.iconDataURL(NSImage(), pixels: 64) == nil, "an empty image is no icon")
-    }
-
-    @Test func eachAnswerOnThePageReachesTheChrome() {
-        let page = FakePage()
-        let card = Self.card(page)
-        var answers: [BrowserCookieImportChoice] = []
-        card.onChoice = { answers.append($0) }
-        for wire in ["never", "notNow", "import", "bogus"] { page.send("command", ["type": wire, "revision": 1]) }
-        #expect(answers == [.never, .notNow, .importCookies])
-        card.isDismissing = true
-        page.send("command", ["type": "import", "revision": 1])
-        #expect(answers.count == 3, "a closing card answers nothing more")
-    }
-
-    @Test func theCardShowsAtTheHeightThePageMeasuredAndFollowsItsChanges() throws {
-        let page = FakePage()
-        let card = Self.card(page)
-        var ready = 0
-        var resized = 0
-        card.onReady = { ready += 1 }
-        card.onResize = { resized += 1 }
-        page.send("size", ["height": 77.2, "revision": 0])
-        #expect(!card.isMeasured, "a report of another state is dropped")
-        page.send("size", ["height": 77.2, "revision": 1])
-        #expect(card.isMeasured && ready == 1 && resized == 0)
-        card.layoutSubtreeIfNeeded()
-        #expect(card.frame.height == 78)
-        page.send("size", ["height": 78, "revision": 1])
-        #expect(resized == 0, "the same height places nothing again")
-        page.send("size", ["height": 96, "revision": 1])
-        #expect(ready == 1 && resized == 1)
-    }
-
-    @Test func aRetiredCardClosesItsPage() {
-        let page = FakePage()
-        let card = Self.card(page)
-        card.retire()
-        #expect(page.closed)
-        #expect(card.content == nil)
+        let card = Self.card(offer: offer)
+        let shown = Self.descendants(of: card).compactMap { $0 as? NSImageView }.first { $0.image === icon }
+        #expect(shown != nil, "the browser's icon")
+        #expect(Self.descendants(of: Self.card()).compactMap { $0 as? NSImageView }.allSatisfy { $0.image == nil || $0.isHidden },
+                "an offer with no icon shows none")
     }
 
     /// Leo, 2026-11-24: "oh yeah the import from chrome popup/toast is there too...with yet another kind of
-    /// \"glass\"". The card drew the floating panels' clear Liquid Glass (gallery 1, no rim) while every
-    /// window toast draws the veil-tinted one with the rim (gallery 3, Debug Settings > Toasts); this test
-    /// compared it with `Glass.makeSurface(.toast)`, which is neither, so it never saw the two differ.
-    @Test func theCardIsTheWindowToastsGlass() throws {
+    /// \"glass\"". The card draws the window toasts' surface, made where they make theirs. Lawrence, 2026-12-02,
+    /// with the card beside the terminal's dark selection hint: it drew clear glass there, because the shared
+    /// helper missed the toasts' solid hover surface (``HoverSurfaceLook``, the default).
+    @Test func theCardIsTheWindowToastsSurface() throws {
         let transparency = ReduceTransparency(system: { false }, changes: NotificationCenter())
         let center = CmuxToastCenter(host: CmuxToastOverlayHost(reduceTransparency: transparency))
-        let card = BrowserCookieImportCard(offer: Self.offer, toastCenter: center, reduceTransparency: transparency) { FakePage() }
+        let card = BrowserCookieImportCard(offer: Self.offer, toastCenter: center, reduceTransparency: transparency)
         let glass = try #require(card.glass)
-        let toast = try #require(CmuxToastView(toast: CmuxToast(id: "saved", message: "Saved"), reduceTransparency: transparency,
-                                               tuning: center.tuning, style: center.style).surface)
+        let toastView = CmuxToastView(toast: CmuxToast(id: "saved", message: "Saved"), reduceTransparency: transparency,
+                                      tuning: center.tuning, style: center.style)
+        let toast = try #require(toastView.surface)
+        #expect(toastView.hoverLook != nil, "the window toasts draw the shared hover surface by default")
+        #expect(glass.edgeWidth == toast.edgeWidth, "the hover surface's edge")
+        let line = try #require(card.titleLabel.themeColor?())
+        #expect(line == Palette.toastText(.primary, reduceTransparency: toastView.reduceTransparency),
+                "the line's color fits the ground the toasts' text fits")
         #expect(glass.tone == toast.tone, "the window toasts' tone")
         #expect(glass.glassVariant == toast.glassVariant, "the window toasts' glass (Debug Settings > Toasts)")
         #expect(glass.material == toast.material, "the window toasts' material on this Mac")
         #expect((glass.rimView != nil) == (toast.rimView != nil), "the window toasts' rim")
-        #expect(glass.cornerRadius == SurfaceRole.toast.cornerRadius)
+        // Its answers are buttons: the corner rounds from theirs, plus the card's padding (Lawrence 2026-11-15:
+        // "all dialogs needs concentric padding with buttons inside").
+        #expect(glass.cornerRadius == Metrics.buttonContainer(padding: BrowserCookieImportCard.padding).outerRadius)
         #expect(glass.samplesBehindWindow, "the blur (macOS 14 and 15) samples the page behind the overlay window")
     }
 
-    @Test func theBannerCastsThePopupShadow() throws {
+    @Test func theCardCastsThePopupShadow() throws {
         let card = Self.card()
         card.layout()
         let layer = try #require(card.layer)

@@ -152,5 +152,32 @@ pub fn default_name(taken: &[String], candidates: &[String]) -> Option<String> {
     candidates.iter().find(|candidate| !used.contains(&candidate.to_lowercase())).cloned()
 }
 
+/// The name a new machine made for a chat gets when the person typed none: `base` (the chat's
+/// repo or folder name, [`crate::folder_name::base`]) when no title in `taken` is it, else
+/// "`base` N" with the first free N from 2 ("cmux", "cmux 2"). Titles compare as in
+/// [`default_name`]. Only new machines are named; an existing machine keeps its name.
+pub fn folder_default_name(taken: &[String], base: &str) -> String {
+    let used: Vec<String> = taken.iter().map(|title| title.trim().to_lowercase()).collect();
+    let base = base.trim();
+    std::iter::once(base.to_owned())
+        .chain((2u64..).map(|number| format!("{base} {number}")))
+        .find(|candidate| !used.contains(&candidate.to_lowercase()))
+        .unwrap_or_else(|| base.to_owned())
+}
+
+/// A new machine's default name: [`folder_default_name`] after `folder`'s repo or folder name
+/// ([`crate::folder_name::read`]), else [`default_name`]'s numbered one when there is no folder
+/// or it names nothing.
+pub fn default_name_for(
+    taken: &[String],
+    candidates: &[String],
+    folder: Option<&str>,
+) -> Option<String> {
+    folder
+        .and_then(crate::folder_name::read)
+        .map(|base| folder_default_name(taken, &base))
+        .or_else(|| default_name(taken, candidates))
+}
+
 #[cfg(test)]
 mod tests;

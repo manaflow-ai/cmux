@@ -41,7 +41,7 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onTerminalOutput: (@MainActor (String?) -> Void)?
     /// The tabs of each surface in `tree`, built on the first output after it changes.
     @ObservationIgnored private var tabsBySurface: [Int: [String]]?
-    @ObservationIgnored private var client: DaemonClient?
+    private var client: DaemonClient?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -100,6 +100,9 @@ public final class WorkspaceSync {
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
     @ObservationIgnored private var listsKnown = false
+    /// The daemon pages `list-workspaces` (`list-workspaces-page-v1`): the whole tree is then read
+    /// as pages (``wholeList(params:pages:request:)``), never as one reply.
+    @ObservationIgnored private var listsPages = false
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -117,7 +120,7 @@ public final class WorkspaceSync {
     @ObservationIgnored private var titles: [Int: String] = [:]
     /// Title events dropped as repeats (tests).
     @ObservationIgnored private(set) var titleEventsIgnored = 0
-    @ObservationIgnored public private(set) var macID = ""
+    public private(set) var macID = ""
     /// Names who holds the Mac's rows: the current connection (a new channel, even to the same
     /// Mac, is a new one), or the time since the last one went. It moves as a line goes
     /// (`stopUpdates`) and as a line binds (`bind`), so a frame or a handed-on write that names it
@@ -237,9 +240,12 @@ public final class WorkspaceSync {
         activity = [:]
         titles = [:]
         agents.bySurface = [:]
-        arrangement = nil
+        // Another Mac's order and groups are not this one's. The same Mac's stay until the
+        // read below replaces them, so a reconnect's first list draws in its groups, not flat.
+        if self.macID != macID { arrangement = nil }
         arrangementStale = true
         listsKnown = false
+        listsPages = false
         self.macID = macID
         let client = prepared.client
         self.client = client
@@ -293,6 +299,7 @@ public final class WorkspaceSync {
             }
             identity = setup.identity
             listsKnown = setup.listsKnown
+            listsPages = setup.pages
             // A reconnect's list counts a prompt only by its own time (a turn already running
             // when the link came back is not a new prompt at the moment it is seen).
             for (surface, state) in setup.agents.bySurface where state.updatedAt != nil {
@@ -301,8 +308,26 @@ public final class WorkspaceSync {
             agents.bySurface = setup.agents.bySurface
             let snapshot = try replies[4].get()
             let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
+            let previous = known.isEmpty ? cached : known
+            if arrangement == nil, previous.isEmpty {
+                // Nothing to draw this Mac's order and groups from (a Mac seen for the first time,
+                // no cache): its first list waits for the Mac's sidebar document, one read that
+                // holds its order, groups and pins, instead of drawing the daemon's order and moving
+                // into the Mac's a round trip later. The rest (personal rows, rooms; `list-personal`
+                // can be megabytes) is read right after the list, as on every bind. A Mac without
+                // the document answers at once, and its first list is the daemon's order.
+                let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
+                if let document {
+                    let first = await Task.detached { Self.arrangement(personal: nil, layout: nil, document: document) }.value
+                    if first.documentRows != nil { arrangement = first }
+                }
+            }
             let next = try await projection.reset(snapshot: snapshot.data, macID: macID,
-                                                  previous: known.isEmpty ? cached : known,
+                                                  previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -661,7 +686,8 @@ public final class WorkspaceSync {
         pendingPublication = nil
     }
 
-    private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws -> (identity: String?, agents: AgentStates, listsKnown: Bool) {
+    private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws
+        -> (identity: String?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
         _ = try check(replies[0].get())
         let identify = try check(replies[1].get())["data"] as? [String: Any]
         _ = try check(replies[2].get())
@@ -673,7 +699,7 @@ public final class WorkspaceSync {
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
         let capabilities = identify?["capabilities"] as? [String] ?? []
-        return (identity, agents, capabilities.contains(Self.knownCapability))
+        return (identity, agents, capabilities.contains(Self.knownCapability), capabilities.contains(Self.pagesCapability))
     }
 
     public func refresh() async {
@@ -716,10 +742,17 @@ public final class WorkspaceSync {
                     // answer instead of the whole tree (1.7 MB at 1,000 workspaces).
                     let held = listsKnown ? await projection.known : nil
                     let sendsKnown = listsKnown
-                    let params = Self.listParams(known: held, sendsKnown: sendsKnown)
-                    let reply = try await client.requestOrdered("list-workspaces", params: params)
+                    // A big Mac's whole tree comes as pages (`WholeListPages`), each counting its
+                    // deadline from the last bytes received: one 1.3 MB line took 18-60 s over a
+                    // relay, past the fixed 15 s deadline, and held every other request on the
+                    // link behind it.
+                    let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
+                    let reply = try await Self.wholeList(params: params, pages: listsPages) { json in
+                        let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                        return try await client.requestReceiving("list-workspaces", params: fields).data
+                    }
                     guard self.client === client, !Task.isCancelled else { return }
-                    if sendsKnown, Self.isUnchanged(reply.data) {
+                    if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
                         guard self.client === client, !Task.isCancelled else { return }
                         snapshotSequence = coveredThrough
@@ -737,7 +770,7 @@ public final class WorkspaceSync {
                         }
                         continue
                     }
-                    let next = try await projection.reset(snapshot: reply.data, macID: macID,
+                    let next = try await projection.reset(snapshot: reply, macID: macID,
                                                           previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [], agents: agents,
                                                           activity: activity, arrangement: arrangement)
                     guard self.client === client, !Task.isCancelled else { return }
@@ -783,7 +816,9 @@ public final class WorkspaceSync {
     private func loadArrangementIfStale(_ client: DaemonClient) async {
         guard arrangementStale else { return }
         arrangementStale = false
-        let personal = try? await client.request("list-personal")
+        // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
+        // from the last bytes received.
+        let personal = try? await client.requestReceiving("list-personal").data
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
         let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
@@ -827,6 +862,8 @@ public final class WorkspaceSync {
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"
+    /// The daemon's capability for `limit` and `after` pages of `list-workspaces`.
+    nonisolated static let pagesCapability = "list-workspaces-page-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own
