@@ -999,12 +999,8 @@ pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
 /// A link whose peer was heard less than this ago is taken to be on its way back (`Link::coming_back`).
 pub const COMING_BACK_MS: u64 = 30_000;
 
-/// How long a link stays down before its automatic retries park on an hourly schedule.
-///
-/// 15 minutes, not a day: a peer that is paused or deleted (a stopped VM) was redialed about
-/// every minute for a whole day, each dial a fresh `ssh` trying to become that host's master. A
-/// laptop with 33 such peers kept dozens of ssh processes starting at a load of 140 (2026-12-05).
-/// A person's own reconnect, or a request for that peer, still dials at once.
+/// How long a link stays down before its automatic retries park on an hourly schedule (a day
+/// redialed 33 dead peers each minute, one ssh each, on a laptop at load 140, 2026-12-05).
 pub const PARK_AFTER_MS: u64 = 15 * 60 * 1_000;
 
 /// The link's history, in wall-clock milliseconds (`store::now_ms`).
