@@ -11,6 +11,10 @@ on:
       test_filter:
         description: "Test class or class/method, or a comma-separated list sharing one target; optionally target-qualified as cmuxUITests/Class or cmuxTests/Class. cmuxUITests/FuzzRegressions replays the UI fuzzer's checked-in repros against the app"
         required: true
+      group_key:
+        description: "Optional short key the concurrency group uses in place of test_filter, so a long selected-suite list stays under GitHub's 400-character group limit"
+        required: false
+        default: ""
       dispatch_id:
         description: "Optional caller-generated id echoed into the run name so dispatchers can resolve their exact run"
         required: false
@@ -58,7 +62,7 @@ on:
 # scenario run adds its dispatch id: agents dispatch several tours of one
 # commit at once, and each must not cancel the others.
 concurrency:
-  group: e2e-${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || ((!inputs.runner || inputs.runner == 'auto') && (vars.MACOS_RUNNER_TESTS || 'blacksmith-6vcpu-macos-26') || inputs.runner) }}-${{ inputs.ref || github.ref_name }}-${{ inputs.test_filter }}${{ inputs.dogfood_scenario && format('-{0}', inputs.dispatch_id) || '' }}
+  group: e2e-${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || ((!inputs.runner || inputs.runner == 'auto') && (vars.MACOS_RUNNER_TESTS || 'blacksmith-6vcpu-macos-26') || inputs.runner) }}-${{ inputs.ref || github.ref_name }}-${{ inputs.group_key || inputs.test_filter }}${{ inputs.dogfood_scenario && format('-{0}', inputs.dispatch_id) || '' }}
   cancel-in-progress: true
 
 # This lane checks out and compiles a dispatcher-chosen ref, so it should hold
