@@ -429,7 +429,9 @@ final class ChatScrollBench: NSObject {
                 if abs(offset - lastOffset) > 0.01 { lastDelta = offset - lastOffset }
                 let landed = toTop
                     ? firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
-                    : (surface.following && abs(offset - maxOffset) < 1 && !list.endsBeforeNewest)
+                    // A streaming answer grows under the reader, and the follow rises to it over a few
+                    // frames: within a line or two of the end is landed.
+                    : (surface.following && abs(offset - maxOffset) < (store.isRunning ? 60 : 1) && !list.endsBeforeNewest)
                 if landed {
                     if landRun == 0 { landAt = (now - jumpAt) * 1000 }
                     landRun += 1
