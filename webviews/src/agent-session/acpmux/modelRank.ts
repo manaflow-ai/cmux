@@ -108,13 +108,15 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
 }
 
 /// A query's words with only their letters and digits, and those joined: once per query, not per name.
-let lastQuery: { key: string; flats: string[]; flatQuery: string } | undefined;
+let lastQuery: { words: readonly string[]; key: string; flats: string[]; flatQuery: string } | undefined;
 function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string } {
+  // The same words array, as each name of one query asks: no join per name.
+  if (lastQuery?.words === queryWords) return lastQuery;
   const key = queryWords.join("\u0000");
   if (lastQuery?.key !== key) {
     const flats = queryWords.map((word) => words(word).join(""));
-    lastQuery = { key, flats, flatQuery: flats.join("") };
-  }
+    lastQuery = { words: queryWords, key, flats, flatQuery: flats.join("") };
+  } else lastQuery = { ...lastQuery, words: queryWords };
   return lastQuery;
 }
 

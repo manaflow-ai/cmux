@@ -9,7 +9,7 @@
 // router's catalog, and each key mounted, laid out and measured about a thousand rows (Lawrence
 // 2026-12-03: "our search is super slow here"). The full picker's rows are drawn this way too
 // (ModelPicker.tsx ModelRows), with one row height; these entries differ in height.
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export type ListWindowProps = {
   /** The element that scrolls the entries (the list holding them, with rows before them). */
@@ -22,7 +22,9 @@ export type ListWindowProps = {
   active: number;
   /** Changes when the list is another one (a typed query, another tab): it shows from the top. */
   listKey: string;
-  /** One entry's element, one element per entry (it is measured as the element after the last). */
+  /** One entry's element, one element per entry (it is measured as the element after the last), with
+   * no key of its own: the window keys each by its place in the list, so a key that lists other entries
+   * updates the elements drawn at their places instead of removing and making them. */
   render(index: number): ReactNode;
   /** After the drawn entries change (a scroll, another list): the caller's marks on drawn rows. */
   onDrawn?(): void;
@@ -215,8 +217,12 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   const drawn = keys.slice(first, last + 1).join("\u0001");
   useLayoutEffect(() => onDrawn?.(), [drawn, onDrawn]);
 
+  // Keyed by place, not by entry: "o" turns a tab's rows into a search's, and each key of a search
+  // lists other matches at the same places. Kept elements take the new entry's text and attributes;
+  // made ones would be created, styled and laid out whole (Lawrence 2026-12-03, typing "opus": the
+  // first key removed 15 rows and made 15).
   const entries: ReactNode[] = [];
-  for (let index = first; index <= last; index++) entries.push(render(index));
+  for (let place = first; place <= last; place++) entries.push(<Fragment key={place}>{render(place)}</Fragment>);
   return (
     <>
       {first > 0 && <div aria-hidden="true" style={{ height: starts[first] }} />}

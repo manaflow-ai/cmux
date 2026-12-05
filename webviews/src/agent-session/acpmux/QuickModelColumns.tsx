@@ -503,6 +503,9 @@ function Columns({
   const flipSlots = useRef<Map<string, number>>(new Map());
   const flipQuery = useRef(query);
   const flipTab = useRef(tab);
+  // The entry each row element showed at the last pass: the list keeps an element at its place and
+  // gives it another entry (ListWindow), and a glide or fade it ran was the old entry's.
+  const flipShown = useRef(new WeakMap<HTMLElement, string>());
   useLayoutEffect(() => {
     const list = modelsList.current;
     if (!list) {
@@ -533,6 +536,12 @@ function Columns({
     const before = flipSlots.current;
     rows.forEach((row, at) => {
       const key = row.dataset.flip ?? "";
+      const shown = flipShown.current.get(row);
+      flipShown.current.set(row, key);
+      if (shown !== undefined && shown !== key) {
+        row.removeAttribute("data-flipping");
+        row.removeAttribute("data-entering");
+      }
       const { slot, height } = places[at]!;
       slots.set(key, slot);
       if (reduced || tabbed || before.size === 0) return;
@@ -1610,7 +1619,6 @@ function Columns({
     const running = isChosen(model);
     return (
       <DrivenRow
-        key={`${model.family}\u0000${model.id}`}
         data-flip={`${model.family}\u0000${model.id}`}
         id={`acpmux-cols-model-${index}`}
         kind="option"
@@ -1687,7 +1695,7 @@ function Columns({
         if ("model" in entry) return modelRow(entry.model, entry.row);
         const group = entry.group;
         return (
-          <div key={entry.key} className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
+          <div className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
             <AgentMark agent={list.find((family) => family.id === group.rows[0]?.family)?.mark} size={12} />
             {group.name}
             {group.note && <span className="acpmux-cols-group-note">{group.note}</span>}
