@@ -232,7 +232,9 @@ class GitHubBlockedPublishTests(unittest.TestCase):
         shutil.copytree(ROOT / "scripts" / "ci", self.work / "scripts" / "ci")
         for rel in ("scripts/cmux-next/fetch-release-notes-span.sh",
                     "scripts/cmux-next/lib/origin-net.sh",
-                    "scripts/cmux-next/release-notes.py"):
+                    "scripts/cmux-next/release-notes.py",
+                    "scripts/whats-new/validate.py",
+                    "scripts/whats-new/digest.py"):
             dst = self.work / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, dst)
