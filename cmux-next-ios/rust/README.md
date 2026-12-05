@@ -244,6 +244,18 @@ The app keeps the Stack session; hostd never sees a refresh token.
   it stopped and forgets its device id until the person allows iPhone
   connections again.
 
+Starting cmux from a phone (`mac-standby-v1`, `../PROTOCOL.md`; off by default): the app passes
+`CMUX_MOBILE_STANDBY_DIR` (`~/Library/Application Support/cmux-mobile-standby/<bundle id>`) and sends
+`{"type":"standby","enabled":true|false}` for `mobile.startFromPhone`. On, hostd makes the standby key
+once (`src/standby_setup.rs`), registers its public half (`PUT /v1/devices/:id/standby`) after the
+Mac registers, writes `standby.json` with the paired phones' identity keys, and answers
+`{"type":"standby_state","state":"on"|"off"|"failed","reason","last_wake"}`. Off, it deletes both
+files and the service forgets the key. The app's login item runs
+`cmux-mobile-host standby --bundle-id <id>` (`src/standby_helper.rs`): with only the standby key
+and `standby.json` (no Stack token), it holds `GET /v1/standby`, checks each wake against the
+paired phones (`src/standby.rs`, `Judge`), runs `/usr/bin/open -g -j <app>` for one that passes,
+and records each in `wakes.jsonl`. `CMUX_MOBILE_STANDBY_APP` overrides the `.app` it opens.
+
 Startup: refresh the access token, `POST /v1/devices {kind:"mac"}`, open the
 signaling socket, answer. On any failure it reconnects with backoff (1 s to
 60 s).

@@ -52,7 +52,10 @@ User feedback:
     link is back unless Retry claims it. A Mac whose lane refuses the keys gets
     the old unkeyed create. hostd logs every request it refuses, every daemon
     refusal of a creation and every creation left unanswered
-    (`cmux-mobile-host/src/creation_log.rs`).
+    (`cmux-mobile-host/src/creation_log.rs`). The daemon logs every creation it
+    refuses (`cmux-tui-core` `connection_frame/creation_refusals.rs`) and answers
+    a create the registry lock refused with `error_code: "registry_busy"`, which
+    the phone asks again on.
   - A tree refresh while a creation is in flight keeps the pending row
     (`replaceWorkspaces`).
   - The row shows "Creating…" and a spinner until the creation settles.

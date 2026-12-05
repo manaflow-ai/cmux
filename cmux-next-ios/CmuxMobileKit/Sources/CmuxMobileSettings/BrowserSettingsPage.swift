@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -47,7 +46,7 @@ struct BrowserSettingsPage: View {
                         }
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityAddTraits(settings.browserOpenDefault == choice ? .isSelected : [])
                     .accessibilityIdentifier("settings.browser.openDefault.\(choice.rawValue)")
                 }
@@ -109,10 +108,9 @@ struct BrowserSettingsPage: View {
     /// Sign-ins from Macs: one row per Mac, its choice as the value.
     @ViewBuilder private var macSignIns: some View {
         Section {
-            if macs.isEmpty, store.awaitsAccountData {
-                // The account's Macs are still on their way: not "No Macs.".
-                CmuxSpinner(label: Text("Loading Macs…"))
-            } else if macs.isEmpty {
+            // While the account's Macs are on their way the section stays empty (last-known state or
+            // nothing, ios-placeholder-bounds): not "No Macs.", and no spinner.
+            if macs.isEmpty, !store.awaitsAccountData {
                 Text("No Macs.")
                     .foregroundStyle(theme.colors.label2)
                     .accessibilityIdentifier("settings.browser.signIns.none")
@@ -205,7 +203,7 @@ struct BrowserSignInsMacPage: View {
                         }
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityAddTraits(signIns.choice(for: macID) == choice ? .isSelected : [])
                     .accessibilityIdentifier("settings.browser.signIns.choice.\(choice.rawValue)")
                 }

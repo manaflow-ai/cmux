@@ -26,6 +26,13 @@ import Testing
         var lockedFor: [String: Int] = [:]
         /// The lane refuses keyed creates (an older Mac's cmux-mobile-host).
         var refusesKeys = false
+        /// The Mac starts a tab's chat from its first message (`agent-session-start-app-tab-v1`);
+        /// without it the phone starts the chat first, then makes the workspace.
+        var appTabStart = true
+        /// The first list after a tab is made drops the link (the list a create reads its new
+        /// workspace from); background lists before it are answered.
+        var dropListAfterTab = false
+        private var tabMade = false
 
         var created: [(key: String, id: Int, tab: Bool)] { lock.withLock { workspaces } }
         var sent: [[String: Any]] { lock.withLock { lines } }
@@ -49,7 +56,8 @@ import Testing
                 let replyBody: String
                 switch cmd {
                 case "identify":
-                    replyBody = #""ok":true,"data":{"app":"cmux-tui","protocol":12,"capabilities":["agent-session-start-v1","agent-session-start-app-tab-v1"]}"#
+                    let appTab = appTabStart ? #","agent-session-start-app-tab-v1""# : ""
+                    replyBody = #""ok":true,"data":{"app":"cmux-tui","protocol":12,"capabilities":["agent-session-start-v1"\#(appTab)]}"#
                 case "list-workspaces":
                     replyBody = #""ok":true,"data":\#(tree())"#
                 case "create-workspace":
@@ -80,6 +88,12 @@ import Testing
                     replyBody = #""ok":true,"data":{}"#
                 default:
                     replyBody = #""ok":true,"data":{}"#
+                }
+                if cmd == "new-conversation-tab", dropListAfterTab { tabMade = true }
+                if cmd == "list-workspaces", dropListAfterTab, tabMade {
+                    dropListAfterTab = false
+                    tabMade = false
+                    return .drop
                 }
                 if dropAfterApplying.remove(cmd) != nil { return .drop }
                 return line(replyBody)
@@ -152,7 +166,10 @@ import Testing
         }
         await sync.bind(FakeChannel(id: serial.next, daemon: daemon), macID: "m", owner: owner)
         let hub = AcpmuxHub()
-        await hub.bind(try await AgentChatsLiveTests.acpmux(AgentChatsLiveTests.Seen()).openChannel(service: "acpmux", args: [:]))
+        // A Mac without the app tab start: the phone starts the chat (harnesses, session/new) first.
+        let agents = daemon.appTabStart ? AgentChatsLiveTests.acpmux(AgentChatsLiveTests.Seen())
+            : NoFolderAgentStartTests.acpmux(NoFolderAgentStartTests.Seen())
+        await hub.bind(try await agents.openChannel(service: "acpmux", args: [:]))
         hold.hub = hub
         return (LiveWorkspaceCreationBackend(sync: sync, link: controller, acpmux: hub), sync)
     }
@@ -273,6 +290,89 @@ import Testing
         #expect(failure.isForPerson)
         #expect(!failure.retrySafe)
         #expect(daemon.sent("create-workspace").isEmpty)
+    }
+
+    /// The Mac made the workspace but stayed busy on its tab: no empty workspace is left on the
+    /// Mac (it is closed once the phone sees it empty), and Retry is offered.
+    @Test func aTabTheBusyMacNeverMadeLeavesNoEmptyWorkspace() async throws {
+        let daemon = FakeDaemon()
+        daemon.lockedFor = ["new-conversation-tab": 1_000]
+        let (backend, _) = try await connected(daemon)
+        let asked = request()
+        let failure = try await creationFailure {
+            try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(300))
+        }
+        #expect(failure.kind == .macBusy)
+        #expect(failure.retrySafe)
+        for _ in 0..<500 where !daemon.created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(daemon.created.isEmpty)
+        #expect(daemon.sent("close-workspace").first?["key"] as? String == asked.creationKey)
+    }
+
+    /// An older Mac (no keys) made the workspace but stayed busy on its tab: that workspace is
+    /// closed at once, so the Retry it offers makes the only one, never a second.
+    @Test func anOlderBusyMacsEmptyWorkspaceIsClosedBeforeRetryIsOffered() async throws {
+        let daemon = FakeDaemon()
+        daemon.refusesKeys = true
+        daemon.lockedFor = ["new-conversation-tab": 1_000]
+        let (backend, _) = try await connected(daemon)
+        let asked = request()
+        let failure = try await creationFailure {
+            try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(300))
+        }
+        #expect(failure.kind == .macBusy)
+        #expect(daemon.created.isEmpty)
+        #expect(failure.retrySafe)
+        daemon.lockedFor = [:]
+        _ = try await backend.create(asked, placeholder: placeholder(asked))
+        #expect(daemon.created.count == 1)
+    }
+
+    /// The first try's workspace closed, the Retry made another and lost its list: a second Retry
+    /// finishes that one, never a third workspace.
+    @Test func aSecondRetryAfterALostListFinishesTheWorkspaceTheFirstMade() async throws {
+        let daemon = FakeDaemon()
+        daemon.dropAfterApplying = ["create-workspace"]
+        let (backend, sync) = try await connected(daemon, rebinds: false)
+        let asked = request()
+        _ = try? await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(300))
+        // The link comes back and the empty workspace of the first try is closed.
+        await sync.bind(FakeChannel(id: 13, daemon: daemon), macID: "m", owner: MockMacLink())
+        for _ in 0..<500 where !daemon.created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(daemon.created.isEmpty)
+        // Retry 1: the replay finds that workspace gone, so a new one is made with its tab; the
+        // list after it (its second) drops the link.
+        daemon.dropListAfterTab = true
+        let lost = try await creationFailure {
+            try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(500))
+        }
+        #expect(lost.kind == .lostConnection)
+        #expect(lost.retrySafe)
+        #expect(daemon.created.count == 1)
+        // Retry 2 over the link that came back.
+        await sync.bind(FakeChannel(id: 15, daemon: daemon), macID: "m", owner: MockMacLink())
+        let made = try await backend.create(asked, placeholder: placeholder(asked))
+        #expect(daemon.created.map(\.key) == [made.id])
+        #expect(made.id != asked.creationKey)
+    }
+
+    /// A Mac without the app tab start: the chat starts, the workspace and its tab are made, and
+    /// the link drops under the list. That is a lost connection with Retry, never "the Mac said:
+    /// Not connected".
+    @Test func aListTheDroppedLinkLostIsALostConnectionWithRetry() async throws {
+        let daemon = FakeDaemon()
+        daemon.appTabStart = false
+        let (backend, _) = try await connected(daemon, rebinds: false)
+        daemon.dropListAfterTab = true
+        let asked = request()
+        let failure = try await creationFailure {
+            try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(500))
+        }
+        #expect(failure.kind == .lostConnection)
+        #expect(failure.retrySafe)
+        #expect(daemon.created.count == 1)
+        #expect(daemon.created.first?.tab == true)
+        #expect(backend.startedChats[asked.creationKey] != nil)
     }
 
     @Test func theMacsBusyAnswersAreAskedAgainAndItsRefusalsAreNot() {

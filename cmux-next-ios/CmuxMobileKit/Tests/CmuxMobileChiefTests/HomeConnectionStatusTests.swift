@@ -71,4 +71,35 @@ import Testing
         #expect(status.empty == nil)
         #expect(HomeConnectionStatus.connectingTitle(macName: "Studio") == "Connecting to Studio…")
     }
+
+    /// Aziz, 2026-12-04: a pull to refresh on a live Home showed "Reconnecting…" over its own wheel.
+    /// Its retry adds no toast: a live list shows none while the pull's read is out.
+    @Test func aPullOverALiveListAddsNoToast() {
+        let pulling = HomeConnectionStatus.make(linkDown: false, macOnline: true, failed: false, retrying: true, macName: "Studio")
+        #expect(pulling?.kind == .connecting)
+        #expect(HomeToast.make(status: pulling, keptRowsShow: true, pulling: true) == nil)
+        // The same retry from anything but a pull (the link came back, arriving at Home) still says so.
+        #expect(HomeToast.make(status: pulling, keptRowsShow: true, pulling: false) == .reconnecting)
+    }
+
+    /// A pull over a dropped link keeps the toast it had (no swap to "Reconnecting…", no flash).
+    @Test func aPullKeepsTheToastItFound() {
+        let dropped = HomeConnectionStatus.make(linkDown: true, macOnline: true, failed: false, retrying: false, macName: "Studio")
+        let droppedPulling = HomeConnectionStatus.make(linkDown: true, macOnline: true, failed: false, retrying: true, macName: "Studio")
+        #expect(HomeToast.make(status: dropped, keptRowsShow: true, pulling: false) == .unreachable)
+        #expect(HomeToast.make(status: droppedPulling, keptRowsShow: true, pulling: true) == .unreachable)
+        #expect(HomeToast.make(status: droppedPulling, keptRowsShow: true, pulling: false) == .reconnecting)
+        let failedPulling = HomeConnectionStatus.make(linkDown: false, macOnline: true, failed: true, retrying: true, macName: "Studio")
+        #expect(HomeToast.make(status: failedPulling, keptRowsShow: true, pulling: true) == .refreshFailed)
+        let asleepPulling = HomeConnectionStatus.make(linkDown: true, macOnline: false, failed: false, retrying: true, macName: "Studio")
+        #expect(HomeToast.make(status: asleepPulling, keptRowsShow: true, pulling: true) == .macOffline)
+    }
+
+    /// No kept rows: the empty state says it, never a toast; a live list says nothing.
+    @Test func noToastWithoutKeptRowsOrOverALiveList() {
+        let dropped = HomeConnectionStatus.make(linkDown: true, macOnline: true, failed: false, retrying: true, macName: "Studio")
+        #expect(HomeToast.make(status: dropped, keptRowsShow: false, pulling: false) == nil)
+        #expect(HomeToast.make(status: nil, keptRowsShow: true, pulling: true) == nil)
+        #expect(HomeToast.make(status: nil, keptRowsShow: true, pulling: false) == nil)
+    }
 }
