@@ -175,6 +175,19 @@ public protocol ControlWorkspaceContext: AnyObject {
     /// - Returns: The navigation resolution.
     func controlSelectLastWorkspace(routing: ControlRoutingSelectors) -> ControlWorkspaceNavigationResolution
 
+    /// Takes one focus-history step for `workspace.focus_history.back` /
+    /// `workspace.focus_history.forward`, the main-window step of the Focus
+    /// Back / Focus Forward shortcuts (so it honors the panes-and-tabs scope).
+    ///
+    /// - Parameters:
+    ///   - forward: `true` steps forward, `false` steps back.
+    ///   - routing: The routing selectors used for TabManager resolution.
+    /// - Returns: The navigation resolution; `.notFound` when focus did not move.
+    func controlNavigateFocusHistory(
+        forward: Bool,
+        routing: ControlRoutingSelectors
+    ) -> ControlWorkspaceNavigationResolution
+
     /// Equalizes splits for `workspace.equalize_splits`.
     ///
     /// - Parameters:
