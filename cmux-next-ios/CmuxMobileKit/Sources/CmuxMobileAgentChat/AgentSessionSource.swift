@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxMobileArtifacts
+import struct CmuxMobileModel.AgentHarnessChoice
 import Foundation
 
 /// What a session looks like in lists and the toolbar (acpmux `SessionSummary` subset).
@@ -141,6 +142,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// models, modes and options events that follow. `loading`: the Mac has not answered yet, so
     /// the picker shows it loads; `harness` nil and not loading: the Mac offers none.
     case newChatPicker(harness: String?, loading: Bool)
+    /// Every agent the chat's Mac lists (`_acpmux/harnesses` with its models), in its order: the
+    /// composer's picker offers the others below the chat's own, as the Mac's lists every harness.
+    case harnessChoices([AgentHarnessChoice])
     /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`
     /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
     case fullAccess(Bool)
@@ -183,6 +187,11 @@ public enum AgentClientIntent: Hashable, Sendable {
     case answerElevation(AgentElevationAsk, password: AgentSecretText?)
     case answerQuestion(questionId: String, answer: AgentQuestionAnswer)
     case setModel(String)
+    /// Another agent's model picked in a chat that has not started (the Mac's picker lists every
+    /// harness, `ComposerPickers.tsx`): the first message starts agent `harness` on `model` (nil:
+    /// its own start model). A started chat never gets it: its picker opens a new chat on that
+    /// agent instead, as the Mac's `chat.new {harness}`.
+    case setHarness(String, model: String?)
     /// Retry with another model (the Mac's turn menu, cx-ncc.62): `session/set_model`, then
     /// the prompt again, with its attachments, under `promptID`. A refused model sends nothing
     /// (the chat says why).
