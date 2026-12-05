@@ -44,6 +44,26 @@ struct CoalescingFileWriterTests {
         #expect(FileManager.default.fileExists(atPath: older.path))
     }
 
+    /// One coalesced window of appends past the limit still rotates, where it crosses it: the ring is
+    /// checked per append, so its file stays under the limit (AgentPageFlickerLogTests: a first write
+    /// of 17 KB into an empty 16 KB ring kept it all and made no older file).
+    @Test func oneWindowPastTheLimitRotatesWhereItCrossesIt() throws {
+        let dir = folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "log.ndjson"), older = dir.appending(path: "log.1.ndjson")
+        let writer = CoalescingFileWriter(window: 0.05)
+        for index in 0..<100 { writer.append(Data(String(format: "%09d\n", index).utf8), to: file, rotatingTo: older, limit: 400) }
+        writer.flush()
+        let current = try String(contentsOf: file, encoding: .utf8)
+        let kept = try String(contentsOf: older, encoding: .utf8)
+        #expect(current.utf8.count <= 400 && kept.utf8.count <= 400)
+        #expect(current.hasSuffix("000000099\n"), "the newest line is in the current file")
+        let keptLast: Int? = kept.split(separator: "\n").last.flatMap { Int(String($0)) }
+        let currentFirst: Int? = current.split(separator: "\n").first.flatMap { Int(String($0)) }
+        #expect(keptLast.map { $0 + 1 } == currentFirst, "the older file ends where the current one starts")
+        #expect(writer.diskWrites == 1, "still one write per window")
+    }
+
     @Test func aNilRemovesTheFile() throws {
         let dir = folder()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

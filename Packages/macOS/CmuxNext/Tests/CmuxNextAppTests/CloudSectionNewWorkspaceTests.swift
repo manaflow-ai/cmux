@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextCloud
 @testable import CmuxNextDaemon
@@ -54,7 +54,11 @@ struct CloudSectionNewWorkspaceTests {
         let made = await RapidWorkspaceCreateTests.wait(within: .seconds(10)) { store.workspaces.contains { !before.contains($0.id) } }
         let workspace = store.workspaces.first { !before.contains($0.id) }
         let tab = workspace?.screens.flatMap(\.panes).flatMap(\.tabs).first
-        let seed = await tab.flatMap { tabs.seeds[AgentTabKey(machine: services.daemon.machineID, key: $0.id)] }?.peek()
+        // The seed waits in the store until a view takes it; a view the tree built before the create replied took it
+        // already (`AgentTabStore.firstChatSeed(of:in:)`).
+        let scoped = tab.map { AgentTabKey(machine: services.daemon.machineID, key: $0.id) }
+        let source = scoped.flatMap { tabs.seeds[$0] ?? tabs.views[$0]?.model.seed }
+        let seed = await source?.peek()
         let cloudAfter = cloud.daemon.store.workspaces.map(\.id)
         await launched.stop()
 

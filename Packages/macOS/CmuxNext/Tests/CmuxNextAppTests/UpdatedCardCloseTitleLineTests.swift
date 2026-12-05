@@ -29,13 +29,18 @@ struct UpdatedCardCloseTitleLineTests {
         }
     }
 
+    /// Every page the host asks for, by kind: the card's own (`.updated`) and its changes' popover
+    /// (`.updatedNotes`), which the host makes after the card's, so the last page made is not the card's.
     final class FakeSurfaces: SidebarUpdateSurfaces {
-        var islands: [FakeIsland] = []
+        var islands: [(kind: SidebarUpdateSurfaceKind, island: FakeIsland)] = []
         func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland {
             let island = FakeIsland()
-            islands.append(island)
+            islands.append((kind, island))
             return island
         }
+
+        /// The card's own page.
+        var card: FakeIsland? { islands.last { $0.kind == .updated }?.island }
     }
 
     static let card = SidebarUpdatedCard(title: "Updated", whatsNewTitle: "See What's New", dismissLabel: "Close")
@@ -43,12 +48,16 @@ struct UpdatedCardCloseTitleLineTests {
     /// A host showing the card, its page reporting `height` with its title line `title` down from the top.
     static func host(anchor: SidebarCardAnchor, height: CGFloat, title: CGFloat) throws -> SidebarUpdatedCardHost {
         _ = NSApplication.shared
+        // The card's first height is the one remembered in the process's defaults, which other suites of this
+        // target write: with none, it is the page's report.
+        UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightKey)
+        UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightsKey)
         let host = SidebarUpdatedCardHost(frame: NSRect(x: 0, y: 0, width: 216, height: height))
         host.anchor = anchor
         let surfaces = FakeSurfaces()
         host.configure(card)
         host.surfaces = surfaces
-        try #require(surfaces.islands.last).report(height: height, title: title)
+        try #require(surfaces.card).report(height: height, title: title)
         host.layoutSubtreeIfNeeded()
         host.layout()
         return host
@@ -123,7 +132,7 @@ struct UpdatedCardCloseTitleLineTests {
         host.surfaces = surfaces
         host.slotWidth = 216
         host.holdFirstFrame()
-        let island = try #require(surfaces.islands.last)
+        let island = try #require(surfaces.card)
 
         // The words are loading: one line (48), the hold keeps the remembered 82.
         island.report(height: 48, title: 17, settled: false)

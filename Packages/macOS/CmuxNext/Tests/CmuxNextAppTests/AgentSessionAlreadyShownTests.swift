@@ -36,7 +36,7 @@ struct AgentSessionAlreadyShownTests {
             let session = "acp-shown-\(UUID().uuidString.prefix(8).lowercased())"
             let key = WorkspaceKey.generate()
             _ = try await WorkspaceCreation.create(key, name: "shown", on: connection, repair: services.emptyWorkspaces) { workspace in
-                try await connection.createTerminal(in: workspace, cwd: nil)
+                try await WorkspaceCreation.firstTerminal(in: workspace, cwd: nil, on: connection)
             }
             let pane = try #require(await services.daemon.store.firstPane(mirroring: key))
             let first = Self.openTab(services, session: session, pane: pane)
@@ -81,7 +81,7 @@ struct AgentSessionAlreadyShownTests {
 
             let key = WorkspaceKey.generate()
             _ = try await WorkspaceCreation.create(key, name: "stale", on: connection, repair: services.emptyWorkspaces) { workspace in
-                try await connection.createTerminal(in: workspace, cwd: nil)
+                try await WorkspaceCreation.firstTerminal(in: workspace, cwd: nil, on: connection)
             }
             let pane = try #require(await services.daemon.store.firstPane(mirroring: key))
             let before = pane.tabs.count
@@ -149,7 +149,7 @@ struct AgentSessionAlreadyShownTests {
             let session = "acp-one-row-\(UUID().uuidString.prefix(8).lowercased())"
             let key = WorkspaceKey.generate()
             _ = try await WorkspaceCreation.create(key, name: "workspace-13", on: connection, repair: services.emptyWorkspaces) { workspace in
-                try await connection.createTerminal(in: workspace, cwd: nil)
+                try await WorkspaceCreation.firstTerminal(in: workspace, cwd: nil, on: connection)
             }
             let pane = try #require(await services.daemon.store.firstPane(mirroring: key))
             let first = Self.openTab(services, session: session, pane: pane)

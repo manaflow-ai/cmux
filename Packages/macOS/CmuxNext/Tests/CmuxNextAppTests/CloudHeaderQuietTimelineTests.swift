@@ -29,7 +29,9 @@ struct CloudHeaderQuietTimelineTests {
                 let drawn = SectionHeaderRowView.drawn(header)
                 let says = SectionHeaderRowView.statusText(drawn.status, hostGroup: false) != nil
                     || SectionHeaderRowView.tone(drawn, hostGroup: false) == .working
-                if header.holdsStatusLabel {
+                // A link coming up or redialing is held for good, with no timer (#55058): it says nothing for the
+                // whole segment. Any other hold's timer sleeps on the clock.
+                if header.holdsStatusLabel, !SidebarPlaceholderGrace.isOnItsWay(status) {
                     // The hold's timer sleeps on the clock: run to its end, or to the segment's end.
                     try await clock.waitForSleeper()
                     let end = try #require(clock.sleeperDeadlines.min())
@@ -78,8 +80,9 @@ struct CloudHeaderQuietTimelineTests {
         #expect(measured["cloud reconnect 6 s"] == 0)
         #expect(measured["cloud resume from pause 0.8 s"] == 0, "a fast resume flashed Resuming…")
         #expect(measured["cloud resume from pause 6 s"] == 0, "a resume under the hold said Resuming…")
-        // A resume that lasts past the hold says so honestly from the hold on (15 s - 10 s).
-        #expect(measured["cloud resume from pause 15 s"] == 5_000)
+        // A resume that lasts past the hold says so honestly from the hold on (14 s - 10 s); the connect that
+        // follows it is never said (#55058).
+        #expect(measured["cloud resume from pause 15 s"] == 4_000)
     }
 
     /// With Quiet Cloud Resume off (the default), a resume says "Resuming…" from its first frame, as

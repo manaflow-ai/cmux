@@ -74,8 +74,12 @@ extension PageWebView {
     /// Puts `link` on the general pasteboard as a URL and its address, as WebKit's Copy Link does.
     static func copyLink(_ link: URL, to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
-        pasteboard.writeObjects([link as NSURL])
-        pasteboard.setString(link.absoluteString, forType: .string)
+        // One item that declares both of its types itself. `setString(_:forType:)` after `writeObjects([NSURL])`
+        // sets a type the NSURL's item did not declare, and the text was not there to read (PageWebViewChromiumTests).
+        let item = NSPasteboardItem()
+        item.setString(link.absoluteString, forType: .URL)
+        item.setString(link.absoluteString, forType: .string)
+        pasteboard.writeObjects([item])
     }
 
     /// Copies the Chromium page's selection, as WebKit's Copy does.
