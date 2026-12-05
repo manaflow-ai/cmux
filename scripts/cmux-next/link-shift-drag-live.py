@@ -538,6 +538,18 @@ SITE_PROBE = """(() => { if (window.__probe) return 'again'; window.__probe = []
   window.addEventListener('mousemove', (e) => { window.__mx = [e.clientX, e.clientY]; }, true); return 'ok'; })()"""
 
 
+SITE_DISMISS = """(() => { const words = /^(reject all|okay, got it|got it|no thanks|dismiss|close)$/i; const done = [];
+  for (const b of document.querySelectorAll('button, [role=button]')) { const t = (b.innerText || b.getAttribute('aria-label') || '').trim();
+    const r = b.getBoundingClientRect(); if (words.test(t) && r.width > 0 && r.height > 0) { b.click(); done.push(t); if (done.length > 2) break; } }
+  return done; })()"""
+SITE_PICK = """((sel) => { const all = Array.from(document.querySelectorAll(sel)).slice(0, 40); let first = null;
+  for (const e of all) { e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect(); if (r.width < 4 || r.height < 4) continue;
+    const x = r.left + Math.min(20, r.width / 2), y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+    const row = [x, y, e.tagName, e.getAttribute('href'), e.getAttribute('draggable'), !!hit && (e === hit || e.contains(hit))];
+    if (row[5] && e.getAttribute('draggable') !== 'false') return row; first = first || row; }
+  return first; })"""
+
+
 def site_drag(site, with_shift):
     s = setup_case(site["url"])
     tab = s["tab"]
@@ -550,8 +562,11 @@ def site_drag(site, with_shift):
     if not b or len(cells) < 2:
         row["error"] = "no window or panes"
         return row
-    rect = page_eval(tab, f"(() => {{ const e = document.querySelector({sel}); if (!e) return null; e.scrollIntoView({{block: 'center'}});"
-                          " const r = e.getBoundingClientRect(); return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2, e.tagName, e.getAttribute('href')]; })()")
+    # A consent banner or a board's welcome dialog covers the page on a first visit (2026-12-05 run: Trello's "About
+    # this board", Notion's cookie card took the press): close it, then drag the first match that is on top at its point.
+    row["dismissed"] = page_eval(tab, SITE_DISMISS)
+    time.sleep(0.5)  # sleep-ok: the dialog's close animation ends before the element is hit-tested
+    rect = page_eval(tab, f"({SITE_PICK})({sel})")
     page_index, off = calibrate(tab, cells, ("window.__mx || null", "window.__mx = null; 1"))
     if page_index is None or not rect:
         row["error"] = f"no calibration or element ({rect})"
@@ -561,7 +576,7 @@ def site_drag(site, with_shift):
     if site["kind"] == "text":
         page_eval(tab, f"(() => {{ const r = document.createRange(); r.selectNodeContents(document.querySelector({sel})); getSelection().removeAllRanges(); getSelection().addRange(r); return 1; }})()")
     src = (rect[0] + off[0], rect[1] + off[1])
-    row["element"] = rect[2:]
+    row["element"] = rect[2:]  # tag, href, the draggable attribute, on top at its point
     before_panes, before_tabs = len(ps), {t.get("id") for t in tabs()}
     dest = edge(terminal, "right")
     before = rpc("debug.drop_highlight", {"report": True}) or {}
