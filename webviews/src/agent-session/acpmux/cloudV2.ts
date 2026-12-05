@@ -151,7 +151,12 @@ export function cloudV2RefusalAnswer(refusal: CloudV2Refusal): CloudStartAnswer 
     ok: false,
     code: refusal.code,
     ...(refusal.message ? { message: refusal.message } : {}),
-    ...(refusal.details ? { details: refusal.details } : {}),
+    // Cloud v2 refuses a size the person picked, never one a folder needs: the card says so (cloudPlans.ts).
+    ...(refusal.code === "cloud_size_locked"
+      ? { details: { ...refusal.details, picked: true } }
+      : refusal.details
+        ? { details: refusal.details }
+        : {}),
     ...(RETRYABLE_REFUSALS.has(refusal.code) ? { retryable: true } : {}),
   };
 }

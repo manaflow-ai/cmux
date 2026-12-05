@@ -213,7 +213,8 @@ extension LiveCoordinator {
                 await session.workspaces.unbind()
                 await session.acpmux.bind(nil)
             }
-            if chiefMacID == macID { chiefOffline() }
+            // The link dropped: what is sent meanwhile waits in Chief's outbox for the next one.
+            if chiefMacID == macID { chiefOffline(waitsForLink: true) }
             ChiefComputer.shared.macChanged()
             return
         }
@@ -898,6 +899,8 @@ extension LiveCoordinator {
         for session in sessions.values { session.link.send(.target(nil)) }
         // No Mac knows this iPhone now: the sign-ins they handed over and the choices go too.
         await MacSignIns.shared.forgetAll()
+        // The Macs forgot this iPhone's folder grants with its pairing (hostd drop_phone): the choices go too.
+        MacFolderAccess.shared.forgetAll()
         pairing.keys.reset()
         pairing.push?.reset(user: userID)
         removedFromMacsCount += 1
@@ -1076,12 +1079,14 @@ extension LiveCoordinator {
         }
     }
 
-    func chiefOffline() {
+    /// `waitsForLink`: the focused Mac's link dropped and is coming back (sends wait in Chief's
+    /// outbox); otherwise Chief has no Mac now (sign-out, another team).
+    func chiefOffline(waitsForLink: Bool = false) {
         chiefMacID = nil
         chiefLink = nil
         guard chiefLive else { return }
         // Live mode never falls back to the mock Chief.
-        ChiefSession.shared.use(ChiefOfflineBackend())
+        ChiefSession.shared.use(ChiefOfflineBackend(waitsForLink: waitsForLink))
         ChiefSession.shared.status = nil
         chiefLive = false
         useChiefCloudCopy(macName: ChiefSession.shared.macName)
@@ -1412,16 +1417,27 @@ extension LiveCoordinator {
         // The banner speaks for the focused Mac only: another Mac's link
         // shows in its own section header.
         guard session === focused else { return }
+        updateBanner(session)
+    }
+
+    /// The focused Mac's banner for its link's phase. A reconnect the link keeps trying
+    /// ("Connecting…", "Reconnecting…", ``ConnectionBannerState/waitsOutGrace``) shows only once the
+    /// link has been down for ``LinkNoticeGrace/delay``, so a Mac app restart that links again in
+    /// 2-3 s shows nothing, not even "Connected" (Aziz, 2026-12-04). A hard failure (the Mac offline
+    /// or signed out, a refusal), a banner already up and a Retry the person tapped show at once.
+    func updateBanner(_ session: MacSession) {
         let phase = session.link.phase
         bannerTask?.cancel()
+        bannerTask = nil
         let name = session.link.target?.name ?? "Mac"
+        let next: ConnectionBannerState?
         switch phase {
         case .idle:
-            banner = nil
+            next = nil
         case .macOffline:
-            banner = .macOffline(name, identity: session.macID, why: offlineWhy(session.macID))
+            next = .macOffline(name, identity: session.macID, why: offlineWhy(session.macID))
         case .signedOut:
-            banner = .signedOut
+            next = .signedOut
         case .connected:
             if everConnected, banner != nil, banner != .connected {
                 banner = .connected
@@ -1434,18 +1450,34 @@ extension LiveCoordinator {
             }
             everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
+            return
         case .connecting(_, let attempt):
             if attempt == 1, !everConnected {
-                banner = .connecting(to: name, identity: session.macID)
+                next = .connecting(to: name, identity: session.macID)
             } else {
-                banner = .reconnecting(to: name, identity: session.macID)
+                next = .reconnecting(to: name, identity: session.macID)
             }
         case .waiting(let transport, let attempt, let reason, _):
-            banner = Self.waitingBanner(
+            next = Self.waitingBanner(
                 macName: name, transport: transport, reason: reason, attempt: attempt,
                 wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
                 relayAvailable: relayAvailable, identity: session.macID, why: offlineWhy(session.macID))
         }
+        if let next, next.waitsOutGrace, banner == nil || banner == .connected, let since = session.linkDownSince {
+            let wait = LinkNoticeGrace.remaining(downFor: instants.now() - since)
+            if wait > .zero {
+                // Down for less than the grace: nothing yet (a "Connected" from the last
+                // reconnect goes too); look again when it ends.
+                banner = nil
+                bannerTask = Task { [weak self, weak session, clock] in
+                    do { try await clock.sleep(for: wait) } catch { return }
+                    guard let self, let session, session === self.focused else { return }
+                    self.updateBanner(session)
+                }
+                return
+            }
+        }
+        banner = next
     }
 
     /// The banner's words for an offline Mac that said why it went (``MacOfflineReason``), else nil ("Offline").

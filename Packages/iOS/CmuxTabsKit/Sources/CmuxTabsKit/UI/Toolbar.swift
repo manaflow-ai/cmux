@@ -181,6 +181,8 @@ struct TabsToolbar: View {
     var onPageBack: () -> Void = {}
     var onReload: () -> Void
     var onMenu: () -> Void
+    /// The active chip of the paged strip was tapped: the tab's drawer opens out of this capsule.
+    var onTabDrawer: (CGRect) -> Void = { _ in }
     var onTabs: () -> Void
     var onBeginEditing: () -> Void
     var onEndEditing: () -> Void
@@ -283,14 +285,14 @@ struct TabsToolbar: View {
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, centerX: safeLeading + bandWidth / 2,
-                              onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
+                              onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
-                                  if features.contains(.pageMenu) { onMenu() }
-                              }, activeMenu: features.contains(.pageMenu) ? strip.tabMenu : { [] },
+                                  if features.contains(.pageMenu) { onTabDrawer(capsule) }
+                              }, hidesActive: chrome.drawerOpen,
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
                               onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
-                    .opacity(chrome.menuOpen ? 0.3 : 1)
+                    .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
             backSlot(layout.back)
@@ -351,7 +353,7 @@ struct TabsToolbar: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
+        .opacity(chrome.menuDim)
         .frame(width: r.width, height: r.height)
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(theme.metrics.exitLabel)
@@ -411,7 +413,7 @@ struct TabsToolbar: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
+        .opacity(chrome.menuDim)
         .frame(width: control, height: r.height)
         .glassEffect(.regular.interactive(), in: .circle)
         .frame(width: r.width, height: r.height, alignment: .leading)
@@ -447,7 +449,7 @@ struct TabsToolbar: View {
             .accessibilityLabel("Page Forward")
         }
         .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
+        .opacity(chrome.menuDim)
         .frame(width: 2 * each, height: height)
         .clipShape(.capsule)
         .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: pc)
@@ -507,7 +509,7 @@ struct TabsToolbar: View {
             }
         }
         .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
+        .opacity(chrome.menuDim)
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityElement(children: .contain)
         .clipShape(.capsule)
@@ -555,7 +557,7 @@ struct TabsToolbar: View {
                 }
             }
             .foregroundStyle(theme.colors.label)
-            .opacity(chrome.menuOpen ? 0.3 : 1)
+            .opacity(chrome.menuDim)
             .frame(width: r.width, height: r.height)
             .contentShape(.circle)
         }
@@ -569,7 +571,7 @@ struct TabsToolbar: View {
 
     @ViewBuilder private func capsule(_ r: CGRect) -> some View {
         let m = theme.metrics
-        let glyphOpacity: Double = (collapsed || chrome.editing ? 0 : 1) * (chrome.menuOpen ? 0.3 : 1)
+        let glyphOpacity: Double = (collapsed || chrome.editing ? 0 : 1) * (chrome.menuDim)
         ZStack {
             // Leading page-menu slot (48 pt).
             Button(action: unlessSwiped(onMenu)) {
@@ -860,9 +862,6 @@ struct ToolbarStrip {
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
-    /// The active tab's menu (its page menu: rename, pin, move, close and the kind's own rows),
-    /// built when the chip opens it.
-    var tabMenu: () -> [[TabsKitMenuItem]] = { [] }
 }
 
 extension ToolbarLayout {

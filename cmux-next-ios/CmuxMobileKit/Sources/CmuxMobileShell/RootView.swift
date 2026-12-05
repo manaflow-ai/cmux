@@ -366,12 +366,16 @@ public struct RootView: View {
         #if DEBUG
         // Captures of one page: every page, in setup's order, so Back walks them all.
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
-        if options.setupStep != nil { return SetupFlow.order.filter { $0 != .createTeam && ($0 != .plan || offeredBilling != nil) } }
+        if let step = options.setupStep {
+            return SetupFlow.captureSteps(sellsPlans: offeredBilling != nil,
+                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue)
+        }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
-        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true)
+        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true,
+                                           permissions: PermissionsOnboardingVariant.current())
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
@@ -473,7 +477,8 @@ public struct RootView: View {
         let steps = SetupFlow.plan(teamCount: count,
                                    macReady: MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
-                                   sellsPlans: offeredBilling != nil)
+                                   sellsPlans: offeredBilling != nil,
+                                   permissions: PermissionsOnboardingVariant.current())
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).
@@ -559,6 +564,8 @@ public struct RootView: View {
         // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
         // task-owner: one removal per sign-out; nothing waits on it
         Task { await MacSignIns.shared.forgetAll() }
+        // Folders on Macs: the next account asks again for each Mac.
+        MacFolderAccess.shared.forgetAll()
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file
