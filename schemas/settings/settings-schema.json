@@ -1942,7 +1942,8 @@
         "lead" : [
           "cloudModels",
           "cloudEnvironments",
-          "cloudCompute"
+          "cloudCompute",
+          "cloudSpending"
         ],
         "symbol" : "cloud",
         "title" : {
