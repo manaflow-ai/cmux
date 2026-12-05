@@ -171,6 +171,31 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         backAndCheck(app, from: "ws-cmux", "restore-busy-swipe-at-once-light", pageTimeout: 40, way: .edgeSwipe, settle: false)
     }
 
+    /// The Workspaces stack emptied while another tab shows, then back on Workspaces: its bar.
+    @MainActor
+    func testStackEmptiedOffScreenKeepsTheBar() {
+        let app = launch("dark", tab: "home", extra: ["-cmux-mobile-demo", "nav-route-offscreen-pop"])
+        let list = app.collectionViews["workspaces.list"]
+        // The list shows first, then ws-web over it, then Home; wait for the end of the script.
+        pause(7)
+        XCTAssertTrue(list.waitForExistence(timeout: 20), "back on the list\n\(app.debugDescription)")
+        pause(1.0)
+        assertRootBar(app, "offscreen-pop-dark-02-root")
+        pause(1.5)
+        assertRootBar(app, "offscreen-pop-dark-03-root-settled")
+    }
+
+    /// `ws-web` open, Home, then a link to `ws-cmux`: the page replaced while its tab was off screen.
+    @MainActor func testLinkReplacesAnOffScreenWorkspaceThenBack() { demo("nav-route-offscreen-replace", "light") }
+
+    /// `ws-web` open, a Chief notification over it, Chief closed, then Workspaces again and Back.
+    @MainActor
+    func testChiefOverAnOpenWorkspaceThenBack() {
+        let app = launch("light", tab: "home", extra: ["-cmux-mobile-demo", "nav-route-chief-over-workspace"])
+        pause(6)
+        backAndCheck(app, from: "ws-web", "chief-over-workspace-light", pageTimeout: 30)
+    }
+
     /// A link from Home and the edge swipe at once, while the push still runs.
     @MainActor
     func testLinkFromHomeThenEdgeSwipeDuringThePushDark() {
