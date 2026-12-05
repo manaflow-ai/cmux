@@ -348,6 +348,15 @@ export class ListEngine {
     following: this.follows,
   }));
   private anchor: ListAnchor | undefined;
+  /// How far into the room above the loaded rows the view may rest, in px. A jump's landing takes
+  /// what it needs of that room (`anchorFor`): a row at the loaded rows' top lands at its place at
+  /// once, the room showing over it, instead of short of it. The least offset is that much lower
+  /// (`floorIn`). It is never more than the view is in the room now, or than the landing still
+  /// needs (`trimLead`): a page that lands above, or the reader's move down, gives the room back,
+  /// and nothing moves the view to do so.
+  private lead = 0;
+  /// The landing's anchor `lead` is for, while it is the view's place.
+  private leadAnchor: ListAnchor | undefined;
   /// A row the reader opened or closed something in: it stays where it is while that plays.
   /// `below`: the next drawn row when the view followed, and how far under the held row it started.
   /// While that distance is the same, what the reader opened changed nothing and the view goes on following.
@@ -730,6 +739,7 @@ export class ListEngine {
     this.dropGlide();
     this.pinned = false;
     this.delta = 0;
+    this.lead = 0;
     this.anchor = this.anchorFor(frame, aim.id, index, aim.under, aim.within, true);
     // A cut, as `land`'s: its frames draw the rows around the view, and the history over it comes after.
     this.landed = this.clock.now();
@@ -805,6 +815,8 @@ export class ListEngine {
   private moved(node: HTMLElement): boolean {
     const current = this.current;
     if (!current || !this.readOffset(node)) return false;
+    // The reader's move down out of the room a landing took gives that room back.
+    if (this.olderTrack.dragged === undefined) this.trimLead(current, true);
     // A step into the room above the loaded rows is given back at once, whatever rows are mounted:
     // the view there shows no row (the shipped list's `inRoom`).
     const inRoom = this.offset < this.floorOf(current) - 0.5;
@@ -835,6 +847,9 @@ export class ListEngine {
     this.followThrough();
     this.slack = undefined;
     this.anchor = undefined;
+    // A glide to the end starts where the view is, also in the room a landing took.
+    if (!glide) this.lead = 0;
+    this.leadAnchor = undefined;
     this.lost = undefined;
     this.delta = 0;
     // The end the reader asks for is the rows' own: room a running turn's rows gave back goes at once.
@@ -1114,6 +1129,8 @@ export class ListEngine {
     this.pinned = false;
     this.delta = 0;
     this.lost = undefined;
+    // A cut leaves the room a landing took; a glide starts where the view is.
+    if (!glide) this.lead = 0;
     this.anchor = this.anchorFor(current, id, index, under, within, stays);
     this.holdFling();
     this.land(from, glide);
@@ -1126,9 +1143,18 @@ export class ListEngine {
     const above = frame.room.above;
     const { geometry } = frame.layout;
     const offset = within - under - above;
-    // The least offset is the content's top, or the loaded rows' top while room is held above them.
-    const top = stays && index < geometry.count ? this.floorOf(frame) - (geometry.topAt(index) + above) : -Infinity;
-    return { id, index, offset: Math.max(offset, top) };
+    const landing = stays && index < geometry.count;
+    // The landing goes into the room held above the loaded rows as far as it needs, at most `under` px:
+    // the row is at or under the rows' top. Past the room's own top it is short of its place.
+    const room = this.olderTrack.dragged === undefined ? frame.older.room : 0;
+    const need = landing ? Math.max(0, Math.min(room, room - (geometry.topAt(index) + above + offset))) : 0;
+    // A lead the view is in now is kept: a glide from there starts where the view is.
+    this.lead = Math.max(this.lead, need);
+    // The least offset is the content's top, or the loaded rows' top (less the lead) while room is held above them.
+    const top = landing ? this.floorOf(frame) - (geometry.topAt(index) + above) : -Infinity;
+    const anchor = { id, index, offset: Math.max(offset, top) };
+    this.leadAnchor = need > 0 ? anchor : undefined;
+    return anchor;
   }
 
   /// `scrollToRow` for a row the rows do not hold yet, asked for while the commit that draws it is
@@ -1232,6 +1258,8 @@ export class ListEngine {
   private startChat() {
     this.heights.clear();
     this.olderTrack.reset();
+    this.lead = 0;
+    this.leadAnchor = undefined;
     this.roomStale = false;
     this.current = undefined;
     this.followBy("session", true);
@@ -1398,7 +1426,7 @@ export class ListEngine {
     const opening = seated ? undefined : this.opening(input, room);
     const opened = opening && topFor(layout.geometry, input.rows, opening);
     const top = seated
-      ? this.targetTop(layout, input, room, dragged === undefined ? older.room : 0)
+      ? this.targetTop(layout, input, room, dragged === undefined ? this.floorIn(older) : 0)
       : opened === undefined
         ? max
         : Math.min(max, Math.max(0, opened + room.above));
@@ -1493,7 +1521,27 @@ export class ListEngine {
   /// The least offset the view takes in `frame`: the loaded rows' top while room is held above them
   /// (the reader stops there until a page lands), and 0 while the scrollbar's thumb is in their hand.
   private floorOf(frame: ListFrame): number {
-    return this.olderTrack.dragged === undefined ? frame.older.room : 0;
+    return this.olderTrack.dragged === undefined ? this.floorIn(frame.older) : 0;
+  }
+
+  /// The loaded rows' top in a frame with room `older` above them, less what a jump's landing took of
+  /// that room (`lead`).
+  private floorIn(older: OlderRoom): number {
+    return Math.max(0, older.room - this.lead);
+  }
+
+  /// Takes back what of `lead` is not in use in `frame`: more than the view is in the room now, and
+  /// more than the landing still needs with the rows as they are. `byReader`: the reader moved the
+  /// view, so it is no landing's any more. Not during a glide: it passes through the room's edge.
+  private trimLead(frame: ListFrame, byReader = false) {
+    if (byReader) this.leadAnchor = undefined;
+    const anchor = this.leadAnchor !== undefined && this.leadAnchor === this.anchor ? this.anchor : undefined;
+    if (!anchor) this.leadAnchor = undefined;
+    if (this.lead <= 0 && !anchor) return;
+    const room = frame.older.room;
+    const top = anchor && topFor(frame.layout.geometry, frame.input.rows, anchor);
+    const need = top === undefined ? 0 : Math.max(0, Math.min(room, room - (top + frame.room.above)));
+    this.lead = Math.max(need, Math.min(this.lead, Math.max(0, room - this.offset)));
   }
 
   /// The scrollbar's thumb is in the reader's hand, or not (listOlderRoom.ts). In their hand the view
@@ -1502,6 +1550,9 @@ export class ListEngine {
     const current = this.current;
     if (!this.olderTrack.drag(dragging, current?.layout.totalHeight)) return;
     this.roomStale = true;
+    // The thumb owns the view, also in the room: where it lets go is no landing's place.
+    this.lead = 0;
+    this.leadAnchor = undefined;
     if (!current) return;
     if (!dragging) return this.pass(undefined, false);
     if (!this.pinned) return;
@@ -2208,7 +2259,8 @@ export class ListEngine {
     // The scrollbar's thumb in the reader's hand owns the offset (listOlderRoom.ts): the view is where
     // the thumb has it, and the reader's place is the row drawn there now.
     const dragging = this.olderTrack.dragged !== undefined;
-    let exact = dragging ? this.offset : this.targetTop(layout, input, current.room, current.older.room);
+    if (!this.glide && !dragging) this.trimLead(current);
+    let exact = dragging ? this.offset : this.targetTop(layout, input, current.room, this.floorIn(current.older));
     // A glide in flight goes by whole px, the offsets it wrote before: a part of a px on its way shows
     // nothing, and it moved the thread's shift (and with it the spacer's end) in every frame, so each
     // frame of a wheel's glide laid the mounted rows out again. Where it lands is exact.

@@ -1507,6 +1507,10 @@ export type AcpmuxSnapshot = {
     /// Watched Claude/Codex desktop session acpmux delivers replies into (`bridgedWatch`): replies
     /// go to the app, taking nothing over.
     bridged?: boolean;
+    /// A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, so the
+    /// chat takes no reply until it takes the conversation back (Switch to Chat, a reply, or the terminal's
+    /// agent ending).
+    held?: boolean;
     /// Chat handed to a cmux terminal (`terminalWatch`): both are live views of one session, so
     /// the chat takes prompts (into the terminal's harness) with no View Only banner.
     terminal?: boolean;
