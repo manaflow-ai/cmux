@@ -867,7 +867,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "terminal.scrollToTop",
         group: GROUP,
-        title: t("LayoutActions", "action.terminal.scrollToTop", "Scroll to Top"),
+        title: t("LayoutActions", "action.terminal.scrollToTop", "Scroll Terminal to Top"),
         keywords: &["scroll", "scrollback", "start"],
         category: "terminal",
         symbol: "arrow.up.to.line",
@@ -879,7 +879,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "terminal.scrollToBottom",
         group: GROUP,
-        title: t("LayoutActions", "action.terminal.scrollToBottom", "Scroll to Bottom"),
+        title: t("LayoutActions", "action.terminal.scrollToBottom", "Scroll Terminal to Bottom"),
         keywords: &["scroll", "scrollback", "end"],
         category: "terminal",
         symbol: "arrow.down.to.line",
