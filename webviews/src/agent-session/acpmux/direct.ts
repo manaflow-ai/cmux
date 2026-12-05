@@ -12135,6 +12135,8 @@ export class AcpmuxDirectClient {
           configOptions: summary.configOptions,
           tools: chatTools(summary.tools),
           toolsMutable: summary.toolsMutable === true,
+          // The Cloud v2 bridge's words: the page reads its refusal, start stage, machine and routes from here.
+          ...(summary.cloudV2 ? { cloudV2: summary.cloudV2 } : {}),
         }
       : undefined;
     this.publishedSummaryOf = { summary, usage: this.usage, start, value };
