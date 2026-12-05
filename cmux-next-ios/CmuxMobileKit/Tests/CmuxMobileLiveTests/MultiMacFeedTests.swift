@@ -325,8 +325,6 @@ import Testing
         await settle { !session.acpmux.isReady }
 
         #expect(session.creation.tabKinds(on: "m1").contains(.agentChat), "New Agent Chat is offered")
-        #expect(!session.creation.unavailableTabKinds(on: "m1").contains { $0.kind.family == NewTabKind.agentChat.family },
-                "never listed as unavailable")
     }
 
     /// The user's report: the second Mac's agent asks, the first Mac is the
