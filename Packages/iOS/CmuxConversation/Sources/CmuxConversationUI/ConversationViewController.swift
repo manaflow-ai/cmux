@@ -37,6 +37,11 @@ public struct ConversationPresentationOptions {
 public final class ConversationViewController: UIViewController {
     public let store: ConversationStore
     public var onBack: (() -> Void)?
+    /// Asked before anything the person made is sent: typed text from the Send button,
+    /// the keyboard's Return key or the effect picker, a voice message, a poll, a
+    /// scheduled message sent now. False holds the send; `retry` sends it after all.
+    /// Chief asks for AI sharing consent here (App Review 5.1.2(i), ChiefAIConsent).
+    public var sendGate: ((_ retry: @escaping () -> Void) -> Bool)?
     /// Room a host keeps under the header for its own pinned row (Chief's
     /// question bar, upstream request U8), as Messages pins a business
     /// chat's request under its navigation bar: the transcript starts this
@@ -118,7 +123,7 @@ public final class ConversationViewController: UIViewController {
     var pendingFlightRowIDs: Set<String> = []
     var composerBottomConstraint: NSLayoutConstraint?
     /// Shown until the newest page arrives (slow links can take seconds).
-    let initialSpinner = CmuxSpinnerView(side: 20)
+    let initialSpinner = CmuxSpinnerView(side: 20, role: .page)
     lazy var cameraDelegate: ConversationMediaDelegate = {
         let delegate = ConversationMediaDelegate()
         delegate.controller = self
@@ -622,25 +627,36 @@ public final class ConversationViewController: UIViewController {
         if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, isNearBottom(tolerance: 2) {
             isPinnedToBottom = true
         }
-        // A reader pinned to the bottom stays pinned as the keyboard, drawer or
-        // composer changes the inset; a reader scrolled up stays where they are.
+        // Wherever the reader is, what sits right above the composer stays
+        // right above it as the keyboard, drawer or composer changes the inset
+        // (`ChatBottomPin`): pinned to the bottom it stays there, scrolled up
+        // the content moves with the composer's top edge.
         collectionView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         collectionView.edgeBottomInset = bottom
         collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         if old.top != top { layout.invalidateLayout() }
         let offsetBefore = collectionView.contentOffset.y
         defer { decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore) }
-        if !collectionView.isTracking, hasPositionedInitially {
-            if isPinnedToBottom {
+        // The keyboard's own hide after a finger let go of it (a flick down the transcript, or a
+        // release partway): UIKit starts that animation before it ends the pan, so the transcript
+        // still reads as tracking in this pass, yet the finger no longer moves the keyboard. The
+        // content rides the composer in that animation, from where the finger left it (as the
+        // agent chat's `ChatKeyboardDock` does); a drag's own frames come with no animation.
+        let keyboardLetGo = collectionView.isTracking && UIView.inheritedAnimationDuration > 0 && bottom != old.bottom
+        if !collectionView.isTracking || keyboardLetGo, hasPositionedInitially {
+            if isPinnedToBottom, !keyboardLetGo {
                 // Inside the keyboard's animation, so the newest message
                 // rides the keyboard with the composer, frame by frame.
                 collectionView.contentOffset = bottomOffset
             } else {
+                // Inside the keyboard's (or the composer's) animation too, so
+                // the content rides the composer's top edge frame by frame.
                 var offset = collectionView.contentOffset
+                offset.y = ChatBottomPin.offset(offset.y, insetDelta: bottom - old.bottom,
+                                                minOffset: -top, maxOffset: bottomOffset.y)
                 if let id = revealRowID, let index = rowIndex[id], let frame = layout.frame(at: index) {
-                    offset.y = max(offset.y, frame.maxY + bottom - collectionView.bounds.height)
+                    offset.y = min(max(offset.y, frame.maxY + bottom - collectionView.bounds.height), bottomOffset.y)
                 }
-                offset.y = min(max(-top, offset.y), bottomOffset.y)
                 collectionView.contentOffset = offset
             }
         }

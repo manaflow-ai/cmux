@@ -58,12 +58,13 @@ set -euo pipefail
 # writes pair.json and holds; when the Mac app exits it ends and launchd starts it again, so a crash or a reboot
 # heals with a fresh pairing. The supervisor keeps the phone's app running in between.
 #
-# Data floor (IOS_LIVE_MIN_FREE_GIB, default 40, 0 turns it off): a slot is 10-35 GiB each of src, test-src and
-# test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
+# Data floor (IOS_LIVE_MIN_FREE_GIB, default 40, 0 turns it and the disk cap off): a slot is 10-35 GiB each of src,
+# test-src and test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
 # IOS_LIVE_ROOT), `slot-take` takes no new slot (exit 3, as when every slot is held, so the client goes on to the next
 # host; a holder still renews hers), `test-start` starts no run (exit 3) and the warm keeper starts no build.
 # aws-m4pro-7, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
-# whose df says nothing readable (Linux df has no -g) keeps no floor.
+# whose df says nothing readable (Linux df has no -g) keeps no floor. The disk cap (disk_py, by warm_tick) keeps a cold
+# build from starting over the floor and ending under it.
 #
 # FFI cache (scripts/ci/ios_ffi_cache.py): every FFI restore and build here (up, swap, pair-up, and a test run's
 # cmux-next-ios-sim.sh) gets a CMUX_CI_CACHE_DIR when the caller names none: the host's fleet worker's own cmux-ci cache
@@ -123,6 +124,15 @@ fi
 min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
 [[ "$min_free" =~ ^[0-9]{1,6}$ ]] || { echo "ios-live: bad IOS_LIVE_MIN_FREE_GIB $min_free" >&2; exit 1; }
 min_free=$((10#$min_free))
+# The disk cap (above disk_py): what a cold slot takes on the Data volume, the most slots the warm keeper keeps at the
+# tip, and its shortest interval. The two warm limits are fixed here, not read from the client or host.conf, so a client
+# older than #74522 (which sends 6 and 600 with every take) cannot raise them.
+cold_gib="${IOS_LIVE_COLD_SLOT_GIB:-35}"
+[[ "$cold_gib" =~ ^[0-9]{1,4}$ ]] || { echo "ios-live: bad IOS_LIVE_COLD_SLOT_GIB $cold_gib" >&2; exit 1; }
+cold_gib=$((10#$cold_gib))
+warm_cap_slots=2
+warm_cap_every=1800
+cap_owner=ios-live-disk-cap
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
 # AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
@@ -150,6 +160,55 @@ below_floor() {
 # floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
 # may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
 floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
+
+# A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
+# the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
+# run died, and its EXIT trap could not write tests/ID/rc either (".../rc: No space left on device"). With no rc,
+# test-status said "running" for good and `ios-live test` polled for 30-60 min; three agents read it as a slot hung in
+# git rev-parse. Now:
+# - test-start records the run's pid in tests/ID/pid (before it answers) and fills tests/ID/rc.pending while it has room;
+# - _test-run's EXIT trap (test_run_end) writes rc, the step's exit code, or "died" when the run ended before its step
+#   gave one; when a new file cannot be written it rewrites rc.pending in place (its block is already there) and
+#   renames it;
+# - test-status answers "died LINE" (LINE: run.log's last line) when rc says died, or when there is no rc and the run's
+#   process is gone, which it reads with ps and needs no disk for. `ios-live test` stops there, as a host fault.
+# test_run_end: _test-run's EXIT trap ($tdir, $step_rc).
+test_run_end() {
+  local v="${step_rc:-died}"
+  if { printf '%s\n' "$v" >"$tdir/rc.tmp" && mv -f "$tdir/rc.tmp" "$tdir/rc"; } 2>/dev/null; then
+    rm -f "$tdir/rc.pending" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$tdir/rc.tmp" 2>/dev/null || true
+  # 1<>: opened for writing without truncating, so the bytes go into the block test-start's write allocated.
+  if { printf '%-15s\n' "$v" 1<>"$tdir/rc.pending" && mv -f "$tdir/rc.pending" "$tdir/rc"; } 2>/dev/null; then return 0; fi
+  echo "ios-live: could not write $tdir/rc (exit $v; is the disk full?); test-status reads the end from the run's pid" >&2 || true
+}
+# test_run_alive TDIR: the run's process (TDIR/pid) is still running that run. A run with no pid file (one an older
+# host.sh started) counts as alive, as every run did before. It is gone only when three looks, IOS_LIVE_GONE_LOOK_S (2)
+# apart, all find no process with its pid (kill -0, a builtin: no fork to fail) or one that is not the run (its command,
+# from ps: the system gave the pid to another process since), and no rc meanwhile. A ps that fails (a fork refused on
+# a host at load 400) or a single miss is never a dead run.
+test_run_alive() {
+  local pid cmd look
+  pid="$(tr -d '[:space:]' <"$1/pid" 2>/dev/null)" || return 0
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  for look in 1 2 3; do
+    if kill -0 "$pid" 2>/dev/null; then
+      cmd="$(ps -ww -o command= -p "$pid" 2>/dev/null)" || return 0
+      [[ "$cmd" != *_test-run*"/tests/${1##*/}"* ]] || return 0
+    fi
+    [[ ! -f "$1/rc" ]] || return 0
+    [[ "$look" == 3 ]] || sleep "${IOS_LIVE_GONE_LOOK_S:-2}"
+  done
+  return 1
+}
+# test_run_last_line TDIR: run.log's last line, for "died LINE".
+test_run_last_line() {
+  local line
+  line="$(grep . "$1/run.log" 2>/dev/null | tail -n 1 | cut -c1-300)" || true
+  echo "${line:-run.log is empty}"
+}
 # The Mac app's web bundles (pair-e2e, pair-up) need bun at webviews' pin, which a reach command's PATH lacks: the
 # fleet's newest (/Users/Shared/cmux-build-fleet/tools/bun-X.Y.Z), else the account's ~/.bun/bin. 2026-12-01: the
 # tagged Mac build stopped at "need bun 1.4.4 or newer" on aws-m4pro-7 (1.4.4 in ~/.bun, not on PATH) and on
@@ -172,7 +231,7 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  [[ -e ghostty-next/.git ]] || git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true
+  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
@@ -257,7 +316,10 @@ import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
 LOG_BASE = base
 '"$lease_log_py"'
-mode = sys.argv[6] if len(sys.argv) > 6 else ""  # "built": no cold slot; "own": a renewal only (the Data floor)
+# "built": no cold slot; "own": a renewal only (the Data floor); "nocold": no room on the Data volume for a cold build
+# (the disk cap): a built slot, else one whose test tree is built (test-dd), never a cold one; exit 4 when it passed over a
+# free cold slot or one the disk cap holds, so slot-take can say why.
+mode, CAP = sys.argv[6], sys.argv[7]
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
     lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -280,10 +342,17 @@ def built(i):
     except Exception: return False
 # Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
 # built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
-for pick in {"own": ("own",), "built": ("own", "built")}.get(mode, ("own", "built", "free")):
+tested = lambda i: os.path.isdir(os.path.join(base, "slots", str(i), "test-dd"))
+passed = False
+for pick in {"own": ("own",), "built": ("own", "built"), "nocold": ("own", "built", "tested")}.get(mode, ("own", "built", "free")):
     for i in range(1, n + 1):
         if pick == "built" and not built(i): continue
+        if pick == "tested" and (built(i) or not tested(i)):
+            if not built(i) and not passed:
+                l, _, c = read(i); l.close(); passed = not c or c.get("owner") == CAP
+            continue
         lock, path, cur = read(i)
+        if mode == "nocold" and pick != "own" and cur.get("owner") == CAP: passed = True
         if (cur.get("owner") == owner) if pick == "own" else not cur:
             now = int(time.time())
             try: old = json.load(open(path))
@@ -295,8 +364,8 @@ for pick in {"own": ("own",), "built": ("own", "built")}.get(mode, ("own", "buil
             log("renew" if cur else "take", str(i), owner, until=new["until"], since=new["since"], pick=pick)
             print(i); sys.exit(0)
         lock.close()
-sys.exit(3)
-' "$base_root" "$slot_count" "$@"
+sys.exit(4 if passed else 3)
+' "$base_root" "$slot_count" "${1:-}" "${2:-}" "${3:-20}" "${4:-}" "$cap_owner"
 }
 
 # --- checkout, toolchain, device ---------------------------------------------------------------
@@ -658,7 +727,49 @@ gen_project() {
   echo "$stamp" >"$root/project.stamp"; gen_how=generated
 }
 
-has_live_code() { [[ -x "$src/scripts/live-code/ios-sim.sh" || -f "$src/scripts/live-code/ios-sim.sh" ]]; }
+# Live code needs both the script and an app that starts its watcher (CmuxLiveCode's LiveCodeRedraw). cmux#73277 put
+# the iPhone app back to 2026-11-22 and left the script: every `up` built live code, the app launched and never watched
+# (ios-sim.sh run: "did not start watching ... in 10 s"), so no slot came up. Without the watcher the slot builds plain.
+has_live_code() {
+  [[ -f "$src/scripts/live-code/ios-sim.sh" ]] || return 1
+  grep -rqs --include='*.swift' -e 'LiveCodeRedraw' "$src/cmux-next-ios/App" "$src/cmux-next-ios/CmuxMobileKit/Sources"
+}
+
+# A slot keeps its DerivedData across bases, and Xcode keys an explicit .pcm by its compile arguments without checking
+# its input headers: when a binary target's pin moves (same header path, same arguments) the old .pcm is reused and
+# clang refuses it. cmux11s-mac-mini slot 2, 2026-12-04: the GhosttyNextKit pin moved (d4b0f4a7; ghostty.h 89704 ->
+# 91746 bytes, both dated 1980-01-01 as the release zip has them) and every `ios-live up` there failed for 12 h on
+# "ghostty.h has been modified since the module file .../SwiftExplicitPrecompiledModules/GhosttyNextKit-*.pcm was
+# built". A build killed mid-write or a full disk leaves "is not a valid module file". The signs and the folders are
+# the fleet worker's (hq build-fleet/cmd/worker/step_warm_modules.go): the modules without XCBuildData would leave
+# scans the build database still lists.
+stale_module_sign="has been modified since the (module|precompiled) file '|Failed to query serialized dependencies at '|fatal error: module file '[^']*' not found|error reading dependency file '|is not a valid module file"
+stale_module_paths=(ModuleCache.noindex Build/Intermediates.noindex/ExplicitPrecompiledModules
+  Build/Intermediates.noindex/SwiftExplicitPrecompiledModules Build/Intermediates.noindex/XCBuildData)
+# healing_build DD LABEL LOG CMD...: build_slot_run LABEL LOG CMD. When CMD fails on stale modules in the DerivedData
+# DD, their folders are set aside (moved, then removed), one stderr line says so, the first try's log is kept as
+# LOG's .first.log, and CMD runs once more. The live code build's LOG holds only its error lines: the xcodebuild log
+# it names ("xcodebuild failed (log FILE)") is read too.
+healing_build() {
+  local dd="$1" label="$2" log="$3" rc=0 named sign aside p moved=()
+  shift 3
+  build_slot_run "$label" "$log" "$@" || rc=$?
+  (( rc != 0 )) || return 0
+  named="$(sed -n 's/.*xcodebuild failed (log \(.*\))$/\1/p' "$log" 2>/dev/null | tail -n 1)"
+  [[ -f "$named" ]] || named=/dev/null
+  sign="$(grep -h -o -m 1 -E "$stale_module_sign" "$log" "$named" 2>/dev/null | head -n 1)" || true
+  [[ -n "$sign" ]] || return "$rc"
+  aside="$dd.stale-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  for p in "${stale_module_paths[@]}"; do
+    [[ -e "$dd/$p" ]] || continue
+    mkdir -p "$(dirname "$aside/$p")" && mv "$dd/$p" "$aside/$p" && moved+=("${p##*/}")
+  done
+  (( ${#moved[@]} > 0 )) || { rm -rf "$aside"; return "$rc"; }
+  echo "ios-live: stale precompiled modules ($sign): set aside ${moved[*]} of $dd, building once more" >&2
+  rm -rf "$aside"
+  mv "$log" "${log%.log}.first.log"
+  build_slot_run "$label" "$log" "$@"
+}
 
 build_app() {
   local log="$root/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log" tag_settings=()
@@ -666,31 +777,17 @@ build_app() {
   [[ -z "$pair" ]] || tag_settings=("CMUX_MOBILE_DEV_TAG=.$(pair_tag "$pair")" "CMUX_MOBILE_TAG=.$(pair_tag "$pair")")
   if has_live_code && [[ -z "$pair" ]]; then
     build_kind=live-code
-    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" build_slot_run "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
+    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" healing_build "$root/live/dd" "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
       || { tail -30 "$log"; die "live code build failed (log $log)"; }
     app="$(cat "$root/live/app-path")"
   else
     build_kind=plain
-    plain_build() {
-      build_slot_run "the app build" "$log" xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
-        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
-        CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-        COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
-        'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build
-    }
-    if ! plain_build; then
-      # A slot's module cache can be left with truncated .pcm files (a build killed mid-write, a
-      # full disk): every later build then fails with "is not a valid module file". Set the cache
-      # aside (kept, not deleted) and build once more, which rebuilds it.
-      if grep -q "is not a valid module file" "$log" && [[ -d "$root/dd/ModuleCache.noindex" ]]; then
-        local aside="$root/dd/ModuleCache.noindex.bad-$(date -u +%Y%m%dT%H%M%SZ)"
-        echo "ios-live: truncated module cache; set aside as $aside, building again" >&2
-        mv "$root/dd/ModuleCache.noindex" "$aside"
-        plain_build || { grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"; }
-      else
-        grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"
-      fi
-    fi
+    healing_build "$root/dd" "the app build" "$log" xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
+      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+      COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
+      'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build \
+      || { grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"; }
     app="$root/dd/Build/Products/Demo-iphonesimulator/CmuxMobileApp.app"
   fi
   ln -sf "$log" "$root/logs/build-latest.log"
@@ -721,6 +818,7 @@ print(t[-1])')"
     simctl boot "$udid"
     simctl bootstatus "$udid" -b >/dev/null
     simctl ui "$udid" appearance dark >/dev/null 2>&1 || true
+    keyboard_intro_off
     [[ -z "$pooled" ]] || animations_off
   fi
 }
@@ -734,6 +832,12 @@ slim_device() {
   printf '{"name": "cmux-ios-live", "description": "ios-live slot (scripts/ios-live/host.sh)", "keep": ["com.apple.apsd", "com.apple.swcd"]}\n' >"$profile"
   { "$simslim_bin" --set "$sims" on "$udid" --profile "$profile" && "$simslim_bin" --set "$sims" verify "$udid" --profile "$profile"; } \
     >"$root/logs/simslim.log" 2>&1 || echo "ios-live: simslim failed (log $root/logs/simslim.log); $device_name stays stock" >&2
+}
+
+# The keyboard's one-time slide-to-type card ("Speed up your typing") marked shown, so it never covers the keys
+# an agent or a UI test taps. The same preference as scripts/ci/lib/ios-sim-keyboard.sh (tests/test_ios_sim_keyboard.py).
+keyboard_intro_off() {
+  simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true >/dev/null 2>&1 || true
 }
 
 # Animations off on a slot's device: Reduce Motion, and UIKit's animation speed-up for agents' taps.
@@ -940,49 +1044,297 @@ supervise_one() {
   echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: $cause -> $how ($ms ms, $result)"
 }
 
-# Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock.
+# Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
+# cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
+# wait behind it (its trim runs detached).
 supervise_all() {
   local d n
+  # The disk cap before each supervise-one too: a relaunch can hold the pass for half an hour, and launchd starts no
+  # other pass meanwhile, so holds are renewed and released on time.
+  disk_cap_tick
   for d in "$base_root"/people/*/; do
     [[ -f "$d/person.json" ]] || continue
     n="$(basename "$d")"
+    disk_cap_tick
     (IOS_LIVE_SLOT="" IOS_LIVE_PERSON="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   # A pair's phone, once its hold has paired it (pair.json): the hold owns the Mac app and the first launch.
   for d in "$base_root"/pairs/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9]$ && -f "$d/pair.json" ]] || continue
+    disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
+  # A slot the disk cap holds has no driver: it is left alone.
   for d in "$base_root"/slots/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9][0-9]?$ ]] || continue
     python3 -I -c 'import json, sys, time
-sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)' "$d/lease/owner.json" 2>/dev/null || continue
+o = json.load(open(sys.argv[1]))
+sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] else 1)' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || continue
+    disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   warm_tick
+}
+
+# --- the disk cap (supervisor_version 6) -----------------------------------------------------------------------------
+# The Data floor stops new work only once a host is under it, and a cold slot build that started over it takes 25-50 GiB
+# more (src, test-src, test-dd): on 2026-12-04 cmux10s-mac-mini refilled 25 GiB within 30 min of a cleanup, and
+# aws-m4pro-1 reached 0 bytes free and its test runs died on ENOSPC. A client older than #74522 also sends warm 6/600
+# with every take, which host.conf keeps, so the warm keeper rebuilt up to six slots per tip move. An old client runs
+# its own host.sh for slot-take and test-start, so the cap lives in the launchd supervisor (which only a copy with a
+# higher supervisor_version replaces), and it acts through what every host.sh honours, the slot's lease/owner.json:
+#   - warm_tick keeps at most warm_cap_slots (2) slots warm, at most one start per warm_cap_every (1800) s, whatever
+#     host.conf or the env says;
+#   - room: how many cold slot builds the volume takes now, (free - floor) / IOS_LIVE_COLD_SLOT_GIB (default 35: a full
+#     slot on cmux11s-mac-mini, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot someone
+#     took in the last 90 min that is still growing (not up, and no test run of theirs has ended). A warm build starts
+#     only with room for one, and this host.sh's slot-take takes a slot that is not up only with room for one;
+#   - disk_cap_tick holds free slots under the lease owner ios-live-disk-cap: every free slot while the host is under
+#     the floor, else the free slots that are not up beyond the room (the lowest stay open). A take by any host.sh skips
+#     a held slot, so an old client gets a built slot or none. A hold lapses after 2 h unless renewed (the cap runs
+#     before each slot's supervise-one, so a long pass still renews it), and goes as soon as there is room;
+#   - under the floor plus one cold slot the supervisor trims (_disk-trim, in the background, at most every 10 min),
+#     until the volume is back over that mark: test runs that ended over 2 h ago with nothing open in them (lsof), then
+#     the build products of free slots, the highest slot first: the FFI cargo targets older builds left behind
+#     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then the test tree's host-side
+#     cargo target (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
+#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build.
+# IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
+disk_py() {  # disk_py room | cap | trim
+  python3 -I -c '
+import fcntl, json, os, subprocess, sys, time
+base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
+LOG_BASE = base
+'"$lease_log_py"'
+now = time.time()
+# A hold outlives a supervise pass: one app relaunch held a pass for 38 min on cmux11s-mac-mini (2026-12-04), and a
+# 10 min hold lapsed meanwhile. It is renewed once under 90 min is left, and released as soon as there is room.
+PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 2 * 3600, 90 * 60, 2 * 3600
+stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def free_gib():  # df -g as below_floor reads it; None when it says nothing readable (no floor, no cap)
+    try:
+        v = subprocess.run(["df", "-g", base], capture_output=True, text=True).stdout.splitlines()[1].split()[3]
+        return int(v) if v.isdigit() else None
+    except Exception: return None
+def slot_nums():  # 1..n and every slot folder there is (a client with a higher count made more)
+    nums = set(range(1, n + 1))
+    try: nums |= {int(x) for x in os.listdir(os.path.join(base, "slots")) if x.isdigit() and x[0] != "0" and int(x) < 100}
+    except OSError: pass
+    return sorted(nums)
+def lease_read(i):  # the slot lease under its lock, as slots_py reads it: (lock, path, live holder or {}, raw)
+    d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
+    lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
+    path = os.path.join(d, "owner.json")
+    try: raw = json.load(open(path))
+    except Exception: raw = {}
+    return lock, path, raw if raw.get("until", 0) > now else {}, raw
+def holder(i):
+    lock, _, cur, _ = lease_read(i); lock.close(); return cur
+def up(i):  # slots_py built(): the slot has an app build
+    try: return bool(json.load(open(os.path.join(base, "slots", str(i), "state.json"))).get("base"))
+    except Exception: return False
+def warm(i):  # costs little more disk to use: an app build, or a built test tree (most agents only run tests)
+    return up(i) or os.path.isdir(os.path.join(base, "slots", str(i), "test-dd"))
+def run_ended_since(i, t):  # a test run in slot i ended at or after t (its test tree is built)
+    d = os.path.join(base, "slots", str(i), "tests")
+    try: names = os.listdir(d)
+    except OSError: return False
+    for x in names:
+        try:
+            if os.stat(os.path.join(d, x, "rc")).st_mtime >= t: return True
+        except OSError: pass
+    return False
+def cold_takes():  # (slot, owner, since) of the takes of a cold slot (pick "free") in the last lines of the lease log
+    try:
+        with open(os.path.join(base, "leases.jsonl"), "rb") as f:
+            f.seek(0, 2); at = max(0, f.tell() - (1 << 20)); f.seek(at)
+            lines = f.read().decode(errors="replace").splitlines()[1 if at else 0:]  # a cut first line is dropped
+    except OSError: return set()
+    out = set()
+    for x in lines:
+        try: e = json.loads(x)
+        except ValueError: continue
+        if e.get("event") == "take" and e.get("pick") == "free": out.add((str(e.get("slot")), e.get("owner"), e.get("since")))
+    return out
+def pending():  # slots still growing: taken cold (or by the warm keeper) in the last 90 min, not up, no test run ended since
+    colds, k = cold_takes(), 0
+    for i in slot_nums():
+        cur = holder(i)
+        if not cur or cur.get("owner") == cap or up(i) or now - cur.get("since", now) >= PENDING_S: continue
+        if (str(i), cur.get("owner"), cur.get("since")) not in colds and cur.get("owner") != "ios-live-warm": continue
+        if not run_ended_since(i, cur.get("since", now)): k += 1
+    return k
+def room(free):  # (cold slot builds the volume takes now, slots still growing)
+    if free is None or floor == 0: return 99, 0
+    if free < floor: return -1, 0
+    if cold == 0: return 99, 0
+    p = pending()
+    return (free - floor) // cold - p, p
+free = free_gib()
+if sub == "room":
+    r, p = room(free); print(r, "-" if free is None else free, p); sys.exit(0)
+if sub == "cap":
+    r, p = room(free)
+    frees = [i for i in slot_nums() if (lambda c: not c or c.get("owner") == cap)(holder(i))]
+    if free is None or floor == 0: hold = set()
+    elif r < 0: hold = set(frees)
+    else: hold = set([i for i in frees if not warm(i)][max(r, 0):])
+    took, let_go = [], []
+    for i in slot_nums():
+        lock, path, cur, raw = lease_read(i)
+        try:
+            mine = cur.get("owner") == cap
+            if i in hold and (mine or not cur):
+                if mine and cur["until"] - now >= RENEW_S: continue
+                if not cur and raw.get("owner") and raw.get("owner") != cap:
+                    log("expired", str(i), raw["owner"], ts=raw.get("until"), since=raw.get("since"))
+                new = {"owner": cap, "since": cur.get("since", int(now)) if mine else int(now), "until": int(now) + HOLD_S}
+                json.dump(new, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+                log("renew" if mine else "take", str(i), cap, until=new["until"], since=new["since"], free_gib=free, room=r)
+                if not mine: took.append(i)
+            elif mine and i not in hold:
+                os.remove(path); log("release", str(i), cap, since=cur.get("since"), free_gib=free, room=r); let_go.append(i)
+        finally: lock.close()
+    if took or let_go:
+        why = ("under the %d GiB floor" % floor) if r < 0 else ("room for %d cold slot build%s of %d GiB over the %d GiB floor%s"
+               % (max(r, 0), "" if r == 1 else "s", cold, floor, ", %d still growing" % p if p else ""))
+        print("%s disk: Data %s GiB free, %s; holding free slots %s (took %s, released %s)" % (stamp(), free, why,
+              ",".join(map(str, sorted(hold))) or "none", ",".join(map(str, took)) or "none", ",".join(map(str, let_go)) or "none"),
+              flush=True)
+    sys.exit(0)
+if sub != "trim": sys.exit("ios-live: disk_py room|cap|trim")
+mark = floor + cold
+def say(msg): print("%s trim: %s" % (stamp(), msg), flush=True)
+def done():
+    f = free_gib(); return f is None or f >= mark
+def size_mb(p):
+    try: return int(subprocess.run(["du", "-sk", p], capture_output=True, text=True, timeout=600).stdout.split()[0]) // 1024
+    except Exception: return -1
+def open_by(p):  # why p counts as open ("" when nothing has a file open under it); no answer from lsof counts as open
+    try: r = subprocess.run(["lsof", "-t", "+D", p], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired: return "lsof gave no answer in 120 s"
+    except Exception as e: return "no lsof (%s)" % e.__class__.__name__
+    if r.stdout.split(): return "open in pid " + ",".join(r.stdout.split()[:5])
+    return "" if r.returncode in (0, 1) else "lsof exit %d" % r.returncode
+def remove(i, p, what):
+    if not os.path.lexists(p): return
+    mb = size_mb(p)
+    subprocess.run(["rm", "-rf", p], capture_output=True)
+    say("slot %d: removed %s (%s MB)" % (i, what, mb if mb >= 0 else "?"))
+def in_slot(i, fn):  # fn(slot dir) while the slot is free (or the cap holds it) and nothing builds or runs in it
+    s = os.path.join(base, "slots", str(i))
+    if not os.path.isdir(s): return
+    fds = []
+    try:
+        for name in ("drive.lock", "test.lock"):
+            fd = os.open(os.path.join(s, "lease", name), os.O_RDWR | os.O_CREAT, 0o644); fds.append(fd)
+            try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: return
+        cur = holder(i)
+        if cur and cur.get("owner") != cap: return
+        fn(i, s)
+    finally:
+        for fd in fds: os.close(fd)
+def old_runs(i, s):
+    t = os.path.join(s, "tests")
+    try: names = sorted(os.listdir(t))
+    except OSError: return
+    for x in names:
+        d = os.path.join(t, x)
+        try: age = now - os.stat(os.path.join(d, "rc")).st_mtime
+        except OSError: continue  # no rc: not finished
+        if age < RUN_AGE_S: continue
+        why = open_by(d)
+        if why: say("slot %d: kept test run %s (ended %.1f h ago): %s" % (i, x, age / 3600, why)); continue
+        remove(i, d, "test run %s (ended %.1f h ago)" % (x, age / 3600))
+def leftovers(i, s):
+    for rel in ("src/cmux-next-ios/rust/target", "test-src/cmux-next-ios/rust/target"): remove(i, os.path.join(s, rel), rel)
+def builds(i, s):  # the host-side cargo target first: test-dd keeps the next test run of a slot warm
+    for rel in ("test-src/cmux-tui/target", "test-dd"):
+        cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
+        if done() or (cur and cur.get("owner") != cap): return
+        remove(i, os.path.join(s, rel), rel)
+f0 = free_gib()
+say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
+for phase in (old_runs, leftovers, builds):
+    for i in sorted(slot_nums(), reverse=True):
+        if done(): break
+        in_slot(i, phase)
+say("end: Data %s GiB free (was %s)" % (free_gib(), f0))
+' "$base_root" "$slot_count" "$min_free" "$cold_gib" "$cap_owner" "$@"
+}
+
+# cap_refuse GROWING WHAT: the disk cap's refusal (no room for a cold slot over the floor), as floor_refuse.
+cap_refuse() {
+  local g="${1:-0}" more=""; [[ "$g" =~ ^[0-9]+$ ]] || g=0
+  (( g == 0 )) || more=" and $cold_gib GiB for each of $g slots still building"
+  echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $((min_free + cold_gib * (1 + g))) GiB a cold slot needs (the $min_free GiB floor, $cold_gib GiB to build it$more); $2"
+  exit 3
+}
+
+# detach LOG CMD...: CMD in its own session (setsid, then a second fork), stdout and stderr to LOG, so it outlives the
+# supervisor's tick.
+detach() {
+  python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp(sys.argv[2], sys.argv[2:])' "$@"
+}
+
+# disk_cap_tick: the holds, and a trim under the mark (floor + one cold slot), at most one start per 10 min.
+disk_cap_tick() {
+  [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" && "$min_free" != 0 ]] || return 0
+  disk_py cap || true
+  below_floor || true
+  [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < min_free + cold_gib )) || return 0
+  python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 600 else 1)' "$base_root/logs/trim.stamp" 2>/dev/null && return 0
+  lock_busy "$base_root/logs/trim.lock" && return 0
+  touch "$base_root/logs/trim.stamp"
+  echo "$(date -u +%FT%TZ) disk: Data $data_free GiB free, under $((min_free + cold_gib)) GiB; trimming (log $base_root/logs/disk.log)"
+  detach "$base_root/logs/disk.log" nice -n 10 bash "$self" _disk-trim
 }
 
 # warm_tick: keep the first IOS_LIVE_WARM_SLOTS (default 1) slots of this host built at the tip of feat-cmux-next, so
 # the next `lease take` gets a slot that swaps in ~16 s instead of a cold FFI and app build (15+ min on a loaded
 # host, 2026-11-29). A free slot that is not up, or whose base is behind the tip, is leased to ios-live-warm and
 # rebuilt with `up` at nice 10, then `test build` warms its test DerivedData; the lease goes back when it ends.
-# One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800).
+# One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800). The disk cap
+# (above) clamps both, whatever host.conf says, to at most warm_cap_slots slots and at least warm_cap_every seconds.
 warm_tick() {
-  local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base
+  local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base room
   want="${want:-1}"; every="${every:-1800}"
-  [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
+  [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 && "$every" =~ ^[0-9]+$ ]] || return 0
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
+  local asked="warm_slots=$want warm_every=$every"
+  (( want <= warm_cap_slots )) || want=$warm_cap_slots
+  (( every >= warm_cap_every )) || every=$warm_cap_every
+  # Said once per change of what was asked (logs/warm.clamp), not on every 15 s tick.
+  if [[ "$asked" != "warm_slots=$want warm_every=$every" && "$(cat "$base_root/logs/warm.clamp" 2>/dev/null)" != "$asked" ]]; then
+    echo "$(date -u +%FT%TZ) warm: host.conf asks $asked; the supervisor keeps $want slots warm, one start per $every s at most" >&2
+    echo "$asked" >"$base_root/logs/warm.clamp"
+  fi
   # The stamp's age by python, not BSD `stat -f %m`, so the tests read it on Linux too.
   python3 -I -c 'import os, sys, time
 sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < float(sys.argv[2]) else 1)' "$stamp" "$every" 2>/dev/null && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
-  # Under the Data floor no warm build starts (each is a checkout, a DerivedData and a test tree). Said at most once per
-  # IOS_LIVE_WARM_EVERY: the stamp is touched as for a start.
-  if below_floor; then
-    echo "$(date -u +%FT%TZ) warm: Data $data_free GiB free, under the $min_free GiB floor; no warm build" >&2
+  # Under the Data floor, or with no room for one cold slot over it (disk_py room), no warm build starts (each is a
+  # checkout, a DerivedData and a test tree). Said at most once per IOS_LIVE_WARM_EVERY: the stamp is touched as for a start.
+  local growing=0
+  read -r room data_free growing < <(disk_py room) || true
+  [[ "$room" =~ ^-?[0-9]+$ ]] || room=99
+  if (( room < 1 )); then
+    if (( room < 0 )); then
+      echo "$(date -u +%FT%TZ) warm: Data $data_free GiB free, under the $min_free GiB floor; no warm build" >&2
+    else
+      echo "$(date -u +%FT%TZ) warm: $(cap_refuse "$growing" "no warm build" | sed 's/^ios-live: [^:]*: //')" >&2
+    fi
     touch "$stamp"; return 0
   fi
   # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
@@ -1014,12 +1366,23 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
 # 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: the Data floor stops warm builds,
-# 5: warm builds take build slots and the FFI cache).
-supervisor_version=5
+# 5: warm builds take build slots and the FFI cache, 6: the disk cap: warm counts clamped to 2 and 1800 s whatever
+# host.conf says, a warm build only with room for a cold slot over the floor, free slots held while there is none,
+# finished runs and free slots' build products trimmed under the floor plus one cold slot, 7: cap holds last 2 h and
+# are renewed before each slot's supervise-one, the trim says why it keeps a finished run).
+supervisor_version=7
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
   mkdir -p "$agents" "$base_root/bin" "$base_root/logs"
+  # A running copy with a higher supervisor_version stays (person-create and pair-install call this too, from any
+  # checkout's host.sh): an older client never takes the disk cap away.
+  local running_v
+  running_v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$bin" 2>/dev/null || true; } | head -n 1)"
+  if (( ${running_v:-0} > supervisor_version )); then
+    echo "supervisor: version $running_v runs, newer than this host.sh's $supervisor_version; kept"
+    return 0
+  fi
   if ! cmp -s "$self" "$bin"; then cp "$self" "$bin.tmp" && mv "$bin.tmp" "$bin"; changed=1; fi
   tmp="$(mktemp)"
   cat >"$tmp" <<PLIST
@@ -1069,6 +1432,17 @@ for x in r[-5:]: print("  %s  %s -> %s  %d ms  %s" % (x["at"], x["cause"], x["ho
 
 cmd="${1:-status}"; shift || true
 
+# The supervisor and what it starts (the warm keeper's builds and test runs, the disk cap's trim) keep a floor of at
+# least 40 GiB whatever host.conf says: the last take's client may have sent a lower one, 0, or none (a client older
+# than the floor drops min_free_gib from host.conf; cmux11s-mac-mini, 2026-12-04). Only their own env lowers it (tests).
+case "$cmd" in
+  supervise|_warm-one|_disk-trim)
+    if [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]]; then
+      (( min_free >= 40 )) || min_free=40
+      export IOS_LIVE_MIN_FREE_GIB="$min_free"
+    fi ;;
+esac
+
 # Commands that change the device or its app run one at a time per device, under its drive lock:
 # a caller who is admitted waits for the one before it (a person slot has no timed lease to wait on).
 case "$cmd" in
@@ -1116,7 +1490,22 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
       (( rc == 3 )) && floor_refuse "no new slot here"
       exit "$rc"  # 0: your slot renewed; anything else is slots_py's own failure, not the floor
     fi
-    slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
+    # Over the floor with no room for a cold build (disk_py room): yours or a built slot, never one that is not up. slots_py
+    # answers 4 when it passed over such a slot (or one the disk cap holds), said here as the reason (exit 3).
+    mode="${3:-}"; room=99; growing=0
+    if [[ "$mode" != built ]]; then
+      read -r room data_free growing < <(disk_py room) || true
+      [[ "$room" =~ ^-?[0-9]+$ ]] || room=99  # no answer is no cap, as a df that says nothing is no floor
+      (( room >= 1 )) || mode=nocold
+    fi
+    rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "$mode" || rc=$?
+    if (( rc == 4 )); then
+      cap_refuse "$growing" "no new cold slot here"
+    fi
+    exit "$rc" ;;
+  _disk-trim)  # the disk cap's trim (disk_py trim), one at a time per host (logs/trim.lock); disk_cap_tick starts it
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/trim.lock" ]]; then with_lock try "$base_root/logs/trim.lock" bash "$self" _disk-trim "$@"; fi
+    disk_py trim ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
     n="${1:?}"; tip="${2:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
@@ -1127,8 +1516,14 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "$rc" == 0 ]]; then
       t1=$(now_ms); rc2=0
       id="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
-      while [[ "$rc2" == 0 && ! -f "$base_root/slots/$n/tests/$id/rc" ]]; do sleep 15; done
-      echo "$(date -u +%FT%TZ) warm slot $n: test tree build exit $(cat "$base_root/slots/$n/tests/$id/rc" 2>/dev/null || echo "$rc2") in $(( ($(now_ms) - t1) / 1000 )) s"
+      # Until the run is done or died (test-status): a run that died with no rc no longer holds the warm keeper for good.
+      st="test-start exit $rc2"
+      while [[ "$rc2" == 0 ]]; do
+        st="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-status "$id" 2>&1 | tail -n 1)" || true
+        [[ "$st" == running* ]] || break
+        sleep 15
+      done
+      echo "$(date -u +%FT%TZ) warm slot $n: test tree build: $st (in $(( ($(now_ms) - t1) / 1000 )) s)"
     fi
     IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
   slots)  # one line per slot: N, base, holder
@@ -1216,23 +1611,41 @@ except Exception: print(0)' "$root/state.json")" ;;
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
+    # The run's end, written now while there is room (test_run_end rewrites it in place on a full disk).
+    printf '%-15s\n' died >"$tdir/rc.pending"
     # Runs older than a day go (their evidence was fetched or is not wanted).
     find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
-    # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it.
+    # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it. The run
+    # writes its pid (the same through with_lock's execs) to TDIR/pid before this answers, so test-status can tell a
+    # run that is gone from one still running.
     python3 -I -c 'import os, sys
-if os.fork(): sys.exit(0)
+tdir = sys.argv[1]
+r, w = os.pipe()
+if os.fork():
+    os.close(w)
+    sys.exit(0 if os.read(r, 32).strip().isdigit() else 1)  # nothing: the run could not record its pid, so did not start
+os.close(r)
 os.setsid()
-if os.fork(): sys.exit(0)
-fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+if os.fork(): os._exit(0)
+try:
+    with open(tdir + "/pid", "w") as f: f.write("%d\n" % os.getpid())
+except OSError as e:
+    sys.stderr.write("ios-live: the test run could not record its pid: %s\n" % e); os._exit(1)
+os.write(w, b"%d" % os.getpid()); os.close(w)
+fd = os.open(tdir + "/run.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
-os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$tdir"
+os.closerange(3, 1024)  # no descriptor of the caller (the reach session pipes) stays open for as long as the run
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
     echo "$id" ;;
   _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
     # Its compiles take build slots through the shims first on its PATH (build_shims); its FFI uses the host's cache.
     tdir="${1:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
     unset IOS_LIVE_BUILD_SLOT
-    trap 'echo "${rc:-70}" >"$tdir/rc"' EXIT
+    # rc gets the step's exit code (step_rc), set only once the step has run: a run that ends before it (a checkout that
+    # failed, a full disk) writes "died", never a test verdict (test_run_end, at the top).
+    step_rc=""
+    trap test_run_end EXIT
     t0=$(now_ms); echo "$t0" >"$tdir/start_ms"
     patch=""; [[ -f "$tdir/patch" ]] && patch="$tdir/patch"
     src="$root/test-src"  # checkout() works on $src: here the test tree, never the running app's
@@ -1240,7 +1653,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     eval "set -- $(cat "$tdir/args")"
     rc=0
     signin_env=()  # pair-e2e signs both apps in with the host's agent session (cmux-ci run --sign-in agent's file)
-    [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file")
+    # CMUX_CI_SIGNIN_SHARED: the session is the host's, not the run's, so pair-e2e's teardown must not sign it out.
+    [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file" "CMUX_CI_SIGNIN_SHARED=1")
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
@@ -1256,22 +1670,38 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
         rc=1; printf -- '- ios-live: exit 1, no proof of a run: %s\n' "$why" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
       fi
     fi
+    # A full Data volume shows only deep in the step log, and SUMMARY.md said "exit status: 1" (cmux12s-mac-mini,
+    # 2026-12-04, run 20261204T165817Z-70282): say it where test-summary reads first (the step log's tail with no SUMMARY).
+    if grep -q "No space left on device" "$tdir/step.log" 2>/dev/null; then
+      below_floor || true
+      enospc="- ios-live: disk full (No space left on device) in this run's step log; Data ${data_free:-?} GiB free now on $(hostname -s)"
+      if [[ -s "$tdir/SUMMARY.md" ]]; then printf '%s\n' "$enospc" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
+      else printf '%s\n' "$enospc" >>"$tdir/step.log"; fi
+    fi
+    step_rc="$rc"  # the step's verdict, its proof checked: what the EXIT trap writes to rc
     # wait_s: the wait for the slot's test lock and for build slots; run_s: the rest.
     python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
 b=int(sys.argv[4]); end=int(sys.argv[2])
 json.dump({"wait_s": round((t[1]-t[0]+b)/1000,1), "run_s": round((end-t[1]-b)/1000,1), "build_wait_s": round(b/1000,1),
   "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
       "$tdir" "$(now_ms)" "$rc" "$(build_wait_ms "$tdir/build-wait.ms")" || true ;;
-  test-status)  # test-status ID: "running SECONDS" or "done RC WAIT_S RUN_S"
+  test-status)  # test-status ID: "running SECONDS[ waiting for a build slot]", "done RC WAIT_S RUN_S", or "died LINE":
+    # the run ended with no exit code from its step (rc says died, or there is no rc and the run's process is gone;
+    # LINE is run.log's last line)
     tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
-    if [[ -f "$tdir/rc" ]]; then
+    # rc is read again after the pid: a run that wrote it and exited between the two reads is done, not died.
+    if [[ ! -f "$tdir/rc" ]] && ! test_run_alive "$tdir" && [[ ! -f "$tdir/rc" ]]; then
+      echo "died $(test_run_last_line "$tdir")"
+    elif [[ ! -f "$tdir/rc" ]]; then
+      waiting=""; ! compgen -G "$tdir/build-wait.ms.waiting.*" >/dev/null || waiting=" waiting for a build slot"
+      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))$waiting"
+    elif ! [[ "$(tr -d '[:space:]' <"$tdir/rc")" =~ ^[0-9]+$ ]]; then
+      echo "died $(test_run_last_line "$tdir")"
+    else
       python3 -I -c 'import json,sys
 try: t=json.load(open(sys.argv[1]+"/timing.json"))
 except Exception: t={"wait_s":"?","run_s":"?"}
 print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' "$tdir"
-    else
-      waiting=""; ! compgen -G "$tdir/build-wait.ms.waiting.*" >/dev/null || waiting=" waiting for a build slot"
-      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))$waiting"
     fi ;;
   test-summary)  # test-summary ID: the run's SUMMARY.md, else its step log's tail
     tdir="$root/tests/${1:?test-summary ID}"
@@ -1285,7 +1715,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     checkout "$phone_base" >/dev/null; pick_xcode; ensure_xcodegen
     t0=$(now_ms); log="$root/logs/phone-build-$(date -u +%Y%m%dT%H%M%SZ).log"
     (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" LIVE_CODE_IOS_SDK=iphoneos \
-      build_slot_run "the phone build" "$log" bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
+      healing_build "$root/phone/dd" "the phone build" "$log" bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
       || { tail -30 "$log"; die "phone live code build failed (log $log)"; }
     state_set phone_base="$phone_base" phone_build_ms=$(( $(now_ms) - t0 )) >/dev/null
     echo "phone-app $(cat "$root/phone/app-path")"
@@ -1444,7 +1874,10 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
           IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"
         fi
       fi
-      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
+      # The clear's refusal or failure goes to the log: hidden, a refused mac-dd left the same stale module for
+      # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
+      (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
+        >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
       build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
@@ -1455,8 +1888,13 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
   _pair-mac-build)  # _pair-mac-build TAG: the tagged DEBUG Mac app into mac-dd/ (incremental after the first)
     tag="${1:?}"; cd "$src"
     {
+      # Every build, not only when a submodule is missing: `checkout` moves the tree with `git checkout`, which
+      # leaves a submodule where it was. cmux10s-mac-mini pair 1 kept ghostty-next at dc2b974 while the tip's
+      # gitlink moved to eec9bac (2026-12-04 22:3xZ): cmux-tui failed on GHOSTTY_TERMINAL_SCREEN_DIGEST_VERSION
+      # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
+      # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        [[ -e "$sub/.git" ]] || git submodule update --init --depth 1 "$sub" || exit 1
+        git submodule update --init --depth 1 "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1
@@ -1587,10 +2025,26 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-
     echo "pair $pair: building and starting at the tip, detached (log $root/logs/reset.log; \`ios-live pair list\` says up)" ;;
   video)  # video SECONDS OUT.mp4: the device's screen for SECONDS (1-120), H.264 (read-only)
     secs="${1:-10}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 120 )) || die "video SECONDS (1-120)"
+    # On a full Data volume simctl records nothing and says nothing (cmux12s-mac-mini, 2026-12-04 16:58Z: a 0 B video).
+    # Under video_min_free GiB no recording starts, and an empty recording says when the disk is full.
+    video_min_free=2
+    below_floor || true
+    if [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < video_min_free )); then
+      die "$(hostname -s): Data $data_free GiB free, under the $video_min_free GiB a recording needs; no video"
+    fi
     out="$HOME/${2:?video SECONDS OUT}"; ensure_device
     xcrun simctl --set "$sims" io "$udid" recordVideo --codec h264 --force "$out" >/dev/null 2>&1 & vp=$!
-    sleep "$secs"; kill -INT "$vp" 2>/dev/null; wait "$vp" 2>/dev/null || true
-    test -s "$out" || die "no video was written"; echo "$out" ;;
+    # A recording that already ended (it failed at once) leaves nothing to stop: that kill's failure must not end this
+    # under set -e before the reason below.
+    sleep "$secs"; kill -INT "$vp" 2>/dev/null || true; wait "$vp" 2>/dev/null || true
+    if [[ ! -s "$out" ]]; then
+      below_floor || true
+      if [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < video_min_free )); then
+        die "no video was written: the disk is full ($(hostname -s): Data $data_free GiB free)"
+      fi
+      die "no video was written"
+    fi
+    echo "$out" ;;
   pair-grid)  # pair-grid: the Mac terminal's grid and the phone's, as text rows, and whether they match (read-only).
     # Uses the pair's own scripts/ci/ios_grid_parity.py (the grid probe, cmux#70827); a base without it says so.
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
