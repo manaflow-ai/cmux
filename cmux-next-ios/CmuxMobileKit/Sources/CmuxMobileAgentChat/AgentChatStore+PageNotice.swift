@@ -1,6 +1,7 @@
 #if os(iOS)
 public import CmuxMobileDesign
 import Foundation
+import SwiftUI
 
 /// The chat's notices go to its screen's top toast, never into the bottom stack (Aziz, 2026-12-04:
 /// "no reconnecting or mini-notifications should appear here in the composer bar, move everything
@@ -17,6 +18,16 @@ extension AgentChatStore {
         }
         guard let line = connectionLine else { return nil }
         return PageNotice(.page(line, spinner: true, id: "agentChat.connectionLine"))
+    }
+}
+
+/// The pushed chat's notice (``AgentChatStore/pageNotice``) as the connection banner's toast under
+/// its bar. Its own view, so a notice that comes or goes redraws only it.
+struct AgentChatPageNotice: View {
+    let store: AgentChatStore
+
+    var body: some View {
+        ConnectionToast(store.pageNotice)
     }
 }
 #endif

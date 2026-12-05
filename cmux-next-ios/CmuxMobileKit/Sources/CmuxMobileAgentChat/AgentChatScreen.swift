@@ -480,7 +480,7 @@ public struct AgentChatScreen: View {
             .background(CmuxMobileChatBackdrop())
             // A failed send and the connection's line: the top toast, under the bar (a workspace
             // tab's chat shows them in the workspace's toast, `WorkspaceScreen`).
-            .overlay(alignment: .top) { ConnectionToast(store.pageNotice) }
+            .overlay(alignment: .top) { AgentChatPageNotice(store: store) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
     }
