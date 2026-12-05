@@ -21,6 +21,25 @@ final class SettingsPagesGalleryUITests: XCTestCase {
     @MainActor func testPagesLight() { pages("light") }
     @MainActor func testPathsDark() { paths("dark") }
     @MainActor func testPathsLight() { paths("light") }
+    /// The restyled pages at the largest accessibility text size (AX5), dark.
+    @MainActor func testRestyledPagesAX5() {
+        for page in ["root", "transport", "browser", "terminal", "terminalSizing"] {
+            let app = launch("dark", page: page == "root" ? nil : page, extra: Self.ax5)
+            pause(3)
+            scrollThrough(app, "\(page)AX5-dark")
+            app.terminate()
+        }
+        let app = launch("dark", page: "team", extra: Self.ax5)
+        let edit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Color and icon'")).firstMatch
+        if edit.waitForExistence(timeout: 30) {
+            edit.tap()
+            pause(1.5)
+            shot(app, "teamEditorAX5-dark-0")
+        }
+        app.terminate()
+    }
+
+    static let ax5 = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
     @MainActor private func root(_ appearance: String) {
         let app = launch(appearance, page: nil)
