@@ -229,3 +229,17 @@ fn levels_have_the_c_abi_numbers() {
     assert_eq!(Level::from_code(3), None);
     assert_eq!(Level::from_code(-1), None);
 }
+
+#[test]
+fn a_leaking_launchd_alone_is_a_warning() {
+    let sample = crate::Sample {
+        load1: Some(2.0),
+        logical_cpus: 12,
+        vm_pressure_level: Some(NORMAL),
+        available_ram_fraction: Some(0.5),
+        launchd_ports: Some(150_000),
+        ..crate::Sample::default()
+    };
+    let v = crate::evaluate("gray", &sample, None, &Budget::default());
+    assert_eq!(level_for(&Reading::from(&v), Level::Normal), Level::Warning);
+}
