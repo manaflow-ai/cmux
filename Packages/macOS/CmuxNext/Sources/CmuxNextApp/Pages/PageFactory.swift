@@ -239,7 +239,7 @@ struct PageFactory {
                     CloudPresenter.confirm(title, body, button: button, identifier: CloudPresenter.environmentConfirmIdentifier,
                                            in: services?.windows.active?.window) { continuation.resume(returning: $0) }
                 }
-            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }, writeSecrets: CloudEnvironmentSecretWriter.writer(connection: { [weak services] in services?.machines.local.connection }, auth: cloud.auth, identity: cloud.installIdentity)) // rebuilt when stale; secrets through the editor's store
+            }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }, editorStore: CloudEnvironmentSecretWriter.store(connection: { [weak services] in services?.machines.local.connection }, auth: cloud.auth, identity: cloud.installIdentity)) // rebuilt when stale; Add and secrets in the editor's store
         provider.environments = environments
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }

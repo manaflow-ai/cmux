@@ -2,9 +2,9 @@ public import CmuxNextCloud
 public import CmuxNextDaemon
 public import Foundation
 
-/// The secrets Settings' Cloud Environments card writes after a Save, on an environment of the composer's store
-/// (`/v1/cloud-environments`): each secret's value and hosts go through the daemon's `cloud-environment update`
-/// (`set_secrets`), the request the composer's Environment editor sends, never through `cloud.environment.set`.
+/// Settings' Cloud Environments card on the composer's store (`/v1/cloud-environments`), through the daemon requests the
+/// composer's Environment editor sends: Add is `cloud-environment create`, and each secret's value and hosts
+/// `cloud-environment update` (`set_secrets`), never `cloud.environment.set`.
 public struct CloudEnvironmentSecretWriter {
     public init() {}
     /// Why the write could not start: no daemon connection or no platform address yet.
@@ -12,18 +12,29 @@ public struct CloudEnvironmentSecretWriter {
         public var errorDescription: String? { "Cloud isn't connected yet." }
     }
 
-    /// The card's `WriteSecrets`: CONNECTION read when it runs; the bearer is a fresh access token for the signed-in
-    /// person's team (`cmux auth token`'s), the platform the configuration's.
-    @MainActor public static func writer(connection: @escaping @MainActor () -> DaemonConnection?, auth: CloudAuth,
-                                         identity: MacInstallIdentity) -> CloudEnvironmentsSettings.WriteSecrets {
-        { [weak auth] id, secrets in
+    /// The composer's store as the card writes it: CONNECTION read when it runs; the bearer a fresh access token for the
+    /// signed-in person's team (`cmux auth token`'s), the platform the configuration's.
+    @MainActor public static func store(connection: @escaping @MainActor () -> DaemonConnection?, auth: CloudAuth,
+                                        identity: MacInstallIdentity) -> CloudEnvironmentEditorStore {
+        let send: @MainActor (String, CmuxNextDaemon.JSONValue) async throws -> CmuxNextDaemon.JSONValue = { [weak auth] action, params in
             guard let auth, let connection = connection(), let platform = auth.configuration.artifactsAPIBaseURL() else { throw Unavailable() }
-            let params = try await params(id: id, secrets: secrets)
             let token = try await identity.accessToken(team: try auth.accessTokenTeam(requested: nil)).accessToken
-            _ = try await connection.request(CloudEnvironmentRequest(action: "update", params: params, platformOrigin: platform.absoluteString,
-                                                                     accessToken: token),
-                                             timeout: .seconds(30))
+            return try await connection.request(CloudEnvironmentRequest(action: action, params: params, platformOrigin: platform.absoluteString,
+                                                                        accessToken: token),
+                                                timeout: .seconds(30))
         }
+        return CloudEnvironmentEditorStore(
+            create: { environment in
+                let answer = try await send("create", try await createParams(environment))
+                guard let id = answer["id"]?.stringValue else { throw Unavailable() }
+                return id
+            },
+            writeSecrets: { id, secrets in _ = try await send("update", try await params(id: id, secrets: secrets)) })
+    }
+
+    /// `cloud-environment create`'s params for ENVIRONMENT, built off the main actor.
+    @concurrent nonisolated static func createParams(_ environment: CloudEnvironmentNew) async throws -> CmuxNextDaemon.JSONValue {
+        .object(["environment": try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(environment))])
     }
 
     /// `cloud-environment update`'s params writing SECRETS on environment ID, built off the main actor.

@@ -45,8 +45,6 @@ public final class CloudEnvironmentsSettings {
     public typealias List = @MainActor () async throws -> Data
     /// `cloud.environment.set` with these JSON args (a fresh key, origin user); its answer as JSON.
     public typealias Save = @MainActor (_ args: Data) async throws -> Data
-    /// `set_secrets` on environment `id` through the composer's environment store (`/v1/cloud-environments`).
-    public typealias WriteSecrets = @MainActor (_ id: String, _ secrets: [CloudEnvironmentSecretWrite]) async throws -> Void
     /// `op` on environment `id` through the approval loop, `confirm` its native confirmation;
     /// false when the person declined (nothing more was sent).
     public typealias ApprovedCall = @MainActor (_ op: String, _ id: String, _ confirm: @escaping @MainActor () async -> Bool) async throws -> Bool
@@ -57,7 +55,8 @@ public final class CloudEnvironmentsSettings {
     private let available: @MainActor () -> Bool
     private let list: List
     private let save: Save
-    private let writeSecrets: WriteSecrets?
+    /// Where Add creates and secrets are written; nil on a host without it (Add then goes through `cloud.environment.set`).
+    private let editorStore: CloudEnvironmentEditorStore?
     private let approvedCall: ApprovedCall
     private let confirm: Confirm
     /// Settings > Cloud > Default Image's environment id; nil (or `auto`) for none.
@@ -69,11 +68,11 @@ public final class CloudEnvironmentsSettings {
 
     public init(available: @escaping @MainActor () -> Bool, list: @escaping List, save: @escaping Save,
                 approvedCall: @escaping ApprovedCall, confirm: @escaping Confirm,
-                defaultImage: @escaping @MainActor () -> String? = { nil }, writeSecrets: WriteSecrets? = nil) {
+                defaultImage: @escaping @MainActor () -> String? = { nil }, editorStore: CloudEnvironmentEditorStore? = nil) {
         self.available = available
         self.list = list
         self.save = save
-        self.writeSecrets = writeSecrets
+        self.editorStore = editorStore
         self.approvedCall = approvedCall
         self.confirm = confirm
         self.defaultImage = defaultImage
@@ -90,15 +89,21 @@ public final class CloudEnvironmentsSettings {
             case .refresh:
                 break
             case .save:
-                let answer = try await save(Self.saveArgs(request))
+                // cmux#74463: Add creates in the composer's store, where a secret can name its hosts; `cloud.environment.set`
+                // from the app made an environment of the older store, which has no such secrets.
+                let id: String?
+                if request.id == nil, let editorStore {
+                    id = try await editorStore.create(CloudEnvironmentNew(request))
+                } else {
+                    let answer = try await save(Self.saveArgs(request))
+                    id = request.id == nil ? await Self.savedID(answer) : request.id
+                }
                 if let secrets = request.secrets, !secrets.isEmpty {
-                    // A new environment's id is the save's answer; its secrets follow it there.
-                    let saved = request.id == nil ? await Self.savedID(answer) : nil
-                    guard let writeSecrets, let id = request.id ?? saved else {
+                    guard let editorStore, let id else {
                         try? await refresh()
                         return Result(error: strings.unavailable)
                     }
-                    do { try await writeSecrets(id, secrets) } catch {
+                    do { try await editorStore.writeSecrets(id, secrets) } catch {
                         try? await refresh()
                         return Result(error: Self.reason(error))
                     }

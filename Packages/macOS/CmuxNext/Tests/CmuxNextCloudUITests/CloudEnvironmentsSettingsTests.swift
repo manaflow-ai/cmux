@@ -20,6 +20,9 @@ import Testing
         var saveAnswer = Data(#"{"environment": {"id": "env_aaaaaaaaaaaaaaaaaaaaaaaa"}}"#.utf8)
         var secretWrites: [(id: String, secrets: [CloudEnvironmentSecretWrite])] = []
         var secretFailure: (any Error)?
+        /// The environments Add created in the composer's store, and that store's refusal.
+        var created: [CloudEnvironmentNew] = []
+        var createFailure: (any Error)?
         let listJSON = Data("""
         {"environments": [{"id": "env_00000000000000000001", "name": "web", "repo": "octo/paint", "setup_script": "bun install", "status": "failed",
           "env": [{"name": "NODE_ENV", "value": "development"}, {"name": "OPENAI_API_KEY", "secret": "openai"}],
@@ -42,10 +45,16 @@ import Testing
                 return true
             },
             confirm: { _, _, _ in b.confirms += 1; return b.answerYes },
-            writeSecrets: { id, secrets in
-                if let failure = b.secretFailure { throw failure }
-                b.secretWrites.append((id, secrets))
-            })
+            editorStore: CloudEnvironmentEditorStore(
+                create: { environment in
+                    if let failure = b.createFailure { throw failure }
+                    b.created.append(environment)
+                    return "env_cccccccccccccccccccccccc"
+                },
+                writeSecrets: { id, secrets in
+                    if let failure = b.secretFailure { throw failure }
+                    b.secretWrites.append((id, secrets))
+                }))
     }
 
     @Test func refreshListsEnvironmentsWithTheirLastBuild() async throws {
@@ -122,25 +131,52 @@ import Testing
         #expect(!m.state.unsupported && m.state.available)
     }
 
-    /// cmux#74463: a secret Settings adds to an environment of the composer's store goes to that store with its value
-    /// and hosts after the save, never inside `cloud.environment.set`; a new environment's goes to the id its save answered.
-    @Test func secretsAreWrittenAfterTheSaveThroughTheEditorsStore() async throws {
+    /// cmux#74463: Add creates in the composer's store (the app's `cloud.environment.set` made an environment of the older
+    /// store, whose secrets have no hosts, so its secret write was refused); a secret goes to that store with its value
+    /// and hosts after the save, never inside `cloud.environment.set`.
+    @Test func addCreatesInTheEditorsStoreAndItsSecretsFollow() async throws {
         let b = Backend()
         let m = model(b)
         let secret = CloudEnvironmentSecretWrite(name: "OPENAI_API_KEY", value: "sk-test", hosts: ["api.openai.com"])
-        #expect(await m.run(.init(action: .save, name: "api", env: [.init(name: "PORT", value: "3000")], secrets: [secret])).error == nil)
-        #expect(b.secretWrites.map(\.id) == ["env_aaaaaaaaaaaaaaaaaaaaaaaa"], "the created environment's id")
+        let add = CloudEnvironmentsRun(action: .save, name: "api", repo: "octo/api@main", setupScript: "bun install",
+                                       env: [.init(name: "PORT", value: "3000")], secrets: [secret])
+        #expect(await m.run(add).error == nil)
+        #expect(b.raw.isEmpty, "no cloud.environment.set for an Add")
+        let created = try #require(b.created.first)
+        #expect(created == CloudEnvironmentNew(add))
+        #expect(created.name == "api" && created.setupScript == "bun install")
+        #expect(created.repo == "octo/api" && created.ref == "main", "owner/name@branch splits")
+        #expect(created.envVars == [.init(name: "PORT", value: "3000")])
+        let body = try #require(String(data: JSONEncoder().encode(created), encoding: .utf8))
+        #expect(!body.contains("sk-test") && !body.contains("OPENAI_API_KEY"), "no secret in the create: \(body)")
+        #expect(b.secretWrites.map(\.id) == ["env_cccccccccccccccccccccccc"], "the created environment's id")
         #expect(b.secretWrites.first?.secrets == [secret])
-        let sent = try #require(String(data: try #require(b.raw.last), encoding: .utf8))
-        #expect(!sent.contains("sk-test") && !sent.contains("api.openai.com") && !sent.contains("secrets"), "no value or host in the op: \(sent)")
+        #expect(b.lists == 1)
+    }
 
-        // An edit writes to its own id; a stored secret listed with its hosts is sent back by name alone.
+    /// An edit saves through `cloud.environment.set` (by name alone for a stored secret) and writes its secrets to its own id.
+    @Test func anEditsSecretsAreWrittenToItsIdAfterTheSave() async throws {
+        let b = Backend()
+        let m = model(b)
         let kept = CloudEnvironmentVariable(name: "OPENAI_API_KEY", secret: "OPENAI_API_KEY", hosts: ["api.openai.com"])
         let rotated = CloudEnvironmentSecretWrite(name: "OPENAI_API_KEY", value: "sk-new", hosts: ["api.openai.com"])
         #expect(await m.run(.init(action: .save, id: "env_bbbbbbbbbbbbbbbbbbbbbbbb", env: [kept], secrets: [rotated])).error == nil)
+        #expect(b.created.isEmpty)
         #expect(b.secretWrites.last?.id == "env_bbbbbbbbbbbbbbbbbbbbbbbb")
         let edit = try #require(try JSONSerialization.jsonObject(with: try #require(b.raw.last)) as? [String: Any])
         #expect(edit["env"] as? [[String: String]] == [["name": "OPENAI_API_KEY", "secret": "OPENAI_API_KEY"]])
+        let sent = try #require(String(data: try #require(b.raw.last), encoding: .utf8))
+        #expect(!sent.contains("sk-new") && !sent.contains("api.openai.com"), "no value or host in the op: \(sent)")
+    }
+
+    /// A refused create is the Add's failure in the store's words; nothing is written after it.
+    @Test func aRefusedCreateFailsTheAddWithItsReason() async {
+        let b = Backend()
+        let m = model(b)
+        b.createFailure = CloudAppOpFailure(code: "cloud_environment.invalid", message: "Name must be 1-80 characters.")
+        let secret = CloudEnvironmentSecretWrite(name: "K_TOKEN", value: "x", hosts: ["api.example.com"])
+        #expect(await m.run(.init(action: .save, name: "x", secrets: [secret])).error == "Name must be 1-80 characters.")
+        #expect(b.secretWrites.isEmpty && b.raw.isEmpty)
     }
 
     /// A refused secret write is the Save's failure, in the store's own words, and the list is read again.
