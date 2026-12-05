@@ -20,6 +20,38 @@ import Testing
         #expect(copy.message == "Last seen 5m ago. Open cmux on it to see its workspaces.")
     }
 
+    /// A Mac that said why it went says exactly that, the same on both tabs (Aziz, 2026-12-04: the
+    /// phone says exactly why a Mac is unreachable).
+    @Test func eachReasonSaysWhyAndWhatToDo() {
+        let expected: [(MacOfflineReason, String, String, String)] = [
+            (.quit, "cmux isn't open on Studio", "Open cmux on Studio to use it from here.", "app.dashed"),
+            (.sleep, "Studio is asleep", "Wake it to use it.", "moon.zzz"),
+            (.connectionsOff, "iPhone connections are off on Studio",
+             "Turn on Settings > Mobile > Allow iPhone Connections on Studio.", "iphone.slash"),
+            (.signedOut, "Studio is signed out of cmux", "Sign in on Studio.", "person.crop.circle.badge.xmark"),
+        ]
+        for (reason, title, message, symbol) in expected {
+            let home = MacOfflineCopy(macName: "Studio", shows: .conversations, reason: reason)
+            let workspaces = MacOfflineCopy(macName: "Studio", shows: .workspaces, reason: reason)
+            #expect(home.title == title)
+            #expect(home.message == message)
+            #expect(home.symbol == symbol)
+            #expect(workspaces == home, "\(reason): both tabs say it alike")
+            #expect(MacOfflineCopy(macName: "Studio", shows: .workspaces, lastSeen: "Last seen 5m ago", reason: reason).message
+                    == "Last seen 5m ago. \(message)")
+        }
+    }
+
+    /// Without a reason the words are unchanged, and they never claim the Mac sleeps (Aziz,
+    /// 2026-11-25: "it says mac is asleep incorrect").
+    @Test func noReasonSaysOnlyOffline() {
+        let copy = MacOfflineCopy(macName: "Studio", shows: .workspaces, lastSeen: "Last seen 5m ago")
+        #expect(copy.title == "Studio is offline")
+        #expect(copy.message == "Last seen 5m ago. Open cmux on it to see its workspaces.")
+        #expect(copy.symbol == MacOfflineCopy.symbol)
+        #expect(!copy.title.contains("asleep") && !copy.message.contains("asleep"))
+    }
+
     /// The empty state's words live only in ``MacOfflineCopy``: neither tab spells them itself.
     /// (Other surfaces' "… is offline" lines, a terminal's or a screen share's, are their own.)
     @Test func noTabWritesItsOwnOfflineCopy() throws {
@@ -30,7 +62,7 @@ import Testing
             let text = try String(contentsOf: file, encoding: .utf8)
             for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 for literal in NoRawTimeoutCopyTests.literals(in: String(line))
-                where literal.contains("Open cmux on it to see its") {
+                where Self.offlineWords.contains(where: literal.contains) {
                     hits.append("\(file.lastPathComponent):\(number + 1): \"\(literal)\"")
                 }
             }
@@ -40,5 +72,14 @@ import Testing
         #expect(workspaces.contains("MacOfflineCopy(macName:"))
         let home = try String(contentsOf: kit.appendingPathComponent("CmuxMobileChief/MacHome.swift"), encoding: .utf8)
         #expect(home.contains("MacOfflineCopy(macName:"))
+        // Each tab passes the Mac's reason on, so a reason shows on both or neither.
+        #expect(workspaces.contains("reason: mac.offlineReason"))
+        #expect(home.contains("reason: macOfflineReason"))
     }
+
+    /// Words only ``MacOfflineCopy`` (and the reasons' short words, ``MacOfflineReason``) spell.
+    static let offlineWords = [
+        "Open cmux on it to see its", "to use it from here", "Wake it to use it", "is signed out of cmux",
+        "iPhone connections are off on", "Allow iPhone Connections on",
+    ]
 }
