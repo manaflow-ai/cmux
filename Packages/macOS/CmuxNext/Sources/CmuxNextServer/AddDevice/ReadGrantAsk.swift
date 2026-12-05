@@ -158,7 +158,8 @@ public final class ReadGrantAskModel {
 }
 
 /// The card's words.
-public enum ReadGrantAskStrings {
+public struct ReadGrantAskStrings {
+    public init() {}
     public static func title(_ ask: ReadGrantAsk) -> String {
         switch ask.kind {
         case .read: String(localized: "readGrantAsk.title.read", defaultValue: "\(ask.who) wants to read a folder on this Mac")
