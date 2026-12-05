@@ -4,6 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import { newId } from "@cloud-ts/protocol";
 import type { FolderStart } from "@cloud-ts/protocol/ext/folder";
 import { FolderError, isProjectFolder, prepareFolder, sendFolder } from "../../../packages/client/src/folder.ts";
+import { MoveError } from "../../../packages/client/src/move-git.ts";
 import { type ProjectionServer, serveProjections } from "../../../packages/client/src/projection.ts";
 
 // The chat's folder on this computer, brought to the machine as the thread's working folder
@@ -65,6 +66,16 @@ export function resumeProjections(client: CloudClient, statePath: string, log: (
   }
 }
 
+/**
+ * Whether a folder the copy cannot take is projected instead of refused: one over the caps, and one
+ * whose git state has no snapshot (a merge in progress, objects missing, a name git cannot carry).
+ * The projection reads the files as they are on disk and needs nothing of git, so the chat starts.
+ */
+export function projectsInstead(e: unknown): boolean {
+  if (e instanceof FolderError) return e.code === "too_big";
+  return e instanceof MoveError && (e.code === "unmerged" || e.code === "missing_objects" || e.code === "git_failed" || e.code === "no_commits");
+}
+
 /** Prepare `cwd`; the field for the start, and `send` to call once the thread exists. */
 export async function folderStart(
   client: CloudClient,
@@ -77,7 +88,8 @@ export async function folderStart(
   try {
     prepared = await prepareFolder(cwd);
   } catch (e) {
-    if (!(e instanceof FolderError) || e.code !== "too_big" || (o.env ?? process.env).CMUX_CLOUD_V2_PROJECTION === "off") throw e;
+    if (!projectsInstead(e) || (o.env ?? process.env).CMUX_CLOUD_V2_PROJECTION === "off") throw e;
+    log(`folder ${cwd}: not copied (${(e as Error).message}); projected instead`);
     return projectedStart(client, cwd, log, o.statePath, Math.round(performance.now() - t0));
   }
   const prepMs = Math.round(performance.now() - t0);
