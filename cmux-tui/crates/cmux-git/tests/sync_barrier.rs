@@ -89,6 +89,27 @@ fn the_first_sync_cannot_overtake_a_reader_that_saw_no_marker() {
     worker.join().unwrap();
 }
 
+/// A checkout with files and no marker (a plain clone a hold or a seed later syncs): a reader of
+/// one of its files still holds off the first sync until its write ends.
+#[test]
+fn the_first_sync_of_a_checkout_with_files_waits_for_a_reader_of_one_of_them() {
+    let scratch = Scratch::new();
+    let repo = scratch.repo();
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("lib.rs"), "fn main() {}").unwrap();
+    let Probe::Ready(ready) = probe(&repo.join("lib.rs")).unwrap() else { panic!("not ready") };
+    let (started, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let sync = Sync::begin(&repo).unwrap();
+        started.send(()).unwrap();
+        sync.complete().unwrap();
+    });
+    assert!(receiver.recv_timeout(std::time::Duration::from_millis(50)).is_err());
+    drop(ready);
+    receiver.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+    worker.join().unwrap();
+}
+
 #[test]
 fn a_reader_never_blocks_a_sibling_repository_sync() {
     let scratch = Scratch::new();
@@ -96,6 +117,71 @@ fn a_reader_never_blocks_a_sibling_repository_sync() {
     let sibling = scratch.0.join("independent-repo");
     Sync::begin(&sibling).unwrap().complete().unwrap();
     assert!(matches!(probe(&sibling).unwrap(), Probe::Ready(_)));
+}
+
+#[test]
+fn a_head_ready_sync_lets_a_start_through_while_tools_still_wait() {
+    let scratch = Scratch::new();
+    let repo = scratch.repo();
+    let mut sync = Sync::begin(&repo).unwrap();
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("AGENTS.md"), "head").unwrap();
+    sync.head_ready();
+    assert!(matches!(probe(&repo.join("src/main.rs")).unwrap(), Probe::HeadReady));
+    let waited = wait_ready(&repo, std::time::Duration::from_millis(50)).unwrap_err();
+    assert_eq!(
+        waited.kind(),
+        std::io::ErrorKind::TimedOut,
+        "a tool still waits for the whole checkout"
+    );
+    assert!(Sync::begin(&repo).is_err(), "no second sync starts while the fill runs");
+    sync.complete().unwrap();
+    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
+}
+
+#[test]
+fn a_producer_that_dies_after_the_head_leaves_the_barrier_incomplete() {
+    let scratch = Scratch::new();
+    let repo = scratch.repo();
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    drop(sync);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert!(wait_ready(&repo, std::time::Duration::from_millis(50)).is_err());
+}
+
+#[test]
+fn a_retry_after_a_dead_head_is_syncing_until_it_marks_its_own_head() {
+    let scratch = Scratch::new();
+    let repo = scratch.repo();
+    let mut first = Sync::begin(&repo).unwrap();
+    first.head_ready();
+    drop(first);
+    let mut retry = Sync::begin(&repo).unwrap();
+    assert!(
+        matches!(probe(&repo).unwrap(), Probe::Syncing),
+        "the dead sync's head is not this one's"
+    );
+    retry.head_ready();
+    assert!(matches!(probe(&repo).unwrap(), Probe::HeadReady));
+    retry.complete().unwrap();
+    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
+}
+
+#[test]
+fn an_outer_sync_past_no_head_outranks_an_inner_head() {
+    let scratch = Scratch::new();
+    let outer = scratch.repo();
+    let inner = outer.join("vendor/lib");
+    let outer_sync = Sync::begin(&outer).unwrap();
+    std::fs::create_dir_all(&inner).unwrap();
+    let mut inner_sync = Sync::begin(&inner).unwrap();
+    inner_sync.head_ready();
+    assert!(matches!(probe(&inner).unwrap(), Probe::Syncing));
+    outer_sync.complete().unwrap();
+    assert!(matches!(probe(&inner).unwrap(), Probe::HeadReady));
+    inner_sync.complete().unwrap();
+    assert!(matches!(probe(&inner).unwrap(), Probe::Ready(_)));
 }
 
 #[test]

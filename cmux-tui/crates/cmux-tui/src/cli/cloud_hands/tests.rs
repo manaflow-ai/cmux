@@ -121,6 +121,9 @@ struct App {
 
 impl App {
     fn new(credential: Option<&'static str>) -> Self {
+        // `run_if_requested` installs ring before it serves; these tests call `serve` directly, and
+        // under nextest each test is its own process, so no other test has installed it either.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let (input, lines) = mpsc::unbounded_channel();
         let (sender, events) = mpsc::unbounded_channel();
         tokio::spawn(serve(lines, move |event: Value| {
@@ -170,6 +173,7 @@ impl App {
                 self.backlog.push(event);
             }
         };
+        // timeout: test-only bound; a missing event fails the test instead of hanging it.
         tokio::time::timeout(std::time::Duration::from_secs(10), wait).await.expect(kind)
     }
 
@@ -553,4 +557,30 @@ async fn a_refresh_running_when_a_new_start_begins_answers_that_its_session_ende
         !after.iter().any(|e| e["event"] == "reply" && e["id"] == id),
         "answered once, never by the new start: {after:?}"
     );
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): the user socket's upgrade carries the bearer
+/// only in `Authorization`. The capture server answers the upgrade `200`, so the session ends after
+/// the request was seen. tests/egress_seeded.json names this test for
+/// `cmux_tui::cli::cloud_hands::socket`.
+#[tokio::test]
+async fn the_socket_sends_the_bearer_only_in_authorization() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let token = "SEEDhandsSocketBearer-6d2c";
+    let ended = super::socket::session(
+        "https://cloud-api.cmux.dev",
+        Some(token.to_owned()),
+        Some("1.0.0"),
+        || 0.0,
+        |_| {},
+    )
+    .await;
+    assert!(ended.is_err(), "{ended:?}");
+    let sent = cmux_egress::capture::requests_to("cloud-api.cmux.dev");
+    let path = cmux_cloud_wire::hands::USER_SOCKET_PATH;
+    assert!(sent.iter().any(|r| r.target.starts_with(path)), "{sent:?}");
+    let places = cmux_egress::capture::leaks(token);
+    assert!(!places.is_empty(), "{sent:?}");
+    assert!(places.iter().all(|p| p.ends_with(": header authorization")), "{places:?}");
 }

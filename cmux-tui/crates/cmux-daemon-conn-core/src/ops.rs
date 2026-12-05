@@ -8,7 +8,8 @@ use crate::handshake::{self, Verdict};
 use crate::identity::Identity;
 use crate::idle::{self, Clients};
 use crate::latency;
-use crate::retry::{BUSY_RETRY_CAP_NS, Preset};
+use crate::offline::{self, Held};
+use crate::retry::{BUSY_RETRY_CAP_NS, CmuxRetryPacer, CmuxRetryPolicy, Preset};
 use crate::scope::{self, Created, Failure, Scope};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -65,7 +66,10 @@ fn verdict_json(verdict: &Verdict) -> Value {
         Verdict::Accept => json!({"verdict": "accept"}),
         Verdict::WrongApp(app) => json!({"verdict": "wrong_app", "app": app}),
         Verdict::UnsupportedProtocol(protocol) => {
-            json!({"verdict": "unsupported_protocol", "protocol": protocol})
+            json!({"verdict": "unsupported_protocol", "protocol": protocol, "update": "daemon"})
+        }
+        Verdict::AppTooOld { min } => {
+            json!({"verdict": "app_too_old", "min_protocol": min, "update": "app"})
         }
         Verdict::MissingCapabilities(names) => {
             json!({"verdict": "missing_capabilities", "names": names})
@@ -96,6 +100,24 @@ pub fn call(op: &str, request: &Value) -> OpResult {
                 );
             }
             Ok(json!({"presets": presets, "busy_retry_cap_ns": BUSY_RETRY_CAP_NS}))
+        }
+        "retry_wait" => {
+            // The pacer's counters as the app keeps them (`RetryPacer`):
+            // what its loop reports while it waits.
+            let signed =
+                |key: &str| request.get(key).and_then(Value::as_i64).ok_or_else(|| invalid(key));
+            let mut pacer = CmuxRetryPacer::new(CmuxRetryPolicy::new(
+                1,
+                1,
+                signed("timed_retries")?,
+                signed("socket_retries")?,
+                flag(request, "keeps_trying"),
+            ));
+            pacer.failures = signed("failures")?;
+            pacer.socket_failures = signed("socket_failures")?;
+            pacer.busy_refusal = flag(request, "busy_refusal");
+            let wait = pacer.wait();
+            Ok(json!({"state": wait.state(), "reason": wait.reason()}))
         }
         "handshake_verdict" => {
             let identity = identity(request, "identity")?;
@@ -141,6 +163,12 @@ pub fn call(op: &str, request: &Value) -> OpResult {
                         .and_then(Value::as_i64)
                         .ok_or_else(|| invalid("protocol"))?,
                 ),
+                "appTooOld" => Refusal::AppTooOld {
+                    min: request
+                        .get("min_protocol")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| invalid("min_protocol"))?,
+                },
                 "wrongApp" => Refusal::WrongApp(text(request, "app")?.to_string()),
                 _ => return Ok(json!({"compatibility": null})),
             };
@@ -212,6 +240,34 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         "derived_uuid" => Ok(
             json!({"uuid": scope::derived_uuid(text(request, "key")?, text(request, "kind")?, number(request, "ordinal")?)}),
         ),
+        "offline_intent_disposition" => {
+            let answering = request.get("answering").and_then(Value::as_bool).unwrap_or(true);
+            let kind = text(request, "kind")?;
+            Ok(json!({
+                "disposition": offline::disposition(kind, answering),
+                "sent": offline::maybe_sent(kind),
+                "bound_ms": offline::HOLD_BOUND_MS,
+            }))
+        }
+        "offline_intent_sweep" => {
+            let held: Vec<Held> =
+                serde_json::from_value(request.get("held").cloned().unwrap_or(json!([])))
+                    .map_err(|_| invalid("held"))?;
+            let bound_ms =
+                request.get("bound_ms").and_then(Value::as_u64).unwrap_or(offline::HOLD_BOUND_MS);
+            let now_ms = number(request, "now_ms")?;
+            to_value(offline::sweep(&held, now_ms, flag(request, "reachable"), bound_ms))
+        }
+        "offline_intent_requeue" => {
+            let entry: Held =
+                serde_json::from_value(request.get("held").cloned().unwrap_or_default())
+                    .map_err(|_| invalid("held"))?;
+            to_value(offline::requeue(&entry, text(request, "kind")?))
+        }
+        "offline_intent_text" => to_value(offline::text(
+            text(request, "action")?,
+            optional_text(request, "name").unwrap_or_default(),
+        )),
         "session_ending_keeps_layout" => {
             let capabilities: BTreeSet<String> =
                 strings(request, "capabilities")?.into_iter().collect();

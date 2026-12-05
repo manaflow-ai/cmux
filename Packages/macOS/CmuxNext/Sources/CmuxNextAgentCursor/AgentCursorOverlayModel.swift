@@ -12,9 +12,8 @@ public enum AgentCursorLeaseState: Sendable, Equatable {
 /// call `leaseDidChange`.
 @MainActor
 public final class AgentCursorOverlayModel: AgentCursorRendering {
-    /// The resting heading of the arrow (tip up-left): the direction from its
-    /// tip to its body's center, 63° below the x axis for the leaning arrow
-    /// (``AgentCursorLayer/arrowPath``), so a glide turns it along travel.
+    /// The heading every plan carries. The shared cursor never turns (as on
+    /// the desktop), so it is a constant: the old arrow's resting heading.
     public static let restingHeading = 63 * Double.pi / 180
 
     /// A move this soon (ms) after the session's previous move is a sample
@@ -98,7 +97,10 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
             }
             let streamed = streamGap(event, cursor: &cursor, replay: replay)
             host.apply(.confine(session: session, bounds: clip))
-            if !animatesMovement() {
+            if replay {
+                // Not an agent action: no travel, and the idle hide keeps its time.
+                host.apply(.reposition(session: session, point: target, indicates: false))
+            } else if !animatesMovement() {
                 // Reduce Motion: the cursor appears where the input lands.
                 host.apply(.place(session: session, point: drop ?? target))
             } else if let from = cursor.point, let gap = streamed, drop == nil {
@@ -111,17 +113,17 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
             } else if let from = cursor.point {
                 var plan: GlidePlan?
                 if from != target {
-                    plan = motion.plan(fromX: from.x, fromY: from.y, toX: target.x, toY: target.y, endHeading: Self.restingHeading)
+                    plan = motion.codexPlan(fromX: from.x, fromY: from.y, toX: target.x, toY: target.y, endHeading: Self.restingHeading)
                 }
                 if let drop, drop != target {
-                    let carry = motion.plan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
+                    let carry = motion.codexPlan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
                     if plan == nil { plan = carry } else { plan?.samples += carry.samples }
                 }
                 if let plan { host.apply(.glide(session: session, plan: plan)) }
             } else {
                 host.apply(.place(session: session, point: target))
                 if let drop, drop != target {
-                    host.apply(.glide(session: session, plan: motion.plan(
+                    host.apply(.glide(session: session, plan: motion.codexPlan(
                         fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading
                     )))
                 }
@@ -131,7 +133,8 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
                 host.apply(.pulse(session: session))
             }
         case let .hidden(anchor):
-            host.apply(.indicate(session: session, anchor: CGPoint(x: anchor.midX, y: anchor.midY)))
+            let point = CGPoint(x: anchor.midX, y: anchor.midY)
+            host.apply(replay ? .reposition(session: session, point: point, indicates: true) : .indicate(session: session, anchor: point))
             cursor.point = nil
         case .elsewhere:
             host.apply(.hide(session: session))
@@ -166,6 +169,17 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
                   let event = cursor.lastEvent, event.targetID == target else { continue }
             draw(event, cursor: &cursor, pulse: false, replay: true)
             cursors[session] = cursor
+        }
+    }
+
+    /// `session` no longer holds `target`'s lease (released, stopped, taken over or the tab is
+    /// gone) and may still hold others: a cursor whose last input went to `target` leaves it.
+    public func leaseEnded(target: String, session: String) {
+        guard cursors[session]?.lastEvent?.targetID == target else { return }
+        cursors.removeValue(forKey: session)
+        host.apply(.remove(session: session))
+        if !cursors.values.contains(where: { $0.lastEvent?.targetID == target }) {
+            onUntrack?(target)
         }
     }
 

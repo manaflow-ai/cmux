@@ -25,11 +25,13 @@ struct ChatNativeWidgets {
     func make(_ kind: ChatRow.Kind, id: String, expanded: Bool) -> Layout? {
         switch kind {
         case .prompt(let text, let attachments, _, _):
-            return attachments.isEmpty ? prompt(text) : nil
+            // A reply's leading quote draws as a quote (muted, behind a bar) in SwiftUI's `UserBubble`.
+            return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text) : nil
         case .thought(_, let isLive):
             return isLive ? nil : header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought", key: "thought-\(id)")
         case .tool(let call):
-            return call.isRunning ? nil : tool(call)
+            // A call that returned images shows one at its edge: its SwiftUI row draws it.
+            return call.isRunning || call.hasImages ? nil : tool(call)
         case .toolGroup(let calls, _):
             return calls.contains(where: \.isRunning) ? nil : group(calls)
         case .edit(let call, let files):
@@ -39,9 +41,40 @@ struct ChatNativeWidgets {
             return editedFiles(changes)
         case .actions(let turn, let isLast):
             return actions(turn, isLast: isLast)
+        case .worked(let line):
+            return worked(line)
         default:
             return nil
         }
+    }
+
+    /// `WorkedLine`: the fold's label and its chevron (down while open), with the hairline under
+    /// it when the answer follows. Open or closed it keeps one height, so it stays native.
+    private func worked(_ line: MacTurnFold.Line) -> Layout {
+        var drawn = Drawn()
+        let font = styles.font(.subheadline)
+        let label = text(line.label, font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let chevron: Layout.Symbol? = line.empty ? nil : {
+            let font = fixed(11, weight: .semibold)
+            let name = line.open ? "chevron.down" : "chevron.right"
+            return Layout.Symbol(name: name, font: font, color: .tertiaryLabel, frame: CGRect(origin: .zero, size: symbolSize(name, font)))
+        }()
+        let labelSize = size(label, width: width - (chevron.map { $0.frame.width + 4 } ?? 0))
+        let lineHeight = max(44, labelSize.height) - 12
+        drawn.texts.append(.init(text: label, frame: CGRect(x: 0, y: (lineHeight - labelSize.height) / 2, width: labelSize.width, height: labelSize.height)))
+        if var mark = chevron {
+            mark.frame.origin = CGPoint(x: labelSize.width + 4, y: (lineHeight - mark.frame.height) / 2)
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: lineHeight + 12), hit: .toggle(line.id),
+                                    label: line.label, isDisclosure: true))
+        }
+        var height = lineHeight
+        if !(line.empty || (line.alone && !line.open)) {
+            drawn.separators.append(CGRect(x: 0, y: lineHeight + 4, width: width, height: 1 / 3.0))
+            height += 4 + 1 / 3.0
+        }
+        drawn.accessibilityLabel = line.label
+        return Layout(content: .drawn(drawn), height: height)
     }
 
     // MARK: Pieces
@@ -85,24 +118,21 @@ struct ChatNativeWidgets {
     // MARK: Prompt
 
     /// `UserBubble`: body text with 4 pt line spacing in the bubble color, 16/11 pt padding,
-    /// radius 20, at most 80% of the column, on the trailing edge.
+    /// radius 20, at most 80% of the column (`UserBubble.maxWidth`), on the trailing edge.
     private func prompt(_ prompt: String) -> Layout {
-        let attributed = text(prompt, styles.font(.body), .label, lineBreak: .byWordWrapping, lineSpacing: 4)
-        let maxText = width * 0.8 - 32
-        let measured = size(attributed, width: maxText)
-        // SwiftUI's height: n lines 4 pt apart (TextKit also counts the spacing under the last line).
-        let lines = Layout.lineCount(attributed, width: maxText)
-        let lineHeight = (styles.font(.body).lineHeight * 3).rounded(.up) / 3
-        // A line taller than the body font's (emoji, CJK and other fallback fonts in a pasted
-        // log) makes the text taller than n body lines: the bubble and the row take the drawn
-        // height, or the label drew past both, over the rows below.
-        // (`measured` counts the 4 pt under the last line too.)
-        let textHeight = max(CGFloat(lines) * lineHeight + CGFloat(lines - 1) * 4, measured.height - 4)
+        let attributed = text(prompt, styles.font(.body), .cmuxMobileChatBubbleText, lineBreak: .byWordWrapping, lineSpacing: 4)
+        let maxText = UserBubble.maxWidth(in: width) - 32
+        // The height UILabel draws: n lines 4 pt apart, a fallback font's taller line (emoji, CJK in
+        // a pasted log) at its own height, no font leading anywhere (CMUX-54). `measure` adds the
+        // body font's 1.7 pt leading to every line, which UILabel does not draw: a 1,300-line prompt
+        // got a frame 2,281 pt taller than its text, which UILabel centered in empty bubble.
+        let measured = Layout.measureDrawn(attributed, width: maxText)
+        let textHeight = measured.height
         let bubble = CGSize(width: min(measured.width, maxText) + 32, height: textHeight + 22)
         let x = width - bubble.width
         var drawn = Drawn()
-        drawn.boxes.append(.init(frame: CGRect(x: x, y: 0, width: bubble.width, height: bubble.height), fill: .cmuxMobileBubble, radius: 20))
-        drawn.texts.append(.init(text: attributed, frame: CGRect(x: x + 16, y: 11, width: bubble.width - 32, height: max(textHeight, measured.height))))
+        drawn.boxes.append(.init(frame: CGRect(x: x, y: 0, width: bubble.width, height: bubble.height), fill: .cmuxMobileChatBubble, radius: 20))
+        drawn.texts.append(.init(text: attributed, frame: CGRect(x: x + 16, y: 11, width: bubble.width - 32, height: textHeight)))
         return Layout(content: .drawn(drawn), height: bubble.height)
     }
 
@@ -188,7 +218,7 @@ struct ChatNativeWidgets {
         var drawn = Drawn()
         let failed = calls.contains(where: \.isFailed)
         let font = styles.font(.subheadline)
-        let summary = text(wording.summary(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let summary = text(MacToolRun.label(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
         var duration: NSAttributedString?
         if let start = calls.compactMap(\.startedAt).min(), let end = calls.compactMap(\.endedAt).max(),
@@ -212,7 +242,7 @@ struct ChatNativeWidgets {
                                                                     width: durationSize.width, height: durationSize.height)))
         }
         drawn.symbols.append(mark)
-        let label = [wording.summary(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
+        let label = [MacToolRun.label(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
         drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
                                 label: label, isDisclosure: true))
         drawn.accessibilityLabel = label

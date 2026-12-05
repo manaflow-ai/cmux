@@ -81,6 +81,10 @@ public struct DaemonTree: Sendable {
     public var registryID: String?
     /// Workspaces the daemon flags pinned (the legacy `pinned` flag).
     public var legacyPinned: Set<String> = []
+    /// The groups of this Mac's sidebar section in its order, each with its place, a group with
+    /// no workspace too (``SidebarArrangement/apply(to:registryID:legacyPinned:)``); empty until
+    /// the Mac's sidebar document is read, or when it has none.
+    public var groups: [MacWorkspaceGroup] = []
 
     public struct TabPlace: Hashable, Sendable {
         public var pane: Int
@@ -112,7 +116,38 @@ public struct DaemonTree: Sendable {
     /// Pins and sidebar places from the Mac's arrangement (nil: the daemon's
     /// order and pin flags).
     public mutating func apply(_ arrangement: SidebarArrangement?) {
-        (arrangement ?? SidebarArrangement()).apply(to: &workspaces, registryID: registryID, legacyPinned: legacyPinned)
+        groups = (arrangement ?? SidebarArrangement()).apply(to: &workspaces, registryID: registryID, legacyPinned: legacyPinned)
+    }
+
+    /// Pins and sidebar places from the Mac's arrangement; until the phone has read it on this
+    /// line (`arrangement` nil), each workspace keeps the place, pin and group `previous` showed it
+    /// in (the list before a reconnect, or the cache at launch), and a workspace `previous` lacks
+    /// goes after them in the daemon's order.
+    ///
+    /// Without this the first list of every bind drew flat: no groups, the daemon's order (the
+    /// arrangement is read one round trip after the list), then jumped into groups about a second
+    /// later (Aziz's TestFlight build, 2026-12-03, IMG_9152 then IMG_9153).
+    /// True when it kept `previous`'s places.
+    @discardableResult
+    public mutating func apply(_ arrangement: SidebarArrangement?, keeping previous: [Workspace]) -> Bool {
+        apply(arrangement)
+        guard arrangement == nil, !previous.isEmpty else { return false }
+        let known = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard workspaces.contains(where: { known[$0.id]?.sidebarIndex != nil }) else { return false }
+        let lastPlace = previous.compactMap(\.sidebarIndex).max() ?? -1
+        for i in workspaces.indices {
+            guard let old = known[workspaces[i].id] else {
+                workspaces[i].sidebarIndex = lastPlace + 1 + i
+                workspaces[i].group = nil
+                continue
+            }
+            workspaces[i].sidebarIndex = old.sidebarIndex ?? lastPlace + 1 + i
+            workspaces[i].group = old.group
+            workspaces[i].isPinned = old.isPinned
+            workspaces[i].pinIndex = old.pinIndex
+            workspaces[i].pinItemID = old.pinItemID
+        }
+        return true
     }
 
     /// Parses a `list-workspaces` reply (`{"ok":true,"data":{...}}` or the bare data object).
@@ -212,7 +247,8 @@ public struct DaemonTree: Sendable {
                         // Activity: the Mac's last agent report, else what the phone saw (titles).
                         for seen in [activity[surface], state?.updatedAt].compactMap(\.self) { observed = max(observed ?? seen, seen) }
                         guard var mapped = Self.tab(tab, id: id, agent: state, pending: agents.pending,
-                                                    waitingFor: agents.waitingFor, bindings: &agentTabs) else { continue }
+                                                    waitingFor: agents.waitingFor, chatTitles: agents.chatTitles,
+                                                    bindings: &agentTabs) else { continue }
                         if let pinned = tab["pinned"] as? Bool { mapped.pinned = pinned }
                         mapped.hasCustomName = (tab["name"] as? String).map { !$0.isEmpty } ?? false
                         mapped.linkIDs = WorkspaceTab.LinkIDs(
@@ -249,7 +285,13 @@ public struct DaemonTree: Sendable {
                 }
             }
             let source = activeTab ?? (ws["screens"] as? [[String: Any]])?.first.flatMap { ($0["panes"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] }?.first
-            let title = (ws["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (ws["name"] as? String) ?? "Workspace"
+            let name = ws["name"] as? String
+            // An unnamed workspace whose front tab is an agent chat reads as the chat, as the Mac's
+            // sidebar row does (`WorkspaceAutoNameReader`), never as the daemon's `workspace-N`
+            // (Leo, 2026-11-05: "this workspace didn't inherit the agent chat name").
+            let chatName = name.map(LiveWorkspaceCreationBackend.isDefaultWorkspaceName) ?? true
+                ? Self.chatTitle(of: source, agents: agents) : nil
+            let title = (ws["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? chatName ?? name ?? "Workspace"
             // `#RRGGBB[AA]` or a palette name (`blue`), as the Mac stores it.
             let color = (ws["color"] as? String).flatMap { $0.hasPrefix("#") ? String($0.prefix(7)) : WorkspaceColor(stored: $0)?.rawValue }
             let unread = (ws["unread_count"] as? Int ?? 0) > 0 || ws["marked_unread"] as? Bool == true
@@ -417,7 +459,7 @@ public struct DaemonTree: Sendable {
     /// `agent` is the surface's agent state; `pending` marks acpmux sessions
     /// with an open permission or question. Both set the tab's `agentStatus`.
     static func tab(_ tab: [String: Any], id: String, agent: AgentState?, pending: [String: Bool] = [:],
-                    waitingFor: [String: WorkspaceTab.WaitingFor] = [:],
+                    waitingFor: [String: WorkspaceTab.WaitingFor] = [:], chatTitles: [String: String] = [:],
                     bindings: inout [String: AgentBinding]) -> WorkspaceTab? {
         var status: WorkspaceTab.AgentStatus? = switch agent?.state {
         case "blocked": .waiting
@@ -432,8 +474,7 @@ public struct DaemonTree: Sendable {
             let subtitle = Self.abbreviated(tab["cwd"] as? String)
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
-            // Only the Mac's own terminals restart (`restart-tab`: kind pty).
-            if tab["kind"] as? String == "pty", tab["dead"] as? Bool == true { terminal.shellEnded = true }
+            if shellEnded(tab) { terminal.shellEnded = true }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
@@ -451,12 +492,40 @@ public struct DaemonTree: Sendable {
                 asks = waitingFor[session]
             }
             let harness = binding.harness ?? "agent"
-            return WorkspaceTab(id: id, kind: .agent, title: title.isEmpty ? Self.agentName(harness) : title,
+            let chat = binding.session.flatMap { chatTitles[$0] }.flatMap(Self.titleLine)
+            return WorkspaceTab(id: id, kind: .agent, title: title.isEmpty ? chat ?? Self.agentName(harness) : title,
                                 subtitle: binding.session == nil ? "New chat" : nil, harness: harness, agentStatus: status,
                                 waitingFor: status == .waiting ? asks : nil)
         default:
             return nil
         }
+    }
+
+    /// Whether `tab`'s shell ended on the Mac: a terminal of the Mac's own (`restart-tab`: kind
+    /// `pty`) the Mac lists `dead`, and not parked. A parked tab (lazy start, `park-tabs`:
+    /// `relaunch.on_show`) is listed dead only because no shell runs in it yet: the Mac starts it
+    /// on its first need, the phone's attach among them (cmux-tui `terminal_respawn/lazy.rs`), and
+    /// the Mac app shows it as a terminal that opens, never with its Restart button
+    /// (`TabRelaunch.startsOnShow`). Read as ended, a terminal-focused workspace flashed "The
+    /// shell ended." while it opened, until the woken shell's tree arrived.
+    static func shellEnded(_ tab: [String: Any]) -> Bool {
+        guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
+        return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool != true
+    }
+
+    /// The title of the chat `tab` shows (its first line, at most 80 characters), when it is an
+    /// agent chat tab the person has not named and acpmux has titled.
+    static func chatTitle(of tab: [String: Any]?, agents: AgentStates) -> String? {
+        guard let tab, tab["kind"] as? String == "conversation", (tab["name"] as? String ?? "").isEmpty,
+              let session = ((tab["conversation"] as? [String: Any])?["agent_session"] as? [String: Any])?["session"] as? String,
+              let title = agents.chatTitles[session] else { return nil }
+        return titleLine(title)
+    }
+
+    /// `title`'s first line, trimmed, at most 80 characters; nil when empty.
+    static func titleLine(_ title: String) -> String? {
+        let line = title.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return line.isEmpty ? nil : String(line.prefix(80))
     }
 
     static func agentName(_ harness: String) -> String {
@@ -488,6 +557,9 @@ public struct AgentStates: Sendable {
     /// acpmux session id → what its open ask is, when the phone has seen it
     /// (a question wins over a permission). Absent: "is waiting".
     public var waitingFor: [String: WorkspaceTab.WaitingFor] = [:]
+    /// acpmux session id → the chat's title (`SessionSummary.title`: its generated title, else
+    /// its first prompt), which the Mac's tab and sidebar row read as.
+    public var chatTitles: [String: String] = [:]
 
     public init() {}
 
@@ -593,6 +665,9 @@ public enum DaemonEvent: Equatable, Sendable {
     /// A notification was posted (`notification`): the tree's markers and the
     /// notification ledger changed. It carries the agent's memory-only texts.
     case notification(NotificationPost)
+    /// A terminal drew output (`surface-output`, one per surface per burst):
+    /// what tells a grid card its screen changed. Never queued.
+    case surfaceOutput(surface: Int)
     case other
 
     public static func parse(_ line: Data) -> DaemonEvent {
@@ -611,6 +686,9 @@ public enum DaemonEvent: Equatable, Sendable {
             return .titleChanged(surface: surface, title: object["title"] as? String ?? "")
         case "notification":
             return .notification(NotificationPost(json: object))
+        case "surface-output":
+            guard let surface = object["surface"] as? Int else { return .other }
+            return .surfaceOutput(surface: surface)
         case "workspace-added", "workspace-closed", "workspace-renamed", "workspace-moved", "workspace-changed",
              "screen-added", "screen-closed", "screen-renamed", "screen-changed",
              "pane-added", "pane-closed", "tab-added", "tab-closed", "tab-renamed", "tab-changed":

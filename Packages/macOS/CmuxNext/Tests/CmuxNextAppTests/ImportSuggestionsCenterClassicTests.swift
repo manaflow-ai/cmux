@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextBrowserImport
 @testable import CmuxNextImportCards
 @testable import CmuxNextImportSuggestions
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -60,12 +61,12 @@ struct ImportSuggestionsCenterClassicTests {
 
     private static func center(_ runs: ClassicRuns, ledger: URL = FileManager.default.temporaryDirectory
         .appending(path: "import-jobs-\(UUID().uuidString).json")) async throws -> ImportSuggestionsCenter {
-        let defaults = try #require(UserDefaults(suiteName: "import-center-\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(testSuiteName: "import-center-\(UUID().uuidString)"))
         let center = ImportSuggestionsCenter(defaults: defaults, ledgerURL: ledger, now: { Self.now })
         center.scanThisMac = { _ in [Self.classic] }
         center.host = ImportCardsHost(runImport: { _, _, _ in throw CancellationError() }, importedProfiles: { [] },
                                       openSettings: { _ in }, importClassic: { progress in try await runs.run(progress) },
-                                      importConductor: { _ in nil })
+                                      importConductor: { _ in nil }, classicAvailability: { .unavailable })
         await withCheckedContinuation { done in center.scan { done.resume() } }
         return center
     }
@@ -98,7 +99,8 @@ struct ImportSuggestionsCenterClassicTests {
         runs.end(.success(0))
         await center.settled(Self.id)
         #expect(runs.started == 2)
-        #expect(Self.card(center)?.status == "Imported 0 sessions")
+        // A run that opens no workspace reads "Done" (ImportCardDeck.doneStatus, #53730).
+        #expect(Self.card(center)?.status == "Done")
     }
 
     @Test func oneWorkspaceIsOneSession() async throws {

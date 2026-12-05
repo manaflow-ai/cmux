@@ -143,9 +143,15 @@ Mechanics:
   RIS-plus-replay, the `pending` escape tail and the separate Kitty replay
   restore of today's byte attach.
 - Drift repair: after output goes idle for 2 s, the host sends a digest of
-  its active screen (hash of its own READY encoding). When the phone's
-  snapshot encoder has the same format version, the phone hashes its own
-  READY encoding; on mismatch it asks for a snapshot. With different
+  its active screen. Its `sha256` hashes the host's READY encoding, which a
+  view that applies its own colors cannot reproduce; its `screen` (since
+  ghostty-next eec9bac44, `src/terminal/screen_digest.zig`) is policy-free:
+  active screen, grid, cursor and one hash per active row over codepoints,
+  width markers and wrap flags. The Mac compares `screen` with its own
+  surface's (`ghostty_surface_screen_digest`) on the output lane and, on a
+  mismatch, logs the differing rows and asks for a `digest_mismatch`
+  snapshot (at most once per 5 s; gives up for the session when a repair
+  does not converge; switch `terminal.digestRepair`). With different digest
   versions the check is skipped and only attach/resize snapshots repair.
 - The host needs the snapshot encoder in its libghostty-vt. cmux-tui builds
   ghostty-vt from the cmux `ghostty` submodule (`manaflow-ai/ghostty`), which
@@ -228,6 +234,9 @@ request file `terminal-snapshot-history.md`.
   keys (E, J, B, L, R, M) work. No images follow a local READY: a match keeps
   the viewer's images, a mismatch asks for a plain READY. Cap 32 MiB of
   decoded pixels per READY (`skipped_images`).
+  Retired 2026-11-08: GHOSTSNP carries the images itself (records 8 to 10,
+  ghostty-next sync of #35478), so the images phase sent each image twice.
+  The host no longer advertises the capability and ignores the field.
 
 ## 3. Manual IO mode
 

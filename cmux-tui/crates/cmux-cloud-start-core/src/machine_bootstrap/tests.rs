@@ -401,3 +401,93 @@ fn the_runner_clones_first_and_retries_after_a_script_that_sets_up_github() {
     assert!(runner.contains(r#"status failed 75 ',"late":true'; exit 75"#));
     assert!(!runner.contains("start.lock"), "the runner never waits on start.lock");
 }
+
+/// cmux#38364: an identical start runs again when its background fill failed since, and only
+/// then: both the start command and the runner skip it otherwise.
+#[cfg(unix)]
+#[test]
+fn an_identical_start_runs_again_only_after_its_fill_failed() {
+    let runner = runner();
+    assert!(runner.contains(FILL_FAILED));
+    assert!(runner.contains(r#"2>/dev/null && ! fill_failed; then exit 0; fi"#));
+    assert!(start_command("x").contains(&format!("{FILL_FAILED}; if grep -q")));
+    let scratch = std::env::temp_dir().join(format!("cmux-fill-failed-{}", std::process::id()));
+    std::fs::create_dir_all(scratch.join("bin")).unwrap();
+    let cmux = scratch.join("bin/cmux-tui");
+    let stub = "#!/bin/sh\n[ \"$1 $2 $3 $4\" = \"repo wait /w/r 0\" ] || exit 2\nexit \"$CODE\"\n";
+    std::fs::write(&cmux, stub).unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&cmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", scratch.join("bin").display());
+    let failed = |fill: &str, code: &str| {
+        let status = format!(r#"{{"status":"cloned","dir":"/w/r","fill":"{fill}"}}"#);
+        std::fs::write(scratch.join("repo-status.json"), status).unwrap();
+        let script =
+            format!("d='{}'; as_u() {{ \"$@\"; }}; {FILL_FAILED}; fill_failed", scratch.display());
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .env("PATH", &path)
+            .env("CODE", code)
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(failed("background", "1"), "a failed fill runs the start again");
+    assert!(!failed("background", "124"), "a running fill is left to itself");
+    assert!(!failed("background", "0"), "a fill that ended is done");
+    assert!(!failed("background", "2"), "a cmux with no `repo wait` changes nothing");
+    assert!(!failed("done", "1"), "a whole clone is done");
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// The create checks the team's GitHub beside the repo step (`cmux github check OWNER/NAME`,
+/// which records it for the machine's agents and mints the first push token warm), and a check
+/// that fails or never answers changes nothing in the bootstrap's own outcome.
+#[cfg(unix)]
+#[test]
+fn the_runner_checks_github_with_the_create_and_never_waits_on_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = std::env::temp_dir().join(format!("cmux-runner-github-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let (d, bin, home) = (scratch.join("b"), scratch.join("bin"), scratch.join("h"));
+    for dir in [&d, &bin, &home] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let exe = |path: &std::path::Path, text: &str| {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    exe(&d.join("run"), &format!("{}\n", runner()));
+    exe(&d.join("script"), NO_SCRIPT);
+    let repo = "#!/bin/sh\nurl='https://github.com/acme/site.git'; ref=''; dir=\"$HOME/work/site\"\nexit 0\n";
+    exe(&d.join("repo"), repo);
+    let asked = scratch.join("asked");
+    // The stub check exits 1 after it records its arguments: a failed check is no failed start.
+    exe(&bin.join("cmux"), &format!("#!/bin/sh\necho \"$@\" >'{}'\nexit 1\n", asked.display()));
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let status = std::process::Command::new("sh")
+        .arg(d.join("run"))
+        .env("PATH", &path)
+        .env("HOME", &home)
+        .status()
+        .unwrap();
+    assert!(status.success(), "the bootstrap's outcome is its own");
+    let done = std::fs::read_to_string(d.join("status.json")).unwrap();
+    assert!(done.contains(r#""state":"done""#), "{done}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !asked.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let args = std::fs::read_to_string(&asked).unwrap();
+    assert_eq!(args.trim(), "github check acme/site");
+    // A machine whose cmux has no `check` (an older image): the same runner, nothing breaks.
+    assert!(
+        runner().contains("if command -v cmux >/dev/null 2>&1; then cmux github check $gh_repo")
+    );
+    // Its wait at the end is bounded and comes after the status: readers never wait on it.
+    let after = runner().find("status done 0").unwrap();
+    assert!(runner().find("[ $j -lt 40 ]").is_some_and(|wait| wait > after));
+
+    let _ = std::fs::remove_dir_all(&scratch);
+}

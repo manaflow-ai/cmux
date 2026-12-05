@@ -233,7 +233,12 @@ pub async fn serve(
         .flatten()
         .filter(|video| !video.is_closed());
     let video_tag = args.get("video_tag").and_then(Value::as_u64).and_then(|tag| u32::try_from(tag).ok());
-    let track = track.map(|video| (video, video_tag));
+    let video_kind = if cloud_desktop_of(tab).is_some() {
+        crate::traffic::Kind::DesktopVideo
+    } else {
+        crate::traffic::Kind::SimulatorVideo
+    };
+    let track = track.map(|video| (video, video_tag, video_kind));
     let result = crate::browser::splice(claim, None, filter_frame, None, peer, sender, receiver, track).await;
     if cloud_desktop_of(tab).is_some() {
         // A Cloud desktop's source holds a VNC session to the machine: it ends with its viewer.
@@ -639,7 +644,7 @@ pub async fn host_session(
                                     continue;
                                 }
                                 let Some((request, _)) = flow.in_flight.take() else { continue };
-                                let encoded = Encoded { access_unit: annex_b, idr, t_capture_us: capture_us };
+                                let encoded = Encoded { access_unit: annex_b, idr, t_capture_us: capture_us, ltr_token: None };
                                 match engine.encoded(&request, Some(encoded), surface_clock_us()) {
                                     Ok(output) => flow.take(output, &mut to_phone, &mut to_app),
                                     Err(error) => tracing::warn!(?error, "surface: a frame did not packetize"),

@@ -1,19 +1,20 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
-import { CcError, freestyle } from "./vm.ts"
+import { CcError } from "./vm.ts"
+import { providerCall } from "../machine-providers.ts"
 
 /**
- * Client sessions for the Chief's sandboxes (Lawrence, 2026-10-21; freestyle.sh/docs/vms/client-sessions): one
- * Freestyle identity per Chief, a VM grant only for the sandboxes it made, with allowedLinuxUsers set explicitly
- * (never null), and a short-lived access token minted, stored and rotated here. exec runs with that token
- * (header x-freestyle-identity-access-token), so it reaches only that VM as those users; the team key never
+ * Client sessions for the Chief's sandboxes (Lawrence, 2026-10-21): one provider identity per Chief, a VM grant
+ * only for the sandboxes it made, with the Linux users set explicitly, and a short-lived access token minted,
+ * stored and rotated here. exec runs with that token, so it reaches only that VM as those users; the team key never
  * reaches a VM, the turn machine, the Chief or the Mac. The grant is revoked when the sandbox is deleted, and the
- * identity (its tokens and grants with it) when the Chief is archived. Tokens are never logged or returned.
+ * identity (its tokens and grants with it) when the Chief is archived. Tokens are never logged or returned. The
+ * provider calls run on the platform (cmux-platform src/server/apiProviders/chiefVm/access.ts); this file keeps the
+ * state and decides when to grant, rotate and revoke.
  */
 export const LINUX_USERS = ["root", "chief"] as const
 const TOKEN_TTL_MS = 15 * 60_000
 const ROTATE_BEFORE_MS = 3 * 60_000
-const HEADER = "x-freestyle-identity-access-token"
 
 type Access = { identity: string; token?: string; token_id?: string; expires_at?: number; granted: Array<string> }
 const KEY = "cc_identity"
@@ -28,7 +29,14 @@ const read = (b: ChiefBrainDO): Access | null => {
   }
 }
 const write = (b: ChiefBrainDO, a: Access | null) => (a ? writeConfig(b.sql, { [KEY]: JSON.stringify(a) }) : void b.sql.exec(`DELETE FROM cb_config WHERE name = ?`, KEY))
-const drain = async (res: Response | null) => void (await res?.body?.cancel().catch(() => undefined))
+/** One client-session call on the platform; a failure comes back as a CcError with the platform's message. */
+const access = async <T>(b: ChiefBrainDO, method: string, ...args: Array<unknown>): Promise<T> => {
+  try {
+    return (await providerCall(b.doEnv, { kind: "chiefVm", method, args })) as T
+  } catch (e) {
+    throw new CcError(e instanceof Error ? e.message : `${method}: failed`)
+  }
+}
 
 /** This Chief's identity, made on first use (one creation at a time, so two first calls share one identity). */
 const making = new WeakMap<object, Promise<Access>>()
@@ -38,10 +46,9 @@ const identity = async (b: ChiefBrainDO): Promise<Access> => {
   const busy = making.get(b.sql)
   if (busy) return busy
   const p = (async () => {
-    const res = await freestyle(b.doEnv, "POST", "/v5/identities", {})
-    const body = (await res.json().catch(() => null)) as { id?: unknown } | null
-    if (!res.ok || typeof body?.id !== "string") throw new CcError(`identity: ${res.status}`)
-    const a: Access = { identity: body.id, granted: [] }
+    const made = await access<{ status: number; id: string | null }>(b, "identity.create")
+    if (!made.id) throw new CcError(`identity: ${made.status}`)
+    const a: Access = { identity: made.id, granted: [] }
     write(b, a)
     return a
   })().finally(() => making.delete(b.sql))
@@ -53,17 +60,15 @@ const identity = async (b: ChiefBrainDO): Promise<Access> => {
 export const grant = async (b: ChiefBrainDO, vm: string, retried = false): Promise<void> => {
   const a = await identity(b)
   if (a.granted.includes(vm)) return
-  const res = await freestyle(b.doEnv, "POST", `/v5/identities/${encodeURIComponent(a.identity)}/permissions/vm`, { vmId: vm, allowedLinuxUsers: [...LINUX_USERS] })
-  await drain(res)
-  // 404 on the grant: when the identity itself is gone at Freestyle (deleted outside the Worker), forget it and
+  const status = await access<number>(b, "grant.add", a.identity, vm, [...LINUX_USERS])
+  // 404 on the grant: when the identity itself is gone at the provider (deleted outside the Worker), forget it and
   // grant once on a new one; a missing VM leaves the identity alone.
-  if (res.status === 404 && !retried) {
-    const who = await freestyle(b.doEnv, "GET", `/v5/identities/${encodeURIComponent(a.identity)}`, undefined, 10_000).catch(() => null)
-    await drain(who)
-    if (who?.status === 404) return write(b, null), grant(b, vm, true)
+  if (status === 404 && !retried) {
+    const who = await access<number | null>(b, "identity.get", a.identity).catch(() => null)
+    if (who === 404) return write(b, null), grant(b, vm, true)
   }
   // 409: granted already (an earlier call whose answer was lost).
-  if (!res.ok && res.status !== 409) throw new CcError(`grant: ${res.status}`)
+  if ((status < 200 || status > 299) && status !== 409) throw new CcError(`grant: ${status}`)
   // Read again: only the identity this grant was made on records it, and nothing written meanwhile is lost.
   const now = read(b)
   if (now?.identity === a.identity && !now.granted.includes(vm)) write(b, { ...now, granted: [...now.granted, vm] })
@@ -73,66 +78,57 @@ export const grant = async (b: ChiefBrainDO, vm: string, retried = false): Promi
 export const revokeGrant = async (b: ChiefBrainDO, vm: string): Promise<void> => {
   const a = read(b)
   if (!a) return
-  const res = await freestyle(b.doEnv, "DELETE", `/v5/identities/${encodeURIComponent(a.identity)}/permissions/vm/${encodeURIComponent(vm)}`).catch(() => null)
-  await drain(res)
+  const status = await access<number | null>(b, "grant.remove", a.identity, vm).catch(() => null)
   const now = read(b)
-  if (res && (res.ok || res.status === 404) && now?.identity === a.identity) write(b, { ...now, granted: now.granted.filter((x) => x !== vm) })
+  if (status !== null && ((status >= 200 && status < 300) || status === 404) && now?.identity === a.identity) write(b, { ...now, granted: now.granted.filter((x) => x !== vm) })
 }
 
 /** A token with at least ROTATE_BEFORE_MS left: the stored one, or a new one (the old one is revoked). */
-const token = async (b: ChiefBrainDO): Promise<string> => {
+/** A token that stays valid for at least `needMs` more (a long exec polls its answer with it). */
+const token = async (b: ChiefBrainDO, needMs = 0): Promise<string> => {
   const a = await identity(b)
-  if (a.token && (a.expires_at ?? 0) - Date.now() > ROTATE_BEFORE_MS) return a.token
+  if (a.token && (a.expires_at ?? 0) - Date.now() > Math.max(ROTATE_BEFORE_MS, needMs + 60_000)) return a.token
   const expires = Date.now() + TOKEN_TTL_MS
-  const res = await freestyle(b.doEnv, "POST", `/v5/identities/${encodeURIComponent(a.identity)}/tokens`, { expiresAt: new Date(expires).toISOString() })
-  const body = (await res.json().catch(() => null)) as { id?: unknown; token?: unknown } | null
-  if (!res.ok || typeof body?.token !== "string" || typeof body.id !== "string") throw new CcError(`token: ${res.status}`)
-  if (a.token_id) await drain(await freestyle(b.doEnv, "DELETE", `/v5/identities/${encodeURIComponent(a.identity)}/tokens/${encodeURIComponent(a.token_id)}`).catch(() => null))
+  const minted = await access<{ status: number; id: string | null; token: string | null }>(b, "token.mint", a.identity, expires)
+  if (!minted.token || !minted.id) throw new CcError(`token: ${minted.status}`)
+  if (a.token_id) await access(b, "token.revoke", a.identity, a.token_id).catch(() => undefined)
   const now = read(b)
-  if (now?.identity === a.identity) write(b, { ...now, token: body.token, token_id: body.id, expires_at: expires })
-  return body.token
-}
-
-const base = (b: ChiefBrainDO) => (b.doEnv.CHIEF_CC_FREESTYLE_API_URL || "https://api.freestyle.sh").replace(/\/+$/, "")
-
-/** One call on a granted VM's exec or terminal routes with this Chief's identity token (never the team key). */
-export const asChief = async (b: ChiefBrainDO, vm: string, method: string, path: string, body: unknown, ms: number): Promise<Response> => {
-  await grant(b, vm)
-  const t = await token(b)
-  try {
-    return await fetch(`${base(b)}/v5/vms/${encodeURIComponent(vm)}${path}`, { method, redirect: "manual", signal: AbortSignal.timeout(ms), headers: { [HEADER]: t, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-  } catch {
-    throw new CcError(`${method} ${path}: no answer`)
-  }
+  if (now?.identity === a.identity) write(b, { ...now, token: minted.token, token_id: minted.id, expires_at: expires })
+  return minted.token
 }
 
 export type ExecIn = { command: string; timeout_ms: number; user: (typeof LINUX_USERS)[number]; env?: Record<string, string>; stdin?: string }
-/** exec-await on a sandbox as the Chief's identity: its exit code (124 when the timeout killed it), stdout and stderr. */
+type ExecOut = { status: number; polled: boolean; exit: number; stdout: string; stderr: string; message: string | null }
+/**
+ * exec-await on a sandbox as the Chief's identity (never the team key): its exit code (124 when the timeout killed
+ * it), stdout and stderr. A call past 60 s is polled on the platform with the same token; an answer lost after the
+ * command ran is never sent again.
+ */
 export const execAs = async (b: ChiefBrainDO, vm: string, x: ExecIn, retried = false): Promise<{ exit: number; stdout: string; stderr: string }> => {
-  const res = await asChief(b, vm, "POST", "/exec-await", { command: x.command, timeoutMs: x.timeout_ms, linuxUser: x.user, ...(x.env ? { env: x.env } : {}), ...(x.stdin ? { stdin: x.stdin } : {}) }, x.timeout_ms + 15_000)
-  // A token or grant Freestyle no longer has (revoked, expired, lost): forget both here and try once more.
-  if ((res.status === 401 || res.status === 403) && !retried) {
-    await drain(res)
-    const a = read(b)
-    if (a?.token_id) await drain(await freestyle(b.doEnv, "DELETE", `/v5/identities/${encodeURIComponent(a.identity)}/tokens/${encodeURIComponent(a.token_id)}`).catch(() => null))
-    if (a) write(b, { identity: a.identity, granted: a.granted.filter((v) => v !== vm) })
-    return execAs(b, vm, x, true)
+  await grant(b, vm)
+  const t = await token(b, x.timeout_ms + 15_000)
+  const r = await access<ExecOut>(b, "execAs", { vm, token: t, command: x.command, timeoutMs: x.timeout_ms, user: x.user, ...(x.env ? { env: x.env } : {}), ...(x.stdin ? { stdin: x.stdin } : {}) })
+  if (r.status === 401 || r.status === 403) {
+    // A stored answer the token can no longer read: the command ran, so it is not sent again with a new token.
+    if (r.polled) throw new CcError(`POST /exec-await: the answer was lost (${r.status}); the command may have run`)
+    // A token or grant the provider no longer has (revoked, expired, lost): forget both here and try once more.
+    if (!retried) {
+      const a = read(b)
+      if (a?.token_id) await access(b, "token.revoke", a.identity, a.token_id).catch(() => undefined)
+      if (a) write(b, { identity: a.identity, granted: a.granted.filter((v) => v !== vm) })
+      return execAs(b, vm, x, true)
+    }
   }
-  if (res.status !== 200) {
-    const why = ((await res.json().catch(() => null)) as { message?: unknown } | null)?.message
-    throw new CcError(`exec: ${res.status}${typeof why === "string" ? ` ${why.slice(0, 200)}` : ""}`)
-  }
-  const r = (await res.json().catch(() => ({}))) as { statusCode?: unknown; stdout?: unknown; stderr?: unknown }
-  return { exit: typeof r.statusCode === "number" ? r.statusCode : 124, stdout: typeof r.stdout === "string" ? r.stdout : "", stderr: typeof r.stderr === "string" ? r.stderr : "" }
+  if (r.status !== 200) throw new CcError(`exec: ${r.status}${r.message ? ` ${r.message}` : ""}`)
+  return { exit: r.exit, stdout: r.stdout, stderr: r.stderr }
 }
 
 /** The Chief is archived (or leaves the route): its identity goes, with every token and grant. */
 export const revokeIdentity = async (b: ChiefBrainDO): Promise<boolean> => {
   const a = read(b)
   if (!a) return true
-  const res = await freestyle(b.doEnv, "DELETE", `/v5/identities/${encodeURIComponent(a.identity)}`).catch(() => null)
-  await drain(res)
-  if (!res || !(res.ok || res.status === 404)) return false
+  const status = await access<number | null>(b, "identity.remove", a.identity).catch(() => null)
+  if (status === null || !((status >= 200 && status < 300) || status === 404)) return false
   write(b, null)
   return true
 }

@@ -15,7 +15,9 @@ fleet_cache_setting=(
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
 )
 # Keep mapping and diagnostics when caching is disabled, as admission did.
-if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ]; then
+# CMUX_CI_FLEET_CACHE_OFF=1 is a build's one retry after it failed on the fleet
+# cache (lib/fleet-cache-fallback.sh): the same settings on the local cache.
+if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ] && [ "${CMUX_CI_FLEET_CACHE_OFF:-}" != 1 ]; then
   fleet_cas_root="${CMUX_FLEET_CAS_ROOT:-/Users/Shared/cmux-build-fleet/xcode}"
   fleet_cas_settings="${CMUX_FLEET_CAS_SETTINGS:-$fleet_cas_root/bin/fleet-cas-settings.sh}"
   fleet_cas_socket="${CMUX_FLEET_CAS_SOCKET:-$fleet_cas_root/fleet-cas.sock}"
@@ -30,7 +32,7 @@ if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ]; then
         COMPILATION_CACHE_REMOTE_SERVICE_PATH=/*) fleet_remote_ok=1 ;;
         COMPILATION_CACHE_CAS_PATH=/*) ;;
       esac
-    done <<< "$fleet_settings"
+    done < <(printf '%s\n' "$fleet_settings")
     if [ "$fleet_plugin_ok" -eq 1 ] && [ "$fleet_remote_ok" -eq 1 ]; then
       fleet_cache_setting+=("COMPILATION_CACHE_CAS_PATH=$fleet_cas_root/cas")
       while IFS= read -r setting; do
@@ -39,7 +41,7 @@ if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ]; then
             fleet_cache_setting+=("$setting")
             ;;
         esac
-      done <<< "$fleet_settings"
+      done < <(printf '%s\n' "$fleet_settings")
     fi
   fi
 fi

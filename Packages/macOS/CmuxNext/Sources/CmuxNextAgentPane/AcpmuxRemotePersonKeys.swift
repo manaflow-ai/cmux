@@ -171,6 +171,16 @@ public nonisolated final class AcpmuxRemotePersonKeys: Sendable {
         _ = old
     }
 
+    /// ``bind(machine:instance:key:)`` only while `stillCurrent()` holds, checked in the same turn as the
+    /// bind: a keyed start that awaited its provider across a sign-out, account switch or a retired
+    /// session never brings back a signer that teardown already revoked. False when it did not bind.
+    @discardableResult
+    public func bind(machine: String, instance: String, key: AcpmuxSecretKey, if stillCurrent: () -> Bool) -> Bool {
+        guard stillCurrent() else { return false }
+        bind(machine: machine, instance: instance, key: key)
+        return true
+    }
+
     /// Forgets `machine`'s key (its daemon is no longer the one the app started).
     public func drop(machine: String) {
         let old = entries.withLock { $0.removeValue(forKey: machine) }

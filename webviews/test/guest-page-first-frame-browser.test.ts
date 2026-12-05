@@ -41,10 +41,12 @@ await requireBrowserLane("guest-page-first-frame-browser.test.ts", async () => {
     await vite?.close();
   });
 
-  // A dropped connection fails the transcript chunk's request (#38101 F1): the page says so, and
-  // Retry recovers in a real browser, whether it may fetch the module again or has to reload; a
-  // reload keeps the guest's unsent draft.
-  test("a transcript chunk whose request fails: Retry recovers and the chat draws", async () => {
+  // A dropped connection fails the transcript chunk's request (#38101 F1). Since #51599 the page
+  // asks nothing (no Retry: Leo, 2026-11-22, "vacuous decisions like that should be just done"): it
+  // tries again on its own, reloads once when the browser keeps the failed import, says one quiet
+  // line once the failure has lasted, and draws the chat as soon as the chunk loads. A reload keeps
+  // the guest's unsent draft.
+  test("a transcript chunk whose request fails: the page retries on its own and the chat draws", async () => {
     const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2 });
     await page.addInitScript((share) => {
       sessionStorage.setItem(`cmux.guest.${share}.joined`, "g1");
@@ -52,26 +54,84 @@ await requireBrowserLane("guest-page-first-frame-browser.test.ts", async () => {
       sessionStorage.setItem(`cmux.guest.${share}.role`, "talk");
     }, SHARE);
     let online = false;
-    await page.route(/\/GuestTranscript\.tsx(\?|$)/, (request) => (online ? request.continue() : request.abort()));
+    // The first failure waits until the draft is typed, so the page's own reload comes after it.
+    let typed!: () => void;
+    const draftTyped = new Promise<void>((resolve) => (typed = resolve));
+    await page.route(/\/GuestTranscript\.tsx(\?|$)/, async (request) => {
+      if (online) return request.continue();
+      await draftTyped;
+      await request.abort();
+    });
     const frames = joinFrames(workingRecords());
     await page.routeWebSocket(`**/v1/chat-shares/${SHARE}/guest`, (socket) => {
       for (const frame of frames) socket.send(JSON.stringify(frame));
     });
     await page.goto(`${origin}/i/${SHARE}`);
-    const retry = page.locator(".guest-live__transcript [role=alert] button");
     const draft = page.locator(".guest-live__dock textarea");
-    await retry.waitFor();
-    // The composer works while the chat cannot load; what the guest types survives a reload.
+    // The composer works while the chat cannot load; what the guest types survives the reload.
     await draft.fill("Can you run it on the CI image too?");
-    // Still offline: Retry fails too and reloads the page, which keeps the draft.
-    await Promise.all([page.waitForEvent("load"), retry.click()]);
-    await retry.waitFor();
+    const reloaded = page.waitForEvent("load");
+    typed();
+    await reloaded;
     expect(await draft.inputValue()).toBe("Can you run it on the CI image too?");
+    // Still offline after the one reload: the page keeps trying and, once that has lasted, says so
+    // in one line with nothing to press.
+    const notice = page.locator(".guest-live__transcript .guest-live__notice");
+    await notice.waitFor({ timeout: 60_000 });
+    expect(await page.locator(".guest-live__transcript button").count()).toBe(0);
     online = true;
-    await retry.click();
-    await page.locator(".guest-live__transcript [data-row-id]").first().waitFor();
+    await page.locator(".guest-live__transcript [data-row-id]").first().waitFor({ timeout: 60_000 });
+    expect(await notice.count()).toBe(0);
     expect(await page.locator(".guest-live__transcript [role=alert]").count()).toBe(0);
     expect(await draft.inputValue()).toBe("Can you run it on the CI image too?");
+    await page.close();
+  });
+
+  // A reload with a message still held (#38197 F1): the dock draws the held bubble on the first frame,
+  // before the transcript's stylesheet (the pane's sheet past the first frame's part) has arrived.
+  // When it arrives, neither the bubble nor the dock changes size or place.
+  test("a reload with a held message: the dock keeps its size when the transcript's sheet arrives", async () => {
+    const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 2 });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript((share) => {
+      sessionStorage.setItem(`cmux.guest.${share}.joined`, "g1");
+      sessionStorage.setItem(`cmux.guest.${share}.via`, "invite");
+      sessionStorage.setItem(`cmux.guest.${share}.role`, "talk");
+      sessionStorage.setItem(
+        `cmux.guest.${share}.prompts`,
+        JSON.stringify([
+          { clientId: "c1", text: "Could you also run the upload tests on Linux?", at: 1, state: "held" },
+        ]),
+      );
+    }, SHARE);
+    // The transcript's chunk and its sheet wait until the first frame is measured: the built page loads
+    // them together, and on the dev server the chunk's own modules bring in sheets of their own.
+    let releaseSheet!: () => void;
+    const sheetHeld = new Promise<void>((resolve) => (releaseSheet = resolve));
+    let held = 0;
+    await page.route(/\/(GuestTranscript\.tsx|transcriptSheet\.ts|transcript\.virtual\.css)(\?|$)/, async (request) => {
+      held += 1;
+      await sheetHeld;
+      await request.continue();
+    });
+    const frames = joinFrames(workingRecords());
+    await page.routeWebSocket(`**/v1/chat-shares/${SHARE}/guest`, (socket) => {
+      for (const frame of frames) socket.send(JSON.stringify(frame));
+    });
+    await page.goto(`${origin}/i/${SHARE}`);
+    const bubble = page.locator(".guest-mine .cv-user__bubble");
+    await bubble.waitFor();
+    const before = { dock: await page.locator(".guest-live__dock").boundingBox(), bubble: await bubble.boundingBox() };
+    expect(await page.locator(".guest-live__transcript [data-row-id]").count()).toBe(0);
+    expect(held).toBeGreaterThan(0);
+    releaseSheet();
+    await page.locator(".guest-live__transcript [data-row-id]").first().waitFor();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const after = { dock: await page.locator(".guest-live__dock").boundingBox(), bubble: await bubble.boundingBox() };
+    expect(after).toEqual(before);
+    expect(before.dock!.y + before.dock!.height).toBeCloseTo(VIEWPORT.height, 0);
+    expect(errors).toEqual([]);
     await page.close();
   });
 
@@ -88,7 +148,7 @@ await requireBrowserLane("guest-page-first-frame-browser.test.ts", async () => {
           sessionStorage.setItem(`cmux.guest.${share}.joined`, "g1");
           sessionStorage.setItem(`cmux.guest.${share}.via`, via);
           if (role) sessionStorage.setItem(`cmux.guest.${share}.role`, role);
-          const marks: { first?: DOMRect; area?: DOMRect } = {};
+          const marks: { first?: DOMRect; area?: DOMRect; bubbleRadius?: string } = {};
           (window as unknown as { __dock: typeof marks }).__dock = marks;
           // The dock's place on the frame that first shows it (measured before that frame paints).
           new MutationObserver((_, observer) => {
@@ -100,6 +160,14 @@ await requireBrowserLane("guest-page-first-frame-browser.test.ts", async () => {
               marks.area = document.querySelector(".guest-live__transcript")!.getBoundingClientRect();
               marks.first = dock.getBoundingClientRect();
             });
+          }).observe(document, { childList: true, subtree: true });
+          // The transcript's stylesheet loads apart from the first frame's (vite.config.guest-page.mjs):
+          // the first prompt bubble is styled by it as it is put in the page, so no row draws unstyled.
+          new MutationObserver((_, observer) => {
+            const bubble = document.querySelector(".guest-live__transcript .cv-user__bubble");
+            if (!bubble) return;
+            observer.disconnect();
+            marks.bubbleRadius = getComputedStyle(bubble).borderTopLeftRadius;
           }).observe(document, { childList: true, subtree: true });
         },
         { share: SHARE, via, role },
@@ -141,6 +209,12 @@ await requireBrowserLane("guest-page-first-frame-browser.test.ts", async () => {
       expect(live!.height).toBe(first.height);
       // The header kept its height: the transcript's area starts where it did on the first frame.
       expect((await page.locator(".guest-live__transcript").boundingBox())!.y).toBe(first.areaTop);
+      // The prompt's bubble had its rounded corners the moment it was put in the page.
+      const bubbleRadius = await page.evaluate(
+        () => (window as unknown as { __dock: { bubbleRadius?: string } }).__dock.bubbleRadius,
+      );
+      expect(bubbleRadius).toBeDefined();
+      expect(bubbleRadius).not.toBe("0px");
       expect(errors).toEqual([]);
       await page.close();
     });

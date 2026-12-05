@@ -22,7 +22,7 @@ import Testing
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let url = home.appending(path: "cmux-next.json")
         try Data(json.utf8).write(to: url)
-        let settings = SettingsController(registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences(recommended: recommended)), managedWatchFiles: [])
         await settings.reload()
         return (settings, home)
@@ -57,9 +57,9 @@ import Testing
             // a default-on toggle (Now Playing on New Tab) is written false instead.
             if case .choice = feature.on {
                 let defaultOn = descriptor.effectiveValue(in: .object([:])) == SettingsAppFeatures.onValue(feature)
-                // Compact density is the appearance default. It is still listed as a card so the
-                // complete built-in density family is discoverable; clearing it keeps that default.
-                #expect(!defaultOn || feature.id == "appearance.compact",
+                // Default density (`cozy`) is the appearance default. It is still listed as a card so
+                // the complete built-in density family is discoverable; clearing it keeps that default.
+                #expect(!defaultOn || feature.id == "appearance.cozy",
                         "\(feature.id) is on by default, so Remove could not turn it off")
             }
         }
@@ -75,7 +75,7 @@ import Testing
             "appearance.brailleStatus": .appearance, "appearance.runningCommands": .appearance,
             "chief.suggestedTasks": .chief, "chief.githubFeed": .chief, "chat.needsYou": .chief,
             "editor.splitDiff": .editor, "editor.minimap": .editor,
-            "devices.phoneAccess": .devices, "devices.globalHotKey": .devices,
+            "devices.globalHotKey": .devices,
         ]
         let bridge = SettingsAppFeatures(settings: { nil })
         for (id, category) in expected {
@@ -206,14 +206,16 @@ import Testing
             return
         }
         let wasOn = bridge.isOn(feature)
-        // Compact density is the default choice. Removing its explicit key leaves the same
+        // Default density (`cozy`) is the default choice. Removing its explicit key leaves the same
         // effective value, so there is no off state to exercise while preserving that default.
-        if id == "appearance.compact" && wasOn {
+        if id == "appearance.cozy" && wasOn {
             try await bridge.set(feature, on: false)
             #expect(bridge.isOn(feature))
-            // Removing the key would re-enable the default and contradict the requested off
-            // press, so the settings bridge records the default explicitly to keep the card on.
-            #expect(settings.fileRoot.value(at: feature.path) == .string("compact"))
+            // A write of the default stores nothing (#38119, Leo 2026-11-08: "if I'm on the defaults and
+            // the defaults get changed, that should reflect into stuff"), so the card stays on with no
+            // density key in the file, and the person keeps following the default.
+            #expect(settings.fileRoot.value(at: feature.path) == nil)
+            #expect(Self.leafKeys(settings.fileRoot).isEmpty, "\(id) left \(Self.leafKeys(settings.fileRoot)) in the file")
             return
         }
         try await bridge.set(feature, on: !wasOn)
@@ -265,9 +267,10 @@ import Testing
     }
 
     /// Leo (2026-10-21): view toggles such as Expanded need no palette. Each density is a card
-    /// whose Get picks it and whose Remove goes back to Compact, and the sidebar's own menu
-    /// keeps every density visible (the row's ⋮ menu is trimmed, Leo 2026-10-23).
-    @Test func theSidebarDensityCardsPickADensityAndTheSidebarMenuOffersThem() async throws {
+    /// whose Get picks it and whose Remove goes back to Compact. The cards are the one way: the
+    /// sidebar's background menu dropped its settings toggles with #50116 (Leo 2026-11-22: pick one
+    /// option).
+    @Test func theSidebarDensityCardsPickADensityAndAreItsOneWay() async throws {
         let (settings, home) = try await Self.make()
         defer { try? FileManager.default.removeItem(at: home) }
         let bridge = SettingsAppFeatures(settings: { settings })
@@ -285,8 +288,8 @@ import Testing
 
         let catalog = ContextMenuCatalog.shared
         let ids = Set(catalog.referencedIDs(catalog.entries(for: .sidebarBackground)).map(\.rawValue))
-        #expect(ids.isSuperset(of: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
-                "the sidebar's menu offers the sidebar densities")
+        #expect(ids.isDisjoint(with: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
+                "the sidebar's background menu leaves the densities to their cards (#50116)")
     }
 
     /// Every sidebar item the tab lists is one the sidebar's side offers (the list comes from the

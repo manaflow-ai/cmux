@@ -65,7 +65,7 @@ const received = () =>
         incoming: {
           kind: "message",
           message: {
-            name: "gcp-agent-lane-2/attach-final-loop",
+            name: "box-agent-lane-2/attach-final-loop",
             sessionId: "lane-2",
             text: ASK,
             raw: ASK,
@@ -79,7 +79,7 @@ const received = () =>
     ],
     { isWorking: true },
   );
-const RECEIVED_LINE = ".cv-received > .cv-disclosure__line";
+const RECEIVED_LINE = ".cv-received > :is(.cv-agentmsg__line, .cv-disclosure__line)";
 /// Opens the group of waiting messages, which shows collapsed (PendingMessagesCard.tsx); one waiting
 /// message is its own line, with no group to open.
 const openWaiting: Play = async (ctx) => {

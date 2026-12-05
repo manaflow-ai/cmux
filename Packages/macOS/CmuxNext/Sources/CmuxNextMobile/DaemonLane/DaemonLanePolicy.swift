@@ -23,7 +23,7 @@ public struct DaemonLanePolicy: Sendable {
     /// phone in the sizing order (`host-size-policy-v1`).
     let deviceID: String
 
-    /// `PhoneAccessGate.allowsStartingSessions`, read per request.
+    /// Whether a phone may start workspaces and terminals here, read per request.
     let allowsStartingSessions: @Sendable () -> Bool
 
     public init(deviceID: String, allowsStartingSessions: @escaping @Sendable () -> Bool = { true }) {
@@ -36,6 +36,9 @@ public struct DaemonLanePolicy: Sendable {
     /// person turned off starting new workspaces from a phone.
     public static let startsSessions: Set<String> = Set(creationFields.keys)
         .union(["new-browser-tab", "reopen-saved-tab-group", "move-tab-to-new-workspace", "move-tab-group-to-new-workspace"])
+
+    /// The refusal of a `startsSessions` command while starting is off.
+    static let startRefusal = "starting new workspaces from a phone is turned off on this Mac"
 
     /// URL schemes a phone may open in a browser tab (`new-browser-tab`, `browser-navigate`, a split's
     /// `url`): web pages only, never `file:` or another local scheme.
@@ -95,7 +98,9 @@ public struct DaemonLanePolicy: Sendable {
 
     /// `cmux.protocol/2` operations a phone may send, each with the params it
     /// may carry (cmux-next-ios/SECURITY.md "Workspace pins, order and Clear All
-    /// Notifications" and "Workspace groups"). Every other resource operation
+    /// Notifications" and "Workspace groups"). `sidebar.pin`/`.unpin` name a sidebar
+    /// document item that cmux-mobile-host confirms against the Mac's tree, so this
+    /// lane refuses them too. Every other resource operation
     /// is refused. Group edits name a personal group (`workspace_group.update`,
     /// `.delete`) or place a workspace (`workspace.place`): cmux-mobile-host confirms
     /// those against the Mac's state, so this lane refuses them
@@ -104,6 +109,10 @@ public struct DaemonLanePolicy: Sendable {
     static let allowedResourceOperations: [String: Set<String>] = [
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
+        "sidebar.get": ["machine", "session"],
+        "workspace.agent_start.get": ["machine", "session", "workspace"], // a read: ``agentStartRefusal(_:)``
+        "sidebar.pin": ["machine", "session", "items"],
+        "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
         "workspace_group.create": ["machine", "session", "name", "color", "room"],
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
@@ -189,7 +198,7 @@ public struct DaemonLanePolicy: Sendable {
             return .refuse(Self.errorLine(id: id, code: "forbidden", message: "phones open only http and https pages"))
         }
         if Self.startsSessions.contains(command), !allowsStartingSessions() {
-            return .refuse(Self.errorLine(id: id, code: "forbidden", message: PhoneAccessGate.startRefusal))
+            return .refuse(Self.errorLine(id: id, code: "forbidden", message: Self.startRefusal))
         }
         if command == "reopen-saved-tab-group" || command == "delete-saved-tab-group",
            let why = Self.savedGroupRefusal(object, reopen: command == "reopen-saved-tab-group") {
@@ -310,7 +319,7 @@ public struct DaemonLanePolicy: Sendable {
     /// workspace tile). This lane has no such check, so it refuses them.
     static func needsOwnershipCheck(_ object: [String: Any]) -> Bool {
         if object["cmd"] as? String == "set-personal-workspace" { return true }
-        return ["sidebar_layout.update", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+        return ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
             .contains(object["operation"] as? String ?? "")
     }
 
@@ -334,6 +343,7 @@ public struct DaemonLanePolicy: Sendable {
             return "only cmux.protocol/2 requests"
         }
         let operation = object["operation"] as? String ?? ""
+        if operation == "workspace.agent_start.get" { return agentStartRefusal(object) }
         guard let allowed = allowedResourceOperations[operation] else { return "\(operation) is not available to a phone" }
         guard let params = object["params"] as? [String: Any] else { return "params is not an object" }
         if let key = params.keys.sorted().first(where: { !allowed.contains($0) }) {
@@ -343,7 +353,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation != "sidebar_layout.get" {
+        if operation != "sidebar_layout.get", operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"

@@ -58,6 +58,13 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// the request is awaited (WebKit pictures a hidden page).
     func beginThumbnail() -> BrowserPictureRequest
 
+    /// Whether a ``beginThumbnail()`` asked in the turn the page hides is answered after the hide. False for a
+    /// Chromium page in cmux's own view tree (in-tree pages): a switch can hide, show and hide it again, after which
+    /// the picture often waits for its next show, and until then Chromium keeps a page with a picture pending "hidden
+    /// but painting" (its document hidden, its animation frames, timers and media running, hibernation's freeze mostly
+    /// not taking). The default is true.
+    var picturesAtHide: Bool { get }
+
     /// Evaluates a script and returns its completion value.
     /// - Parameters:
     ///   - world: The page's world or an isolated one.
@@ -84,8 +91,30 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// secure sign-in sheet (plans/cmux-next/browser.md, "Secure sign-in").
     func markAgentDriven()
 
+    /// An agent only reads this page (a state, snapshot, text or screenshot call): it is agent-driven, as
+    /// ``markAgentDriven()`` makes it (no saved password fills), but a read starts no passkey ceremony, so the
+    /// page's WebAuthn stays as it is: a page the person took back keeps their passkeys (Chrome refuses only while
+    /// its agent is in control). The default marks it as ``markAgentDriven()`` does.
+    func markAgentReading()
+
     /// Whether `markAgentDriven` has run on this page.
     var isAgentDriven: Bool { get }
+
+    /// The agent session that last drove this page (``noteAgentSession(_:)``); its visits record it (RFD 0125 D5).
+    /// Nil when no agent session did, and for an engine that never marks a page agent-driven.
+    var agentSessionID: String? { get }
+
+    /// Agent session `session` drives this page now: the visits it loads from here on name it.
+    func noteAgentSession(_ session: String)
+
+    /// Runs a passkey hand-off's `trigger` with the page's WebAuthn handed to the person, who clicked the request (a
+    /// Chromium tab an agent drove refuses WebAuthn otherwise). The default runs `trigger`: WebKit has no refusal.
+    func handOverWebAuthn(during trigger: @Sendable () async throws -> Void) async throws
+
+    /// True for an extension's own window (`chrome.windows.create`, a password manager's popout) that
+    /// cmux shows over a pane: the extension made it, not the page cmux names as its opener, so no
+    /// page script reaches it. The default is false (an engine without extension windows).
+    var isExtensionWindow: Bool { get }
 
     /// The tab's profile allows Chromium's password filling: false while an
     /// extension is the profile's password manager or the person turned
@@ -119,12 +148,18 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// The shown page's own background, as the engine read it from the document (`pageBackdropARGB`): the ground its
     /// pane shows when it closes (``BrowserChromeView`` as `PaneGroundReporting`). The default is nil: the chrome's.
     var pageGround: CGColor? { get }
+
+    /// The tab is a plain pane, not a page: its chrome never shows the address bar row (a Cloud machine's
+    /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
+    var hidesToolbar: Bool { get }
 }
 
 extension BrowserTab {
     public func thumbnail() async throws -> CGImage { try await snapshot() }
 
     public func beginThumbnail() -> BrowserPictureRequest { BrowserPictureRequest { try await self.thumbnail() } }
+
+    public var picturesAtHide: Bool { true }
 
     /// Engines without Chromium password autofill have nothing to withhold.
     /// The favicon at `url` as this tab fetches it: the app's cookieless fetch, unless the
@@ -134,9 +169,22 @@ extension BrowserTab {
     }
 
     public func markAgentDriven() {}
+    public func markAgentReading() { markAgentDriven() }
+    /// ``markAgentReading()`` when `reading`, else ``markAgentDriven()``.
+    public func markAgent(reading: Bool) { if reading { markAgentReading() } else { markAgentDriven() } }
+    /// ``markAgent(reading:)``, then ``noteAgentSession(_:)`` when `session` is known.
+    public func markAgent(reading: Bool, session: String?) {
+        markAgent(reading: reading)
+        if let session { noteAgentSession(session) }
+    }
     public var isAgentDriven: Bool { false }
+    public var agentSessionID: String? { nil }
+    public func noteAgentSession(_ session: String) {}
+    public func handOverWebAuthn(during trigger: @Sendable () async throws -> Void) async throws { try await trigger() }
+    public var isExtensionWindow: Bool { false }
     public var siteZoomLevels: SiteZoomLevels? { nil }
     public var pageGround: CGColor? { nil }
+    public var hidesToolbar: Bool { false }
     public func setPasswordFillAllowedByProfile(_ allowed: Bool) {}
 
     public func zoomIn() { setZoom(BrowserZoom.zoomIn(from: state.zoom)) }

@@ -17,10 +17,24 @@ extension TerminalHostView: PaneResizeGestureFollowing {
         current?.gridReports.release()
     }
 
+    /// A drag's start finds the host in its window's list (``PaneResizeGestureFollowers``).
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
+    }
+
     /// Out of its window no drag's end may reach it (its layout root can go first): a surface it shows later follows none.
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { followsResizeGesture = false }
+        // In a window the host knows the pane it is in: a pane whose ground a view above paints gets none here, and a
+        // host that gave its ground to an owner that is not above it now paints its own again. A host over a floating
+        // pane's solid card paints for that card (`hasSolidGroundUnder`).
+        guard window != nil else {
+            followsResizeGesture = false
+            return
+        }
+        let owner = paneGroundOwner
+        if owner?.ownsContentGround == true || owner?.hasSolidGroundUnder == true || ownedGround != nil { paintGround() }
     }
 }
 
@@ -34,7 +48,7 @@ extension TerminalHostView: PaneResizeGestureFollowing {
 extension TerminalHostView: PaneMotionHoldFollowing {
     public func followPaneMotion(_ hold: PaneMotionHold?, heldSize: CGSize?) {
         // The end of a followed hold: its last size drawn ahead goes at the final placement unless that placement takes it.
-        if hold == nil, followedHold != nil { (dropsAheadAtRest, aheadOfKeyResize) = (true, true) }
+        if hold == nil, followedHold != nil { (dropsAheadAtRest, aheadOfKeyResize, aheadRestBasis) = (true, true, nil) }
         followedHold = hold.map { ($0, heldSize ?? bounds.size) }
         needsLayout = true
     }
@@ -71,6 +85,15 @@ extension TerminalHostView: PaneMotionHoldFollowing {
         aheadOfKeyResize = keyPress
         current.drawAhead(surfaceSize(forHostSize: nextHostSize))
         dropsAheadAtRest = true
+        aheadRestBasis = bounds.size
+    }
+
+    /// The snap this host's size was drawn ahead for showed: a size its placement did not take (the snap showed this host
+    /// at its old size) goes at the next layout.
+    public func aheadOfFollowShown() {
+        guard dropsAheadAtRest, aheadRestBasis != nil else { return }
+        aheadRestBasis = nil
+        needsLayout = true
     }
 
     /// Whether the host is in a content area that holds for a key resize and will hand it the follow in the area's next

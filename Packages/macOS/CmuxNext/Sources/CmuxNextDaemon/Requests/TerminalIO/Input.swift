@@ -16,14 +16,17 @@ public struct SendInputRequest: DaemonRequest {
     /// The key press this input carries (`CMUX_NEXT_TRACE_FLOWS`, `TypingLatencyProbe.openFlow(for:)`): the daemon
     /// only records it in its flow marks. Nil (left out of the line) otherwise; an older daemon ignores it.
     public var flow: UInt64?
+    /// One-way input: `cmux-remote` encodes compact binary `CMXI` (`mux_input_v1`) and suppresses the daemon ack.
+    public var noReply: Bool?
     public init(surface: SurfaceID, text: String? = nil, bytes: Data? = nil, paste: Bool? = nil,
-                expectForeground: String? = nil, flow: UInt64? = nil) {
+                expectForeground: String? = nil, flow: UInt64? = nil, noReply: Bool? = nil) {
         self.surface = surface
         self.text = text
         self.bytes = bytes
         self.paste = paste
         self.expectForeground = expectForeground
         self.flow = flow
+        self.noReply = noReply
     }
 }
 
@@ -44,6 +47,8 @@ public struct SendTerminalInputRequest: DaemonRequest {
         self.bytes = bytes
     }
 }
+
+// CancelCreatingInputRequest is generated (bindings.json, family TerminalIO).
 
 /// Bytes the daemon queued for a terminal that was being created and did not write
 /// (`terminal-input-while-creating-v1`), sent to the connection that queued them. The client
@@ -67,17 +72,6 @@ public struct TerminalInputUnclaimed: Decodable, Sendable, Equatable {
     }
     enum CodingKeys: String, CodingKey {
         case terminalId = "terminal_id", bytesBase64 = "bytes_base64", reason
-    }
-}
-
-public struct SendKeyRequest: DaemonRequest {
-    public typealias Response = EmptyResponse
-    public static let command = "send-key"
-    public var surface: SurfaceID
-    public var keys: [String]
-    public init(surface: SurfaceID, keys: [String]) {
-        self.surface = surface
-        self.keys = keys
     }
 }
 
@@ -109,14 +103,11 @@ public struct AttachSurfaceRequest: DaemonRequest {
     /// The view restores local-history READYs at a resize
     /// (`terminal-snapshot-local-history-v1`).
     public var snapshotLocalHistory: Bool?
-    /// The view applies Kitty image replays (`terminal-snapshot-images-v1`).
-    public var snapshotImages: Bool?
 
     /// - Parameter snapshotVersion: the viewer's GHOSTSNP version, or nil for
     ///   a byte replay.
     public init(surface: SurfaceID?, expectedGeneration: DaemonGeneration? = nil, expectedTerminalID: ResourceID? = nil,
-                size: CellSize?, snapshotVersion: UInt16? = nil, snapshotLocalHistory: Bool = false,
-                snapshotImages: Bool = false) {
+                size: CellSize?, snapshotVersion: UInt16? = nil, snapshotLocalHistory: Bool = false) {
         self.surface = surface
         self.expectedGeneration = expectedGeneration
         self.expectedTerminalID = expectedTerminalID
@@ -126,6 +117,5 @@ public struct AttachSurfaceRequest: DaemonRequest {
         self.snapshot = snapshotVersion == nil ? nil : "ghostsnp"
         self.snapshotVersion = snapshotVersion
         self.snapshotLocalHistory = snapshotVersion != nil && snapshotLocalHistory ? true : nil
-        self.snapshotImages = snapshotVersion != nil && snapshotImages ? true : nil
     }
 }

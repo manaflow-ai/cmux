@@ -12,7 +12,7 @@
 //! What a call site is: the CLI names an app action by its CLI words
 //! (`["cloud", "relay-chat", ...]`, `"share invite"`), by
 //! `action_run_params("ID" | "cli name", ..)` or by `"action": "ID"`; until the
-//! next `fn`, every `"--flag"` literal is that action's flag, and every
+//! next `fn` or `const` item, every `"--flag"` literal is that action's flag, and every
 //! `.insert("key", ..)` or `"args": {"key": ..}` key after an
 //! `action_run_params` or `"action":` is its argument.
 
@@ -49,6 +49,8 @@ const CLI_FLAGS: &[&str] = &[
     "no-wait",
     "interactive",
     "focus",
+    // `run_action` reads `--no-focus` as the run's `focus: false` (and the action's `focus` when it takes one).
+    "no-focus",
     "target",
     "arg",
     "json",
@@ -80,6 +82,12 @@ const GLOBAL_FLAG_ARGUMENTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Flags `app::run_action` rewrites into another argument before the request goes out
+/// (`cli/app.rs`): `--contents-file FILE` is sent as `contents` (the file's text, so it
+/// never sits in argv), `--yes` as `confirm`. A call site using one is checked against the
+/// argument the app gets, not the flag's own name.
+const REWRITTEN_FLAGS: &[(&str, &str)] = &[("contents-file", "contents"), ("yes", "confirm")];
+
 /// Flags a CLI scope takes for itself before the words reach the app: `chat
 /// send`'s `--from`/`--as` (the sender label) and `--class` are read by
 /// chief/chat_scope.rs, which rewrites the words without them.
@@ -92,6 +100,7 @@ struct Action {
 }
 
 fn repo_root() -> PathBuf {
+    // affected-reads: plans/cmux-next/action-surfaces.json cmux-tui
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
@@ -446,8 +455,9 @@ fn drift_in(path: &Path, actions: &[Action], reaches_app: &dyn Fn(&str) -> bool)
     while index < tokens.len() {
         let (token, line) = &tokens[index];
         match token {
-            // A new function or match arm is another call.
-            Token::Ident(word) if word == "fn" => current = None,
+            // A new function, item or match arm is another call: a `const` table of CLI words
+            // (cmux-host's agent scope) names no action for the next item's words.
+            Token::Ident(word) if word == "fn" || word == "const" => current = None,
             Token::Punct('=') if matches!(tokens.get(index + 1), Some((Token::Punct('>'), _))) => {
                 current = None;
             }
@@ -531,7 +541,12 @@ fn drift_in(path: &Path, actions: &[Action], reaches_app: &dyn Fn(&str) -> bool)
                         *name == actions[action].cli_name && flags.contains(&flag)
                     });
                     if !CLI_FLAGS.contains(&flag) && !scope_flag {
-                        report(*line, action, wire_name(flag), &mut drift);
+                        let sent =
+                            REWRITTEN_FLAGS.iter().find(|(cli, _)| *cli == flag).map_or_else(
+                                || wire_name(flag),
+                                |(_, argument)| (*argument).to_owned(),
+                            );
+                        report(*line, action, sent, &mut drift);
                     }
                 }
             }
@@ -567,9 +582,13 @@ fn reaches_app(cli_name: &str) -> bool {
 #[test]
 fn every_cli_call_site_sends_only_arguments_its_action_takes() {
     let actions = actions();
+    // A catalog request row's CLI is the mux grammar's own verb, which maps its flags itself
+    // (`catalog_request_tests` checks it sends the row's request): not this contract's.
+    let requests = super::action_surface_parity::catalog_request_cli_names();
+    let reaches = |cli_name: &str| !requests.contains(cli_name) && reaches_app(cli_name);
     let mut drift = Vec::new();
     for file in source_files() {
-        drift.extend(drift_in(&file, &actions, &reaches_app));
+        drift.extend(drift_in(&file, &actions, &reaches));
     }
     let lines = drift
         .iter()
@@ -634,6 +653,37 @@ fn the_scanner_finds_a_drifted_argument_in_every_call_shape() {
     assert_eq!(found, ["promptIdent", "promptIdent", "prompt-id", "prompt_id", "promptID"]);
 }
 
+/// A table of CLI words is no call. cmux-host's agent scope (cloud/agent_scope.rs, #71871) lists
+/// `"workspace rename"` in one `const` and `"--help"`, `"--version"` in the next; the scanner read
+/// the second item's words as flags of the first one's action (renameWorkspace has no argument
+/// 'help'). A new item ends a call, as a new `fn` does; flags in the same item still count.
+#[test]
+fn a_new_item_ends_the_call_its_cli_words_started() {
+    let actions = vec![Action {
+        id: "renameWorkspace".into(),
+        cli_name: "workspace rename".into(),
+        args: ["name"].into_iter().map(str::to_owned).collect(),
+    }];
+    let dir = std::env::temp_dir().join(format!("cmux-contract-items-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("table.rs");
+    std::fs::write(
+        &file,
+        r#"
+        pub const VERBS: &[Verb] = &[Verb { id: "workspaces", cli: &["workspace rename"] }];
+        pub const PLUMBING: &[Plumbing] = &[Plumbing { cli: &["help", "--help", "-h", "--version"] }];
+        pub const CALLS: &[&[&str]] = &[&["workspace rename", "--name", "--nope"]];
+        "#,
+    )
+    .unwrap();
+    let found = drift_in(&file, &actions, &|_| true)
+        .into_iter()
+        .map(|drift| (drift.at.rsplit(':').next().unwrap_or_default().to_owned(), drift.sent))
+        .collect::<Vec<_>>();
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(found, [("4".to_owned(), "nope".to_owned())]);
+}
+
 /// `promptId` as the CLI's flag: `--prompt-id`.
 fn kebab(name: &str) -> String {
     let mut flag = String::with_capacity(name.len() + 4);
@@ -678,18 +728,13 @@ fn encoded(words: &[String]) -> Value {
 }
 
 /// The requests the CLI's encoder builds, which the app's `ArgumentActionContractTests` validate against
-/// its catalog: `cmux cloud start-chat`'s relay request as `cloud_start_chat` builds it, and, for each
-/// action the CLI offers, its CLI name with every argument given as its `--flag`.
+/// its catalog: for each action the CLI offers, its CLI name with every argument given as its `--flag`.
 fn cli_requests() -> Value {
     let path = repo_root().join("plans/cmux-next/action-surfaces.json");
     let root: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("action-surfaces.json"))
             .unwrap();
     let mut requests = Vec::new();
-    let relay = super::super::cloud_start_chat::tests::contract_relay_words();
-    requests.push(
-        serde_json::json!({"source": "cmux cloud start-chat (relay)", "params": encoded(&relay)}),
-    );
     for action in root["actions"].as_array().expect("actions") {
         let Some(cli_name) = action["cli_name"].as_str().filter(|_| action["cli"] == "offered")
         else {
@@ -731,7 +776,7 @@ fn cli_requests() -> Value {
     }
     serde_json::json!({
         "about": "action.run requests as the cmux CLI's own encoder builds them (cmux-tui cli/tests/action_argument_contract.rs \
-                  writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract \
+                  writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract \
                   rewrites it). The app's ArgumentActionContractTests validate each against its catalog.",
         "requests": requests,
     })
@@ -749,7 +794,7 @@ fn the_cli_request_fixture_is_what_the_cli_encodes() {
     let have = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         have == want,
-        "{} is stale: CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract",
+        "{} is stale: CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract",
         path.display()
     );
 }
@@ -851,4 +896,30 @@ fn open_remote_focus_reaches_the_action() {
     ]);
     assert_eq!(params["focus"], serde_json::json!(true));
     assert!(params["args"].get("focus").is_none(), "{params}");
+}
+
+/// `cmux share chat --view-only` makes a link where nobody sends: `role: view` (the daemon's link
+/// role, which lifts the uses cap) and `signedInRole: view` (signed-in link guests watch too; the
+/// daemon's `signed_in_role`, cmux#38102). Both are `agent.share` arguments, so the app takes the
+/// run instead of refusing it with "agent.share has no argument 'role'".
+#[test]
+fn share_chat_view_only_sends_only_arguments_the_action_takes() {
+    let words = ["share", "chat", "--surface", "3", "--view-only"].map(str::to_owned);
+    let Some(Ok((name, args))) = super::super::share_cli::action(&words) else {
+        panic!("share chat --view-only is rewritten")
+    };
+    let mut rewritten = name.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    rewritten.extend(args);
+    let params = encoded(&rewritten);
+    assert_eq!(params["args"]["role"], "view", "{params}");
+    assert_eq!(params["args"]["signedInRole"], "view", "{params}");
+    let actions = actions();
+    let share = actions.iter().find(|action| action.id == "agent.share").expect("agent.share");
+    for key in params["args"].as_object().expect("args").keys() {
+        assert!(
+            share.args.contains(key),
+            "agent.share has no argument '{key}' (it takes {:?})",
+            share.args
+        );
+    }
 }

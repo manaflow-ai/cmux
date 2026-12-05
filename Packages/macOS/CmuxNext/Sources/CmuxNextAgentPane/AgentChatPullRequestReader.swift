@@ -6,7 +6,8 @@ import CmuxNextWakeups
 /// link (a hover card's `pr.inspect`). Nil when gh is not installed, there is no such pull
 /// request, or gh does not answer in time; it never prompts.
 public nonisolated struct AgentChatPullRequestReader: Sendable {
-    /// `gh`'s path; nil looks in the App's PATH and the usual install folders.
+    /// `gh`'s path; nil looks in the login shell's PATH, the App's PATH and the usual install
+    /// folders (``AgentPaneGitProcess/toolFolders(_:loginPath:)``).
     var gh: String?
     var timeout: Duration = .seconds(30)
     /// The App's environment, from which gh gets the user's GitHub settings (``githubVariables``).
@@ -16,6 +17,8 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
     var runner: Runner?
     /// Counts every call to GitHub this reader makes (``Calls``); nil counts nothing.
     var calls: Calls?
+    /// Runs `git` in place of the process, for tests (``GitRunner``); nil runs the real git.
+    var gitRunner: GitRunner?
 
     public init(gh: String? = nil, timeout: Duration = .seconds(30), environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.gh = gh
@@ -23,15 +26,13 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         self.environment = environment
     }
 
-    /// Folders an app launched from Finder lacks on its PATH, where gh usually is.
-    static let installFolders = ["/opt/homebrew/bin", "/usr/local/bin"]
     /// The user's GitHub settings gh reads from its environment: a token-only or proxied setup has
     /// no chip without them (cx-mb1e0).
     static let githubVariables = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST",
                                   "GH_CONFIG_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"]
     /// gh runs here, two at a time, never on the cooperative pool: each may wait up to `timeout`,
     /// and restoring many chats offline must not fill the pool (cx-mb1e0).
-    private static let queue: OperationQueue = {
+    static let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "header-pull-request"
         queue.maxConcurrentOperationCount = 2
@@ -117,12 +118,14 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         var name: String
         var number: Int
 
-        /// Nil unless `url` is `https://github.com/<owner>/<repo>/pull/<n>` with plain names.
+        /// Nil unless `url` is `https://github.com/<owner>/<repo>/pull/<n>` (or `/issues/<n>`) with
+        /// plain names. Both are read as `issueOrPullRequest`: GitHub numbers them in one series,
+        /// and a reference written as either may name the other.
         init?(url: String) {
             let parts = url.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
             let plain = { (s: String) in !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) } }
             guard parts.count == 7, parts[0] == "https:", parts[1].isEmpty, parts[2] == "github.com", plain(parts[3]), plain(parts[4]),
-                  parts[5] == "pull", let number = Int(parts[6]), number > 0, String(number) == parts[6] else { return nil }
+                  parts[5] == "pull" || parts[5] == "issues", let number = Int(parts[6]), number > 0, String(number) == parts[6] else { return nil }
             self.url = url
             owner = parts[3]
             name = parts[4]
@@ -165,9 +168,32 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
             baseRef { target { ... on Commit { statusCheckRollup { state \(Self.rollupCounts) \(contexts) } } } }
             """
         let aliases = targets.enumerated().map { index, target in
-            "p\(index): repository(owner: \"\(target.owner)\", name: \"\(target.name)\") { pullRequest(number: \(target.number)) { ...f } }"
+            "p\(index): repository(owner: \"\(target.owner)\", name: \"\(target.name)\") "
+                + "{ issueOrPullRequest(number: \(target.number)) { __typename ...f ...i } }"
         }
-        return "query { \(rateLimitField) \(aliases.joined(separator: " ")) } fragment f on PullRequest { \(fields) }"
+        return "query { \(rateLimitField) \(aliases.joined(separator: " ")) } fragment f on PullRequest { \(fields) } "
+            + "fragment i on Issue { \(Self.issueFields) }"
+    }
+
+    /// What a card shows of an issue: its title, state (and why it closed), author, labels and
+    /// comment count. An issue has no branches, checks or files.
+    static let issueFields = "url number title state stateReason createdAt updatedAt closedAt author { login avatarUrl(size: 48) } "
+        + "labels(first: \(AgentPanePullRequest.maximumLabels)) { nodes { name color } } comments { totalCount }"
+
+    /// An issue's node as ``AgentPanePullRequest/init(ghView:)`` reads it: `kind` `issue`, and a
+    /// closed one that was not planned under its own state (GitHub draws it grey, not purple).
+    static func issueView(_ node: [String: Any]) -> [String: Any] {
+        var view = node
+        view["kind"] = "issue"
+        if (node["state"] as? String)?.uppercased() == "CLOSED", (node["stateReason"] as? String)?.uppercased() == "NOT_PLANNED" {
+            view["state"] = "NOT_PLANNED"
+        }
+        view["totalCommentsCount"] = (node["comments"] as? [String: Any])?["totalCount"] as? Int
+        view["comments"] = nil
+        // GraphQL wraps a connection's rows in `nodes`; gh prints them as a plain array.
+        view["labels"] = (node["labels"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []
+        view["__typename"] = nil
+        return view
     }
 
     /// Each target's pull request in a GraphQL answer, reshaped as `gh pr view` prints it (the
@@ -185,8 +211,14 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         var result: [String: AgentPanePullRequest?] = [:]
         for (index, target) in targets.enumerated() {
             guard let alias = answers["p\(index)"] else { continue }
-            guard var view = (alias as? [String: Any])?["pullRequest"] as? [String: Any] else {
+            guard var view = (alias as? [String: Any])?["issueOrPullRequest"] as? [String: Any] else {
                 if !unanswered.contains("p\(index)") { result[target.url] = .some(nil) }
+                continue
+            }
+            if view["__typename"] as? String == "Issue" {
+                guard let data = try? JSONSerialization.data(withJSONObject: Self.issueView(view)),
+                      let issue = AgentPanePullRequest(ghView: data) else { continue }
+                result[target.url] = .some(issue)
                 continue
             }
             let commit = ((view["commits"] as? [String: Any])?["nodes"] as? [[String: Any]])?.last?["commit"] as? [String: Any]
@@ -239,19 +271,27 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         }
     }
 
-    /// gh's environment: no prompts, the App's PATH and gh's install folders, HOME, and the user's
-    /// GitHub settings.
-    static func environment(_ app: [String: String]) -> [String: String] {
+    /// gh's environment: no prompts, the login shell's PATH (so a gh wrapper finds the gh it
+    /// wraps), the App's PATH and gh's install folders, HOME, and the user's GitHub settings.
+    static func environment(_ app: [String: String], loginPath: String? = AgentPaneGitProcess.rememberedLoginPath()) -> [String: String] {
+        let path = AgentPaneGitProcess.toolFolders(app, loginPath: loginPath) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        var seen: Set<String> = []
         var environment = ["GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GIT_TERMINAL_PROMPT": "0",
-                           "PATH": ([app["PATH"] ?? "/usr/bin:/bin"] + installFolders).joined(separator: ":")]
+                           "PATH": path.filter { seen.insert($0).inserted }.joined(separator: ":")]
         environment["HOME"] = app["HOME"]
         for key in githubVariables { environment[key] = app[key] }
         return environment
     }
 
+    /// The gh the user's terminal runs: the first in their login PATH (a quota or logging wrapper
+    /// ahead of Homebrew's), else the App's PATH, else the install folders.
     public static func findGitHubCLI(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
-        let folders = (environment["PATH"] ?? "").split(separator: ":").map(String.init) + installFolders
-        return folders.filter { $0.hasPrefix("/") }.map { $0 + "/gh" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        findGitHubCLI(environment, loginPath: AgentPaneGitProcess.rememberedLoginPath())
+    }
+
+    static func findGitHubCLI(_ environment: [String: String], loginPath: String?) -> String? {
+        AgentPaneGitProcess.toolFolders(environment, loginPath: loginPath).map { $0 + "/gh" }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// The process, for the deadline.
@@ -259,7 +299,7 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         let process = Process()
     }
 
-    private static func run(_ gh: String, arguments: [String], in folder: String?, environment: [String: String],
+    static func run(_ gh: String, arguments: [String], in folder: String?, environment: [String: String],
                             timeout: Duration, anyExit: Bool) -> Data? {
         let held = Held(), process = held.process
         process.executableURL = URL(fileURLWithPath: gh)

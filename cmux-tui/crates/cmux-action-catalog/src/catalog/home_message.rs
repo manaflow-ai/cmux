@@ -25,7 +25,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "home.messageAbout",
         group: GROUP,
-        title: t("HomeActions", "action.home.messageAbout", "Send Message…"),
+        title: t("HomeActions", "action.home.messageAbout", "Ask Chief About This…"),
         keywords: &["home", "send", "message", "chat", "imessage", "chief", "agent", "workspace", "tab", "about"],
         category: "window",
         symbol: "paperplane",
@@ -33,19 +33,6 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceRow", "navigate", 50), Placement::at("tab", "navigate", 50), Placement::at("agentChat", "navigate", 50)], ..SurfacePlan::DEFAULT },
         targets: &["workspace", "tab"],
         cli_name: "action home-message-about",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "home.sendSelectionToChief",
-        group: GROUP,
-        title: t("HomeActions", "action.home.sendSelectionToChief", "Send to Chief"),
-        keywords: &["home", "send", "chief", "selection", "quote", "message", "chat", "text"],
-        category: "window",
-        symbol: "paperplane",
-        surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("liveInput"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("terminalSelection", "edit", 10), Placement::at("browserSelection", "edit", 10)], ..SurfacePlan::DEFAULT },
-        arguments: &[args::TEXT_5.optional()],
-        cli_name: "action home-send-selection-to-chief",
         ..Action::DEFAULT
     },
     Action {

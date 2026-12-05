@@ -260,12 +260,26 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
             return 2;
         }
     };
-    let socket = match super::wire::resolve_socket_or_report(global) {
-        Ok((socket, _)) => socket,
+    let outcome = match execute(global, &request) {
+        Ok(outcome) => outcome,
         Err(code) => return code,
     };
+    let (stdout, stderr, code) = report(&outcome, global.output);
+    if let Some(text) = stdout {
+        println!("{text}");
+    }
+    if let Some(text) = stderr {
+        eprintln!("{text}");
+    }
+    code
+}
+
+/// Runs `request` on this session's daemon (as origin `cli`), with Ctrl-C cancel: the outcome, or
+/// the exit code of a failure it already reported (no socket, no connection).
+pub(super) fn execute(global: &GlobalArgs, request: &AppOp) -> Result<Outcome, i32> {
+    let socket = super::wire::resolve_socket_or_report(global).map(|(socket, _)| socket)?;
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-        return 3;
+        return Err(3);
     };
     let outcome = runtime.block_on(async {
         let connect_failed = |error: String| {
@@ -280,27 +294,17 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
         // Only this user's daemon (as every CLI connection checks).
         // SAFETY: geteuid has no preconditions.
         let own = unsafe { libc::geteuid() };
-        let peer = stream.peer_cred().map_err(|error| connect_failed(error.to_string()))?;
-        if peer.uid() != own && peer.uid() != 0 {
-            return Err(connect_failed(format!("the socket belongs to uid {}", peer.uid())));
+        let peer = cmux_unix_socket::peer_uid(&stream)
+            .map_err(|error| connect_failed(error.to_string()))?;
+        if peer != own && peer != 0 {
+            return Err(connect_failed(format!("the socket belongs to uid {peer}")));
         }
         let interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
             .map_err(|error| error.to_string())?;
-        Ok::<_, String>(run_app_op(stream, &request, SigInt(interrupts), CANCEL_WAIT).await)
+        Ok::<_, String>(run_app_op(stream, request, SigInt(interrupts), CANCEL_WAIT).await)
     });
-    let outcome = match outcome {
-        Ok(outcome) => outcome,
-        Err(message) => {
-            eprintln!("cmux: {message}");
-            return 3;
-        }
-    };
-    let (stdout, stderr, code) = report(&outcome, global.output);
-    if let Some(text) = stdout {
-        println!("{text}");
-    }
-    if let Some(text) = stderr {
-        eprintln!("{text}");
-    }
-    code
+    outcome.map_err(|message| {
+        eprintln!("cmux: {message}");
+        3
+    })
 }

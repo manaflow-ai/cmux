@@ -19,6 +19,8 @@ final class DragLiftView: NSView {
     /// The card is glass (any overlay material but the opaque one).
     var isGlass: Bool { background.material != .opaque }
     private let content: NSView
+    /// The card stands on the overlay material; false: the content alone (a Pin flight's picture of a row).
+    private let hasSurface: Bool
     private var stack: [NSView] = []
     private let countBadge = ChromeLabel(labelWithString: "")
     let badgeBackground = NSView()
@@ -28,15 +30,17 @@ final class DragLiftView: NSView {
     /// A tall group's cut (`cap(to:fade:)`): the fading bottom edge over the content; nil shows it whole.
     private(set) var liftCap: SidebarLiftCap?
 
-    /// `material` pins one overlay material (tests, galleries); nil follows this Mac.
-    init(content: NSView, count: Int, material: OverlayMaterial? = nil) {
+    /// `material` pins one overlay material (tests, galleries); nil follows this Mac. `surface` false: no material,
+    /// the content alone (a picture that already draws its row's fill).
+    init(content: NSView, count: Int, material: OverlayMaterial? = nil, surface: Bool = true) {
         self.content = content
+        hasSurface = surface
         background = OverlaySurfaceView(material: material, interactive: false, cornerRadius: SidebarStyle.rowCornerRadius)
         background.isClear = true
         super.init(frame: .zero)
         card.wantsLayer = true
         card.layer?.cornerRadius = SidebarStyle.rowCornerRadius
-        card.layer?.cornerCurve = .continuous
+        card.layer?.cornerCurve = Metrics.tabCornerCurve // one curve with the rows and tabs (`TabCornerCurve`)
         card.layer?.masksToBounds = true
         wantsLayer = true
         layer?.masksToBounds = false
@@ -45,15 +49,19 @@ final class DragLiftView: NSView {
             let back = NSView()
             back.wantsLayer = true
             back.layer?.cornerRadius = SidebarStyle.rowCornerRadius
-            back.layer?.cornerCurve = .continuous
+            back.layer?.cornerCurve = Metrics.tabCornerCurve // one curve with the rows and tabs (`TabCornerCurve`)
             back.layer?.borderWidth = Metrics.lineWidth(0.5)
             back.identifier = NSUserInterfaceItemIdentifier("\(depth)")
             addSubview(back)
             stack.append(back)
         }
         addSubview(card)
-        card.addSubview(background)
-        background.contentView.addSubview(content)
+        if surface {
+            card.addSubview(background)
+            background.contentView.addSubview(content)
+        } else {
+            card.addSubview(content)
+        }
         content.autoresizingMask = [.width, .height]
 
         if count > 1 {
@@ -84,7 +92,7 @@ final class DragLiftView: NSView {
         super.layout()
         card.frame = bounds
         background.frame = card.bounds
-        content.frame = background.contentView.bounds
+        content.frame = hasSurface ? background.contentView.bounds : card.bounds
         if let liftCap { liftCap.place(height: bounds.height, width: bounds.width, animated: false) }
         for back in stack {
             let depth = CGFloat(Int(back.identifier?.rawValue ?? "1") ?? 1)
@@ -193,9 +201,9 @@ final class DragLiftView: NSView {
             CATransaction.setDisableActions(true)
             cap.mask.position = capStart
             CATransaction.commit()
-            cap.place(height: frame.height, width: frame.width, animated: Motion.sidebar.policy.animatesMovement)
+            cap.place(height: frame.height, width: frame.width, animated: Motion.sidebar.animatesMovement(in: window))
         }
-        guard Motion.sidebar.policy.animatesMovement else {
+        guard Motion.sidebar.animatesMovement(in: window) else {
             if let layer { Motion.sidebar.set(layer, "opacity", to: Float(alphaValue), fade: .crossfade, from: Float(alphaValue) * 0.4) }
             return
         }

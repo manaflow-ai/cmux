@@ -3,12 +3,14 @@
 # before the bench VM boots: the worker has Xcode and the Rust toolchain, the guest has neither.
 # Each engine is built from its PR's commit, fetched by sha, and cached by that sha.
 #
-#   build-engines.sh OUT CACHE cu-fast=SHA cu-rewrite=SHA chief-desktop=SHA
+#   build-engines.sh OUT CACHE cu-fast=SHA cu-rewrite=SHA chief-desktop=SHA cu-cli=SHA
 #
 # OUT/<engine>/ gets what the guest needs, or OUT/<engine>/unavailable with the reason:
 #   cu-fast        cmux#36993: cmux-cu-service (the guest assembles and signs "cmux CU Engine.app")
 #   cu-rewrite     cmux#37003: "cmux Remote (dev).app" (its build script, unsigned), acpmux, SKILL.md
 #   chief-desktop  cmux#36515: SKILL.md, the "Drive the desktop" part of its chief-cloud-machines skill
+#   cu-cli         any commit: acpmux, whose `computer-use-mcp` is the bridge `cmux computer-use mcp`
+#                  runs (both call acpmux::computer_use::mcp::run), for suite=cueval cu_cli=SHA
 # An engine that does not build is reported, never fatal: the other arms still run.
 set -uo pipefail
 out=$1 cache=$2
@@ -25,8 +27,10 @@ tree() {
   if [[ ! -f "$dir/.arena-complete" ]]; then
     rm -rf "$dir"
     # Not shallow: the warm checkout outlives the step. It may have no origin remote (as chief-build-cache.sh).
-    git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch -q --no-tags origin "$sha" 2>/dev/null \
-      || git -C "$root" fetch -q --no-tags https://github.com/manaflow-ai/cmux.git "$sha" || return 1
+    # No submodules: the worker's checkout fetches them by default, and a submodule commit its
+    # remote does not serve ("upload-pack: not our ref") failed the whole fetch (run at af1275d1).
+    git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch -q --no-tags --no-recurse-submodules origin "$sha" 2>/dev/null \
+      || git -C "$root" fetch -q --no-tags --no-recurse-submodules https://github.com/manaflow-ai/cmux.git "$sha" || return 1
     mkdir -p "$dir"
     git -C "$root" archive "$sha" -- . ':(exclude)cmux-next-ios' ':(exclude)web' ':(exclude)webviews' | tar -x -C "$dir" || return 1
     touch "$dir/.arena-complete"
@@ -77,6 +81,21 @@ for spec in "$@"; do
         cp "$src/skills/cmux-computer-use/SKILL.md" "$dest/SKILL.md" 2>/dev/null || true
       else
         echo "cmux Remote or acpmux did not build (build.log: $(grep -m1 -E 'error' "$dest/build.log" | head -c 200))" >"$dest/unavailable"
+      fi
+      ;;
+    cu-cli)
+      # acpmux, not cmux-tui: the same stdio bridge, and it builds without zig and ghostty-next.
+      # The cache path is cu-rewrite's, so one build serves both.
+      acpmux="$cache/acpmux-$sha"
+      if [[ ! -x "$acpmux" ]]; then
+        (cd "$src/cmux-tui" && MACOSX_DEPLOYMENT_TARGET=14.0 CARGO_TARGET_DIR="$cache/target-$sha" \
+          cargo build --release --locked -p acpmux --bin acpmux) >"$dest/build.log" 2>&1 &&
+          cp "$cache/target-$sha/release/acpmux" "$acpmux"
+      fi
+      if [[ -x "$acpmux" ]]; then
+        cp "$acpmux" "$dest/acpmux"
+      else
+        echo "acpmux did not build (build.log: $(grep -m1 -E 'error' "$dest/build.log" | head -c 200))" >"$dest/unavailable"
       fi
       ;;
     chief-desktop)

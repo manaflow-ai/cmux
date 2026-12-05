@@ -12,6 +12,7 @@ import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { SendBlock } from "../src/agent-session/acpmux/useFolderTrustAsk";
 import type { QueueEdit } from "../src/agent-session/acpmux/model";
+import type { Dictation } from "../src/agent-session/acpmux/dictation";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -97,6 +98,7 @@ async function render(
     handle?: React.Ref<ComposerHandle>;
     onSend?: (text: string, attachments?: unknown, steer?: boolean) => boolean;
     onQueueChange?: (promptId: string, edit: QueueEdit) => Promise<boolean>;
+    dictation?: Dictation;
   } = {},
 ) {
   const { createRoot } = await import("react-dom/client");
@@ -147,12 +149,14 @@ async function returnOn(
     held = false,
     typed = "",
     answer = true,
-  }: { presses?: number; held?: boolean; typed?: string; answer?: boolean } = {},
+    dictation,
+  }: { presses?: number; held?: boolean; typed?: string; answer?: boolean; dictation?: Dictation } = {},
 ) {
   const edits: [string, QueueEdit][] = [];
   const sends: string[] = [];
   let handle: ComposerHandle | null = null;
   await render(snapshot, undefined, {
+    dictation,
     handle: (value) => void (handle = value),
     onSend: (text) => {
       sends.push(text);
@@ -239,4 +243,30 @@ test("a typed prompt still goes on Return, and an idle chat's Return steers noth
   root = undefined;
   const idle = await returnOn(steering({ isWorking: false, queue: queue({ id: "p-1", prompt: "Use the cache" }) }));
   expect(idle.edits).toEqual([]);
+});
+
+test("Return while dictating ends the dictation instead of steering a queued prompt", async () => {
+  let finished = 0;
+  const dictation: Dictation = {
+    state: "listening",
+    notice: null,
+    toggle() {},
+    finish() {
+      finished++;
+    },
+    cancel() {},
+    openSettings() {},
+    dismiss() {},
+  };
+  const { edits } = await returnOn(
+    steering({ isWorking: true, queue: queue({ id: "p-1", prompt: "Use the cache" }) }),
+    { dictation },
+  );
+  expect(edits).toEqual([]);
+  expect(finished).toBe(1);
+});
+
+test("Return never steers for an agent that cannot steer: its queued prompt waits for the turn's end", async () => {
+  const { edits } = await returnOn(started({ isWorking: true, queue: queue({ id: "p-1", prompt: "Use the cache" }) }));
+  expect(edits).toEqual([]);
 });
