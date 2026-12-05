@@ -9,6 +9,12 @@ final class ObservationLoop {
     private let render: () -> Void
     private var isActive = true
     private let site: ObservationSite
+    /// The number of the last tracking this loop armed. One write can call a tracking's `onChange` twice: the tracking
+    /// read two values, and the will-set of one changes the other (a `TokenMemo` drops on a setting and bumps its
+    /// signal). Each call queues a re-arm, and only the first re-arm of that tracking runs, so the loop keeps one
+    /// tracking armed. When every call armed one, the armed trackings doubled at each such write, and a few density
+    /// changes kept the main thread busy for minutes.
+    private var armedTracking = 0
 
     init(_ render: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
         self.render = render
@@ -22,16 +28,22 @@ final class ObservationLoop {
 
     private func arm() {
         guard isActive else { return }
-        let instance = ObjectIdentifier(self)
+        armedTracking &+= 1
+        let tracking = armedTracking, instance = ObjectIdentifier(self)
         site.tracking {
             withObservationTracking {
                 render()
             } onChange: { [weak self, site] in
                 site.woke()
                 ObservationWakes.record(site: site, instance: instance)
-                Task { @MainActor in self?.arm() }
+                Task { @MainActor in self?.rearm(after: tracking) }
             }
         }
+    }
+
+    private func rearm(after tracking: Int) {
+        guard tracking == armedTracking else { return }
+        arm()
     }
 }
 
