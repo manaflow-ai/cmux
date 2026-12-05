@@ -378,8 +378,8 @@ class ClippyChangedTests(unittest.TestCase):
         # pkg-a (changed) keeps every target; pkg-c only depends on it: its lib, bins and examples.
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
                                          *LINT],
-                                        ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack",
-                                         *DEPENDENT]])
+                                        ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c",
+                                         "-p", "cmux-workspace-hack", *DEPENDENT]])
         # The panic ratchet after it lints the same resolve (#69780's handoff), not `--workspace`.
         self.assertEqual((target / ".cmux-clippy-workspace-scope").read_text(), "hack\n")
 
@@ -406,7 +406,8 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack", *LINT],
-            ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack", *DEPENDENT]])
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "pkg-c", "-p",
+             "cmux-workspace-hack", *DEPENDENT]])
 
     def test_a_changed_member_that_fails_to_compile_stops_before_its_dependents(self) -> None:
         # Cargo caches no failed unit: the dependents' run would compile pkg-a again only to fail on it.
@@ -442,10 +443,11 @@ class ClippyChangedTests(unittest.TestCase):
         cargo = ["cargo", "clippy"]
         command = [*cargo, "-p", "a", "-p", "c", "-p", hack, *lint]
         self.assertEqual(MODULE.split_targets(command, {"a"}),
-                         [[*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
-        # The hack itself changed: it is a changed member, named once.
+                         [[*cargo, "-p", "a", "-p", hack, *lint],
+                          [*cargo, "-p", "a", "-p", "c", "-p", hack, *dep]])
+        # The hack itself changed: it is a changed member, named once in each run.
         self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {hack}),
-                         [[*cargo, "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
+                         [[*cargo, "-p", hack, *lint], [*cargo, "-p", hack, "-p", "c", *dep]])
         # Every changed member left out (ci-oops dropped it): only the dependents' run.
         self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {"a"}),
                          [[*cargo, "-p", "c", "-p", hack, *dep]])
@@ -1118,7 +1120,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(len(calls), 3, calls)
         self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
                                     *LINT])
-        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "pkg-d",
+        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
                                     "-p", "cmux-workspace-hack", *DEPENDENT])
         # The ratchet's targets are the dependents' own: every unit it builds is Fresh after the two runs.
         self.assertNotIn("--workspace", calls[2])
