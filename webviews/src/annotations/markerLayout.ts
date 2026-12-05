@@ -20,21 +20,21 @@ export function spreadMarkers(markers: { x: number; y: number }[], width: number
   });
 }
 
-/** The comment preview's height, and its gap to its marker. */
+/** The comment preview's height, and its gap above its marker. */
 const PREVIEW_HEIGHT = 32;
-const PREVIEW_GAP = 6;
+const PREVIEW_GAP = 12;
 /** The preview keeps this far from the page's edges. */
 const EDGE = 16;
 
-/** Where a marker's comment preview sits: on the marker, never centred on its widest size. Above the marker
- *  (below it at the page's top), its edge on the marker's edge: its left on a marker in the page's left half,
- *  its right on one in the right half, so a short comment stays beside its pin (Lucas, 2026-12-04: "floating
- *  text that is not positioned correctly"). */
-export function previewPlacement(marker: { x: number; y: number }, width: number, widest: number) {
+/** Where a marker's comment preview sits (Lucas, 2026-12-04, with a reference: "this is how we should handle
+ *  the hover state"): centred on the marker at its own width (`shown`, measured), 12 px above it (below it at
+ *  the page's top), and moved in only as far as an edge needs. It never centres on its widest size, which put
+ *  a short comment far from its pin. */
+export function previewPlacement(marker: { x: number; y: number }, width: number, widest: number, shown: number) {
   const maxWidth = Math.max(0, Math.min(widest, width - EDGE * 2));
+  const own = Math.min(shown, maxWidth);
   const above = marker.y - HALF - PREVIEW_GAP - PREVIEW_HEIGHT;
   const top = above >= EDGE ? above : marker.y + HALF + PREVIEW_GAP;
-  return marker.x <= width / 2
-    ? { left: Math.max(EDGE, marker.x - HALF), top, maxWidth }
-    : { right: Math.max(EDGE, width - marker.x - HALF), top, maxWidth };
+  const left = Math.max(EDGE, Math.min(width - EDGE - own, marker.x - own / 2));
+  return { left, top, maxWidth };
 }
