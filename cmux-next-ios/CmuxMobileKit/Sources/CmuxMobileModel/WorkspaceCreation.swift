@@ -1047,8 +1047,11 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public enum CatalogMode: String, Sendable { case normal, empty, failed, slow, many }
     public var catalogMode: CatalogMode = .normal
     public var catalogDelay: Duration = .seconds(30)
+    /// A real Mac's catalog to answer with (`CMUX_MOBILE_DEMO_MAC_CATALOG`); nil: ``catalogMode``'s.
+    public var catalogOverride: AgentCatalog?
 
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
+        if let catalogOverride { return catalogOverride }
         switch catalogMode {
         case .normal: break
         case .empty: return AgentCatalog(harnesses: [])
@@ -1261,8 +1264,15 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         screenEdits.append("close \(screen.id)")
     }
 
+    /// The next fork is refused with these words, as acpmux refuses one (a Claude chat the Mac started).
+    public var failNextFork: String?
+
     public func forkAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if let message = failNextFork {
+            failNextFork = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
         return WorkspaceTab(id: "t-\(UUID().uuidString.prefix(8).lowercased())", kind: .agent, title: tab.title, subtitle: "Fork",
                             harness: tab.harness)
     }
