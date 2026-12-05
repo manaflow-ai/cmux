@@ -524,7 +524,13 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
     @MainActor
     private func check(_ name: String, _ step: String, _ ok: Bool, _ detail: String, _ app: XCUIApplication) {
         let device = UIDevice.current.name.replacingOccurrences(of: " ", with: "-")
-        print("CMUX_EDGE_BACK device=\(device) case=\(name) step=\(step) result=\(ok ? "ok" : "FAIL") \(detail) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        let line = "CMUX_EDGE_BACK device=\(device) case=\(name) step=\(step) result=\(ok ? "ok" : "FAIL") \(detail) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        print(line)
+        // The line in the evidence too (the runner's stdout is not kept).
+        let text = XCTAttachment(string: line)
+        text.name = "edge-line-\(name)-\(step)"
+        text.lifetime = .keepAlways
+        add(text)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "edge-\(name)-\(step)\(ok ? "" : "-FAIL")"
         attachment.lifetime = .keepAlways
@@ -534,7 +540,12 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
 
     /// The moment a drag starts, for frames pulled from the recording (`ui-video-start.txt`).
     private func mark(_ name: String, _ step: String) {
-        print("CMUX_EDGE_BACK_MARK case=\(name) step=\(step) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        let line = "CMUX_EDGE_BACK_MARK case=\(name) step=\(step) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        print(line)
+        let text = XCTAttachment(string: line)
+        text.name = "edge-mark-\(name)-\(step)"
+        text.lifetime = .keepAlways
+        add(text)
     }
 
     /// UI-test pacing between steps (XCTWaiter, no thread sleep).
