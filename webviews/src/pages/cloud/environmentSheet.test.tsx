@@ -388,3 +388,34 @@ test("a failed create keeps its message and Retry: asking again makes an environ
     container.remove();
   }
 });
+
+test("a Cloud v2 environment has one write-only Environment variables list, no network, and saves without hosts", async () => {
+  const v2: CloudEnvironment = {
+    ...sample,
+    backend: "v2",
+    network: { mode: "full", package_managers: false, domains: [] },
+  };
+  const mounted = await mount("overview", v2);
+  try {
+    const titles = Array.from(document.querySelectorAll(".env-row-title"), (node) => node.textContent);
+    expect(titles).toEqual(["Name", "Environment variables", "Setup script"]);
+    expect(button("Network access")).toBeUndefined();
+    expect(button("Network secrets")).toBeUndefined();
+    await act(async () => {
+      button("Environment variables")!.click();
+    });
+    expect(document.querySelector(".env-heading h2")?.textContent).toBe("Environment variables");
+    // The stored names come back; values never do, and the write-only field starts empty.
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Secret name"]')?.value).toBe("PACKAGE_TOKEN");
+    expect(document.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
+    expect(document.querySelector('input[aria-label="Sent to"]')).toBeNull();
+    await act(async () => {
+      mounted.store.edit({ secrets: [{ name: "PACKAGE_TOKEN", value: "tok" }] });
+      button("Save changes")!.click();
+      await settle();
+    });
+    expect(mounted.writes).toEqual([{ set_secrets: [{ name: "PACKAGE_TOKEN", value: "tok" }] }]);
+  } finally {
+    await mounted.dispose();
+  }
+});

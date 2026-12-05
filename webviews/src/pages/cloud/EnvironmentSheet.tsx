@@ -4,7 +4,7 @@ import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
 import { ChevronLeft, ChevronRight, Close } from "../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../shared/i18n";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "./EnvironmentFields";
-import type { EnvironmentSection } from "./environmentModel";
+import { writeOnlyVariables, type EnvironmentSection } from "./environmentModel";
 import type { EnvironmentStore } from "./environmentStore";
 import {
   environmentErrorKeys as errorKeys,
@@ -19,11 +19,15 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
   const { t } = strings;
   const { draft, original, section } = state;
   const { unread, readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(store, state);
+  // Cloud v2 keeps write-only variables only: its one list is the write-only editor, titled "Environment
+  // variables", and there is no plain-variable or network part.
+  const v2 = writeOnlyVariables(original);
+  const title = (target: EnvironmentSection) => t(sections[v2 && target === "secrets" ? "variables" : target]);
   // One row of the grouped list (design/design-language.md "Sheets and settings lists"): the title on the
   // left, the current value on the right (cut with an ellipsis, whole in its tooltip), a chevron.
   const row = (target: EnvironmentSection, detail: string) => (
     <button type="button" className="env-drill env-row" title={detail} onClick={() => store.section(target)}>
-      <span className="env-row-title">{t(sections[target])}</span>
+      <span className="env-row-title">{title(target)}</span>
       <span className="env-row-detail">{detail}</span>
       <ChevronRight className="env-row-chevron" size={12} />
     </button>
@@ -32,7 +36,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
     <Sheet
       open={state.open}
       onOpenChange={(open) => !open && store.close()}
-      label={t(sections[section])}
+      label={title(section)}
       className="ui-glass ui-glass-floats cloud-environment-sheet"
       backdropClassName="cloud-environment-backdrop"
       side="top"
@@ -56,7 +60,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
               <ChevronLeft size={14} />
             </button>
           )}
-          <h2>{t(sections[section])}</h2>
+          <h2>{title(section)}</h2>
           <button
             type="button"
             className="env-icon env-close"
@@ -91,18 +95,19 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                       </div>
                       {original.is_default && <small className="env-help">{t(L.envDefaultLocked)}</small>}
                     </div>
-                    {draft.network.mode === "limited" && <p className="env-note">{t(L.envNetworkPending)}</p>}
+                    {!v2 && draft.network.mode === "limited" && <p className="env-note">{t(L.envNetworkPending)}</p>}
                     <div className="env-rows">
-                      {row(
-                        "network",
-                        [
-                          t(draft.network.mode === "full" ? L.envFull : L.envLimited),
-                          ...(draft.network.mode === "limited" ? draft.network.domains.filter(Boolean) : []),
-                          ...(draft.network.mode === "limited" && draft.network.package_managers
-                            ? [t(L.envPackages)]
-                            : []),
-                        ].join(" · "),
-                      )}
+                      {!v2 &&
+                        row(
+                          "network",
+                          [
+                            t(draft.network.mode === "full" ? L.envFull : L.envLimited),
+                            ...(draft.network.mode === "limited" ? draft.network.domains.filter(Boolean) : []),
+                            ...(draft.network.mode === "limited" && draft.network.package_managers
+                              ? [t(L.envPackages)]
+                              : []),
+                          ].join(" · "),
+                        )}
                       {row(
                         "secrets",
                         draft.secrets
@@ -120,19 +125,25 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                               : L.envScriptUnset,
                         ),
                       )}
-                      {row(
-                        "variables",
-                        draft.variables
-                          .map((variable) => variable.name)
-                          .filter(Boolean)
-                          .join(", ") || t(L.envNone),
-                      )}
+                      {!v2 &&
+                        row(
+                          "variables",
+                          draft.variables
+                            .map((variable) => variable.name)
+                            .filter(Boolean)
+                            .join(", ") || t(L.envNone),
+                        )}
                     </div>
                   </div>
                 )}
-                {section === "network" && <EnvironmentNetwork draft={draft} store={store} strings={strings} />}
+                {section === "network" && !v2 && <EnvironmentNetwork draft={draft} store={store} strings={strings} />}
                 {(section === "secrets" || section === "variables") && (
-                  <EnvironmentValues draft={draft} store={store} strings={strings} secrets={section === "secrets"} />
+                  <EnvironmentValues
+                    draft={draft}
+                    store={store}
+                    strings={strings}
+                    secrets={v2 || section === "secrets"}
+                  />
                 )}
                 {section === "script" && (
                   <EnvironmentScript

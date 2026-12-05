@@ -211,3 +211,31 @@ test("an older list reply that lands after a newer one does not overwrite it", a
   expect(card(page.container).querySelectorAll("[data-environment]")).toHaveLength(2);
   page.unmount();
 });
+
+test("a Cloud v2 environment shows one write-only Environment variables part and no network part", async () => {
+  const v2 = {
+    ...mockDefaultEnvironment,
+    backend: "v2" as const,
+    env_vars: [],
+    secrets: [{ name: "DATABASE_URL", updated_at: "2026-12-01T00:00:00Z" }],
+  };
+  const page = await open((provider) => {
+    provider.cloudEnvironments.environments = [mockTeamEnvironment, v2];
+  });
+  const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
+  expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual(["overview", "script", "variables"]);
+  const variables = card(page.container).querySelector<HTMLElement>('[data-project-setup-part="variables"]')!;
+  expect(variables.textContent).toContain("Environment variables");
+  // The stored name comes back; its value never does, and the field is write-only.
+  expect(variables.querySelector<HTMLInputElement>('input[aria-label="Secret name"]')!.value).toBe("DATABASE_URL");
+  expect(variables.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("");
+  expect(variables.querySelector('input[aria-label="Sent to"]')).toBeNull();
+  await changeValue(variables.querySelector<HTMLInputElement>('input[type="password"]')!, "postgres://example");
+  await click(editorSave());
+  await settle();
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: { id: v2.id, patch: { set_secrets: [{ name: "DATABASE_URL", value: "postgres://example" }] } },
+  });
+  page.unmount();
+});

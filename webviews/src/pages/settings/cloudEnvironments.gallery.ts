@@ -33,6 +33,14 @@ const sampleTeam: CloudEnvironment = {
   env_vars: [{ name: "LOG_LEVEL", value: "info" }],
   secrets: [],
 };
+/** The same Default on Cloud v2: every value is a write-only variable in the machine's environment. */
+const sampleV2: CloudEnvironment = {
+  ...sampleDefault,
+  backend: "v2",
+  env_vars: [],
+  secrets: ["NODE_ENV", "DATABASE_URL", "OPENAI_API_KEY"].map((name) => ({ name, updated_at: "2026-12-01T00:00:00Z" })),
+  secret_routes: undefined,
+};
 /** Signed out: no team, no other accounts; only cmux's own row offering Sign In. */
 const signedOut: AccountsState = {
   teams: null,
@@ -57,6 +65,11 @@ export default settingsPageEntry({
       section: "projects",
       environments: [sampleTeam, sampleDefault],
       note: "Projects & Setup, signed in: the Default first and open, with its setup script, variables, a network secret and network access on one page.",
+    },
+    "projects-setup-v2": {
+      section: "projects",
+      environments: [sampleTeam, sampleV2],
+      note: "Cloud v2 (cloud.backend: v2): one write-only Environment variables list and the setup script; no network part.",
     },
     "projects-setup-signed-out": {
       section: "projects",
