@@ -316,7 +316,7 @@ enum AgentChatGalleryFixtures {
     // MARK: Scenarios
 
     static func scenarios() -> [AgentChatGalleryScenario] {
-        session + userMessages + answers + reasoning + tools + edits + work + approvals + endings + nextSteps + composer + motion
+        session + userMessages + answers + reasoning + tools + edits + work + approvals + endings + nextSteps + composer + motion + macPlan
     }
 
     // Session start, empty and loading states.

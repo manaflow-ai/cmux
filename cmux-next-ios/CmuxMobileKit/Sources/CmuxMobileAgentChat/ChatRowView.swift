@@ -136,6 +136,8 @@ struct ChatRowView: View {
             MarkdownBlockRow(block: block)
         case .thought(let text, let isLive):
             ThoughtRow(text: text, isLive: isLive, id: row.id)
+        case .worked(let line):
+            WorkedLine(line: line)
         case .tool(let call):
             ToolRowView(call: call)
         case .toolGroup(let calls, let turnRunning):

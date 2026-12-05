@@ -18,6 +18,7 @@
 .github/workflows/cmux-tui-testbox-warmup.yml
 .github/workflows/ios-screenshots.yml
 .github/workflows/nightly-compilation-cache.yml
+.github/workflows/nightly-golden-compile.yml
 .github/workflows/nightly-next-tick.yml
 .github/workflows/nightly-tag-permission-probe.yml
 .github/workflows/nightly.yml
@@ -240,6 +241,7 @@ scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 scripts/ci/nightly_build_inputs.py
 scripts/ci/nightly_build_state.py
 scripts/ci/nightly_fallback_covers.py
+scripts/ci/nightly_golden.py
 scripts/ci/nightly_next_launch_smoke.py
 scripts/ci/nightly_version.py
 scripts/ci/notarize-nightly-dmg.sh

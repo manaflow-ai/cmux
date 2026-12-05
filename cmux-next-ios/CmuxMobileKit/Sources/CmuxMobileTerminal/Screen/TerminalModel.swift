@@ -360,7 +360,7 @@ public final class TerminalModel {
                 composerSendRefused = true
             } else if let held = heldComposerSend, composerText.isEmpty,
                ProcessInfo.processInfo.systemUptime - held.at <= Self.heldComposerSendWindow {
-                composerText = held.text
+                putBackComposerText(held.text)
             }
             heldComposerSend = nil
         case .hostGrid, .hostGridOwner:
@@ -548,6 +548,10 @@ public final class TerminalModel {
     /// Grid sizes this page sent the Mac (`TerminalViewController.sendResize`),
     /// for demos and UI tests.
     public internal(set) var ptyResizesSent = 0
+    /// How long a full-screen app's own redraw took to reach the screen after
+    /// the soft keyboard stopped (ms, one per keyboard move that changed its
+    /// rows), for demos and UI tests (`TerminalViewController.keyboardStopped`).
+    public internal(set) var keyboardRedrawMs: [Int] = []
     #if DEBUG
     /// DEBUG: the terminal demo driver's last step (`TerminalDemoDriver`).
     var demoNote = "start"
@@ -651,7 +655,7 @@ public final class TerminalModel {
         if composerSending {
             composerSendRefused = true
         } else if composerText.isEmpty {
-            composerText = text
+            putBackComposerText(text)
         }
     }
 
@@ -720,9 +724,25 @@ public final class TerminalModel {
         return true
     }
 
-    /// The person edited the draft: an old "not sent" note no longer applies to it.
+    /// The draft changed (the composer's `onChange`). The person's own edit means an old "not
+    /// sent" note no longer applies to it; the text this page put back itself
+    /// (``putBackComposerText(_:)``) is not an edit, so the note stays until the person edits.
     func composerEdited() {
+        guard composerText != composerTextPutBack else { return }
+        composerTextPutBack = nil
         if composerNotice != nil { composerNotice = nil }
+    }
+
+    /// The text this page last put into the composer itself, not typed by the person.
+    @ObservationIgnored private var composerTextPutBack: String?
+
+    /// Puts `text` into the composer for the person: a send that was not sent coming back, a
+    /// draft carried over from the page this one replaces, or the tab's draft from disk. The
+    /// composer's change for it is not an edit (``composerEdited()``): the "not sent" line it
+    /// comes with stays (#74240's cold launch put the text back and cleared the line at once).
+    func putBackComposerText(_ text: String) {
+        composerTextPutBack = text
+        composerText = text
     }
 
     private func sendAttachments(pressReturn: Bool) {
@@ -829,7 +849,7 @@ public final class TerminalModel {
         // Keys that leave the terminal (classic: paste, zoom, compose, hide)
         // first turn off an armed modifier, so it cannot linger unseen.
         let resetsModifiers: Bool = switch key {
-        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher: true
+        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher, .custom: true
         default: false
         }
         if resetsModifiers { surface.input.sticky.reset() }
@@ -857,6 +877,19 @@ public final class TerminalModel {
         case .zoomOut, .zoomIn: zoom(larger: key == .zoomIn)
         case .composer: composeKeyTapped()
         case .hideChrome: setChromeHidden(true)
+        case .function(let number):
+            if let usage = KeyBarStroke.functionKey("f\(number)") { surface.sendKey(usage: usage) }
+        case .custom(let custom):
+            switch custom.kind {
+            case .text:
+                if !custom.value.isEmpty { surface.perform([.text(custom.value)]) }
+                if custom.pressesReturn { surface.sendKey(usage: TerminalHIDUsage.enter) }
+            case .keys:
+                // Each stroke as written, with no sticky modifier mixed in.
+                if case .success(let strokes) = KeyBarStroke.parse(custom.value) {
+                    surface.perform(strokes.flatMap(\.actions))
+                }
+            }
         }
         sticky = surface.input.sticky
     }
