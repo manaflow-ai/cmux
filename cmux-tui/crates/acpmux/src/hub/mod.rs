@@ -539,6 +539,8 @@ mod turns;
 #[cfg(test)]
 mod turns_copy_stop_tests;
 mod unattended_ask;
+#[cfg(test)]
+mod in_chat_answer_tests;
 pub(crate) mod unattended_presets;
 mod unread_steer;
 #[cfg(test)]

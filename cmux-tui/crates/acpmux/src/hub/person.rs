@@ -390,6 +390,9 @@ pub struct Answerer<'a> {
     /// (`server/remote_guard.rs` `sending_device`), from the handshake only: what D13 reads
     /// (`Hub::local_claude_refusal`).
     pub device: Option<&'a str>,
+    /// The person answered the question in chat instead of picking an option (`inChat`): a
+    /// decline that tells the agent their answer follows, never "The user rejected this action".
+    pub in_chat: bool,
 }
 
 impl<'a> Answerer<'a> {
@@ -408,7 +411,8 @@ impl<'a> Answerer<'a> {
             (Some(nonce), Some(signed)) => Some((nonce, signed)),
             _ => None,
         };
-        Self { person, decision, approver, ancestor: None, fence: None, author: None, device: None }
+        let in_chat = params.get("inChat").and_then(Value::as_bool) == Some(true);
+        Self { person, decision, approver, ancestor: None, fence: None, author: None, device: None, in_chat }
     }
 }
 
