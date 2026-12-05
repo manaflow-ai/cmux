@@ -292,15 +292,24 @@ impl Mux {
     /// no longer such a split.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn move_tab_to_split_around_as(
-        self: &Arc<Self>, actor: &Actor, surface: SurfaceId, pane: PaneId, edge: TabDropEdge,
-        ratio: Option<f32>, around: Option<SplitId>,
+        self: &Arc<Self>,
+        actor: &Actor,
+        surface: SurfaceId,
+        pane: PaneId,
+        edge: TabDropEdge,
+        ratio: Option<f32>,
+        around: Option<SplitId>,
         reopen_chain: Option<crate::state::closed_pane_chain::ReopenChainPlan>,
     ) -> anyhow::Result<TabDragOutcome> {
         validate_split_ratio(ratio)?;
         self.commit_tab_drag_keyed(
-            actor, surface,
+            actor,
+            surface,
             TabDragDestination::Split { pane, edge, ratio, keep_focus: false, around },
-            None, None, None, reopen_chain,
+            None,
+            None,
+            None,
+            reopen_chain,
         )
     }
 
@@ -448,7 +457,15 @@ impl Mux {
             }
         };
         let guard = SourceGuard { pane: source, tabs: [fresh.id, surface] };
-        match self.commit_tab_drag_keyed(actor, surface, destination, transaction, Some(guard), pane_id, None) {
+        match self.commit_tab_drag_keyed(
+            actor,
+            surface,
+            destination,
+            transaction,
+            Some(guard),
+            pane_id,
+            None,
+        ) {
             Ok(outcome) => Ok(outcome),
             Err(error) => {
                 if let Err(close) = self.close_surface_as(actor, fresh.id) {
@@ -499,9 +516,13 @@ impl Mux {
         let ColumnMove { pane, after_column, width, dock } = destination;
         let width = validated_column_width(width)?;
         self.commit_tab_drag_keyed(
-            actor, surface,
+            actor,
+            surface,
             TabDragDestination::Column { pane, after_column, width, dock, keep_focus },
-            transaction, None, pane_id, None,
+            transaction,
+            None,
+            pane_id,
+            None,
         )
     }
 
@@ -532,8 +553,13 @@ impl Mux {
     /// `pane_id`, refused with `pane_id_exists` when a live or deleted resource has it.
     #[allow(clippy::too_many_arguments)]
     fn commit_tab_drag_keyed(
-        self: &Arc<Self>, actor: &Actor, surface: SurfaceId, destination: TabDragDestination,
-        transaction: Option<String>, guard: Option<SourceGuard>, pane_id: Option<PanePublicId>,
+        self: &Arc<Self>,
+        actor: &Actor,
+        surface: SurfaceId,
+        destination: TabDragDestination,
+        transaction: Option<String>,
+        guard: Option<SourceGuard>,
+        pane_id: Option<PanePublicId>,
         reopen_chain: Option<crate::state::closed_pane_chain::ReopenChainPlan>,
     ) -> anyhow::Result<TabDragOutcome> {
         let keyed = pane_id.is_some();
@@ -565,7 +591,13 @@ impl Mux {
                 }
                 let mut projected = state.clone();
                 let outcome = apply_tab_drag(
-                    &mux, &mut projected, surface, destination, &ids, true, reopen_chain.as_ref(),
+                    &mux,
+                    &mut projected,
+                    surface,
+                    destination,
+                    &ids,
+                    true,
+                    reopen_chain.as_ref(),
                 )?;
                 let source_key = state
                     .pane_of(surface)
@@ -770,8 +802,12 @@ fn screen_location(state: &State, screen: ScreenId) -> Option<(usize, usize)> {
 
 /// Apply one drag to `state` (a clone of the live state).
 pub(crate) fn apply_tab_drag(
-    mux: &Mux, state: &mut State, surface: SurfaceId, destination: TabDragDestination,
-    ids: &TabDragIds, record_undo: bool,
+    mux: &Mux,
+    state: &mut State,
+    surface: SurfaceId,
+    destination: TabDragDestination,
+    ids: &TabDragIds,
+    record_undo: bool,
     reopen_chain: Option<&crate::state::closed_pane_chain::ReopenChainPlan>,
 ) -> anyhow::Result<TabDragOutcome> {
     let target_pane = destination.pane();
@@ -812,8 +848,17 @@ pub(crate) fn apply_tab_drag(
             TabDragDestination::Split { edge, ratio, around, .. } => {
                 let (dir, before_target) = edge.split();
                 crate::state::closed_pane_chain::apply_split_in_screen(
-                    screen, target_pane, around, ids.split, ids.pane, dir, before_target, ratio,
-                    false, reopen_chain, pane_ids,
+                    screen,
+                    target_pane,
+                    around,
+                    ids.split,
+                    ids.pane,
+                    dir,
+                    before_target,
+                    ratio,
+                    false,
+                    reopen_chain,
+                    pane_ids,
                 )?;
             }
             TabDragDestination::Column { after_column, width, dock, .. } => {

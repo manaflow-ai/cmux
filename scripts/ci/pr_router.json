@@ -810,6 +810,17 @@
     ".github/workflows/cloud-ops-served-by-platform.yml"
    ],
    "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
+  },
+  "cmux-next-guards.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review",
+    "labeled"
+   ],
+   "skip_docs_only": true,
+   "tier_why": "Every guards job runs only on a full-tier head (full-ci, the land handoff, or a base other than feat-cmux-next): on a cheap head all 21 skipped, so the router starts it only on the full tier and a cheap head creates one skipped caller entry instead of 21."
   }
  }
 }

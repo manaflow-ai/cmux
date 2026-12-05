@@ -151,7 +151,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var gridBottom: CGFloat = 0
     private var gridSafeTop: CGFloat { max(safeTop, gridTop) }
     private var gridSafeBottom: CGFloat { max(safeBottom, gridBottom) }
-    @State private var overviewPosition = ScrollPosition(y: 0)
+    /// The grid's scroll position. A point is the layout's offset (0 at the top): the scroll view
+    /// measures it from below its insets, the bars' bands (`OverviewLayout.topEdgeBand`), not as
+    /// its raw content offset.
+    @State private var overviewPosition = ScrollPosition(edge: .top)
     @State private var menuExpanded = false
     @State private var menuContent = false
     /// The page menu's rows, built when the menu opens (CMUX-15). Built in `body`, every
@@ -163,6 +166,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The capsule a page's own row opened the page menu from (`TabsKitContentContext.openPageMenu`):
     /// the menu grows up from it. Nil: the bar's capsule.
     @State private var menuAnchor: CGRect?
+    /// The active chip's capsule the tab drawer opened from (`TabDrawer`); nil: no drawer.
+    @State private var drawerChip: CGRect?
     @Environment(\.tabsKitTheme) private var theme
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
@@ -218,10 +223,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             pageLayer
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
-                // The grid's bottom bar stays on top of it: a page zooming into
-                // a card that reaches the bar covered (+) and the count
-                // (cmux-next re-audit 3 #11).
-                .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
+                // Into the grid's bars it fades as the scroll edge softens the grid's own cards:
+                // the active card scrolled under the top row or the bottom bar goes soft like its
+                // neighbours, and a page zooming into a card that reaches the bar leaves (+) and
+                // the count on top (cmux-next re-audit 3 #11). A cut-out band here drew a hard
+                // line through the active card at the bar (Aziz, 2026-12-05).
+                .mask { PageEdgeFade(layout: overviewLayout, shown: overviewShown) }
 
             if chrome.editing {
                 source.editingBackground(addressEditing)
@@ -271,7 +278,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onLeave: { if let id = activeID { source.leave(id) } },
                         onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
+                        onMenu: openMenu, onTabDrawer: openDrawer, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
                         onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
@@ -281,9 +288,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext,
-                                                         tabMenu: { activeTab.map { source.pageMenu(for: $0) } ?? [] }) : nil)
-                .opacity(1 - overviewShown)
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
+                .opacity((1 - overviewShown) * chrome.drawerChrome)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
                 .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
@@ -299,6 +305,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Kept mounted (transparent) so the droplet starts growing on
             // the first frame after the tap instead of after its first layout.
             if !overviewVisible, activeTab != nil {
+                // The tab drawer shares the menu's rows and clocks: under it the droplet stays shut
+                // and unseen (it showed through the drawer's glass, and as a circle beside the chip
+                // when the drawer closed; Aziz's phone, 2026-12-04).
+                let pageMenuOpen = chrome.menuOpen && drawerChip == nil
                 let anchor = menuAnchor ?? layout.capsule
                 let menuCapsule = menuAnchor.map { PageMenu.capsule(from: $0, screenWidth: size.width, menuWidth: theme.metrics.menuWidth) }
                     ?? layout.capsule
@@ -307,14 +317,37 @@ struct TabsScreen<Source: TabsDataSource>: View {
                          capsule: menuCapsule, topLimit: safeTop + 8,
                          // A top bar's menu drops down from it; one a page's bottom row opened grows up.
                          bottomLimit: theme.metrics.barEdge == .top && menuAnchor == nil ? size.height - max(keyboard, safeBottom) - 8 : nil,
-                         expanded: menuExpanded, contentVisible: menuContent,
+                         expanded: menuExpanded && pageMenuOpen, contentVisible: menuContent && pageMenuOpen,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()
                              item.action()
                          })
-                    .opacity(chrome.menuOpen ? 1 : 0)
-                    .allowsHitTesting(chrome.menuOpen)
-                    .accessibilityHidden(!chrome.menuOpen)
+                    .opacity(pageMenuOpen ? 1 : 0)
+                    .allowsHitTesting(pageMenuOpen)
+                    .accessibilityHidden(!pageMenuOpen)
+            }
+
+            // The tab's drawer, out of its chip in the top bar.
+            if let drawerChip, !overviewVisible {
+                TabDrawer(tab: activeTab, groups: menuGroups, chip: drawerChip, screen: size,
+                          bottomLimit: size.height - max(keyboard, safeBottom) - 8,
+                          expanded: menuExpanded, contentVisible: menuContent,
+                          onDismiss: { closeDrawer() }, onSelect: { item in
+                              // The row's action waits for the drawer to be gone: under an open
+                              // drawer the page takes no input, and a find bar raised then was
+                              // taken down again as the page came back (Aziz's phone, 2026-12-04:
+                              // "after clicking Find it sometimes auto-rids of the Find").
+                              closeDrawer(then: item.action)
+                          })
+                    // A turned or resized screen moved the chip: the drawer closes where it stands.
+                    .onChange(of: size) { _, _ in endDrawer() }
+                    .onChange(of: activeID) { _, _ in endDrawer() }
+                    #if DEBUG
+                    // A recording's scripted close (`TabsKitDemo.tabMenu`).
+                    .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+                        if note.userInfo?[TabsKitDemo.openKey] as? Bool == false { closeDrawer() }
+                    }
+                    #endif
             }
 
             if let notice = source.notice {
@@ -468,8 +501,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // stays mounted through the zoom and on the grid, so a keyboard its own view holds (a
             // streamed browser, a web page's field) stayed up over the grid until this (Aziz,
             // 2026-12-04). Only once the zoom heads to the grid (Tabs, a pinch or bar drag let go
-            // toward it): a pinch let go short of it leaves the keyboard where it was.
-            if heading, keyboard > 0 { endPageEditing() }
+            // toward it): a pinch let go short of it leaves the keyboard where it was. Whatever the
+            // keyboard's height: a terminal's composer, resigned by UIKit as the pinch started and
+            // given the keyboard back 70 ms later (`PageKeyboard`), had its keyboard queued behind
+            // the hide, so the height read 0 when the pinch was let go and the keyboard rose over
+            // the grid.
+            if heading { PageKeyboard.end() }
+        }
+        // A keyboard a page takes back while the zoom heads to the grid or rests on it goes again:
+        // UIKit hands a page's field the keyboard back whenever SwiftUI moves the page's view
+        // (`PageKeyboard`), and that can come after the zoom turned toward the grid. Not while a
+        // tab is being made from the grid: the new page puts its keyboard up as it opens.
+        .onChange(of: keyboard) { _, height in
+            if height > 0, zoomState.headingToOverview, pendingNewTab == nil { PageKeyboard.end() }
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -811,6 +855,60 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
     }
 
+    // MARK: Tab drawer
+
+    /// The active chip's tap: the tab's menu opens out of the chip's capsule.
+    private func openDrawer(from chip: CGRect) {
+        guard !chrome.menuOpen, activeTab != nil else { return }
+        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        guard !menuGroups.isEmpty else { return }
+        menuExpanded = false
+        menuContent = false
+        drawerChip = chip
+        chrome.menuOpen = true
+        chrome.drawerOpen = true
+        // On the next turn of the run loop: the drawer's first frame is the chip's own.
+        DispatchQueue.main.async {
+            guard drawerChip != nil else { return }
+            withAnimation(theme.motion.resolve(.spring(response: 0.36, dampingFraction: 0.86))) { menuExpanded = true }
+            withAnimation(theme.motion.resolve(.easeOut(duration: 0.16).delay(0.06))) { menuContent = true }
+            withAnimation(theme.motion.resolve(.easeOut(duration: 0.14))) { chrome.drawerChrome = 0 }
+        }
+    }
+
+    /// `then`: a picked row's action, run once the drawer is gone and the page takes input again.
+    private func closeDrawer(then action: (@MainActor () -> Void)? = nil) {
+        guard drawerChip != nil else { return }
+        // On the next turn of the run loop: the page has heard that the menu closed.
+        let finish = {
+            endDrawer()
+            if let action { Task { @MainActor in action() } }
+        }
+        // Already shut (a second tap while it closes): gone at once, never left over the bar.
+        guard menuExpanded else { return finish() }
+        withAnimation(theme.motion.resolve(.easeIn(duration: 0.1))) { menuContent = false }
+        withAnimation(theme.motion.resolve(.easeOut(duration: 0.2).delay(0.06))) { chrome.drawerChrome = 1 }
+        withAnimation(theme.motion.resolve(.spring(response: 0.3, dampingFraction: 0.92))) { menuExpanded = false } completion: {
+            // A drawer reopened before this one finished closing keeps its state.
+            if !menuExpanded { finish() } else if let action { action() }
+        }
+    }
+
+    /// The drawer is gone at once and the chip is the strip's again.
+    private func endDrawer() {
+        guard drawerChip != nil else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            drawerChip = nil
+            menuExpanded = false
+            menuContent = false
+            chrome.drawerOpen = false
+            chrome.drawerChrome = 1
+            chrome.menuOpen = false
+        }
+    }
+
     // MARK: Tab grid
 
     /// Prepares the grid when it is about to appear from the page.
@@ -1126,22 +1224,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private func syncQuickPreviews(_ plan: QuickPreviewPlan) {
-        let page = plan.layout.page, card = plan.layout.card
+        let page = plan.layout.page
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
-            // The page at its full size scaled into the card, as the swipe's neighbours draw it. The
-            // scale is fixed here, not read from a `GeometryReader` (`ScaledContent`): drawn off
-            // screen that way, agent and terminal stills came out one flat colour (fleet run
-            // dc5753fe, 2026-12-03).
-            let scale = page.width > 0 ? card.width / page.width : 1
-            return AnyView(source.card(for: tab)
+            // The page at its full size, as the swipe's neighbours draw it; the still scales it into
+            // the card (`TabsKitStill`), so nothing in it is laid out at the card's size.
+            AnyView(source.card(for: tab)
                 .environment(\.tabsKitCardPageSize, page)
                 .environment(\.tabsKitFrozenPreview, true)
                 .frame(width: page.width, height: page.height, alignment: .top)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: card.width, height: card.height, alignment: .topLeading)
                 .clipped()
             .background(Color(uiColor: .systemBackground))
             .environment(\.colorScheme, scheme)
@@ -1462,22 +1555,15 @@ struct DormantGate<Content: View>: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.dormant && rhs.dormant }
 }
 
-/// A mask showing everything but the grid's bottom bar, as far as the
-/// bar's controls have faded in (`shown`, 0 on the page, 1 on the grid).
-struct BarCutout: View {
-    var bar: CGRect
+/// The live page's mask: all of it on the page; toward the grid (`shown`, 0 on the page, 1 on
+/// the grid) it fades into the top row and the bottom bar (`OverviewLayout.pageAlpha`).
+struct PageEdgeFade: View {
+    var layout: OverviewLayout
     var shown: Double
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-            Rectangle()
-                .frame(width: bar.width, height: bar.height + 16)
-                .offset(x: bar.minX, y: bar.minY - 8)
-                .opacity(min(1, max(0, shown)))
-                .blendMode(.destinationOut)
-        }
-        .compositingGroup()
+        LinearGradient(stops: layout.pageFadeStops(shown: shown).map { Gradient.Stop(color: .black.opacity($0.alpha), location: $0.location) },
+                       startPoint: .top, endPoint: .bottom)
     }
 }
 #endif
