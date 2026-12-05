@@ -1096,11 +1096,14 @@ for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dis
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
-# By default (no NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1) a tip whose tree is still building is never requested:
-# NIGHTLY 46565402781 (578ae30c) was, and failed its bundle step 20 min before the tree published.
-BUILDING= request --tree-ready "$pending"
+# NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=0 turns the early request off: a tip whose tree is still building is not
+# requested.
+BUILDING=0 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && ! dispatched "$pending" && grep -q "before its tree is published" < <(printf '%s\n' "$out") \
-  || fail "by default a building tree must not be requested:" "$out" "$(cat "$TMP/gh.log")"
+  || fail "NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=0 must not request a building tree:" "$out" "$(cat "$TMP/gh.log")"
+# On by default (unset or empty): the bundle step falls back to a contract-proven published tree.
+BUILDING= request --tree-ready "$pending"
+[[ "$status" == 0 ]] && dispatched "$pending" || fail "by default the building tip must be requested:" "$out" "$(cat "$TMP/gh.log")"
 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && dispatched "$pending" || fail "the building tip with the line and an active run must be requested:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "its cmux-tui tree is building" < <(printf '%s\n' "$out") || fail "the request must say the tree is building:" "$out"
