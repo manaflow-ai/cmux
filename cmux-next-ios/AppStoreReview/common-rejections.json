@@ -22,10 +22,10 @@
       "guideline": "2.1",
       "title": "Reviewer cannot sign in: no demo account or sign-in steps in the review notes",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/truongduy2611/app-store-preflight-skills", "https://github.com/jaywcjlove/app-rejection-fixes"],
-      "app_status": "review-notes-asc-internal.txt gives a demo account ({{DEMO_ACCOUNT_EMAIL}}, filled at upload) and a path that needs no Mac.",
+      "app_status": "review-notes-asc.txt and review-notes-asc-internal.txt give a demo account ({{DEMO_ACCOUNT_EMAIL}}, filled at upload) and a path that needs no Mac. The app gives the demo by address, so a reviewer who deletes the account gets it back by signing in again; before a submission, asc_review_package.py preflight checks that App Store Connect names that address and that production sign-in sends it a code.",
       "status": "gated",
       "new_detector": true,
-      "detectors": ["lint:review-notes.sign-in", "uitest:testSignedInReviewerReachesHomeWithoutAMac", "uitest:testOnboardingHasAWayForwardWithoutAMac"]
+      "detectors": ["lint:review-notes.sign-in", "uitest:testSignedInReviewerReachesHomeWithoutAMac", "uitest:testOnboardingHasAWayForwardWithoutAMac", "workflow:asc_review_package.py --app \"$ASC_APP_ID\" preflight"]
     },
     {
       "id": "crash-or-dead-control",
@@ -361,6 +361,26 @@
       "app_status": "Cloud Chief works without a Mac; rejected once for needing a Mac (rejection-history.json).",
       "status": "gated",
       "detectors": ["uitest:testSignedInReviewerReachesHomeWithoutAMac", "uitest:testOnboardingHasAWayForwardWithoutAMac"]
+    },
+    {
+      "id": "remote-desktop-client",
+      "guideline": "4.2.7",
+      "title": "Remote desktop or thin client: a mirror of specific software reached off the LAN, or a thin client for a cloud service",
+      "sources": ["https://developer.apple.com/app-store/review/guidelines/#minimum-functionality"],
+      "app_status": "cmux for iPhone is a client for cmux on the user's own Macs (same cmux account): it draws terminals, workspaces and agent chats from the Mac's data, and only a browser or simulator tab shows the Mac's rendering, as video. It reaches the Mac directly or through a relay that forwards encrypted traffic, so a reviewer who reads it as a mirror of specific software could apply 4.2.7(a)'s LAN rule. The review notes answer that, and Screen Sharing (the Mac's whole screen) stays out of Release builds.",
+      "status": "gated",
+      "new_detector": true,
+      "detectors": ["lint:review-notes.remote-desktop", "lint:appstore.screen-sharing-hidden"]
+    },
+    {
+      "id": "age-rating",
+      "guideline": "2.3.6",
+      "title": "Age rating answers that understate the app, such as a web browser with unrestricted access answered no",
+      "sources": ["https://developer.apple.com/app-store/review/guidelines/#accurate-metadata"],
+      "app_status": "The browser tab opens any website, and App Store Connect answers unrestrictedWebAccess yes. The answers are recorded in age-rating.json; before a submission asc_review_package.py preflight compares them with App Store Connect.",
+      "status": "gated",
+      "new_detector": true,
+      "detectors": ["lint:metadata.age-rating", "workflow:asc_review_package.py --app \"$ASC_APP_ID\" preflight"]
     },
     {
       "id": "hidden-features",

@@ -62,13 +62,14 @@ the scripted walk below covers its path.
 
 | Check | Where | Catches |
 | --- | --- | --- |
-| Reviewer path | `cmux-next-ios/UITests/AppReviewGateUITests.swift` (`CmuxMobileAppUITests`, scheme `CmuxMobileApp`, Debug with the mock account, built after `xcodegen generate`), on iPhone, iPad (dark mode, the iPhone app in compatibility mode) and iPhone Duo | sign-in with Sign in with Apple first and every provider signing in, onboarding's way on without a Mac, Home and its tabs, Chief opening and a sent message getting a reply (mock Chief), Delete Account asking first (never confirmed), Scan with the camera denied, the largest text size, and size-class changes |
+| Reviewer path | `cmux-next-ios/UITests/AppReviewGateUITests.swift` (`CmuxMobileAppUITests`, scheme `CmuxMobileApp`, Debug with the mock account, built after `xcodegen generate`), on iPhone, iPad (the iPad Air 11-inch (M3) App Review rejected 1.0.0 on, else a 13-inch one; dark mode, the iPhone app in compatibility mode; it also runs `ReviewerWalkUITests`, every screen with the demo account in light and dark) and iPhone Duo | sign-in with Sign in with Apple first and every provider signing in, onboarding's way on without a Mac, Home and its tabs, Chief opening and a sent message getting a reply (mock Chief), Delete Account asking first (never confirmed), Scan with the camera denied, the largest text size, and size-class changes |
 | Dead-control walk | same file, `walkControls` | a tap that changes nothing (2.1(a), 2026-11-07) on sign-in, onboarding, Home, Settings (top and bottom) and Account; an already-selected option is skipped; sign out, Delete Account and Remove This iPhone are not tapped |
 | Guideline lint | `cmux-next-ios/scripts/app_review_gate.py lint` | the AppStore configuration (bundle `com.cmux.app`), metadata and every URL, account deletion, Sign in with Apple (source, shipping configuration, every entitlements file it can sign with, binary), outside purchase links, the subscription rules (below), purpose strings from `project.yml`, the App Store Connect processing rules (`scripts/cmux-next/check-app-store-rules.py`), privacy manifest, VPN and private APIs, entitlements, extensions, on the source and on the exact IPA |
 | Public-list classes | `app_review_gate.py` `check_ai_and_copy`, `check_metadata` | classes mapped from the public rejection lists (hq `docs/handbook/app-review-rejections.md`): `ai.consent` (5.1.2(i), Chief asks and names Anthropic and OpenAI before the first send), `ugc.report` (1.2, Report a Response), `copy.unfinished` (2.1, "still in progress" in UI copy), `metadata.decoration` and `metadata.competitor-terms` (2.3.7), and the warnings `net.ipv4-only` (2.5.5) and `privacy.pre-prompt` (5.1.1(iv)); the reviewer path asserts the consent question on the first send |
 | Rejection history | `rejection-history.json` | every past rejection keeps a detector |
 | Common rejections | `common-rejections.json` | the rejections public repos catalogue (below), each mapped to a detector that exists or marked follow-up, not applicable or not deterministic, with the reason |
 | App Store Connect | `asc validate --strict` on the AppStore configuration's version, `asc metadata validate` | review state Apple will refuse |
+| Review preflight | `asc_review_package.py preflight` (same job, read-only in App Store Connect) | the demo account App Store Connect names is not the one the app gives the demo to, or production sign-in sends it no code (a run called for a submission only; never while the version is waiting for or in review); App Store Connect's age rating answers differ from `age-rating.json` |
 
 Billing is off in the first App Store version (Aziz, 2026-12-03: "hide everything IAP
 related for now"). `BillingGate.billingEnabled` (`CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift`)
@@ -111,6 +112,9 @@ APP"):
 | `ats.exception` (warning) | 2.5.1 | an App Transport Security exception that needs a written reason |
 | `privacy.policy-in-app` | 5.1.1(i) | no linked source opens the listing's privacy policy URL |
 | `review-notes.sign-in` | 2.1 | a submission lane's notes give no demo account |
+| `review-notes.remote-desktop` | 4.2.7 | a submission lane's notes do not say the app is a client for cmux on the user's own Macs (same cmux account), not a remote desktop or cloud thin client, and how it connects (directly or through a relay) |
+| `appstore.screen-sharing-hidden` | 4.2.7 | Screen Sharing (the Mac's whole screen) not held off in Release builds by `UnfinishedFeature.releaseEnabled` |
+| `metadata.age-rating` | 2.3.6 | a submission lane without `age-rating.json` answering every App Store Connect question, or one answering unrestrictedWebAccess no while the app has a web browser |
 | `metadata.keyword-trademark` | 2.3.7 | keywords that name another company or product |
 | `metadata.iap-claim` (warning) | 2.3.1 | a build that sells nothing whose en-US description says it sells in the app |
 
