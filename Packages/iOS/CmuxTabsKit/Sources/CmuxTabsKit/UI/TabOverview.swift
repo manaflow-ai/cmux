@@ -541,23 +541,23 @@ struct TabOverview<Source: TabsDataSource>: View {
             .padding(.horizontal, 6)
             .glassEffect(.regular.interactive(), in: .capsule)
             .fixedSize()
-            // Leading edge 20 pt in, whatever the group's width at this size.
-            .frame(width: layout.size.width - 40, alignment: .leading)
-            .position(x: layout.size.width / 2, y: y)
+            // Leading edge 20 pt in, whatever the group's width at this size (inside a side inset).
+            .frame(width: layout.bandWidth - 40, alignment: .leading)
+            .position(x: layout.bandMidX, y: y)
             Button { endSelecting() } label: {
                 Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: d, height: d).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
+            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("Done")
             Text(selection.title)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 12).frame(height: 28)
                 .glassEffect(.regular, in: .capsule)
-                .position(x: layout.size.width / 2, y: layout.top + 14)
+                .position(x: layout.bandMidX, y: layout.top + 14)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -576,7 +576,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .contentShape(.circle)
             }
             .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
+            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("More")
             .accessibilityIdentifier("tabs.overview.more")
         }
@@ -609,7 +609,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             // Several kinds: (+) asks which.
             newTabButton
                 .glassEffect(.regular.interactive(), in: .circle)
-                .position(x: 38 + 24, y: bar.midY)
+                .position(x: layout.bandMinX + 38 + 24, y: bar.midY)
                 .accessibilityIdentifier("tabs.overview.new")
             }
 
@@ -620,7 +620,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .padding(.horizontal, 22)
                 .frame(height: theme.metrics.overviewTopControl)
                 .glassEffect(.regular, in: .capsule)
-                .position(x: layout.size.width / 2, y: bar.midY)
+                .position(x: layout.bandMidX, y: bar.midY)
                 // Safari swaps the count at once (no crossfade).
                 .contentTransition(.identity)
                 .transaction { $0.animation = nil }
@@ -634,7 +634,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-            .position(x: layout.size.width - 38 - 24, y: bar.midY)
+            .position(x: layout.bandMaxX - 38 - 24, y: bar.midY)
             .accessibilityLabel("Done")
             .accessibilityIdentifier("tabs.overview.done")
             }

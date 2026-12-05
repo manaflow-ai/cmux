@@ -413,8 +413,20 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
     }
 }
 
+extension View {
+    /// A web page between the screen's side safe-area insets (iPhone Duo's vertical bar): the web
+    /// view is laid out that wide, so the page's controls and text stay clear of the bar, on the
+    /// page background the web view sits on. No change where the insets are 0.
+    func browserPageSideInsets(_ insets: EdgeInsets) -> some View {
+        padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
+            .background(Color(uiColor: .systemBackground))
+    }
+}
+
 /// The live page: the tab's web view, inset under the status bar and the tab
-/// toolbar, reporting finger scrolls to collapse the toolbar.
+/// toolbar, reporting finger scrolls to collapse the toolbar. Its side insets are
+/// the frame's (`browserPageSideInsets`), not the scroll view's.
 struct BrowserPage: UIViewRepresentable {
     let model: BrowserTabModel
     var insets: EdgeInsets
@@ -504,6 +516,9 @@ struct BrowserCard: View {
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
+                // Where the page's web view is: between the side insets.
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
             } else {
                 Image(systemName: "globe")
                     .font(.system(size: 72, weight: .light))

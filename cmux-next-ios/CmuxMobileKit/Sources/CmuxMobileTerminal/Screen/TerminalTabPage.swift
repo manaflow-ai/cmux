@@ -73,7 +73,7 @@ public final class TerminalTabHost {
 /// the composer and its top is clipped under the status bar.
 public struct TerminalTabPage: View {
     let host: TerminalTabHost
-    /// Status bar (top) and toolbar (bottom) over the page.
+    /// Status bar (top) and toolbar (bottom) over the page, and the screen's side insets.
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
@@ -261,7 +261,9 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: TerminalViewController, context: Context) {
-        controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
+        // The side insets too (iPhone Duo's vertical bar): the rows, the grid the phone claims and
+        // the composer keep between them. The hosted controller has no safe area of its own.
+        controller.setEmbeddedInsets(UIEdgeInsets(insets, layoutDirection: context.environment.layoutDirection))
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
