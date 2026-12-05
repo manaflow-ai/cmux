@@ -19,7 +19,7 @@
 # pixel are missing; eval.py OWED). Then the last line names each such target and field, and
 # results.json is still written.
 set -uo pipefail
-targets="rd,webrtc" samples=200 repeats=3 rig="" peer_serve="" ps_port=4181 peer_hold=3600 peer_token_file="" lan="" viewer_of="" peer_token="" input_frame_now=0 ltr=0 prebuilt="" tools_only=0 scene_marker=0
+targets="rd,webrtc" samples=200 repeats=3 rig="" peer_serve="" ps_port=4181 peer_hold=3600 peer_token_file="" lan="" viewer_of="" peer_token="" input_frame_now=0 ltr=0 prebuilt="" tools_only=0 scene_marker=0 vdisplay_hz=""
 presented_observer=0 presented_pid="" presented_window="" presented_marker_origin="" presented_cell_size="" presented_input_point="" presented_display=main presented_timeout_ms=1000 presented_seed=1
 ocr_host_crop="" ocr_viewer_crop="" ocr_calibration=""
 video_path="" video_sha=""
@@ -73,6 +73,9 @@ for arg in "$@"; do
     granted-args=*) granted_args="${arg#granted-args=}" ;;
     # tools-only=1: build the rd tools for prebuilt= into artifacts/screen-stream-eval/tools.tar.gz, and stop.
     tools-only=*) tools_only="${arg#tools-only=}" ;;
+    # vdisplay=HZ: measure on a virtual main display ticking at HZ (scripts/ci/frame-pacing/vdisplay.m, as
+    # webviews-bench-120hz.sh), so the gate's Screen stage reads a 120 Hz screen on a fleet Mac whose own is 60 Hz.
+    vdisplay=*) vdisplay_hz="${arg#vdisplay=}" ;;
     # Apple always requires a fresh source marker. Other displayed viewers may
     # opt into the same source layout; legacy decode probes keep their layout.
     scene-marker=*) scene_marker="${arg#scene-marker=}" ;;
@@ -170,6 +173,7 @@ if [[ "$presented_observer" == 1 ]]; then
     exit 2
   }
 fi
+[[ "$vdisplay_hz" =~ ^([1-9][0-9]*)?$ ]] || { echo "screen-stream-eval.sh: vdisplay= is a refresh rate in Hz" >&2; exit 2; }
 [[ "$repeats" =~ ^[1-9][0-9]*$ ]] || { echo "screen-stream-eval.sh: repeats= is a number from 1" >&2; exit 2; }
 ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 for value in "$lan" "$viewer_of"; do
@@ -613,6 +617,31 @@ fi
 if ! granted "$grants"; then
   finish "the step's processes lack Screen Recording or Accessibility on this worker ($grants)"
   exit 3
+fi
+# vdisplay=HZ: the virtual main display, held by the process that measures (inside the launcher app when that
+# runs), ended by cleanup. A helper that does not compile or never reports leaves the real display, and says so;
+# the Screen stage names the Hz the marker read either way (results.json parts.refresh_hz).
+if [[ -n "$vdisplay_hz" ]]; then
+  vd="$work/vdisplay"
+  mkdir -p "$vd/VDisplay.app/Contents/MacOS"
+  if xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
+      "$root/scripts/ci/frame-pacing/vdisplay.m" -o "$vd/VDisplay.app/Contents/MacOS/VDisplay" 2> "$vd/clang.err"; then
+    cp "$root/scripts/ci/frame-pacing/VDisplay-Info.plist" "$vd/VDisplay.app/Contents/Info.plist"
+    codesign -s - --force "$vd/VDisplay.app" 2>/dev/null || true
+    "$vd/VDisplay.app/Contents/MacOS/VDisplay" "$vdisplay_hz" 7200 main 1920x1200 > "$vd/out" 2> "$vd/err" &
+    vd_pid=$!
+    pids+=("$vd_pid")
+    for _ in $(seq 20); do
+      grep -q '^ready\|^error' "$vd/out" 2>/dev/null && break
+      kill -0 "$vd_pid" 2>/dev/null || break
+      sleep 1  # bounded wait for the helper's own ready line
+    done
+    vd_line=$(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo "never reported: $(tail -c 200 "$vd/err" 2>/dev/null)")
+  else
+    vd_line="did not compile: $(tail -c 200 "$vd/clang.err" 2>/dev/null)"
+  fi
+  echo "SCREEN-STREAM-EVAL-VDISPLAY $vdisplay_hz Hz: $vd_line"
+  run=$(python3 -I -c 'import json, sys; r = json.loads(sys.argv[1]); r["vdisplay"] = sys.argv[2]; print(json.dumps(r))' "$run" "$vdisplay_hz Hz: $vd_line")
 fi
 # granted-step=: that step's own run in place of the targets, inside this process's grants.
 if [[ -n "$granted_step" ]]; then
