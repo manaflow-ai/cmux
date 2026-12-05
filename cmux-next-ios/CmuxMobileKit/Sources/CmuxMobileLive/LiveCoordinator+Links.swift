@@ -127,12 +127,18 @@ extension LiveCoordinator {
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.acpmux.onWatchEvent = { [weak session] event in
+        session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
             session.feed.handle(event, sessions: session.acpmux.sessions)
             // The rows are mapped once a display frame, however many watch events the frame
             // brought (each event mapped every chat on the main actor).
             session.schedulePendingSync()
+            // The agents channel answered: what failed on an earlier one is over, however the
+            // channel came back (I62: a reopened channel was ready while the old error still showed).
+            if case .sessionsLoaded = event, session.acpmux.isReady, session.chatsError != nil {
+                session.chatsError = nil
+                self?.phaseChanged(session)
+            }
         }
         session.creation.capabilities = { [weak self] mac in self?.store.macCapabilities[mac] }
         observe(session)
@@ -305,9 +311,12 @@ extension LiveCoordinator {
         }
         // Streamed browser tabs that dropped open again on the focused Mac's link.
         StreamedBrowserDirectory.shared.linkChanged(macID: session.macID)
-        // The Mac app's own Feed requests, for as long as this link lives (#33818).
-        let needsYou = session.needsYou
-        Task { await needsYou.read(on: link, macID: macID) }
+        // The Mac app's own Feed requests, for as long as this link lives (#33818). Asked only
+        // while the Feed shows (FeedGate): they show nowhere else.
+        if feedEnabled {
+            let needsYou = session.needsYou
+            Task { await needsYou.read(on: link, macID: macID) }
+        }
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }
@@ -321,6 +330,8 @@ extension LiveCoordinator {
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
     private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
+        // This link binds its own channel: a recovery left from the last one stops.
+        session.agentsKeeper.stop()
         do {
             let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
@@ -731,9 +742,51 @@ extension LiveCoordinator {
     /// sentence and whether asking again helps); nil derives it from `state`.
     private func setPairing(_ state: LinkPairing.State, for session: MacSession, access: MacAccess? = nil) {
         session.pairingState = state
-        if session === focused, pairingState != state { pairingState = state }
+        if session === focused { publishPairing() }
         let access = access ?? MacAccess(state)
         if macAccess[session.macID] != access { macAccess[session.macID] = access }
+    }
+
+    /// Whether the shell may tell the person about `session`'s pairing (its "Approve this iPhone on
+    /// …" banner, a refusal): only for the Mac they are using. That is the Mac they picked, the one
+    /// screen they have open, or their only Mac. The focus also falls to the first online Mac when
+    /// the picked one drops off for a moment (``LinkMachine/target(in:remembered:current:)``), and
+    /// a Mac reached that way asks nobody unprompted (2026-12-03: "Approve this iPhone on
+    /// Abdulaziz's MacBook Pro (2)" while Aziz worked on his other Mac). Its own screens (Connect
+    /// your Mac, its workspaces) still say where it stands.
+    func asksPerson(about session: MacSession) -> Bool {
+        Self.asksPerson(about: session.macID, showing: showingMacs, team: store.activeTeam)
+    }
+
+    /// ``asksPerson(about:)`` for Mac `macID`, the screens' `showing` Macs (nil: every Mac) and the
+    /// active team.
+    nonisolated static func asksPerson(about macID: String, showing: Set<String>?, team: Team?) -> Bool {
+        if let showing, showing == [macID] { return true }
+        guard let team else { return false }
+        if let picked = team.pickedMacID { return picked == macID }
+        return team.macs.count == 1 && team.macs.first?.id == macID
+    }
+
+    /// The shell's pairing state: the focused Mac's, quiet (``LinkPairing/State/idle``) for a Mac
+    /// the person is not using (``asksPerson(about:)``).
+    func publishPairing() {
+        var state = focused.pairingState
+        switch state {
+        case .idle, .paired: break
+        default: if !asksPerson(about: focused) { state = .idle }
+        }
+        if pairingState != state { pairingState = state }
+    }
+
+    /// The person opened `macIDs` (one Mac's screens): a Mac whose last ask lapsed with nobody
+    /// answering, or that is not ready yet, is asked again now, on its current link, rather than on
+    /// a timer. A Mac that refused this iPhone waits for the person (Retry).
+    func askAgainOnOpen(_ macIDs: Set<String>?) {
+        publishPairing()
+        guard let macIDs, macIDs.count == 1, let macID = macIDs.first, let session = sessions[macID],
+              session.pairingGate != nil, case .failed = session.pairingState else { return }
+        log.info("pairing: the person opened a Mac whose ask lapsed; asking again")
+        retry(macID: macID)
     }
 
     /// Proves this phone's keys on `auth`, starting at once off the main actor
@@ -1180,9 +1233,12 @@ extension LiveCoordinator {
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
         StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        StreamedBrowserDirectory.shared.listed(macID: macID, browserTabs: tree.workspaces.flatMap { workspace in
-            workspace.tabs.filter { $0.kind == .browser }.map { (id: $0.id, url: $0.url) }
-        })
+        let browserTabs = tree.workspaces.flatMap { $0.tabs.filter { $0.kind == .browser } }
+        // Each tab's `tab_` resource id: a tab the Mac restored after a restart (a new
+        // surface id) is the same tab, never a new one to place again.
+        StreamedBrowserDirectory.shared.listed(
+            macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
+            resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         scheduleSnapshotSave()
         // History items name their workspace and tab once the tree places their session.
@@ -1198,7 +1254,9 @@ extension LiveCoordinator {
             guard let self, !stopped else { return }
             feedSavePending = false
             // Encoded and written off the main thread (a save per change dropped frames while scrolling).
-            archive.saveInBackground(feedStore.items)
+            // The Feed's newest, at any depth (`newestRows`: the window's top rows, or the head while
+            // the reader is deep in history), as the archive always kept.
+            archive.saveInBackground(feedStore.newestRows)
         }
     }
 

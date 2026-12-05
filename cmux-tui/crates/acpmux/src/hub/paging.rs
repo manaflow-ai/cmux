@@ -59,6 +59,7 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // (`silent_turn.rs`).
     "turn_silent",
     "turn_heard",
+    "turn_alive",
     // A bounded tool-call loop started or made progress (`loop_detector.rs`).
     "loop_detected",
     "loop_cleared",

@@ -28,9 +28,12 @@ fn enrollment_is_off_unless_the_owner_sets_it() {
     ] {
         assert!(!Enrollment::from_doc(&doc).enabled, "{doc}");
     }
-    let on = Enrollment::from_doc(&json!({"cloud.autoCloudEnroll": true}));
+    let on = Enrollment::from_doc(&json!({"labs.autoCloud": true, "cloud.autoCloudEnroll": true}));
     assert_eq!(on, Enrollment { enabled: true, ..Enrollment::default() });
-    let full = Enrollment::from_doc(&json!({"cloud": {"autoCloudEnroll": {
+    // The labs.autoCloud flag off (the default): nothing is enrolled.
+    let gated = Enrollment::from_doc(&json!({"cloud.autoCloudEnroll": true}));
+    assert!(!gated.enabled, "labs.autoCloud off");
+    let full = Enrollment::from_doc(&json!({"labs.autoCloud": true, "cloud": {"autoCloudEnroll": {
         "enabled": true, "teams": ["team_a"], "agents": ["claude"],
         "hours": {"from": 20, "to": 8}, "idleSecs": 120}}}));
     assert_eq!(full.policy.teams, vec!["team_a"]);

@@ -1,3 +1,4 @@
+import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
@@ -231,7 +232,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { fetchScrollAnchor, postScrollAnchor } from "./scrollAnchorHost";
+import { openingAnchor, postScrollAnchor } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
@@ -735,6 +736,8 @@ export function paneSnapshotEffect({
           "nextBookmarkedPrompt",
           // Search Files… (palette; no default key, Cmd-P is native Go to): opens the composer file search.
           "searchFiles",
+          // Show Verbose Transcript (palette): the chat on screen goes to Verbose and back (chatDetailChoice.ts).
+          "toggleVerboseTranscript",
         ].includes(name)
       ) {
         window.dispatchEvent(new CustomEvent(`cmux-acpmux-${name}`));
@@ -1241,6 +1244,9 @@ export function paneSnapshotEffect({
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
         wake?: unknown;
+        /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
+        /// host round trip (scrollAnchorHost.ts `openingAnchor`).
+        place?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
         pastTurns?: unknown;
@@ -1403,7 +1409,7 @@ export function paneSnapshotEffect({
           ? { sessionId: host.sessionId, ...woken }
           : woken === null
             ? undefined
-            : await fetchScrollAnchor(host.sessionId);
+            : await openingAnchor(host.sessionId, host.place);
         if (cancelled) return;
         setScrollAnchor(anchor);
       }
@@ -3174,6 +3180,8 @@ export function paneSnapshotEffect({
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
+        // A browser with no device signs in (BrowserSignIn.tsx) instead of reading a refusal.
+        noteBrowserChatRefusal(refusal);
         if (requestedSession && refusal) {
           stopHostTail?.();
           stopHostTail = undefined;
@@ -3309,6 +3317,11 @@ export function paneSnapshotEffect({
   };
   for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
+  // A browser that just signed in connects now, not at the retry loop's next tick.
+  const unwatchSignIn = subscribeBrowserSignIn(() => {
+    if (cancelled || directClient.current || browserSignInNeeded() !== undefined) return;
+    retryHost.current?.();
+  });
   // A send held for the link asks now, also in a pane resting out of sight (`restUntilShown`).
   const unsubscribeHeldSends = sendsHeldForHost.subscribe(() => {
     if (!sendsHeldForHost.get() || cancelled || connecting || !stopped || directClient.current) return;
@@ -3328,6 +3341,7 @@ export function paneSnapshotEffect({
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
+    unwatchSignIn();
     unsubscribeHeldSends();
     window.removeEventListener(NEW_TAB_CLOSE_EVENT, discardUnsent);
     harnessSwitch.disconnect();

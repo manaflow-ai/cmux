@@ -17,6 +17,12 @@ use crate::program_resume::report::{Verdict, evaluate};
 use crate::program_resume::{EXIT_GRACE_MS, PendingReports};
 use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 
+// The offer to turn on an agent CLI's hooks rides on the command start this module reads.
+#[path = "agent_resume_offer.rs"]
+mod agent_resume_offer;
+pub use agent_resume_offer::AgentResumeMatcher;
+pub(crate) use agent_resume_offer::{offers_enabled as agent_resume_offers_enabled, program_word};
+
 /// What the Mux keeps in memory for OSC 7577.
 #[derive(Default)]
 pub(crate) struct ProgramResumeState {
@@ -165,6 +171,9 @@ impl Mux {
         let Some(identity) = surface.terminal_host_identity() else { return };
         let terminal_id = identity.terminal_id;
         self.step_resume_watch(&terminal_id, &pending);
+        if let Some(program) = pending.started_program.as_deref() {
+            self.offer_agent_resume(surface, program);
+        }
         if pending.bodies.is_empty() && !pending.prompt_started {
             return;
         }

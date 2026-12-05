@@ -44,4 +44,7 @@ struct ScreenFrameInput {
     /// The panes the held change resizes and waits for (``commitSurfaces``), at most
     /// `ScreenContentView.commitBound` ticks.
     var commitAwaited: Set<PaneID> = []
+    /// The panes the held snap resized (``holdsSnapForContent``): notified via `notifyPaneMotionSettled()`
+    /// when `presentHeldSnap()` commits so in-tree Chromium pages flush their geometry immediately.
+    var snapResizedPanes: Set<PaneID> = []
 }
