@@ -114,6 +114,10 @@ struct KeyRowScrollEdges: ViewModifier {
     /// How far the row is scrolled past each edge, up to the band (`KeyRowFade.tracked`).
     @State private var edges = Edges()
     @State private var position = ScrollPosition()
+    #if DEBUG
+    /// The raw distances the edges follow, for `-cmux-mobile-keybar-offset past-N|end-N`.
+    @State private var debugDistances = Edges()
+    #endif
 
     struct Edges: Equatable {
         var leading: CGFloat = 0
@@ -122,14 +126,29 @@ struct KeyRowScrollEdges: ViewModifier {
 
     func body(content: Content) -> some View {
         let fade = KeyRowFade()
+        #if DEBUG
+        // UI tests: neither edge drawn, the unfaded reference a capture's fade is read against.
+        let hidden = KeyRowDebug.edgesHidden
+        #else
+        let hidden = false
+        #endif
         content
             .scrollPosition($position)
             #if DEBUG
             // UI tests and captures: the row starts scrolled (`-cmux-mobile-keybar-offset`).
             .task {
-                guard let offset = KeyRowDebug.initialOffset else { return }
+                guard let start = KeyRowDebug.start else { return }
                 try? await Task.sleep(for: .seconds(1))
-                if offset.isInfinite { position.scrollTo(edge: .trailing) } else { position.scrollTo(x: offset) }
+                await scroll(to: start)
+            }
+            .onScrollGeometryChange(for: Edges.self) { geometry in
+                Edges(leading: geometry.contentOffset.x,
+                      trailing: fade.trailingDistance(contentWidth: geometry.contentSize.width,
+                                                      containerWidth: geometry.containerSize.width,
+                                                      offset: geometry.contentOffset.x,
+                                                      margins: geometry.contentInsets.leading + geometry.contentInsets.trailing))
+            } action: { _, new in
+                debugDistances = new
             }
             #endif
             .onScrollGeometryChange(for: Edges.self) { [trailingFade] geometry in
@@ -144,18 +163,48 @@ struct KeyRowScrollEdges: ViewModifier {
                 if new != edges { edges = new }
             }
             .scrollEdgeEffectStyle(.soft, for: .trailing)
-            .scrollEdgeEffectHidden(true, for: .leading)
+            .scrollEdgeEffectHidden(true, for: hidden ? .horizontal : .leading)
             .overlay(alignment: .leading) {
-                KeyRowEdgeFade(edge: .leading, alpha: fade.leadingEdgeAlpha(scrolled: edges.leading),
+                KeyRowEdgeFade(edge: .leading, alpha: hidden ? 1 : fade.leadingEdgeAlpha(scrolled: edges.leading),
                                background: background, height: keyHeight)
             }
             .overlay(alignment: .trailing) {
                 if trailingFade {
-                    KeyRowEdgeFade(edge: .trailing, alpha: fade.leadingEdgeAlpha(scrolled: edges.trailing),
+                    KeyRowEdgeFade(edge: .trailing, alpha: hidden ? 1 : fade.leadingEdgeAlpha(scrolled: edges.trailing),
                                    background: background, height: keyHeight)
                 }
             }
     }
+
+    #if DEBUG
+    /// Scrolls to a UI test's start. `past-N` and `end-N` are read back from the geometry and
+    /// corrected: `scrollTo(x:)` counts from rest, the edges from the content's origin and end.
+    @MainActor
+    private func scroll(to start: KeyRowDebug.Start) async {
+        switch start {
+        case let .offset(x):
+            position.scrollTo(x: x)
+        case .end:
+            position.scrollTo(edge: .trailing)
+        case let .pastLeading(points), let .pastTrailing(points):
+            let leading = if case .pastLeading = start { true } else { false }
+            if !leading {
+                // From the end, where the geometry has been read.
+                position.scrollTo(edge: .trailing)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            // A first guess: rest plus the points, or the end less them.
+            var x = leading ? points : max(0, debugDistances.trailing + debugDistances.leading - points)
+            for _ in 0..<4 {
+                position.scrollTo(x: x)
+                try? await Task.sleep(for: .milliseconds(300))
+                let error = points - (leading ? debugDistances.leading : debugDistances.trailing)
+                if abs(error) < 0.1 { break }
+                x += leading ? error : -error
+            }
+        }
+    }
+    #endif
 }
 
 public extension View {
@@ -194,16 +243,37 @@ struct KeyRowEdgeFade: View {
 #endif
 
 #if DEBUG
-/// `-cmux-mobile-keybar-offset POINTS` (or `end`): where a key row starts scrolled, for UI
-/// tests and captures of the terminal's and the browser's rows.
+/// UI tests and captures of the terminal's and the browser's key rows:
+///
+/// - `-cmux-mobile-keybar-offset POINTS`: the row starts scrolled `POINTS` from rest
+///   (`ScrollPosition.scrollTo(x:)`); `end`: at its end.
+/// - `past-N` and `end-N`: `N` points of keys past the leading edge, or past the trailing edge,
+///   mirror images of each other (`past-12` and `end-12` fade the two edges alike).
+/// - `-cmux-mobile-keybar-edges hidden`: neither edge drawn (no fade, no system edge), the
+///   unfaded reference a capture's fade is read against.
 public enum KeyRowDebug {
-    public static let initialOffset: CGFloat? = parse(ProcessInfo.processInfo.arguments)
+    public enum Start: Equatable, Sendable {
+        case offset(CGFloat)
+        case end
+        case pastLeading(CGFloat)
+        case pastTrailing(CGFloat)
+    }
 
-    public static func parse(_ arguments: [String]) -> CGFloat? {
+    public static let start: Start? = parse(ProcessInfo.processInfo.arguments)
+    public static let edgesHidden: Bool = hidesEdges(ProcessInfo.processInfo.arguments)
+
+    public static func parse(_ arguments: [String]) -> Start? {
         guard let index = arguments.firstIndex(of: "-cmux-mobile-keybar-offset"), index + 1 < arguments.count else { return nil }
         let value = arguments[index + 1]
-        if value == "end" { return .infinity }
-        return Double(value).map { CGFloat($0) }
+        if value == "end" { return .end }
+        if value.hasPrefix("past-") { return Double(value.dropFirst(5)).map { Start.pastLeading(CGFloat($0)) } }
+        if value.hasPrefix("end-") { return Double(value.dropFirst(4)).map { Start.pastTrailing(CGFloat($0)) } }
+        return Double(value).map { Start.offset(CGFloat($0)) }
+    }
+
+    public static func hidesEdges(_ arguments: [String]) -> Bool {
+        guard let index = arguments.firstIndex(of: "-cmux-mobile-keybar-edges"), index + 1 < arguments.count else { return false }
+        return arguments[index + 1] == "hidden"
     }
 }
 #endif
