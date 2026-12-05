@@ -722,7 +722,6 @@ final class CloudService {
                        folder: String? = nil, request: CloudMachineRequest = CloudMachineRequest(),
                        onAppServerSent: (@MainActor @Sendable (String, CloudCreateRoute) async throws -> Void)? = nil,
                        proceed: () throws -> Void = {}) async throws -> CloudMachineSession {
-        if Self.cloudV1Off { throw ActionFailure(message: MiscHandlerStrings.cloud) } // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
         guard auth.isSignedIn else { throw ActionFailure(message: CloudStrings.signInFirst) }
         var name = name ?? request.name
@@ -812,13 +811,19 @@ final class CloudService {
         changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("paused machine \(machineID, privacy: .public)")
     }
 
-    /// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). No v1 machine is made or woken from this app: every create
-    /// (New Cloud Machine, `cloud.startChat`, Move to Cloud, a Chief's computer, Start Cloud Session, the CLI and MCP
-    /// actions) goes through ``createMachine`` and every wake through ``resumeMachine``.
-    static let cloudV1Off = true
+    /// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). A chat no longer makes or wakes a v1 machine: `cloud.startChat`,
+    /// Move to Cloud, Start Cloud Session and the typing prewarm ask ``refuseV1Chat(off:)`` first. A machine that is
+    /// no chat's (New Cloud Machine, a Chief's computer, the Cloud Claude login's machine, Resume Machine) still
+    /// goes through ``createMachine`` and ``resumeMachine``: Cloud v2 has no counterpart for those yet.
+    /// Off in a test process, as the Rust guards are under `cfg(test)`, so the tests of the kept code still run it.
+    nonisolated static let cloudV1Off = !TestProcess.isCurrent
+
+    /// Throws when a chat asks for a v1 machine while v1 is off.
+    static func refuseV1Chat(off: Bool = cloudV1Off) throws {
+        if off { throw ActionFailure(message: MiscHandlerStrings.cloud) }
+    }
 
     func resumeMachine(_ machineID: String, origin: AppsRunRequest.Origin = .user) async throws {
-        if Self.cloudV1Off { throw ActionFailure(message: MiscHandlerStrings.cloud) } // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         try await changes.run(.starting, machineID: machineID, origin: origin, of: { machines.session(machineID) },
                               onRollback: { [weak self] id in self?.machines.session(machineID)?.mutationFailed(id) }) {
             try await CloudMachinePower.run("cloud.machine.start", machine: machineID, origin: origin, ops: appOps)
