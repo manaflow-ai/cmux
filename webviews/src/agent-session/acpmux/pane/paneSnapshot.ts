@@ -31,6 +31,7 @@ import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
@@ -1715,10 +1716,11 @@ export function paneSnapshotEffect({
       });
       connectedAt = Date.now();
       // A mock session is not one the host can reopen.
-      const persistSession = (sessionId?: string) =>
-        sessionId && !mock
-          ? callNative("chat.persistSession", { sessionId }).catch(() => undefined)
-          : Promise.resolve();
+      const persistSession = (sessionId?: string) => {
+        if (!sessionId || mock) return Promise.resolve();
+        markDocumentBecameChat();
+        return callNative("chat.persistSession", { sessionId }).catch(() => undefined);
+      };
       // A chat this client adopts later (live-chat choice, adopt retried after Trust).
       client.onAdopted = (sessionId) => void persistSession(sessionId);
       /// Opens a chat this one made in its own tab (`chat.openTab`); false when the host opens none.
