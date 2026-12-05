@@ -1,6 +1,6 @@
 {
  "v": 1,
- "description": "The focus read view's rules, from a line-by-line transliteration of the CmuxNextFocus Swift before the move (TypeAheadWait.survives; FocusState+TypingTab awaitableContent, awaitsOtherTab, terminalTab; FocusState.Resolved browserTab, isDevTools, mayQueueTyping; FocusTopology.removing(pane:) and removing(pane:carrying:), the closure as `carried` by tab id; FocusEvent isPersonsOwn, choosesFocusAsPerson, choosesFocusInMenuPick, changesView; FocusEvent.Responder.debugName; FocusMachine.reapplyingOnWaitChange's guard). Random cases (seed 57806). JSON shapes are the app's Codable shapes. Rules: cmux-tui/crates/cmux-focus-core/src/state_rules.rs. Replayed by cmux-focus-core/tests/state_rules.rs and cmux-layout-reducer-ffi/tests/focus_state_rules.rs (the `focus_state_*` ops).",
+ "description": "The focus read view's rules, from a line-by-line transliteration of the CmuxNextFocus Swift before the move (TypeAheadWait.survives; FocusState+TypingTab awaitableContent, awaitsOtherTab, terminalTab; FocusState.Resolved browserTab, isDevTools, mayQueueTyping; FocusTopology.removing(pane:) and removing(pane:carrying:), the closure as `carried` by tab id; FocusEvent isPersonsOwn, choosesFocusAsPerson, choosesFocusInMenuPick, changesView; FocusEvent.Responder.debugName; FocusMachine.reapplyingOnWaitChange's guard). Random cases (seed 57806). JSON shapes are the app's Codable shapes. Rules: cmux-tui/crates/cmux-focus-core/src/state_rules.rs. Replayed by cmux-focus-core/tests/state_rules.rs and cmux-layout-reducer-ffi/tests/focus_state_rules.rs (the `focus_state_*` ops). The removing-hidden-* cases are written by hand: the panes a zoom hides, per screen (`hidden`; close-focus.md, Rules, \"Zoom:\"), are carried without the removed pane, a hidden one or a shown one.",
  "cases": [
   {
    "name": "survives-0",
@@ -10730,6 +10730,414 @@
       [],
       []
      ]
+    }
+   }
+  },
+  {
+   "name": "removing-hidden-0",
+   "op": "focus_state_removing_pane",
+   "request": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w",
+     "hidden": [
+      [
+       "a",
+       "b"
+      ]
+     ]
+    },
+    "pane": "a"
+   },
+   "expect": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w",
+     "hidden": [
+      [
+       "b"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "removing-hidden-1",
+   "op": "focus_state_removing_pane",
+   "request": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w",
+     "hidden": [
+      [
+       "a",
+       "b"
+      ]
+     ]
+    },
+    "pane": "x"
+   },
+   "expect": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      []
+     ],
+     "workspace": "w",
+     "hidden": [
+      [
+       "a",
+       "b"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "removing-hidden-2",
+   "op": "focus_state_removing_pane",
+   "request": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w",
+     "hidden": [
+      [
+       "a"
+      ],
+      [
+       "y",
+       "z"
+      ]
+     ]
+    },
+    "pane": "a"
+   },
+   "expect": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w",
+     "hidden": [
+      [],
+      [
+       "y",
+       "z"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "removing-hidden-3",
+   "op": "focus_state_removing_pane",
+   "request": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w",
+     "hidden": [
+      [],
+      [
+       "y"
+      ]
+     ]
+    },
+    "pane": "y"
+   },
+   "expect": {
+    "topology": {
+     "panes": [
+      {
+       "id": "c",
+       "tabs": [
+        {
+         "id": "c-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "c-t"
+      },
+      {
+       "id": "x",
+       "tabs": [
+        {
+         "id": "x-t",
+         "kind": "terminal"
+        }
+       ],
+       "selected": "x-t"
+      }
+     ],
+     "screens": [
+      [
+       {
+        "id": "col-c",
+        "panes": [
+         "c"
+        ]
+       }
+      ],
+      [
+       {
+        "id": "col-x",
+        "panes": [
+         "x"
+        ]
+       }
+      ]
+     ],
+     "workspace": "w"
     }
    }
   },
