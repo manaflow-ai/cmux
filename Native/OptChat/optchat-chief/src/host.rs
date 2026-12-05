@@ -255,6 +255,8 @@ pub fn turn_preset(
     // The cmux server reads the Chief's attached Cloud computer from its
     // engine.json at each call: `cloud_computer`'s default machine (acpmux
     // `agent_tools::CHIEF_ENGINE_ENV`, passed to the `cmux` server only).
+    // Chief computers are out of scope for now (local chiefs only); revisit
+    // later: the cmux server no longer reads it (cmux-tui mcp/cloud_tools.rs).
     env.insert(
         session_dir::CHIEF_ENGINE_ENV.to_owned(),
         crate::engine::path(home).display().to_string(),

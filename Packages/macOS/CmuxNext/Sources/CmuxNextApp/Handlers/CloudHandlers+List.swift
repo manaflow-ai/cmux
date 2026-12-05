@@ -155,8 +155,8 @@ extension CloudHandlers {
         _ = registry.bindEffect("cloud.computerControl", requires: nil) { invocation in
             store.effect(invocation, knows: { services.machines.session($0) != nil })
         }
-        // `cmux cloud chief-computer`: a Chief of this Mac drives its own computer (ChiefComputerControlClient+Act.swift).
-        _ = registry.bindEffect("cloud.chiefComputer", requires: nil) { ChiefComputerControlClient(send: services.home.hostedChief.brainRoute).actEffect($0) }
+        // `cmux cloud chief-computer`: a Chief of this Mac drives its own computer (ChiefComputerControlClient+Act.swift). Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+        // _ = registry.bindEffect("cloud.chiefComputer", requires: nil) { ChiefComputerControlClient(send: services.home.hostedChief.brainRoute).actEffect($0) }
     }
 
     /// The Chief's ask as a banner, by the agent source's notification rules (desktop, quiet hours,

@@ -25,7 +25,7 @@ extension HomeService {
         let me = homeStore.me?.id ?? homeSource.me.id
         let team = directory.teamMembers
         cloudSource.remember(team.map { Participant(id: $0.id, kind: .human, displayName: $0.name) })
-        let rows = HomeArchivedChiefs(directory.archivedChiefs, me: me).visible(homeStore.rows)
+        let rows = HomeArchivedChiefs(directory.hiddenChiefs(keeping: chiefFollow.cloudAgent), me: me).visible(homeStore.rows)
         return HomeContact.merged(team: team, connections: HomeContact.connections(in: rows, me: me),
                                   agents: HomeContact.agents(in: rows, me: me))
     }
@@ -66,7 +66,7 @@ extension HomeService {
     /// invocation, so concurrent Home actions cannot cross their result ids.
     /// It makes the Chief where ``createChief(named:backend:onThisMac:)`` does.
     func createChiefForAction(named name: String, backend: ChiefBackend, onThisMac: Bool = false) async -> HomeActionChiefResult {
-        if backend.createsOnThisMac || onThisMac {
+        // if backend.createsOnThisMac || onThisMac {  // Every new Chief is made on this Mac, whatever the engine. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
             guard let creator = localChiefCreator() else { return .failure(.offline) }
             do {
                 let made = try await creator.create(name: name, backend: backend)
@@ -77,24 +77,24 @@ extension HomeService {
             } catch {
                 return .failed(error, onThisMac: true)
             }
-        }
-        do {
-            let record = try await cloudChiefCreate(name)
-            if !record.placed { turnOnBrain(of: record.id) }
-            pendingSelection = record.mainConversation.map { ConversationID($0) }
-            return .success(record)
-        } catch {
-            return .failed(error, onThisMac: false)
-        }
+        // }
+        // do {
+            // let record = try await cloudChiefCreate(name)
+            // if !record.placed { turnOnBrain(of: record.id) }
+            // pendingSelection = record.mainConversation.map { ConversationID($0) }
+            // return .success(record)
+        // } catch {
+            // return .failed(error, onThisMac: false)
+        // }
     }
 
-    /// A new Chief's brain starts off: turn it on, or it never answers. Not awaited by the create:
-    /// the Chief exists once `chief.create` answers, and the brain's two requests (up to 60 s each)
-    /// held New Chief's Create greyed with nothing said.
-    private func turnOnBrain(of chief: String) {
-        // task-owner: two bounded HTTP requests; enableBrain logs a failure and ends
-        Task { [hostedChief] in _ = await hostedChief.enableBrain(of: chief) }
-    }
+    // /// A new Chief's brain starts off: turn it on, or it never answers. Not awaited by the create:  // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+    // /// the Chief exists once `chief.create` answers, and the brain's two requests (up to 60 s each)
+    // /// held New Chief's Create greyed with nothing said.
+    // private func turnOnBrain(of chief: String) {
+        // // task-owner: two bounded HTTP requests; enableBrain logs a failure and ends
+        // Task { [hostedChief] in _ = await hostedChief.enableBrain(of: chief) }
+    // }
 
     /// The Chief record behind a conversation row, when the row is a DM
     /// with one of my cloud Chiefs (this Mac's Chiefs are not archived here).
@@ -128,7 +128,7 @@ extension HomeService {
         let store = homeStore
         let source = HomeSidebarSource(
             store: HomePinStore(), inboxes: [homeInbox, homeCloudInbox], account: { [weak self] in self?.pinAccount ?? "local" },
-            rows: { [weak self] in HomeArchivedChiefs(self?.directory.archivedChiefs ?? [], me: store.me?.id).visible(store.rows) },
+            rows: { [weak self] in HomeArchivedChiefs(self.map { $0.directory.hiddenChiefs(keeping: $0.chiefFollow.cloudAgent) } ?? [], me: store.me?.id).visible(store.rows) },
             me: { store.me?.id }, contacts: { [weak self] in self?.contacts() ?? [] },
             chiefAvatars: { [weak self] in self?.chiefFaces ?? [:] },
             defaultChiefAvatar: { .chiefDefault },  // never the default Chief's pick on another Chief's row

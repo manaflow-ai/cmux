@@ -255,11 +255,12 @@ pub(super) trait Backend {
         ))
     }
 
-    /// The Cloud machine attached to the Chief this server runs for (its `engine.json`
-    /// `computer`, `cloud_tools::CHIEF_ENGINE_ENV`): `cloud_computer`'s default machine.
-    fn chief_computer(&self) -> Option<String> {
-        cloud_tools::chief_computer_from_env()
-    }
+    // Chief computers are out of scope for now (local chiefs only); revisit later.
+    // /// The Cloud machine attached to the Chief this server runs for (its `engine.json`
+    // /// `computer`, `cloud_tools::CHIEF_ENGINE_ENV`): `cloud_computer`'s default machine.
+    // fn chief_computer(&self) -> Option<String> {
+    //     cloud_tools::chief_computer_from_env()
+    // }
 
     /// One `cmux customize WORDS…` verb, run by the CLI's own code
     /// (`customize_tools`).

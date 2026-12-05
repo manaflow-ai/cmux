@@ -277,8 +277,9 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// `approval::turn_allowed_tools`: an ask turn still refuses them.
 /// Background tasks stay out because a turn session is temporary.
 /// The `cloud_*` tools reach the user's Cloud machines through the app: list
-/// them, start and follow agent chats there, and use the attached computer's
-/// desktop (`cloud_computer`, refused while the person has taken over). Like
+/// them, start and follow agent chats there, and use a named machine's
+/// desktop (`cloud_computer`, refused while the person has taken over; no
+/// Chief computer for now). Like
 /// the `acpmux_*` tools they are not in `approval::turn_allowed_tools`, so an
 /// ask turn refuses them.
 ///
