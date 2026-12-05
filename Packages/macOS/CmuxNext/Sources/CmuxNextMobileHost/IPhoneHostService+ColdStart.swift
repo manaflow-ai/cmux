@@ -1,6 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextMobile
 import Foundation
+import os
 
 /// The app's daemon on a cold launch, as the iPhone host starts on it and tells the phones (T16, the cold Mac app).
 ///
@@ -10,19 +11,25 @@ import Foundation
 /// the last launch used, a phone's `daemon` channel waits in hostd while the daemon starts (`daemon_ready.rs`),
 /// and the phone shows "Starting cmux on <Mac>…" instead of offline. No window opens and nothing takes focus:
 /// hostd is a child process the app already runs.
-public struct IPhoneHostDaemonColdStart: Equatable, Sendable {
+public nonisolated struct IPhoneHostDaemonColdStart: Equatable, Sendable {
     /// The socket hostd starts on before the daemon answers: the last launch's (`DaemonSocketMemory`); nil once
     /// connected, with none kept (the first launch), or with the endpoint blocked by policy.
     public var socket: String?
     /// What hostd tells a phone that opens a `daemon` channel meanwhile.
     public var readiness: MobileHostDaemonReadiness
+    /// The app is connected to its daemon (a start that gave up is ready for phones, which then get its
+    /// refusal at once, but not connected: hostd's socket is checked once it is).
+    public var connected: Bool
 
     /// - Parameters:
     ///   - firstConnectionPending: The app's daemon has not connected yet in this launch and its startup still
     ///     tries within its deadline (`DaemonStartupState.connecting`), and policy does not block it.
     ///   - expectedSocket: The socket the last launch used (`DaemonService.expectedSocket`).
     ///   - restoringMs: How long the daemon has restored its workspaces, while it reports that it does.
-    public init(firstConnectionPending: Bool = false, expectedSocket: String? = nil, restoringMs: UInt64? = nil) {
+    ///   - connected: The app's daemon connection is up.
+    public init(firstConnectionPending: Bool = false, expectedSocket: String? = nil, restoringMs: UInt64? = nil,
+                connected: Bool = true) {
+        self.connected = connected
         guard firstConnectionPending, let expectedSocket, !expectedSocket.isEmpty else {
             socket = nil
             readiness = .ready
@@ -46,7 +53,7 @@ extension IPhoneHostService {
             for await cold in ObservationStream({ [weak self] in self?.dependencies?.daemonColdStart() ?? IPhoneHostDaemonColdStart() }) {
                 guard let self else { return }
                 await sendDaemonReadiness()
-                if cold.readiness == .ready { await checkHostSocket() }
+                if cold.connected { await checkHostSocket() }
             }
         }
     }
@@ -60,9 +67,10 @@ extension IPhoneHostService {
 
     /// hostd started early on `hostSocket`: once the daemon answers on another socket, start hostd again on it.
     private func checkHostSocket() async {
-        guard let started = hostSocket, let dependencies else { return }
+        guard let started = hostSocket, let dependencies, let actual = try? await dependencies.daemonSocket(),
+              hostSocket == started else { return }
         hostSocket = nil
-        guard let actual = try? await dependencies.daemonSocket(), actual != started, running != nil else { return }
+        guard actual != started, running != nil else { return }
         logger.notice("cmux-tui answered on another socket than the last launch's: restarting the iPhone host on it")
         running = nil
         reconcile()
