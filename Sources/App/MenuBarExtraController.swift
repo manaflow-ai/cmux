@@ -681,7 +681,7 @@ enum MenuBarIconDebugSettings {
     static let defaultMultiDigitFontSize: CGFloat = 6.7
     static let defaultSingleDigitYOffset: CGFloat = 0.6
     static let defaultMultiDigitYOffset: CGFloat = 0.6
-    static let defaultSingleDigitXAdjust: CGFloat = -1.1
+    static let defaultSingleDigitXAdjust: CGFloat = 0.4
     static let defaultMultiDigitXAdjust: CGFloat = 2.42
     static let defaultTextRectWidthAdjust: CGFloat = 1.8
 
@@ -775,15 +775,21 @@ enum MenuBarIconDebugSettings {
 
 enum MenuBarIconRenderer {
 
-    static func makeImage(unreadCount: Int) -> NSImage {
+    static func makeImage(unreadCount: Int, defaults: UserDefaults = .standard) -> NSImage {
         let badgeText = MenuBarBadgeLabelFormatter.badgeText(for: unreadCount)
-        let config = MenuBarIconDebugSettings.badgeRenderConfig()
+        let config = MenuBarIconDebugSettings.badgeRenderConfig(defaults: defaults)
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size)
         image.lockFocus()
         defer { image.unlockFocus() }
 
-        let glyphRect = NSRect(x: 1.2, y: 1.5, width: 11.6, height: 15.0)
+        let glyphSize = NSSize(width: 11.6, height: 15.0)
+        let glyphRect = NSRect(
+            x: (size.width - glyphSize.width) / 2,
+            y: (size.height - glyphSize.height) / 2,
+            width: glyphSize.width,
+            height: glyphSize.height
+        )
         drawGlyph(in: glyphRect)
 
         if let text = badgeText {
