@@ -66,6 +66,7 @@ test("which files are fetched before they are read", () => {
   expect(eagerFile([".git", "logs"], "HEAD", 100)).toBe(false);
   expect(eagerFile([".git"], "packed-refs", 5_000_000)).toBe(false);
   expect(eagerFile([], "CLAUDE.md", 100)).toBe(true);
+  expect(eagerFile(["vendor", "lib"], ".git", 34)).toBe(true);
   expect(eagerFile(["skills", "x"], "SKILL.md", 100)).toBe(true);
   expect(eagerFile([".claude", "commands"], "go.md", 100)).toBe(true);
   expect(eagerFile(["src"], "main.ts", 100)).toBe(false);

@@ -62,7 +62,8 @@ const AHEAD_DIR_BYTES = 8 * 1024 * 1024;
  * of 41 bytes for each; read one at a time through the person's computer they held a chat's first answer back
  * for most of a minute. They come many to a question (`bulk`).
  */
-const EAGER_NAMES = new Set(["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "SKILL.md", ".gitignore", ".gitattributes", ".gitmodules", ".ignore", ".rgignore", ".mcp.json"]);
+// `.git` as a file: the pointer of a submodule or a linked worktree, which git reads for every one of them in a status.
+const EAGER_NAMES = new Set([".git", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", "SKILL.md", ".gitignore", ".gitattributes", ".gitmodules", ".ignore", ".rgignore", ".mcp.json"]);
 /** An agent's own directories in a folder: its settings, commands, rules and skills. */
 const EAGER_DIRS = new Set([".claude", ".codex", ".agents", ".cursor"]);
 /** In a git directory: everything small but these (objects are read by offset, logs and hooks are not read at all). */
