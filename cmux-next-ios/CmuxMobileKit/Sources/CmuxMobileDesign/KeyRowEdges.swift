@@ -97,10 +97,11 @@ public struct KeyBarClipping: Sendable {
 ///   also cover the terminal's system Paste control, which draws nothing when it judges itself
 ///   covered; this band covers only the leading 24 pt. The system edge is hidden there (with no
 ///   bar at an edge it showed no visible softening, #73967).
-/// - trailing: iOS's soft scroll edge effect; and, for a row whose pinned key is at its
-///   trailing end (the browser's Hide Keyboard), the same classic fade mirrored, so keys
-///   dissolve into that pinned key as the terminal's dissolve into its pinned keys: full while
-///   more keys lie past the edge, none once the row is at its end.
+/// - trailing: iOS's soft scroll edge effect; or, for a row whose pinned key is at its
+///   trailing end (the browser's Hide Keyboard, the terminal's Customize Keys), the same classic
+///   fade mirrored, with the system edge hidden as at the leading end, so keys dissolve into
+///   that pinned key as they dissolve into the leading pinned keys: full while more keys lie
+///   past the edge, none once the row is at its end.
 ///
 /// They need a solid backing of `background` behind the row, in the dark appearance: the soft
 /// edge and the bands are drawn toward that color, and over anything else (a light page) they
@@ -163,7 +164,9 @@ struct KeyRowScrollEdges: ViewModifier {
                 if new != edges { edges = new }
             }
             .scrollEdgeEffectStyle(.soft, for: .trailing)
-            .scrollEdgeEffectHidden(true, for: hidden ? .horizontal : .leading)
+            // The system edge is hidden wherever classic's fade is drawn, so a row with both fades has the
+            // same edge at both ends (the terminal's row, Aziz 2026-12-04: "the exact same scroll edge effect").
+            .scrollEdgeEffectHidden(true, for: hidden || trailingFade ? .horizontal : .leading)
             .overlay(alignment: .leading) {
                 KeyRowEdgeFade(edge: .leading, alpha: hidden ? 1 : fade.leadingEdgeAlpha(scrolled: edges.leading),
                                background: background, height: keyHeight)
@@ -209,8 +212,8 @@ struct KeyRowScrollEdges: ViewModifier {
 
 public extension View {
     /// A key row scroller's edges (`KeyRowScrollEdges`): classic's leading fade in
-    /// `background`, iOS's soft edge at the trailing end, and with `trailingFade` classic's
-    /// fade there too (a pinned key at the row's trailing end). Apply to the horizontal
+    /// `background`, iOS's soft edge at the trailing end, or with `trailingFade` classic's
+    /// fade there instead (a pinned key at the row's trailing end). Apply to the horizontal
     /// `ScrollView`, over a solid `background` backing in the dark appearance.
     func keyRowScrollEdges(background: Color, keyHeight: CGFloat, trailingFade: Bool = false) -> some View {
         modifier(KeyRowScrollEdges(background: background, keyHeight: keyHeight, trailingFade: trailingFade))

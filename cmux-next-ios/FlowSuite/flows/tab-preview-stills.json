@@ -1,0 +1,21 @@
+{
+  "id": "tab-preview-stills",
+  "title": "Tab previews are frozen stills drawn as the tab's page draws: the quick slide dock's stills, the tab grid's agent card pictures and a dragged card show a chat's More button, prompt bubble and share button as the page does (no yellow prohibited-sign placeholder, no collapsed bubble down the edge, no blue glyph), for chats, terminals and a web page, light and dark",
+  "source": ["regression:tab-preview-stills"],
+  "kit": ["CmuxMobileWorkspacesTests/TabStillTests", "CmuxMobileWorkspacesTests/AgentCardPictureTests"],
+  "ui": ["TabPreviewStillsUITests"],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsKitStill.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlidePreviews.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardInteraction.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentCardRaster.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatPreview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ChatTokens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Theme.swift",
+    "cmux-next-ios/UITests/TabPreviewStillsUITests.swift"
+  ]
+}
