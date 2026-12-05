@@ -47,7 +47,7 @@ paths on a macOS worker (the default source is a currently published release):
 
 ```sh
 cmux-ci run --class light --os macos \
-  --script scripts/ci/ffi-warm-swap-experiment.sh \
+  --script <cmux-ci checkout>/ops/cmux/scripts/ci/ffi-warm-swap-experiment.sh \
   --ref <40-char-merged-sha> --key ffi-loader-<40-char-merged-sha>
 ```
 
