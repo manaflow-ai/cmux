@@ -322,6 +322,7 @@ struct DemoDriver {
         case "live": await live()
         case "live-terminal": await liveTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case "terminal-bench": await terminalBench()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
