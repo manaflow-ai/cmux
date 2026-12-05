@@ -8,7 +8,7 @@ import Foundation
 import Observation
 import Testing
 
-/// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that as
+/// Leo, 2026-11-29: "weren't we migrating more stuff off the main thread we'd better keep hill climbing that as
 /// well as just generally finding more efficiency wins where we can fundamentally". His NIGHTLY (45a777e; his sidebar lists 649 machines)
 /// spent 193 ms of every second of main-thread time in Settings' runner-link watch (`SettingsModels.watchCloudRunnerLinks`
 /// re-reading `cloudUnlinkedMachines`), 744 of its 1,030 samples in `MachineRegistry.session(_:)`: a walk of every Cloud

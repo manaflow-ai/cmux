@@ -236,7 +236,7 @@ struct MenuBarMenuSpecTests {
     }
 
     /// `computerUse.floatingPreview` (prototype; user 2026-11-22: "...THE ABILITY TO DRAG IT AROUND AND
-    /// FUCKING HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
+    /// HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
     /// Agent Activity, with or without a session; off, no row.
     @Test func floatingPreviewRowShowsOrHidesThePanel() throws {
         func sub(_ computerUse: MenuBarMenuState.ComputerUse) throws -> [MenuBarMenuSpec.Item] {

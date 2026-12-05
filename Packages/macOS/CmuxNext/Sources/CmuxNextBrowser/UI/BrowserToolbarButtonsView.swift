@@ -11,6 +11,8 @@ import CmuxNextIcons
 public final class BrowserToolbarButtonsView: NSStackView {
     /// A button was pressed. The App maps it to its action.
     public var onPress: ((BrowserToolbarButton) -> Void)?
+    /// Each render's facts, for the omnibar's Annotate Page button (`BrowserChromeView.wireActions`).
+    var onFacts: ((BrowserToolbarFacts) -> Void)?
     /// The display text of an action's shortcut, for the tooltips.
     public var shortcutHint: ((BrowserToolbarButton) -> String?)? { didSet { rebind() } }
     /// The tab's browser profile name, for the profile button's tooltip.
@@ -274,6 +276,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             if next != pinned { pinned = next }
         }
         let facts = currentFacts()
+        onFacts?(facts)
         // Which buttons take room at all, whatever the collapse level:
         // leaving 100 % at level 2 may let level 0 fit again.
         let shown = { [pinned] (facts: BrowserToolbarFacts) in BrowserToolbarButton.allCases.filter { $0.isShown(at: 0, facts, pinned: pinned) } }

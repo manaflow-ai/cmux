@@ -64,6 +64,11 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
     if control == Control::Web {
         return Err(refused("changed"));
     }
+    // labs.autoCloud gate (AutoCloud not ready for launch): reading is fine, turning on is not.
+    let turns_on = params.get("enabled") == Some(&Value::Bool(true));
+    if turns_on && !crate::placement::labs_auto_cloud_on() {
+        return Err(RpcError::invalid_params(crate::placement::LABS_AUTO_CLOUD_OFF));
+    }
     if let Some(name) = params.get("name").and_then(Value::as_str) {
         if conn.origin == Origin::Peer {
             return Err(RpcError::invalid_params(
