@@ -35,6 +35,10 @@ path = "tests/test_check_package_resolved_policy.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_path_case_collisions.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_paths.py"
 lane = "linux-guard"
 

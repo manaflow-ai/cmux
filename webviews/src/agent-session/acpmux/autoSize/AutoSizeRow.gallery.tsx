@@ -20,7 +20,7 @@ export default componentEntry<Props>({
   pane: true,
   height: 180,
   widths: { narrow: 320, normal: 720, wide: 900 },
-  covers: ["agent-session/acpmux/autosize/AutoSizeRow.tsx"],
+  covers: ["agent-session/acpmux/autoSize/AutoSizeRow.tsx"],
   load: async () => {
     const { AutoSizeRows } = await import("./AutoSizeRow");
     return function GalleryAutoSizeRows({ rows, look }: Props) {
