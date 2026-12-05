@@ -12,7 +12,7 @@
 //   FAKE_ACP_LOG       append every received method to this file
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
-// !parts, !mode <id>, !history, !fail.
+// !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,6 +115,14 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
       update(sid, { sessionUpdate: "current_mode_update", currentModeId: s.settings.mode });
       text(sid, "mode changed");
       break;
+    case "model": {
+      // One model call the way Codex makes it on a provider of its config: the base URL and key of its env.
+      const headers: Record<string, string> = { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "content-type": "application/json" };
+      if (process.env.CLOUD_TS_MODEL_ROUTE_THREAD) headers["x-cloud-ts-thread"] = process.env.CLOUD_TS_MODEL_ROUTE_THREAD;
+      const r = await fetch(`${process.env.OPENAI_BASE_URL}/responses`, { method: "POST", headers, body: "{}" }).catch(() => null);
+      text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
+      break;
+    }
     case "fail":
       throw { code: -32603, message: "Internal error", data: { message: "usage limit reached" } };
     case "crash":
