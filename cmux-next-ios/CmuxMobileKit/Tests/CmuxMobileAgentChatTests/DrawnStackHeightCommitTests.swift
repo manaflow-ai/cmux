@@ -16,8 +16,13 @@ import UIKit
 /// transcript's drawn offset (`chatPinComposerTop`). A report made with no transaction open, as on
 /// that frame, must commit nothing by itself: the stack's drawn top and the transcript's drawn
 /// offset both stay as drawn until the frame's own commit, and move together in it.
+///
+/// What the abort needs besides (a view waiting for layout when that commit runs) cannot be set up
+/// here with no transaction open: marking a view for layout opens one, and the marker's commit then
+/// nests in it. The test reads the marker's commit itself, which is the cause.
 @MainActor
 @Suite(.serialized) struct DrawnStackHeightCommitTests {
+    @MainActor
     struct Chat {
         let controller: ChatTranscriptController
         let surface: AgentChatSurface
@@ -75,30 +80,6 @@ import UIKit
         #expect(abs((top - topAfterCommit) - 60) < 0.5, "the frame's commit draws the stack 60 pt taller: \(top) -> \(topAfterCommit)")
         #expect(abs((chat.drawnOffset - offset) - 60) < 0.5,
                 "the newest turn rides the stack's top in the same commit: offset \(offset) -> \(chat.drawnOffset)")
-    }
-
-    /// A view that counts its layout passes.
-    final class LayoutProbe: UIView {
-        var layouts = 0
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            layouts += 1
-        }
-    }
-
-    @Test func aReportedHeightLaysNothingOutInsideTheReport() throws {
-        let chat = try chat()
-        defer { chat.window.isHidden = true }
-        let probe = LayoutProbe(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
-        chat.controller.view.addSubview(probe)
-        chat.controller.view.layoutIfNeeded()
-        CATransaction.flush()
-        probe.layouts = 0
-        probe.setNeedsLayout()
-        chat.surface.stackHeightFrame?(240)
-        #expect(probe.layouts == 0, "a view in the window was laid out inside the height report")
-        CATransaction.flush()
-        #expect(probe.layouts >= 1, "the frame's commit lays the probe out")
     }
 }
 #endif
