@@ -41,6 +41,7 @@ extension WebKitTab {
 
     /// Hard Reload (``BrowserCacheBypassingReload``): the page from the server, past every cache.
     public func reloadBypassingCache() {
+        if endsHungPageFirst({ [weak self] in self?.reloadBypassingCache() }) { return }
         if webView.url == nil, let url = state.url {
             startLoad(url)
             return

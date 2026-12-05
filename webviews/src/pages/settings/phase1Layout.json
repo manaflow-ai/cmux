@@ -845,6 +845,11 @@
               "key": "tabs.hideLoneChatTab",
               "title": "Hide tab bar for a single chat",
               "summary": "Hide the tab strip when a pane holds only one chat."
+            },
+            {
+              "key": "tabs.agentTabGroups",
+              "title": "Group the tabs each agent opens",
+              "summary": "Put the pages an agent opens in one tab group per agent, named for its chat."
             }
           ]
         },
