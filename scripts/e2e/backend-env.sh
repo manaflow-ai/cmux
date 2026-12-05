@@ -4,17 +4,16 @@
 # Usage: backend-env.sh env [--simctl]   KEY=VALUE lines for $GITHUB_ENV;
 #                                         --simctl also emits SIMCTL_CHILD_*
 #                                         copies for apps launched by simctl
-#        backend-env.sh hosts [seconds]  map the backend's fixed certificate
-#                                         name to this run's backend runner in
-#                                         /etc/hosts (waits for it to join)
+#        backend-env.sh hosts [seconds]  check the backend's fixed certificate
+#                                         name maps to loopback in /etc/hosts
 #        backend-env.sh wait [seconds]   bounded poll until both Workers
 #                                         answer over verified TLS
 #        backend-env.sh unhosts          remove the /etc/hosts line again
 #
-# Every origin uses one fixed name with a publicly trusted certificate, and no
-# tailnet node carries it: `hosts` points it at the backend runner's tailnet
-# address, so the apps connect over the tailnet with ordinary TLS checks. The
-# simulator shares the Mac's resolver, so one entry serves both apps.
+# Every origin uses one fixed name with a publicly trusted certificate that
+# backend-up.sh maps to loopback on this runner, so the apps connect over
+# loopback with ordinary TLS checks. The simulator shares the Mac's resolver, so
+# one entry serves both apps.
 #
 # The Mac app reads these from the LSEnvironment the reload scripts bake, and
 # iOS from SIMCTL_CHILD_* at launch. Web origins keep the apps' Debug default
@@ -46,24 +45,10 @@ emit_env() {
 
 map_hosts() {
   : "${CMUX_E2E_BACKEND_NAME:?CMUX_E2E_BACKEND_NAME is required}"
-  local budget="${1:-300}" deadline ip=""
-  local peer="${CMUX_E2E_BACKEND_TAILNET_HOSTNAME:?CMUX_E2E_BACKEND_TAILNET_HOSTNAME is required}"
-  deadline=$(( $(date +%s) + budget ))
-  until ip="$(tailscale ip -4 "$peer" 2>/dev/null)" && [[ -n "$ip" ]]; do
-    if (( $(date +%s) >= deadline )); then
-      echo "::error::[infra-preflight] backend runner $peer never joined the tailnet (backend job log has the cause)" >&2
-      exit 1
-    fi
-    sleep 2
-  done
-  unmap_hosts
-  printf '%s %s %s\n' "$ip" "$NAME" "$HOSTS_MARKER" | sudo tee -a /etc/hosts >/dev/null
-  # macOS caches negative lookups; drop them so the new entry wins at once.
-  if command -v dscacheutil >/dev/null 2>&1; then
-    sudo dscacheutil -flushcache 2>/dev/null || true
-    sudo killall -HUP mDNSResponder 2>/dev/null || true
-  fi
-  echo "[backend-env] $NAME -> $ip ($peer)"
+  # backend-up.sh runs on this runner and maps the name to loopback itself.
+  grep -q "cmux-e2e-backend" /etc/hosts \
+    || { echo "::error::[infra-preflight] $NAME is not mapped to loopback; backend-up.sh up did not run on this runner" >&2; exit 1; }
+  echo "[backend-env] $NAME -> loopback"
 }
 
 unmap_hosts() {

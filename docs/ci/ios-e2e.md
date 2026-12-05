@@ -31,15 +31,11 @@ networking cannot turn this into a direct-path test.
 
 | Job | Runner | Timeout | Does |
 | --- | --- | --- | --- |
-| `route` | Linux | 5m | Chooses `run_e2e`, `run_clients` (false for a `backend_only` dispatch) and the app tag. |
-| `backend` | Linux (`LINUX_RUNNER`) | 150m | Starts the per-run backend ([Per-run backend](#per-run-backend)), then holds until the macOS job releases it. |
-| `mac-ios-e2e` | macOS (Blacksmith: the `RUNNER_POOLS` `macos_26` member when it is a Blacksmith label, else `blacksmith-6vcpu-macos-26`) | 120m | Builds both apps with the backend's origins baked in, waits for the backend, boots an isolated simulator, signs in, pairs, verifies relay-only defaults, runs the six steps, uploads evidence, and releases the backend. |
+| `route` | Linux | 5m | Chooses `run_e2e`, `run_clients` and the app tag. |
+| `mac-ios-e2e` | hosted `macos-26` | 120m | Starts the per-run backend on the same Mac ([Per-run backend](#per-run-backend)), builds both apps with its loopback origins baked in, boots an isolated simulator, signs in, pairs, verifies relay-only defaults, runs the six steps, uploads evidence and backend logs, and stops the backend. |
 | `ios-e2e-status` | Linux | 5m | Always-run aggregate that reports the routed conclusion. |
 
-`backend` and `mac-ios-e2e` start together after `route`. The macOS job does
-not `needs: backend`, because the backend must stay alive for it; it polls the
-backend's health endpoints right before sign-in, by which time the app builds
-have hidden the backend's start-up. Pull requests into `feat-cmux-next` run
+The backend runs on the macOS runner itself and is reached over loopback: no second job, no tailnet join, no fresh-host check. Pull requests into `feat-cmux-next` run
 the workflow (Leo, 2026-11-14: "ios e2e yes on feat next"), and
 `workflow_dispatch` still runs it on any allowed branch. On a pull request,
 `route` skips the Mac job when the diff only touches prose and images
@@ -134,10 +130,6 @@ branch-scoped (a run reads its own ref's and the default branch's), `bun
 install --frozen-lockfile` checks packages against the lockfile's integrity
 hashes, and the relay tarball's SHA-256 is verified on every run, cache hit or
 not.
-
-```bash
-gh workflow run ios-e2e.yml --repo manaflow-ai/cmux --ref <branch> -f backend_only=true
-```
 
 ## Secrets and tailnet identity
 
