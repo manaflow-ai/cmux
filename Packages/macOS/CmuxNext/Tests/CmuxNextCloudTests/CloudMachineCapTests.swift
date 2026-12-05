@@ -59,7 +59,8 @@ import Testing
             if count < 3 { throw CloudAppOpFailure(code: CloudMachinePower.indeterminate, message: "cut off") }
             return .object(["machine": .object(["id": .string("vm_a"), "status": .string("pausing")])])
         }
-        try await CloudMachinePower.run("cloud.machine.pause", machine: "vm_a", ops: ops)
+        let status = try await CloudMachinePower.run("cloud.machine.pause", machine: "vm_a", ops: ops)
+        #expect(status == "pausing", "the pause says what CloudDO answered, not `paused` (lifecycle R1)")
         let calls = await sent.calls
         #expect(calls.map(\.op) == Array(repeating: "cloud.machine.pause", count: 3))
         #expect(calls.allSatisfy { $0.machine == "vm_a" && $0.origin == .user })
@@ -68,10 +69,11 @@ import Testing
 
     @Test func passiveMachinePowerPreservesScriptOrigin() async throws {
         let sent = SentOps()
-        try await CloudMachinePower.run("cloud.machine.start", machine: "vm_a", origin: .script, ops: { op, args, key, origin in
+        let status = try await CloudMachinePower.run("cloud.machine.start", machine: "vm_a", origin: .script, ops: { op, args, key, origin in
             _ = await sent.record(op: op, machine: args["machine"]?.stringValue, key: key, origin: origin)
             return .object([:])
         })
+        #expect(status == nil, "an answer with no machine names no status; the handler falls back to `starting`")
         #expect(await sent.calls.count == 1)
         #expect(await sent.calls.first?.origin == .script)
     }

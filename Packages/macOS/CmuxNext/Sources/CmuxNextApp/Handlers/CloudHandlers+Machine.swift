@@ -187,19 +187,19 @@ extension CloudHandlers {
             }
         }
         // The run waits for the server (the catalog's `waits_for_result`), and one that outlasts
-        // ``machineAnswerWait`` answers `pending` while the pause or resume goes on.
+        // ``machineAnswerWait`` answers `pending` while it goes on; one that returns, the server's status.
         bind("cloudPauseMachine", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context)
             result("pause machine", context, pendingAfter: machineAnswerWait, pending: machineFields(session.machineID, ["status": .string("pausing")])) {
-                try await cloud.pauseMachine(session.machineID)
-                return machineFields(session.machineID, ["status": .string("paused")])
+                let status = try await cloud.pauseMachine(session.machineID)
+                return machineFields(session.machineID, ["status": .string(status ?? "pausing")])
             }
         }
         bind("cloudResumeMachine", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context)
             result("resume machine", context, pendingAfter: machineAnswerWait, pending: machineFields(session.machineID, ["status": .string("starting")])) {
-                try await cloud.resumeMachine(session.machineID)
-                return machineFields(session.machineID, ["status": .string("running")])
+                let status = try await cloud.resumeMachine(session.machineID)
+                return machineFields(session.machineID, ["status": .string(status ?? "starting")])
             }
         }
         // A live daemon proves Resume is redundant. Cached API status cannot: idle-pause
