@@ -683,8 +683,6 @@ cmux-tui/crates/cmux-cloud-machine/src/refusals.rs
 cmux-tui/crates/cmux-cloud-start-core/src/create_flow/tests.rs
 cmux-tui/crates/cmux-cloud-start-core/src/moves/cli.rs
 cmux-tui/crates/cmux-cloud-start-core/src/spare_setup.rs
-cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs
-cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs
 cmux-tui/crates/cmux-cloud-wire/src/lib.rs
 cmux-tui/crates/cmux-computer-use/src/engine.rs
 cmux-tui/crates/cmux-computer-use/src/server.rs
