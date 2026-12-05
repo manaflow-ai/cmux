@@ -135,10 +135,15 @@ public struct TeamAppearanceEditor: View {
             if focused { detent = .large }
         }
         .onAppear { if typeSize.isAccessibilitySize { detent = .large } }
-        // Custom needs the room for its character field; the others fit the short sheet.
-        .onChange(of: mode) { _, mode in
+        // Automatic and None fit the short sheet. Custom is left to its field: an empty one takes
+        // focus, which grows the sheet to large (above); moving it here as well would race that.
+        .onChange(of: mode) { old, mode in
             guard detent != .large else { return }
-            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { detent = Self.compact(mode) }
+            if mode == .custom {
+                if !customText.isEmpty { detent = Self.compactDetent }
+            } else if old == .custom || detent == Self.compactDetent {
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { detent = Self.shortDetent }
+            }
         }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
