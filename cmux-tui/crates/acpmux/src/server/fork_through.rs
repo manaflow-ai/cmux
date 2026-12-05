@@ -97,7 +97,6 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": "peer.fork_subagent_unsupported", "peer": peer}))
 }
 
-/// Whether `session/fork` params ask for a switch onto another harness.
 /// The pane's in-place switch (`direct.ts` `forkTo`): the fork takes the chat's place, here or
 /// on the peer that owns the chat (`replaced`).
 fn carry_replaces(params: &Value, mux: &mut serde_json::Map<String, Value>) {
@@ -106,6 +105,7 @@ fn carry_replaces(params: &Value, mux: &mut serde_json::Map<String, Value>) {
     }
 }
 
+/// Whether `session/fork` params ask for a switch onto another harness.
 pub(super) fn asks_retarget(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null())
 }
