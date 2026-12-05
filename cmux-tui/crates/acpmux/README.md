@@ -1245,7 +1245,10 @@ when the installed binary differs, checks its sha256 and updates the daemon the 
 included. A build pushed by hand is replaced by the channel's at the next run, unless it is built
 from a newer commit than the channel's (newer wins: the timer keeps it, `newerInstalled`, and
 restarts nothing; `machine self-update --allow-downgrade` pulls a bad channel build back on purpose);
-`machine setup --no-auto-update` (the file `~/.acpmux/no-auto-update`) keeps a host off the timer.
+`machine setup --no-auto-update` or `machine enroll --no-auto-update` (the file `~/.acpmux/no-auto-update`)
+keeps a host off the timer. Without the flag, `machine enroll` (the app's Add Machine) follows this Mac's
+Automatic Updates: Off or Notify Only leave the file, so the host moves only when the app moves it; Download
+Automatically or Install When Idle keep the timer.
 One update of a host runs at a time: the timer, `machine update`, `machine setup` and `machine enroll --fix`
 take the host's update lock (a lease in `~/.acpmux`, kept by the update's connection or the timer's
 process; it needs `flock` or `perl` on the host), and one that finds it held changes nothing

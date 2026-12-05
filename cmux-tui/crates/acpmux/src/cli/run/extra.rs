@@ -1872,8 +1872,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     remote_binary,
                     reverse,
                     accept_new_host_key,
+                    no_auto_update,
                 } => {
-                    let plan = crate::cli::host_enroll::Plan::enroll(
+                    let mut plan = crate::cli::host_enroll::Plan::enroll(
                         host,
                         name,
                         harnesses,
@@ -1881,6 +1882,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         reverse,
                         accept_new_host_key,
                     );
+                    plan.auto_update = !no_auto_update
+                        && !crate::cli::host_enroll::app_holds_updates(
+                            &crate::user_settings::read(),
+                        );
                     return crate::cli::host_enroll::run(client, plan, true, json_out).await;
                 }
                 PeerCmd::Doctor { target, fix, harnesses, remote_binary, reverse, .. } => {
@@ -1903,6 +1908,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         reverse,
                         lends_github: false,
                         accept_new_host_key: false,
+                        auto_update: true,
                     };
                     return crate::cli::host_enroll::run(client, plan, fix, json_out).await;
                 }
