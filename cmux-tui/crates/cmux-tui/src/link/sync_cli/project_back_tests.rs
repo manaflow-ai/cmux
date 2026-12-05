@@ -167,3 +167,93 @@ fn bring_back_uses_only_this_machines_projection_records() {
     );
     assert_eq!(of_machine(all.clone(), None, None), all, "no machine id: every record, as before");
 }
+
+/// A machine link on a test socket: each accepted connection gets the next of `turns` (`None`:
+/// closed without a word; `Some("")`: held silent past the dial's wait; else that answer line).
+fn link_answering(
+    turns: Vec<Option<&'static str>>,
+) -> (tempfile::TempDir, PathBuf, std::thread::JoinHandle<usize>) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("link.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut accepted, mut held) = (0, Vec::new());
+        for turn in turns {
+            let Ok((stream, _)) = listener.accept() else { break };
+            accepted += 1;
+            let mut reader = BufReader::new(stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut stream = reader.into_inner();
+            match turn {
+                None => drop(stream),
+                Some("") => held.push(stream),
+                Some(answer) => stream.write_all(format!("{answer}\n").as_bytes()).unwrap(),
+            }
+        }
+        // A silent link stays open past every dial's wait, never closed under it.
+        if !held.is_empty() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        accepted
+    });
+    (dir, socket, served)
+}
+
+const QUICK: Patience =
+    Patience { pauses: &[Duration::from_millis(10), Duration::from_millis(10)], silent_again: 1 };
+const QUICK_MARK: Patience =
+    Patience { pauses: &[Duration::from_millis(10), Duration::from_millis(10)], silent_again: 0 };
+
+#[test]
+fn a_link_that_closes_without_a_word_is_asked_again_and_its_answer_taken() {
+    // 2026-12-05, Leo's window: "Couldn't copy the folder back from move-latency-15055: the
+    // machine answered "": EOF while parsing a value at line 1 column 0" while the machine woke.
+    let (_dir, socket, served) = link_answering(vec![None, Some(r#"{"id":1,"ok":true}"#)]);
+    let line = json!({"cmd": "projection.layer", "name": "n"});
+    let (answer, _) = dial_raw(&socket, &line, &[], Duration::from_secs(5), &QUICK).unwrap();
+    assert_eq!(field(&answer, "/ok"), &json!(true));
+    assert_eq!(served.join().unwrap(), 2);
+}
+
+#[test]
+fn a_link_that_never_answers_names_that_and_every_ask_never_an_empty_parse() {
+    let (_dir, socket, served) = link_answering(vec![None, None, None]);
+    let line = json!({"cmd": "projection.layer", "name": "n"});
+    let error = dial_raw(&socket, &line, &[], Duration::from_secs(5), &QUICK).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("closed the link without answering"), "{text}");
+    assert!(text.contains("asked 3 times"), "{text}");
+    assert!(!text.contains("EOF while parsing"), "{text}");
+    assert_eq!(served.join().unwrap(), 3);
+}
+
+#[test]
+fn a_silent_wait_is_named_as_a_wait_not_as_os_error_35() {
+    // 2026-12-05: "Couldn't copy the folder back from move-latency-15055: Resource temporarily
+    // unavailable (os error 35)": a socket read past its timeout is WouldBlock on macOS.
+    let (_dir, socket, served) = link_answering(vec![Some(""), Some(r#"{"id":1,"ok":true}"#)]);
+    let line = json!({"cmd": "projection.files", "name": "n"});
+    let (answer, _) = dial_raw(&socket, &line, &[], Duration::from_millis(100), &QUICK).unwrap();
+    assert_eq!(field(&answer, "/ok"), &json!(true), "a read is asked once more");
+    assert_eq!(served.join().unwrap(), 2);
+
+    let (_dir, socket, served) = link_answering(vec![Some("")]);
+    let line = json!({"cmd": "projection.brought_back", "name": "n", "mark": "m"});
+    let error = dial_raw(&socket, &line, &[], Duration::from_millis(100), &QUICK_MARK).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("did not answer within 100ms"), "{text}");
+    assert!(!text.contains("os error"), "{text}");
+    assert_eq!(served.join().unwrap(), 1, "a mark is never sent twice after a silent wait");
+}
+
+#[test]
+fn a_link_not_up_is_asked_again_then_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("absent.sock");
+    let line = json!({"cmd": "projection.layer", "name": "n"});
+    let error = dial_raw(&socket, &line, &[], Duration::from_secs(1), &QUICK).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("link at") && text.contains("is not up"), "{text}");
+    assert!(text.contains("asked 3 times"), "{text}");
+}

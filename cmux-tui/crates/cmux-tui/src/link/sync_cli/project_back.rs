@@ -32,6 +32,22 @@ use super::{Back, git_back, merge, names};
 
 /// How long a Bring Back dial waits for the machine's answer line.
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
+/// The pauses before Bring Back asks again when the machine gave no answer at all (its link not up
+/// yet, or closed without a word while the machine wakes or restarts): about 15 s in all.
+const NO_ANSWER_PAUSES: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+/// Bring Back's reads (`projection.layer`, `projection.files`): asked again as well after one
+/// whole wait went unanswered, since the machine may take a read twice.
+const BRING_BACK_READ: Patience = Patience { pauses: NO_ANSWER_PAUSES, silent_again: 1 };
+/// Bring Back's marks (`projection.brought_back`, `projection.drop`, release, detach): never asked
+/// again after a whole wait, since the machine may have done it and only its answer was lost.
+const BRING_BACK_MARK: Patience = Patience { pauses: NO_ANSWER_PAUSES, silent_again: 0 };
+/// A dial asked once: every other caller of [`dial_answer_within`] has its own wait and retry.
+const ONCE: Patience = Patience { pauses: &[], silent_again: 0 };
 /// The name a folder is asked about by in `git check-ignore` (never made).
 const PROBE: &str = ".cmux-ignore-probe";
 /// The largest single file Bring Back takes.
@@ -1063,7 +1079,7 @@ fn apply(
 /// One request-only dial (`projection.brought_back`, `projection.release`): the machine's answer,
 /// `Err` with it when refused.
 fn dial_answer(socket: &Path, line: &Value) -> anyhow::Result<Result<Value, Value>> {
-    dial_answer_within(socket, line, ANSWER_WAIT)
+    dial_answer_with(socket, line, ANSWER_WAIT, &BRING_BACK_MARK)
 }
 
 /// [`dial_answer`], waiting up to `wait` for the answer (a pin fetches before it answers).
@@ -1072,7 +1088,16 @@ pub(super) fn dial_answer_within(
     line: &Value,
     wait: Duration,
 ) -> anyhow::Result<Result<Value, Value>> {
-    let (answer, _) = dial_raw(socket, line, &[], wait)?;
+    dial_answer_with(socket, line, wait, &ONCE)
+}
+
+fn dial_answer_with(
+    socket: &Path,
+    line: &Value,
+    wait: Duration,
+    patience: &Patience,
+) -> anyhow::Result<Result<Value, Value>> {
+    let (answer, _) = dial_raw(socket, line, &[], wait, patience)?;
     Ok(if field(&answer, "/ok").as_bool() == Some(true) { Ok(answer) } else { Err(answer) })
 }
 
@@ -1082,14 +1107,15 @@ pub(super) fn field<'a>(answer: &'a Value, pointer: &str) -> &'a Value {
     answer.pointer(pointer).unwrap_or(&NULL)
 }
 
-/// One Bring Back dial: `line` (with an id added) and `body`, then the machine's answer line,
+/// One Bring Back read (`projection.layer`, `projection.files`): `line` (with an id added) and
+/// `body`, then the machine's answer line,
 /// refused unless ok; the stream after it.
 fn dial(
     socket: &Path,
     line: &Value,
     body: &[u8],
 ) -> anyhow::Result<(Value, BufReader<UnixStream>)> {
-    let (answer, reader) = dial_raw(socket, line, body, ANSWER_WAIT)?;
+    let (answer, reader) = dial_raw(socket, line, body, ANSWER_WAIT, &BRING_BACK_READ)?;
     if field(&answer, "/ok").as_bool() != Some(true) {
         let code = answer.get("error_code");
         if code.is_none_or(|code| code.as_str() == Some("projection.unavailable")) {
@@ -1100,31 +1126,142 @@ fn dial(
     Ok((answer, reader))
 }
 
-/// [`dial`], ok or not.
+/// How a dial asks again when the machine gave no answer.
+struct Patience {
+    /// The pause before each new ask after the machine could not be reached or closed the link
+    /// without a word: one ask more than pauses, then the dial fails naming every ask.
+    pauses: &'static [Duration],
+    /// Asks more after a whole wait went unanswered, for a request the machine may take twice
+    /// (a listing or a read, never a mark or a drop).
+    silent_again: usize,
+}
+
+/// Why a dial got no answer line.
+#[derive(Debug)]
+enum NoAnswer {
+    /// Nothing listened at the link's socket (the link not started, or restarting).
+    Unreachable(std::io::Error),
+    /// The link took the request and closed without a word: the machine asleep, restarting or
+    /// out of reach (its link drops the circuit it cannot carry).
+    Closed,
+    /// The whole wait passed with no answer line. A socket read past its timeout reads as
+    /// `WouldBlock` on macOS ("Resource temporarily unavailable (os error 35)") and `TimedOut`
+    /// on Linux: never shown as such.
+    Silent,
+}
+
+impl NoAnswer {
+    fn of_io(error: std::io::Error) -> Result<Self, std::io::Error> {
+        use std::io::ErrorKind::{
+            BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof, WouldBlock,
+        };
+        match error.kind() {
+            WouldBlock | TimedOut => Ok(Self::Silent),
+            BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof => Ok(Self::Closed),
+            _ => Err(error),
+        }
+    }
+
+    fn of_connect(error: std::io::Error) -> Result<Self, std::io::Error> {
+        use std::io::ErrorKind::{ConnectionRefused, NotFound};
+        match error.kind() {
+            ConnectionRefused | NotFound => Ok(Self::Unreachable(error)),
+            _ => Self::of_io(error),
+        }
+    }
+
+    fn why(&self, socket: &Path, wait: Duration) -> String {
+        match self {
+            Self::Unreachable(error) => {
+                format!("the machine's link at {} is not up ({error})", socket.display())
+            }
+            Self::Closed => "the machine closed the link without answering (asleep, restarting \
+                             or out of reach)"
+                .to_owned(),
+            Self::Silent => format!("the machine did not answer within {wait:?}"),
+        }
+    }
+}
+
+/// [`dial`], ok or not: asked again as `patience` says while the machine gives no answer.
 fn dial_raw(
     socket: &Path,
     line: &Value,
     body: &[u8],
     wait: Duration,
+    patience: &Patience,
 ) -> anyhow::Result<(Value, BufReader<UnixStream>)> {
-    let mut stream = UnixStream::connect(socket)
-        .with_context(|| format!("cannot reach the machine at {}", socket.display()))?;
+    let began = Instant::now();
+    let (mut asks, mut silent) = (0usize, 0usize);
+    loop {
+        asks += 1;
+        let missed = match ask_once(socket, line, body, wait)? {
+            Ok(answered) => return Ok(answered),
+            Err(missed) => missed,
+        };
+        let again = match missed {
+            NoAnswer::Silent => {
+                silent += 1;
+                silent <= patience.silent_again && asks <= patience.pauses.len()
+            }
+            NoAnswer::Unreachable(_) | NoAnswer::Closed => asks <= patience.pauses.len(),
+        };
+        if !again {
+            let why = missed.why(socket, wait);
+            if asks == 1 {
+                bail!("{why}");
+            }
+            bail!("{why}; asked {asks} times over {} s", began.elapsed().as_secs());
+        }
+        std::thread::sleep(patience.pauses[asks - 1]);
+    }
+}
+
+/// One ask: the machine's answer line and the stream after it, or why it gave none.
+fn ask_once(
+    socket: &Path,
+    line: &Value,
+    body: &[u8],
+    wait: Duration,
+) -> anyhow::Result<Result<(Value, BufReader<UnixStream>), NoAnswer>> {
+    let mut stream = match UnixStream::connect(socket) {
+        Ok(stream) => stream,
+        Err(error) => {
+            return match NoAnswer::of_connect(error) {
+                Ok(missed) => Ok(Err(missed)),
+                Err(error) => Err(anyhow::Error::new(error)
+                    .context(format!("cannot reach the machine at {}", socket.display()))),
+            };
+        }
+    };
     let mut line = line.clone();
     if let Some(fields) = line.as_object_mut() {
         fields.insert("id".to_owned(), json!(1));
     }
     let mut bytes = serde_json::to_vec(&line)?;
     bytes.push(b'\n');
-    stream.write_all(&bytes)?;
-    stream.write_all(body)?;
-    stream.flush()?;
+    let sent = stream
+        .write_all(&bytes)
+        .and_then(|()| stream.write_all(body))
+        .and_then(|()| stream.flush());
+    if let Err(error) = sent {
+        return Ok(Err(NoAnswer::of_io(error)?));
+    }
     stream.set_read_timeout(Some(wait))?;
     let mut reader = BufReader::with_capacity(256 * 1024, stream);
     let mut answer = String::new();
-    reader.read_line(&mut answer)?;
+    match reader.read_line(&mut answer) {
+        Ok(0) => return Ok(Err(NoAnswer::Closed)),
+        Ok(_) => {}
+        // A partial line before the cut is still a machine that never answered.
+        Err(error) => return Ok(Err(NoAnswer::of_io(error)?)),
+    }
+    if answer.trim().is_empty() {
+        return Ok(Err(NoAnswer::Closed));
+    }
     let answer: Value = serde_json::from_str(answer.trim())
         .with_context(|| format!("the machine answered {answer:?}"))?;
-    Ok((answer, reader))
+    Ok(Ok((answer, reader)))
 }
 
 #[cfg(test)]
