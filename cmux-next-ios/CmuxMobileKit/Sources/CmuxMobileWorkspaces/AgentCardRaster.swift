@@ -285,7 +285,11 @@ struct AgentTabCard: View {
     @Environment(\.dynamicTypeSize) private var textSize
     /// Drawn into a still (the dock's, a dragged card): the preview itself, the whole page the
     /// still shows (a picture holds only the grid card's share of it), and no request for a
-    /// picture or count of cards shown, for a card that is never on screen.
+    /// picture or count of cards shown, for a card that is never on screen. It reads the chat's
+    /// turns as they are now, not the feed's copy (which catches up only while the grid rests):
+    /// the dock showed a chat that filled in after its card was made as its empty state ("What
+    /// should Greeting Message do?"). The still's own watch draws it again when they change, at
+    /// most every `QuickSlidePreviewStore.minInterval`.
     @Environment(\.tabsKitStill) private var still
 
     private struct PictureRequest: Equatable {
@@ -298,7 +302,7 @@ struct AgentTabCard: View {
 
     var body: some View {
         if still {
-            AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset)
+            AgentChatPreview(store: feed.store, topInset: topInset, bottomInset: bottomInset)
         } else {
             onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
                                                 visibleHeight: min(page.height, page.width * Self.cardAspect),

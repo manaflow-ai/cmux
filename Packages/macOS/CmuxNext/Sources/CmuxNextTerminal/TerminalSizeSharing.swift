@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextDesign
 
 /// Who shows one terminal and how its shared grid is sized: what the Connected Devices popover
 /// shows, opened from the dimensions chip or the tab's Connected Devices… (Aziz, 2026-12-04:

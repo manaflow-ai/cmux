@@ -140,10 +140,8 @@ extension ShellModel {
             guard let workspace = store.workspace(id: id) else { return }
             if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
             store.markSeen(workspace.id)
-            // A workspace page already up (this one, maybe on another tab, or another
-            // workspace's) goes first and this page is pushed after its pop: replacing the
-            // shown page in place left the old one on screen while the app was in front
-            // (a link tapped in a chat).
+            // A workspace page may be up (this one, maybe on another tab, or another
+            // workspace's): it is built again with this page, in one change of the path.
             route(toWorkspace: workspace)
         case .workspaces:
             navigate([.tab(.workspaces), .workspaces([], rebuild: false)])

@@ -9,9 +9,8 @@ import SwiftUI
 enum ShellNavigationStep {
     /// Select a root tab.
     case tab(RootTab)
-    /// Workspaces shows exactly `path`. A different page already up goes first and the path is
-    /// pushed once that pop has ended (`rebuild`: also when it is the same page, so it opens again
-    /// on the tab just asked for).
+    /// Workspaces shows exactly `path`. A page already up is replaced in place and built again
+    /// (`rebuild`: also when it is the same page, so it opens again on the tab just asked for).
     case workspaces([Workspace], rebuild: Bool)
     case home(NavigationPath)
     case feed([AgentChatDestination])
@@ -54,7 +53,7 @@ extension ShellModel {
         runNavigation()
     }
 
-    /// Opens `workspace` on Workspaces as code does: the tab, then the page (an open page goes first).
+    /// Opens `workspace` on Workspaces as code does: the tab, then the page (an open page is replaced in place).
     func route(toWorkspace workspace: Workspace) {
         navigate([.tab(.workspaces), .workspaces([workspace], rebuild: true)])
     }
@@ -81,13 +80,15 @@ extension ShellModel {
             if tab != target { tab = target }
         case .workspaces(let path, let rebuild):
             guard workspacesPath != path || rebuild else { return }
-            if !workspacesPath.isEmpty, !path.isEmpty {
-                // The page on screen goes first; the new one is pushed once its pop has ended.
-                workspacesPath = []
-                navigator.queue.insert(.workspaces(path, rebuild: false), at: 0)
-            } else {
-                workspacesPath = path
-            }
+            // A page on screen is replaced in place, in one change of the path, and built again
+            // (its identity is `workspacePage`), so the same workspace opens on the tab just asked
+            // for and another one never keeps the old one's tabs. Never an empty path and a push
+            // after it: on a busy phone that push met the pop, and the stack kept an empty page
+            // under UIKit's Back while the path stayed empty (t13 L1, 2026-12-05: a link from a
+            // terminal page left a black page that never filled in; WorkspaceOverPageTests,
+            // LinkOverOpenWorkspaceUITests).
+            if !workspacesPath.isEmpty, !path.isEmpty { workspacePage &+= 1 }
+            workspacesPath = path
         case .home(let path):
             homePath = path
         case .feed(let path):

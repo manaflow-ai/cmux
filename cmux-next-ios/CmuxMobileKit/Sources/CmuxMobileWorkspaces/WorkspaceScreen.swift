@@ -370,6 +370,9 @@ struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
     private let metrics = TabsKitTheme.mobile.metrics
+    /// Back's leading edge in the window: past the iPad window controls' corner as the page's
+    /// Back is (`TabsKitTheme.Metrics.topLeading`), so it stays in one place on page and grid.
+    @State private var backX: CGFloat = TabsKitTheme.mobile.metrics.topSideInset
 
     var body: some View {
         ZStack {
@@ -399,11 +402,23 @@ struct WorkspaceGridHeader: View {
                 .accessibilityLabel("Workspaces")
                 Spacer()
             }
+            .padding(.leading, backX - metrics.topSideInset)
         }
         // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
         .frame(height: metrics.overviewTopControl)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, metrics.topSideInset)
         .padding(.top, 4)
+        .background {
+            // Up to the window's top edge, so the corner is the window's and the row's top is
+            // the reader's height less the row.
+            GeometryReader { window in
+                Color.clear.onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl,
+                                                            corner: window.containerCornerInsets.topLeading), initial: true) { _, x in
+                    backX = x
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     private var macLine: String {
