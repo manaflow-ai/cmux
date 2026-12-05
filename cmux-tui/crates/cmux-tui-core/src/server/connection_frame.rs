@@ -6,6 +6,7 @@ use crate::server::remote_relay::MuxRemoteRelayExt;
 mod command_names;
 #[cfg(test)]
 mod command_stats_tests;
+mod creation_refusals;
 #[cfg(unix)]
 mod machine_catalog;
 
@@ -370,6 +371,8 @@ fn handle_request_uncounted(
         _ => None,
     };
     let shutdown_daemon = matches!(&cmd, Command::ShutdownDaemon { .. });
+    // Its wire name, for the log line of a refused creation (creation_refusals.rs).
+    let wire_name = cmd.wire_name();
     let (mut reason, mut retryable, mut details) = (None, None, None);
     let result = if matches!(
         cmd,
@@ -406,6 +409,7 @@ fn handle_request_uncounted(
                 .or_else(|| conversations::error_details(&error))
                 .or_else(|| stop_if_idle::error_details(&error));
             let error_code = response_error_code(&error);
+            creation_refusals::log(wire_name, client, error_code.as_deref(), &error.to_string());
             let error_delivery =
                 error.downcast_ref::<DeliveryClassifiedError>().map(|error| error.delivery);
             Response {
