@@ -6,23 +6,16 @@ name: signer key handoff (one-shot)
 # there; the NIGHTLY job calls the signer (cmuxterm-hq build-fleet/signer/signer.py) instead of holding the keys.
 #
 # Leo, 2026-12-04 23:46Z: "yes, move NIGHTLY signing to our controller"; 2026-12-05 00:05Z: "ok", answering "Can the
-# NIGHTLY Developer ID certificate and the notary key live persistently on the signing Ultra, under a dedicated
+# NIGHTLY Developer ID certificate and the notary key live persistently on the signing [Mac], under a dedicated
 # `signer` user, copied once from the release-next secrets?"
 #
 # Dispatch only, and it refuses to run anywhere but nightly-next (environment release-next admits only that branch):
-#   gh workflow run signer-key-handoff.yml --repo manaflow-ai/cmux --ref nightly-next -f host=ultra1
-# The drop must exist first (signer-user.sh apply). Nothing is printed: the step writes five 0600 files with umask 077
-# and reports only their count. Other signing Macs get the keys from this one over the LAN, never a second GitHub copy.
+#   gh workflow run signer-key-handoff.yml --repo manaflow-ai/cmux --ref nightly-next
+# It runs on the runner label in vars.SIGNER_HANDOFF_RUNNER (one signing Mac's own trusted runner). The drop must
+# exist first (signer-user.sh apply). Nothing is printed: the step writes five 0600 files with umask 077 and reports
+# only their count. Other signing Macs get the keys from this one over the LAN, never a second GitHub copy.
 on:
   workflow_dispatch:
-    inputs:
-      host:
-        description: "Signing Mac to hand the keys to"
-        required: true
-        type: choice
-        # Each host's own trusted-main runner label (build-fleet/mini-fleet.json). cmux30, cmux32 and cmux14 get the
-        # keys from one of these over the LAN.
-        options: [ultra1, cmux15]
 
 permissions: {}
 
@@ -32,10 +25,10 @@ concurrency:
 
 jobs:
   handoff:
-    name: hand the signing keys to the signer on ${{ inputs.host }}
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' }}
+    name: hand the signing keys to the signer
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && vars.SIGNER_HANDOFF_RUNNER != '' }}
     environment: release-next
-    runs-on: ${{ format('glaeda-runner-{0}-trusted-main', inputs.host) }}
+    runs-on: ${{ vars.SIGNER_HANDOFF_RUNNER }}
     timeout-minutes: 5
     permissions: {}
     steps:
