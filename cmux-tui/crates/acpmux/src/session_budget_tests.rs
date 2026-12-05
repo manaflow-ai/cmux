@@ -24,9 +24,10 @@ fn lane_host() -> Host {
 }
 
 #[test]
-fn a_lane_host_gives_each_session_two_lanes_of_ram_and_three_quarters_of_its_cores() {
+fn a_lane_host_gives_each_session_one_builds_ram_and_three_quarters_of_its_cores() {
     let b = Budget::read(&reader(&[]), &lane_host());
-    assert_eq!(b.memory_max, GB60 / 6 * 2);
+    // 8 of its 16 cores bring half the RAM, over two lanes' share (a third).
+    assert_eq!(b.memory_max, GB60 / 2);
     // No swap: no throttle, the kernel ends the biggest process at `MemoryMax` instead.
     assert_eq!(b.memory_high, 0);
     assert_eq!(b.swap_max, 0);
@@ -55,6 +56,30 @@ fn memory_has_a_floor_and_a_ceiling_of_half_the_ram() {
     );
     // Lanes 0 is no cap.
     assert_eq!(memory_default(&Host { memory: GB60, lanes: Some(0), ..Host::default() }), GB60 / 2);
+}
+
+#[test]
+fn memory_is_at_least_one_builds_share_of_the_ram() {
+    // A 1007 GiB host, 72 cores, 384 lanes. The lane share alone was 5.25 GiB (agent host
+    // scopes 3.25 GiB), under one release rustc; 8 cores' share is 1007 / 72 x 8 GiB.
+    let big = Host { memory: 1007 * GIB, cores: 72, lanes: Some(384), ..Host::default() };
+    assert_eq!(build_share(&big), 1007 * GIB / 72 * BUILD_CORES);
+    assert_eq!(memory_default(&big), build_share(&big));
+    assert!(task_memory_max(0, memory_default(&big)) > 100 * GIB);
+    // A 125 GiB host with 27 lanes: 48 cores give 20.8 GiB over the lane share's 9.3.
+    let mid = Host { memory: 125 * GIB, cores: 48, lanes: Some(27), ..Host::default() };
+    assert_eq!(memory_default(&mid), 125 * GIB / 48 * 8);
+    // A lane share over the build's stays (few lanes on a big host).
+    let few = Host { memory: 125 * GIB, cores: 48, lanes: Some(4), ..Host::default() };
+    assert_eq!(memory_default(&few), 125 * GIB / 4 * 2);
+    // A small VM: never past half the RAM, and fewer cores than a build is all of them.
+    let small = Host { memory: 8 * GIB, cores: 2, lanes: Some(8), ..Host::default() };
+    assert_eq!(build_share(&small), 8 * GIB);
+    assert_eq!(memory_default(&small), 4 * GIB);
+    // Cores unknown: the lane share, as before.
+    let unknown = Host { memory: 1007 * GIB, lanes: Some(384), ..Host::default() };
+    assert_eq!(build_share(&unknown), 0);
+    assert_eq!(memory_default(&unknown), 1007 * GIB / 384 * 2);
 }
 
 #[test]
@@ -195,7 +220,7 @@ fn status_carries_its_version_and_what_it_was_sized_from() {
         Value::Null,
     );
     assert_eq!(v["version"], VERSION);
-    assert_eq!(v["perSession"]["memoryMaxBytes"], GB60 / 6 * 2);
+    assert_eq!(v["perSession"]["memoryMaxBytes"], GB60 / 2);
     assert_eq!(v["hostsSlice"]["memoryMaxBytes"], GB60 * 85 / 100);
     assert_eq!(v["hostsSlice"]["cpuQuotaPercent"], 1440);
     assert_eq!(v["perScope"]["cpuQuotaPercent"], 1200);
@@ -344,7 +369,7 @@ fn a_session_total_defaults_to_one_scopes_budget_and_each_knob_overrides_or_turn
     let host = lane_host();
     let b = Budget::read(&reader(&[]), &host);
     let t = session_total_from(&reader(&[]), &host, &b);
-    assert_eq!(t.memory_max, GB60 / 6 * 2);
+    assert_eq!(t.memory_max, GB60 / 2);
     assert_eq!(t.tasks_max, b.tasks_max.map(|n| n * 2));
     assert_eq!(t.cpu_quota, 1200);
     assert!(t.on());
@@ -402,7 +427,7 @@ fn a_task_scope_on_a_host_without_swap_gets_no_default_throttle() {
     let host = lane_host();
     let task = task_budget_from(&reader(&[]), &host);
     assert_eq!(task.memory_high, 0);
-    assert_eq!(task.memory_max, GB60 / 6 * 2 - HARNESS_RESERVE);
+    assert_eq!(task.memory_max, GB60 / 2 - HARNESS_RESERVE);
     assert!(!task.bus_properties().iter().any(|t| t[0] == "MemoryHigh"));
     // A set throttle stays, and with swap the default does.
     let set = task_budget_from(&reader(&[("ACPMUX_SESSION_MEMORY_HIGH_MB", "1024")]), &host);
@@ -515,7 +540,7 @@ fn a_task_scope_leaves_the_harness_room_under_the_session_total() {
     // The total knob moves it; off keeps the scope's.
     let host = lane_host();
     let set = task_budget_from(&reader(&[("ACPMUX_SESSION_TOTAL_MEMORY_MB", "40960")]), &host);
-    assert_eq!(set.memory_max, GB60 / 6 * 2);
+    assert_eq!(set.memory_max, GB60 / 2);
     let off = task_budget_from(&reader(&[("ACPMUX_SESSION_TOTAL_MEMORY_MB", "0")]), &host);
-    assert_eq!(off.memory_max, GB60 / 6 * 2);
+    assert_eq!(off.memory_max, GB60 / 2);
 }
