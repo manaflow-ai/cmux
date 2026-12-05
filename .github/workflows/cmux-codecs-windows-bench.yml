@@ -26,7 +26,7 @@ env:
 jobs:
   bench:
     name: codec-bench H.264 rows (Windows)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 90
     defaults:
       run:

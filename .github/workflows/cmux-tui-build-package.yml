@@ -1965,7 +1965,7 @@ jobs:
     # cmux-tui-artifacts.yml: a Windows failure must not block the macOS and
     # Linux tree; its publish jobs go on without the Windows daemon.
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows) }}
+    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 20
     outputs:
       built: ${{ steps.built.outputs.built }}

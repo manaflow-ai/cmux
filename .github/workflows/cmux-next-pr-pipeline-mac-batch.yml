@@ -46,7 +46,7 @@ jobs:
   mac:
     name: mac
     if: ${{ (inputs.only == '' || inputs.only == 'mac') && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     # pr-pipeline.yml's bound for the same job.
     timeout-minutes: 165
     permissions:
