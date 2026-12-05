@@ -133,6 +133,9 @@ final class ChatScrollBench: NSObject {
         var landedOnFirstTurn: Bool?
         var measureMs = 0.0, heldPt = 0.0
         var counts: [String: Double] = [:]
+        /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
+        /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
+        var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
         var seedMissKinds: [String: Int] = [:]
         var worstFrames: [[String: Any]] = []
         var memMaxMB = 0.0
@@ -225,6 +228,7 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    private var lastFollowMove = 0.0
     private var lastFrameCounts: [String: Double] = [:]
 
     @objc private func perfEvent(_ note: Notification) {
@@ -264,6 +268,11 @@ final class ChatScrollBench: NSObject {
                 Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
                 Step(pass: name, name: "zigzagUp", drive: .zigzag, seconds: 6),
             ]
+            if streams {
+                // At the newest row while turns stream and end: the follow, and a finished turn's fold.
+                steps.append(Step(pass: name, name: "toBottomToFollow", drive: .jump(toTop: false), seconds: 8, quiet: true))
+                steps.append(Step(pass: name, name: "followStream", drive: .rest, seconds: 20))
+            }
             if streams { steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true)) }
         }
     }
@@ -341,6 +350,12 @@ final class ChatScrollBench: NSObject {
         checkAnchors(rows, offset: offset, bandTop: bandTop, bandBottom: bandBottom, step: step, now: now,
                      contentDelta: contentDelta, paged: paged, running: store.isRunning, following: surface.following)
         checkBlank(rows, offset: offset, bandTop: bandTop, bandBottom: bandBottom, height: height)
+        if surface.following, stepFrames > 0 {
+            let pin = max(-scrollView.contentInset.top, height + scrollView.contentInset.bottom - scrollView.bounds.height)
+            let off = Double(abs(offset - pin))
+            stats.pinWorst = max(stats.pinWorst, off)
+            if off > 2 { stats.pinFrames += 1 }
+        }
         if stats.frames % 6 == 0 {
             let memory = Self.footprintMB()
             stats.memMaxMB = max(stats.memMaxMB, memory)
@@ -583,6 +598,17 @@ final class ChatScrollBench: NSObject {
         // A following transcript rises with its newest row: that is the follow, not a shift.
         if following {
             stats.followFrames += 1
+            var byID: [String: VisibleRow] = [:]
+            for row in rows { byID[row.id] = row }
+            // The lowest row on screen both frames: how far the page moved under the reader.
+            let lowest = expects.filter { byID[$0.id] != nil }.max { $0.y < $1.y }
+            if let lowest, let row = byID[lowest.id] {
+                let moved = Double(row.frame.minY - offset - lowest.y)
+                stats.followWorst = max(stats.followWorst, abs(moved))
+                if abs(moved) > 40 { stats.followSnaps += 1 }
+                if moved > 1, lastFollowMove < -1 { stats.followJitters += 1 }
+                if abs(moved) > 1 { lastFollowMove = moved }
+            }
             return
         }
         var byID: [String: VisibleRow] = [:]
@@ -680,6 +706,11 @@ final class ChatScrollBench: NSObject {
             line["jump"] = jump
         }
         if case .zigzag = step.drive { line["reversals"] = stats.reversals }
+        if stats.followFrames > 0 {
+            let follow: [String: Any] = ["frames": stats.followFrames, "offPinFrames": stats.pinFrames, "offPinWorstPt": num(stats.pinWorst, 1),
+                                         "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters]
+            line["follow"] = follow
+        }
         if !stats.worstShifts.isEmpty {
             let worst: [[String: Any]] = stats.worstShifts.prefix(3).map { $0.json }
             line["worstShifts"] = worst
