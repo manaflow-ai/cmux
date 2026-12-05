@@ -23,24 +23,47 @@ private let startLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-sta
 ///   that fails, Don't Start, Stop, or a Mac too old to start it: every waiting message comes
 ///   back to the composer with the chat's one-line why. None is ever dropped.
 /// - Nothing shows before the first message: no notice that the agent hasn't started (I51).
+/// - The composer's picker shows before the first message, with the Mac's own choices for the
+///   tab's harness (``Hooks/choices``: its models, each one's effort levels, its modes, as the
+///   Mac's `_acpmux/harnesses` and `_acpmux/models` report them; the last ones kept show at once
+///   and the Mac's answer replaces them). It says it loads until the Mac answered. A pick made
+///   now is what the first message starts the chat with (``Hooks/startWith``).
 @MainActor
 public final class StartOnSendAgentSource: AgentSessionSource {
     /// What the source asks of the coordinator (its Mac's daemon and acpmux).
     public struct Hooks {
         /// `agent-session-start` for this tab; `homeConfirmed` once the person said yes to
-        /// starting in the home folder itself.
-        public var start: @MainActor (_ homeConfirmed: Bool) async throws -> AppTabStartResult
+        /// starting in the home folder itself; `start` the picks made before the first message
+        /// (``AgentNewChatChoices/start(_:)``: empty when nothing was picked, the Mac's own start).
+        public var startWith: @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult
         /// The bound session's source, where the queued messages go.
         public var sessionSource: @MainActor (_ session: String) -> (any AgentSessionSource)?
         /// Waits, bounded, until the Mac can take a start again; false when it did not come back.
         public var waitForMac: @MainActor () async -> Bool
+        /// The Mac's choices for the tab's new chat (``NewChatPicker/Read``). nil: no picker.
+        public var choices: NewChatPicker.Read?
+        /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`), so
+        /// the picker offers the harness's Full access mode as a bound chat's does.
+        public var fullAccess: @MainActor () -> Bool
 
+        public init(startWith: @escaping @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult,
+                    sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
+                    waitForMac: @escaping @MainActor () async -> Bool,
+                    choices: NewChatPicker.Read? = nil,
+                    fullAccess: @escaping @MainActor () -> Bool = { false }) {
+            self.startWith = startWith
+            self.sessionSource = sessionSource
+            self.waitForMac = waitForMac
+            self.choices = choices
+            self.fullAccess = fullAccess
+        }
+
+        /// A start that takes no picks (a source with no picker).
         public init(start: @escaping @MainActor (_ homeConfirmed: Bool) async throws -> AppTabStartResult,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
                     waitForMac: @escaping @MainActor () async -> Bool) {
-            self.start = start
-            self.sessionSource = sessionSource
-            self.waitForMac = waitForMac
+            self.init(startWith: { homeConfirmed, _ in try await start(homeConfirmed) },
+                      sessionSource: sessionSource, waitForMac: waitForMac)
         }
     }
 
@@ -63,10 +86,12 @@ public final class StartOnSendAgentSource: AgentSessionSource {
 
     public let summary: AgentSessionSummary
     let macName: String
-    /// The Mac starts a tab's chat from the phone (`agent-session-start-app-tab-v1`); false: an
-    /// older Mac, where a message comes back after Send with "Update cmux on <Mac>…" (nothing
-    /// shows before it).
-    let supported: Bool
+    /// Whether the Mac may start a tab's chat from the phone, read at each Send (its daemon may
+    /// answer, or be updated, after the chat opened). False only for a Mac known to be older than
+    /// `agent-session-start-app-tab-v1`: a message comes back after Send with "Update cmux on
+    /// <Mac>…" (nothing shows before it). A Mac not heard from yet is asked.
+    private let isSupported: @MainActor () -> Bool
+    var supported: Bool { isSupported() }
     private let hooks: Hooks
     /// How many times the start waits for the Mac before the messages come back.
     public var macWaits = 20
@@ -80,12 +105,27 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     private var homeConfirmed = false
     /// The bound session's source, kept until the rebuilt chat holds it.
     private var handedTo: (any AgentSessionSource)?
+    /// The composer's picker before the first message, with the Mac's choices; nil without
+    /// ``Hooks/choices``. The first message starts the chat with its picks.
+    let picker: NewChatPicker?
+    /// Picks made while the start ran: they go to the started chat after its first messages.
+    private var latePicks: [AgentClientIntent] = []
 
-    public init(summary: AgentSessionSummary, macName: String?, supported: Bool, hooks: Hooks) {
+    public init(summary: AgentSessionSummary, macName: String?, supported: @escaping @MainActor () -> Bool, hooks: Hooks) {
         self.summary = summary
         self.macName = macName ?? summary.macName
-        self.supported = supported
+        self.isSupported = supported
         self.hooks = hooks
+        picker = hooks.choices.map { NewChatPicker(read: $0, fullAccess: hooks.fullAccess) }
+        picker?.onChange = { [weak self] events in
+            guard let self else { return }
+            if case .bound = self.phase { return }
+            self.emit(.batch(events))
+        }
+    }
+
+    public convenience init(summary: AgentSessionSummary, macName: String?, supported: Bool, hooks: Hooks) {
+        self.init(summary: summary, macName: macName, supported: { supported }, hooks: hooks)
     }
 
     isolated deinit {
@@ -114,7 +154,8 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         // A reader that comes later (the chat reopened) sees what is waiting now.
         // Nothing before the first message: an older Mac answers that message (``enqueue``), not
         // the open chat (Aziz, I51: no "hasn't started" notice, ever).
-        var replay: [AgentSessionEvent] = []
+        picker?.start()
+        var replay: [AgentSessionEvent] = picker?.events ?? []
         for (index, prompt) in waiting.enumerated() { replay += opened(prompt, at: index) }
         if let ask = openAsk { replay.append(.permissionRequest(ask)) }
         if !replay.isEmpty { continuation.yield(.batch(replay)) }
@@ -149,6 +190,19 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             running?.cancel()
             running = nil
             giveBack(AgentStartCopy.stopped)
+        case .setHarness:
+            // Only before the start: once it runs, the chat's agent is the one it started (the
+            // composer opens a new chat on another).
+            guard phase == .idle else {
+                emit(.clientError(AgentStartCopy.busy(summary.agentName)))
+                return
+            }
+            picker?.pick(intent)
+        case .setModel, .setMode, .setConfigOption:
+            // Before the start: the first message runs with it. While it starts: the started chat
+            // gets it after its first messages.
+            guard picker?.pick(intent) == true else { return }
+            if phase != .idle { latePicks.append(intent) }
         default:
             emit(.clientError(AgentStartCopy.busy(summary.agentName)))
         }
@@ -161,11 +215,13 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         guard !waiting.contains(where: { $0.promptID == prompt.promptID }) else { return }
         guard supported else {
             // The chat's one line after Send, the draft back in the composer (as I17's refused tabs).
+            startLog.info("not started: the Mac's daemon is older than the phone's start")
             emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
                                 reason: AgentStartCopy.update(macName)))
             return
         }
         waiting.append(prompt)
+        startLog.info("first message: starting the chat on the Mac (\(self.waiting.count, privacy: .public) waiting)")
         if waiting.count == 1, phase == .idle { phase = .starting }
         emit(.batch(opened(prompt, at: waiting.count - 1)))
         guard openAsk == nil else { return }
@@ -197,7 +253,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             setPhase(.starting)
             let result: AppTabStartResult
             do {
-                result = try await hooks.start(homeConfirmed)
+                result = try await hooks.startWith(homeConfirmed, picker?.chatStart ?? AgentChatStart())
             } catch {
                 startLog.error("start refused: \(UserFacingError.message(error), privacy: .public)")
                 giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
@@ -253,6 +309,9 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             target.send(.prompt(text: prompt.text, attachments: prompt.attachments, steer: false,
                                 promptID: prompt.promptID, resend: false))
         }
+        // Picks made while it started: the first messages ran with the ones before; these follow.
+        for intent in latePicks { target.send(intent) }
+        latePicks = []
         if let first = sending.first { emit(.startState(turnId: first.turnID, label: nil)) }
     }
 
@@ -277,6 +336,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
 
     /// Every waiting message back to the composer with `reason`; the opening turn ends failed.
     private func giveBack(_ reason: String) {
+        startLog.info("not started, \(self.waiting.count, privacy: .public) message(s) back: \(reason, privacy: .private)")
         let back = waiting
         waiting = []
         setPhase(.idle)

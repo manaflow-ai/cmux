@@ -17,6 +17,11 @@ final class BrowserEventsDemoTransport: BrowserStreamOpening, Sendable {
     func openBrowser(tab: String, url: String?, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
         BrowserEventsDemoConnection(sink: sink, scene: scene)
     }
+
+    /// A Mac phone tab's simulator (`ws-edge-simulator`): the same synthetic stream.
+    func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        BrowserEventsDemoConnection(sink: sink, scene: scene)
+    }
 }
 
 private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendable {

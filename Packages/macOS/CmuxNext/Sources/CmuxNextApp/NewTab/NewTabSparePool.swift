@@ -41,6 +41,12 @@ final class NewTabSparePool {
     }
     /// The app's level (``MemoryPressureEvents``, no copy here) is not normal: no spare until a normal reading (`debug.new_tab memory_pressure`).
     var pressured: Bool { memoryPressure.isPressured }
+
+    /// Keeps `count` prewarmed New Tab pages parked during onboarding; `nil` restores capacity 1.
+    func setOnboardingPrewarm(count: Int?, in window: NSWindow?) {
+        guard let count, count > 1 else { slot.capacity = 1; return }
+        usedThisSession = true; slot.capacity = count; if let window { retarget(window) }; warmNative(); scheduleWarm()
+    }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
     private var held = false
     private let parking = PageOffscreenParking()
@@ -66,9 +72,9 @@ final class NewTabSparePool {
     private var wantsNative: Bool { services.settings?.snapshot.nativeNewTabPage == true }
 
     /// Makes the native spare now, parked in the target window (no-op when the setting is off, a
-    /// spare is parked or no window is the target). The warm timer calls it; tests call it directly.
+    /// spare is parked, held empty, pressured, or no window is the target). The warm timer calls it; tests call it directly.
     func warmNative() {
-        guard wantsNative, nativeSpare == nil, !pressured, let content = target?.contentView else { return }
+        guard wantsNative, nativeSpare == nil, !pressured, !held, let content = target?.contentView else { return }
         park(in: content)
         let host = BenchSpans.measure("pool.makeNativeSpare") {
             NativeNewTabView.hosted(NativeNewTabModel(page: NewTabPage.sparePage(services), actions: NativeNewTabActions()))

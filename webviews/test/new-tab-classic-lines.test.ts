@@ -8,8 +8,8 @@
 //  - The quiet row's permission mode chip continues that column: its shield centers on the row glyph's
 //    center line (`--acpmux-newtab-mark`) to 0.5 px and its first ink sits on the lead within 1 px, in
 //    the stepped and the plain footer looks.
-// Leo, 2026-10-29: "we need to have better grids ... We need to have the fucking shit aligned on
-// fucking grids and lines".
+// Leo, 2026-10-29: "we need to have better grids ... We need to have the stuff aligned on
+// grids and lines".
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";

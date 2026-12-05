@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxMobileSupport
 import UIKit
 import UniformTypeIdentifiers
 
@@ -325,8 +326,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let effectPress = UILongPressGestureRecognizer(target: self, action: #selector(sendLongPressed(_:)))
         effectPress.minimumPressDuration = 0.4
         sendButton.addGestureRecognizer(effectPress)
-        sendButton.alpha = 0
-        sendButton.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
+        ComposerSendMotion.current.apply(showing: false, send: sendButton, replaced: nil, animated: false)
         // Over the field rather than in the glass's content view, where the
         // capsule read 13,158,255 (iOS 26) and 19,164,255 (27) in dark mode
         // against Messages' 0,145,255.
@@ -610,15 +610,13 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textView.accessibilityPlaceholder = placeholder.text
     }
 
+    /// Send grows in over the microphone as the draft starts and shrinks away as it empties, the
+    /// microphone cross-fading in its place: every composer's send motion (`ComposerSendMotion`,
+    /// T18: a 0.25 s spring from 70% with no bounce; a fade alone with Reduce Motion).
     private func updateSendButton(animated: Bool) {
         let show = hasContent
-        let apply = {
-            self.sendButton.alpha = show ? 1 : 0
-            self.sendButton.transform = show ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
-            self.micButton.alpha = show ? 0 : 1
-        }
-        guard animated, (sendButton.alpha == 1) != show else { apply(); return }
-        UIView.animateUnlessReduceMotion(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
+        ComposerSendMotion.current.apply(showing: show, send: sendButton, replaced: micButton,
+                                         animated: animated && (sendButton.alpha == 1) != show)
     }
 
     /// Point size of an emoji-only draft, or nil for body text. Messages

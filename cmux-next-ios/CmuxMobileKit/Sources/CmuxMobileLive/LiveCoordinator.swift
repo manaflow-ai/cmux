@@ -239,6 +239,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var sourcedSessions: [String: (tabID: String, macID: String, session: String?, provisional: Bool)] = [:]
     /// Where agent chats keep their newest records on this phone (each Mac's acpmux sources use it).
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache? = .standard
+    /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
+    /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
+    @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
     /// The session each provisional chat's kept records name, once read from disk
     /// (``PendingAgentSource``): the rebuild opens it even if the cache's memory let the entry go.
     @ObservationIgnored var keptSessionIDs: [String: String] = [:]
@@ -298,6 +301,9 @@ public final class LiveCoordinator {
     static let workspacesDeadline: Duration = .seconds(10)
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
+    /// The list's deadline after each word that cmux on the Mac is still starting (`macStarting`): the Mac
+    /// host's own stall bound (120 s, `daemon_ready.rs` `STALL`) and a margin for the link.
+    static let macStartingDeadline: Duration = .seconds(135)
 
     /// The personal space id for a user (PROTOCOL.md "Personal space").
     public static func personalTeamID(userID: String) -> String { "personal-\(userID)" }
@@ -396,6 +402,16 @@ public final class LiveCoordinator {
         store.macLinkReport = [:]
         store.teamDataState = .loading
         serveLinkReports()
+        AgentSessionDirectory.shared.newChatPicker = { [weak self] macID, harness in
+            guard let self, !macID.isEmpty else { return nil }
+            let owner = self.sessions[macID]
+            let read: NewChatPicker.Read = { [weak self] in
+                guard let self else { return LiveCoordinator.noChoices() }
+                return self.newChatChoices(macID: macID, harness: { harness })
+            }
+            let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
+            return NewChatPicker(read: read, fullAccess: fullAccess)
+        }
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
             guard let self else { return DisconnectedAgentSource(summary: summary) }
             // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
@@ -456,13 +472,28 @@ public final class LiveCoordinator {
         // The chat opened: the link and its agents warm now, so the first send asks no handshake.
         if !summary.macID.isEmpty { touch(summary.macID) }
         let macID = owner?.macID ?? summary.macID
+        // The agent the tab's first message starts: the Mac's record of the tab's, read at each
+        // ask (the tree may list it later), never the phone's stand-in name for a tab with none.
+        let tabHarness: @MainActor () -> String? = { [weak owner] in owner?.tree?.agentTabs[tabID]?.harness }
+        // The source, once made: its picker names the harness whose choices the start applies.
+        let made = StartOnSendSourceRef()
+        let startWith: @MainActor (Bool, AgentChatStart) async throws -> AppTabStartResult = { [weak self, weak owner] homeConfirmed, picks in
+            guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
+            let shown: AgentHarnessChoice? = made.source?.picker?.choices?.harness
+            return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
+                                                        homeConfirmed: homeConfirmed, picks: picks, choice: shown)
+        }
+        // The composer's picker before the first message: the Mac's own choices for the tab's agent.
+        var choices: NewChatPicker.Read?
+        if !macID.isEmpty {
+            choices = { [weak self] in
+                guard let self else { return LiveCoordinator.noChoices() }
+                return self.newChatChoices(macID: macID, harness: tabHarness)
+            }
+        }
+        let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
         let hooks = StartOnSendAgentSource.Hooks(
-            start: { [weak self, weak owner] homeConfirmed in
-                guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
-                return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID,
-                                                            harness: summary.harness.isEmpty ? nil : summary.harness, cwd: summary.cwd,
-                                                            homeConfirmed: homeConfirmed)
-            },
+            startWith: startWith,
             sessionSource: { [weak self, weak owner] session in
                 guard let self, let owner else { return nil }
                 return self.agentSource(owner, session: session, summary: summary)
@@ -476,9 +507,52 @@ public final class LiveCoordinator {
                 let ready = await owner.acpmux.waitUntilReady(timeout: .seconds(30), clock: ContinuousClock())
                 if !owner.creation.canManage(on: owner.macID) { try? await Task.sleep(for: .seconds(1)) }
                 return ready && owner.creation.canManage(on: owner.macID)
-            })
-        return StartOnSendAgentSource(summary: summary, macName: macName,
-                                      supported: owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true, hooks: hooks)
+            },
+            choices: choices,
+            fullAccess: fullAccess)
+        // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
+        // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
+        let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in
+            owner.map { $0.creation.mayStartAppTab(on: $0.macID) } ?? true
+        }, hooks: hooks)
+        made.source = source
+        return source
+    }
+
+    /// No choices: the coordinator is gone.
+    static func noChoices() -> (kept: AgentNewChatChoices?, answers: AsyncStream<AgentNewChatChoices?>) {
+        (nil, AsyncStream<AgentNewChatChoices?> { $0.finish() })
+    }
+
+    /// The Mac's choices for a new chat of `harness` (nil: the Mac's default agent): the catalog this
+    /// phone kept for that Mac, at once, then the Mac's own answer (`_acpmux/harnesses` and
+    /// `_acpmux/models`, read once the Mac's agents are ready), which the cache keeps for the next
+    /// new chat. Never a list of the phone's own: a Mac that never answered gives none.
+    func newChatChoices(macID: String, harness: @escaping @MainActor () -> String?)
+        -> (kept: AgentNewChatChoices?, answers: AsyncStream<AgentNewChatChoices?>) {
+        let account = userID
+        let kept = catalogCache?.entry(account: account, mac: macID).flatMap { AgentNewChatChoices(catalog: $0.catalog, harness: harness()) }
+        let (answers, continuation) = AsyncStream<AgentNewChatChoices?>.makeStream()
+        touch(macID)
+        let task = Task { @MainActor [weak self] in
+            defer { continuation.finish() }
+            guard let self, let owner = self.sessions[macID] else {
+                continuation.yield(nil)
+                return
+            }
+            let asked = ContinuousClock.now
+            do {
+                let catalog = try await owner.creation.agentCatalog(on: macID)
+                let ms = Int(asked.duration(to: .now) / .milliseconds(1))
+                log.notice("new chat choices from the Mac in \(ms, privacy: .public) ms (kept: \(kept != nil, privacy: .public))")
+                continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness()))
+            } catch {
+                log.error("new chat choices: the catalog read failed: \(UserFacingError.message(error), privacy: .public)")
+                continuation.yield(nil)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return (kept, answers)
     }
 
     /// The Mac's acpmux source for `session`; one that drops a kept copy too old to catch up from
@@ -794,8 +868,11 @@ public final class LiveCoordinator {
             // presence frame names no owner; the caller's hub carries only the caller's own
             // Macs (0.10.0), so a Mac new to the list is the caller's.
             let owner = othersMacs.contains(mac.deviceId) ? known?.ownerUserID : (known?.ownerUserID ?? userID)
-            let device = MacDevice(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate,
-                                   ownerUserID: owner, machineID: mac.machineId ?? known?.machineID)
+            // An online Mac that said it sleeps is asleep (``MacPresenceReading``): nothing dials it.
+            let reading = mac.reading
+            let device = MacDevice(id: mac.deviceId, name: mac.name, isOnline: reading.isOnline, lastSeenAt: mac.lastSeenOrOfflineDate,
+                                   ownerUserID: owner, machineID: mac.machineId ?? known?.machineID,
+                                   offlineReason: reading.offlineReason)
             if let index = current.firstIndex(where: { $0.id == mac.deviceId }) { current[index] = device } else { current.append(device) }
             store.setMacs(current, teamID: teamID)
             let session = sessions[mac.deviceId]
@@ -807,7 +884,7 @@ public final class LiveCoordinator {
             // Only when retarget() did not just dial (a Mac back from offline):
             // a second dial at once would abandon the first, whose offer the
             // host may already be answering (r13 review).
-            if mac.online, let session, session.link.target?.macID == mac.deviceId, session.link.dialGeneration == generationBefore {
+            if reading.isOnline, let session, session.link.target?.macID == mac.deviceId, session.link.dialGeneration == generationBefore {
                 session.link.send(.macSignaled)
             }
         }
@@ -846,8 +923,11 @@ public final class LiveCoordinator {
         for mac in macs {
             if let owner = mac.ownerUserId, owner != userID { othersMacs.insert(mac.deviceId) } else { othersMacs.remove(mac.deviceId) }
         }
-        store.setMacs(macs.map { MacDevice(id: $0.deviceId, name: $0.name, isOnline: $0.online, lastSeenAt: $0.lastSeenDate,
-                                           ownerUserID: $0.ownerUserId, machineID: $0.machineId) }, teamID: teamID)
+        store.setMacs(macs.map { mac in
+            let reading = mac.reading
+            return MacDevice(id: mac.deviceId, name: mac.name, isOnline: reading.isOnline, lastSeenAt: mac.lastSeenOrOfflineDate,
+                             ownerUserID: mac.ownerUserId, machineID: mac.machineId, offlineReason: reading.offlineReason)
+        }, teamID: teamID)
         #if DEBUG
         if let id = dogfoodFocusMacID, macs.contains(where: { $0.deviceId.lowercased() == id.lowercased() }) {
             UserDefaults.standard.set(id, forKey: "cmuxMobile.live.mac.\(teamID)")
@@ -962,6 +1042,11 @@ public final class LiveCoordinator {
                                  deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
+        // Every whole catalog the Mac answers is kept for the next new chat's picker.
+        let account = userID
+        session.creation.catalogRead = { [weak self] macID, catalog in
+            self?.catalogCache?.save(catalog, account: account, mac: macID)
+        }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         wire(session)
@@ -1066,8 +1151,10 @@ public final class LiveCoordinator {
         discoveredMacIDs = ids
         let found = macs.compactMap { mac -> DiscoveredMac? in
             guard let teamID = mac.teamId else { return nil }
-            return DiscoveredMac(id: mac.deviceId, name: mac.name, isOnline: mac.online, lastSeenAt: mac.lastSeenDate, teamID: teamID,
-                                 ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId)
+            let reading = mac.reading
+            return DiscoveredMac(id: mac.deviceId, name: mac.name, isOnline: reading.isOnline, lastSeenAt: mac.lastSeenOrOfflineDate,
+                                 teamID: teamID, ownerUserID: mac.ownerUserId ?? userID, machineID: mac.machineId,
+                                 offlineReason: reading.offlineReason)
         }
         store.mergeDiscoveredMacs(found, personal: personal)
         if store.accountMacCount != found.count { store.accountMacCount = found.count }
@@ -1161,6 +1248,7 @@ public final class LiveCoordinator {
         restTask?.cancel()
         restTask = nil
         transcriptCache = nil
+        catalogCache = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()
         incidents.stop()
@@ -1307,6 +1395,12 @@ final class PendingAgentSource: AgentSessionSource {
         }
         for continuation in continuations { continuation.yield(event) }
     }
+}
+
+/// A tab's start-on-send source, for the start hook made before it (its picker's harness).
+@MainActor
+private final class StartOnSendSourceRef {
+    weak var source: StartOnSendAgentSource?
 }
 
 #endif

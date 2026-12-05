@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxMobileArtifacts
+import struct CmuxMobileModel.AgentHarnessChoice
 import Foundation
 
 /// What a session looks like in lists and the toolbar (acpmux `SessionSummary` subset).
@@ -26,7 +27,10 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
 
     /// The harness as people name it ("Claude", "Codex", "OpenCode"), never a raw id: the
     /// composer's model menu nests the models under it, as the Mac's does.
-    public var harnessDisplayName: String {
+    public var harnessDisplayName: String { Self.displayName(harness: harness) }
+
+    /// The harness `harness` (an acpmux harness id) as people name it.
+    public static func displayName(harness: String) -> String {
         switch harness.lowercased() {
         case "claude": "Claude"
         case "claude-cr": "Claude (CodeRouter)"
@@ -66,7 +70,15 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// broker's label): the transcript draws its card, not the person's bubble.
     case promptFrom(turnId: String, incoming: AgentIncoming)
     case queued(text: String, promptId: String, position: Int)
+    /// The prompt left the queue: it ran (`dequeued`) or never will (`queue_removed`,
+    /// `queue_declined`).
     case dequeued(promptId: String)
+    /// A message steered into the running turn was taken back before the agent read it
+    /// (acpmux `steer_withdrawn`): its row goes, as on the Mac.
+    case steerWithdrawn(promptId: String)
+    /// The agent's message was abandoned and sent again under a new id (acpmux
+    /// `message_superseded`, a Codex retry of the model request): the old one's row goes.
+    case messageSuperseded(messageId: String)
     /// A waiting prompt's text changed (`queue_updated`, Edit queued prompt).
     case queueUpdated(promptId: String, text: String)
     /// The waiting prompts' order (`queue_order`, Move up / Move down).
@@ -87,7 +99,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case queuePaused(Bool, reason: String?)
     /// The agent's request to its model failed and it is trying again (Claude Code's
     /// `system/api_retry`): the running turn says so instead of a bare "Working".
-    case retrying(attempt: Int, maxAttempts: Int, status: Int?)
+    case retrying(attempt: Int, maxAttempts: Int, status: Int?, busy: Bool? = nil)
+    /// A note acpmux wrote into the chat (a compaction, a move to the fallback harness, a policy
+    /// the harness cannot keep, a host's line): one quiet line where it happened (``AgentNotice``).
+    case notice(AgentNotice)
     /// `permission_request` / `_acpmux/permission_pending` that is a tool permission.
     case permissionRequest(ACPPermissionRequest)
     /// A permission request that maps to a question (AskUserQuestion, Codex user input).
@@ -122,6 +137,14 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case historyLoading(Bool)
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
+    /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows
+    /// the Mac's choices for `harness` (the acpmux harness id the first message starts), from the
+    /// models, modes and options events that follow. `loading`: the Mac has not answered yet, so
+    /// the picker shows it loads; `harness` nil and not loading: the Mac offers none.
+    case newChatPicker(harness: String?, loading: Bool)
+    /// Every agent the chat's Mac lists (`_acpmux/harnesses` with its models), in its order: the
+    /// composer's picker offers the others below the chat's own, as the Mac's lists every harness.
+    case harnessChoices([AgentHarnessChoice])
     /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`
     /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
     case fullAccess(Bool)
@@ -164,6 +187,11 @@ public enum AgentClientIntent: Hashable, Sendable {
     case answerElevation(AgentElevationAsk, password: AgentSecretText?)
     case answerQuestion(questionId: String, answer: AgentQuestionAnswer)
     case setModel(String)
+    /// Another agent's model picked in a chat that has not started (the Mac's picker lists every
+    /// harness, `ComposerPickers.tsx`): the first message starts agent `harness` on `model` (nil:
+    /// its own start model). A started chat never gets it: its picker opens a new chat on that
+    /// agent instead, as the Mac's `chat.new {harness}`.
+    case setHarness(String, model: String?)
     /// Retry with another model (the Mac's turn menu, cx-ncc.62): `session/set_model`, then
     /// the prompt again, with its attachments, under `promptID`. A refused model sends nothing
     /// (the chat says why).
@@ -461,18 +489,26 @@ public final class StartingAgentSource: AgentSessionSource {
 /// the chat, the waiting prompts come back to the composer with the Mac's reason
 /// (``giveBack(reason:)``), as a failed start on the Mac's New Tab page keeps its draft: never a
 /// queue that waits for good (I17).
+///
+/// Its composer's picker shows the Mac's choices for the chat's harness at once (`picker`, the
+/// same read as an unbound tab's, ``NewChatPicker``); its picks go to the Mac's chat before the
+/// waiting prompts (``NewChatPicker/pickIntents``).
 @MainActor
 public final class PendingTabAgentSource: AgentSessionSource {
     public let summary: AgentSessionSummary
     /// A prompt sent before the Mac's chat exists.
     public var onPrompt: (@MainActor (_ text: String, _ attachments: [AgentAttachment]) -> Void)?
+    /// The composer's picker with the Mac's choices, when the app can read them.
+    public let picker: NewChatPicker?
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
     private var queued = 0
     /// The prompts waiting for the Mac's chat, in order.
     private var held: [(text: String, attachments: [AgentAttachment], promptID: String)] = []
 
-    public init(summary: AgentSessionSummary) {
+    public init(summary: AgentSessionSummary, picker: NewChatPicker? = nil) {
         self.summary = summary
+        self.picker = picker
+        picker?.onChange = { [weak self] events in self?.emit(.batch(events)) }
     }
 
     isolated deinit {
@@ -486,10 +522,17 @@ public final class PendingTabAgentSource: AgentSessionSource {
     public func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
         continuations.append(continuation)
+        picker?.start()
+        if let events = picker?.events { continuation.yield(.batch(events)) }
         return stream
     }
 
+    private func emit(_ event: AgentSessionEvent) {
+        for continuation in continuations { continuation.yield(event) }
+    }
+
     public func send(_ intent: AgentClientIntent) {
+        if picker?.pick(intent) == true { return }
         guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
         held.append((text, attachments, promptID))
         let event = AgentSessionEvent.queued(text: text, promptId: promptID, position: queued)

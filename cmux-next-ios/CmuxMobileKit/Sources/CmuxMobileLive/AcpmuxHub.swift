@@ -832,15 +832,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         endHistory()
     }
 
-    /// The kept copy is too old to catch up from: this source forgets it and everything it applied,
-    /// its readers stop (a store showing the kept turns would otherwise get the newest page on top
-    /// of them), the chat's store is rebuilt, and the next read is a first attach.
-    private func dropKept() {
-        log.info("kept copy of \(self.sessionID, privacy: .public) too old at \(self.lastSeq, privacy: .public): opening on the newest page")
+    /// The kept copy is too old to catch up from (or the Mac's log went back past it): this source
+    /// forgets it and everything it applied, its readers stop (a store showing the kept turns would
+    /// otherwise get the newest page on top of them), the chat's store is rebuilt, and the next read
+    /// is a first attach.
+    private func dropKept(because why: String = "too old") {
+        log.info("kept copy of \(self.sessionID, privacy: .public) \(why, privacy: .public) at \(self.lastSeq, privacy: .public): opening on the newest page")
         keptRestored = false
         gapTask?.cancel()
         gapTask = nil
         gapFill = nil
+        gapFailures = 0
         lastSeq = 0
         replay = AcpmuxReplay<AgentSessionEvent>(limit: Self.replayEventLimit)
         openChunk = nil
@@ -999,6 +1001,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("session/set_model", .object(["sessionId": session, "modelId": .string(id)]))
                     // The menu's check follows the pick (no record carries the model change).
                     if !self.knownModels.isEmpty { self.emitLocal(.modelsAvailable(self.knownModels, current: id)) }
+                case .setHarness:
+                    // A started chat keeps its agent: the composer opens a new chat on the other.
+                    break
                 case .retryWithModel(let model, let text, let attachments, let promptID):
                     // As the Mac's Retry with another model: the move first; a refusal (acpmux's
                     // own words, e.g. a Claude chat the Mac started) sends nothing.
@@ -2001,10 +2006,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return nil
     }
 
-    /// A prompt record: where a turn starts.
-    /// A message steered into a running turn (`msg.steer`) is a `user_message` too, and starts none.
+    /// A prompt record: where a turn starts (``AgentTranscriptCache/isPrompt(_:)``).
     static func isPrompt(_ record: JSONValue) -> Bool {
-        record["kind"]?.stringValue == "user_message" && record["msg"]?["steer"] != .bool(true)
+        AgentTranscriptCache.isPrompt(record)
     }
 
     /// Reads from `read.after` to the log's end (a first attach: the newest page only, from its
@@ -2142,6 +2146,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             dropKept()
             return true
         }
+        // The Mac's log now ends before records this chat applied: its machine came back from a
+        // hard stop on what it had synced (a Cloud machine's power loss, a disk restored on
+        // resume), and its new records reuse the seqs of the lost ones. Every record up to
+        // `lastSeq` would be skipped as seen and the chat would stay as it was; it opens again
+        // on the log's newest page instead, as the Mac drops its rows past the log's end and reads
+        // on (direct.ts, "the journal of ... went back to").
+        if !read.firstAttach, pages.failure == nil, let end = pages.result["lastSeq"]?.numberValue, Int(end) < read.after {
+            log.info("attach \(self.sessionID, privacy: .public): the log ends at \(Int(end), privacy: .public), before \(read.after, privacy: .public) applied")
+            dropKept(because: "rewound")
+            return true
+        }
         guard apply(pages, read) else {
             attaching = false
             attachTask = nil
@@ -2187,9 +2202,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Each gap page's byte cap, as an older page's.
     static let gapBytes = olderBytes
 
+    /// Gap pages that failed in a row: the next read waits ``retryDelay(afterFailures:)``.
+    private var gapFailures = 0
+
     /// Reads the gap oldest first, one bounded page at a time, while live records go on
-    /// arriving (they are newer than anything in it). A page that fails stops the fill; the
-    /// next attach that catches up (the link back, a lag) starts it again from `cursor`.
+    /// arriving (they are newer than anything in it). A page that fails is read again after the
+    /// attach's backoff (``retryGapFill(_:)``), and the next attach that catches up (the link
+    /// back, a lag) starts it again from `cursor` too.
     private func startGapFill() {
         guard gapTask == nil, gapFill != nil, attached, let hub, hub.isReady else { return }
         let generation = generation
@@ -2205,16 +2224,34 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                         "toolOutputMaxBytes": .number(Double(Self.toolOutputMaxBytes)), "kinds": Self.kinds(hub),
                     ]), timeout: Self.pageTimeout)
                 } catch {
-                    if self?.generation == generation {
-                        log.info("gap \(sessionID, privacy: .public) after \(fill.cursor, privacy: .public): page failed, waits for the next attach")
+                    if self?.generation == generation, !Task.isCancelled {
+                        log.info("gap \(sessionID, privacy: .public) after \(fill.cursor, privacy: .public): page failed, read again after a backoff")
                         self?.gapTask = nil
+                        self?.retryGapFill(generation)
                     }
                     return
                 }
                 guard let self, self.generation == generation, !Task.isCancelled else { return }
+                self.gapFailures = 0
                 self.applyGap(page, fill)
             }
             if self?.generation == generation { self?.gapTask = nil }
+        }
+    }
+
+    /// A gap page that failed (refused, timed out) on a link that stays up is read again, 250 ms
+    /// doubling to 15 s, as the Mac reads a lag's records again (direct.ts `readMissedAfterLag`).
+    /// It used to wait for the next attach, which a link that stays up never makes: the turns in
+    /// the gap stayed as the chat had them, an older one "Working" for good. The wait is the gap's
+    /// task, so a link drop, another attach or a dropped kept copy cancels it.
+    private func retryGapFill(_ generation: Int) {
+        gapFailures += 1
+        let delay = Self.retryDelay(afterFailures: gapFailures)
+        gapTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            self.gapTask = nil
+            self.startGapFill()
         }
     }
 
