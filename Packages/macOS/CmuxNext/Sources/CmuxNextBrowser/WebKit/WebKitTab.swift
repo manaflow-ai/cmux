@@ -167,34 +167,6 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     // What the page area shows while a document loads is in
     // `WebKitTab+LoadingBackground`.
 
-    // MARK: Navigation commands
-
-    public func load(_ url: URL) {
-        if endsHungPageFirst({ [weak self] in self?.load(url) }) { return }
-        automaticDownloads.userGesture()
-        startLoad(url)
-    }
-    public func goBack() {
-        if endsHungPageFirst({ [weak self] in self?.goBack() }) { return }
-        if webView.canGoBack || !restored.step(by: -1) { startGoBack() }
-    }
-    public func goForward() {
-        if endsHungPageFirst({ [weak self] in self?.goForward() }) { return }
-        if webView.canGoBack || !restored.step(by: 1) { startGoForward() }
-    }
-    public func reload() {
-        if endsHungPageFirst({ [weak self] in self?.reload() }) { return }
-        startReload()
-    }
-
-    public func stop() {
-        if resumeIfSuspended() { webView.stopLoading() }
-        // Whatever committed keeps the page area from now on, so WebKit draws
-        // its background again even if no `didFail` follows the stop.
-        pageDidFinish()
-        apply(.stopped)
-    }
-
     // MARK: Focus and occlusion
 
     public func setFocused(_ focused: Bool) {

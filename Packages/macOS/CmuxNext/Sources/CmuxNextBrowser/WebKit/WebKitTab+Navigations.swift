@@ -6,7 +6,35 @@ import WebKit
 /// automation driver's load waits). The state machine keeps only the active
 /// navigation; these keep every id, so a waiter can tell its own commit from
 /// another document's (a fresh web view's about:blank, a superseded load).
+/// The person's commands (BrowserTab) start here too: on a hung page each ends its process first and runs in the new
+/// one (`WebKitTab+HungExit`).
 extension WebKitTab {
+    public func load(_ url: URL) {
+        if endsHungPageFirst({ [weak self] in self?.load(url) }) { return }
+        automaticDownloads.userGesture()
+        startLoad(url)
+    }
+    public func goBack() {
+        if endsHungPageFirst({ [weak self] in self?.goBack() }) { return }
+        if webView.canGoBack || !restored.step(by: -1) { startGoBack() }
+    }
+    public func goForward() {
+        if endsHungPageFirst({ [weak self] in self?.goForward() }) { return }
+        if webView.canGoBack || !restored.step(by: 1) { startGoForward() }
+    }
+    public func reload() {
+        if endsHungPageFirst({ [weak self] in self?.reload() }) { return }
+        startReload()
+    }
+
+    public func stop() {
+        if resumeIfSuspended() { webView.stopLoading() }
+        // Whatever committed keeps the page area from now on, so WebKit draws
+        // its background again even if no `didFail` follows the stop.
+        pageDidFinish()
+        apply(.stopped)
+    }
+
     /// Loads `url`; returns the id the navigation's events carry, nil when
     /// WebKit started none (closed tab, or a load WebKit refused).
     @discardableResult

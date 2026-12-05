@@ -13,7 +13,8 @@ import Foundation
 /// - One group per agent, pane and machine: the first tab makes it, the next join it at its end. A group the
 ///   person ungrouped, closed or moved away is not used again; the next tab makes a new one.
 /// - `tabs.agentTabGroups` (on by default) turns it off. The App opens the tab and calls
-///   ``place(_:of:from:leavesPane:daemon:ledger:after:name:track:)`` (`AgentTabGroups.grouping` in `NewTabSlot.swift`).
+///   ``placing(_:of:from:leavesPane:daemon:ledger:after:daemons:laneTitle:track:)`` (`AgentTabGroups.grouping` in
+///   `NewTabSlot.swift`).
 @MainActor
 public struct AgentTabGroups {
     public init() {}
@@ -86,6 +87,46 @@ public struct AgentTabGroups {
         ledger.pending[slot] = work
         await work.value
         if ledger.pending[slot] == work { ledger.pending[slot] = nil }
+    }
+
+    /// ``place(_:of:from:leavesPane:daemon:ledger:after:name:track:)`` as the app's work, named for the agent's chat
+    /// (`laneTitle` of its session), else the terminal it runs in, looked up on `daemons` in order (the tab's own
+    /// machine first: terminal ids are unique per machine only).
+    public static func placing(_ surface: SurfaceID, of owner: Owner, from origin: PaneModel?, leavesPane: Bool,
+                               daemon: DaemonService, ledger: AgentTabGroupLedger, after earlier: ActionWork?,
+                               daemons: @escaping @MainActor () -> [DaemonService], laneTitle: @escaping @MainActor (String) -> String?,
+                               track: @escaping @MainActor (ActionWork) -> Void) -> ActionWork {
+        Task {
+            await place(surface, of: owner, from: origin, leavesPane: leavesPane, daemon: daemon, ledger: ledger, after: earlier,
+                        name: { groupName(for: owner, daemons: daemons(), laneTitle: laneTitle) }, track: track)
+            return nil
+        }
+    }
+
+    /// A tab `opener` opened (a link or a pop-up tab) joins `opener`'s group when it is an agent's, as a grouped tab's
+    /// link tabs join its group in Chrome. Nil when the opener is in none of the agents' groups on `daemon`.
+    public static func joiningOpener(_ child: SurfaceID, of opener: TabModel, daemon: DaemonService, ledger: AgentTabGroupLedger,
+                                     track: @escaping @MainActor (ActionWork) -> Void) -> ActionWork? {
+        guard let group = opener.tabGroup,
+              let slot = ledger.groups.first(where: { $0.key.machine == daemon.machineID && $0.value == group })?.key else { return nil }
+        // Placed in another pane (a new column), the tab starts its agent's group there, under the same name.
+        let name = daemon.store.pane(holding: opener)?.tabGroups.first { $0.id == group }?.name
+        return Task {
+            await place(child, of: Owner(key: slot.owner, session: nil, terminal: nil), from: nil, leavesPane: false, daemon: daemon,
+                        ledger: ledger, after: nil, name: { name }, track: track)
+            return nil
+        }
+    }
+
+    /// The agent's chat title, else the title of the terminal it runs in on the first of `daemons` that has it.
+    static func groupName(for owner: Owner, daemons: [DaemonService], laneTitle: (String) -> String?) -> String? {
+        let terminal = owner.terminal.flatMap { id in
+            daemons.lazy.compactMap { daemon in
+                daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
+                    .first { [$0.terminalID?.rawValue, $0.terminalResourceID?.rawValue].contains(id) }
+            }.first?.titleText
+        }
+        return trimmed(owner.session.flatMap(laneTitle)) ?? trimmed(terminal)
     }
 
     /// Puts `tab` at the end of `slot`'s group when the pane still has it, else makes the group with `tab`.

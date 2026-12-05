@@ -1,8 +1,8 @@
 {
   "date": "2026-12-05",
   "row": "app_lines",
-  "allow": 43,
-  "why": "CMUX-2251 agent tab groups: the logic (owner, per-agent lock, join or create, symbol, strings) and its ledger live in CmuxNextDaemonService (AgentTabGroups beside TabGroupWrites; AgentTabGroupLedger in TabAgentMarks). The App keeps only what needs App types: the one hook in TabLifecycle.newBrowser and, in NewTabSlot.swift, the pane's NewTabSlot turn (AppServices, PaneController), the setting read and the group name from the agent's lane and the machines' terminals.",
+  "allow": 37,
+  "why": "CMUX-2251 agent tab groups: the logic (owner, per-agent lock, join or create, the opener's group, the group name from the agent's chat or terminal, symbol, strings) and its ledger live in CmuxNextDaemonService (AgentTabGroups beside TabGroupWrites; AgentTabGroupLedger in TabAgentMarks). The App keeps only what needs App types: one hook each in TabLifecycle.newBrowser, TabLifecycle.newTerminal and AppBrowserHost's placed-child callback, and in NewTabSlot.swift the pane's NewTabSlot turn (AppServices, PaneController) and the setting read. TabLifecycle's close and rename moved to TabCloseGuard.swift (the god-file split that keeps TabLifecycle under its ceiling).",
   "author": "claude session for lawrencecchen (agent tab groups)",
   "owner": "lawrencecchen (moves the glue with TabLifecycle when the Handlers row of the destination map moves)",
   "receipt": "Review (independent read-only code-review subagent, not the author): SHIP at d4b2a1f18261c4e1c0a5ae197aa4bb08b08a7e62",
