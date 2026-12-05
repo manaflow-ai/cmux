@@ -1,0 +1,12 @@
+{
+  "id": "agent-chat-zoom-back-debug-commit",
+  "title": "An agent tab's page zooming back in from the tab grid with its composer stack animating does not crash a Debug build: the stack's drawn-height marker joins the open transaction instead of committing its own inside SwiftUI's update",
+  "source": ["regression:agent-chat-zoom-back-debug-commit"],
+  "ui": ["TabZoomOutKeyboardUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabAccessory.swift",
+    "cmux-next-ios/UITests/TabZoomOutKeyboardUITests.swift"
+  ]
+}

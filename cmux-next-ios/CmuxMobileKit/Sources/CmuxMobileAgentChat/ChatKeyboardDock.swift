@@ -182,7 +182,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var trace: ChatKeyboardTrace?
     /// `stackHeight` as a bare layer's height, set with no action beside each change, so the trace
     /// reads it from the same render pipeline as the transcript's offset (`drawnStackHeight`).
-    private let drawnStackMarker = CALayer()
+    /// Its bounds never animate (`actions`), so a change needs no transaction of its own.
+    private let drawnStackMarker: CALayer = {
+        let layer = CALayer()
+        layer.actions = ["bounds": NSNull()]
+        return layer
+    }()
     #endif
 
     /// Gap between the stack and the keyboard (or the bottom safe area).
@@ -1554,11 +1559,16 @@ extension ChatTranscriptController: ChatBottomPinSource {
     }
 
     #if DEBUG
+    /// Joins whatever transaction is open, so the height is committed with the frame that draws
+    /// the stack. An explicit `CATransaction.commit()` here crashed Debug builds: `stackHeight` is
+    /// set from the composer stack's `DrawnHeightReporter` inside SwiftUI's update, with no
+    /// transaction open, so that commit was the outermost one. It laid out the hosting view,
+    /// which started a second view-graph update inside the first (AttributeGraph
+    /// `precondition_failure` in `value_set`, SIGABRT). Seen 2026-12-05 in
+    /// TabZoomOutKeyboardUITests.testAgentChat, as an agent tab's page zoomed back in from the
+    /// tab grid.
     fileprivate func markDrawnStackHeight() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         drawnStackMarker.bounds = CGRect(x: 0, y: 0, width: 0, height: stackHeight)
-        CATransaction.commit()
     }
     #endif
 
