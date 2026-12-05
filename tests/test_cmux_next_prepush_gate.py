@@ -3691,6 +3691,49 @@ class DeferredCiLayersTests(unittest.TestCase):
             built.assert_not_called()  # a run whose every tree check is deferred builds no tree
 
 
+class ScratchTreeIndexTests(unittest.TestCase):
+    def test_the_scratch_index_reuses_blobs_from_each_requested_revision(self):
+        gate = load_gate_tools()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git_fixture_env.init_repo(repo)
+            env = git_fixture_env.fixture_env()
+
+            def git(tree, *args):
+                return subprocess.run(["git", "-C", str(tree), *args], env=env, check=True,
+                                      capture_output=True).stdout
+
+            (repo / ".gitignore").write_text("/ignored.txt\n")
+            (repo / "check script.sh").write_text("base script\n")
+            (repo / "deleted.swift").write_text("base source\n")
+            git(repo, "add", "-A")
+            git(repo, "-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "commit", "--quiet", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD").decode().strip()
+            (repo / "check script.sh").write_text("new script\n")
+            (repo / "deleted.swift").unlink()
+            (repo / "new\tsource.swift").write_text("new source\n")
+            (repo / "ignored.txt").write_text("present but excluded from the scratch index\n")
+            git(repo, "add", "-A")
+            git(repo, "add", "-f", "ignored.txt")
+            git(repo, "-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "commit", "--quiet", "-m", "head")
+            head = git(repo, "rev-parse", "HEAD").decode().strip()
+
+            tree = root / "scan"
+            gate.write_tree(repo, tree, {".gitignore": base, "check script.sh": base, "deleted.swift": head,
+                                         "new\tsource.swift": head, "ignored.txt": head})
+
+            self.assertEqual(git(tree, "ls-files", "-z"), b".gitignore\0check script.sh\0new\tsource.swift\0")
+            self.assertEqual(git(tree, "show", ":check script.sh"), b"base script\n")
+            self.assertEqual(git(tree, "show", ":new\tsource.swift"), b"new source\n")
+            self.assertEqual(git(tree, "ls-files", "--stage", "--", "check script.sh").split()[0], b"100755")
+            self.assertFalse((tree / "deleted.swift").exists())
+            self.assertTrue((tree / "ignored.txt").is_file())
+            self.assertIn(b"count: 0\n", git(tree, "count-objects", "-v"))
+
+
 class StaleInstallTests(unittest.TestCase):
     """The check trees never take the pushed head's scripts/swift_source_mask.py on a hook run."""
 
