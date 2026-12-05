@@ -232,7 +232,7 @@ def test_cmux_next_daemon_artifact_fetch_retries_cargo_and_requeues_failures() -
     # lane trees have no nightly or release consumer). Docs-only commits
     # cannot publish a distinct runtime tree, so GitHub filters those pushes
     # before tree-preflight; mixed commits still enter the workflow.
-    assert push_trigger.get("branches") == ["**", "!lane/**"]
+    assert push_trigger.get("branches") == ["**", "!lane/**", "!ios-next/**", "!scratch/**"]
     assert push_trigger.get("paths-ignore") == ["cmux-tui/docs/**"]
     preflight = workflow_job(artifacts, "tree-preflight")
     assert "runs-on:" in preflight and "ubuntu" in preflight

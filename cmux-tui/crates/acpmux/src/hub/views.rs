@@ -838,7 +838,7 @@ impl Hub {
             name: m.name.clone(),
             handle: Some(m.spoken_handle().into_owned()),
             display_name: m.handle.clone().filter(|h| crate::session_handle::valid(h)),
-            icon: m.icon.clone(),
+            icon: m.icon.clone().or_else(|| cloud_v2_agent_icon(&m)),
             name_given: m.name_given,
             former_names: m.former_names.clone(),
             harness: m.harness.clone(),
@@ -1634,3 +1634,42 @@ mod status_budget_tests;
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
+
+/// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
+/// `cloud-v2` bridge harness, whose model ids name the agent the machine runs
+/// (`claude/claude-opus-5-5`, `codex/default`), so the tab, the sidebar row and the chat lists draw
+/// Claude or Codex as they do for the current Cloud, never the bridge profile's own monogram. None
+/// for any other harness, and until the chat's model names a known agent.
+fn cloud_v2_agent_icon(m: &SessionMeta) -> Option<crate::session_icon::SessionIcon> {
+    if m.harness != crate::config::CLOUD_V2_PROFILE {
+        return None;
+    }
+    let model = crate::hub::model_options::current_model(m)?;
+    cloud_v2_agent_brand(&model).map(|brand| crate::session_icon::SessionIcon::Brand {
+        brand: brand.to_owned(),
+        source: "session".to_owned(),
+    })
+}
+
+/// The agent a Cloud v2 model id names (`<agent>/<model>`), when it is one Cloud v2 runs.
+fn cloud_v2_agent_brand(model: &str) -> Option<&'static str> {
+    let (agent, rest) = model.split_once('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    ["claude", "codex"].into_iter().find(|known| *known == agent)
+}
+
+#[cfg(test)]
+mod cloud_v2_agent_icon_tests {
+    use super::cloud_v2_agent_brand;
+
+    #[test]
+    fn a_cloud_v2_model_id_names_its_agent() {
+        assert_eq!(cloud_v2_agent_brand("claude/claude-opus-5-5"), Some("claude"));
+        assert_eq!(cloud_v2_agent_brand("codex/default"), Some("codex"));
+        assert_eq!(cloud_v2_agent_brand("claude-opus-5-5"), None);
+        assert_eq!(cloud_v2_agent_brand("gemini/pro"), None);
+        assert_eq!(cloud_v2_agent_brand("claude/"), None);
+    }
+}

@@ -367,7 +367,7 @@ extension AgentPaneTransport {
             // harness never (its program comes from that folder); home or above never: the pane asks first (cx-nn3e).
             let freeStart = Self.startsFreely(facts)
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
-               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, freeStart || gestures.consume() {
+               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, freeStart || gestures.consumeForStart(connection: id) {
                 startGesture = !freeStart
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
@@ -381,7 +381,7 @@ extension AgentPaneTransport {
             case .success(let gestureRootsUsed):
                 // A folder of the new tab page's scan counts only when the user picked it (a new chat's start is that pick).
                 if !gestureRootsUsed.isEmpty {
-                    guard freeStart || gestures.consume() else {
+                    guard freeStart || gestures.consumeForStart(connection: id) else {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
                     startGesture = startGesture || !freeStart
