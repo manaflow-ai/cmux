@@ -22,7 +22,7 @@ import CmuxNextCompat
 /// The host sends again only what it recorded from a frame the page rules let through; the page
 /// can never set `resend` itself (``AcpmuxPaneMethods/knownParams``). The pane's Retry sends a
 /// prompt again under its promptId: the relay marks that a resend when it sent the id to the same
-/// daemon before in this run (``sendsAgain(daemon:promptId:)``). Chats on another machine are
+/// daemon before in this run (``record(daemon:promptId:owner:_:)``). Chats on another machine are
 /// not kept (their daemon is not this Mac's). The file is read once and written in order, never
 /// on the main thread; a record is on disk before its frame is sent.
 public nonisolated final class AgentPanePromptJournal: Sendable {
@@ -130,20 +130,90 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
 
     private static func key(_ daemon: String, _ promptId: String) -> String { daemon + "\u{0}" + promptId }
 
+    /// The record of a prompt did not reach the disk (an unwritable folder, a full disk, an
+    /// unreadable journal not set aside yet): nothing of it is kept, and the caller does not send
+    /// the prompt.
+    struct NotWritten: Error {}
+
+    /// Runs while a record writes, before its file write (tests: a change made meanwhile).
+    let whileRecordWrites = Mutex<(@Sendable () -> Void)?>(nil)
+    /// Runs after a record's file write, before the journal as it is now is written (tests).
+    let afterRecordWrite = Mutex<(@Sendable () -> Void)?>(nil)
+
     /// Records a prompt the page sent on connection `owner`, on disk before it returns. Call off
-    /// the main thread. False only when the connection has already ended.
-    func record(_ entry: Entry, owner: UUID) -> Bool {
-        var kept = false
-        change { state in
-            guard !state.ended.contains(owner) else { return false }
-            let key = Self.key(entry.daemon, entry.promptId)
-            state.entries.removeAll { Self.key($0.daemon, $0.promptId) == key }
-            state.entries.append(entry)
-            state.holders[key] = .page(owner)
-            kept = true
-            return true
+    /// the main thread. False only when the connection has already ended. Throws when it could not
+    /// be written: the journal is left as it was, an earlier record of the same prompt (the pane's
+    /// Retry) included, so nothing that is not on disk is ever sent.
+    func record(_ entry: Entry, owner: UUID) throws(NotWritten) -> Bool {
+        try record(daemon: entry.daemon, promptId: entry.promptId, owner: owner) { _ in entry } ?? false
+    }
+
+    /// ``record(_:owner:)`` for the relay: `build` is told whether prompt `promptId` went to
+    /// `daemon` before in this run (the pane's Retry, which goes as a resend) and returns its entry,
+    /// nil when it does not go. The prompt is marked sent once it goes (kept, or its connection
+    /// ended), never when its record was not written. Records run one at a time on the file queue.
+    func record(daemon: String, promptId: String, owner: UUID,
+                _ build: (_ sentBefore: Bool) -> Entry?) throws(NotWritten) -> Bool? {
+        if DispatchQueue.getSpecific(key: onQueue) == true {
+            return try recordOnQueue(daemon: daemon, promptId: promptId, owner: owner, build)
+        }
+        // concurrency-allow: a durable journal write (a prompt on disk before it goes), already off the main
+        // thread; the queue serializes it after the coalesced writes, which run no longer than one write each
+        let result: Result<Bool?, NotWritten> = queue.blockingSync {
+            do throws(NotWritten) {
+                return .success(try recordOnQueue(daemon: daemon, promptId: promptId, owner: owner, build))
+            } catch {
+                return .failure(error)
+            }
+        }
+        return try result.get()
+    }
+
+    private func recordOnQueue(daemon: String, promptId: String, owner: UUID,
+                               _ build: (_ sentBefore: Bool) -> Entry?) throws(NotWritten) -> Bool? {
+        let key = Self.key(daemon, promptId)
+        guard let entry = build(state.withLock { $0.sent.contains(key) }) else { return nil }
+        // What the journal would hold with the record; the state is not changed until it is on disk.
+        let proposed = state.withLock { state -> (entries: [Entry], pendingTrust: [PendingTrust])? in
+            load(&state)
+            guard !state.ended.contains(owner) else {
+                state.sent.insert(key)
+                return nil
+            }
+            var with = state
+            Self.apply(entry, owner: owner, to: &with)
+            return (with.entries, with.pendingTrust)
+        }
+        guard let proposed else { return false }
+        whileRecordWrites.withLock { $0 }?()
+        guard writeFile(proposed.entries, pendingTrust: proposed.pendingTrust) else { throw NotWritten() }
+        afterRecordWrite.withLock { $0 }?()
+        // On disk: it goes into the state as it is now (changes may have come in meanwhile).
+        let (generation, entries, pendingTrust, kept) = state.withLock { state in
+            state.sent.insert(key)
+            let kept = !state.ended.contains(owner)
+            if kept { Self.apply(entry, owner: owner, to: &state) }
+            state.generation += 1
+            return (state.generation, state.entries, state.pendingTrust, kept)
+        }
+        if entries == proposed.entries && pendingTrust == proposed.pendingTrust {
+            // Older coalesced writes still queued would drop the record from the file.
+            written.withLock { $0 = max($0, generation) }
+        } else if !write(entries, pendingTrust: pendingTrust, generation: generation) {
+            // The file holds the record; older queued writes (without it) are skipped, and the
+            // journal as it is now goes in the next coalesced write.
+            written.withLock { $0 = max($0, generation - 1) }
+            queueWrite(entries, pendingTrust: pendingTrust, generation: generation)
         }
         return kept
+    }
+
+    /// The record of `entry` from connection `owner`: it replaces an earlier one of the same prompt.
+    private static func apply(_ entry: Entry, owner: UUID, to state: inout State) {
+        let key = key(entry.daemon, entry.promptId)
+        state.entries.removeAll { Self.key($0.daemon, $0.promptId) == key }
+        state.entries.append(entry)
+        state.holders[key] = .page(owner)
     }
 
     /// Trust I/O uses the journal's file queue, never the main actor or cooperative task pool.
@@ -192,12 +262,6 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
             state.pendingTrust.removeAll { $0.folder == folder && $0.daemon == key }
             return state.pendingTrust.count != before
         }
-    }
-
-    /// Notes that the relay sends prompt `promptId` to `daemon`. True when it sent that id there
-    /// before in this run: the pane's Retry, which goes as a resend.
-    func sendsAgain(daemon: String, promptId: String) -> Bool {
-        state.withLock { !$0.sent.insert(Self.key(daemon, promptId)).inserted }
     }
 
     /// acpmux acknowledged or answered the prompt, or it never went: it is not sent again. Written
@@ -293,13 +357,7 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
         }
         guard let (generation, entries, pendingTrust) = snapshot else { return true }
         guard durable else {
-            writer.save(to: url, then: { [self] in self.written.withLock { $0 = max($0, generation) } }) { [self] in
-                guard let data = encodeIfNewest(entries, pendingTrust: pendingTrust, generation: generation) else {
-                    throw Superseded()
-                }
-                try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                return data
-            }
+            queueWrite(entries, pendingTrust: pendingTrust, generation: generation)
             return true
         }
         if DispatchQueue.getSpecific(key: onQueue) == true {
@@ -308,6 +366,17 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
         // concurrency-allow: a durable journal write (a prompt on disk before it goes), already off the main
         // thread; the queue serializes it after the coalesced writes, which run no longer than one write each
         return queue.blockingSync { write(entries, pendingTrust: pendingTrust, generation: generation) }
+    }
+
+    /// Generation `generation` in the next coalesced write, off the caller's thread.
+    private func queueWrite(_ entries: [Entry], pendingTrust: [PendingTrust], generation: Int) {
+        writer.save(to: url, then: { [self] in self.written.withLock { $0 = max($0, generation) } }) { [self] in
+            guard let data = encodeIfNewest(entries, pendingTrust: pendingTrust, generation: generation) else {
+                throw Superseded()
+            }
+            try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return data
+        }
     }
 
     /// A coalesced write that has nothing to do: a newer generation is on disk, or an unreadable
@@ -380,18 +449,24 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
     private func write(_ entries: [Entry], pendingTrust: [PendingTrust], generation: Int) -> Bool {
         written.withLock { last in
             guard generation > last else { return true }
-            // An unreadable journal still in place is never written over (setAsideUnreadableFile).
-            if unreadableBlocks() { return false }
-            do {
-                let data = try Self.encoder.encode(Document(entries: entries, pendingTrust: pendingTrust))
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: [.atomic])
-                last = generation
-                return true
-            } catch {
-                Self.logger.error("agent pane prompt journal write failed: \(String(describing: error), privacy: .public)")
-                return false
-            }
+            guard writeFile(entries, pendingTrust: pendingTrust) else { return false }
+            last = generation
+            return true
+        }
+    }
+
+    /// Writes the file as `entries` and `pendingTrust`; false when it could not. On the queue only.
+    private func writeFile(_ entries: [Entry], pendingTrust: [PendingTrust]) -> Bool {
+        // An unreadable journal still in place is never written over (setAsideUnreadableFile).
+        if unreadableBlocks() { return false }
+        do {
+            let data = try Self.encoder.encode(Document(entries: entries, pendingTrust: pendingTrust))
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: [.atomic])
+            return true
+        } catch {
+            Self.logger.error("agent pane prompt journal write failed: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 

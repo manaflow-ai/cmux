@@ -37,33 +37,45 @@ nonisolated struct AgentPanePromptRelay: Sendable {
     /// marked `resend` (which the page may not send), so acpmux also finds a first copy in the
     /// chat's log, which outlives a daemon restart, and runs it at most once. Returns its
     /// promptId, or nil when it is not kept.
-    @concurrent func record(_ box: AgentPaneTransport.FrameBox, ids: AcpmuxRequestIds, relayID: Int?) async -> String? {
-        // In place under the box's lock (RFD 0191 step 4): no encode and re-parse of the frame.
+    @concurrent func record(_ box: AgentPaneTransport.FrameBox, ids: AcpmuxRequestIds,
+                            relayID: Int?) async throws(AgentPaneTransportError) -> String? {
         let journal = journal, daemon = daemon
-        let kept: (session: String, promptId: String, params: String)? = box.withFrame { object in
-            guard var params = object["params"] as? [String: Any], let session = params["sessionId"] as? String else { return nil }
-            var meta = params["_meta"] as? [String: Any] ?? [:]
-            var acpmux = meta["acpmux"] as? [String: Any] ?? [:]
-            let named = acpmux["promptId"] as? String ?? ""
-            let promptId = named.isEmpty ? UUID().uuidString.lowercased() : named
-            var rewrite = named.isEmpty
-            acpmux["promptId"] = promptId
-            if journal.sendsAgain(daemon: daemon, promptId: promptId) {
-                acpmux["resend"] = true
-                rewrite = true
-            }
-            if rewrite {
-                meta["acpmux"] = acpmux
-                params["_meta"] = meta
-                object["params"] = params
-            }
-            return AcpmuxRequestIds.encode(params).map { (session, promptId, $0) }
+        // The session and promptId, read in place under the box's lock (RFD 0191 step 4).
+        let named: (session: String, promptId: String, generated: Bool)? = box.withFrame { object in
+            guard let params = object["params"] as? [String: Any], let session = params["sessionId"] as? String else { return nil }
+            let acpmux = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
+            let named = acpmux?["promptId"] as? String ?? ""
+            return named.isEmpty ? (session, UUID().uuidString.lowercased(), true) : (session, named, false)
         }
-        guard let kept,
-              journal.record(AgentPanePromptJournal.Entry(daemon: daemon, sessionId: kept.session, promptId: kept.promptId,
-                                                          params: kept.params, at: journal.now()),
-                             owner: owner) else { return nil }
-        let promptId = kept.promptId
+        guard let named else { return nil }
+        let promptId = named.promptId
+        let kept: Bool?
+        do {
+            kept = try journal.record(daemon: daemon, promptId: promptId, owner: owner) { sentBefore in
+                // The frame as it goes, changed in place: its promptId, and `resend` for the pane's Retry.
+                let params: String? = box.withFrame { object in
+                    guard var params = object["params"] as? [String: Any] else { return nil }
+                    if named.generated || sentBefore {
+                        var meta = params["_meta"] as? [String: Any] ?? [:]
+                        var acpmux = meta["acpmux"] as? [String: Any] ?? [:]
+                        acpmux["promptId"] = promptId
+                        if sentBefore { acpmux["resend"] = true }
+                        meta["acpmux"] = acpmux
+                        params["_meta"] = meta
+                        object["params"] = params
+                    }
+                    return AcpmuxRequestIds.encode(params)
+                }
+                return params.map {
+                    AgentPanePromptJournal.Entry(daemon: daemon, sessionId: named.session, promptId: promptId,
+                                                 params: $0, at: journal.now())
+                }
+            }
+        } catch {
+            Self.logger.error("agent pane prompt not sent: its journal record was not written")
+            throw .promptNotKept
+        }
+        guard kept == true else { return nil }
         let forget = forget
         if let relayID { ids.whenAnswered(relayID) { forget(promptId) } }
         return promptId

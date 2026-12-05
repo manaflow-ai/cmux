@@ -24,7 +24,7 @@ struct AgentPanePromptJournalCoalescingTests {
         let (journal, directory) = try journal()
         defer { try? FileManager.default.removeItem(at: directory) }
         let owner = UUID()
-        for index in 0..<1_000 { #expect(journal.record(entry("p\(index)"), owner: owner)) }
+        for index in 0..<1_000 { #expect(try journal.record(entry("p\(index)"), owner: owner)) }
         // Records are durable, never through the coalescing writer.
         #expect(journal.writer.diskWrites == 0)
 
@@ -40,11 +40,11 @@ struct AgentPanePromptJournalCoalescingTests {
         let (journal, directory) = try journal()
         defer { try? FileManager.default.removeItem(at: directory) }
         let owner = UUID()
-        #expect(journal.record(entry("a"), owner: owner))
+        #expect(try journal.record(entry("a"), owner: owner))
         journal.forget(daemon: "d", promptId: "a")
         // The same promptId again, before the forget's write ran: durable now, and the older
         // coalesced write must not land over it.
-        #expect(journal.record(entry("a"), owner: owner))
+        #expect(try journal.record(entry("a"), owner: owner))
         #expect(try onDisk(journal.url) == ["a"])
         await journal.settle()
         #expect(try onDisk(journal.url) == ["a"])
