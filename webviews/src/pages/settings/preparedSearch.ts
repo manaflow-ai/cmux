@@ -1,50 +1,67 @@
 import { useEffect } from "react";
 import { searchTextPreparation } from "./search";
+import { rowsByKey } from "./schema";
 import type { SettingsState } from "./store";
-import { valueOf } from "./store";
 import { locale } from "./strings";
 
-/** Rows prepared per slice when the page has no idle callback: well under a millisecond each. */
-const ROWS_PER_SLICE = 64;
-/** Rows prepared between two looks at an idle period's time left. */
-const ROWS_PER_CHECK = 16;
-/** An idle period is used down to this much time left (ms), so a key that arrives still meets an idle thread. */
+/** Rows prepared per slice: a few tenths of a millisecond, so a key never waits long behind one. */
+const ROWS_PER_SLICE = 16;
+/** An idle period is used down to this much time left (ms), so a key that arrives meets an idle thread. */
 const IDLE_RESERVE_MS = 2;
+/** An idle callback runs by this time (ms) even on a page that is never idle, one slice at a time. */
+const IDLE_TIMEOUT_MS = 2000;
+/** Without idle callbacks (WebKit has none by default), the work starts once the state has rested
+ * this long (ms): not in the startup burst, not between the writes of a burst. */
+const REST_MS = 200;
 
 /**
- * Prepares the search text for `state` in idle moments, after the page draws and after each change,
- * so the search keys only score it (searchPrepared.test). Before, the session's first search built
- * every row's text on its first letter, and the first key after a change formatted every value again.
+ * Prepares the search text for the page's rows in idle moments, after the page loads and after each
+ * change, so the search keys only score it (searchPrepared.test). Before, the session's first search
+ * built every row's text on its first letter, and the first key after a change formatted every
+ * value again. The work restarts only when what the text reads changes: the rows and their revision,
+ * the DEV build flag and the page's language, not the host lists or the model retries.
  */
 export function usePreparedSearch(state: SettingsState): void {
+  const { loaded, rows, revision } = state;
+  const devBuild = state.host?.dev_build === true;
   const activeLocale = locale();
   useEffect(() => {
     const view = globalThis.window;
-    if (!view) return;
+    // Before the first read the rows are defaults; their text would be built again for the read's.
+    if (!view || !loaded) return;
     const step = searchTextPreparation({
-      valueOf: (key) => valueOf(state, key),
-      devBuild: state.host?.dev_build === true,
+      // store.ts valueOf, from the rows alone.
+      valueOf: (key) => {
+        const row = rows.get(key);
+        return row ? row.value : rowsByKey.get(key)?.default;
+      },
+      devBuild,
       scope: "user",
-      revision: state.revision,
+      revision,
     });
     let cancel: () => void = () => {};
-    const schedule = () => {
-      if (typeof view.requestIdleCallback === "function") {
-        const id = view.requestIdleCallback((deadline) => {
-          let more = true;
-          while (more && deadline.timeRemaining() > IDLE_RESERVE_MS) more = step(ROWS_PER_CHECK);
-          if (more) schedule();
-        });
+    const idle = typeof view.requestIdleCallback === "function";
+    const schedule = (delay: number) => {
+      if (idle) {
+        const id = view.requestIdleCallback(
+          (deadline) => {
+            // A timed-out callback still does one slice, so a page that is never idle gets there.
+            let more = step(ROWS_PER_SLICE);
+            while (more && !deadline.didTimeout && deadline.timeRemaining() > IDLE_RESERVE_MS)
+              more = step(ROWS_PER_SLICE);
+            if (more) schedule(0);
+          },
+          { timeout: IDLE_TIMEOUT_MS },
+        );
         cancel = () => view.cancelIdleCallback(id);
       } else {
         const id = view.setTimeout(() => {
-          if (step(ROWS_PER_SLICE)) schedule();
-        }, 0);
+          if (step(ROWS_PER_SLICE)) schedule(0);
+        }, delay);
         cancel = () => view.clearTimeout(id);
       }
     };
-    schedule();
+    schedule(REST_MS);
     return () => cancel();
-    // The text depends on the state's values and the page's language (staticSearchFields).
-  }, [state, activeLocale]);
+  }, [loaded, rows, revision, devBuild, activeLocale]);
 }
