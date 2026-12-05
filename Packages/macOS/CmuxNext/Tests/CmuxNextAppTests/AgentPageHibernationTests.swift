@@ -229,7 +229,9 @@ struct AgentPageHibernationTests {
     func aHiddenWorkingChatKeepsItsPage(_ work: String) async throws {
         let rig = Rig()
         defer { rig.window.closeAfterTest() }
-        rig.hibernation.update(setting: .fallback, pressure: .critical)
+        // Normal pressure: inside the hidden-page budget a working chat keeps its page; under critical the budget is 0
+        // and it goes (IdleChatReleaseTests.workingChatsPastTheBudgetGiveBackTheirPages).
+        rig.hibernation.update(setting: .fallback, pressure: .normal)
         let session = "s-\(work)"
         let state: AgentTurnState? = work == "turn" ? .working : work == "permission" ? .needsInput : nil
         let detail = AgentChatDetail(subagentsRunning: work == "subagent" ? 1 : 0, commandsRunning: work == "command" ? 1 : 0)

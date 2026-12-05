@@ -56,6 +56,17 @@ import Testing
         #expect(KernelMemoryPressureLevel.level(kernel: 4) == .critical)
     }
 
+    /// Swap counts as pressure: the kernel's level stayed normal with 34.5 GB swapped on a 48 GB Mac (2026-12-03).
+    @Test func swapUseRaisesTheLevel() {
+        let memory: UInt64 = 48 << 30
+        #expect(KernelMemoryPressureLevel.level(swapUsed: 4 << 30, memory: memory) == .normal)
+        #expect(KernelMemoryPressureLevel.level(swapUsed: 12 << 30, memory: memory) == .warning)
+        #expect(KernelMemoryPressureLevel.level(swapUsed: 34 << 30, memory: memory) == .critical)
+        #expect(KernelMemoryPressureLevel.level(swapUsed: 1 << 30, memory: 0) == .normal)
+        #expect(KernelMemoryPressureLevel.higher(.normal, .critical) == .critical)
+        #expect(KernelMemoryPressureLevel.higher(.warning, .normal) == .warning)
+    }
+
     @Test func aCancelledSubscriberGetsNoLaterEvent() {
         let source = ManualMemoryPressureSource()
         let events = MemoryPressureEvents(source: source)
