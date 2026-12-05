@@ -86,7 +86,7 @@ struct WorkspaceTabPage: View {
                 let metrics = TabsKitTheme.mobile.metrics
                 StreamedBrowserPage(model: model, insets: insets,
                                     controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
-                                    keyboardButton: !row, isActive: context.isActivePage,
+                                    keyboardButton: !row,
                                     reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
