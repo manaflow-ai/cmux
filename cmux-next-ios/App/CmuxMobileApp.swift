@@ -111,6 +111,8 @@ struct CmuxMobileApp: App {
                 BrowserPlacementDemoRoot()
             } else if BrowserSignInDemoRoot.isRequested {
                 BrowserSignInDemoRoot()
+            } else if PermissionsOnboardingDemoRoot.isRequested {
+                PermissionsOnboardingDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {

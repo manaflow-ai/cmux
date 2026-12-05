@@ -534,10 +534,15 @@ public final class MacHomeFeed {
 
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
-    public func seedNewMessageRows(macID: String, macChief: String? = nil) {
+    /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
+    public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
         let chiefRow = macChief ?? "conv-mac-chief"
         let stamp = ISO8601DateFormatter()
-        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = [
+        let more = (0..<moreChiefs).map { index in
+            (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
+             minutes: Double(120 + index * 37), preview: "Standing by.")
+        }
+        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = more + [
             (chiefRow, "chief", "Chief", "agent_mux", 4, "The nightly is green. Two flaky tests were retried."),
             ("conv-builder", "chief", "Builder", "agent_builder", 52, "I opened the release branch and bumped the version."),
             ("conv-reviewer", "chief", "Reviewer", "agent_reviewer", 60 * 26, "Three PRs are waiting for your review."),
