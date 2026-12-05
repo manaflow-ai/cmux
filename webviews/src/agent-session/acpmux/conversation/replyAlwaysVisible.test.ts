@@ -317,6 +317,10 @@ type Stretch = {
   takeaways: boolean[];
   stepped: boolean;
   steered?: boolean;
+  /// Replies the agent followed only with message sends before its next reply: a send does not
+  /// turn the reply before it into work, so it may draw beside the closed fold (turns.ts
+  /// `answerProse`; Leo: "bro the text getting overly hidden bug is here again").
+  sentOn: string[];
 };
 
 function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
@@ -330,10 +334,12 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
     const byNotice = t > 0 && pick(3) === 0;
     const opener = byNotice ? noticeText : `Prompt ${seed}-${t}: what changed?`;
     events.push(byNotice ? notice() : prompt(opener), started());
-    let turn: Stretch = { replies: [], takeaways: [], stepped: false };
+    let turn: Stretch = { replies: [], takeaways: [], stepped: false, sentOn: [] };
     stretches.push(turn);
     let open = false;
     let message = "";
+    // What came after the stretch's latest reply: nothing yet, only message sends, or other work.
+    let after: "none" | "sends" | "other" = "none";
     const steps = 1 + pick(10);
     for (let s = 0; s < steps; s += 1) {
       switch (pick(7)) {
@@ -347,6 +353,8 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
           turn.stepped = false;
           if (!open) {
             message = `msg-${seed}-${t}-${s}`;
+            if (after === "sends" && turn.replies.length) turn.sentOn.push(turn.replies.at(-1)!);
+            after = "none";
             turn.replies.push(words);
             turn.takeaways.push(full);
           } else {
@@ -365,11 +373,14 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
           break;
         }
         case 2:
-        case 3:
-          events.push(...call(`call-${(calls += 1)}`, pick(2) ? "acpmux send lane 'hi'" : "bun test", "execute"));
+        case 3: {
+          const sends = pick(2) === 1;
+          events.push(...call(`call-${(calls += 1)}`, sends ? "acpmux send lane 'hi'" : "bun test", "execute"));
+          after = sends && after !== "other" ? "sends" : "other";
           turn.stepped = true;
           open = false;
           break;
+        }
         case 4:
           events.push(subagent());
           break;
@@ -382,7 +393,8 @@ function chat(seed: number): { events: EventRecord[]; stretches: Stretch[] } {
           events.push(steer(`Steer ${seed}-${t}-${s}: also check CI`, `p-${seed}-${t}-${s}`));
           events.push(steerRead(`p-${seed}-${t}-${s}`));
           turn.steered = true;
-          turn = { replies: [], takeaways: [], stepped: false };
+          after = "none";
+          turn = { replies: [], takeaways: [], stepped: false, sentOn: [] };
           stretches.push(turn);
           open = false;
           break;
@@ -448,7 +460,7 @@ test("each answer to the person draws closed, in order, never in a fold, for ran
     // A steered turn also keeps the reply before each steer in sight (`steerDialogueIn`), so this
     // count holds for chats the person never steered.
     // Each stretch's last reply draws as the turn's final words (`answerAt`), narration or not.
-    const lastWords = stretches.flatMap((stretch) => stretch.replies.slice(-1));
+    const lastWords = stretches.flatMap((stretch) => [...stretch.replies.slice(-1), ...stretch.sentOn]);
     if (!stretches.some((stretch) => stretch.steered))
       expect(
         closed.filter(
