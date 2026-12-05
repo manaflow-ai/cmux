@@ -338,8 +338,8 @@ fn clear_finds_the_rigs_chats_by_harness_and_project_folder() {
         {"sessionId": "beside", "harness": "codex", "cwd": beside},
         {"sessionId": "claude", "harness": "claude", "cwd": "/Users/p"},
     ]});
-    assert_eq!(rig_rows(&reply, &projects), ["mock-1", "mock-2", "legacy"]);
-    assert!(rig_rows(&serde_json::json!({}), &projects).is_empty());
+    assert_eq!(lifecycle::rig_rows(&reply, &projects), ["mock-1", "mock-2", "legacy"]);
+    assert!(lifecycle::rig_rows(&serde_json::json!({}), &projects).is_empty());
 }
 
 #[test]
