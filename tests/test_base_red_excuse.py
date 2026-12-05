@@ -142,6 +142,11 @@ class FakeGitHub:
                           {"id": 20, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
                            "conclusion": "failure", "head_sha": BASE_SHA}]
         self.routes: list[str] = []
+        self.dispatched: list[tuple[str, str, str]] = []
+
+    def dispatch(self, repo, workflow, ref):
+        self.dispatched.append((repo, workflow, ref))
+        return 77
 
     def json(self, route, *, paginate=False):
         self.routes.append(route)
@@ -4171,6 +4176,22 @@ class WebShardBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next verdict at or after this PR's merge-base yet: "
                                     "the newest, a pass in run 20"):
             self.judge(gh)
+
+    def test_a_stale_base_verdict_dispatches_the_workflow_on_the_base_tip_in_any_repo(self):
+        # cmux-platform#3449 waited 2.3 h: no main run at or after the merge-base, and nothing started one.
+        gh = WebShardBaseGitHub()
+        json = gh.json
+
+        def answer(route, *, paginate=False):
+            if f"/compare/{NEW_BASE_SHA}...{PUSHED_BASE_SHA}" in route:
+                return {"status": "behind"}
+            return json(route, paginate=paginate)
+
+        gh.json = answer
+        with self.assertRaisesRegex(excuse.Refused, "merge-base yet: .*: dispatched \\S+ run 77 on the "
+                                    "feat-cmux-next tip for a base verdict"):
+            self.judge(gh)
+        self.assertEqual([(repo, ref) for repo, _, ref in gh.dispatched], [(REPO, "feat-cmux-next")])
 
     def test_a_pull_request_run_of_the_base_caller_is_never_base_evidence(self):
         gh = WebShardBaseGitHub()

@@ -76,6 +76,44 @@ export interface ImmersiveImporterPayload {
   } | null;
 }
 
+export interface SplashSidebarMetrics {
+  dividerX: number;
+  sidebarWidth: number;
+  toggleCenterX: number;
+  toggleCenterY: number;
+  toggleSvgSize: number;
+  backCenterX: number;
+  backCenterY: number;
+  forwardCenterX: number;
+  forwardCenterY: number;
+  arrowSvgSize: number;
+  plusCenterX: number;
+  plusCenterY: number;
+  plusSvgSize: number;
+  searchCenterX: number;
+  searchCenterBottomY: number;
+  searchSvgSize: number;
+  avatarCenterX: number;
+  avatarCenterBottomY: number;
+  avatarDiameter: number;
+  avatarInitial: string;
+  chiefRowTopY: number;
+  chiefRowHeight: number;
+  homeIconCenterX: number;
+  homeIconCenterY: number;
+  homeIconSvgSize: number;
+  chiefTextX: number;
+  webappRowTopY: number;
+  rowHeight: number;
+  rowGap: number;
+  rowFillLeftX: number;
+  rowFillWidth: number;
+  rowCornerRadius: number;
+  workspaceTextX: number;
+  titleFontSize: number;
+  titleFontFamily?: string | null;
+}
+
 export interface ImmersivePayload {
   immersive: true;
   surface: "overlay" | "tourTop" | "tourBottom";
@@ -83,6 +121,7 @@ export interface ImmersivePayload {
   stageIndex: number;
   isExpandingFromSplash: boolean;
   splashRealWindowReady?: boolean;
+  splashAudioReady?: boolean;
   beat: number;
   tourCounter: string;
   tourTitle: string;
@@ -101,6 +140,7 @@ export interface ImmersivePayload {
   showcaseRect: { x: number; y: number; width: number; height: number };
   splashWindowRect?: { x: number; y: number; width: number; height: number };
   splashSidebarWidth?: number;
+  splashSidebarMetrics?: SplashSidebarMetrics | null;
   splashTabBarHeight?: number;
   windowSurfaceColor?: string;
   memberName: string;
