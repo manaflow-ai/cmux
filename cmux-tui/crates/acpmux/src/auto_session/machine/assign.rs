@@ -30,8 +30,13 @@ const ROUND_MIN: Duration = Duration::from_secs(1);
 /// store answers an assignment at once until it is acked, and its work may take a while.
 const REPEAT_MIN: Duration = Duration::from_secs(5);
 /// After a failure the next ask waits this long, doubling up to [`BACKOFF_MAX`].
-const BACKOFF_MIN: Duration = Duration::from_secs(1);
-const BACKOFF_MAX: Duration = Duration::from_secs(60);
+const BACKOFF_MIN: Duration = Duration::from_millis(250);
+/// The longest wait between two failed asks. A chat's assignment waits out at most this after
+/// the store is back, and the toggle has 3 s to show the chat's tree on the machine (the
+/// autocloud-storage-sync probe). The ask goes to the agent on this machine and the store
+/// holds a good one, so while the store is down a machine sends one small call per bound.
+/// At 60 s the tree came 6 to 120 s after the toggle with nothing logged at info.
+const BACKOFF_MAX: Duration = Duration::from_secs(2);
 
 /// Told of each assignment the reader reads.
 type Tell = Box<dyn Fn(&Assignment) + Send + Sync>;
@@ -70,25 +75,22 @@ impl<C: AutoCloud + 'static> Machine<C> {
     pub async fn run(self: Arc<Self>) {
         let mut backoff = BACKOFF_MIN;
         let mut told: Vec<Told> = Vec::new();
+        let mut streak = Streak::default();
         loop {
             let asked = Instant::now();
             let round = match self.cloud.assignments(WAIT_MAX_MS).await {
                 Ok(assignments) => tell_all(&self.tell, &assignments, &mut told),
                 Err(error) => {
-                    tracing::debug!("auto mode: assignments were not read: {error}");
+                    streak.failed(asked, &error.to_string());
                     Round::Failed
                 }
             };
+            if !matches!(round, Round::Failed) {
+                streak.read();
+            }
             // A timer, not a poll: the store holds the next ask until there is news.
-            let floor = match round {
-                Round::Done => ROUND_MIN,
-                Round::Repeat => REPEAT_MIN,
-                Round::Failed => backoff,
-            };
-            backoff = match round {
-                Round::Failed => (backoff * 2).min(BACKOFF_MAX),
-                Round::Done | Round::Repeat => BACKOFF_MIN,
-            };
+            let (floor, next) = next_wait(&round, backoff);
+            backoff = next;
             tokio::time::sleep(floor.saturating_sub(asked.elapsed())).await;
         }
     }
@@ -110,3 +112,49 @@ fn tell_all(tell: &Tell, assignments: &[Assignment], told: &mut Vec<Told>) -> Ro
     *told = now;
     if repeat { Round::Repeat } else { Round::Done }
 }
+
+/// How long to wait before the next ask after `round`, and the backoff after that one.
+fn next_wait(round: &Round, backoff: Duration) -> (Duration, Duration) {
+    match round {
+        Round::Done => (ROUND_MIN, BACKOFF_MIN),
+        Round::Repeat => (REPEAT_MIN, BACKOFF_MIN),
+        Round::Failed => (backoff, (backoff * 2).min(BACKOFF_MAX)),
+    }
+}
+
+/// The asks that failed in a row: the first one and the end of the run are logged at info, so
+/// a machine's log says when its assignments could not be read and for how long (the probe's
+/// machine timeline reads these lines), and the asks between stay at debug.
+#[derive(Default)]
+struct Streak {
+    /// When the first failed ask of the run was sent, and how many failed.
+    since: Option<(Instant, u32)>,
+}
+
+impl Streak {
+    fn failed(&mut self, asked: Instant, error: &str) {
+        match &mut self.since {
+            Some((_, count)) => {
+                *count += 1;
+                tracing::debug!("auto mode: assignments were not read: {error}");
+            }
+            None => {
+                self.since = Some((asked, 1));
+                tracing::info!("auto mode: assignments were not read, asking again: {error}");
+            }
+        }
+    }
+
+    fn read(&mut self) {
+        if let Some((since, count)) = self.since.take() {
+            let ms = since.elapsed().as_millis();
+            tracing::info!(
+                "auto mode: assignments read again after {count} failed asks in {ms} ms"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "assign_tests.rs"]
+mod tests;
