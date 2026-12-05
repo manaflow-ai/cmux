@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -122,6 +123,31 @@ class StripTest(unittest.TestCase):
             if "cargo_target_strip.py" in line and "python3" in line and "--cargo-metadata" not in line
         ]
         self.assertEqual(offenders, [], "call cargo_target_strip.py with --cargo-metadata")
+
+    def test_portable_archive_drops_path_crates_outside_the_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target"
+            profile = target / "debug"
+            metadata = root / "metadata.json"
+            metadata.write_text('{"packages": []}', encoding="utf-8")
+            lock = root / "Cargo.lock"
+            lock.write_text(
+                'version = 4\n[[package]]\nname = "local-dep"\nversion = "0.1.0"\n'
+                '[[package]]\nname = "remote-dep"\nversion = "0.1.0"\nsource = "registry+https://example.com"\n',
+                encoding="utf-8",
+            )
+            local = profile / ".fingerprint" / "local-dep-aabb" / "lib-renamed_dep"
+            remote = profile / ".fingerprint" / "remote-dep-ccdd" / "lib-remote_dep"
+            touch(local)
+            touch(remote)
+            subprocess.run(
+                [sys.executable, "-I", strip.__file__, str(target), "--cargo-metadata", str(metadata),
+                 "--cargo-lock", str(lock)],
+                check=True,
+            )
+            self.assertFalse(local.parent.exists())
+            self.assertTrue(remote.is_file())
 
     def test_missing_target_is_no_error(self) -> None:
         self.assertEqual(strip.main(["/nonexistent/target", "--workspace-crates", "x"]), 0)

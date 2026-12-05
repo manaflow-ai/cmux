@@ -8,8 +8,9 @@ description: >-
 
   The key is the same input set as before (the workspace's Cargo.lock files, its rust-toolchain.toml
   and .cargo/config.toml) plus `rustc -Vv` and a hash of the checkout path (cargo's fingerprints
-  hold absolute paths). A miss restores the newest entry under the same name and checkout path. Only a
-  feat-cmux-next push saves (the caller's gate and this action's); a restore that fails is a cold build.
+  hold absolute paths). The Linux portable-target option scopes dependency archives by Cargo's source
+  location and native build environment instead. It can fall back to the old checkout-scoped entry.
+  Only a feat-cmux-next push saves (the caller's gate and this action's).
 
   `mode: restore` early in the job, `mode: save` at its end with the same `name`. Save needs the R2
   write secrets, which only the next-cache-writer environment holds.
@@ -25,6 +26,10 @@ inputs:
     description: The cargo workspace directory.
     required: false
     default: cmux-tui
+  portable-target:
+    description: Cache third-party outputs across Linux checkouts with the same Cargo home and toolchain.
+    required: false
+    default: "false"
   restored:
     description: "save only: this job's restore step's `cache-hit`; an exact hit is not saved again."
     required: false
@@ -52,7 +57,7 @@ outputs:
     value: ${{ steps.target.outputs.cache-hit }}
   target-matched-key:
     description: The target entry restored, exact or newest by prefix; empty on a miss.
-    value: ${{ steps.target.outputs.cache-matched-key }}
+    value: ${{ steps.target.outputs.cache-matched-key || steps.legacy-target.outputs.cache-matched-key }}
   registry-hit:
     description: "`true` when the exact registry entry was restored."
     value: ${{ steps.registry.outputs.cache-hit }}
@@ -68,19 +73,9 @@ runs:
       env:
         WS: ${{ inputs.workspace }}
         NAME: ${{ inputs.name }}
+        PORTABLE_TARGET: ${{ inputs.portable-target }}
       run: |
-        set -euo pipefail
-        inputs="$( { git ls-files -z -- "$WS/Cargo.lock" "$WS/**/Cargo.lock" "$WS/rust-toolchain.toml" '.cargo/config.toml' \
-          | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-        checkout="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
-        prefix="$NAME-cargo-v1-$checkout-"
-        {
-          echo "target-prefix=$prefix"
-          echo "target-key=$prefix$inputs"
-          echo "registry-prefix=cargo-registry-v1-"
-          echo "registry-key=cargo-registry-v1-$inputs"
-          echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
-        } >> "$GITHUB_OUTPUT"
+        bash scripts/ci/cargo-build-r2-keys.sh "$WS" "$NAME" "$PORTABLE_TARGET" >> "$GITHUB_OUTPUT"
 
     - name: Restore the cargo build from R2
       id: target
@@ -95,6 +90,21 @@ runs:
         path: ${{ inputs.workspace }}/target
         key: ${{ steps.key.outputs.target-key }}
         restore-keys: ${{ steps.key.outputs.target-prefix }}
+
+    # A legacy exact hit still needs to seed the portable key on a branch push.
+    - name: Restore the checkout-scoped cargo build from R2
+      id: legacy-target
+      if: ${{ inputs.mode == 'restore' && steps.key.outputs.legacy-key != '' && steps.target.outputs.cache-matched-key == '' }}
+      continue-on-error: true
+      uses: ./.github/actions/cache-restore
+      env:
+        CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      with:
+        backend: r2
+        path: ${{ inputs.workspace }}/target
+        key: ${{ steps.key.outputs.legacy-key }}
+        restore-keys: ${{ steps.key.outputs.legacy-prefix }}
 
     - name: Restore the cargo registry from R2
       id: registry
@@ -119,11 +129,16 @@ runs:
       env:
         WS: ${{ inputs.workspace }}
         REGISTRY: ${{ steps.key.outputs.registry }}
+        PORTABLE_TARGET: ${{ steps.key.outputs.portable-target }}
       run: |
         set -euo pipefail
         [[ -d "$WS/target" ]] || { echo "no $WS/target to save"; exit 1; }
         cargo metadata --no-deps --format-version 1 --manifest-path "$WS/Cargo.toml" > "$RUNNER_TEMP/cargo-metadata.json"
-        python3 -I scripts/ci/cargo_target_strip.py "$WS/target" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
+        lock_args=()
+        if [[ "$PORTABLE_TARGET" == true ]]; then
+          lock_args=(--cargo-lock "$WS/Cargo.lock")
+        fi
+        python3 -I scripts/ci/cargo_target_strip.py "$WS/target" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json" "${lock_args[@]}"
         rm -rf "$REGISTRY/src"
         du -sh "$WS/target" "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
