@@ -19,6 +19,7 @@ import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
+import type { TamperingEvidence } from "../conversation/testTamperingModel";
 import { shapeThoughts } from "../conversation/thoughts";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
@@ -42,10 +43,10 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
+import { trayWaitAgents, turnViewFrom, type TurnView, NO_MESSAGE_BREAKS, warmLiveTurn } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
-import { currentTranslator, translate } from "../i18n";
+import { translate, currentTranslator } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
@@ -557,6 +558,18 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     // A tagged ask's answer (NextStepCard.tsx) sends like Continue, with the same reach.
     ...(restartChat && {
       nextStepKey,
+      ...(directClient.current?.canRestoreTestTampering && {
+        restoreTestTampering: ((owner: string) => (finding: TamperingEvidence) => {
+          const client = directClient.current;
+          if (!client || !restartReaches(owner, sessionIdRef.current, client.selectedSession) || !finding.eventSeq)
+            return Promise.reject(new Error(CHAT_CHANGED));
+          return client.restoreTestTampering({
+            eventSeq: finding.eventSeq,
+            fileIndex: finding.fileIndex,
+            findingIndex: finding.findingIndex,
+          });
+        })(restartChat),
+      }),
       ...(asker && { asker }),
       // A pane that has moved to another chat sends nothing there and says so on the card.
       answer: (

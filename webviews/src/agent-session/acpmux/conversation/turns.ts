@@ -4,13 +4,13 @@
 // Stop-gap seam: acpmux owns turn structure (acp-ui.md, OWNERSHIP-PRINCIPLES.md). Once it serves turn-structured rows (`acp.view.subscribe`, `_acpmux/view`), `turnView` maps them field-for-field and nothing else changes.
 import {
   isLineRow,
+  onlyQuietThoughts,
   pathKey,
   SINCE_DIVIDER,
   TURN_RETRY,
   type AcpmuxActivity,
   type AcpmuxFileDiff,
   type AcpmuxRow,
-  onlyQuietThoughts,
   sentByPerson,
 } from "../model";
 import type { Folds } from "./viewFolds";
@@ -61,7 +61,7 @@ import { startedTasks, startsTask, TASK_LINE } from "./taskLines";
 import { isWaitingMessage } from "./pendingMessages";
 import { appendLaneNotice } from "./laneNoticeBatches";
 import { agentMessage } from "./agentMessages";
-import { turnCopyParts, turnCopySaid, turnCallParts } from "./turnCopy";
+import { turnCopyParts, turnCallParts, turnCopySaid } from "./turnCopy";
 import { turnEndActions } from "./turnEndActions.experiment";
 import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
@@ -101,6 +101,7 @@ import { currentLanguage, translatorFor } from "../i18n";
 import { writeCall } from "./writeLabelModel";
 import { oneRowPerCall } from "./oneRowPerCall.experiment";
 import { MEMORY_OFFER } from "./memoryInbox";
+import { testTamperingTurn } from "./testTamperingTurn";
 import { PROMPT_COACH } from "./promptCoach";
 import { PRESET_APPROVAL } from "./presetApproval";
 import { githubConnectNeed } from "./githubConnect";
@@ -1347,6 +1348,7 @@ const NO_ASKS: readonly AcpmuxRow[] = [];
 type ShapedTurn = {
   /// The turn's rows after its prompt, held prompts included, as last shaped.
   source: readonly AcpmuxRow[];
+  tampering?: AcpmuxRow;
   /// Which of its folds are open (`openFolds`).
   open: string;
   /// Which background turns' lines are open (backgroundTurns.ts `openBackgroundTurns`).
@@ -1486,7 +1488,9 @@ function shapedTurn(
   const background = openBackgroundTurns(rows, start + 1, end, expanded);
   const messageRuns = live ? "" : openMessageRuns(rows, start + 1, end, expanded);
   const backgroundRuns = live ? "" : openBackgroundRuns(rows, start + 1, end, expanded);
-  const source = rows.slice(start + 1, end).filter((row) => !hiddenInBackground(row, foldedBackground));
+  const turnSource = rows.slice(start + 1, end);
+  const tampering = testTamperingTurn(user, turnSource);
+  const source = turnSource.filter((row) => !hiddenInBackground(row, foldedBackground));
   // The person's own prompt opened the next turn: a turn with no summary ended there (`supersededFooters`).
   // Part of the cache key, since that prompt is not in `source`.
   const opener = rows[end];
@@ -1494,6 +1498,7 @@ function shapedTurn(
   const cached = live ? undefined : shapedTurns.get(user);
   if (
     cached &&
+    cached.tampering === tampering &&
     cached.open === open &&
     cached.background === background &&
     cached.messageRuns === messageRuns &&
@@ -1643,11 +1648,13 @@ function shapedTurn(
       if (final >= 0) shaped[final] = { ...shaped[final]!, lastTurn: true };
     }
   }
+  if (tampering) shaped.splice(date.length + drawnUser.length, 0, tampering);
   // When shaped anew (running, or a finished turn whose cache key moved), each row equal to its last drawn one keeps that object.
   shaped = steadyRows(user, shaped);
   if (!live)
     shapedTurns.set(user, {
       source,
+      tampering,
       open,
       background,
       messageRuns,
