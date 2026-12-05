@@ -1,0 +1,77 @@
+import AppKit
+import CmuxNextActions
+@testable import CmuxNextApp
+@testable import CmuxNextDaemon
+import Foundation
+import Testing
+
+/// Holding Command shows the Control keys too (Lawrence 2026-12-04: "holding cmd should show ctrl
+/// hints"): the tab strip's Select Tab 1…9 chips (Ctrl-1…9) show beside the sidebar's Cmd-1…9, so
+/// one hold shows every number. And Go Back / Go Forward have no Ctrl-- / Ctrl-Shift-- keys ("global
+/// focus history back and forth should not have ctrl +/- shortcuts"), so no hold shows one on the
+/// titlebar arrows. Every chip reads the window's real, resolved binding table.
+@MainActor @Suite(.serialized)
+struct CommandHoldHintTests {
+    private static func tree() -> DaemonTree {
+        let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [
+            TabSnapshot(surface: SurfaceID(rawValue: 1), title: "one"),
+            TabSnapshot(surface: SurfaceID(rawValue: 2), title: "two"),
+        ])
+        let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])
+        var tree = DaemonTree(registryID: "s-local", workspaces: [
+            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "cmd-hold-ws"), name: "hints", screens: [screen]),
+        ])
+        tree.personal = PersonalState(workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: WorkspaceKey(rawValue: "cmd-hold-ws"), index: 0)])
+        return tree
+    }
+
+    /// One window, one pane with two tabs, its strip and sidebar laid out.
+    private static func window() async throws -> WindowController {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: tree())
+        let controller = try #require(services.windows.openWindow(workspaces: ["cmd-hold-ws"], frame: CGRect(x: 200, y: 200, width: 1200, height: 760)))
+        let hints = try #require(controller.shortcutHints)
+        func tabChips() -> Int { hints.hints(held: [.control]).filter { $0.target?.hasPrefix("tab:") == true }.count }
+        for _ in 0..<300 where tabChips() < 2 {
+            controller.root.layoutSubtreeIfNeeded()
+            controller.workspaceContent?.contentView.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(tabChips() == 2, "a Control hold never showed the two tabs' chips: \(hints.hints(held: [.control]).map(\.text))")
+        return controller
+    }
+
+    private static func chips(_ controller: WindowController, held: NSEvent.ModifierFlags, prefix: String) throws -> [String] {
+        try #require(controller.shortcutHints).hints(held: held).filter { $0.target?.hasPrefix(prefix) == true }.map(\.text)
+    }
+
+    @Test func commandHoldShowsTheTabStripsControlNumbers() async throws {
+        let controller = try await Self.window()
+        defer { controller.window?.close() }
+        let control = try Self.chips(controller, held: [.control], prefix: "tab:")
+        #expect(control == ["1", "2"].map { Shortcut($0, modifiers: [.control]).displayString })
+        let command = try Self.chips(controller, held: [.command], prefix: "tab:")
+        #expect(command == control, "holding ⌘ shows \(command) on the tabs, not their ⌃ keys \(control)")
+        let workspaces = try Self.chips(controller, held: [.command], prefix: "workspace:")
+        #expect(workspaces.first == Shortcut("1", modifiers: [.command]).displayString,
+                "holding ⌘ still shows the sidebar's own ⌘1: \(workspaces)")
+    }
+
+    @Test func noHoldShowsAControlMinusHistoryKey() async throws {
+        let controller = try await Self.window()
+        defer { controller.window?.close() }
+        let hints = try #require(controller.shortcutHints)
+        let minus = [Shortcut("-", modifiers: [.control]), Shortcut("-", modifiers: [.control, .shift])].map(\.displayString)
+        for held: NSEvent.ModifierFlags in [[.control], [.control, .shift], [.command]] {
+            let texts = hints.hints(held: held).map(\.text)
+            #expect(!texts.contains(where: minus.contains), "holding \(held.rawValue) shows a Ctrl-minus history key: \(texts)")
+        }
+    }
+}
