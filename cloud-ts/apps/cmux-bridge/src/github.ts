@@ -194,8 +194,19 @@ function ghRunSoon(env: Env, args: string[]): Promise<string | undefined> {
   return runSoon([env.CMUX_CLOUD_V2_GH || "gh", ...args], clean, 15_000);
 }
 
-/** `ghAccounts`, with every account's token read at once. */
-export async function ghAccountsSoon(env: Env = process.env): Promise<GithubAccount[] | undefined> {
+/** A read of the accounts under way: whoever asks meanwhile takes the same one (a chat's opening asks three times). */
+const accountsAsked = new WeakMap<Env, Promise<GithubAccount[] | undefined>>();
+
+/** `ghAccounts`, with every account's token read at once. Nothing is kept once the read has answered. */
+export function ghAccountsSoon(env: Env = process.env): Promise<GithubAccount[] | undefined> {
+  const asked = accountsAsked.get(env);
+  if (asked) return asked;
+  const read = readAccountsSoon(env).finally(() => accountsAsked.delete(env));
+  accountsAsked.set(env, read);
+  return read;
+}
+
+async function readAccountsSoon(env: Env): Promise<GithubAccount[] | undefined> {
   const listed = await ghRunSoon(env, ["auth", "status", "--json", "hosts"]);
   let hosts: Record<string, { host?: string; login?: string; active?: boolean }[]> | undefined;
   try {
@@ -306,7 +317,8 @@ function readCache(path: string | undefined, anyAge = false): PickerCache {
  * file holds, of any age, with GitHub asked nothing; `pending` then says a read would find more or newer.
  */
 export async function githubPicker(env: Env = process.env, query: string | null = null, cachePath?: string, kept = false): Promise<GithubPicker> {
-  const all = (ghAccounts(env) ?? []).filter((a) => a.host === "github.com");
+  // Read without holding the bridge still: this runs as a chat opens, when the person may already be sending.
+  const all = ((await ghAccountsSoon(env)) ?? []).filter((a) => a.host === "github.com");
   const accounts = [...all].sort((a, b) => Number(b.active) - Number(a.active)).slice(0, 4);
   const out: GithubPicker = { accounts: accounts.map(({ host, user, active }) => ({ host, user, active })), carried: useMyGitHubLogin(env), repos: [], truncated: false, query };
   if (!accounts.length) return out;

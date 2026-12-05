@@ -24,6 +24,7 @@ type Call = { at: number; path: string; body?: Json };
 let server: ReturnType<typeof Bun.serve>;
 let calls: Call[] = [];
 let sockets = 0;
+let liveEvents: (Json | ((thread: string) => Json))[] = [];
 let admitAnswer: () => Response = () => Response.json({ ok: true });
 let harnessDelay = SLOW;
 let harnessesAnswered = 0;
@@ -66,7 +67,14 @@ beforeAll(() => {
       }
       return Response.json({});
     },
-    websocket: { message() {} },
+    websocket: {
+      message(ws, raw) {
+        // A subscribed thread is told what `liveEvents` holds, as the control plane sends a thread's log on.
+        const m = JSON.parse(String(raw)) as { op?: string; threadId?: string };
+        if (m.op !== "sub" || !m.threadId) return;
+        liveEvents.forEach((ev, i) => ws.send(JSON.stringify({ op: "event", threadId: m.threadId, e: { seq: i + 1, at: Date.now(), ev: typeof ev === "function" ? ev(m.threadId!) : ev } })));
+      },
+    },
   });
 });
 afterAll(() => {
@@ -249,6 +257,8 @@ test("a login turned off after the chat opened is not carried, whatever was read
   expect((await login.startFieldsSoon(2000)).github?.token).toBe("ghp_person");
   expect(ghRuns()).toBe(ran + 2);
   login.warm(1000);
+  await until(() => ghRuns() >= ran + 4);
+  await sleep(2 * SLOW);
   expect((await login.startFieldsSoon(1000 + 61_000)).github?.token).toBe("ghp_person");
   // Read ahead once, and again at the start: the first read was too old to stand for it.
   expect(ghRuns()).toBe(ran + 6);
@@ -291,6 +301,31 @@ test("the kept harness list is per control plane, and nothing kept on disk holds
     const text = readFileSync(f, "utf8");
     expect(text).not.toContain("sk-secret-login");
     expect(text).not.toContain("ghp_person");
+  }
+});
+
+test("a picked environment is in the start, and a step of it that failed is a failed row in the chat, in its words", async () => {
+  calls = [];
+  const words = "the vault would not grant this machine the environment's secrets, so the chat started without them: API_KEY.";
+  liveEvents = [
+    (th) => ({ t: "tool", id: `env-${th}`, title: "Environment", status: "running" }),
+    (th) => ({ t: "tool", id: `env-${th}`, title: "Environment", status: "failed", detail: words }),
+  ];
+  try {
+    const x = bridge("environment");
+    const id = await x.open();
+    // The composer's pick, as the page sends it (cloudV2Moves.ts `cloud_environment`).
+    await x.cmux.request("session/set_config_option", { sessionId: id, configId: "cloud_environment", value: "env_1" });
+    void x.prompt(id);
+    await until(created);
+    expect(created()!.body).toMatchObject({ environmentId: "env_1" });
+    await until(() => x.updates.some((u) => u.status === "failed"));
+    const row = x.updates.find((u) => u.status === "failed")!;
+    expect(row).toMatchObject({ sessionUpdate: "tool_call_update", title: "Environment", content: [{ type: "content", content: { type: "text", text: words } }] });
+    expect(String(row.toolCallId)).toStartWith("env-th_");
+    x.b.close();
+  } finally {
+    liveEvents = [];
   }
 });
 
