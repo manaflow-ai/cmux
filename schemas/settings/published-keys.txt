@@ -687,6 +687,7 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.phoneFolderAccess
 mobile.siteDataHandoff
 mobile.startFromPhone
 mobile.terminalSizing

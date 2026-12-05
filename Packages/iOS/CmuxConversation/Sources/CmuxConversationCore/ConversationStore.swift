@@ -500,7 +500,9 @@ public final class ConversationStore {
         }
         let incoming = absorbPoll(serverMessage)
         // A local copy of a message the service already has (a page or an event named it while the
-        // copy was kept aside: a first load, a row carried from another store) is done: one row.
+        // copy was kept aside: a first load, a row carried from another store, a resend's row put
+        // back) is done: one row. The client id is the message's idempotency key: two messages
+        // never share one, so a copy under an acknowledged key is that message.
         if incoming.seq == nil, !incoming.isScheduled, let clientID = incoming.clientMessageID,
            messages.contains(where: { $0.clientMessageID == clientID && $0.seq != nil && !$0.isScheduled }) {
             sendOutbox?.delivered(clientID: clientID)

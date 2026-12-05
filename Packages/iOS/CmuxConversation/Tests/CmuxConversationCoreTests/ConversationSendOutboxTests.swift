@@ -60,7 +60,8 @@ import Testing
     @Test func aResendOfARowNotWaitingSendsNothing() async throws {
         let backend = ScriptedBackend(total: 5)
         let store = try await connectedStore(backend, id: "c-busy")
-        store.sendOutbox = RecordingOutbox()
+        let outbox = RecordingOutbox()
+        store.sendOutbox = outbox
         backend.holdSend = true
         _ = try #require(store.send(text: "in flight"))
         try await waitUntil { backend.sentClientIDs == ["c-busy"] }
@@ -108,7 +109,8 @@ import Testing
         let backend = ScriptedBackend(total: 5)
         let old = try await connectedStore(backend, id: "c-carry")
         backend.failNextSend = true
-        old.sendOutbox = RecordingOutbox()
+        let outbox = RecordingOutbox() // the store holds its outbox weakly
+        old.sendOutbox = outbox
         let rowID = try #require(old.send(text: "carried"))
         try await waitUntil { old.message(rowID: rowID)?.delivery?.isWaiting == true }
         let unsent = old.messages.filter { $0.seq == nil }

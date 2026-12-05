@@ -65,7 +65,7 @@ struct MobileHostSiteDataTests {
         done
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let exporter: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = hasExporter ? { _ in
+        let exporter: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = hasExporter ? { @Sendable _ in
             MobileHostSiteData(profileID: "personal", agentsProfile: false, incognito: false, cookies: [], localStorage: [])
         } : nil
         let supervisor = MobileHostSupervisor()

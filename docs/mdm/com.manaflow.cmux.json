@@ -6043,6 +6043,12 @@
       "title" : "Approve Phone Requests Automatically",
       "type" : "boolean"
     },
+    "mobile.phoneFolderAccess" : {
+      "default" : true,
+      "description" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+      "title" : "Let iPhones Browse Folders",
+      "type" : "boolean"
+    },
     "mobile.siteDataHandoff" : {
       "default" : false,
       "description" : "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
