@@ -23,7 +23,7 @@ export function installKeyProbe(doc: Document = document): void {
     quantum = Math.min(quantum, b - a);
   }
   const threshold = Math.max(0.25, quantum * 1.5);
-  html.dataset.keyProbeQuantum = String(quantum);
+  html.dataset.keyProbeQuantum = String(quantum) + (typeof (globalThis as { requestIdleCallback?: unknown }).requestIdleCallback === "function" ? " ric" : " no-ric");
   const channel = new MessageChannel();
   let sentAt = 0;
   const send = () => {
