@@ -115,8 +115,9 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
     public func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         // The daemon's operation catalog has no `computer` field yet: this one goes to the brain's tools socket,
         // the same line the daemon would forward (chief_control.rs tool_line).
-        if fields.count == 1, let computer = fields["computer"] {
-            switch await Self.setComputer(computer ?? "default", socket: files.muxHome.appendingPathComponent("optchat/tools.sock").path) {
+        let route: ComputerRoute = chiefEngineRule("computerRoute", ComputerRouteInput(fields: fields), fallback: ComputerRoute(computer: false, value: "default"))
+        if route.computer {
+            switch await Self.setComputer(route.value, socket: files.muxHome.appendingPathComponent("optchat/tools.sock").path) {
             case .some(nil): return try await read()
             case .some(let refusal?): throw .other(refusal)
             case nil: throw await startBrain(true) ? .localStarting : .localUnreachable
@@ -184,10 +185,48 @@ extension HomeChiefLocalEngine {
             guard count > 0 else { break }
             reply.append(contentsOf: chunk[0..<count])
         }
-        guard let answer = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else { return nil }
-        guard let error = answer["error"] as? [String: Any] else { return .some(nil) }
-        return .some(error["message"] as? String ?? "The Chief did not take this computer.")
+        let verdict: ComputerReply = chiefEngineRule("computerReply", ComputerReplyInput(reply: String(decoding: reply, as: UTF8.self)),
+                                                     fallback: ComputerReply(outcome: "silent", message: nil))
+        switch verdict.outcome {
+        case "took": return .some(nil)
+        case "refused": return .some(verdict.message)
+        default: return nil
+        }
     }
+}
+
+private nonisolated struct ComputerRouteInput: Encodable {
+    var fields: [String: String?]
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        var inner = container.nestedContainer(keyedBy: DynamicKey.self, forKey: .fields)
+        for (key, value) in fields { try inner.encode(value, forKey: DynamicKey(key)) }
+    }
+
+    private enum Keys: String, CodingKey { case fields }
+
+    private struct DynamicKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(_ key: String) { stringValue = key }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
+private nonisolated struct ComputerRoute: Decodable {
+    var computer: Bool
+    var value: String
+}
+
+private nonisolated struct ComputerReplyInput: Encodable {
+    var reply: String
+}
+
+private nonisolated struct ComputerReply: Decodable {
+    var outcome: String
+    var message: String?
 }
 
 /// One `chief.engine.set` of the given fields (nil, sent as "default", clears

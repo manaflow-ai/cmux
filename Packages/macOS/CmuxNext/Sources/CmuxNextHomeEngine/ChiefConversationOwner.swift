@@ -70,11 +70,10 @@ public final class ChiefConversationOwner {
     /// ``ownerEnvironment(home:process:resources:)`` with `brains` already built (``OwnerEnvironmentPrefetch``).
     /// Records the build space, so it runs only when an owner is spawned.
     nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?) -> [String: String] {
-        var environment = process
         recordBuildSpace(home: home, environment: process)
-        environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = home.muxHome.appendingPathComponent("optchat/tools.sock").path
-        environment["CMUX_TUI_CHIEF_BRAINS"] = brains
-        return environment
+        // Rust's `chief_engine.ownerEnvironment`: the app's environment plus the tools socket and the brains.
+        return chiefEngineRule("ownerEnvironment", OwnerEnvironmentInput(process: process, muxHome: home.muxHome.path, brains: brains),
+                               fallback: process)
     }
 
     /// `brainsValue` between two launch marks (`chief_owner.brains_start`, `chief_owner.brains_done`).
@@ -246,4 +245,10 @@ public final class ChiefConversationOwner {
             break
         }
     }
+}
+
+private nonisolated struct OwnerEnvironmentInput: Encodable {
+    var process: [String: String]
+    var muxHome: String
+    var brains: String?
 }
