@@ -45,17 +45,12 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
     /// A web page on this iPhone (its own WKWebView) with a text field focused.
     @MainActor
     func testLocalWebPageField() throws {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_DEMO_BROWSER_URL"] = Self.fieldPage
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-browser-idle",
-                                "-cmuxMobile.settings.appearance", "light"]
-        app.launch()
-        let field = app.webViews.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "the web page's field\n\(app.debugDescription)")
-        try zoomOutChecks(app, kind: "web-page") {
-            field.tap()
-        }
+        try localWebPageField("light")
+    }
+
+    @MainActor
+    func testLocalWebPageFieldDark() throws {
+        try localWebPageField("dark")
     }
 
     /// The terminal: its composer is part of its page, and a pinch's start takes its keyboard for a
@@ -63,25 +58,23 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
     /// a pinch let go short of the grid leaves it up on the page.
     @MainActor
     func testTerminal() throws {
-        let app = launchWorkspace("ws-terminal-idle")
-        let field = app.textViews["terminal.composer.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "the terminal's composer\n\(app.debugDescription)")
-        try zoomOutChecks(app, kind: "terminal") {
-            field.tap()
-        }
+        try terminal("light")
     }
 
-    /// The agent chat (its composer is the row above the bar, which leaves at the zoom's start), dark.
+    @MainActor
+    func testTerminalDark() throws {
+        try terminal("dark")
+    }
+
+    /// The agent chat (its composer is the row above the bar, which leaves at the zoom's start), dark and light.
     @MainActor
     func testAgentChat() throws {
-        let app = launchWorkspace("ws-agent-idle", appearance: "dark")
-        XCTAssertTrue(tabsButton(app).waitForExistence(timeout: 30), "the agent chat's page\n\(app.debugDescription)")
-        try zoomOutChecks(app, kind: "agent-chat-dark", pinchKeepsKeyboard: false) {
-            let collapsed = app.descendants(matching: .any)["agentChat.composer.collapsed"]
-            if collapsed.waitForExistence(timeout: 3), collapsed.isHittable { collapsed.tap() }
-            let field = app.textViews["chat.composer.field"]
-            if field.waitForExistence(timeout: 5), field.isHittable { field.tap() }
-        }
+        try agentChat("dark")
+    }
+
+    @MainActor
+    func testAgentChatLight() throws {
+        try agentChat("light")
     }
 
     /// Back to Workspaces with the keyboard up. A swipe from the left edge let go early leaves the
@@ -139,6 +132,44 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         try zoomOutChecks(app, kind: "streamed-browser-\(name)") {
             let show = app.buttons["browser.keyboard"]
             if show.waitForExistence(timeout: 5), show.isHittable { show.tap() }
+        }
+    }
+
+    @MainActor
+    private func localWebPageField(_ appearance: String) throws {
+        XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_BROWSER_URL"] = Self.fieldPage
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-browser-idle",
+                                "-cmuxMobile.settings.appearance", appearance]
+        app.launch()
+        let field = app.webViews.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "the web page's field\n\(app.debugDescription)")
+        try zoomOutChecks(app, kind: appearance == "dark" ? "web-page-dark" : "web-page") {
+            field.tap()
+        }
+    }
+
+    @MainActor
+    private func terminal(_ appearance: String) throws {
+        let app = launchWorkspace("ws-terminal-idle", appearance: appearance)
+        let field = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "the terminal's composer\n\(app.debugDescription)")
+        try zoomOutChecks(app, kind: appearance == "dark" ? "terminal-dark" : "terminal") {
+            field.tap()
+        }
+    }
+
+    @MainActor
+    private func agentChat(_ appearance: String) throws {
+        let app = launchWorkspace("ws-agent-idle", appearance: appearance)
+        XCTAssertTrue(tabsButton(app).waitForExistence(timeout: 30), "the agent chat's page\n\(app.debugDescription)")
+        try zoomOutChecks(app, kind: "agent-chat-\(appearance)", pinchKeepsKeyboard: false) {
+            let collapsed = app.descendants(matching: .any)["agentChat.composer.collapsed"]
+            if collapsed.waitForExistence(timeout: 3), collapsed.isHittable { collapsed.tap() }
+            let field = app.textViews["chat.composer.field"]
+            if field.waitForExistence(timeout: 5), field.isHittable { field.tap() }
         }
     }
 
