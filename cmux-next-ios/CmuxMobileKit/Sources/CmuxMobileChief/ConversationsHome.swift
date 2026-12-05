@@ -93,10 +93,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// What Home says while its list is not live (``HomeConnectionStatus``): Workspaces' subtitle
     /// over the kept rows, or its empty state when none are kept.
     private var connectionStatus: HomeConnectionStatus? {
-        let mac = homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } }
+        let mac = homeMac
         return HomeConnectionStatus.make(linkDown: homeIsOffline, macOnline: mac?.isOnline, failed: feed.problem != nil,
-                                         retrying: homeRetries > 0, macName: macTag)
+                                         retrying: homeRetries > 0, macName: macTag, macOfflineReason: mac?.offlineReason)
     }
+
+    private var homeMac: MacDevice? { homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } } }
+
+    /// Why Home's Mac said it went offline (``MacOfflineReason``), for the toast's words.
+    private var homeMacOfflineReason: MacOfflineReason? { homeMac?.offlineReason }
 
     /// Rows show in the list (the kept ones a Delete Conversation from List did not hide).
     private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
@@ -107,7 +112,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let mac = macTag ?? String(localized: "your Mac")
         if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
         switch status.kind {
-        case .macOffline: return .macOffline(mac, identity: homeMacID)
+        case .macOffline: return .macOffline(mac, identity: homeMacID, why: homeMacOfflineReason.map { ($0.detail, $0.symbol) })
         case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
         // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
