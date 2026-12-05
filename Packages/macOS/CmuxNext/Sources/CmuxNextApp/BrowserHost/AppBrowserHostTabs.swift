@@ -228,9 +228,9 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     /// parked, so no pane is focused), the default pane of the shown screen
     /// of the workspace under the page, the fallback `cmux browser open`
     /// uses (9d300f272470). The window keeps showing the page. Never an
-    /// incognito pane, never another machine's workspace.
+    /// incognito pane, never another machine's workspace; a caller no longer placed is refused (#74419).
     private func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
-        if let pane = services?.daemon.store.callerPane(workspace: place.workspace, terminal: place.terminal), !browserTabs.isIncognitoPane(pane) { return pane }
+        if let pane = try place.callerPane(services?.daemon.store.callerPane(workspace: place.workspace, terminal: place.terminal), usable: { !browserTabs.isIncognitoPane($0) }) { return pane }
         guard let services, let window = services.windows.active else { throw .noPane }
         let pane: PaneModel
         if let focused = window.focusedPane {
@@ -312,22 +312,4 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     /// Selecting a tab changes the person's view: not through the provider.
     func activateAutomationTab(_ id: BrowserTabID) {}
-}
-
-/// Agent-facing protocol text (driver error message), not shown to a person: not localized.
-enum AutomationTabError: LocalizedError {
-    /// No daemon browser tabs, or the new tab did not appear.
-    case unavailable
-    /// No window with a pane to hold the tab (or only an incognito one).
-    case noPane
-    /// A Chromium session's tab, and Chromium cannot open tabs (why).
-    case chromiumUnavailable(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .unavailable: "the app cannot open a browser tab now"
-        case .noPane: "the app has no window with a pane for a new tab"
-        case .chromiumUnavailable(let reason): "Chromium cannot open a tab: \(reason)"
-        }
-    }
 }
