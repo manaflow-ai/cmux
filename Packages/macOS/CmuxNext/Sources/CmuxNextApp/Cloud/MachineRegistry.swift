@@ -68,6 +68,18 @@ final class MachineRegistry {
     /// Every daemon that is not the local one.
     var remoteDaemons: [DaemonService] { cloud.map(\.daemon) + ssh.map(\.daemon) + servers.map(\.daemon) }
 
+    /// Walks daemons in registry order without assembling a temporary list.
+    func forEachDaemon(_ visit: (DaemonService) -> Void) {
+        visit(local)
+        forEachRemote(visit)
+    }
+
+    func forEachRemote(_ visit: (DaemonService) -> Void) {
+        for session in cloud { visit(session.daemon) }
+        for session in ssh { visit(session.daemon) }
+        for session in servers { visit(session.daemon) }
+    }
+
     func session(_ machineID: String) -> CloudMachineSession? {
         cloud[key: machineID]
     }
