@@ -174,7 +174,7 @@ public final class SidebarRowFeed {
     private var staleListings: Set<WorkspaceID> = []
     private var listingCheckScheduled = false
     private let listingFlips = SidebarListingFlips()
-    private var dirty: Set<WorkspaceID> = []
+    private var dirty = SidebarDirtyRows()
     private var flushScheduled = false
     private var pass: UInt64 = 0
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
@@ -509,10 +509,10 @@ public final class SidebarRowFeed {
     }
 
     private func flush() {
-        flushScheduled = false
-        guard !dirty.isEmpty else { return }
-        let ids = dirty
-        dirty.removeAll(keepingCapacity: true)
+        guard !dirty.isEmpty else { return flushScheduled = false }
+        let ids = dirty.take(Self.flushRowBudget) // the oldest rows; the rest map in the next frame's flush
+        flushScheduled = !dirty.isEmpty
+        if flushScheduled { schedule { [weak self] in self?.flush() } }
         var changed: [SidebarWorkspace] = []
         let runsBefore = SidebarPerfCounters.count(.rowBatchRuns)
         defer { SidebarPerfCounters.raise(.flushSyncCallsMax, to: SidebarPerfCounters.count(.rowBatchRuns) - runsBefore) }

@@ -37,7 +37,7 @@ nonisolated enum SidebarRowTransition {
         var tops: [SidebarRowKey: CGFloat] = [:]
         var top: CGFloat?
         for row in layout.rows {
-            guard other.row(for: row.key) == nil || reopened.contains(row.key) else { top = nil; continue }
+            guard other.position(of: row.key) == nil || reopened.contains(row.key) else { top = nil; continue }
             let start = top ?? row.y
             top = start
             tops[row.key] = start
