@@ -143,11 +143,16 @@ class Wiring(unittest.TestCase):
                     continue  # the app builds also need every submodule; the fleet shim serves those
                 consumers += 1
                 with self.subTest(job=job_id):
-                    self.assertEqual(steps[i - 1].get("id"), "nightly-source")
-                    self.assertEqual(steps[i - 2].get("id"), "nightly-source-get")
-                    self.assertEqual(steps[i - 3].get("id"), "nightly-source-mirror")
-                    self.assertIn("steps.nightly-source-mirror.outputs.ok != 'true'", str(steps[i - 2].get("if")))
-                    self.assertIn("steps.nightly-source.outputs.ok != 'true'", str(step.get("if")))
+                    # mirror, download, unpack in a row, before the checkout; the checkout runs only when they
+                    # did not serve the source (or it is the one clean retry of that checkout).
+                    ids = [s.get("id") for s in steps[:i]]
+                    self.assertIn("nightly-source", ids)
+                    u = ids.index("nightly-source")
+                    self.assertEqual(ids[u - 2:u], ["nightly-source-mirror", "nightly-source-get"])
+                    self.assertIn("steps.nightly-source-mirror.outputs.ok != 'true'", str(steps[u - 1].get("if")))
+                    cond = str(step.get("if"))
+                    self.assertTrue("steps.nightly-source.outputs.ok != 'true'" in cond
+                                    or "steps.checkout-build-ref.outcome == 'failure'" in cond, cond)
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
