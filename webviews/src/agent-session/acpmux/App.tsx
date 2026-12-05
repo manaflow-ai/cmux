@@ -614,7 +614,15 @@ import {
   cloudV2TerminalOpen,
   isCloudV2Chat,
 } from "./cloudV2";
-import { cloudV2RefusalCarded, cloudV2StartRefused, cloudV2TurnRefusal } from "./cloudV2StartRefused";
+import {
+  cloudV2LocalHarness,
+  cloudV2RefusalCarded,
+  cloudV2RefusedCard,
+  cloudV2RefusedConnected,
+  cloudV2RefusedKey,
+  cloudV2StartRefused,
+  cloudV2TurnRefusal,
+} from "./cloudV2StartRefused";
 import {
   CLOUD_V2_OPTION,
   cloudV2Meta,
@@ -5386,6 +5394,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Same as the native cap card's Run on This Mac: keep the failed Cloud prompt in the composer, change its
   /// destination, send once.
   const runCloudHere = (expectedKey?: string) => {
+    // A refused Cloud v2 chat is over, and no send of it is held: the prompt opens a chat on this Mac instead, in
+    // the same folder, as the start opened its own.
+    if (expectedKey === undefined && cloudV2RefusedCard(cloudStart)) {
+      const { summary } = snapshot;
+      const harness = cloudV2LocalHarness(summary, catalogRef.current);
+      if (!harness) return;
+      const { task } = cloudStart;
+      dismissCloudFailure();
+      void harnessSwitch.switchTo(harness, summary?.cwd || null, {}).catch(() => undefined);
+      harnessSwitch.send(task, [], undefined, undefined, true)?.catch(() => undefined);
+      return;
+    }
     if (expectedKey === undefined && cloudStart?.state === "failed") {
       const previous = lastCloudAttempt.current;
       if (previous?.key === cloudStart.key)
@@ -5414,6 +5434,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setUpCloud = (action: CloudSetupAction) => {
     const need = cloudStart?.state === "failed" ? cloudStart.cloudSetup : undefined;
     if (!need) return;
+    // A Cloud v2 chat refused once its machine was up holds no start to resend: Settings > Cloud opens here, and
+    // the kept prompt goes to the chat again when a connection serves the model.
+    if (cloudV2RefusedCard(cloudStart)) {
+      const { key } = cloudStart;
+      // No start key sent: the host keeps a keyed click only for a pane with no chat yet (AgentPaneCloudStart.swift
+      // `setUpCloud`); the keyless ask waits for the connection just the same.
+      void callNative("cloud.setUp", { action, family: need.family }).then(
+        // Connected, long after the click: opening a tab now is not the person's act, so the card turns to Retry.
+        () => setCloudStart((current) => (current?.key === key ? cloudV2RefusedConnected(current) : current)),
+        () => undefined,
+      );
+      return;
+    }
     // The resend takes the pick at once (`beginCloudSend`); a retry that sent nothing (already out or resumed,
     // edited prompt, reset) leaves none, so a later Sign in signs in.
     void retryWithSetUpPick(cloudSetUpPick, { action, need }, cloudSignInRetry);
@@ -7282,6 +7315,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Retry keeps the start's own folder: a start the too-big card sent without one retries without one
   /// (Codex review F2 on #40957).
   const retryCloudStart = () => {
+    // A Cloud v2 chat refused once its machine was up ended with that machine (Cloud deletes it): the prompt and
+    // folder go to a new Cloud chat, whose Send is a new start. The card closes; the refused chat keeps its words.
+    if (cloudV2RefusedCard(cloudStart)) {
+      const cwd = snapshotRef.current?.summary?.cwd;
+      dismissCloudFailure();
+      void openCloudChatWith({ prompt: cloudStart.task, ...(cwd ? { cwd } : {}) }).catch(() => undefined);
+      return;
+    }
     if (cloudRetryFolder.current) cloudFolderOnce.current = cloudRetryFolder.current;
     sendStartPrompt();
   };
@@ -7867,7 +7908,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           current,
           cloudV2Thread,
           begin && first?.task
-            ? () => cloudStartBegun(`v2-refused-${first.sessionId}`, first.task!, first.cwd || undefined)
+            ? () => cloudStartBegun(cloudV2RefusedKey(first.sessionId), first.task!, first.cwd || undefined)
             : undefined,
         );
       const push = current ? cloudV2StartPush(current.key, cloudV2Thread) : undefined;
@@ -8924,6 +8965,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       surface,
       offered: sandboxOffered,
       cloudPickedNotOffered,
+      // The start card (state, code, key) and whether it draws: a Cloud v2 refusal's card is read here by tests.
+      cloudStartCard: cloudStart ? `${cloudStart.state}:${cloudStart.code ?? ""}:${cloudStart.key}` : null,
+      cloudStartShown,
     }),
   };
   const focusComposer = () => composerHandle.current?.focus();

@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import { cloudStartOpened } from "./cloudStartOpened";
 import { cloudStartBegun, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
-import { cloudV2RefusalCarded, cloudV2StartRefused, cloudV2TurnRefusal } from "./cloudV2StartRefused";
+import {
+  cloudV2LocalHarness,
+  cloudV2RefusalCarded,
+  cloudV2RefusedCard,
+  cloudV2RefusedConnected,
+  cloudV2RefusedKey,
+  cloudV2StartRefused,
+  cloudV2TurnRefusal,
+} from "./cloudV2StartRefused";
 
 const SETUP = {
   code: "cloud_setup_required",
@@ -115,4 +123,43 @@ test("a later turn's refusal is a line above the composer, never a card", () => 
   };
   expect(cloudV2TurnRefusal("s1", limit, 2, false)?.setUp).toBe(false);
   expect(cloudV2TurnRefusal("s1", { harness: "claude" }, 2, false)).toBeUndefined();
+});
+
+test("a card made after the start's own went is known by its key, once it ended", () => {
+  const begun = cloudStartBegun(cloudV2RefusedKey("s1"), "Reply READY", undefined);
+  expect(cloudV2RefusedCard(begun)).toBe(false);
+  const ended = cloudV2StartRefused(undefined, { refusal: SETUP }, () => begun);
+  expect(cloudV2RefusedCard(ended)).toBe(true);
+  // A start refused at the gates holds its send: its own card, with the start's key.
+  expect(cloudV2RefusedCard(cloudV2StartRefused(opened(), { refusal: SETUP }))).toBe(false);
+});
+
+test("Run on This Mac for a refused v2 chat names the agent's harness here, never the bridge", () => {
+  const catalog = [
+    { id: "cloud-v2", family: "claude" },
+    { id: "claude-sr", family: "claude" },
+    { id: "claude", family: "claude" },
+    { id: "codex", family: "codex" },
+  ];
+  expect(cloudV2LocalHarness({ harness: "cloud-v2", family: "claude" }, catalog)).toBe("claude");
+  expect(cloudV2LocalHarness({ harness: "cloud-v2", family: "codex" }, catalog)).toBe("codex");
+  expect(cloudV2LocalHarness({ harness: "cloud-v2", family: "claude" }, catalog.slice(0, 2))).toBe("claude-sr");
+  expect(cloudV2LocalHarness({ harness: "claude", family: "claude" }, catalog)).toBeUndefined();
+  expect(cloudV2LocalHarness({ harness: "cloud-v2", family: "pi" }, catalog)).toBeUndefined();
+});
+
+test("once a model is connected the late card is a plain Retry, and still draws over the refused chat", () => {
+  const begun = cloudStartBegun(cloudV2RefusedKey("s1"), "Reply READY", "/work/x");
+  const refused = cloudV2StartRefused(undefined, { refusal: SETUP }, () => begun)!;
+  const connected = cloudV2RefusedConnected(refused)!;
+  expect(connected).toMatchObject({ state: "failed", code: "cloud_start_failed", task: "Reply READY" });
+  expect(connected.cloudSetup).toBeUndefined();
+  expect(cloudStartWayOn(connected)).toEqual(["retry", "run-here"]);
+  // The bridge still says the first refusal on the chat: the card stays in place of its words.
+  const summary = { harness: "cloud-v2", cloudV2: { refusal: SETUP } };
+  expect(cloudV2RefusalCarded(connected, summary)).toBe(true);
+  expect(cloudV2RefusalCarded(connected, { harness: "cloud-v2", cloudV2: {} })).toBe(false);
+  // A card of a start refused at the gates is left alone.
+  const gates = cloudV2StartRefused(opened(), { refusal: SETUP });
+  expect(cloudV2RefusedConnected(gates)).toBe(gates);
 });
