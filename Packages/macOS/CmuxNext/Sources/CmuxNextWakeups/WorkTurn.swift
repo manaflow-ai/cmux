@@ -45,17 +45,13 @@ public final class WorkTurn<Result: Sendable>: Sendable {
 }
 
 /// A line of ``WorkTurn``s: each ``next(limit:owner:passing:)`` takes the place after the last one taken.
-///
-/// Not `@Observable` itself: an `@Observable` class that is generic makes a key path at run time on each access. Its one
-/// observed value lives in a ``WorkLineCount``, which is not generic.
-@MainActor
+@MainActor @Observable
 public final class WorkLine<Result: Sendable> {
-    private var last: Task<Result, Never>?
-    private let hidden = WorkLineCount()
+    @ObservationIgnored private var last: Task<Result, Never>?
     /// How many works of this line found, at their turn, the thing they act on hidden with no end of what hid it (a new
     /// tab's move whose tab a close hid, and the close has not settled). A test reads it; no code of the app does. It
     /// is observed, so that a test waits for it with no poll.
-    public var targetsHiddenAtTheirTurn: Int { hidden.value }
+    public private(set) var targetsHiddenAtTheirTurn = 0
 
     public init() {}
 
@@ -85,20 +81,9 @@ public final class WorkLine<Result: Sendable> {
         let found = listed()
         _ = await earlier?.value // its own wait, then its work
         while found, !listed(), mayReturn(), ContinuousClock.now < end {
-            hidden.value += 1
+            targetsHiddenAtTheirTurn += 1
             await ObservationDeadline(owner: owner).until({ listed() || !mayReturn() }, limit: end - .now, honorsTaskCancellation: false)
         }
         return found
     }
-}
-
-/// Kept from when the line was an `@Observable` class, so its public conformance does not change. A reader of
-/// ``WorkLine/targetsHiddenAtTheirTurn`` observes the line's ``WorkLineCount``.
-extension WorkLine: Observable {}
-
-/// The observed count of a ``WorkLine`` (``WorkLine/targetsHiddenAtTheirTurn``): not generic, so the key path of `value`
-/// is one static object.
-@MainActor @Observable
-final class WorkLineCount {
-    var value = 0
 }
