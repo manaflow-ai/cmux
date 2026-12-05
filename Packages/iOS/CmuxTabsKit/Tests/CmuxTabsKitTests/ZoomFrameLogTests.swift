@@ -34,7 +34,8 @@ struct ZoomFrameLogTests {
         t += 1.0 / 120; log.frame(at: t); log.moved()                        // the first moving frame
         log.moved()                                                          // once only
         for _ in 0..<30 { t += 1.0 / 120; log.frame(at: t) }
-        let s = try! #require(log.end(maxFPS: 120))
+        let summary = log.end(maxFPS: 120)
+        let s = try! #require(summary)
         #expect(abs(s.startMs - (40 + 33 + 33 + 1000.0 / 120)) < 0.01)
         #expect(s.motionOver16ms == 0 && s.motionWorstMs < 8.4)
         #expect(s.over16ms == 3)
