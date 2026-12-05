@@ -77,9 +77,11 @@ extension NewTabPageAtItsFrameTests {
     /// lists the stand-in. The answer here is the product's own call with an id the daemon never lists, made in the key's
     /// turn. The suite has no way to hold the daemon's own answer, so the row checks the state it made in that turn, and
     /// checks the page under that id at frame 1 only while the daemon's answer has not come; the line says which ran.
+    /// When the daemon's answer came first, the row still checks the body at every frame (the rule a person sees).
     ///
-    /// At the key's turn, at frame 1 and at each look until the pane shows the page under the daemon's own id: the New Tab
-    /// page or its picture is in front at the page's place, the tab before draws nothing, and the body is never empty.
+    /// At the key's turn and at every scheduler frame until the pane shows the page under the daemon's own id (at most
+    /// ``answeredFrames``): the New Tab page or its picture is in front at the page's place, the tab before draws nothing,
+    /// and the body is never empty.
     @Test func aColdNewTabAnsweredBeforeItsTabIsListedNeverShowsAnEmptyBody() async throws {
         let row = "cn-page-at-frame-picture-answered"
         try await Self.withAnEmptyPool(row) { services, _, pane, _ in
@@ -118,10 +120,12 @@ extension NewTabPageAtItsFrameTests {
                 #expect(pane.currentTabKey == made && page != nil && page === tabs.views[injected],
                         "at frame 1 the pane does not show the page that the store made under the answered id: shown \(pane.currentTabKey ?? "none"), page \(page != nil), the store's page under that id \(tabs.views[injected] != nil)")
             }
-            try await PasswordManagerRouteTests.until({
-                look("a later look")
-                return pane.view.displayedAgentPaneView.map { $0.model.newTab != nil && pane.view.content === $0 } == true && pane.currentTabKey != made && pane.currentTabKey != answered
-            }, within: .seconds(20), report: { "the pane never showed the new tab's page under the daemon's own id: \(last)" })
+            let underDaemonsID = { pane.view.displayedAgentPaneView.map { $0.model.newTab != nil && pane.view.content === $0 } == true && pane.currentTabKey != made && pane.currentTabKey != answered }
+            for count in 2...Self.answeredFrames where !underDaemonsID() {
+                await Self.frame(services)
+                look("frame \(count)")
+            }
+            #expect(underDaemonsID(), "the pane did not show the new tab's page under the daemon's own id within \(Self.answeredFrames) frames: \(last)")
             #expect(faults.isEmpty, "the pane showed an empty body, the tab before, or no New Tab page or picture: \(faults.prefix(3))")
         }
     }
@@ -130,13 +134,15 @@ extension NewTabPageAtItsFrameTests {
     /// page view is made before it (`LaunchPageDeferral`, the app's own launch gate, bound as at launch). The pane keeps
     /// the New Tab picture there, never an empty body. The tab before, which the pane let go at that frame, has its alpha
     /// back (another pane that shows it draws it; one whose page never comes is not left clear) and draws nothing in this
-    /// pane. The page comes once the gate opens, and the picture goes with its show.
+    /// pane. The page comes once the gate opens, and the picture goes with its show. The row's app has its own launch
+    /// readiness (with that gate), so no other test in the process waits on the closed gate.
     @Test func aColdNewTabWhosePageWaitsKeepsItsPictureAndGivesTheTabBeforeItsAlphaBack() async throws {
         let row = "cn-page-at-frame-picture-waits"
-        try await Self.withAnEmptyPool(row) { services, _, pane, _ in
+        try await Self.withAnEmptyPool(row, launchReveal: LaunchReveal()) { services, _, pane, _ in
             defer { Self.dropPictures(services) }
             let (old, _) = try await Self.storedPictureOverATerminal(row, services, pane)
             let area = Self.pageArea(pane, size: pane.view.contentHost.bounds.size), had = Set(pane.stripModel.tabs.map(\.id.rawValue))
+            services.launchReveal.markAllReady() // the launch is over, as for the process's own readiness after a first row
             let firstFrame = FirstFrameGate()
             services.launchReveal.pages.bind(firstFrame) { _ in }
             defer { firstFrame.open() } // the gate holds nothing after the row
@@ -148,7 +154,11 @@ extension NewTabPageAtItsFrameTests {
             let host = pane.view.contentHost
             let waiting = Self.pictureFrameState(pane, old: old, page: nil, had: had, area: area)
             print("NEWTAB-FRAME \(row) frame 1, the page waits: \(waiting.words); the tab before alpha \(old.alphaValue), in the host \(old.superview === host)")
-            try #require(pane.currentTabKey == made && pane.view.content == nil, "setup: the page did not wait for the gate: \(waiting.words)")
+            // The same tab under either of its ids: the daemon's tab can be listed before this frame, and the selection then
+            // moves to the daemon's id (the store's alias, else its record of the tab that replaced the stand-in).
+            let replaced = pane.daemon.store.creations.replacement(ofStandIn: made, in: pane.pane)?.id
+            let ids = [made, services.agentTabs.resolve(made, machine: pane.daemon.machineID)] + (replaced.map { [$0] } ?? [])
+            try #require(pane.currentTabKey.map(ids.contains) == true && pane.view.content == nil, "setup: the page did not wait for the gate (the new tab's ids \(ids)): \(waiting.words)")
             #expect(host.keyCover != nil && waiting.newTabInFront, "at frame 1 the pane does not keep the New Tab picture in front: \(waiting.words)")
             #expect(old.alphaValue == 1, "at frame 1 the tab before, let go by the pane, keeps an alpha of \(old.alphaValue): \(waiting.words)")
             #expect(old.superview !== host || old.isHiddenOrHasHiddenAncestor, "at frame 1 the tab before draws in the pane under the picture: \(Self.drawState(old))")
@@ -162,6 +172,10 @@ extension NewTabPageAtItsFrameTests {
             #expect(old.alphaValue == 1, "after the page showed the tab before keeps an alpha of \(old.alphaValue)")
         }
     }
+
+    /// The frames the answered row waits for the daemon's own answer and listing: 30 frames are 250 ms at 120 Hz and
+    /// 500 ms at 60 Hz; runs on a Mac showed the page under the daemon's id at frame 2.
+    static let answeredFrames = 30
 
     /// Takes the row's made-up answer out of the store, and nothing of the real tab: the daemon's own answer, if it came,
     /// went through the made-up id and points it at the real tab, so a release by that id would release the real tab's

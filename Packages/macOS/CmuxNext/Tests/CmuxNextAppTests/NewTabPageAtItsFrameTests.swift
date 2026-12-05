@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -24,7 +25,8 @@ import Testing
 ///
 /// Frames are the app's own. A test waits for one by an event: a probe that stands in the scheduler's queue behind
 /// the pane. No wait of these tests polls and none reads a clock. (The shared setup that starts the app and finds
-/// its focused pane is the base's, and waits in its own way before a test's first line.)
+/// its focused pane is the base's, and waits in its own way before a test's first line; so does the setup of the row
+/// over a chat in the tab row, which polls until the chat shows in the row, before its key.)
 ///
 /// The engine: each page view here is a real one, and each test prints the engine of each page view that it made
 /// (`engine-of-test:` in the run's output). The package's tests have no Chromium host, so that engine is WebKit: a
@@ -59,9 +61,9 @@ struct NewTabPageAtItsFrameTests {
     /// Cmd-T opens in, its window, and the count of page views built since the setup. `usedPages` false: the setup
     /// does not count the app's New Tab pages as used, for a row whose pages must be ones that the person did not
     /// touch (the first New Tab tab that a pane shows next then takes the view of the app's own first page).
-    static func withAnEmptyPool(_ install: String, usedPages: Bool = true,
+    static func withAnEmptyPool(_ install: String, usedPages: Bool = true, launchReveal: LaunchReveal = .shared,
                                 _ body: (AppServices, NSWindow, PaneController, () -> Int) async throws -> Void) async throws {
-        try await withThePagesOfAnEmptyPool(install, usedPages: usedPages) { services, window, pane, pages in
+        try await withThePagesOfAnEmptyPool(install, usedPages: usedPages, launchReveal: launchReveal) { services, window, pane, pages in
             try await body(services, window, pane) { pages().count }
         }
     }
@@ -71,9 +73,9 @@ struct NewTabPageAtItsFrameTests {
     /// (`NewTabHoldMovesItsPageTests.makesItsWorkspaceAhead`). The window makes that workspace as background work at
     /// a time that a row does not fix, with a page view for its New Tab page; a row that counts each page view then
     /// has that one in its count at one run and not at the next.
-    static func withThePagesOfAnEmptyPool(_ install: String, usedPages: Bool = true, madeAhead: Bool = false,
+    static func withThePagesOfAnEmptyPool(_ install: String, usedPages: Bool = true, madeAhead: Bool = false, launchReveal: LaunchReveal = .shared,
                                           _ body: (AppServices, NSWindow, PaneController, @escaping () -> [BuiltPage]) async throws -> Void) async throws {
-        try await PasswordManagerRouteTests.withApp { services, _ in
+        try await PasswordManagerRouteTests.withApp(launchReveal: launchReveal) { services, _ in
             services.agentTabs.localHost = AgentSessionRef.host(installID: install)
             try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
             let (window, pane) = try await NewTabOpenFramesTests.focusedPane(services)
