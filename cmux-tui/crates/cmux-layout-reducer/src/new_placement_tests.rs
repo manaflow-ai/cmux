@@ -129,3 +129,71 @@ fn the_wire_uses_the_apps_names() {
         serde_json::from_str(r#"{"kind":"agentChat","placement":"down"}"#).unwrap();
     assert!(!request.tab_split, "tabSplit defaults to false");
 }
+
+// Parity with the Swift `NewAtPlacement.route` this replaces: the old Swift rule, written out
+// here, against the plan's `ownCreate`/`agentDriven` on every kind x placement x tabSplit x origin.
+fn swift_route(kind: &str, op: Op, made_in_place: bool, origin: &str) -> (bool, bool) {
+    // let agentDriven = kind == "browser" && [.cli, .mcp, .script].contains(origin)
+    // return (plan.madeInPlace && !(agentDriven && plan.op != .tab), agentDriven)
+    let agent_driven = kind == "browser" && ["cli", "mcp", "script"].contains(&origin);
+    (made_in_place && !(agent_driven && op != Op::Tab), agent_driven)
+}
+
+#[test]
+fn route_matches_the_swift_rule_everywhere() {
+    let kinds = ["terminal", "browser", "agentChat", "newTabPage"];
+    let places = [
+        "right",
+        "left",
+        "up",
+        "down",
+        "columnRight",
+        "columnLeft",
+        "row",
+        "tab",
+        "workspace",
+        "window",
+    ];
+    for kind in kinds {
+        for placement in places {
+            for tab_split in [false, true] {
+                for origin in ["user", "cli", "mcp", "script", "remote", "page"] {
+                    let request: Request = serde_json::from_value(serde_json::json!({
+                        "kind": kind, "placement": placement, "tabSplit": tab_split, "origin": origin,
+                    }))
+                    .unwrap();
+                    let plan = plan(&request);
+                    let want = swift_route(kind, plan.op, plan.make == Make::InPlace, origin);
+                    assert_eq!(
+                        (plan.own_create, plan.agent_driven),
+                        want,
+                        "{kind} {placement} {origin} {tab_split}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_automated_browser_is_marked_and_moved_unless_a_tab() {
+    let wire = |placement: &str, origin: &str| {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "kind": "browser", "placement": placement, "tabSplit": true, "origin": origin,
+        }))
+        .unwrap();
+        serde_json::to_value(plan(&request)).unwrap()
+    };
+    assert_eq!(
+        wire("right", "script"),
+        serde_json::json!({"op": "split", "edge": "right", "make": "in_place", "ownCreate": false, "agentDriven": true})
+    );
+    assert_eq!(
+        wire("tab", "mcp"),
+        serde_json::json!({"op": "tab", "make": "in_place", "ownCreate": true, "agentDriven": true})
+    );
+    assert_eq!(
+        wire("right", "user"),
+        serde_json::json!({"op": "split", "edge": "right", "make": "in_place", "ownCreate": true, "agentDriven": false})
+    );
+}
