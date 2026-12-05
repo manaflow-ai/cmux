@@ -20,7 +20,10 @@ import time
 
 start = time.time()
 LOG = os.environ.get("DLC_LOG_DIR", "")
-LINKED_CRATE = "cmux_tui"  # the daemon binary's crate (cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs)
+# The daemon's linked crate: the cmux-tui binary (cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs), or with
+# rust-live's thin build the cmux-tui-live dylib (measure.py sets DLC_LINKED_CRATE and DLC_LINKED_KIND).
+LINKED_CRATE = os.environ.get("DLC_LINKED_CRATE") or "cmux_tui"
+LINKED_KIND = os.environ.get("DLC_LINKED_KIND") or "bin"
 ENV_KEEP = ("CARGO", "OUT_DIR", "RUST", "DEP_", "ZIG", "PATH", "HOME", "DYLD_", "LD_LIBRARY_PATH",
             "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "TMPDIR", "DLC_")
 
@@ -53,7 +56,7 @@ def main() -> int:
     crate = arg_after(args, "--crate-name")
     kind = arg_after(args, "--crate-type") or ("probe" if not crate else "")
     env = dict(os.environ)
-    if crate == LINKED_CRATE and kind == "bin":
+    if crate == LINKED_CRATE and kind == LINKED_KIND:
         configured = ""
         out = []
         skip = False
