@@ -71,6 +71,7 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
+mod side;
 mod tip;
 use resolve::read_live;
 
@@ -114,6 +115,7 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
+    Side(side::Action),
     Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
@@ -144,6 +146,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         return tip::parse(rest.get(1..).unwrap_or_default())
             .map(Command::Tip)
             .map_err(UsageError::new);
+    }
+    if let Some(res) = side::parse(rest) {
+        return res.map(Command::Side).map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;
@@ -296,6 +301,9 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Tip(action) = command {
         return tip::run(global, action);
     }
+    if let Command::Side(action) = command {
+        return side::run(global, action);
+    }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);
     let Some(store) = store_for(app.as_deref()) else {
@@ -310,6 +318,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         | Command::Link { .. }
         | Command::Swap { .. }
         | Command::Tip(_)
+        | Command::Side(_)
         | Command::Status => status(global, &store),
     }
 }
