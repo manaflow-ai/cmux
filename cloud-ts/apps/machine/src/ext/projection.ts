@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
 import type { FolderProjection, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
@@ -23,6 +23,23 @@ import type { MachineApi } from "./types.ts";
 // computer is away, what was fetched still reads and the rest fails with EIO after
 // `PROJECTION_FETCH_MS`, never a hang.
 
+/**
+ * The biggest message the kernel and the file server exchange. The kernel sets aside one unbroken piece of
+ * memory this big for every call: at 1 MiB, a machine whose memory was full of the names of a big walk had
+ * none left in one piece, and reading a directory failed with "Cannot allocate memory".
+ */
+const P9_MSIZE = 128 * 1024;
+
+/** The kernel's memory for names it can give back, in bytes (0 where it cannot be read). */
+function reclaimableNames(): number {
+  try {
+    const m = /^SReclaimable:\s+(\d+) kB/m.exec(readFileSync("/proc/meminfo", "utf8"));
+    return m ? Number(m[1]) * 1024 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Bytes of a file fetched and kept as one piece. */
 const BLOCK = 256 * 1024;
 /** Blocks in one question at most (`PROJECTION_READ_BYTES`). */
@@ -37,12 +54,12 @@ const AHEAD_DIR_BYTES = 8 * 1024 * 1024;
 
 /**
  * Entries of the folder held in memory at most (`CLOUD_TS_PROJECTION_NODES`; otherwise by the machine's
- * memory, about an eighth of it), plus what the newest answer brought. A walk of a folder of millions of files (`find`, `du`) passes
+ * memory, about a twelfth of it), plus what the newest answer brought. A walk of a folder of millions of files (`find`, `du`) passes
  * every one of them through here: past this, the directories read longest ago are forgotten,
  * deepest first, and asked of the computer again if something comes back to them.
  */
 export const nodeCap = (env: Record<string, string | undefined> = process.env, mem = totalmem()) =>
-  Math.max(1000, Number(env.CLOUD_TS_PROJECTION_NODES) || Math.min(4_000_000, Math.max(200_000, Math.floor(mem / 8 / 400))));
+  Math.max(1000, Number(env.CLOUD_TS_PROJECTION_NODES) || Math.min(4_000_000, Math.max(200_000, Math.floor(mem / 12 / 400))));
 
 /** `blocks`: the pieces of the file this machine holds (in the cache file named by its ino). */
 type Node = P9Node & { parent: Node | null; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
@@ -472,7 +489,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   };
   // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
   await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", "the computer did not answer"));
-  const m9 = await root(["mount", "-t", "9p", "-o", "trans=unix,version=9p2000.L,cache=loose,ro,access=any,msize=1048576", sock, lower]);
+  const m9 = await root(["mount", "-t", "9p", "-o", `trans=unix,version=9p2000.L,cache=loose,ro,access=any,msize=${P9_MSIZE}`, sock, lower]);
   if (m9.code !== 0) await fail("mounting the projected folder", m9.out);
   const ov = await root(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
   if (ov.code !== 0) await fail("mounting the chat's folder", ov.out);
@@ -498,8 +515,9 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   let shrinks = 0;
   const report = setInterval(() => {
     // The kernel holds on to every name it was told (a `du` or an `ls -l` of everything: every file), and this
-    // process to what the kernel holds. Past the cap the kernel is asked to let go of the names nothing is using.
-    if (server.count.fids > tree.cap && performance.now() - shrunk > 60_000) {
+    // process to what the kernel holds. Past the cap, or once those names fill a fifth of the machine's memory,
+    // the kernel is asked to let go of the ones nothing is using.
+    if ((server.count.fids > tree.cap || reclaimableNames() > totalmem() / 5) && performance.now() - shrunk > 60_000) {
       shrunk = performance.now();
       shrinks++;
       void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
