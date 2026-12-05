@@ -19,6 +19,10 @@ final class PageChromiumSession {
     /// The page view told ``page`` it is hidden last (false until it told it anything): its document is hidden then and
     /// sends no heartbeat, so app health must not time it (``PageWebView/isShownForHealth``).
     private(set) var toldHidden = false
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The show probe's screencast of this page while it runs (``PageScreencastProbe``).
+    var screencast: PageScreencastProbe?
+    #endif
 
     init(page: any PageChromiumPage, bridge: ChromiumPageHostBridge, clock: any Clock<Duration>) {
         self.page = page
@@ -35,6 +39,9 @@ final class PageChromiumSession {
 
     /// Stops the bridge and closes the page. Idempotent.
     func end() {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        screencast?.stop(reason: "the page ended")
+        #endif
         questionKeys?.invalidate()
         hangWatch?.cancel()
         hangRestart?.cancel()

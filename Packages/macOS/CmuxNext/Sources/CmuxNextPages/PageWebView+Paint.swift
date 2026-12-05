@@ -25,6 +25,53 @@ extension PageWebView {
         guard ChatOpenTrace.shared.isArmed, descriptor.id == ChatOpenTrace.agentPageID, !inOffscreenParking, !liesOutsideWindowContent else { return }
         ChatOpenTrace.shared.mark(.pageToldVisible)
         afterNextFrame { ChatOpenTrace.shared.mark(.pageFrameAfterShow) }
+        traceFramesAtPage()
+        if let view = chromiumSession?.page.contentView { PageLayerChangeWatch.start(on: view) }
+        startShowProbes()
+    }
+
+    /// The page's own times after a show, each sent as its age at the answer: its first animation frame and a task, a
+    /// second animation frame and a task, and its `visibilitychange` to visible (``traceToldHidden()`` listens for it).
+    private func traceFramesAtPage() {
+        let script = """
+            const frame = (count) => new Promise((done) => {
+                const step = (left) => requestAnimationFrame(() => left > 1 ? step(left - 1) : setTimeout(() => done(performance.now()), 0));
+                step(count);
+            });
+            const [first, second] = await Promise.all([frame(1), frame(2)]);
+            const now = performance.now(), visible = globalThis.__cmuxVisibleAt;
+            return { first: now - first, second: now - second, visible: typeof visible === "number" ? now - visible : -1 };
+            """
+        // task-owner: one debug read of the page's own times; ends with the page's answer
+        // main-hop-allow: debug and bench traces only, armed: it awaits the page's answer, which no frame queue can; its
+        // main-actor work is three marks, one time per show of the traced page
+        Task { @MainActor [weak self] in
+            guard let self, let ages = await self.callPageFunction(script) as? [String: Any] else { return }
+            let marks: [(String, ChatOpenTrace.Mark)] = [("first", .pageFrameAfterShowAtPage), ("second", .pageSecondFrameAfterShowAtPage), ("visible", .pageVisibleAtPage)]
+            for (key, mark) in marks {
+                if let ms = (ages[key] as? NSNumber)?.doubleValue { ChatOpenTrace.shared.mark(mark, secondsAgo: ms / 1000) }
+            }
+        }
+    }
+
+    /// The page was told hidden: it listens (once per document) for its next `visibilitychange` to visible and keeps
+    /// that time, which ``traceFramesAtPage()`` reads after the show.
+    func traceToldHidden() {
+        guard ChatOpenTrace.shared.isArmed, descriptor.id == ChatOpenTrace.agentPageID else { return }
+        let script = """
+            globalThis.__cmuxVisibleAt = null;
+            if (!globalThis.__cmuxVisibilityWatch) {
+                globalThis.__cmuxVisibilityWatch = true;
+                document.addEventListener("visibilitychange", () => {
+                    if (document.visibilityState === "visible" && globalThis.__cmuxVisibleAt == null) globalThis.__cmuxVisibleAt = performance.now();
+                });
+            }
+            return true;
+            """
+        // task-owner: one debug install of the page's visibility listener; ends with the page's answer
+        // main-hop-allow: debug and bench traces only, armed: it awaits the page's answer and does no main-actor work after it
+        Task { @MainActor [weak self] in _ = await self?.callPageFunction(script) }
+        placeElementProbe()
     }
 }
 #endif

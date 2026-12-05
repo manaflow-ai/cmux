@@ -44,6 +44,7 @@ extension PageWebView {
             if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) }
             #if DEBUG || CMUX_BENCH_HOOKS
             if wasHidden, !session.toldHidden { traceShownAgain() }
+            if !wasHidden, session.toldHidden { traceToldHidden() }
             #endif
         }
         guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return session.setVisible(false) }

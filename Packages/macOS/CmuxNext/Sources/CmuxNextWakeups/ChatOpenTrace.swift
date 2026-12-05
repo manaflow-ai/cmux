@@ -45,7 +45,15 @@ public final class ChatOpenTrace {
              // (`chat.openTab`, after acpmux answered the fork).
              forkOpenAsked,
              // A page in a pane told visible again after it was hidden, and its first frame after that (debug marks).
-             pageToldVisible, pageFrameAfterShow
+             pageToldVisible, pageFrameAfterShow,
+             // Candidate signals of that frame (debug marks): the page's own time of the first rAF plus a task, of a
+             // second rAF plus a task, of its visibilitychange to visible; and the first change of the Chromium view's
+             // layer tree seen at a display frame of the app.
+             pageFrameAfterShowAtPage, pageSecondFrameAfterShowAtPage, pageVisibleAtPage, pageLayersChangedAfterShow,
+             // The show probes (debug marks, only with `probes` at arming): the expected display time of the first
+             // Chromium frame after the show with ink on the page ground (a DevTools screencast), and the presentation
+             // time of the first frame with a marked element (Element Timing). Neither is the glass: see each probe.
+             pageScreencastInk, pageElementPresented
 
         /// The mark's name in `debug.chat_open_trace` results.
         public var name: String {
@@ -73,6 +81,12 @@ public final class ChatOpenTrace {
             case .forkOpenAsked: "fork_open_asked"
             case .pageToldVisible: "page_told_visible"
             case .pageFrameAfterShow: "page_frame_after_show"
+            case .pageFrameAfterShowAtPage: "page_frame_after_show_at_page"
+            case .pageSecondFrameAfterShowAtPage: "page_second_frame_after_show_at_page"
+            case .pageVisibleAtPage: "page_visible_at_page"
+            case .pageLayersChangedAfterShow: "page_layers_changed_after_show"
+            case .pageScreencastInk: "page_screencast_ink"
+            case .pageElementPresented: "page_element_presented"
             }
         }
     }
@@ -161,6 +175,8 @@ public final class ChatOpenTrace {
     }
 
     public private(set) var isArmed = false
+    /// The show probes run for the traced page (``begin(launch:probes:)``): off unless the arming asked for them.
+    public private(set) var runsShowProbes = false
     /// The traced chat's page: the first agent page that marks after arming. Page marks of any
     /// other page are not this open's.
     private var page: ObjectIdentifier?
@@ -183,8 +199,9 @@ public final class ChatOpenTrace {
     private var waiter: CheckedContinuation<Void, Never>?
 
     /// Arms a trace; false while one runs. A launch trace has no action: its origin is the arming.
-    public func begin(launch: Bool = false) -> Bool {
+    public func begin(launch: Bool = false, probes: Bool = false) -> Bool {
         guard current == nil else { return false }
+        runsShowProbes = probes
         current = Record(id: nextID, launch: launch, armedAt: launch ? Self.processStart() : Self.now())
         nextID += 1
         surface = nil
@@ -203,6 +220,28 @@ public final class ChatOpenTrace {
         guard isArmed, current?.marks[mark.rawValue] == nil else { return }
         current?.marks[mark.rawValue] = Self.now()
         if mark == .loadingLeft || mark == .holdEnd { resumeIfShown() }
+    }
+
+    /// Records `mark` `age` seconds before now: a page's own time of an event, sent as its age at the page's answer
+    /// (`performance.now()` then less the event's), so no wall clock pairs the two clocks; the error is the answer's way back.
+    public func mark(_ mark: Mark, secondsAgo age: TimeInterval) {
+        guard isArmed, age >= 0, current?.marks[mark.rawValue] == nil else { return }
+        current?.marks[mark.rawValue] = Self.now() - age
+    }
+
+    /// Records `mark` at `uptime` on the ``now()`` clock: a time another process took on the same mach clock (a Chromium
+    /// frame's `monotonicTimestamp`, base::TimeTicks, which is mach_absolute_time on macOS).
+    public func mark(_ mark: Mark, atUptime uptime: TimeInterval) {
+        guard isArmed, uptime > 0, current?.marks[mark.rawValue] == nil else { return }
+        current?.marks[mark.rawValue] = uptime
+    }
+
+    /// Adds `line` to the running trace's note, a show probe's one line: the mach clock (uptime seconds) of the trace's
+    /// origin and of the probe's own time, so the key, the marks and the probe share one table.
+    public func probeLine(_ line: String) {
+        guard isArmed, let origin = current?.origin else { return }
+        let text = "\(line) [origin uptime \(String(format: "%.4f", origin)), now uptime \(String(format: "%.4f", Self.now()))]"
+        current?.note = current?.note.map { $0 + "; " + text } ?? text
     }
 
     /// Records `text` as the running trace's note, the first one only.

@@ -11,7 +11,7 @@ import Foundation
 /// black screen for a while".
 ///
 /// `action`:
-/// - `arm`: arms a trace and marks `action` now; the caller then opens a chat its own way (an
+/// - `arm`: arms a trace (`probes: true`: with the show probes) and marks `action` now; the caller then opens a chat its own way (an
 ///   `action.run` of `palette.newAgentChat`, a sidebar click).
 /// - `wait`: waits until the armed trace's chat shows (its loading cover left and no hold keeps it
 ///   hidden) or `timeout_ms` (default 10000, at most 15000), samples `settle_ms` more of frames
@@ -44,7 +44,7 @@ enum DebugChatOpenTrace {
         let trace = ChatOpenTrace.shared
         switch params["action"]?.stringValue ?? "get" {
         case "arm":
-            guard trace.begin() else { return .object(["error": .string("a trace is already running")]) }
+            guard trace.begin(probes: params["probes"]?.boolValue == true) else { return .object(["error": .string("a trace is already running")]) }
             trace.mark(.action)
             return .object(["armed": .bool(true)])
         case "wait":
