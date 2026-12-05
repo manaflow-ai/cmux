@@ -123,3 +123,40 @@ public enum CloudLinkError: Error, Equatable, Sendable, CustomStringConvertible,
     /// The words a drop carries when it has no reason of its own.
     static let stateWords: Set<String> = ["disconnected", CloudLinkChange.State.down.rawValue]
 }
+
+extension CloudLinkError {
+    /// `carrier supervise`'s error object (`{"kind":…}`, cmux-tui `carrier/supervise_wire.rs`); nil for a kind it
+    /// does not name.
+    init?(wire object: [String: Any]) {
+        let text = { (key: String) in object[key] as? String ?? "" }
+        switch object["kind"] as? String {
+        case "disconnected": self = .disconnected(reason: text("reason"))
+        case "revoked": self = .revoked(reason: text("reason"))
+        case "helper_not_running": self = .helperNotRunning(reason: text("reason"))
+        case "unsafe_socket": self = .unsafeSocket(text("detail"))
+        case "open_directory": self = .openDirectory(path: text("path"), parent: object["parent"] as? Bool ?? false)
+        case "invalid_answer": self = .invalidAnswer(text("detail"))
+        case "not_up": self = .notUp(state: text("state"))
+        case "failed": self = .failed(code: text("code"), message: text("message"))
+        case "helper_refused": self = .helperRefused(code: text("code"), message: text("message"))
+        case "unsupported": self = .unsupported
+        default: return nil
+        }
+    }
+
+    /// This error as ``init(wire:)`` reads it.
+    var wire: [String: Any] {
+        switch self {
+        case .disconnected(let reason): ["kind": "disconnected", "reason": reason]
+        case .revoked(let reason): ["kind": "revoked", "reason": reason]
+        case .helperNotRunning(let reason): ["kind": "helper_not_running", "reason": reason]
+        case .unsafeSocket(let detail): ["kind": "unsafe_socket", "detail": detail]
+        case .openDirectory(let path, let parent): ["kind": "open_directory", "path": path, "parent": parent]
+        case .invalidAnswer(let detail): ["kind": "invalid_answer", "detail": detail]
+        case .notUp(let state): ["kind": "not_up", "state": state]
+        case .failed(let code, let message): ["kind": "failed", "code": code, "message": message]
+        case .helperRefused(let code, let message): ["kind": "helper_refused", "code": code, "message": message]
+        case .unsupported: ["kind": "unsupported"]
+        }
+    }
+}
