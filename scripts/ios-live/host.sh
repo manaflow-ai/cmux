@@ -823,7 +823,9 @@ app_cache_keep="${IOS_LIVE_APP_CACHE_KEEP:-6}"
 [[ "$app_cache_keep" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_APP_CACHE_KEEP $app_cache_keep" >&2; exit 1; }
 # app_cache_xcode: the Xcode build that makes the app (its ProductBuildVersion), part of the cache key.
 app_cache_xcode() {
-  local v; v="$(/usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "${DEVELOPER_DIR:-$(xcode-select -p)}/../version.plist" 2>/dev/null)" || v=""
+  local plist v=""
+  plist="${DEVELOPER_DIR:-$(xcode-select -p)}/../version.plist"
+  [[ -f "$plist" ]] && v="$(/usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "$plist" 2>/dev/null || true)"
   [[ "$v" =~ ^[A-Za-z0-9.]+$ ]] || v="unknown"
   echo "$v"
 }
