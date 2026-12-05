@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocationShortcut } from "./composerControls";
 import { MacBookGlyph } from "./MacBookGlyph";
+import "./environmentIcon.css";
 import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
 import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
 import { type DeviceKind, useDeviceKind } from "../../ui/deviceKinds";
