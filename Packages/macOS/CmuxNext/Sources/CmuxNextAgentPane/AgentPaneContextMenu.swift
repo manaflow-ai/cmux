@@ -95,9 +95,10 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
 /// Retry/Edit and Resend, the rail-owned Pin as chapter seam, Fork from Here and Open Link; the
 /// chat's menu (Change Background, zoom...) on empty space; and on selected text the combined
 /// Copy, Quote in Reply, Attach selection as context, Search the Web and Ask About This rows.
-/// One inspect row: Point at Element… starts the UI pointer picker, and while developer tools for
-/// cmux pages are on (`developerTools.appPages`) holding Option turns it into Inspect Element, the
-/// page's Web Inspector or Chromium DevTools. With only one of the two on, that one shows alone.
+/// While developer tools for cmux pages are on (`developerTools.appPages`), one more row: Inspect
+/// Element, the page's Web Inspector or Chromium DevTools. The UI pointer picker (Point at Element)
+/// is in no right-click menu (Lawrence, 2026-12-03: "get rid of right click point at element"):
+/// the command palette, its key and the CLI start it.
 @MainActor
 enum AgentPaneContextMenu {
     /// WebKit's edit items the pane keeps, in WebKit's order.
@@ -135,8 +136,6 @@ enum AgentPaneContextMenu {
         var page: (String, [String: String]) -> Void = { _, _ in }
         /// The web view WebKit's Paste item runs `paste:` on (``AgentPaneDroppedPaths``); nil keeps WebKit's own action.
         var pasteTarget: AnyObject?
-        /// The UI pointer picker, offered for every app-owned webview element (Point at Element…).
-        var inspectElement: (() -> Void)? = nil
         /// Inspect Element: the page's developer tools (``CmuxNextPages/PageDeveloperTools``). Nil
         /// keeps WebKit's own Inspect Element item, when WebKit offers one.
         var inspectWithDevTools: (() -> Void)?
@@ -239,10 +238,7 @@ enum AgentPaneContextMenu {
             paste.target = target
             paste.action = #selector(NSText.paste(_:))
         }
-        // "Why is there an Inspect Element AND a Inspect UI [Element]?" (Leo, 2026-11-09): the menu
-        // shows one inspect row. The UI pointer picker (Point at Element…) is the visible row, and
-        // developer tools (Inspect Element, Lawrence, 2026-11-07) are its Option alternate, so they
-        // stay one key away. Either shows alone while the other is off.
+        // One inspect row, developer tools' Inspect Element (Lawrence, 2026-11-07), while they are on.
         let webKitInspect = devTools && actions.inspectWithDevTools == nil ? menu.items.first { $0.identifier?.rawValue == inspectItem } : nil
         let devToolsRow = devTools ? actions.inspectWithDevTools.map { handler in
             let item = AgentPaneMenuAction.item(PageDeveloperTools.title, symbol: "cursorarrow.rays", handler: handler)
@@ -250,10 +246,7 @@ enum AgentPaneContextMenu {
             return item
         } : nil
         let inspect = devToolsRow ?? webKitInspect
-        let inspectElement = actions.inspectElement.map {
-            AgentPaneMenuAction.item(AgentPaneMenuStrings.pointAtElement, symbol: "scope", handler: $0)
-        }
-        let inspectors = inspectRows(picker: inspectElement, devTools: inspect)
+        let inspectors = inspect.map { [$0] } ?? []
         let lookUp = menu.items.first { $0.identifier?.rawValue == lookUpItem }
         let copyImage = menu.items.first { $0.identifier?.rawValue == copyImageItem }
         for item in edits + [webKitInspect, lookUp, copyImage].compactMap({ $0 }) where item.image == nil {
@@ -401,17 +394,6 @@ enum AgentPaneContextMenu {
     }
 
     /// Adds the non-empty groups, split by separators.
-    /// The inspect group: the picker row, then developer tools as its Option alternate (one visible
-    /// row); either alone while the other is off.
-    static func inspectRows(picker: NSMenuItem?, devTools: NSMenuItem?) -> [NSMenuItem] {
-        guard let picker, let devTools else { return [picker, devTools].compactMap { $0 } }
-        picker.keyEquivalentModifierMask = []
-        devTools.keyEquivalent = picker.keyEquivalent
-        devTools.keyEquivalentModifierMask = .option
-        devTools.isAlternate = true
-        return [picker, devTools]
-    }
-
     private static func add(_ groups: [[NSMenuItem]], to menu: NSMenu) {
         for group in groups where !group.isEmpty {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
@@ -450,11 +432,6 @@ enum AgentPaneContextMenu {
 
 /// The context menu's item titles.
 enum AgentPaneMenuStrings {
-    /// The UI pointer picker's row; holding Option shows developer tools' Inspect Element instead.
-    static var pointAtElement: String {
-        String(localized: "agentPane.menu.pointAtElement", defaultValue: "Point at Element…", bundle: .localizedModule)
-    }
-
     static var attachmentsInline: String {
         String(localized: "agentPane.menu.attachmentsInline", defaultValue: "Attachments Inline", bundle: .localizedModule)
     }
