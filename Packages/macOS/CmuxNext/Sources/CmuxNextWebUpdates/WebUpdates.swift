@@ -93,15 +93,24 @@ public final class WebUpdates {
     /// Activity (the root the app registered for its page id at launch, before this runs) and the
     /// viewers (`appResources`: the app's resources folder).
     static func registerBundledFolders(_ overlay: WebBundleOverlay, appResources: URL?) {
+        for (bundled, output) in bundledFolders(appResources: appResources) {
+            overlay.register(bundled: bundled, output: output)
+        }
+    }
+
+    /// The app's bundled web folders and the update output each one stands for.
+    static func bundledFolders(appResources: URL?) -> [(URL, String)] {
+        var folders: [(URL, String)] = []
         if let agentPane = AgentPaneView.bundledPage?.deletingLastPathComponent() {
-            overlay.register(bundled: agentPane, output: WebUpdateTree.agentPaneOutput)
+            folders.append((agentPane, WebUpdateTree.agentPaneOutput))
         }
         if let activity = PageID.bundledRoot(for: "cmux.agent-activity") {
-            overlay.register(bundled: activity, output: WebUpdateTree.agentActivityOutput)
+            folders.append((activity, WebUpdateTree.agentActivityOutput))
         }
         if let appResources {
-            overlay.register(bundled: PageDescriptor.diffRoot(inAppResources: appResources), output: WebUpdateTree.webviewsAppOutput)
+            folders.append((PageDescriptor.diffRoot(inAppResources: appResources), WebUpdateTree.webviewsAppOutput))
         }
+        return folders
     }
 
     /// Starts once. Before the first page loads, pages wait for the kept update's check; after,
@@ -117,6 +126,10 @@ public final class WebUpdates {
         let overlay = WebBundleOverlay.shared
         Self.registerBundledFolders(overlay, appResources: bundle.resourceURL)
         let updater = WebUpdater(store: store, app: app)
+        // RFD 0166: a cas/1 fetch reads the bundled web's chunks before any Range GET.
+        // Measured on the live every-merge pointer with a NIGHTLY's tree as the base: the pages folder
+        // alone takes the read from 10.2 MB to 3.2 MB of a 19.9 MB archive.
+        updater.bundledRoots = [pages] + Self.bundledFolders(appResources: bundle.resourceURL).map(\.0)
         updater.onReady = { [weak self] tree, pointer in
             self?.handedOver = true
             self?.ready(tree, version: pointer)
