@@ -363,6 +363,9 @@ pub(super) async fn forward(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
+    if m == method::SESSION_PROMPT {
+        crate::prompt_probe::mark_params("fwd0", params);
+    }
     // Cloud mobile forwarding is refused by the existing gated/inner path. Skip the lazy-demand
     // path first so a refused request cannot wake or dial a peer before that guard runs. A listing
     // read of any other peer left undialed is answered from its last-known row, with no dial.
@@ -370,6 +373,9 @@ pub(super) async fn forward(
         && let Some(row) = super::peer_demand_wait::use_peer(hub, m, params).await
     {
         return Some(Ok(row));
+    }
+    if m == method::SESSION_PROMPT {
+        crate::prompt_probe::mark_params("used", params);
     }
     // A message to a chat on a peer ends that peer's typing wake as sent (`compose_wake.rs`).
     if matches!(m, method::SESSION_PROMPT | method::MUX_SEND_QUEUE)
@@ -1059,6 +1065,9 @@ async fn forward_inner(
                     })
             })
             .flatten();
+        if m == method::SESSION_PROMPT {
+            crate::prompt_probe::mark_params("send", &p);
+        }
         let result = if shared_presence {
             conn.outgoing_presence.send(hub, conn, peer.clone(), m, p, on.unwrap_or(link)).await
         } else if matches!(
