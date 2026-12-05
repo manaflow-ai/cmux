@@ -101,7 +101,7 @@ def evaluate(condition: str, values: dict) -> bool:
     scope = {
         "_lit": literals,
         "_val": {n: values.get(n, None if n.startswith("vars.") else "") for n in NAMES.findall(body)},
-        "_starts": lambda a, b: str(a).lower().startswith(str(b).lower()),
+        "_starts": lambda a, b: str("" if a is None else a).lower().startswith(str("" if b is None else b).lower()),
         "_contains": lambda a, b: str("" if b is None else b).lower() in str("" if a is None else a).lower(),
         "_format": lambda template, *args: template.format(*("" if a is None else a for a in args)),
         "_eq": actions_equal,
@@ -112,6 +112,9 @@ def evaluate(condition: str, values: dict) -> bool:
     operand = r"(_val\[[^\]]+\]|_lit\[\d+\]|_format\([^()]*\))"
     py = re.sub(operand + r"\s*==\s*" + operand, r"_eq(\1, \2)", py)
     py = re.sub(operand + r"\s*!=\s*" + operand, r"(not _eq(\1, \2))", py)
+    # Every other ==/!= would compare with Python's rules, not Actions': fail loudly on a form this does not model.
+    leftover = re.sub(r"int\(_val\['github\.run_attempt'\]\) (?:==|!=) \d+", "", py)
+    assert not re.search(r"[=!]=", leftover), f"an `if:` compares a form this evaluator does not model: {body}"
     return bool(eval(py, {"__builtins__": {}}, scope))  # noqa: S307 (the workflow's own `if:`)
 
 
