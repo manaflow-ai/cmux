@@ -22,6 +22,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var capabilities: @MainActor (String) -> Set<String>? = { _ in nil }
     /// How long one `workspace.agent_start.get` may take (``macStartFolder(of:)``); tests shorten it.
     var startFolderDeadline: Duration = .seconds(10)
+    /// How long one keyed create's step waits for its answer (LiveKeyedCreation.swift `send`); tests
+    /// shorten it. Nil: the client's own (``DaemonClient/defaultDeadline``).
+    var creationReplyDeadline: Duration?
     /// Reads the person made, sent until the Mac answers (LiveWorkspaceArrangement.swift).
     var reads = StickyRead()
     /// New Task's chats by the workspace `create` made, until `sendTask` sends the task.

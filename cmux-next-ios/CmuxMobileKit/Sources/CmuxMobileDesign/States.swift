@@ -76,16 +76,17 @@ public struct EmptyState: View {
 }
 
 /// The shimmer sweep (SPEC 7.1): a 30% band moving left to right every 1.6 s.
-/// Static under Reduce Motion.
+/// Static under Reduce Motion and in a frozen picture (`cmuxMobileDrawsStill`).
 public struct ShimmerModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cmuxMobileDrawsStill) private var still
     @State private var phase: CGFloat = -0.3
 
     public init() {}
 
     public func body(content: Content) -> some View {
         content.overlay {
-            if !reduceMotion {
+            if !reduceMotion, !still {
                 GeometryReader { proxy in
                     LinearGradient(
                         colors: [.clear, theme.colors.shimmerBand.color, .clear],
