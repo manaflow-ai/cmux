@@ -262,6 +262,18 @@ pub struct Facts {
     /// A `session/new` on this Mac (not a remote wire's): a send's gesture
     /// goes on to its first prompt (Swift `startCredit`).
     pub starts_local_session: bool,
+    /// `_acpmux/permission_respond` for a permission the daemon sent this
+    /// pane as a question ([`PermissionOptions::question_keys`]: Claude
+    /// Code's AskUserQuestion, a Codex or Antigravity question): the
+    /// person's reply to the agent, which goes like a Send. It needs no
+    /// click (`needs_click` is false), and the host never refuses it for
+    /// want of one (cmux#74936: the card's number keys, Return on a row,
+    /// ⌘↩ and a Send click that reached the host past the click window all
+    /// came back "Couldn't send your answer. Click the choice again to
+    /// apply it."). `needs_gesture` still says it is an allow, so a
+    /// relayed answer is still signed for its daemon run. A tool
+    /// permission's allow keeps the click rule.
+    pub question_answer: bool,
 }
 
 impl Facts {
@@ -308,6 +320,12 @@ impl Facts {
             "handoff_id": self.handoff_id, "harness_enable": self.harness_enable,
             "starts_local_session": self.starts_local_session, "free": self.free(),
         });
+        // Only when set, so every other frame's facts keep their layout.
+        if self.question_answer
+            && let Some(object) = value.as_object_mut()
+        {
+            object.insert("question_answer".into(), Value::Bool(true));
+        }
         if let (Some(origin), Some(object)) = (self.redeemed_answer, value.as_object_mut()) {
             let origin = match origin {
                 AnswerTicketOrigin::Click => "click",
@@ -512,7 +530,16 @@ fn check_frame_inner(
         // each frame, so it is never free.
         let click_only = method.as_deref().is_some_and(is_click_only);
         let ruled = method.as_deref().is_some_and(|m| p.gesture_rules.contains_key(m));
-        facts.needs_click = needs_click(click_only, ruled, facts.needs_gesture);
+        // An agent's question takes its reply as `answers` (acpmux `questions::check_reply`
+        // refuses an allow without them); a person card has no question keys at all.
+        facts.question_answer = method.as_deref() == Some("_acpmux/permission_respond")
+            && params.get("answers").and_then(Value::as_object).is_some_and(|a| !a.is_empty())
+            && params
+                .get("permissionId")
+                .and_then(Value::as_str)
+                .is_some_and(|permission| options.question_keys(permission).is_some());
+        facts.needs_click =
+            needs_click(click_only, ruled, facts.needs_gesture) && !facts.question_answer;
         // A host that decides the click itself reads `needs_click` only.
         let click_rule = facts.needs_click && !host_click;
         facts.needs_gesture |= click_rule;

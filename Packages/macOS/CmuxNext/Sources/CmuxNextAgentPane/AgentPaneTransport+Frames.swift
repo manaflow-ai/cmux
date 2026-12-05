@@ -49,6 +49,9 @@ extension AgentPaneTransport {
         var harnessEnable = false
         /// A `session/new` on this Mac: a send's gesture goes on to its first prompt (``startCredit``).
         var startsLocalSession = false
+        /// The person's reply to a question the daemon sent this pane (cmux-agent-pane-policy
+        /// `Facts::question_answer`): it goes like a Send, never refused for want of a click (cmux#74936).
+        var questionAnswer = false
 
         /// No main-actor state decides this frame: it is checked, encoded and sent in one step.
         /// A prompt never is: it goes on disk first (the prompt journal) and ends its tickets and credits.
@@ -347,11 +350,24 @@ extension AgentPaneTransport {
     }
 
     /// The main actor's part of one frame: small values only (the frame stays in its box).
+    /// cmux#74936: `_acpmux/permission_respond` with non-empty `answers` for a permission the daemon
+    /// sent this pane as a question (never a folder trust or chat move card) is the person's reply,
+    /// like a Send (cmux-agent-pane-policy `Facts::question_answer`).
+    private func isQuestionAnswer(_ facts: Facts, _ box: FrameBox) -> Bool {
+        guard facts.method == "_acpmux/permission_respond", let permission = box.param("permissionId"),
+              permissionOptions.questionKeys(permissionId: permission) != nil else { return false }
+        return box.withParam("answers") { ($0 as? [String: Any]).map { !$0.isEmpty } ?? false }
+    }
+
     private func decide(_ facts: Facts, _ box: FrameBox, connection id: Int, socket: AcpmuxPaneSocket, ids: AcpmuxRequestIds) async -> Step {
         // The pane reconnected while the frame was read off the main actor: it goes nowhere, and it
         // spends nothing, so the person's send ticket it names stays for the prompt on the next
         // connection (``AgentPaneUserGestures/carrySendTickets(to:)``).
         guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+        // The check reports a question's answer (`question_answer`), but the app links a prebuilt
+        // FFI that may predate that fact: the same rule is read here too, so it holds either way.
+        var facts = facts
+        facts.questionAnswer = facts.questionAnswer || isQuestionAnswer(facts, box)
         // A start or open while a Sandboxed send runs is refused before it spends the gesture or
         // leaves a start credit (the count below still decides).
         if socket.refusesPageFrame(method: facts.method) {
@@ -416,21 +432,30 @@ extension AgentPaneTransport {
                     credit.target.permissionID == box.param("permissionId")
                 } ?? false
                 let redeemed = redeemedQuestion || gestures.redeem(ticket, connection: id, pick: facts.pick, sessionId: facts.sessionId)
-                // A frame that needs no gesture (a Send) is never refused for a ticket that did not redeem.
-                granted = (!facts.needsGesture || (redeemed && AgentPaneGestureIntent.methods[facts.method ?? ""] != nil
+                // A frame that needs no gesture (a Send, a question's answer) is never refused for a
+                // ticket that did not redeem.
+                granted = (!facts.needsGesture || facts.questionAnswer || (redeemed && AgentPaneGestureIntent.methods[facts.method ?? ""] != nil
                     && (facts.method == "chat.fix_from_link" || facts.sessionId.map(sessions.contains) == true)))
                     && !automationSeedHolds(facts, personSent: redeemed || gestures.consumeForSend())
                 ticketPick = granted
+                // A question's answer that redeemed no ticket still spends the gesture behind it, as a Send does.
+                if facts.questionAnswer, !redeemed { _ = gestures.consume() }
                 // A prompt that goes with its own ticket spends the start's credit too, as one
                 // without a ticket does: the credit never grants a later prompt (#23031).
                 if granted, facts.method == "session/prompt" {
                     _ = startCredit.take(connection: id, now: gestures.uptime, lifetime: Self.startCreditLifetime)
                 }
                 if redeemedQuestion, let credit = questionCredit {
-                    guard let before = decisions.context(session: credit.target.sessionID, permission: credit.target.permissionID), before == credit.context,
-                          await credit.redeem(), id == current, self.socket === socket,
-                          let after = decisions.context(session: credit.target.sessionID, permission: credit.target.permissionID), after == credit.context,
-                          gestures.consumeQuestionReturn(credit.witness) else {
+                    var held = false
+                    if let before = decisions.context(session: credit.target.sessionID, permission: credit.target.permissionID),
+                       before == credit.context, await credit.redeem() {
+                        guard id == current, self.socket === socket else { return .stop(.staleConnection) }
+                        held = decisions.context(session: credit.target.sessionID, permission: credit.target.permissionID) == credit.context
+                            && gestures.consumeQuestionReturn(credit.witness)
+                    }
+                    // The Return's own proof did not hold (the card changed under it, the prompt was
+                    // re-issued): a question's answer still goes, as a Send would (cmux#74936).
+                    if !held, !facts.questionAnswer {
                         return Self.refuse(.refuse(.gestureRequired, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
                 }
@@ -464,10 +489,18 @@ extension AgentPaneTransport {
                 // typed folder made a root): that click is this frame's, so the rule takes it as
                 // given. Asking for a second one refused a Trust click on a folder outside the
                 // roots with "Couldn't save that" (cmux#66062).
+                // A question's answer is the person's reply to the agent: like a Send it needs no
+                // click, and spends the gesture behind it if there is one (cmux#74936: number keys,
+                // Return on a row, ⌘↩, and a Send click that reached here past ``AgentPaneUserGestures/answerWindow``
+                // all came back "Click the choice again to apply it."). A tool permission's allow keeps the click.
+                let questionAnswer = facts.questionAnswer
+                if questionAnswer { _ = gestures.consume() }
                 granted = !automationSeedHolds(facts, personSent: sent || credit)
-                    && (redeemedQuestion || !facts.needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
+                    && (redeemedQuestion || !facts.needsGesture || questionAnswer || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
                     && (facts.method == "session/prompt" ? gestures.consumeForSend() : gestures.consume())) || credit
                     || gestures.consumePosted(for: facts.method))
+                // A relayed answer to another daemon run is signed for its pick: the frame is the person's own reply.
+                ticketPick = questionAnswer
                 // A new chat on this Mac needs no gesture, but its send's (or the folder pick's) goes with its first
                 // prompt however long the start takes, past ``AgentPaneUserGestures/lifetime`` (hq#2569 item 5).
                 // A folder pick that took the Send's gesture (``grantPicked(_:)``) gives it to this start.
