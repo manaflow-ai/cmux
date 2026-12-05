@@ -318,20 +318,6 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
                 crate::runtime_scope::account_home().as_deref(),
             ))
         }
-        // Whether a remembered daemon socket is in the runtime directory of this app's HOME's scope.
-        "remembered_socket_fits" => {
-            #[derive(Deserialize)]
-            struct Remembered {
-                socket: String,
-                #[serde(default)]
-                home: Option<String>,
-            }
-            let r: Remembered = de(request)?;
-            to_value(&crate::runtime_scope::remembered_socket_fits_home(
-                &r.socket,
-                r.home.as_deref(),
-            ))
-        }
         "ensure_timing" => {
             let r: TimingInput = de(request)?;
             to_value(&ensure::timing(r.binary_is_bundled, r.ensure_timeout_ms, r.replace))
