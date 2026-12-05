@@ -92,12 +92,15 @@ extension WorkspaceTabsSource {
         switch kind {
         case .agent:
             // A new chat, ready to type; what is sent waits for the Mac's chat.
-            // Its picker shows the Mac's choices for the chat's agent at once (the last kept, then the Mac's).
+            // Its picker shows the Mac's choices for the chat's agent at once (the last kept, then the Mac's),
+            // on the model the pick named (another agent's model picked in a started chat).
+            let picker = AgentSessionDirectory.shared.newChatPicker?(workspace.macID, Self.harness(option))
+            if case .agent(let start) = Self.kind(of: option) { picker?.preset(start) }
             let source = PendingTabAgentSource(summary: AgentSessionSummary(
                 id: id, name: "New session", harness: tab.harness ?? "claude", agentName: tab.title,
                 cwd: workspace.directory, workspaceTitle: workspace.title, macName: macName, branch: workspace.branch,
                 status: .idle, macID: workspace.macID),
-                picker: AgentSessionDirectory.shared.newChatPicker?(workspace.macID, Self.harness(option)))
+                picker: picker)
             source.onPrompt = { [weak self] text, attachments in
                 guard let self, self.newTabsNow[id] != nil else { return }
                 self.newTabsNow[id]?.prompts.append((text, attachments))
