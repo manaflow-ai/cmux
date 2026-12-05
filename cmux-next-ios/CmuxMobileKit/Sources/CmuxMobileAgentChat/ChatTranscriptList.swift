@@ -395,6 +395,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         ChatPerfSignal.count("chat.resizedPt", Double(abs(delta)))
         if context.contentOffsetAdjustment.y == 0 { ChatPerfSignal.count("chat.resizedOnScreenPt", Double(abs(delta))) }
         #if DEBUG
+        let shownState = (preferred as? ChatRowAttributes)?.shown
+        ChatPerfSignal.event("chat.resized", "\(items[row].id.prefix(2)) \(items[row].exact ? "exact" : "est") \(shownState == nil ? "noState" : (shownState?.revision == items[row].revision ? "same" : "otherRev")) \(delta > 0 ? "+" : "-")")
+        #endif
+        #if DEBUG
         ChatMotionLog.note(String(format: "agent selfsize row=%d delta=%.1f adjust=%.1f inh=%.3f", row, delta,
                                   context.contentOffsetAdjustment.y, UIView.inheritedAnimationDuration))
         #endif
@@ -1170,6 +1174,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
+        ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
         // kept while its content is the same).
         if let frame = source.frame() {
@@ -1745,9 +1750,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 turn.items[position] = item
                 turn.unready.remove(id)
                 ChatPerfSignal.count("chat.measuredNow")
+                ChatPerfSignal.count(committedTurns.contains(turnID) ? "chat.measuredNowOld" : "chat.measuredNowNew")
             }
             shownTurns[turnID] = turn
         }
+        if !late.isEmpty { ChatPerfSignal.count("chat.lateRows", Double(late.count)) }
+        if opens { ChatPerfSignal.count("chat.opens") }
         // The rest are measured ahead, nearest the list first: native rows off the main thread,
         // SwiftUI rows a few milliseconds a frame.
         var hosted: [String] = []
