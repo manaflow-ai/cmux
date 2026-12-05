@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { GithubLogin } from "../apps/cmux-bridge/src/github.ts";
-import { HARNESSES_KEPT_MS, keepHarnesses, keptHarnesses } from "../apps/cmux-bridge/src/harness-cache.ts";
+import { keepHarnesses, keptHarnesses } from "../apps/cmux-bridge/src/bridge.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { timing } from "../apps/cmux-bridge/src/timing.ts";
 import type { CloudClient } from "@cloud-ts/client";
@@ -217,6 +217,8 @@ test("a start the plan refuses makes no thread, and its folder and login are dro
 
 test("the events socket is open before the thread exists", async () => {
   calls = [];
+  // A socket an earlier test's start opened may still be on its way in.
+  await sleep(2 * SLOW);
   sockets = 0;
   const x = bridge("socket");
   const id = await x.open();
@@ -276,14 +278,13 @@ test("a new chat's bridge opens on the harness list another bridge kept, and ask
   }
 });
 
-test("the kept harness list ages out, is per control plane, and nothing kept on disk holds a login", async () => {
-  const file = join(dir, "cache", "harnesses.json");
-  keepHarnesses(file, "a|dev:x|", HARNESSES as never, 1000);
-  expect(keptHarnesses(file, "a|dev:x|", 2000)).toHaveLength(1);
-  expect(keptHarnesses(file, "b|dev:x|", 2000)).toBeUndefined();
-  expect(keptHarnesses(file, "a|dev:x|", 1000 + HARNESSES_KEPT_MS)).toBeUndefined();
-  writeFileSync(file, "{ nope");
-  expect(keptHarnesses(file, "a|dev:x|", 2000)).toBeUndefined();
+test("the kept harness list is per control plane, and nothing kept on disk holds a login", async () => {
+  const state = join(dir, "cache", "state.json");
+  keepHarnesses(state, "https://a.test", HARNESSES as never);
+  expect(keptHarnesses(state, "https://a.test")).toHaveLength(1);
+  expect(keptHarnesses(state, "https://b.test")).toEqual([]);
+  writeFileSync(join(dir, "cache", "cloud-v2-harnesses.json"), "{ nope");
+  expect(keptHarnesses(state, "https://a.test")).toEqual([]);
   // Every file the bridges above wrote: no model login, no GitHub token.
   const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)])) : []);
   for (const f of files(dir).filter((f) => !/\/(gh|git)$/.test(f))) {
