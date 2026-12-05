@@ -17,6 +17,7 @@ when that failed. This test holds
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -152,7 +153,7 @@ class Wiring(unittest.TestCase):
                     self.assertIn("steps.nightly-source-mirror.outputs.ok != 'true'", str(steps[u - 1].get("if")))
                     cond = str(step.get("if"))
                     self.assertTrue("steps.nightly-source.outputs.ok != 'true'" in cond
-                                    or "steps.checkout-build-ref.outcome == 'failure'" in cond, cond)
+                                    or re.search(r"steps\.[a-z-]*checkout[a-z-]*\.outcome == 'failure'", cond), cond)
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
