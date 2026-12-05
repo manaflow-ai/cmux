@@ -36,6 +36,7 @@ extension TabStripView: TabStripCorner {
             && DesignSettings.shared.tabBarPosition != .bottom && DesignSettings.shared.tabShape.runsIntoCard
         let foot = runsDown ? max(0, bounds.height - (tabY + tabHeight)) : 0
         for cell in cells.values { cell.cornerFoot = foot }
+        rowBacking.pillBottom = tabY + tabHeight
         reportCornerLead()
     }
 
@@ -45,7 +46,8 @@ extension TabStripView: TabStripCorner {
     /// "fixing up the whole, like, polish of the two-tone mode". O(1): only the selected tab is read.
     func updateInCardTone() {
         // The gooey tabs (`TabStripGoo`) draw the row's shade and divider themselves, around their moving blob.
-        guard !TabStripGoo.drive(self), tonedInCard, let host = layer else {
+        rowBacking.update(self)
+        guard !TabStripGoo.drive(self), tonedInCard || rowBacking.backed, let host = layer else {
             inCardTone?.shade.path = nil
             inCardTone?.divider.path = nil
             inCardToneDrawn = nil
@@ -62,7 +64,7 @@ extension TabStripView: TabStripCorner {
             }
             inCardTone = tone
         }
-        let folder = selectedFolderPath(in: tone.shade)
+        let folder = RowBackingState.folderPath(of: self, in: tone.shade)
         let tokens = themeScope.tokens
         let alpha = Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens), strength = Metrics.tabRowDividerStrength
         let ink = themeScope.perform { Palette.chromeDivider }
@@ -99,6 +101,7 @@ extension TabStripView: TabStripCorner {
     /// the selected tab is read, so a selection change costs the same at any tab count.
     func reportCornerLead() {
         guard isPaneTabRow else { return }
+        rowBacking.update(self) // First: a row that starts or stops being backed reports its band now.
         // A toned strip inside the card moves its row's hole with the selection too.
         defer { updateInCardTone() }
         let on = CornerFlush.current.isOn
@@ -122,14 +125,11 @@ extension TabStripView: TabStripCorner {
     }
 
     /// The selected tab's folder in `target`'s coordinates, clipped to the tabs' visible run (`TabStripCorner`).
-    /// Under the gooey tabs, the whole row: the strip shades it itself, less the blob.
+    /// Under the gooey tabs or a backed row (``RowBackingState``), the whole row: the strip shades it itself.
     public func selectedFolderPath(in target: CALayer) -> CGPath? {
         if let band = TabStripGoo.band(of: self, in: target) { return band }
-        guard isPaneTabRow, let id = model.selectedID, let cell = cells[id], let path = cell.folderPath(),
-              let clip = tabsClip.layer else { return nil }
-        let visible = Self.map(path, from: cell.layer, to: clip).intersection(CGPath(rect: clip.bounds, transform: nil))
-        guard !visible.isEmpty else { return nil }
-        return Self.map(visible, from: clip, to: target)
+        if rowBacking.backed, let host = layer { return Self.map(CGPath(rect: bounds, transform: nil), from: host, to: target) }
+        return RowBackingState.folderPath(of: self, in: target)
     }
 
     /// `path`, in `source`'s coordinates, in `target`'s (one layer tree): the affine map the layers'
