@@ -559,7 +559,7 @@ public struct AgentChatTranscript: View {
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
-    @AppStorage(DevSwitch.chatList.key) private var chatList = "current"
+    @AppStorage(DevSwitch.chatTelegram.key) private var chatTelegram = "off"
     /// A file the agent named (a link in an answer, a tool call's path, a diff's
     /// file), previewed full screen from the Mac.
     @State private var filePreview: FilePreviewRequest?
@@ -593,7 +593,7 @@ public struct AgentChatTranscript: View {
     }
 
     /// The transcript's list: the collection view, or the Telegram-style list while the
-    /// `chat.list` developer switch says so (builds with the Developer page only).
+    /// `chat.telegram` developer switch is on (builds with the Developer page only).
     @ViewBuilder
     private var transcriptList: some View {
         let surface = surface
@@ -610,7 +610,7 @@ public struct AgentChatTranscript: View {
         // Both placements: the controller hosts the circle at a fixed
         // size, 4 pt above the stack's top (verify/jump-button.md).
         let jump = AnyView(AgentChatJumpButton(surface: surface))
-        if chatList == "telegram" {
+        if chatTelegram == "on" {
             TGChatRepresentable(
                 placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
                 isEmpty: !store.hasTurns, store: store, configureRows: configureRows, empty: empty, dock: dock, jump: jump)

@@ -617,7 +617,7 @@ private final class TGEdgeFade: UIView {
     }
 }
 
-/// SwiftUI wrapper for `TGChatController` (the `chat.list` developer switch picks it).
+/// SwiftUI wrapper for `TGChatController` (the `chat.telegram` developer switch picks it).
 struct TGChatRepresentable: UIViewControllerRepresentable {
     let placement: ChatDockPlacement
     let surface: AgentChatSurface

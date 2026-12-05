@@ -522,7 +522,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
         return nil
     }
 
-    /// The Telegram-style list the row is in (`chat.list`), which owns the scroll's pan there.
+    /// The Telegram-style list the row is in (`chat.telegram`), which owns the scroll's pan there.
     private func enclosingTGList() -> TGListView? {
         var view = superview
         while let current = view, !(current is TGListView) { view = current.superview }
