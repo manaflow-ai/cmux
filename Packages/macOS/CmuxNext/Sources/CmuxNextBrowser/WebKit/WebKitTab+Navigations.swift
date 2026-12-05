@@ -36,11 +36,15 @@ extension WebKitTab {
     public func startReload() -> BrowserNavigationID? {
         if webView.url == nil, let url = state.url { return startLoad(url) }
         guard resumeIfSuspended() else { return nil }
-        return register(webView.reload())
+        if let navigation = webView.reload() { return register(navigation) }
+        // A page whose process ended with no history entry (it ended mid-load, or was a string load): WebKit's reload
+        // starts only a blank process, no navigation, and the sad tab stayed. It loads its address instead.
+        return state.processExit == nil ? nil : state.url.flatMap { startLoad($0) }
     }
 
     /// Hard Reload (``BrowserCacheBypassingReload``): the page from the server, past every cache.
     public func reloadBypassingCache() {
+        if endsHungPageFirst({ [weak self] in self?.reloadBypassingCache() }) { return }
         if webView.url == nil, let url = state.url {
             startLoad(url)
             return

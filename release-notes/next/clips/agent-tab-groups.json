@@ -1,0 +1,60 @@
+{
+  "caption": "An agent opens two pages from its terminal: both stand in one gray group, named for it, beside your own tabs.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "New workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Tour"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Show the Tour workspace",
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "focus"
+      ],
+      "wait": 1.5
+    },
+    {
+      "title": "The agent's terminal opens two pages",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "cmux browser open https://example.com && cmux browser open https://example.org\r"
+      ],
+      "wait": 6,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.0,
+    0.0,
+    1.0,
+    0.35
+  ]
+}

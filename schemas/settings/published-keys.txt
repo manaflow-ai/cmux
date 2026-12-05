@@ -946,6 +946,7 @@ status.inferCommandBusyAfter
 status.runNotifyMinimumSeconds
 status.runNotifyWhenVisible
 status.working
+tabs.agentTabGroups
 tabs.barOrder
 tabs.barPosition
 tabs.cmdWClosesPinnedTabs

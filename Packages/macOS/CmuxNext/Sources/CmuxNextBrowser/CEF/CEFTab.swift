@@ -117,6 +117,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         end: { [weak self] in self?.endHiddenHungRenderer() })
     /// The renderer's next end is the hidden-hang bound's, not a crash or the person's Exit page.
     @ObservationIgnored var rendererEndedForHang = false
+    /// The way out of a hung page (Reload, Back, an address) that waits for its renderer's end (`CEFTab+HungExit`).
+    @ObservationIgnored var hungExit = BrowserHungExit()
     /// The system's memory pressure, read when the renderer ends; a test gives a fixed level.
     @ObservationIgnored var memoryPressure: () -> MemoryPressureLevel = { KernelMemoryPressureLevel().read() }
     /// Title changes reach `machine` at most 4 a second (`TitleCoalescer`, idle power).
@@ -680,7 +682,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         let pressure = memoryPressure()
         hiddenHangBound.cancel()
         let owed: Bool
-        if rendererEndedForHang {
+        if endedForHungExit() {
+            // The person's way out of the hang ended it (`CEFTab+HungExit`): their navigation follows, not a reload.
+            owed = false
+        } else if rendererEndedForHang {
             // cmux ended it for staying hung while hidden: the page reloads once when shown.
             rendererEndedForHang = false
             owed = exitRecovery.endedForHang(now: .now)
@@ -688,6 +693,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             owed = exitRecovery.processEnded(exit, pressure: pressure, now: .now)
         }
         runtime.recordRendererExit(exit, tab: self, pressure: pressure, reloads: owed)
+        // The person's way out of the hung page ended it: their navigation runs now, on a new renderer.
+        if runHungExit() { return }
         if owed, host.visibleTab === self, !isOccluded { reloadOwedAfterExit() }
     }
 
@@ -720,6 +727,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func load(_ url: URL) {
         guard !isClosed else { return }
+        if endsHungPageFirst({ [weak self] in self?.load(url) }) { return }
         if firstRequestedURL == nil { firstRequestedURL = url }
         automaticDownloads.userGesture()
         refusesDownloadsUntilGesture = false
@@ -756,6 +764,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func goBack() {
+        if endsHungPageFirst({ [weak self] in self?.goBack() }) { return }
         refusesDownloadsUntilGesture = false
         if !nativeHistory.back, restored.step(by: -1) { return }
         browserID.map { runtime.shim?.goBack($0) }
@@ -764,6 +773,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// Saved forward entries sit right after Chromium's first entry
     /// (`BrowserRestoredHistory`), so they come first from there.
     public func goForward() {
+        if endsHungPageFirst({ [weak self] in self?.goForward() }) { return }
         refusesDownloadsUntilGesture = false
         if !nativeHistory.back, restored.step(by: 1) { return }
         browserID.map { runtime.shim?.goForward($0) }
@@ -775,6 +785,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func reloadBypassingCache() { reload(bypassingCache: true) }
 
     private func reload(bypassingCache: Bool) {
+        if endsHungPageFirst({ [weak self] in self?.reload(bypassingCache: bypassingCache) }) { return }
         refusesDownloadsUntilGesture = false
         guard let browserID else {
             if let url = pendingURL ?? state.url { load(url) }
@@ -812,7 +823,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// terminate ends the renderer (the sad tab follows).
     public func answerUnresponsivePage(terminate: Bool) {
         guard state.isUnresponsive else { return }
-        if let browserID { _ = runtime.shim?.unresponsiveReply(browserID, terminate ? 1 : 0) }
+        if let browserID, runtime.shim?.unresponsiveReply(browserID, terminate ? 1 : 0) == 1, terminate { hungExit.endIsAsked() }
         if !terminate { machine.apply(.unresponsiveChanged(false)); hiddenHangChanged() }
     }
 

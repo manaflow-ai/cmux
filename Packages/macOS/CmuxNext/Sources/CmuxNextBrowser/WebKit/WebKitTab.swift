@@ -53,6 +53,8 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// The person chose Exit page on a hung page: the process end that follows waits for their Reload, even under
     /// memory pressure (`BrowserExitRecovery` would otherwise reload it by itself).
     @ObservationIgnored var endedByPerson = false
+    /// The way out of a hung page (Reload, Back, an address) that waits for its process's end (`WebKitTab+HungExit`).
+    @ObservationIgnored var hungExit = BrowserHungExit()
     @ObservationIgnored private var navigationIDs: [ObjectIdentifier: BrowserNavigationID] = [:]
     @ObservationIgnored private var nextNavigation: UInt64 = 0
     /// `observeNavigationEvents` handlers (WebKitTab+Navigations.swift).
@@ -168,12 +170,22 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     // MARK: Navigation commands
 
     public func load(_ url: URL) {
+        if endsHungPageFirst({ [weak self] in self?.load(url) }) { return }
         automaticDownloads.userGesture()
         startLoad(url)
     }
-    public func goBack() { if webView.canGoBack || !restored.step(by: -1) { startGoBack() } }
-    public func goForward() { if webView.canGoBack || !restored.step(by: 1) { startGoForward() } }
-    public func reload() { startReload() }
+    public func goBack() {
+        if endsHungPageFirst({ [weak self] in self?.goBack() }) { return }
+        if webView.canGoBack || !restored.step(by: -1) { startGoBack() }
+    }
+    public func goForward() {
+        if endsHungPageFirst({ [weak self] in self?.goForward() }) { return }
+        if webView.canGoBack || !restored.step(by: 1) { startGoForward() }
+    }
+    public func reload() {
+        if endsHungPageFirst({ [weak self] in self?.reload() }) { return }
+        startReload()
+    }
 
     public func stop() {
         if resumeIfSuspended() { webView.stopLoading() }

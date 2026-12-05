@@ -217,7 +217,9 @@ extension WebKitTab: WKNavigationDelegate {
         let tabID = id.rawValue
         processLogger.error("web content process ended tab=\(tabID, privacy: .public) reason=\(exit.reason.rawValue, privacy: .public) pressure=\(pressure.rawValue, privacy: .public) \(owed ? "reloads once by itself (memory)" : "no automatic reload", privacy: .public)")
         apply(.processExited(exit))
-        if owed, webView.window?.isVisible == true, !webView.isHiddenOrHasHiddenAncestor { reloadOwedAfterExit() }
+        // The person's way out of the hung page ended it: their navigation runs in a new process, once this callback
+        // returned (a reload asked inside WebKit's process-end callback started no navigation: the sad tab stayed).
+        if let action = hungExit.take() { Task { action() } } else if owed, webView.window?.isVisible == true, !webView.isHiddenOrHasHiddenAncestor { reloadOwedAfterExit() }
         // Last: the host may close this tab to replace it.
         frozenPageEnded()
     }
