@@ -1,5 +1,147 @@
 # macOS matrix results
 
+## Every release, 2026-12-04 (sweep.sh)
+
+Build under test: nightly 4727772471501 (cmux NIGHTLY, notarized); upgrade suite from nightly 4648621833801. Suites
+basics (fresh home), upgrade (the older build's data, then the bundle swapped) and fuzz (10 min, seed 1). Hosts:
+aws-m4pro-6 (macOS 26.5.2), aws-m4pro-5, ultra2 (macOS 27.0), Tart 2.40.1, Cirrus Labs vanilla images pinned by
+digest in images.json. A tag that boots a later point release is listed as "tag (boots)".
+
+| Release | Boots (build) | Basics | Upgrade | Fuzz (fixed tour, canary) | Notes |
+|---------|---------------|--------|---------|---------------------------|-------|
+| 14.0 | 14.0 (23A339) | PASS; hook: daemon abort (Crash E). Dev build: PASS, hook PASS | PASS | PASS. Dev build: 1 crash (mute trap, fixed at cause), both canaries PASS | Crash E fixed at cause; proved with the dev build |
+| 14.1 tag | 14.3 (23D56) | PASS | PASS | PASS | |
+| 14.2 | - | - | - | - | no public image |
+| 14.3 tag | 14.4 (23E214) | PASS | PASS | PASS | |
+| 14.4.1 tag | 14.5 (23F79) | PASS (rerun) | PASS | PASS | |
+| 14.5 | 14.5 (23F79) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
+| 14.6 tag | 14.7.4 (23H420) | PASS | PASS | PASS | |
+| 14.6.1 | 14.6.1 (23G93) | PASS | PASS | PASS | |
+| 14.7.6 | 14.7.6 (23H626) | PASS | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
+| 14.7.7 | 14.7.7 (23H723) | PASS | PASS | PASS | |
+| 14.8 | 14.8 (23J21) | PASS | PASS | PASS | |
+| 14.8.3 | 14.8.3 (23J220) | PASS | PASS | PASS | |
+| 14.8.7 | 14.8.7 (23J520) | PASS | PASS | PASS | |
+| 15.0 tag | 15.0.1 (24A348) | PASS | PASS (updater off); first: FAIL new_launch | PASS (updater off: 220 steps, both canaries); first: FAIL canary end | first run's shot: "Update Ready, nightly 4733687" card, title typed into the composer |
+| 15.1 tag | 15.1.1 | PASS | FAIL (aws-m4pro-5); PASS (ultra2) | PASS | |
+| 15.1.1 | 15.1.1 (24B91) | PASS | PASS | PASS | |
+| 15.2 tag | 15.3.1 (24D70) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
+| 15.3.2 | 15.3.2 (24D81) | PASS | PASS (updater off); first: FAIL new_launch | PASS | updater swapped the build (fixed at cause) |
+| 15.4 | 15.4 (24E248) | PASS | PASS | PASS | |
+| 15.4.1 | 15.4.1 | PASS | PASS | PASS | |
+| 15.5 | 15.5 | PASS | PASS | PASS | |
+| 15.6 | 15.6 (24G84) | PASS | PASS (updater off); first: FAIL new_launch, SIGKILL Code Signature Invalid | PASS | updater swapped the build (fixed at cause) |
+| 15.6.1 | 15.6.1 | PASS | PASS | PASS | |
+| 15.7 | 15.7 | PASS | PASS | PASS | |
+| 15.7.3 | 15.7.3 | PASS (upgrade run; basics boot lost to a third VM, fixed) | PASS | PASS | |
+| 15.7.7 | 15.7.7 | PASS | PASS | PASS | |
+| 26.0 | 26.0 | PASS | PASS | PASS | |
+| 26.1 | 26.1 | PASS | PASS | PASS (tour); FAIL canary end (v3) | canary end: assumed the ranker pick bug (shot not checked) |
+| 26.2 | 26.2 | PASS (rerun) | PASS | PASS | |
+| 26.3 | 26.3 | PASS (rerun) | PASS | PASS (v3; first: input check, late Cmd+N, harness fixed) | |
+| 26.4 | 26.4 | PASS (rerun) | PASS | PASS (v3); FAIL canary end (tour) | ranker pick bug (fixed at cause; shot checked) |
+| 26.5 | 26.5 (25F71) | PASS (rerun) | PASS (updater off); first: quit hang, exit 137 | FAIL canary end (ranker pick bug, shot checked), hangs=0, 383 steps (updater off); v3: hangs=1 | hang flag not reproduced (see below) |
+| 26.6.1 | 26.6.1 | PASS | PASS | PASS (v3); FAIL canary end (tour) | ranker pick bug (fixed at cause) |
+| 26.6.2 | 26.6.2 | PASS (rerun) | PASS | PASS | |
+| 27.0 | 27.0 (26A428) | PASS on rerun | PASS on rerun (first: quit, exit 137) | FAIL canary end | ranker pick bug (fixed at cause) |
+| 27.2 | - | - | - | - | needs a macOS 27.2 host |
+
+No crash and no main-thread hang over 2 s in any fuzz run (0 crash reports, 0 hang reports, 0 relaunches).
+"Fuzz" is the run with the fixed tour and the palette canary (sweep work-v2, plus work-tour for 26.x). For 26.1 to
+26.6.2 both runs are listed: the tour sweep and the v3 rerun on aws-m4pro-9 (2026-12-04). A canary-end failure is
+expected with the nightly under test until it has the ranker fix. 26.4, 26.5 and 26.6.1 ran only 93 to 121 steps
+in v3 (a loaded host), against 250 to 450 elsewhere.
+
+Renders (render_diff.py over every tour shot): within each major, 0 surfaces differ on 14 and 15; on 26 the only
+two flags are 0-byte shots (a capture that failed, not a frame). Across majors every surface differs by about the
+same amount (wallpaper, Dock, and the tour's own state); no surface is blank on any release.
+
+### Mute a conversation: always refused; a DEV build traps (fixed at cause)
+
+- Found by the fuzz with the PR's dev build (macos-fuzz-v2, DEV, assertions on) on 14.0 (23A339), seed 1, step 282
+  (`home.muteConversation`): SIGTRAP in `HomeComposeRules.call` > `HomeGroupActionsRules.group` >
+  `HomeGroupActions.setMuted`, stderr `home rules op compose.group.muteGate: invalidRequest`. Not a 14.0 bug: every
+  release takes the same path.
+- Cause: aea92a576600 (cmux-agents-lander, 2026-12-01, "HomeGroupActions asks compose.group.* in Rust", #70404) sent
+  `group.muteGate` the book, the conversation and `canMute`, but the Rust op (4dd9e98d2ef8, Leo, 2026-11-26, #57556)
+  decodes it as `GateRequest`, which requires `change`. Every mute failed to decode: a release build answered
+  "refused" and never muted; a DEV build trapped. The Rust test sent `"change": "rename"`, so it never saw it.
+- Fix: `group.muteGate` decodes its own `MuteGateRequest` (no `change`). The test now sends the Swift request; it
+  fails on the old code (`missing field change`) and passes after.
+
+### Palette bug: a learned pick ran the wrong command for the full title (fixed at cause)
+
+- The palette canary at the end of the fuzz ran no command on 14.7.6, 26.4, 26.5, 26.6.1 and 27.0: typing "New
+  Workspace" and Return opened "New Workspace with Browser Profile" (shot: the profile chooser is open).
+- Cause: learned picks are stored for the first 8 characters of the query ("new work"). After the fuzz picked the
+  profile row twice, the lift put it above the row whose whole title is the query. The lift came with the Rust
+  ranker, d2abf8b2ee4a (lawrencecchen, 2026-10-12).
+- Fix: 6d11e1d0e9af. A query longer than the stored start that is another row's whole title keeps that row first;
+  a pick for the whole short query ("new tab") still wins. `tests/learned_picks.rs` fails on the old ranker; the
+  402-request TypeScript corpus is unchanged.
+
+### Harness guards added this run
+
+- Palette canary (5170b44b5823, f8a20fed8973): at start and end the fuzz runs "New Workspace" from the palette and
+  checks the workspace count; no change fails the run ("harness="). A missing canary also fails.
+- One-key chords: a key spec that is not modifiers plus one known key is refused before the run.
+- Input check waits up to 10 s per keysym (8c047206164d): 26.3 failed only because Cmd+N landed after 2 s.
+- sweep.sh claims stay until the run ends (d16ddd3d028e): a release ran twice on one host.
+- vm.sh host-wide VM slots (79c0d66d99cd) and last-VM-out keychain relock (9387f59b604c): a third VM failed
+  ("The number of VMs exceeds the system limit"), and a relock during another VM's boot could fail it.
+
+### Harness bug: the build under test updated itself (fixed at cause)
+
+- The harness launched cmux with only `CMUX_NEXT_SOCKET_MODE=automation`, so the NIGHTLY's updater ran. The first
+  15.0 fuzz run's canary shot shows an "Update Ready, nightly 4733687" card: the updater had fetched a newer
+  nightly mid-run. In the upgrade suite the older nightly could install it and relaunch without the automation
+  socket: new_launch then "exited 0" (14.5, 15.0, 15.2, 15.3.2) or met a half-replaced bundle (15.6: SIGKILL
+  "Code Signature Invalid" at `_dyld_start`). The 26.5 and 27.0 first-run quit hangs (exit 137) fit the same cause
+  (an install on quit); not proved.
+- Fix (13780ea056da): `fuzz.Guest` launches with `CMUX_DISABLE_AUTO_UPDATE=1` (the older nightly 4648621833801
+  reads it too: the string is in its CmuxNextApp). basics and upgrade now end with a `same_build` step: the
+  bundle's CFBundleVersion must still be the build under test (upgrade checks it only after its swap).
+- Proof on aws-m4pro-6, 2026-12-05: upgrade and basics PASS on 14.5, 15.0, 15.2, 15.3.2 and 15.6, and upgrade PASS
+  on 26.5, every one with `same_build` PASS. Before the fix, each of the first five failed new_launch.
+- The 15.0 fuzz with the updater off: PASS (220 steps, 0 crashes, 0 hangs, both canaries ran). The first run's
+  canary end failed with the update card on screen.
+- Not a cmux bug: a person's cmux updates as designed. The harness must pin the build it judges.
+- Seen once, not chased: on the 26.5 fuzz rerun a system dialog asked to install the command line developer tools
+  for `xcrun` (the vanilla image has none). Which step started it is not known (the fuzz shoots every 50 steps).
+
+### 26.5 hang flag (v3 fuzz): one slow ping, not reproduced
+
+- Step 11 ("New Agent Chat to the Right", seed 1) answered its ping in 2075 ms, 75 ms over the 2 s limit. The same
+  step answered in 8 to 90 ms on 14.0, 14.1, 14.3, 26.0 to 26.4, 26.6.1 and 26.6.2. The sample, taken after the
+  ping returned, shows an idle main thread (`nextEventMatchingMask`), so it holds no stack of the stall. The host ran
+  two VMs and the run made only 93 steps in 10 min (other runs: 250 to 450). The shot at the flag shows the agent
+  chat open and normal.
+
+### Harness bug: named keys typed their letters (fixed at cause)
+
+- `rfb.parse_chord("return")` read the name letter by letter, so the VNC client pressed r, e, t, u, n together and
+  typed "retun"; "esc" typed "esc" and "down" typed "down". Every palette step of the tour and the fuzz typed its
+  title and never ran it, Escape never closed a sheet, and the Settings walk never moved. Seen in the 27.0 tour
+  shots: the composer holds "new workspaceretunecho tour-...". Every fuzz run from a230b06e7457 (2026-10-19) to
+  this fix covered the CLI actions and the modifier chords only.
+- Fix: a name in `KEYSYM` is one key (`tests/test_macos_matrix_rfb.py`). The fuzz suite runs again on every
+  release with the fix (table above: "fuzz, fixed tour").
+
+### Crash E: macOS 14.0, the daemon aborts on the first hook (fixed at cause)
+
+- basics' hook step (a producer, a hook running `/usr/bin/touch`, a journal append) on 14.0 (23A339): the bundled
+  `bin/cmux` (`cmux-tui`) aborts with `DYLD, missing symbol called` 25 times; every hook after that is lost. 14.5 and
+  later have the symbol. Evidence: `artifacts/macos-matrix/14.0-before/` (the .ips, result.json, shots).
+- Cause: dda8c8f2a52ad67784895220e26c5387377cc181 (lawrencecchen, 2026-08-09, "fix(tui): preserve process identity
+  through cleanup") calls `proc_signal_with_audittoken`, which libsystem_kernel on 14.0 does not export. ld64 binds
+  it lazily, so the binary loads and the call aborts.
+- Fix: 159b132a3f96 looks the function up with dlsym once and falls back to `kill(2)` after the same identity check.
+- Proof in a 14.0 (23A339) VM, the daemon run headless with the same producer, hook and append: the nightly's
+  `bin/cmux` (imports `_proc_signal_with_audittoken`) ran the hook, then aborted (`dyld: missing symbol called`,
+  exit 134); the fixed build (no such import) ran the hook and stayed alive.
+  Class fix: `macho_minos.py exports` checks every import of every Mach-O against the real 14.0 export list
+  (`scripts/ci/macos-floor/exports-14.0.bin`, 195,875 symbols of 211 libraries, dumped from the 14.0 guest).
+
 ## Smoke (smoke.py)
 
 One line per major. Build perf-1023-2138-v1 = fleet DEV build job 41616be56ffa91bfe6ad62d4 (commit 86d19391a0c, Linux
