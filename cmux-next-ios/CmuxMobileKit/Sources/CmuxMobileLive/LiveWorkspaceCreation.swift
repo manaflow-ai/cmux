@@ -37,6 +37,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     var unsettledCreations: [String: String] = [:]
     /// A creation whose first workspace closed before its Retry: the key the Retry made instead.
     var creationKeys: [String: String] = [:]
+    /// The chat a keyed create started before its workspace (a Mac without the app tab start), by
+    /// creation key, until its tab is made: a Retry names the same chat.
+    var startedChats: [String: (harness: String, session: String)] = [:]
 
     /// Whether a Mac streams browser tabs: it said `browser-stream-v1`. A Mac that
     /// has not answered yet keeps the option (an older Mac's refusal then reads plainly).
@@ -114,12 +117,21 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             return try await createUnboundChatWorkspace(start, cwd: cwd, request: request, placeholder: placeholder,
                                                         client: client, deadline: deadline)
         }
-        let (harness, session) = try await startAgentSession(start, cwd: cwd, macID: request.macID)
+        // A Retry of a create whose answer was lost reuses the chat its first try started, so the
+        // keyed tab it sends again names the same chat (the Mac replays it) and no second chat runs.
+        let (harness, session): (String, String)
+        if let started = startedChats[request.creationKey] {
+            (harness, session) = started
+        } else {
+            (harness, session) = try await startAgentSession(start, cwd: cwd, macID: request.macID)
+            startedChats[request.creationKey] = (harness, session)
+        }
         do {
             // Keyed: a create sent again over a link that came back makes no second workspace.
             let (key, _) = try await createKeyedChatWorkspace(name: placeholder.title, creationKey: request.creationKey,
                                                               agentSession: ["harness": harness, "session": session],
                                                               macID: request.macID, client: sync.daemon ?? client, deadline: deadline)
+            startedChats[request.creationKey] = nil
             if request.task != nil { taskSessions[key] = (session, cwd) }
             // `create-workspace` answered with the key, so the Mac has it: a fresh list that
             // leaves it out twice is a broken state, and a task start that the phone reports as
