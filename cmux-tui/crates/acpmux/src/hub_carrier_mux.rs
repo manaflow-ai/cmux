@@ -67,6 +67,10 @@ pub(crate) use quiet::IDLE_KEEPALIVE;
 use quiet::serving;
 pub(crate) use quiet::{KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick};
 
+/// The refusal of an acpmux stream by a daemon that handed its listeners to the one replacing it
+/// (RFD 0082 path 5). Its kept circuit closes once that daemon registered the slot.
+pub(crate) const HANDED_OVER: &str = "service.handed_over";
+
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;
 /// The service a kept circuit's hello names.
@@ -288,6 +292,21 @@ impl Mux {
 
     /// Close the circuit and end every stream on it (their readers see the end, their writers an
     /// error, an open waiting on its answer an error).
+    /// Waits, at most `bound`, for the circuit to close: true once it has.
+    pub(crate) async fn closed_within(&self, bound: Duration) -> bool {
+        let closed = async {
+            loop {
+                let next = self.closing.notified();
+                if self.is_closed() {
+                    return;
+                }
+                next.await;
+            }
+        };
+        // timeout: the caller's bound (`handover::HANDOVER_BOUND`).
+        tokio::time::timeout(bound, closed).await.is_ok()
+    }
+
     pub(crate) async fn close(&self) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -555,7 +574,7 @@ impl Mux {
                 } =>
             {
                 refuse(ServiceRefusal::new(
-                    "service.handed_over",
+                    HANDED_OVER,
                     "this daemon handed its listeners to the one replacing it",
                 ))
                 .await
