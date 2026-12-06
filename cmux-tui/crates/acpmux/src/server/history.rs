@@ -34,7 +34,8 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, Rp
     let key = str_param(params, "sessionId")
         .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
     let session = hub.resolve(key)?;
-    if conn.caller() != Some(session.id.as_str()) && !conn.is_person() {
+    if conn.caller() != Some(session.id.as_str()) && !conn.person_for(hub, method::MUX_HISTORY_READ)
+    {
         return Err(RpcError::invalid_params("a chat reaches only its own history"));
     }
     let (hub, params) = (hub.clone(), params.clone());

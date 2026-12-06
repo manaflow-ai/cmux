@@ -7,13 +7,15 @@ use crate::workflow_runs::RunRecord;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+const METHOD: &str = "_acpmux/workflow";
+
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
     method: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    if method != "_acpmux/workflow" {
+    if method != METHOD {
         return None;
     }
     if conn.origin.web_class() {
@@ -28,9 +30,9 @@ fn public(run: &RunRecord) -> Value {
         "activities":run.activities,"outcome":run.outcome})
 }
 
-fn owner(conn: &Conn, run: &RunRecord) -> Result<(), RpcError> {
+fn owner(hub: &Hub, conn: &Conn, run: &RunRecord) -> Result<(), RpcError> {
     if conn.caller() == Some(run.owner_session_id.as_str())
-        || conn.is_person()
+        || conn.person_for(hub, METHOD)
         || (run.local_principal
             && conn.origin == super::Origin::Local
             && conn.caller().is_none()
@@ -60,7 +62,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
             str_param(params, "sessionId").or_else(|| conn.caller())
         {
             let session = hub.resolve(session_id)?;
-            if conn.caller() != Some(session.id.as_str()) && !conn.is_person() {
+            if conn.caller() != Some(session.id.as_str()) && !conn.person_for(hub, METHOD) {
                 return Err(RpcError::invalid_params(
                     "a workflow needs its owning chat's caller proof",
                 ));
@@ -111,7 +113,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
     if action == "status" && params.get("runId").is_none() {
         let runs = hub.workflow_runs.store().list().map_err(internal)?;
         return Ok(
-            json!({"runs":runs.iter().filter(|run| owner(conn,run).is_ok()).map(public).collect::<Vec<_>>()}),
+            json!({"runs":runs.iter().filter(|run| owner(hub,conn,run).is_ok()).map(public).collect::<Vec<_>>()}),
         );
     }
     let id = text("runId")?;
@@ -125,7 +127,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
             .workflow_runs
             .authorize_runner(id, generation, text("runnerToken")?)
             .map_err(internal)?;
-        owner(conn, &run)?;
+        owner(hub, conn, &run)?;
         if action == "check" {
             let tools = hub.workflow_tool_snapshot(&run).await.map_err(internal)?;
             return Ok(json!({
@@ -178,7 +180,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         return Ok(public(&run));
     }
     let run = hub.workflow_runs.store().get(id).map_err(internal)?;
-    owner(conn, &run)?;
+    owner(hub, conn, &run)?;
     match action {
         "status" => Ok(public(&run)),
         "pause" => hub

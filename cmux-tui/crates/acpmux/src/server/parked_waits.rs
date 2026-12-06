@@ -33,7 +33,7 @@ fn handle(hub: &Hub, conn: &Conn, m: &str, params: &Value) -> Result<Value, RpcE
     let key = str_param(params, "sessionId")
         .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
     let session = hub.resolve(key)?;
-    if conn.caller() != Some(session.id.as_str()) && !conn.is_person() {
+    if conn.caller() != Some(session.id.as_str()) && !conn.person_for(hub, m) {
         return Err(RpcError::invalid_params("a chat parks only its own tool calls"));
     }
     let call = str_param(params, "toolCallId")

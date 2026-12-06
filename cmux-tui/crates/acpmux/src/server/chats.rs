@@ -254,7 +254,7 @@ pub(super) async fn route(
     if let Some(reply) = heap(|| super::plan_build::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
-    if let Some(reply) = super::agent_home::dispatch(conn, m, &params).await {
+    if let Some(reply) = super::agent_home::dispatch(hub, conn, m, &params).await {
         return reply;
     }
     if let Some(reply) = heap(|| super::memory_inbox::dispatch(hub, conn, m, &params)).await {
@@ -317,7 +317,8 @@ pub(super) async fn route(
     }
     // The review queue, review verdicts and the approvals audit trail (`review_queue.rs`).
     if let Some(reply) =
-        super::review_queue::route(hub, conn.origin, conn.auth, conn.is_person(), m, &params).await
+        super::review_queue::route(hub, conn.origin, conn.auth, conn.person_for(hub, m), m, &params)
+            .await
     {
         return reply;
     }

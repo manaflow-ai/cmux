@@ -19,7 +19,7 @@ pub(super) async fn dispatch(
     if m != method::MUX_MEMORY_RESOLVE {
         return None;
     }
-    if conn.origin.web_class() || !conn.is_person() {
+    if conn.origin.web_class() || !conn.person_for(hub, m) {
         return Some(Err(RpcError::invalid_params(
             "only the person accepts or dismisses what a chat learned",
         )));

@@ -1553,17 +1553,15 @@ async fn fork_session(
         && !super::remote_guard::owner_control(conn.origin, conn.auth, &params);
     let retarget = super::fork_through::retarget(&params)?.map(|r| crate::hub::Retarget {
         remote: remote_switch,
-        person: conn.is_person() && !conn.origin.web_class(),
+        person: conn.picks_as_person(hub),
         ..r
     });
     let switched = retarget.is_some();
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
     // first, as their mode pick does (`SESSION_SET_MODE` below).
-    let start = crate::hub::fork_subagent::ForkStart::from_params(
-        &params,
-        conn.is_person() && !conn.origin.web_class(),
-    )?;
+    let start =
+        crate::hub::fork_subagent::ForkStart::from_params(&params, conn.picks_as_person(hub))?;
     let who = who(conn);
     let (new, warning) = if let Some(prompt) =
         params.pointer("/_meta/acpmux/beforePromptId").and_then(Value::as_str)
@@ -1774,7 +1772,7 @@ async fn dispatch_method(
         method::MUX_WORKSPACE_ROOTS_SET => {
             Err(crate::hub::person::person_required("changing the workspace folders"))
         }
-        method::MUX_NEW_CHAT_PICKS_SET if conn.is_person() => {
+        method::MUX_NEW_CHAT_PICKS_SET if conn.person_for(hub, m) => {
             hub.person.set_new_chat_picks(&params)
         }
         method::MUX_NEW_CHAT_PICKS_SET => {
@@ -2477,6 +2475,7 @@ async fn dispatch_method(
         | method::MUX_TAILNET_STATE
         | method::MUX_TAILNET_LOGOUT
         | method::MUX_TAILNET_JOIN => {
+            // Transport auth: it joins or leaves this daemon's own network (T45 keeps it).
             if conn.origin.web_class() || !conn.is_person() {
                 return Err(crate::hub::person::person_required(
                     "controlling this daemon's embedded tailnet",
@@ -2962,7 +2961,7 @@ async fn dispatch_method(
         method::MUX_PRESETS => presets::handle(hub, conn, &params).await,
         method::MUX_MACHINE_INFO => {
             let s = hub.resolve(session_key(&params)?)?;
-            if conn.caller() != Some(s.id.as_str()) && !conn.is_person() {
+            if conn.caller() != Some(s.id.as_str()) && !conn.person_for(hub, m) {
                 return Err(RpcError::invalid_params(
                     "machine_info is available only to the calling agent",
                 ));
@@ -3045,7 +3044,7 @@ async fn dispatch_method(
         }
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
-        method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
+        method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.person_for(hub, m) => {
             Err(crate::hub::person::person_required("changing saved prompts"))
         }
         method::MUX_STASH_LIST
@@ -3054,7 +3053,7 @@ async fn dispatch_method(
         | method::MUX_STASH_DROP
         | method::MUX_STASH_MOVE => {
             // A stashed draft is the person's unsent text and chips: the person's composer only.
-            if !conn.is_person() {
+            if !conn.person_for(hub, m) {
                 return Err(crate::hub::person::person_required("the composer's stashed drafts"));
             }
             let (m, params) = (m.to_owned(), params.clone());
@@ -3459,7 +3458,7 @@ async fn dispatch_method(
                 // session's agent never lifts a cap, its own or another's.
                 // A caller token this daemon does not know is an agent's all the same.
                 // So is an old acpmux CLI or a shell that declared no terminal (`cli_caller.rs`).
-                if !conn.is_person() && (conn.origin != Origin::Local || conn.agent_side()) {
+                if !conn.person_for(hub, m) && (conn.origin != Origin::Local || conn.agent_side()) {
                     return Err(conn.person_only("changing a session's turn cap"));
                 }
                 let cap = match value {

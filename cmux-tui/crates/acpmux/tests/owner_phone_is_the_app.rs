@@ -781,3 +781,103 @@ async fn a_vouched_phones_one_tap_answer_keeps_the_whole_web_check() {
     f.hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&f.d);
 }
+
+/// What a reply came to: `ok`, or its error's message.
+fn outcome(v: &Value) -> String {
+    match v.get("error") {
+        Some(e) => format!("error: {}", e["message"].as_str().unwrap_or_default()),
+        None => "ok".to_owned(),
+    }
+}
+
+/// One guard of the sweep (T45): `m` with `params` from the phone with Full access off, the
+/// dashboard and the owner's peer daemon's link first (refused, they change nothing), then the
+/// phone and the app. The phone comes to what the app comes to (`ok`, or the same error past the
+/// guard); each other connection is refused, never what the app comes to.
+async fn guard_row(f: &mut Fixture, peer: &mut Client, m: &str, params: Value) {
+    let mut refused = Vec::new();
+    for (who, c) in [("Full access off", &mut f.off), ("dashboard", &mut f.web), ("peer", peer)] {
+        refused.push((who, c.call(m, params.clone()).await));
+    }
+    let phone = f.phone.call(m, params.clone()).await;
+    let app = f.person.call(m, params).await;
+    assert_eq!(outcome(&phone), outcome(&app), "{m}: the phone {phone}, the app {app}");
+    for (who, r) in refused {
+        assert!(r.get("error").is_some(), "{m}: {who} passed: {r}");
+        assert_ne!(outcome(&r), outcome(&app), "{m}: {who} got what the app gets: {r}");
+    }
+}
+
+/// The guard sweep: each method guard that asked for the person's proof the Mac app holds, and
+/// that is neither identity nor transport, takes the owner's phone with Full access as the app
+/// (`Conn::person_for`). One row per guard.
+#[tokio::test]
+async fn the_owners_phone_passes_each_guard_the_app_passes() {
+    let mut f = fixture("sweep").await;
+    let mut peer = Client::new(&f.hub, Origin::Peer, ConnAuth::PeerToken);
+    let id = f.person.started(&f.d.clone(), "fagent").await;
+    let s = || json!({"sessionId": id});
+    let rows: Vec<(&str, Value)> = vec![
+        (method::MUX_MEMORY_RESOLVE, s()),
+        (method::MUX_AGENT_HOME_RESOLVE, json!({})),
+        (method::MUX_HISTORY_READ, s()),
+        (method::MUX_GOAL_GET, s()),
+        (method::MUX_BG_LIST, s()),
+        (method::MUX_WAIT_PARK, json!({"sessionId": id, "toolCallId": "t1"})),
+        ("_acpmux/workflow", json!({"action": "start", "sessionId": id})),
+        (method::MUX_PLAN_BUILD, s()),
+        (method::MUX_PAUSED_FILES, json!({})),
+        (method::MUX_CHAT_SECRETS_CLEAR, s()),
+        (method::MUX_SUBSESSION_LIMITS, json!({"workspaceId": "w1", "maxRunning": 2})),
+        (method::MUX_SUBSESSION_LIMITS, json!({"sessionId": id, "maxRunning": 2})),
+        (method::MUX_SUBSESSION_START, json!({"parent": id, "host": "no-such-host"})),
+        (method::MUX_MCP_CONNECT_ANSWER, json!({"sessionId": id, "requestId": "r1"})),
+        (method::MUX_OFFER_RESPOND, json!({"sessionId": id, "offerId": "o1"})),
+        (method::MUX_NEW_CHAT_PICKS_SET, json!({})),
+        (method::MUX_MACHINE_INFO, s()),
+        (method::MUX_PROMPTS_DELETE, json!({"name": "no-such-prompt"})),
+        (method::MUX_STASH_LIST, json!({})),
+        (method::MUX_SET_TURN_CAP, json!({"sessionId": id, "turnCapMs": null})),
+        (method::MUX_REVIEW_VERDICT, json!({})),
+        // Opened by #75573 (`requests::person_asks`): its row only.
+        (method::MUX_PULL_REQUEST_ACTION, json!({"sessionId": id, "url": "not a pull request"})),
+    ];
+    for (m, params) in rows {
+        guard_row(&mut f, &mut peer, m, params).await;
+    }
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
+/// A fork's mode pick is the person's own for the phone as for the app
+/// (`Conn::picks_as_person`): a mode that does not ask widens the chat's asking policy first,
+/// as their `session/set_mode` does. Any other client's fork into it is refused under that policy.
+#[tokio::test]
+async fn the_owners_phone_forks_into_a_mode_as_the_app_does() {
+    let mut f = fixture("fork-mode").await;
+    let mut peer = Client::new(&f.hub, Origin::Peer, ConnAuth::PeerToken);
+    let id = f.person.started(&f.d.clone(), "claude").await;
+    let r = f.person.call(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "default"}));
+    assert!(r.await.get("error").is_none());
+    let r = f.person.call(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"}));
+    assert!(r.await.get("error").is_none());
+    let r = f.person.prompt(&id, "a turn to fork from").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let fork = json!({"sessionId": id, "_meta": {"acpmux": {"mode": "acceptEdits"}}});
+    for (who, c) in
+        [("Full access off", &mut f.off), ("dashboard", &mut f.web), ("peer", &mut peer)]
+    {
+        let r = c.call(method::SESSION_FORK, fork.clone()).await;
+        assert!(r.get("error").is_some(), "{who} forked: {r}");
+    }
+    let mut policies = Vec::new();
+    for c in [&mut f.phone, &mut f.person] {
+        let r = c.call(method::SESSION_FORK, fork.clone()).await;
+        let new = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+        policies.push(f.hub.resolve(&new).unwrap().meta().permission_policy);
+    }
+    assert_ne!(policies[1].as_deref(), Some("ask"), "the app's pick widened its fork's policy");
+    assert_eq!(policies[0], policies[1], "the phone's fork gets the app's policy");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
