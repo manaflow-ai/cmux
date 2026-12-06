@@ -5,7 +5,8 @@ public import AppKit
 /// whose Shift-click goes through `LinkRouter` add it (a terminal's link rows); a browser page's Shift-click follows
 /// `browser.links.shiftClick`, so its link menu shows none.
 @MainActor
-public enum ContextMenuClickHints {
+public struct ContextMenuClickHints {
+    public init() {}
     static let hints: [ActionID: () -> String] = ["browser.link.openInSplit": { ContextMenuClickHints.shiftClick }]
 
     static var shiftClick: String {
