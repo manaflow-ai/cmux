@@ -199,6 +199,48 @@ async fn a_failed_rsync_endpoint_ends_without_waiting_for_the_copy_bound() {
     assert_eq!(std::fs::read(there.join("occupied")).unwrap(), b"not a directory");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn equal_device_ids_do_not_hide_a_cross_mount_rename() {
+    use std::os::unix::fs::MetadataExt as _;
+    let base = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(base.path()).unwrap();
+    let stage = top.join("precopy");
+    let checkout = top.join("checkout");
+    std::fs::create_dir(&stage).unwrap();
+    std::fs::create_dir(&checkout).unwrap();
+    assert_eq!(
+        std::fs::metadata(&stage).unwrap().dev(),
+        std::fs::metadata(&checkout).unwrap().dev()
+    );
+    for rejected in [false, true] {
+        // Inject the kernel's bind-mount EXDEV while keeping real equal-device FDs.
+        let fault = if rejected {
+            "import errno, os\ndef cross_mount(*args, **kwargs):\n raise OSError(errno.EXDEV, 'injected cross-mount rename')\nos.rename = cross_mount\n"
+        } else {
+            ""
+        };
+        let script = format!(
+            "python3 -c {} {} {}",
+            quote(&format!("{fault}{CHECKOUT_STAGE_SCRIPT}")),
+            quote(checkout.to_str().unwrap()),
+            quote(stage.to_str().unwrap())
+        );
+        let bytes = output(None, &script).await.unwrap();
+        let reserved = String::from_utf8(bytes).unwrap().trim_end().to_owned();
+        assert_eq!(std::fs::read_dir(&stage).unwrap().count(), 0, "probe is reclaimed");
+        if rejected {
+            let reserved = Path::new(&reserved);
+            assert_eq!(reserved.parent(), Some(checkout.as_path()));
+            assert!(reserved.is_dir(), "EXDEV reserves a checkout-local stage");
+            std::fs::remove_dir(reserved).unwrap();
+        } else {
+            assert!(reserved.is_empty(), "successful probe reuses the original stage");
+        }
+        assert_eq!(std::fs::read_dir(&checkout).unwrap().count(), 0);
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn cross_filesystem_publication_reclaims_both_stages_and_preserves_links_and_modes() {

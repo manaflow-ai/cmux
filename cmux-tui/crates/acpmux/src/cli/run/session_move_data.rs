@@ -527,10 +527,11 @@ pub(super) async fn precopy(
 
 // Directory descriptors anchor every lookup so a symlink swap cannot redirect publication.
 // Worktree placement is only authoritative after prepare. If pre-copy landed on
-// another filesystem, reserve a private stage in the physical checkout before
-// the frozen delta. Nested mount points still fail the per-root install guard.
+// another rename domain, reserve a private stage in the physical checkout before
+// the frozen delta. Bind mounts can report equal device IDs yet refuse renames.
+// Nested mount points still fail the per-root install guard.
 const CHECKOUT_STAGE_SCRIPT: &str = r#"
-import os, sys, uuid
+import errno, os, sys, uuid
 TOP, STAGE = sys.argv[1:3]
 flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 def physical(path):
@@ -550,10 +551,33 @@ def physical(path):
         raise
 top, stage = physical(TOP), physical(STAGE)
 try:
-    if os.fstat(top).st_dev != os.fstat(stage).st_dev:
-        name = '.acpmux-lane-stage-' + uuid.uuid4().hex
-        os.mkdir(name, mode=0o700, dir_fd=top)
-        print(TOP + '/' + name)
+    name = '.acpmux-lane-stage-' + uuid.uuid4().hex
+    os.mkdir(name, mode=0o700, dir_fd=top)
+    local = os.open(name, flags, dir_fd=top)
+    probe = 'rename-probe-' + uuid.uuid4().hex
+    keep = False
+    try:
+        if os.fstat(top).st_dev != os.fstat(stage).st_dev:
+            keep = True
+        else:
+            # Equal st_dev does not imply equal mount identity (Linux bind mounts).
+            # Probe only a fresh empty owned directory, never transferred data.
+            os.mkdir(probe, mode=0o700, dir_fd=stage)
+            try:
+                os.rename(probe, probe, src_dir_fd=stage, dst_dir_fd=local)
+            except OSError as error:
+                os.rmdir(probe, dir_fd=stage)
+                if error.errno != errno.EXDEV:
+                    raise
+                keep = True
+            else:
+                os.rmdir(probe, dir_fd=local)
+        if keep:
+            print(TOP + '/' + name)
+    finally:
+        os.close(local)
+        if not keep:
+            os.rmdir(name, dir_fd=top)
 finally:
     os.close(stage)
     os.close(top)
