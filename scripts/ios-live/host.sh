@@ -949,12 +949,13 @@ app_cache_xcode() {
   echo "$v"
 }
 # app_cache_sha REF: the commit an `up` at REF builds, with no checkout: a full sha as it is, the tip of $branch from
-# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer: that `up` builds as before.
+# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer (git says why on stderr):
+# that `up` builds as before.
 app_cache_sha() {
   local s=""
   if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; return 0; fi
   [[ "$1" == "origin/$branch" ]] || return 0
-  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || s=""
+  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" || s=""
   [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s"
   return 0
 }
@@ -1116,9 +1117,14 @@ install_and_launch() {
   else
     simctl install "$udid" "$app"
     simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
-    local envs=()
+    local envs=() setup=()
     for w in ${words[@]+"${words[@]}"}; do envs+=("SIMCTL_CHILD_$w"); done
-    env ${envs[@]+"${envs[@]}"} xcrun simctl --set "$sims" launch "$udid" "$bundle_id" ${launch_args[@]+"${launch_args[@]}"} >/dev/null
+    # A pair's phone is a fresh install signed in at launch, which drops the plist's setupComplete: without the argument
+    # every launch (supervise, swap) opened on setup's intro over the shell (cmux28, cmux13s pairs, 2026-12-05; the
+    # pair e2e's SETUP_DONE). First, so a launch argument of the caller's still wins.
+    [[ -z "$pair" ]] || setup=(-cmuxMobile.setupComplete YES)
+    env ${envs[@]+"${envs[@]}"} xcrun simctl --set "$sims" launch "$udid" "$bundle_id" ${setup[@]+"${setup[@]}"} \
+      ${launch_args[@]+"${launch_args[@]}"} >/dev/null
   fi
 }
 

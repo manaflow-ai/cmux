@@ -70,7 +70,15 @@ export const PROJECTION_FORGOT_PATHS = 2000;
  */
 export type ProjectionWalk = "deep" | "wide";
 
+/** The most files one `bulk` question names, and the most bytes of each that come (a file bigger than this is read in pieces, by `read`). */
+export const PROJECTION_BULK_FILES = 4000;
+export const PROJECTION_BULK_FILE_BYTES = 256 * 1024;
+
 /**
+ * `bulk`: many small files in one question, by their paths from the folder (`path` is ""). A repository's loose
+ * refs, a tree's instruction files: thousands of files of a few bytes, each of which was a round trip of its own.
+ * A computer that does not know the question answers EIO, and the machine goes back to one `read` per file.
+ *
  * `only`: the asked directory's entries as they are now and nothing else: how the machine reads again a
  * directory it holds, after the computer said something changed in it.
  *
@@ -82,7 +90,14 @@ export type ProjectionWalk = "deep" | "wide";
 export type ProjectionFetch =
   | { op: "list"; path: string; forgot?: string[]; walk?: ProjectionWalk; only?: boolean }
   | { op: "read"; path: string; off: number; len: number }
+  | { op: "bulk"; path: ""; paths: string[] }
   | { op: "changes"; since: string };
+/**
+ * A `bulk` answer: each file's bytes (base64) by its path, whole or its first `PROJECTION_BULK_FILE_BYTES`. A path
+ * that is missing was not read (it is gone, hidden, not a file, or the answer was full at `PROJECTION_READ_BYTES`):
+ * the machine asks for it by itself when something reads it.
+ */
+export type ProjectionBulk = { files: Record<string, string> };
 /**
  * The computer also says when something changed, without being asked (Ext `changed`, ns "folder", body
  * `ProjectionChanged`, over its live socket): the control plane passes it to the folder's machine (Ext
