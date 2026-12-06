@@ -313,6 +313,9 @@ open("$TMP/calls", "a").write(
 if os.environ.get("CLIPPY_KILLED_FIRST") == "1" and "--panic-ratchet" not in sys.argv and os.environ.get("CARGO_BUILD_JOBS") != "1":
     print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test)")
     sys.exit(137)
+if os.environ.get("RATCHET_KILLED_FIRST") == "1" and "--panic-ratchet" in sys.argv and os.environ.get("CARGO_BUILD_JOBS") != "1":
+    print("::error title=cmux-tui panic ratchet::the compiler was killed (SIGKILL) on acpmux (lib)")
+    sys.exit(137)
 if os.environ.get("CLIPPY_KILLED_ALWAYS") == "1" and "--panic-ratchet" not in sys.argv:
     print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test)")
     sys.exit(137)
@@ -368,7 +371,14 @@ out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" 
   CLIPPY_KILLED_FIRST=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "clippy-changed SIGKILL retry failed: $out"
 grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 --repo --base$' "$TMP/calls" || fail "first clippy-changed pass did not cap jobs at 2 (10 GiB/job) or keep seed: $(calls)"
 grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=1 --repo --base$' "$TMP/calls" || fail "killed clippy-changed pass did not retry at -j1 with seed: $(calls)"
-grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet did not run after -j1 recovery with seed marker cleaned: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet did not stay at -j1 after kill recovery with seed marker cleaned: $(calls)"
+# A panic ratchet killed at -j2 retries at -j1 and succeeds.
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
+  CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
+  RATCHET_KILLED_FIRST=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "panic ratchet SIGKILL retry failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet first pass did not run at -j2: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "killed panic ratchet did not retry at -j1: $(calls)"
 # Still killed at -j1: preserve exit 137 (runner fault, retried) instead of exit 1 (cached verdict).
 : >"$TMP/calls"
 status=0; out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \

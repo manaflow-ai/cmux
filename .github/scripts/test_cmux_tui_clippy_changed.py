@@ -86,6 +86,7 @@ case "${CLIPPY_JSON:-}" in
     exit 101 ;;
   killed-acpmux)
     if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
+      [[ -n "${ACPMUX_ARTIFACT:-}" ]] && printf '%s\\n' "$ACPMUX_ARTIFACT"
       echo 'error: could not compile `acpmux` (lib test); 1 warning emitted' >&2
       echo "Caused by:" >&2
       echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
@@ -112,6 +113,25 @@ case "${CLIPPY_JSON:-}" in
     echo 'error: could not compile `pkg-b` (lib test)' >&2
     echo "Caused by:" >&2
     echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
+    exit 101 ;;
+  killed-acpmux-and-unmatched)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+    echo "noise 1" >&2; echo "noise 2" >&2; echo "noise 3" >&2; echo "noise 4" >&2; echo "noise 5" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name other' (signal: 9, SIGKILL: kill)" >&2
+    exit 101 ;;
+  killed-acpmux-and-other-failed)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+    echo 'sccache: wrapper error on pkg-b' >&2
+    echo 'error: could not compile `pkg-b` (lib)' >&2
+    exit 101 ;;
+  killed-acpmux-sigsegv)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 11, SIGSEGV: invalid memory reference)" >&2
     exit 101 ;;
   ratchet) ratchet_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   warn) lint_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
@@ -403,6 +423,64 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 137)
         self.assertIn("pkg-b (lib test)", result.stdout)
         self.assertEqual(len(self.calls()), 1)
+
+        # Unmatched second kill, other `could not compile` failure, or non-SIGKILL (SIGSEGV) all fail closed.
+        for mode in ("killed-acpmux-and-unmatched", "killed-acpmux-and-other-failed", "killed-acpmux-sigsegv"):
+            with self.subTest(mode=mode):
+                self.log.unlink()
+                result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": mode, "CARGO_BUILD_JOBS": "1"})
+                self.assertEqual(result.returncode, 137)
+                self.assertEqual(len(self.calls()), 1)
+
+    def test_killed_acpmux_shard_forwards_unified_features_and_fails_closed_without_them(self) -> None:
+        self.add_acpmux_and_hack()
+        self.uses["pkg-c"] = [("crates/acpmux", None)]
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 3; }\n")
+        # Multi-package run without an acpmux compiler-artifact: fail closed instead of dropping dependent features.
+        result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1"})
+        self.assertEqual(result.returncode, 137)
+        self.assertEqual(len(self.calls()), 1)
+
+        # With acpmux's compiler-artifact recording hub-carrier and test-support, forward them to every shard.
+        self.log.unlink()
+        artifact = json.dumps({
+            "reason": "compiler-artifact",
+            "package_id": "path+file:///w/cmux-tui/crates/acpmux#acpmux@1.0.0",
+            "target": {"name": "acpmux", "kind": ["lib"]},
+            "features": ["build-id", "default", "hub-carrier", "test-support"],
+        })
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1", "ACPMUX_ARTIFACT": artifact},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        want_shard = ["clippy", "--locked", "--keep-going", "-p", "acpmux",
+                      "--features", "acpmux/build-id,acpmux/hub-carrier,acpmux/test-support",
+                      "--lib", "--profile", "test", "--message-format=json", *SHARED]
+        self.assertEqual(self.calls()[1:], [want_shard] * 4)
+
+    def test_confirmed_compile_error_with_later_kill_exits_1_not_137(self) -> None:
+        # Shard `hub` hits a real compile error, then shard `server` is SIGKILLed: confirmed compile error must
+        # report exit 1 (red verdict), never 137 (runner fault).
+        self.add_acpmux_and_hack()
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 4; }\n")
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1",
+                       "SHARD_COMPILE_FAIL": "hub", "SHARD_KILLED": "server"},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("clippy found compile errors", result.stdout)
+
+    def test_panic_ratchet_killed_compiler_exits_137(self) -> None:
+        self.change("cmux-tui/crates/b/src/lib.rs")
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        result = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra={"CLIPPY_JSON": "killed"})
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("the compiler was killed (SIGKILL)", result.stdout)
+
+    def test_acpmux_lib_test_command_rejects_inverted_arg_order(self) -> None:
+        self.assertIsNone(MODULE.acpmux_lib_test_command(["cargo", "clippy", "--all-targets", "-p", "acpmux"], False))
 
     def test_the_autofix_is_not_tried_past_the_job_budget(self) -> None:
         self.change("cmux-tui/crates/b/src/lib.rs")
@@ -1563,7 +1641,7 @@ class SeedSelectionTest(unittest.TestCase):
         seen: list[list[str]] = []
         original = MODULE.run_clippy
 
-        def fake(command, cwd, repo, text=None, hidden=frozenset()):
+        def fake(command, cwd, repo, text=None, hidden=frozenset(), env=None):
             seen.append(command)
             return MODULE.ClippyRun(101, [], None, [], 1, 0)
 
@@ -1582,7 +1660,7 @@ class SeedSelectionTest(unittest.TestCase):
         seen: list[list[str]] = []
         original = MODULE.run_clippy
 
-        def fake(command, cwd, repo, text=None, hidden=frozenset()):
+        def fake(command, cwd, repo, text=None, hidden=frozenset(), env=None):
             seen.append(command)
             return MODULE.ClippyRun(0, [], None, [], 0, 0)
 

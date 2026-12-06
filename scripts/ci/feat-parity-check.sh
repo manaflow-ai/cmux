@@ -447,24 +447,34 @@ if [[ "$mode" == clippy-changed ]]; then
   cap_clippy_jobs
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
+  clippy_stay_serial=0
   clippy_changed_pass() {
     local log rc=0
     log="$(mktemp)"
+    trap 'unset CMUX_CLIPPY_SEED_MARKER_KEEP; rm -f -- "${CARGO_TARGET_DIR:-}/.cmux-clippy-workspace-seed" "${log:-}"' EXIT
     export CMUX_CLIPPY_SEED_MARKER_KEEP=1
     python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "::error title=cmux-tui clippy::the compiler was killed" "$log"; }; then
       echo "clippy-changed: a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); retrying the remaining units at -j1"
       rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"
+      clippy_stay_serial=1
       rc=0
-      CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" || rc=$?
+      CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+    fi
+    if grep -Fq "retrying its lib tests by ACPMUX_TEST_SHARD" "$log"; then
+      clippy_stay_serial=1
     fi
     unset CMUX_CLIPPY_SEED_MARKER_KEEP
     rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
+    trap - EXIT
     return "$rc"
   }
   step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_pass
   clippy_rc=$last_rc
   unset CMUX_CLIPPY_BASE_RED_FILE
+  if [[ "$clippy_stay_serial" -eq 1 ]]; then
+    export CARGO_BUILD_JOBS=1
+  fi
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
@@ -491,7 +501,21 @@ if [[ "$mode" == clippy-changed ]]; then
     echo "=== step Rust panic ratchet on changed cmux-tui packages: not run (the clippy step is red, exit $clippy_rc: fix its errors first)"
     step_rows+=("Rust panic ratchet on changed cmux-tui packages"$'\t'"skip (clippy red)"$'\t'"0")
   else
-    step "Rust panic ratchet on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
+    panic_ratchet_pass() {
+      local log rc=0
+      log="$(mktemp)"
+      trap 'rm -f -- "${log:-}"' EXIT
+      python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+      if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "::error title=cmux-tui panic ratchet::the compiler was killed" "$log"; }; then
+        echo "clippy-changed: panic ratchet clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); retrying at -j1"
+        rc=0
+        CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base || rc=$?
+      fi
+      rm -f -- "$log"
+      trap - EXIT
+      return "$rc"
+    }
+    step "Rust panic ratchet on changed cmux-tui packages" panic_ratchet_pass
   fi
   unset CMUX_CLIPPY_BASE_VERDICT
   finish
@@ -599,15 +623,17 @@ if [[ "$mode" == compile-rust ]]; then
   compile_rust_pass() {
     local log rc=0
     log="$(mktemp)"
+    trap 'unset CMUX_CLIPPY_SEED_MARKER_KEEP; rm -f -- "${CARGO_TARGET_DIR:-}/.cmux-clippy-workspace-seed" "${log:-}"' EXIT
     export CMUX_CLIPPY_SEED_MARKER_KEEP=1
     python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "::error title=cmux-tui clippy::the compiler was killed" "$log"; }; then
       echo "compile-rust: a rustc was killed; retrying the remaining units at -j1"
       rc=0
       CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines || rc=$?
     fi
     unset CMUX_CLIPPY_SEED_MARKER_KEEP
     rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
+    trap - EXIT
     return "$rc"
   }
   step "compile (changed cmux-tui crates)" compile_rust_pass
