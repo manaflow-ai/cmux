@@ -29,7 +29,8 @@ extension WorkspaceTabsSource {
         }
     }
 
-    /// The page menu's way to the Panes page, once the Mac listed the workspace's panes.
+    /// The Panes page's menu row, once the Mac listed the workspace's panes. In no menu for now:
+    /// hidden until the page is redesigned (Aziz, 2026-12-06); `route = .panes` still opens it.
     func panesItems() -> [TabsKitMenuItem] {
         guard let layout, !layout.panes.isEmpty else { return [] }
         let count = layout.panes.count

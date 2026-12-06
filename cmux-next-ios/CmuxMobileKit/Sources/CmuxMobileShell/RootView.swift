@@ -546,7 +546,7 @@ public struct RootView: View {
         ChiefCallLauncher.shared.cancelPending()
         AgentChatLauncher.shared.cancelPending()
         AgentSessionDirectory.shared.newChatDraft = nil
-        // Send Message… needs a signed-in shell's Chief.
+        // Mention in Chief… needs a signed-in shell's Chief.
         ChiefMessenger.shared.compose = nil
         // A pending approval/reply or notification route belongs to the old
         // account, including if sign-out came from an expired server session.
