@@ -386,8 +386,6 @@ final class PerfMonitor: NSObject {
         sample.cells = counts["ws.cell.configure"] ?? 0
         sample.measures = counts["ws.cell.measure"] ?? 0
         sample.inboxWhole = counts["ws.inbox.whole"] ?? 0
-        sample.trialChecked = counts["ws.trial.checked"] ?? 0
-        sample.trialMismatch = counts["ws.trial.mismatch"] ?? 0
         sample.inboxPatch = counts["ws.inbox.patch"] ?? 0
         sample.modelWhole = counts["ws.model.whole"] ?? 0
         sample.modelPatch = counts["ws.model.patch"] ?? 0

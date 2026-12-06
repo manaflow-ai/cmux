@@ -74,7 +74,6 @@ public struct RecentSection: Hashable, Sendable, Identifiable {
     /// was copied in and the run moved to a larger array a dozen times as it grew: megabytes
     /// of rows for each whole list a busy Mac sent, on the main thread.
     static func runs(_ rows: [Workspace]) -> [RecentSection] {
-        guard PerfTrial.inboxBuild else { return runsByRow(rows) }
         var sections: [RecentSection] = []
         var ordinals: [String: Int] = [:]
         var start = rows.startIndex
@@ -88,24 +87,6 @@ public struct RecentSection: Hashable, Sendable, Identifiable {
             let run = start == rows.startIndex && end == rows.endIndex ? rows : Array(rows[start..<end])
             sections.append(RecentSection(macID: rows[start].macID, group: rows[start].group, workspaces: run, ordinal: ordinal))
             start = end
-        }
-        return sections
-    }
-
-    /// `runs` as it was: a row at a time (the trial's other side).
-    private static func runsByRow(_ rows: [Workspace]) -> [RecentSection] {
-        var sections: [RecentSection] = []
-        var ordinals: [String: Int] = [:]
-        for ws in rows {
-            // Read in place: a copy of the last section held its rows, and the append then copied them all.
-            if let last = sections.indices.last, sections[last].macID == ws.macID, sections[last].group?.id == ws.group?.id {
-                sections[last].workspaces.append(ws)
-            } else {
-                let key = "\(ws.macID)\u{1F}\(ws.group?.id ?? "")"
-                let ordinal = ordinals[key, default: 0]
-                ordinals[key] = ordinal + 1
-                sections.append(RecentSection(macID: ws.macID, group: ws.group, workspaces: [ws], ordinal: ordinal))
-            }
         }
         return sections
     }
@@ -243,12 +224,6 @@ public struct WorkspaceInbox: Hashable, Sendable {
         self.init(scope: scope, macs: macs, workspaces: workspaces, query: query, context: context, order: nil)
     }
 
-    init(scope: MacScope, macs: [MacDevice], workspaces: [Workspace], query: String, context: Context,
-         order known: [String: Int]?) {
-        self.init(scope: scope, macs: macs, workspaces: workspaces, query: query, context: context, order: known,
-                  lean: PerfTrial.inboxLean)
-    }
-
     /// `order`: each workspace's first position in `workspaces`, by id, when the caller has it
     /// already (the memo keeps it for its updates).
     ///
@@ -258,13 +233,13 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// row it kept, eight copies of a 10,000-row list for one inbox, and most of the main
     /// thread's time when a busy Mac's workspaces came and went.
     ///
-    /// `lean`: with no id twice (`order` then has an entry a row), a row's first position is its
+    /// With no id twice (`order` then has an entry a row), a row's first position is its
     /// own and its status is the one just worked out for it, so neither is looked up by id again;
     /// and a Mac's list state is read once a run of its rows, like its entry. Of the nine times a
     /// whole build hashed each row's id (and twice its Mac's), three are left: the positions, the
     /// statuses and the rows by id, which are what the inbox holds.
     init(scope: MacScope, macs: [MacDevice], workspaces: [Workspace], query: String, context: Context,
-         order known: [String: Int]?, lean: Bool) {
+         order known: [String: Int]?) {
         let scope = MacFilter.resolve(scope, macs: macs)
         self.scope = scope
         let scoped = macs.filter { scope.macID == nil || $0.id == scope.macID }
@@ -280,7 +255,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
             for offset in workspaces.indices where positions[workspaces[offset].id] == nil { positions[workspaces[offset].id] = offset }
             order = positions
         }
-        let unique = lean && order.count == workspaces.count
+        // No id twice: each row's position and status are its own (the comment above).
+        let unique = order.count == workspaces.count
         // The rows in scope that match the search, as positions in `workspaces`.
         var matching: [Int] = []
         matching.reserveCapacity(workspaces.count)
@@ -931,8 +907,7 @@ extension WorkspaceInbox {
         /// Each workspace's first position in the last input's list, by id; nil with an id twice.
         private var order: [String: Int]?
         private var lastIDs: [String] = []
-        private var lastIDSet: Set<String> = []
-        /// (`PerfTrial.inboxLean`) The last input's positions by id: its keys stand in for `lastIDSet`.
+        /// The last input's positions by id: its keys are the set of its ids.
         private var lastPositions: [String: Int] = [:]
         private var lastNeedsYou: [String] = []
         /// How many inboxes this memo built or updated: the list's model follows it.
@@ -978,57 +953,37 @@ extension WorkspaceInbox {
             var positions: [String: Int] = [:]
             positions.reserveCapacity(input.workspaces.count)
             var repeated = false
-            let lean = PerfTrial.inboxLean
-            if lean {
-                // Last row first, one write a row: an id's first row is the one left standing.
-                var offset = input.workspaces.count
-                while offset > 0 {
-                    offset -= 1
-                    if positions.updateValue(offset, forKey: input.workspaces[offset].id) != nil { repeated = true }
-                }
-            } else {
-                for offset in input.workspaces.indices {
-                    if positions[input.workspaces[offset].id] == nil { positions[input.workspaces[offset].id] = offset } else { repeated = true }
-                }
+            // Last row first, one write a row: an id's first row is the one left standing.
+            var offset = input.workspaces.count
+            while offset > 0 {
+                offset -= 1
+                if positions.updateValue(offset, forKey: input.workspaces[offset].id) != nil { repeated = true }
             }
             let inbox = WorkspaceInbox(scope: input.scope, macs: input.macs, workspaces: input.workspaces, query: input.query,
-                                       context: input.context, order: positions, lean: lean)
-            #if DEBUG
-            if lean { checkLean(inbox, input, positions) }
-            #endif
+                                       context: input.context, order: positions)
             builds += 1
             wholeBuilds += 1
             rowsEvaluated += input.workspaces.count
             order = repeated ? nil : positions
-            if lean {
-                // The ids in order, read where the rows are (walking the rows copied each one), and
-                // the set of them from the positions just made: the same ids when as many of them
-                // as before are all ones the last positions held.
-                var same = lastIDs.count == input.workspaces.count
-                if same {
-                    for offset in lastIDs.indices where lastIDs[offset] != input.workspaces[offset].id {
-                        same = false
-                        break
-                    }
+            // The ids in order, read where the rows are (walking the rows copied each one), and
+            // the set of them from the positions just made: the same ids when as many of them
+            // as before are all ones the last positions held.
+            var same = lastIDs.count == input.workspaces.count
+            if same {
+                for offset in lastIDs.indices where lastIDs[offset] != input.workspaces[offset].id {
+                    same = false
+                    break
                 }
-                if !same {
-                    var ids: [String] = []
-                    ids.reserveCapacity(input.workspaces.count)
-                    for offset in input.workspaces.indices { ids.append(input.workspaces[offset].id) }
-                    lastIDs = ids
-                    if positions.count != lastPositions.count || !ids.allSatisfy({ lastPositions[$0] != nil }) {
-                        workspaceIDsKey &+= 1
-                    }
-                    lastPositions = positions
-                }
-            } else if lastIDs.count != input.workspaces.count
-                || !zip(lastIDs, input.workspaces).allSatisfy({ $0 == $1.id }) {
-                lastIDs = input.workspaces.map(\.id)
-                let idSet = Set(lastIDs)
-                if idSet != lastIDSet {
-                    lastIDSet = idSet
+            }
+            if !same {
+                var ids: [String] = []
+                ids.reserveCapacity(input.workspaces.count)
+                for offset in input.workspaces.indices { ids.append(input.workspaces[offset].id) }
+                lastIDs = ids
+                if positions.count != lastPositions.count || !ids.allSatisfy({ lastPositions[$0] != nil }) {
                     workspaceIDsKey &+= 1
                 }
+                lastPositions = positions
             }
             let needsYou = inbox.needsYou.map(\.id)
             if needsYou != lastNeedsYou {
@@ -1036,56 +991,11 @@ extension WorkspaceInbox {
                 needsYouKey &+= 1
             }
             // The inbox this one replaces, held past the memo's own hold on it (`letGo`).
-            var replaced = PerfTrial.inboxBuild ? last?.inbox : nil
+            var replaced = last?.inbox
             last = (kept(input), inbox)
             Self.letGo(&replaced)
             return inbox
         }
-
-        #if DEBUG
-        /// On trial (`PerfTrial.inboxLean`): the first whole builds of a long list in a launch
-        /// are made the old way too, off the main thread, and an inbox that differs is counted
-        /// (the performance monitor's samples carry both counts), so a bench run of the real
-        /// app says whether the two ways agree.
-        private let leanCheck = TrialCheck()
-        private var leanChecks = 0
-        private func checkLean(_ inbox: WorkspaceInbox, _ input: Input, _ positions: [String: Int]) {
-            guard leanChecks < 3, input.workspaces.count >= 1_000 else { return }
-            leanChecks += 1
-            let (scope, macs, workspaces, query, context) = (input.scope, input.macs, input.workspaces, input.query, input.context)
-            let check = leanCheck
-            Task.detached(priority: .utility) {
-                let old = WorkspaceInbox(scope: scope, macs: macs, workspaces: workspaces, query: query, context: context,
-                                         order: positions, lean: false)
-                check.note(same: old == inbox)
-            }
-        }
-
-        /// The checks finished since the last call, and the ones whose inboxes differed.
-        public func takeTrialChecks() -> (checked: Int, mismatched: Int) { leanCheck.take() }
-
-        final class TrialCheck: @unchecked Sendable {
-            private let lock = NSLock()
-            private var checked = 0
-            private var mismatched = 0
-
-            func note(same: Bool) {
-                lock.lock()
-                checked += 1
-                if !same { mismatched += 1 }
-                lock.unlock()
-            }
-
-            func take() -> (checked: Int, mismatched: Int) {
-                lock.lock()
-                defer {
-                    (checked, mismatched) = (0, 0)
-                    lock.unlock()
-                }
-                return (checked, mismatched)
-            }
-        }
-        #endif
 
         /// Lets a long list's replaced inbox go off the main thread. The memo's was the last hold
         /// on its lists and indexes: three lists of every row, the rows by id and each row's
