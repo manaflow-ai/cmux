@@ -44,21 +44,34 @@ export type MarkdownAnnotationHost = {
 const SKIP = '[contenteditable="false"], button, .cmux-comment-marker';
 
 /** The annotation's words now: at its offsets when they still read the same, else the same words
- *  nearest those offsets (an edit above moved them), else nothing. */
-function findRange(root: Element, annotation: FileAnnotation): Range | undefined {
+ *  nearest those offsets (an edit above moved them), else nothing. Whitespace does not count: a
+ *  selection over two paragraphs reads "git.\n\ncmux", while the document's text nodes join them
+ *  as "git.cmux" (Lucas, 2026-12-06: "Add to chat" on such a selection opened nothing). */
+export function findRange(root: Element, annotation: Pick<FileAnnotation, "text" | "source">): Range | undefined {
   const { startOffset, endOffset } = annotation.source;
+  const wanted = bare(annotation.text);
+  if (!wanted) return undefined;
   const at = annotationRange(root, SKIP, startOffset, endOffset);
-  const same = (range: Range | undefined) => range && squash(range.toString()) === squash(annotation.text);
-  if (same(at)) return at;
+  if (at && bare(at.toString()) === wanted) return at;
+  // The document's text without whitespace, and where each of its characters is in the full text.
   const text = annotationText(root, SKIP);
-  const wanted = annotation.text;
-  let best = -1;
-  for (let index = text.indexOf(wanted); index !== -1; index = text.indexOf(wanted, index + 1))
-    if (best === -1 || Math.abs(index - startOffset) < Math.abs(best - startOffset)) best = index;
-  return best === -1 ? undefined : annotationRange(root, SKIP, best, best + wanted.length);
+  const places: number[] = [];
+  let flat = "";
+  for (let index = 0; index < text.length; index++) {
+    if (/\s/.test(text[index]!)) continue;
+    places.push(index);
+    flat += text[index];
+  }
+  let best: [number, number] | undefined;
+  for (let index = flat.indexOf(wanted); index !== -1; index = flat.indexOf(wanted, index + 1)) {
+    const start = places[index]!;
+    if (!best || Math.abs(start - startOffset) < Math.abs(best[0] - startOffset))
+      best = [start, places[index + wanted.length - 1]! + 1];
+  }
+  return best ? annotationRange(root, SKIP, best[0], best[1]) : undefined;
 }
 
-const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+const bare = (text: string) => text.replace(/\s+/g, "");
 
 function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAnnotation, Candidate> {
   return {
