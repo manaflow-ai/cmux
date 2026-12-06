@@ -30,6 +30,7 @@ pub mod one_pane;
 pub mod recover;
 pub mod reserve_row;
 pub mod sequence;
+pub mod sign_in_on_vm;
 pub mod spare_setup;
 pub mod spare_shapes;
 pub mod spending_write;
