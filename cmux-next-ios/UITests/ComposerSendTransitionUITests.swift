@@ -170,11 +170,11 @@ final class ComposerSendTransitionUITests: XCTestCase {
         for look in ["light", "dark"] {
             let app = launch(look, demo: "new-message-mac-only")
             XCTAssertTrue(app.openNewMessageFromChief(), "\(look): New Message from the Chief tab's menu\n\(app.debugDescription)")
-            let field = app.onTop(app.textViews.matching(identifier: "conversation.composer.text"))
+            let field = app.inNewMessage(.textView, "conversation.composer.text")
             XCTAssertTrue(field.waitForExistence(timeout: 10), "\(look): New Message's message bar\n\(app.debugDescription)")
             field.tap()
             pause(1.2)
-            let send = app.onTop(app.buttons.matching(identifier: "conversation.composer.send"))
+            let send = app.inNewMessage(.button, "conversation.composer.send")
             XCTAssertFalse(shown(send), "\(look): an empty message shows no send button")
 
             mark("\(look) new message: first letter")

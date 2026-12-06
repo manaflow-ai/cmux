@@ -24,7 +24,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             XCTAssertTrue(app.openNewMessageFromChief(), "\(look): New Message from the Chief tab's menu\n\(app.debugDescription)")
             let list = app.tables["conversation.compose.suggestions"]
             let to = app.textFields["conversation.compose.to"]
-            let plus = app.onTop(app.buttons.matching(identifier: "conversation.composer.plus"))
+            let plus = app.inNewMessage(.button, "conversation.composer.plus")
             guard list.waitForExistence(timeout: 10), to.waitForExistence(timeout: 5), plus.waitForExistence(timeout: 5) else {
                 XCTFail("\(look): New Message's list, To: and message bar\n\(app.debugDescription)")
                 app.terminate()
@@ -76,11 +76,11 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             scrollToTop(list, header: header, restY: restY)
 
             // The refusal line: a message with nobody in To: says so under To:, and the rows start under it.
-            let field = app.onTop(app.textViews.matching(identifier: "conversation.composer.text"))
+            let field = app.inNewMessage(.textView, "conversation.composer.text")
             if field.waitForExistence(timeout: 5) {
                 field.tap()
                 field.typeText("hi")
-                app.onTop(app.buttons.matching(identifier: "conversation.composer.send")).tap()
+                app.inNewMessage(.button, "conversation.composer.send").tap()
                 let notice = app.staticTexts["conversation.compose.notice"]
                 XCTAssertTrue(notice.waitForExistence(timeout: 5), "\(look): the refusal line under To:")
                 pause(1)
