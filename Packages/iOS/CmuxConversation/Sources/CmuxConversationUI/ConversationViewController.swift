@@ -873,6 +873,7 @@ public final class ConversationViewController: UIViewController {
         // Visible cells were configured for the old margins; the layout
         // re-measures rows but never reconfigures a cell it keeps.
         forgetAllMessageReuseIDs()
+        // visible-only: a side inset changed (fold, rotation); reconfigures only the cells the collection view holds, never on scroll
         collectionView.reloadData()
         relayoutReplyThreadForSideInsets()
         view.setNeedsLayout()
