@@ -101,12 +101,13 @@ struct PinnedRowDoubleClickRenameTests {
         /// row: the list row checks below failed on every display host since they came in (#72523, #73059).
         ///
         /// AppKit installs a view's tracking areas (`updateTrackingAreas`) from its event loop, which a test does not
-        /// run: until then the list has no area, and the pointer's move reaches no row. Each view installs its areas
-        /// first, as the window would before its first event.
+        /// run: until then the list has no area, and the pointer's move reaches no row. A view with no area installs
+        /// its areas first, as the window would before its first event. Only those: a view installing again replaces
+        /// its area, and the pointer's exit from the old one then reaches nobody (the row stays hovered).
         func hover(_ point: NSPoint?) {
             var stack: [NSView] = window.contentView.map { [$0] } ?? []
             while let view = stack.popLast() {
-                view.updateTrackingAreas()
+                if view.trackingAreas.isEmpty { view.updateTrackingAreas() }
                 stack.append(contentsOf: view.subviews)
             }
             lastMove = SyntheticPointer(window: window).move(to: point)
