@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useReducer } from "react";
+import { flushSync } from "react-dom";
 import {
   observeElementOffset,
   observeElementRect,
@@ -146,6 +147,19 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   });
   const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
   const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
+  // A followed view's rows grow in place before paint (Leo, 2026-10-21: "when we're at the bottom and
+  // the new stuff sends in, it still jitters"). TanStack Virtual measures a grown row in its
+  // ResizeObserver and asks for the end-anchored scroll adjustment there, but the spacer only takes
+  // the new total size when React renders, which it schedules after the paint (`notify(false)`). The
+  // adjustment clamps at the old end, so one frame drew the new line or row lower, into the room over
+  // the composer, and the next rose by it: 20 to 104 px down then up (agent-pane-bottom-jitter-probe).
+  // While the view follows the end, a total size that moved since the last render renders now, in a
+  // microtask of the same observer callback: TanStack Virtual's clamp retry and the transcript's
+  // pin to the end run before that frame paints. One render per observer delivery at most.
+  const [, renderNow] = useReducer((count: number) => count + 1, 0);
+  const renderedTotal = useRef(0);
+  const following = useRef(false);
+  const flushQueued = useRef(false);
   const virtualizer = useVirtualizer({
     count: options.count,
     getScrollElement: options.getScrollElement,
@@ -170,6 +184,15 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
           cb(rect);
         }
       }),
+    onChange: (instance, sync) => {
+      if (sync || flushQueued.current || !following.current) return;
+      if (Math.abs(instance.getTotalSize() - renderedTotal.current) < 0.5) return;
+      flushQueued.current = true;
+      queueMicrotask(() => {
+        flushQueued.current = false;
+        if (following.current && Math.abs(instance.getTotalSize() - renderedTotal.current) >= 0.5) flushSync(renderNow);
+      });
+    },
     observeElementOffset: (instance, cb) => {
       syncOffsetRef.current = (offset: number) => cb(offset, false);
       const cleanup = observeElementOffset(instance, cb);
@@ -209,6 +232,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const latestRef = useRef(virtualizer);
   useLayoutEffect(() => {
     latestRef.current = virtualizer;
+    renderedTotal.current = virtualizer.getTotalSize();
+    following.current = options.scrollEndThreshold >= 0;
   });
 
   const [api] = useState<ChatVirtualizerApi>(() => ({
