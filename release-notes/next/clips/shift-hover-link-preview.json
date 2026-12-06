@@ -1,0 +1,15 @@
+{
+  "caption": "Hold Shift over a link: after a short rest a card shows where it goes, then the page itself.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "A browser workspace", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 3},
+    {"title": "A page with links", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://example.com/", "commit": true}}, "wait": 4},
+    {"title": "Shift rests over a link", "rpc": {"method": "debug.browser.page_status", "params": {"press": "shift_hover https://www.iana.org/help/example-domains"}}, "wait": 3, "clip": true},
+    {"title": "Shift up: the card goes", "rpc": {"method": "debug.browser.page_status", "params": {"press": "shift_hover"}}, "wait": 0.8, "clip": true}
+  ],
+  "crop": [0, 0, 1, 1],
+  "lead": 0.6,
+  "hold": 1.2
+}
