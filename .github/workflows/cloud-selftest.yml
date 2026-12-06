@@ -15,6 +15,14 @@ name: Cloud self-test (stub accounts on staging)
 # The model is the shared stub on each machine's loopback (no provider login). Production is refused by the script.
 
 on:
+  # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of it.
+  # This file is only on feat-cmux-next, so `gh workflow run cloud-selftest.yml` answered HTTP 404 (GET
+  # /actions/workflows/cloud-selftest.yml: Not Found, 2026-12-06). A push of this file registers it; the job skips on
+  # push (tests/test_ci_workflows_registered.py; cloud-move-matrix.yml registers the same way).
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cloud-selftest.yml
   workflow_dispatch:
     inputs:
       scenarios:
@@ -36,7 +44,7 @@ concurrency:
 jobs:
   selftest:
     # The dev project's server key goes only to feat-cmux-next's own reviewed code.
-    if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
     runs-on: cmux-linux
     environment: cloud-vm-staging
     timeout-minutes: 60
