@@ -26,6 +26,23 @@ import UIKit
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 private let theme = CmuxMobileTheme.standard
 
+/// PROTOTYPE (T48, removed before landing): `-cmux-mobile-handoff-style OPEN,UNDER` picks how a
+/// destination hands over in the open (OPEN) and under the email sheet (UNDER): cut, fade, push, zoom.
+enum HandoffPrototype {
+    enum Style: String { case cut, fade, push, zoom }
+    static let chosen: [String] = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let i = arguments.firstIndex(of: "-cmux-mobile-handoff-style"), i + 1 < arguments.count else { return [] }
+        return arguments[i + 1].split(separator: ",").map(String.init)
+    }()
+
+    static func style(underSheet: Bool, reduceMotion: Bool) -> Style {
+        if reduceMotion { return .fade }
+        let pick = chosen.count == 2 ? chosen[underSheet ? 1 : 0] : nil
+        return pick.flatMap(Style.init(rawValue:)) ?? (underSheet ? .cut : .fade)
+    }
+}
+
 /// The app's root: launch handoff, then Welcome (signed out), first-run setup,
 /// or the shell (signed in).
 public struct RootView: View {
@@ -53,6 +70,10 @@ public struct RootView: View {
     /// Fixed for the session, so a Welcome rebuilt mid-intro keeps playing;
     /// cleared on sign-out, where Welcome crossfades in, settled.
     @State private var welcomeCut = false
+    /// Welcome's email sheet is up. Presented here, over every destination, so the code that signs
+    /// in slides it down over setup (or Home) instead of taking it away with Welcome in one frame (T48).
+    @State private var showsEmail = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("cmuxMobile.setupComplete") private var setupComplete = false
     /// Setup ended in this session (its last page, or nothing left to ask). The shell follows it
     /// at once, whatever the stored flag reads back: a launch argument (`-cmuxMobile.setupComplete
@@ -99,6 +120,40 @@ public struct RootView: View {
 
     private enum Destination: Hashable { case welcome, setup, shell }
 
+    /// How one destination hands over to the next: the `gentle` spring, or with Reduce Motion a
+    /// quick crossfade (`snap`), which is what Reduce Motion asks for in place of motion. No
+    /// animation at all there was a cut from Welcome to setup (T48).
+    private var handoff: Animation { reduceMotion ? theme.motion.snap.animation : theme.motion.gentle.animation }
+
+    /// How `screen` arrives and leaves. Each screen carries its own, read while it is on screen,
+    /// so its removal is the one it was shown with. Welcome arrives in place: after launch it
+    /// redraws the launch mark (an animation attached to a transition ignores the cut's
+    /// transaction), and after sign-out the signed-in screen fades out over it
+    /// (`LeavingScreenFade`). Under the email sheet (its code just signed in) the next screen is
+    /// already in place as the sheet goes down: the sheet's slide is the motion.
+    private func transition(for screen: Destination) -> AnyTransition {
+        .asymmetric(insertion: screen == .welcome ? .identity : arriving(underSheet: showsEmail),
+                    removal: leaving(underSheet: showsEmail))
+    }
+
+    private func arriving(underSheet: Bool) -> AnyTransition {
+        switch HandoffPrototype.style(underSheet: underSheet, reduceMotion: reduceMotion) {
+        case .cut: .identity
+        case .fade: .opacity.animation(handoff)
+        case .push: .move(edge: .trailing).animation(handoff)
+        case .zoom: .opacity.combined(with: .scale(scale: 1.04)).animation(handoff)
+        }
+    }
+
+    private func leaving(underSheet: Bool) -> AnyTransition {
+        switch HandoffPrototype.style(underSheet: underSheet, reduceMotion: reduceMotion) {
+        case .cut: .identity
+        case .fade: .opacity.animation(handoff)
+        case .push: .offset(x: -120).combined(with: .opacity).animation(handoff)
+        case .zoom: .opacity.combined(with: .scale(scale: 0.96)).animation(handoff)
+        }
+    }
+
     private var destination: Destination {
         guard auth.isSignedIn else { return .welcome }
         if setupFinished { return .shell }
@@ -124,7 +179,8 @@ public struct RootView: View {
                 Group {
                     switch destination {
                     case .welcome:
-                        WelcomeView(auth: auth, playsLaunchIntro: welcomeCut, initialEmail: options.initialEmail)
+                        WelcomeView(auth: auth, showsEmail: $showsEmail, playsLaunchIntro: welcomeCut, initialEmail: options.initialEmail)
+                            .transition(transition(for: .welcome))
                     case .setup:
                         SetupFlow(
                             steps: setupSteps, auth: auth, store: store,
@@ -143,19 +199,14 @@ public struct RootView: View {
                             setupFinished = true
                             theme.haptics.success()
                         }
+                        .transition(transition(for: .setup))
                     case .shell:
                         ShellView(store: store, auth: auth, settings: settings, sidebar: sidebar, live: live, options: options, kept: shellModel)
                             // The demo flag changing rebuilds the shell for the new content.
                             .id(auth.isReviewDemo)
+                            .transition(transition(for: .shell))
                     }
                 }
-                // The launch-to-Welcome swap is a cut on both sides (an
-                // animation attached to a transition ignores the cut's
-                // transaction); every other swap crossfades, Welcome's exit
-                // after sign-in included.
-                .transition(welcomeCut && destination == .welcome
-                    ? .asymmetric(insertion: .identity, removal: .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
-                    : .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
             } else {
                 // Welcome redraws this mark on its first frame and animates it
                 // from there, so on that path the swap is a true cut: an
@@ -169,7 +220,7 @@ public struct RootView: View {
                         : .opacity.combined(with: .scale(scale: 0.92)).animation(theme.motion.snap.animation.unlessReduceMotion))
             }
         }
-        .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
+        .animation(handoff, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
         // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
         .onGeometryChange(for: Bool.self) { proxy in
@@ -290,6 +341,10 @@ public struct RootView: View {
             guard let url = activity.webpageURL, let opened = OpenedURL(url: url) else { return }
             open(opened)
         }
+        // Welcome's email sheet, over every destination: the code that signs in turns it false in the
+        // update that swaps Welcome for the next screen, and it slides down over that screen (T48).
+        .emailSignInSheet(isPresented: Binding(get: { showsEmail && !auth.isSignedIn }, set: { showsEmail = $0 }),
+                          auth: auth, initialEmail: options.initialEmail)
         .sheet(item: $machineInvite) { invite in
             NavigationStack {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
@@ -303,7 +358,10 @@ public struct RootView: View {
             guard auth.isSignedIn else { return }
             asksNotifications = await SetupFlow.asksForNotifications()
         }
-        .onChange(of: auth.isSignedIn) { _, signedIn in
+        .onChange(of: auth.isSignedIn) { wasSignedIn, signedIn in
+            // Sign-out: the screen that just went (its UIKit content leaves in one frame) fades out over Welcome.
+            if wasSignedIn, !signedIn, launchFinished { LeavingScreenFade.run(reduceMotion ? theme.motion.snap : theme.motion.gentle) }
+            showsEmail = false
             if signedIn { theme.haptics.success() } else { signedOut() }
         }
         .onChange(of: settings.appearance, initial: true) { _, mode in
