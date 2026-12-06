@@ -368,6 +368,10 @@ async function main(): Promise<number> {
         o.machine = made.machine.id;
         (o.made ??= []).push(made.machine.id);
         await waitRunning(o.api, o.machine!, 300_000);
+        // No idle pause: this machine waits on the other owner's create (one 300 s wait plus retries), and a brand-new
+        // team's cloud.idlePause is on, so the platform paused B while A's create was asked again (run 46485712574:
+        // client-session HTTP 409 cloud.machine.paused). wake-echo turns it off the same way.
+        await o.api.op("cloud.machine.idle_policy.set", { machine: o.machine, idle_seconds: 0 }, `${nonce}-${o.label}-idle${suffix}`);
       }, { latestStartAt: t0 + CREATE_LATEST_START_MS, log: (l) => console.log(`${o.label}: ${l}`) });
       o.api.bearer = await bearer(o);
       let wakes = 0;
