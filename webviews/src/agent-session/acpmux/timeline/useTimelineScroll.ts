@@ -43,6 +43,7 @@ export function useTimelineScroll({
   const lastFollowingRef = useRef(true);
   const lastScrollTopRef = useRef<number | null>(null);
   const olderInFlightCursorRef = useRef<number | string | null>(null);
+  const olderAskRef = useRef(0);
   const newerInFlightRef = useRef(false);
   const anchorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seenRangeRef = useRef<string>("");
@@ -112,7 +113,10 @@ export function useTimelineScroll({
       const cursorKey = historyFrom ?? `len:${rows.length}`;
       if ((scrollTop <= threshold || fill) && olderInFlightCursorRef.current !== cursorKey) {
         olderInFlightCursorRef.current = cursorKey;
+        const ask = ++olderAskRef.current;
+        window.__cmuxOlderTrace?.("ask", performance.now(), ask);
         void onLoadOlder(fill, rising, near).finally(() => {
+          window.__cmuxOlderTrace?.("settled", performance.now(), ask);
           if (olderInFlightCursorRef.current === cursorKey) {
             olderInFlightCursorRef.current = null;
           }

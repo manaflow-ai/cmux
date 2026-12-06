@@ -14,7 +14,7 @@ import { useT, type Translate } from "../i18n";
 import { useLiveLineRow, useLiveOpenRow } from "../liveCallLine";
 import { useLiveThoughtRow } from "../liveThought";
 import { useLiveToolRow } from "../liveToolOutput";
-import { isLineRow, SINCE_DIVIDER, type AcpmuxRow, type StatusEdge } from "../model";
+import { isLineRow, rowFrameKey, SINCE_DIVIDER, type AcpmuxRow, type StatusEdge } from "../model";
 import type { OpenDiff, RowProps } from "../rows/rowProps";
 import { useLiveTailRow, type LiveTailStore } from "./liveTailStore";
 import { rowDomId } from "./rowNavigation";
@@ -231,11 +231,15 @@ export function TimelineRow({
 
   const isDivider = row.kind === SINCE_DIVIDER || row.kind === DATE;
 
+  const measureKey = `${row.version}:${row.text?.length ?? 0}:${gapKind}:${expanded ? 1 : 0}:${row.below ? 1 : 0}:${row.status ?? ""}`;
+
   return (
     <MessageScrollerItem
       as="article"
       virtualItem={virtualItem}
+      itemKey={rowFrameKey(row)}
       messageId={row.id}
+      measureKey={measureKey}
       scrollAnchor={isScrollAnchorRow(row)}
       id={rowDomId(row.id)}
       className={rowClassName}

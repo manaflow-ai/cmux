@@ -1,9 +1,8 @@
 // Clean, pretext-free agent chat timeline built on @tanstack/virtual-core (anchorTo: "end"),
 // shadcn MessageScroller compound primitives, and cmux's preserved visual tokens and row renderers.
-import React, { useRef, useState, type CSSProperties, type MutableRefObject, type Ref } from "react";
+import React, { useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import {
   MessageScroller,
-  MessageScrollerButton,
   MessageScrollerContent,
   MessageScrollerProvider,
   MessageScrollerViewport,
@@ -13,42 +12,34 @@ import { useElementHeight } from "../../../ui/chat/useElementHeight";
 import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { ChatFindBar } from "../conversation/ChatFindBar";
-import {
-  findMemberRowId,
-  FindReveal,
-  findRowIndex,
-  type ChatFind,
-  type FindRevealTarget,
-} from "../conversation/chatFind";
-import { copyTextResult } from "../conversation/clipboard";
-import { GuestActionsBoundary } from "../conversation/GuestActionsBoundary";
+import { FindReveal } from "../conversation/chatFind";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { newReferenceScopeCache, referenceScopes, type ReferenceScopeCache } from "../conversation/bareReferences";
 import { writeScrollTop } from "../conversation/scrollController";
 import { UnreadBanner } from "../conversation/SinceDivider";
-import { transcriptRangeText } from "../conversation/transcriptCopy";
 import { RetryTargetContext } from "../conversation/turnActions";
 import { foldCovers, retryTargetIn } from "../conversation/turns";
 import { useRowRepositories } from "../conversation/useRowRepositories";
-import type { Folds } from "../conversation/viewFolds";
 import { WaitSpinner } from "../conversation/WaitSpinner";
 import { useStreamAppendDeclaration } from "../devMotionAudit";
 import { useT } from "../i18n";
-import { rowsDrawnNow } from "../liveThought";
 import { finalFooterId, isLiveLine, REST_GAP, rowFrameKey, SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import type { TranscriptNeedsYou } from "../needsYou/JumpPill";
 import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
 import { useCountedRender } from "../perfRender";
-import type { PromptHeads } from "../promptHeads";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
-import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
 import { experimentArm } from "../../../experiments/experiment";
 import { jumpUpButton } from "../jumpUp.experiment";
+import type { ChatTimelineProps } from "./chatTimelineTypes";
 import { JumpToLatest, JumpUp } from "./JumpButtons";
-import type { LiveTailStore } from "./liveTailStore";
 import { OlderLoadingMark } from "./OlderLoadingMark";
-import { EMPTY_ROW_SELECTION, stepRowSelection, type RowSelectionState } from "./rowNavigation";
+import { EMPTY_ROW_SELECTION, type RowSelectionState } from "./rowNavigation";
 import { estimateRowHeight } from "./rowSpacing";
+import {
+  handleTimelineRowKeyDown,
+  ReadOnlyBoundary,
+  resolveFindRevealTarget,
+  TimelineJumpControls,
+} from "./timelineHelpers";
 import { RowContent } from "./TimelineRow";
 import { TimelineRowList } from "./TimelineRowList";
 import { useLiveRows } from "./useLiveRows";
@@ -59,135 +50,10 @@ import "../jumpPlace.css";
 import "./timeline.css";
 
 export { JumpToLatest, JumpUp, RowContent };
-export type { ScrollAnchor };
+export type { ChatTimelineProps, ScrollAnchor };
 
 const THREAD_TOP_PADDING = 16;
 const SCROLL_END_THRESHOLD = 80;
-
-export type ChatTimelineProps = {
-  rows: readonly AcpmuxRow[];
-  streams?: boolean;
-  liveTailStore?: LiveTailStore;
-  earlier?: PromptHeads;
-  promptCount?: number;
-  loadThrough?: (seq: number) => Promise<boolean>;
-  loadPromptIndex?: () => Promise<boolean>;
-  loadTurnPreview?: (seq: number) => Promise<string | undefined>;
-  sessionId?: string;
-  openAt?: ScrollAnchor;
-  onAnchor?: (anchor: ScrollAnchor | null) => void;
-  onFollowingAnchor?: (anchor: ScrollAnchor | null) => void;
-  anchorNow?: MutableRefObject<(() => ScrollAnchor | null | undefined) | undefined>;
-  placeNow?: Ref<(rowId: string | null) => boolean>;
-  inViewNow?: MutableRefObject<(() => readonly string[] | null) | undefined>;
-  onSeenRows?: (rows: readonly AcpmuxRow[]) => void;
-  heldWorkedClosing?: MutableRefObject<boolean>;
-  rowsAreCopy?: boolean;
-  working?: boolean;
-  jumpButton?: boolean;
-  needsYou?: TranscriptNeedsYou;
-  dock?: HTMLElement | null;
-  dockPending?: boolean;
-  stackOutside?: boolean;
-  queueWithdrawn?: readonly string[];
-  queueIds?: readonly string[];
-  queuedTail?: readonly AcpmuxRow[];
-  focusComposer?: () => void;
-  onToggleActivity: (id: string, covers?: readonly string[]) => void;
-  onLoadFold?: (fold: number) => Promise<void>;
-  onOpenDiff?: OpenDiff;
-  expanded: Folds;
-  registry?: NativeRegistry;
-  canLoadOlder?: boolean;
-  noOlderTurns?: boolean;
-  historyFrom?: number;
-  onLoadOlder?: (fill: boolean, rising: boolean, near: boolean) => Promise<void>;
-  canLoadNewer?: boolean;
-  historyThrough?: number;
-  later?: PromptHeads;
-  onLoadNewer?: () => Promise<void>;
-  onReturnToLatest?: () => Promise<void>;
-  sends?: number;
-  onFollowingChange?: (following: boolean) => void;
-  onKeepFrom?: (rowId: string | null, at?: number) => void;
-  onJumpShownChange?: (shown: boolean) => void;
-  githubRepository?: string;
-  fallbackRepository?: string;
-  sourceRows?: readonly AcpmuxRow[];
-  find?: ChatFind;
-  reveal?: { rowId: string; key: number; toolId: string; land?: true };
-  coldOpen?: number;
-  loading?: boolean;
-  clockOffset?: number;
-  onColdOpenShown?: (open: number) => void;
-  afterLatest?: React.ReactNode;
-  sinceKey?: string;
-  promptAuthor?: string;
-  onJumpToSince?: () => void;
-  showMinimap?: boolean;
-  readOnly?: boolean;
-  rehearsal?: boolean;
-  endReserve?: number;
-  minimapBeside?: boolean;
-  topInset?: number;
-  corner?: React.ReactNode;
-};
-
-function ReadOnlyBoundary({ readOnly, children }: { readOnly: boolean; children: React.ReactNode }) {
-  return readOnly ? <GuestActionsBoundary>{children}</GuestActionsBoundary> : <>{children}</>;
-}
-
-function TimelineJumpControls({
-  showJumpUp,
-  working,
-  needsYou,
-  dockSpace,
-  onJumpUp,
-  onJumpLatest,
-}: {
-  showJumpUp: boolean;
-  working: boolean;
-  needsYou?: TranscriptNeedsYou;
-  dockSpace: number;
-  onJumpUp: () => void;
-  onJumpLatest: (focused: boolean) => void;
-}) {
-  return (
-    <MessageScrollerButton>
-      {({ shown }) => (
-        <>
-          {showJumpUp && <JumpUp shown={shown} back={false} lift={dockSpace} onJump={onJumpUp} />}
-          <JumpToLatest shown={shown} working={working} needsYou={needsYou} lift={dockSpace} onJump={onJumpLatest} />
-        </>
-      )}
-    </MessageScrollerButton>
-  );
-}
-
-function resolveFindRevealTarget(
-  rows: readonly AcpmuxRow[],
-  rowIndexById: ReadonlyMap<string, number>,
-  reveal: ChatTimelineProps["reveal"],
-  find: ChatFind | undefined,
-  repaint: () => void,
-): FindRevealTarget | undefined {
-  if (reveal) {
-    const idx = rowIndexById.get(reveal.rowId);
-    const targetRow = idx !== undefined ? rows[idx] : undefined;
-    return { rowId: reveal.rowId, card: targetRow?.ended === true, needle: "", toolId: reveal.toolId, repaint };
-  }
-  const activeMatch = find?.open && find.query ? find.matches[find.active] : undefined;
-  if (!activeMatch || !find?.query) return undefined;
-  const idx = findRowIndex(rows, activeMatch.rowId);
-  const targetRow = idx >= 0 ? rows[idx] : undefined;
-  return {
-    rowId: targetRow ? targetRow.id : activeMatch.rowId,
-    card: targetRow?.ended === true,
-    needle: find.query,
-    matchRowId: findMemberRowId(targetRow, activeMatch.rowId),
-    repaint,
-  };
-}
 
 const writeTimelineScrollTop = (element: HTMLElement, top: number) => {
   writeScrollTop(element, top, "follow");
@@ -238,7 +104,6 @@ function ChatTimelineInner({
   inViewNow,
   onSeenRows,
   sends = 0,
-  onFollowingChange,
   onKeepFrom,
   onJumpShownChange,
   coldOpen,
@@ -305,7 +170,6 @@ function ChatTimelineInner({
     onKeepFrom,
   });
   const showJumpUp = jumpButton && experimentArm(jumpUpButton) === "on";
-
   const findRevealValue = resolveFindRevealTarget(rows, rowIndexById, reveal, find, repaintFindHighlights);
 
   const toggleActivityRow = (id: string) => {
@@ -321,34 +185,14 @@ function ChatTimelineInner({
   };
 
   const stepRowKeyboard = (index: number, event: React.KeyboardEvent<HTMLElement>) => {
-    const key = event.key;
-    if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === "c") {
-      const nativeSelection = window.getSelection()?.toString();
-      const targetIds =
-        selection.selectedIds.size > 0 ? [...selection.selectedIds] : rows[index] ? [rows[index].id] : [];
-      if (!nativeSelection && targetIds.length > 0) {
-        event.preventDefault();
-        void copyTextResult(transcriptRangeText(rowsDrawnNow(rows), targetIds));
-      }
-      return;
-    }
-    if (key === "Escape" && selection.selectedIds.size > 0) {
-      event.preventDefault();
-      setSelection((prev) => ({ ...prev, selectedIds: new Set<string>() }));
-      return;
-    }
-    const direction =
-      key === "ArrowUp" ? "up" : key === "ArrowDown" ? "down" : key === "Home" ? "home" : key === "End" ? "end" : null;
-    if (!direction) return;
-    event.preventDefault();
-    const base: RowSelectionState = selection.activeId
-      ? selection
-      : { activeId: rows[index]?.id ?? null, anchorId: rows[index]?.id ?? null, selectedIds: new Set<string>() };
-    const { next, targetIndex } = stepRowSelection(base, rows, direction, event.shiftKey);
-    setSelection(next);
-    if (targetIndex >= 0) {
-      virtualizer.scrollToIndex(targetIndex, { align: "auto" });
-    }
+    handleTimelineRowKeyDown({
+      index,
+      event,
+      rows,
+      selection,
+      setSelection,
+      scrollToIndex: (targetIndex) => virtualizer.scrollToIndex(targetIndex, { align: "auto" }),
+    });
   };
 
   const jumpToLatestRow = (focused: boolean) => {
@@ -379,7 +223,6 @@ function ChatTimelineInner({
         <LiveLinePulseContext.Provider value={livePulse}>
           <FindReveal.Provider value={findRevealValue}>
             <MessageScroller className="acpmux-transcript" data-read-only-transcript={readOnly ? "" : undefined}>
-              {find?.open && <ChatFindBar find={find} />}
               {corner && (
                 <div className="acpmux-view-corner acpmux-timeline-corner" data-zone="top-end">
                   {corner}
@@ -407,6 +250,7 @@ function ChatTimelineInner({
                 {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "" }}
                 {...(onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
               >
+                {find?.open && <ChatFindBar find={find} />}
                 {loading && rows.length === 0 && (
                   <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
                     <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />

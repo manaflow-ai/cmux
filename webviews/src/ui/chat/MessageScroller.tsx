@@ -3,7 +3,7 @@
 // MessageScrollerContent -> MessageScrollerItem + MessageScrollerButton),
 // backed solely by TanStack Virtual (@tanstack/virtual-core) so exactly ONE scroll writer
 // owns scrollTop, prepend anchoring, follow-on-append, and row measurement.
-import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { cx } from "../cx";
 import { MessageScrollerContext, useMessageScroller } from "./messageScrollerContext";
@@ -153,7 +153,10 @@ export function MessageScrollerContent({ className, style, children, ...rest }: 
 export type MessageScrollerItemProps = HTMLAttributes<HTMLElement> & {
   as?: "div" | "article";
   virtualItem: VirtualItem;
-  messageId: string;
+  itemKey?: VirtualKey;
+  messageId?: string;
+  /** Changing this key synchronously re-measures an already-mounted item before paint (zero 1-frame overlap). */
+  measureKey?: string | number;
   /** Role-independent turn/group-chat anchor marker (shadcn #group-chat pattern). */
   scrollAnchor?: boolean;
 };
@@ -161,7 +164,9 @@ export type MessageScrollerItemProps = HTMLAttributes<HTMLElement> & {
 export function MessageScrollerItem({
   as = "div",
   virtualItem,
+  itemKey,
   messageId,
+  measureKey,
   scrollAnchor = false,
   className,
   style,
@@ -170,6 +175,19 @@ export function MessageScrollerItem({
 }: MessageScrollerItemProps) {
   const { virtualizer } = useMessageScroller();
   const { measureElement } = virtualizer;
+  const itemNodeRef = useRef<HTMLElement | null>(null);
+  const attachItem = (node: HTMLElement | null) => {
+    itemNodeRef.current = node;
+    measureElement(node);
+  };
+
+  // Re-measure already-mounted rows synchronously before paint when content/gap/expansion/index changes.
+  useLayoutEffect(() => {
+    if (itemNodeRef.current) {
+      measureElement(itemNodeRef.current);
+    }
+  }, [measureElement, measureKey, virtualItem.index]);
+
   // Use integral top + fractional marginTop (not translateY) so WebKit drag-selection under UI zoom
   // and large 100k-row offsets stay exact with zero transform containing-block side effects.
   const integralTop = Math.floor(virtualItem.start);
@@ -180,10 +198,12 @@ export function MessageScrollerItem({
     ...(fraction !== 0 ? { marginTop: fraction } : {}),
     ...style,
   };
+  const resolvedKey = itemKey ?? virtualItem.key;
   const sharedProps = {
-    ref: measureElement,
+    ref: attachItem,
     "data-index": virtualItem.index,
-    "data-row-id": messageId,
+    "data-virtual-key": String(resolvedKey),
+    ...(messageId !== undefined ? { "data-row-id": messageId } : {}),
     "data-scroll-anchor": scrollAnchor ? "true" : undefined,
     className,
     style: positionedStyle,

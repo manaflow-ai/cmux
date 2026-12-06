@@ -92,6 +92,22 @@ export type TimelineRowListProps = {
   onRowKeyDown: (index: number, event: React.KeyboardEvent<HTMLElement>) => void;
 };
 
+function buildRowLookup(
+  virtualItems: readonly VirtualItem[],
+  rows: readonly AcpmuxRow[],
+): ReadonlyMap<string, { row: AcpmuxRow; index: number }> | null {
+  const needsLookup = virtualItems.some((item) => {
+    const direct = rows[item.index];
+    return !direct || rowFrameKey(direct) !== item.key;
+  });
+  if (!needsLookup) return null;
+  const lookup = new Map<string, { row: AcpmuxRow; index: number }>();
+  for (let i = 0; i < rows.length; i += 1) {
+    lookup.set(rowFrameKey(rows[i]!), { row: rows[i]!, index: i });
+  }
+  return lookup;
+}
+
 export function TimelineRowList({
   virtualItems,
   rows,
@@ -113,12 +129,18 @@ export function TimelineRowList({
   onFocusRow,
   onRowKeyDown,
 }: TimelineRowListProps) {
+  const rowByKey = buildRowLookup(virtualItems, rows);
+
   return (
     <>
       {virtualItems.map((virtualItem) => {
-        const index = virtualItem.index;
-        const row = rows[index];
-        if (!row) return null;
+        const direct = rows[virtualItem.index];
+        const resolved =
+          direct && rowFrameKey(direct) === virtualItem.key
+            ? { row: direct, index: virtualItem.index }
+            : rowByKey?.get(String(virtualItem.key));
+        if (!resolved) return null;
+        const { row, index } = resolved;
         const kind = rowKind(row);
         const Component = registry[kind] ?? NoticeRow;
         const prev = prevDrawnRow(rows, index);

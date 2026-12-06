@@ -923,7 +923,11 @@ export function turnViewFrom(
             ...(pe.openRun && { openRun: pe.openRun }),
           });
         }
-        if (firstVisible === undefined && previous.firstVisible !== undefined && previous.firstVisible >= suffixPrevTurn) {
+        if (
+          firstVisible === undefined &&
+          previous.firstVisible !== undefined &&
+          previous.firstVisible >= suffixPrevTurn
+        ) {
           firstVisible = previous.firstVisible + turnShift;
         }
         for (const card of previous.nextSteps) {
@@ -4196,7 +4200,10 @@ function shapeLiveRows(
       return [...shaped.slice(0, below + 1), header, ...shaped.slice(below + 1)];
     }
   }
-  return [header, ...shaped];
+  // A compaction note that ended under this prompt stays over the live header, as the ended turn draws it.
+  let lead = 0;
+  while (shaped[lead]?.kind === "compaction") lead += 1;
+  return lead > 0 ? [...shaped.slice(0, lead), header, ...shaped.slice(lead)] : [header, ...shaped];
 }
 
 /// The person's last steer into the running turn when all before it is compaction notes and steers:

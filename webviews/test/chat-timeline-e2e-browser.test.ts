@@ -108,7 +108,11 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
           expect(initial.distFromEnd).toBeLessThanOrEqual(80);
 
           // 2. Live ~60 tok/s (1 token per painted frame) streaming while pinned at bottom
-          pane.record("user_message", { text: "Stream pinned test", promptId: "p-stream-1", turnId: "t-stream-1" }, "mux");
+          pane.record(
+            "user_message",
+            { text: "Stream pinned test", promptId: "p-stream-1", turnId: "t-stream-1" },
+            "mux",
+          );
           pane.record("turn_started", { turnId: "t-stream-1", promptId: "p-stream-1" }, "mux");
           for (let i = 0; i < 36; i += 1) {
             pane.record("agent_message_chunk", chunk(`tok${i} `), "in");
@@ -144,7 +148,11 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
           }, TRANSCRIPT_ROW);
           expect(anchorBefore).not.toBeNull();
 
-          pane.record("user_message", { text: "Stream scrolled up", promptId: "p-stream-2", turnId: "t-stream-2" }, "mux");
+          pane.record(
+            "user_message",
+            { text: "Stream scrolled up", promptId: "p-stream-2", turnId: "t-stream-2" },
+            "mux",
+          );
           pane.record("turn_started", { turnId: "t-stream-2", promptId: "p-stream-2" }, "mux");
           for (let i = 0; i < 30; i += 1) {
             pane.record("agent_message_chunk", chunk(`away${i} `), "in");
@@ -206,9 +214,24 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
           );
           expect(pane.prompts.some((p) => JSON.stringify(p).includes("E2E composer check"))).toBe(true);
 
-          // 8. Find in Chat (Ctrl/Meta+F) opens find bar cleanly
-          await page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+f");
-          await page.locator(".acpmux-find input").first().waitFor({ state: "visible", timeout: 10_000 });
+          // 8. Find in Chat opens find bar via host action, searches inside collapsed tool output, and highlights
+          const openedFind = await page.evaluate(() => {
+            const actions = (
+              window as unknown as {
+                cmuxAcpmuxActions?: Record<string, (arg: { text: string }) => Promise<void>>;
+              }
+            ).cmuxAcpmuxActions;
+            return actions?.["chat.find"]
+              ? actions["chat.find"]({ text: "NEEDLE_INSIDE_FOLD_OUTPUT" }).then(() => true)
+              : false;
+          });
+          expect(openedFind).toBe(true);
+          await page.locator(".acpmux-find .find-pill__field").first().waitFor({ state: "visible", timeout: 10_000 });
+          await page.waitForFunction(
+            () => (document.querySelector(".acpmux-find .find-pill__count")?.textContent ?? "").includes("1 of "),
+            undefined,
+            { timeout: 10_000 },
+          );
 
           expect(pageErrors).toEqual([]);
         } finally {

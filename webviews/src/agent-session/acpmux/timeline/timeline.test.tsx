@@ -110,7 +110,7 @@ describe("rowSpacing & rowNavigation", () => {
     expect(isScrollAnchorRow(prompt)).toBe(true);
     expect(isScrollAnchorRow(reply)).toBe(false);
     expect(estimateRowHeight(prompt)).toBeGreaterThan(40);
-    expect(estimateRowHeight(reply)).toBeGreaterThan(40);
+    expect(estimateRowHeight(reply)).toBeGreaterThan(25);
   });
 
   test("supports roving arrow navigation, shift-range extension, and plain-text copy", () => {

@@ -49,17 +49,24 @@ function isMessageProse(row: AcpmuxRow): boolean {
 
 /** Pure CSS gap token applied as bottom padding after `row` before `next` (mirrors cmux visual rhythm). */
 export function rowGapKind(row: AcpmuxRow, next: AcpmuxRow | undefined): RowGapKind {
-  if (!next) return "block";
-  if (isFooterRow(next) && (isMessageProse(row) || isOneLineStatusOrStep(row))) return "footer";
+  if (row.below) return "none";
+  if (!next) {
+    if (isFooterRow(row)) return "none";
+    if (isMessageProse(row)) return "footer";
+    return "block";
+  }
+  if (row.kind === WORKED && next.kind !== "user") return "none";
+  if ((isFooterRow(next) || Boolean(next.below)) && (isMessageProse(row) || isOneLineStatusOrStep(row))) {
+    return "footer";
+  }
   if (isFooterRow(row) && (next.kind === "notice" || next.kind === "backgroundTask" || next.kind === SUBAGENT_DONE)) {
     return "none";
   }
   if (isFooterRow(row) && (next.kind === WORKED || isLiveIndicator(next) || isOneLineStatusOrStep(next))) {
     return "run";
   }
-  if (isPromptRow(row) && isLiveIndicator(next)) return "block";
+  if (isPromptRow(row) && (isLiveIndicator(next) || Boolean(next.below))) return "block";
   if (isPromptRow(row) || isPromptRow(next)) return "turn";
-  if (row.kind === WORKED && next.kind !== "user") return "none";
   if (next.kind === WORKED && isOneLineStatusOrStep(row)) return "run";
   if (isOneLineStatusOrStep(row) && isOneLineStatusOrStep(next)) return "none";
   if (isOneLineStatusOrStep(row) && isLiveIndicator(next)) return "run";
@@ -70,27 +77,27 @@ export function rowGapKind(row: AcpmuxRow, next: AcpmuxRow | undefined): RowGapK
   return "block";
 }
 
-function estimateProseHeight(text: string | undefined, base: number, max: number): number {
+function estimateProseHeight(text: string | undefined, overhead: number, base: number, max: number): number {
   if (!text) return base;
   let breaks = 0;
   for (let i = 0; i < text.length; i += 1) {
     if (text.charCodeAt(i) === 10) breaks += 1;
   }
   const wrappedLines = Math.ceil(text.length / 72);
-  return Math.min(max, Math.max(base, 36 + Math.max(wrappedLines, breaks + 1) * 22));
+  return Math.min(max, Math.max(base, overhead + Math.max(wrappedLines, breaks + 1) * 23));
 }
 
 /** Static kind-based first-pass estimate (px) for TanStack Virtual before measureElement reconciles DOM height. */
 export function estimateRowHeight(row: AcpmuxRow | undefined): number {
   if (!row) return 64;
-  if (isFooterRow(row)) return 40;
-  if (isLiveIndicator(row)) return 40;
+  if (isFooterRow(row) || row.below) return 32;
+  if (isLiveIndicator(row)) return 36;
   if (isOneLineStatusOrStep(row)) return 36;
   if (isPromptRow(row)) {
-    return estimateProseHeight(row.text, 68, 420);
+    return estimateProseHeight(row.text, 36, 64, 420);
   }
   if (row.kind === "assistant") {
-    return estimateProseHeight(row.text, 84, 900);
+    return estimateProseHeight(row.text, 8, 31, 900);
   }
   if (row.kind === "editedFiles" || row.kind === NEXT_STEP || row.kind === WALKTHROUGH || row.kind === RENDER) {
     return 120;

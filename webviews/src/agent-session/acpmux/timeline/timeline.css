@@ -25,37 +25,42 @@
   box-sizing: border-box;
 }
 
-/* Row vertical rhythm owned strictly by CSS bottom padding — zero JS layout math or pretext. */
+/* Row vertical rhythm owned strictly by CSS bottom margin on each row — zero JS layout math or pretext.
+   Using margin-bottom (rather than padding-bottom) keeps article.acpmux-row's bounding box equal to its
+   content while preserving exact inter-row gaps for focus rings, box trackers, and scroll benchmarks. */
 .acpmux-thread > .acpmux-row {
   position: absolute;
   left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
   right: var(--cv-inset-end, var(--cv-inset));
   box-sizing: border-box;
-  margin: 0;
+  margin-top: 0;
+  margin-left: 0;
+  margin-right: 0;
+  margin-bottom: var(--grid-gap-block);
   min-height: 0;
   padding-top: 0;
-  padding-bottom: var(--ds-space-4);
+  padding-bottom: 0;
   contain: layout style;
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="none"] {
-  padding-bottom: 0;
+  margin-bottom: 0;
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="footer"] {
-  padding-bottom: calc(var(--grid-gap) - var(--grid-half-step));
+  margin-bottom: var(--grid-gap-footer);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="run"] {
-  padding-bottom: calc(var(--grid-gap) + var(--grid-half-step));
+  margin-bottom: var(--grid-gap-run);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="block"] {
-  padding-bottom: var(--ds-space-4);
+  margin-bottom: var(--grid-gap-block);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="turn"] {
-  padding-bottom: var(--ds-space-6);
+  margin-bottom: var(--grid-gap-turn);
 }
 
 /* Composable shadcn-style chat primitives styled strictly with cmux tokens. */
