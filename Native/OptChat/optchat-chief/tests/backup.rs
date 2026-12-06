@@ -195,6 +195,63 @@ fn a_second_scan_reads_only_the_commits_after_the_last_scanned_one() {
 }
 
 #[test]
+fn a_lost_kept_out_list_stops_the_push_instead_of_sending_local_history() {
+    let s = setup();
+    init_bare(&s.bare);
+    let mut backup = Backup::new(s.config.clone());
+    let token = format!("my token is ghp_{}", "a1B2".repeat(9));
+    turn(&s.chat, &["hello", &token], "turn:optchat:0:1");
+    assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
+    std::fs::remove_file(s.config.allow.with_file_name("backup-kept-out.txt")).unwrap();
+    turn(&s.chat, &["hello", &token, "next"], "turn:optchat:1:2");
+    assert!(matches!(backup.run(&s.chat), Outcome::Failed { .. }));
+    assert!(!everything(&s.bare).contains("ghp_"));
+}
+
+#[test]
+fn a_second_writer_on_top_of_a_kept_out_push_is_merged_without_the_secret() {
+    let s = setup();
+    init_bare(&s.bare);
+    let mut first = Backup::new(s.config.clone());
+    let token = format!("my token is ghp_{}", "a1B2".repeat(9));
+    turn(&s.chat, &["base", &token, "a"], "turn:optchat:0:1");
+    assert!(matches!(first.run(&s.chat), Outcome::Pushed { .. }));
+    // A second Chief home clones the kept-out backup and appends a line.
+    let second = s.chat.with_file_name("second");
+    let root = s.chat.parent().unwrap();
+    git(
+        root,
+        &[
+            "clone",
+            "-q",
+            s.bare.to_str().unwrap(),
+            second.to_str().unwrap(),
+        ],
+    );
+    let day = second.join("main/2026-10-06.jsonl");
+    let line = serde_json::json!({"i": 9, "kind": "user", "text": "second writer"});
+    let text = std::fs::read_to_string(&day).unwrap() + &format!("{line}\n");
+    std::fs::write(&day, text).unwrap();
+    snapshot(&second, "turn:optchat:9:9").unwrap();
+    let mut config = s.config.clone();
+    config.allow = root.join("second-allow.txt");
+    config.status = root.join("second-backup.json");
+    assert!(matches!(
+        Backup::new(config).run(&second),
+        Outcome::Pushed { .. }
+    ));
+    // The first writer's next push merges it and still keeps the secret out.
+    turn(&s.chat, &["base", &token, "a", "b"], "turn:optchat:1:2");
+    assert!(matches!(first.run(&s.chat), Outcome::Pushed { .. }));
+    let pushed = git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]);
+    assert!(
+        pushed.contains("second writer") && pushed.contains(r#""text":"b""#),
+        "{pushed}"
+    );
+    assert!(!everything(&s.bare).contains("ghp_"));
+}
+
+#[test]
 fn an_unreachable_remote_is_retried_with_backoff() {
     let s = setup();
     let mut backup = Backup::new(s.config.clone());
