@@ -9574,7 +9574,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       await scrollProbe();
       if (autocloudTui) {
-        await J.step("autocloud TUI chat (cmux-autocloud --machine)", async () => ({ value: null, detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }));
+        // A team with no model gateway has no Claude for a chat machine to reach (a chat machine holds no login, and
+        // no model is called in CI): the Cloud service answers auth.signed_out. That is a skip with its reason, not a
+        // failed journey; any other failure still fails the step.
+        const tuiName = "autocloud TUI chat (cmux-autocloud --machine)"
+        const tui: { detail: string; err?: undefined } | { err: Error; detail?: undefined } = (() => {
+          try {
+            return { detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }
+          } catch (e) {
+            return { err: e as Error }
+          }
+        })()
+        if (tui.err && /auth\.signed_out/.test(tui.err.message)) {
+          J.skip(tuiName, "the team has no model gateway (auth.signed_out), so a chat machine has no Claude to reach; run it with a modelStub or after `cmux inference setup`")
+        } else {
+          await J.step(tuiName, async () => {
+            if (tui.err) throw tui.err
+            return { value: null, detail: tui.detail }
+          })
+        }
       }
     } else {
       // Without a cmux binary (the production journeys) the dial cannot run; its platform half still can: the
