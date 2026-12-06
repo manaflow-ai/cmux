@@ -9,6 +9,12 @@ import Foundation
 /// prompts and outputs. Those two run only after `requirePerson`, the Settings page's own check that the call is the
 /// person's HID-backed click or key on that page, spent once, so nothing that drives the page (a script, an agent)
 /// agrees for the person. Revoking and turning the team's switch off only narrow and take any input.
+///
+/// One press can ask for both: a team admin's "Agree and use" on the consent sheet turns the mode on for the team and
+/// then agrees for the admin (webviews `inferenceConsent.ts` sends `team:on`, waits for its answer, then `agree`).
+/// The press is spent by the first, and the second arrives after the gesture's one second. So a `team:on` the person
+/// pressed, once the backend took it, covers one `agree` that follows within ``samePress``; nothing else does, and
+/// it is used once.
 @MainActor
 public final class CloudInferenceSettingsPart: PageProvider {
     /// The status read.
@@ -21,12 +27,20 @@ public final class CloudInferenceSettingsPart: PageProvider {
     private let inference: CloudIncludedInference
     private let signedIn: @MainActor () -> Bool
     private let requirePerson: RequirePerson
+    private let now: @MainActor () -> ContinuousClock.Instant
+    /// When the person's press last turned the mode on for the team, until an `agree` uses it or it ages out.
+    private var teamPress: ContinuousClock.Instant?
+    /// How long after a pressed `team:on` was taken the same press still covers the `agree` the sheet sends next.
+    public static let samePress: Duration = .seconds(10)
 
     /// - Parameters:
     ///   - inference: The control plane's calls.
     ///   - signedIn: Whether a cmux account is signed in; signed out asks nothing and refuses.
     ///   - requirePerson: The page's gesture check.
-    public init(inference: CloudIncludedInference, signedIn: @escaping @MainActor () -> Bool, requirePerson: @escaping RequirePerson) {
+    ///   - now: The clock ``samePress`` is measured on (a fake in tests).
+    public init(inference: CloudIncludedInference, signedIn: @escaping @MainActor () -> Bool, requirePerson: @escaping RequirePerson,
+                now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }) {
+        self.now = now
         self.inference = inference
         self.signedIn = signedIn
         self.requirePerson = requirePerson
@@ -42,9 +56,18 @@ public final class CloudInferenceSettingsPart: PageProvider {
             guard let change = params["change"]?.stringValue.flatMap(CloudIncludedInference.Change.init(rawValue:)) else {
                 throw PageError.invalidParams("change is agree, revoke, team:on or team:off")
             }
-            if change.widens { try requirePerson(context) } // SECURITY: see the type's note.
+            // SECURITY: see the type's note. The covered `agree` spends the press's cover whether or not it is taken.
+            let covered = change == .agree && teamPress.map { now() - $0 < Self.samePress } == true
+            if change == .agree { teamPress = nil }
+            if change.widens, !covered { try requirePerson(context) }
             guard signedIn() else { throw Self.unavailable }
-            do { return try await inference.set(change) } catch { throw Self.failure(error) }
+            do {
+                let status = try await inference.set(change)
+                if change == .teamOn { teamPress = now() }
+                return status
+            } catch {
+                throw Self.failure(error)
+            }
         default:
             throw PageError.unknownOp(op)
         }
