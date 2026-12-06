@@ -4765,7 +4765,7 @@ jobs:
           name: macos-matrix-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3  # retention-class: report
       - name: Upload the leg's verdict
         if: always()
         continue-on-error: true
