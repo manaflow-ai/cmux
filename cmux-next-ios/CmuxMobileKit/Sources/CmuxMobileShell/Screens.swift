@@ -97,7 +97,7 @@ struct WorkspacesScreen: View {
 
     private func clearCloseNotice(_ notice: CloseNotice) {
         guard shell.store.closeNotice?.id == notice.id else { return }
-        withAnimation(.default.unlessReduceMotion) { shell.store.closeNotice = nil }
+        withAnimation(CmuxMobileTheme.standard.motion.smooth.animation.unlessReduceMotion) { shell.store.closeNotice = nil }
     }
 
     /// The top toast's button: the close notice's Copy Text, else the connection banner's.
