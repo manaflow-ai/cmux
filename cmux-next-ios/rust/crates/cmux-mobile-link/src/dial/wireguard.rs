@@ -937,8 +937,11 @@ struct HybridUnderlay {
     learned: Vec<SocketAddr>,
     /// The selector's quiet route was replayed through the relays.
     suspect_replayed: bool,
-    /// The route moved, went quiet (datagrams now go on every route) or was
-    /// lost since the tunnel last asked ([`Underlay::take_path_change`]): its
+    /// The tunnel was told that the suspect route is silent
+    /// ([`Self::note_suspect_silence`]): it is then told when that ends too.
+    suspect_told: bool,
+    /// The route moved, fell silent (nothing arrives on it, and datagrams
+    /// now go on every route) or was lost since the tunnel last asked ([`Underlay::take_path_change`]): its
     /// TCP then resends what was in flight at once instead of waiting out a
     /// retransmit timer that backed off while the old route lost it. Without
     /// it, typing stalled about five seconds after Wi-Fi dropped mid-stream
@@ -1031,6 +1034,7 @@ impl HybridUnderlay {
             last_turn_source: None,
             learned: Vec::new(),
             suspect_replayed: false,
+            suspect_told: false,
             path_changed: false,
             delayed: std::collections::VecDeque::new(),
             delay_timer: None,
@@ -1791,15 +1795,44 @@ impl HybridUnderlay {
         Some(Received { len, origin })
     }
 
+    /// The suspect route is silent: datagrams that went into it are lost, a
+    /// path change for the tunnel's TCP, as `cmux-wg`'s own multipath carrier
+    /// reports it. Told once per suspect episode, and only while nothing
+    /// arrives on the route. A route turns suspect on one probe answered
+    /// late, and behind an upload's queue on a relayed route that is every
+    /// routine probe: the route still delivers, nothing in flight is lost,
+    /// and a report then restarts the upload's send window every few
+    /// seconds for nothing. If such a route does fall silent before its
+    /// probe is answered, the tunnel is told then (it asks on every pass).
+    fn note_suspect_silence(&mut self, now: Instant) {
+        if self.suspect_silence_due(now).is_some_and(|at| now >= at) {
+            self.suspect_told = true;
+            self.path_changed = true;
+        }
+    }
+
+    /// When the suspect route's silence is to be reported, while that
+    /// report is still owed: the moment its silence window ends, or `now`
+    /// for a route nothing ever arrived on.
+    fn suspect_silence_due(&self, now: Instant) -> Option<Instant> {
+        if !self.suspect_replayed || self.suspect_told {
+            return None;
+        }
+        Some(self.paths.chosen_silent_at().unwrap_or(now))
+    }
+
     /// The route that went quiet answers again, or the selector left it: the
-    /// spray is over. That is a change for the tunnel too. Its resend at the
-    /// start of the spray may have gone into the same cut (a blip with no
-    /// relayed route to carry it), and the next would wait out a whole
-    /// retransmit timer although the route is back.
+    /// spray is over. If the tunnel was told the route fell silent, that is a
+    /// change for it too. Its resend at the start of the silence may have
+    /// gone into the same cut (a blip with no relayed route to carry it),
+    /// and the next would wait out a whole retransmit timer although the
+    /// route is back.
     fn note_suspect_end(&mut self) {
         if self.suspect_replayed && !self.paths.suspect() {
             self.suspect_replayed = false;
-            self.path_changed = true;
+            if std::mem::take(&mut self.suspect_told) {
+                self.path_changed = true;
+            }
         }
     }
 
@@ -1850,12 +1883,9 @@ impl HybridUnderlay {
             // another one takes over.
             if !self.suspect_replayed {
                 self.suspect_replayed = true;
-                // Datagrams leave the quiet route for every route from here:
-                // a path change for the tunnel's TCP, as `cmux-wg`'s own
-                // multipath carrier reports it.
-                self.path_changed = true;
                 self.replay_on_relays();
             }
+            self.note_suspect_silence(now);
             self.paths.sent_everywhere(now);
             self.spray(datagram, None);
             self.send_turn_targets(datagram, class);
@@ -1967,7 +1997,14 @@ impl Underlay for HybridUnderlay {
 
     fn poll_probes(&mut self, now: Instant) -> DueProbes {
         self.drain_control();
-        self.paths.poll(now)
+        let mut due = self.paths.poll(now);
+        // A suspect route that still delivered a moment ago: the tunnel
+        // passes again when its silence window ends, so a cut is reported
+        // then and not at the tunnel's next send or timer.
+        if let Some(at) = self.suspect_silence_due(now) {
+            due.next = Some(due.next.map_or(at, |next| next.min(at)));
+        }
+        due
     }
 
     fn on_pong(&mut self, path: PathId, id: u64, now: Instant) {
@@ -2200,6 +2237,7 @@ impl Underlay for HybridUnderlay {
         // Asked on every pass of the tunnel, so the end of a spray is seen
         // with the datagram that ended it, not at the next send.
         self.note_suspect_end();
+        self.note_suspect_silence(Instant::now());
         let changed = std::mem::take(&mut self.path_changed);
         if changed {
             tracing::debug!(route = ?self.direct, "WireGuard tells the tunnel its route changed");
@@ -2990,6 +3028,8 @@ mod tests {
     /// seconds behind on a relay that carried datagrams within milliseconds.
     #[tokio::test]
     async fn the_tunnel_is_told_when_the_route_goes_quiet_and_when_it_moves() {
+        // "Heard lately" reads the clock: it follows the test's steps.
+        tokio::time::pause();
         let relay_peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let relayed = relay_peer.local_addr().unwrap();
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -3029,6 +3069,7 @@ mod tests {
         underlay.paths.sent(direct, start);
         let mut at = start;
         while !underlay.paths.suspect() && at < start + Duration::from_secs(2) {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             let _ = underlay.poll_probes(at);
         }
@@ -3040,6 +3081,7 @@ mod tests {
         // Only the relayed route answers its probes: the selector moves there.
         let moved = at + Duration::from_secs(30);
         while underlay.paths.current() != Some(relay) && at < moved {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             for (path, probe) in underlay.poll_probes(at).pings {
                 if underlay.paths.route_of(path) == Some(relay) {
@@ -3061,6 +3103,7 @@ mod tests {
     /// timer later.
     #[tokio::test]
     async fn the_tunnel_is_told_when_a_quiet_route_answers_again() {
+        tokio::time::pause();
         let relayed: SocketAddr = "203.0.113.7:50000".parse().unwrap();
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let mapped = peer.local_addr().unwrap();
@@ -3094,6 +3137,7 @@ mod tests {
         underlay.paths.sent(direct, start);
         let mut at = start;
         while !underlay.paths.suspect() && at < start + Duration::from_secs(2) {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             let _ = underlay.poll_probes(at);
         }
@@ -3103,6 +3147,7 @@ mod tests {
         // The route answers its next probe: alive again, the same route.
         let back = at + Duration::from_secs(2);
         while underlay.paths.suspect() && at < back {
+            tokio::time::advance(Duration::from_millis(20)).await;
             at += Duration::from_millis(20);
             for (path, probe) in underlay.poll_probes(at).pings {
                 if underlay.paths.route_of(path) == Some(direct) {
@@ -3112,6 +3157,164 @@ mod tests {
         }
         assert_eq!(underlay.paths.current(), Some(direct), "the route is back");
         assert!(underlay.take_path_change(), "the quiet route answers again");
+        assert!(!underlay.take_path_change(), "told once per change");
+    }
+
+    /// An underlay whose peer offered one relayed address, for the tests of
+    /// what the tunnel is told. The channel ends come back so they stay open.
+    async fn told_underlay(
+        relayed: SocketAddr,
+    ) -> (HybridUnderlay, mpsc::UnboundedReceiver<(SocketAddr, Carrier)>, mpsc::UnboundedSender<Control>)
+    {
+        let (reach_out, reaches) = mpsc::unbounded_channel();
+        let (control_tx, control) = mpsc::unbounded_channel();
+        let underlay = HybridUnderlay::new(
+            UnderlaySpec {
+                socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                peer_endpoints: &[relayed.to_string()],
+                peer_relayed: &[relayed.to_string()],
+                peer_relayed_tls: &[],
+                peer_version: WG_VERSION,
+                turn: None,
+                reach_out,
+                path: watch::channel(LinkPath::NoPath).0,
+                control,
+                relay_shared: Default::default(),
+            },
+            &DialOptions::default(),
+        );
+        (underlay, reaches, control_tx)
+    }
+
+    /// Step 20 ms at a time until the chosen route is suspect, with the
+    /// session's datagrams still arriving on it at every step and no probe
+    /// answered: a probe stuck behind an upload's queue. Returns the probe
+    /// that is out on the route.
+    async fn suspect_while_delivering(underlay: &mut HybridUnderlay, route: Route) -> (PathId, u64) {
+        let origin = Origin { path: UDP_PATH, addr: Some(route.addr) };
+        let mut out = None;
+        let end = Instant::now() + Duration::from_secs(60);
+        while !underlay.paths.suspect() && Instant::now() < end {
+            tokio::time::advance(Duration::from_millis(20)).await;
+            underlay.authenticated(origin);
+            for (path, probe) in underlay.poll_probes(Instant::now()).pings {
+                if underlay.paths.route_of(path) == Some(route) {
+                    out = Some((path, probe));
+                }
+            }
+        }
+        assert!(underlay.paths.suspect(), "a probe out for a silence window makes the route suspect");
+        out.expect("a probe went out on the route")
+    }
+
+    /// A route turns suspect when one probe's answer takes longer than its
+    /// silence window, also while the session's datagrams keep arriving on
+    /// it: a probe queued behind an upload at the bottleneck. That is no
+    /// route change, and nothing in flight was lost. A report makes the
+    /// tunnel's TCP resend what is in flight and start its window over, and
+    /// the route was reported twice per late probe (when it turned suspect
+    /// and when the answer came), one probe every five seconds.
+    #[tokio::test]
+    async fn a_late_probe_on_a_route_that_still_delivers_is_no_route_change() {
+        tokio::time::pause();
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mapped = peer.local_addr().unwrap();
+        let (mut underlay, _reaches, _control) = told_underlay("203.0.113.7:50000".parse().unwrap()).await;
+        let start = Instant::now();
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(mapped) });
+        for (path, probe) in underlay.poll_probes(start).pings {
+            underlay.on_pong(path, probe, start + Duration::from_millis(1));
+        }
+        let route = Route { carrier: Carrier::Udp, addr: mapped };
+        assert_eq!(underlay.paths.current(), Some(route));
+        underlay.socket.writable().await.unwrap();
+        underlay.transmit(b"first", SendClass::Bulk);
+        let _ = underlay.take_path_change();
+
+        // The probe's answer is late; the upload's own datagrams are not.
+        let (path, probe) = suspect_while_delivering(&mut underlay, route).await;
+        underlay.transmit(b"sprayed", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "the suspect route still delivers: no change");
+        underlay.on_pong(path, probe, Instant::now());
+        assert_eq!(underlay.paths.current(), Some(route), "the late answer came");
+        underlay.transmit(b"on the route again", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "the tunnel was told nothing, so nothing ended");
+
+        // The next late probe is a real cut: the route delivers while it
+        // turns suspect, then nothing more arrives. The tunnel is told once
+        // the route has been silent for its window, with no send of its own.
+        let (path, probe) = suspect_while_delivering(&mut underlay, route).await;
+        underlay.transmit(b"sprayed", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "still delivering");
+        // The tunnel is woken when the route's silence window ends (four
+        // round trips, at least 100 ms), not at its next send or timer.
+        let wake = underlay.poll_probes(Instant::now()).next.expect("a wake is asked for");
+        let wait = wake - Instant::now();
+        assert!(
+            wait >= Duration::from_millis(100) && wait <= Duration::from_millis(200),
+            "woken in {wait:?}"
+        );
+        tokio::time::advance(wait - Duration::from_millis(1)).await;
+        assert!(!underlay.take_path_change(), "a millisecond short of the window is not silence yet");
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(underlay.take_path_change(), "the suspect route fell silent");
+        assert!(!underlay.take_path_change(), "told once per change");
+        underlay.on_pong(path, probe, Instant::now());
+        assert_eq!(underlay.paths.current(), Some(route), "the route is back");
+        assert!(underlay.take_path_change(), "told of the silence, so told of its end");
+        assert!(!underlay.take_path_change(), "told once per change");
+    }
+
+    /// The selector leaves a relayed route that works for a direct one that
+    /// answers faster. No route was ever silent, and the tunnel is still
+    /// told: datagrams now take another road, and what is in flight on the
+    /// old one may arrive after what follows it.
+    #[tokio::test]
+    async fn the_tunnel_is_told_when_the_route_moves_with_no_silence() {
+        tokio::time::pause();
+        let relay_peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let relayed = relay_peer.local_addr().unwrap();
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mapped = peer.local_addr().unwrap();
+        let (mut underlay, _reaches, _control) = told_underlay(relayed).await;
+        let relay = Route { carrier: Carrier::Udp, addr: relayed };
+        let direct = Route { carrier: Carrier::Udp, addr: mapped };
+        // Only the relayed route answers at first.
+        let start = Instant::now();
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(relayed) });
+        for (path, probe) in underlay.poll_probes(start).pings {
+            if underlay.paths.route_of(path) == Some(relay) {
+                underlay.on_pong(path, probe, start + Duration::from_millis(40));
+            }
+        }
+        assert_eq!(underlay.paths.current(), Some(relay));
+        underlay.socket.writable().await.unwrap();
+        underlay.transmit(b"first", SendClass::Bulk);
+        let _ = underlay.take_path_change();
+        underlay.transmit(b"on the relay", SendClass::Bulk);
+        assert!(!underlay.take_path_change(), "a send on a live route is no change");
+        // The peer reaches us directly, and from here both routes answer.
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(mapped) });
+        let end = start + Duration::from_secs(120);
+        while underlay.paths.current() != Some(direct) && Instant::now() < end {
+            tokio::time::advance(Duration::from_millis(20)).await;
+            let now = Instant::now();
+            underlay.authenticated(Origin { path: UDP_PATH, addr: Some(relayed) });
+            for (path, probe) in underlay.poll_probes(now).pings {
+                let rtt = match underlay.paths.route_of(path) {
+                    Some(route) if route == direct => Duration::from_millis(1),
+                    Some(route) if route == relay => Duration::from_millis(40),
+                    _ => continue,
+                };
+                underlay.on_pong(path, probe, now + rtt);
+            }
+            assert!(!underlay.paths.suspect(), "no route goes quiet in this test");
+        }
+        assert_eq!(underlay.paths.current(), Some(direct), "the selector moves to the direct route");
+        assert!(!underlay.take_path_change(), "nothing changed before a datagram took the new route");
+        underlay.transmit(b"on the direct route", SendClass::Bulk);
+        assert_eq!(underlay.direct, Some(direct));
+        assert!(underlay.take_path_change(), "the route moved");
         assert!(!underlay.take_path_change(), "told once per change");
     }
 

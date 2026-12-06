@@ -11,8 +11,16 @@ import UIKit
 /// (or stayed on what it said before the pull) for as long as the read hung. Home now reads the wheel
 /// (`ListPullToRefresh.onRefreshingChanged`, ConversationsHome's `pulling`): while it shows, a pull's
 /// retry adds no toast (#74996); once it has gone, the toast is the one a retry with no pull shows.
+///
+/// Both tests time the wheel's deadline on the wall clock, so they run only in a run of their own
+/// (`CMUX_KIT_MEASURED_ALONE=1`: each simulator run of the kit runs them after the rest, alone, through
+/// scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of CmuxMobileChiefTests, their work
+/// held the main thread past the bound: the 0.6 s wheel ended 1.78 s in, against a bound of 1.6 s, in two whole
+/// kits, while the same test over a dropped link passed (T54). No bound changes.
 @MainActor
-@Suite(.serialized) struct HomePullToastTests {
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                             "times the wheel's deadline on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+struct HomePullToastTests {
     /// A read that answers when the test says.
     @MainActor
     final class Gate {
