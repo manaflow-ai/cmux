@@ -174,10 +174,10 @@ extension CMUXCLI {
             id, title, surfaceRef
         ))
         if payload["recipient_has_agent"] as? Bool == false {
-            FileHandle.standardError.write(Data((String(
+            cliWriteStderr(String(
                 localized: "cli.agentMessage.noAgent",
                 defaultValue: "No agent activity seen on that surface yet. The message waits until an agent there picks it up."
-            ) + "\n").utf8))
+            ) + "\n")
         }
     }
 
@@ -280,7 +280,12 @@ extension CMUXCLI {
                             client: client
                         )
                         if !deferred.text.isEmpty {
-                            FileHandle.standardError.write(Data((deferred.text + "\n").utf8))
+                            // Claude reads the message from stderr. With that
+                            // reader gone nobody saw it, so the lease is left
+                            // to expire and the app offers the message again.
+                            guard cliWrite(deferred.text + "\n", to: FileHandle.standardError, onBrokenPipe: .ignore) else {
+                                exit(0)
+                            }
                             if let leaseID = deferred.leaseID {
                                 _ = Self.agentInboxAcknowledge(
                                     surfaceId: surfaceId,

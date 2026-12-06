@@ -2707,3 +2707,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_sparse_sibling_import_lint.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_gate_job_names.py"
+lane = "linux-guard"
