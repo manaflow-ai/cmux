@@ -434,15 +434,16 @@ export function modelRoute(): ModelRouteFeature {
    * The model the router said a person's chat with no model login starts on (its `/included` read's `default_model`:
    * Particle-1 where its zero data retention key is set), kept five minutes; nothing where it said none.
    */
-  const defaults = new Map<string, { model: string | undefined; at: number }>();
-  const defaultOf = async (userId: string | null | undefined): Promise<string | undefined> => {
-    if (ctx.env.CLOUD_TS_INCLUDED_MODEL || !userId) return undefined;
+  const defaults = new Map<string, { model: string | undefined; offered?: ReadonlySet<string>; at: number }>();
+  /** The same read's default model and the models it listed for the person (`offered`; unknown until it answered). */
+  const includedOf = async (userId: string | null | undefined): Promise<{ model?: string; offered?: ReadonlySet<string> }> => {
+    if (!userId) return {};
     const known = defaults.get(userId);
-    if (known && Date.now() - known.at < 300_000) return known.model;
+    if (known && Date.now() - known.at < 300_000) return known;
     // One read at most per five minutes, whatever it answers: a router that is down must not slow every call.
-    defaults.set(userId, { model: known?.model, at: Date.now() });
+    defaults.set(userId, { model: known?.model, offered: known?.offered, at: Date.now() });
     await router(null, userId, "/included");
-    return defaults.get(userId)?.model;
+    return defaults.get(userId) ?? {};
   };
 
   const router = async (
@@ -469,7 +470,9 @@ export function modelRoute(): ModelRouteFeature {
       if (res.status >= 500 || body === null) return { reason: "upstream" };
       if (path === "/included" && res.status === 200 && userId) {
         const said = (body as { default_model?: unknown }).default_model;
-        defaults.set(userId, { model: typeof said === "string" ? said : undefined, at: Date.now() });
+        const listed = (body as { models?: unknown }).models;
+        const offered = Array.isArray(listed) ? new Set(listed.map((m) => String((m as { id?: unknown } | null)?.id ?? ""))) : undefined;
+        defaults.set(userId, { model: typeof said === "string" ? said : undefined, offered, at: Date.now() });
       }
       return { status: res.status, body };
     } catch {
@@ -631,7 +634,8 @@ export function modelRoute(): ModelRouteFeature {
       const read = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
       if (read === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
       // The router names models `vendor/model`: a Claude harness's model is named its way.
-      const body = r.source === "included" ? includedBody(ctx.env, read, await defaultOf(thread?.createdBy)) : read;
+      const inc = r.source === "included" ? await includedOf(thread?.createdBy) : undefined;
+      const body = inc ? includedBody(ctx.env, read, inc.model, inc.offered) : read;
       const abort = new AbortController();
       const onAbort = () => abort.abort();
       req.signal.addEventListener("abort", onAbort);

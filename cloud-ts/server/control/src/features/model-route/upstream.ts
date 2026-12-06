@@ -145,11 +145,19 @@ export function downstreamHeaders(from: Headers): Headers {
  * `vendor/model` and knows no Claude Code alias): a catalog id is kept; an Opus name is Claude Opus; a Haiku name (Claude
  * Code's quick background calls) is the fast model; any other is the default model: CLOUD_TS_INCLUDED_MODEL, else what
  * the router said a chat with no model login starts on (`byDefault`, its `/included` read), else DeepSeek V4 Pro.
+ * `offered`: the models the router's `/included` read listed for the person, where it is known.
  */
-export function includedModel(env: Env, model: string, byDefault?: string): string {
+export function includedModel(env: Env, model: string, byDefault?: string, offered?: ReadonlySet<string>): string {
   if (model.includes("/")) return model;
   const m = model.toLowerCase();
-  if (m.includes("opus")) return env.CLOUD_TS_INCLUDED_OPUS_MODEL ?? "anthropic/claude-opus-5.5";
+  if (m.includes("opus")) {
+    const opus = env.CLOUD_TS_INCLUDED_OPUS_MODEL ?? "anthropic/claude-opus-5.5";
+    // Claude Code's own default is an Opus name. Where the router does not offer Claude Opus to this person (no
+    // provider serves it in the deployment, or the plan leaves it out), such a call runs on the default model instead
+    // of ending "unavailable" on the chat's first turn.
+    if (offered && !offered.has(opus)) return env.CLOUD_TS_INCLUDED_MODEL ?? byDefault ?? opus;
+    return opus;
+  }
   // Where the router names a default (Particle-1 on its zero data retention key), the quick calls use it too: it is
   // the model known to be served there, and it is priced as a fast model.
   if (m.includes("haiku")) return env.CLOUD_TS_INCLUDED_FAST_MODEL ?? byDefault ?? "deepseek/deepseek-v4-flash";
@@ -157,7 +165,7 @@ export function includedModel(env: Env, model: string, byDefault?: string): stri
 }
 
 /** A Messages body with its `model` named the router's way (`includedModel`); any other body is left as it is. */
-export function includedBody(env: Env, body: ArrayBuffer | undefined, byDefault?: string): ArrayBuffer | undefined {
+export function includedBody(env: Env, body: ArrayBuffer | undefined, byDefault?: string, offered?: ReadonlySet<string>): ArrayBuffer | undefined {
   if (!body?.byteLength) return body;
   let json: unknown;
   try {
@@ -168,7 +176,7 @@ export function includedBody(env: Env, body: ArrayBuffer | undefined, byDefault?
   if (!json || typeof json !== "object" || Array.isArray(json)) return body;
   const o = json as Record<string, unknown>;
   if (typeof o.model !== "string") return body;
-  const model = includedModel(env, o.model, byDefault);
+  const model = includedModel(env, o.model, byDefault, offered);
   if (model === o.model) return body;
   return new TextEncoder().encode(JSON.stringify({ ...o, model })).buffer as ArrayBuffer;
 }

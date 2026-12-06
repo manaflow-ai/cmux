@@ -284,6 +284,13 @@ test("included upstream, model names and bodies", () => {
   expect(includedUpstream({ CLOUD_TS_INCLUDED_UPSTREAM: "ftp://x" })).toBeNull();
   expect(includedUpstream({ CLOUD_TS_INCLUDED_UPSTREAM: "https://cmux.com/v1/inference/" })).toBe("https://cmux.com/v1/inference");
   expect(includedModel({}, "claude-opus-5-5")).toBe("anthropic/claude-opus-5.5");
+  // Claude Code's own default is an Opus name: where the router does not offer Claude Opus to the person, the call
+  // runs on the default model; where it does, or nothing is known of what it offers, on Claude Opus.
+  const offered = new Set(["particle-ai/particle-1"]);
+  expect(includedModel({}, "claude-opus-5-5", "particle-ai/particle-1", offered)).toBe("particle-ai/particle-1");
+  expect(includedModel({}, "claude-opus-5-5", "particle-ai/particle-1", new Set(["anthropic/claude-opus-5.5"]))).toBe("anthropic/claude-opus-5.5");
+  expect(includedModel({}, "claude-opus-5-5", "particle-ai/particle-1")).toBe("anthropic/claude-opus-5.5");
+  expect(includedModel({}, "claude-opus-5-5", undefined, offered)).toBe("anthropic/claude-opus-5.5");
   expect(includedModel({ CLOUD_TS_INCLUDED_MODEL: "particle-ai/particle-1" }, "sonnet")).toBe("particle-ai/particle-1");
   expect(includedModel({}, "moonshotai/kimi-k2.7-code")).toBe("moonshotai/kimi-k2.7-code");
   const dec = (b: ArrayBuffer | undefined) => JSON.parse(new TextDecoder().decode(b));
