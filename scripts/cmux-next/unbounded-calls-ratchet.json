@@ -1,9 +1,9 @@
 {
  "schema": "unbounded-calls-ratchet/v1",
- "total": 155,
+ "total": 165,
  "by_rule": {
-  "rs-network-no-timeout": 32,
-  "rs-process-no-timeout": 123
+  "rs-network-no-timeout": 36,
+  "rs-process-no-timeout": 129
  },
  "files": {
   "cmux-tui/crates/acpmux/src/acpmux_mcp_bg.rs": {
@@ -140,6 +140,9 @@
   "cmux-tui/crates/acpmux/src/collate/shared.rs": {
    "rs-process-no-timeout": 2
   },
+  "cmux-tui/crates/acpmux/src/computer_use/client.rs": {
+   "rs-network-no-timeout": 1
+  },
   "cmux-tui/crates/acpmux/src/config/launchers.rs": {
    "rs-process-no-timeout": 2
   },
@@ -158,6 +161,9 @@
   "cmux-tui/crates/acpmux/src/daemon/exe_swap.rs": {
    "rs-process-no-timeout": 2
   },
+  "cmux-tui/crates/acpmux/src/daemon/listener_handover.rs": {
+   "rs-network-no-timeout": 1
+  },
   "cmux-tui/crates/acpmux/src/daemon/listener_keeper.rs": {
    "rs-network-no-timeout": 1
   },
@@ -165,6 +171,9 @@
    "rs-process-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/daemon/managed_unit.rs": {
+   "rs-process-no-timeout": 3
+  },
+  "cmux-tui/crates/acpmux/src/daemon/restart_backoff.rs": {
    "rs-process-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/daemon/runtime_stall.rs": {
@@ -210,8 +219,14 @@
   "cmux-tui/crates/acpmux/src/hub/pool/reaper.rs": {
    "rs-process-no-timeout": 1
   },
+  "cmux-tui/crates/acpmux/src/hub/remote_sandbox.rs": {
+   "rs-process-no-timeout": 1
+  },
   "cmux-tui/crates/acpmux/src/hub/secrets.rs": {
    "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/hub/turn_shots.rs": {
+   "rs-network-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/hub/verify.rs": {
    "rs-process-no-timeout": 1
@@ -233,6 +248,9 @@
   },
   "cmux-tui/crates/acpmux/src/hypervisor/libvirt.rs": {
    "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/launch_credential.rs": {
+   "rs-network-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs": {
    "rs-network-no-timeout": 1
@@ -329,6 +347,9 @@
   },
   "cmux-tui/crates/acpmux/src/tui_entry.rs": {
    "rs-process-no-timeout": 1
+  },
+  "cmux-tui/crates/acpmux/src/vault/store.rs": {
+   "rs-process-no-timeout": 2
   },
   "cmux-tui/crates/acpmux/src/write_journal/diff.rs": {
    "rs-process-no-timeout": 1

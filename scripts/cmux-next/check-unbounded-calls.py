@@ -109,7 +109,11 @@ def python_findings(src: str) -> list[tuple[int, str, str]]:
                 imports[a.asname or a.name] = f"{node.module}.{a.name}"
         elif isinstance(node, ast.Import):
             for a in node.names:
-                modules[a.asname or a.name.split(".")[0]] = a.name
+                # `import a.b` binds `a` (the package); `import a.b as c` binds `c` to a.b
+                if a.asname:
+                    modules[a.asname] = a.name
+                else:
+                    modules[a.name.split(".")[0]] = a.name.split(".")[0]
     out: list[tuple[int, str, str]] = []
 
     def add(node: ast.AST, rule: str) -> None:
@@ -261,7 +265,7 @@ def rust_findings(src: str) -> list[tuple[int, str, str]]:
             in_test = True  # the rest of the file is the test module, by convention
         if in_test:
             continue
-        window = "\n".join(lines[max(0, i - 4):i + 1])
+        window = "\n".join(lines[max(0, i - 4):i])  # this line and the three before it
         for rule, rx in RUST_RULES:
             if rx.search(code) and not RUST_TIMEOUT_NEAR.search(window):
                 out.append((i, rule, ""))
