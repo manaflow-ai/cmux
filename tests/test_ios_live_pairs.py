@@ -124,6 +124,49 @@ class IosLivePairs(unittest.TestCase):
         self.assertEqual(self.ok("a", "pair", "take").splitlines()[-1], "fakehost/1")
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
+    def without_reach(self, home: Path) -> dict:
+        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one."""
+        dirs = [d for d in os.environ["PATH"].split(os.pathsep) if d and not (Path(d) / "reach").exists()]
+        home.mkdir(parents=True, exist_ok=True)
+        return dict(PATH=os.pathsep.join(dirs), HOME=str(home))
+
+    def test_with_no_reach_a_host_call_says_reach_is_missing(self) -> None:
+        # Before: every pair said {"up": false, "error": "no answer"} and exited 0: "reach: command not found" went
+        # to /dev/null, so a machine without reach looked like a fleet of dead pairs.
+        for args in (("pair", "list"), ("pair", "take"), ("slots",)):
+            r = self.call("a", *args, **self.without_reach(self.tmp / "empty-home"))
+            self.assertNotEqual(r.returncode, 0, f"ios-live {' '.join(args)}: {r.stdout}")
+            self.assertIn("no reach", r.stderr)
+            self.assertNotIn("no answer", r.stdout)
+        # Help needs no host, so it needs no reach.
+        r = self.call("a", "pair", "help", **self.without_reach(self.tmp / "empty-home"))
+        self.assertNotIn("no reach", r.stderr)
+
+    def test_a_reach_where_ws_sync_deploys_it_is_the_one_every_call_uses(self) -> None:
+        # pool_flag found a reach there, but every call ran a bare `reach` off PATH, which was not there.
+        home = self.tmp / "ws-home"
+        env = self.without_reach(home)
+        deployed = home / ".local" / "share" / "ws-sync" / "deploy" / "tools" / "reach"
+        deployed.parent.mkdir(parents=True)
+        shutil.copy2(self.tmp / "bin" / "reach", deployed)
+        self.assertEqual(self.ok("a", "pair", "take", **env).splitlines()[-1], "fakehost/1")
+        listed = [json.loads(line) for line in self.ok("a", "pair", "list", **env).splitlines() if line.startswith("{")]
+        self.assertEqual([p["pair"] for p in listed], [1, 2])
+
+    def test_a_pair_that_does_not_answer_says_why(self) -> None:
+        down = self.tmp / "down-bin"
+        down.mkdir()
+        reach = down / "reach"
+        reach.write_text('#!/usr/bin/env bash\necho "ssh: connect to host $1 port 22: Connection \\"refused\\"" >&2\nexit 255\n')
+        reach.chmod(0o755)
+        r = self.call("a", "pair", "list", PATH=f"{down}{os.pathsep}{self.env['PATH']}")
+        listed = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
+        # The fields host.sh's own line has: the pair's number and its host.
+        self.assertEqual([(p["pair"], p["host"]) for p in listed], [(1, "fakehost"), (2, "fakehost")], r.stdout + r.stderr)
+        for p in listed:
+            self.assertFalse(p["up"])
+            self.assertIn('Connection "refused"', p["error"])
+
 
 class OwnTag(unittest.TestCase):
     """cmux_next_pair_e2e.py step_tag: a held pair's tag (host.sh pair_tag) is the run's own, as a step's is."""
@@ -256,6 +299,27 @@ class FleetNode(unittest.TestCase):
             out = subprocess.run(["bash", "-c", f'ls -d {root}/node-[0-9]* | sort -t- -k2 -V | tail -n 1'],
                                  capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual(Path(out).name, "node-24.22.1")
+
+
+class PairPhoneSetupDone(unittest.TestCase):
+    """host.sh install_and_launch: a pair's phone launches with setup done. A pair's phone is a fresh install signed
+    in at launch, which drops the plist's setupComplete, so every relaunch and swap opened on setup's intro over the
+    shell (cmux28 and cmux13s-mac-mini pair 1, 2026-12-05: phone.png showed the intro, not the paired app)."""
+
+    def test_a_pairs_phone_launch_says_setup_is_done(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("install_and_launch() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" ]] || setup=(-cmuxMobile.setupComplete YES)')
+        launch = body.index('launch "$udid" "$bundle_id" ${setup[@]+"${setup[@]}"}')
+        self.assertLess(guard, launch)
+        self.assertLess(launch, body.index('${launch_args[@]+"${launch_args[@]}"}', launch), "the caller's arguments last")
+
+    def test_the_e2e_pairing_launches_say_setup_is_done(self):
+        text = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
+        self.assertEqual(text.count('"-cmux-mobile-settings-page", "devices"] + SETUP_DONE'), 2)
+        self.assertNotIn('"-cmux-mobile-settings-page", "devices"],', text)
+
 
 if __name__ == "__main__":
     sys.exit(unittest.main())

@@ -87,7 +87,7 @@ public import CmuxNextDesignTokens
     /// pane clips the frame's point away (the page window shows only inside the content area).
     func pageFrame(in bounds: NSRect) -> NSRect {
         let frame = contentFrame(in: bounds)
-        guard let pane, pane.page?.showsChromium == true else { return frame }
+        guard let pane, pane.page?.engineDecision.engine == .cef else { return frame }
         let band = Self.chromiumFrameBand
         return NSRect(x: frame.minX, y: pane.isFlipped ? frame.minY - band : frame.minY,
                       width: frame.width, height: frame.height + band)

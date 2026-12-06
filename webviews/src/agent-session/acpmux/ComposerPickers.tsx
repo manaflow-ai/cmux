@@ -71,6 +71,7 @@ import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
+import { includedNoteKey, includedOffer, useCloudInference, withIncludedOffer } from "./cloudV2Inference";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -82,15 +83,15 @@ import {
 import {
   cloudV2Agent,
   cloudV2ModelName,
-  cloudV2ModelUnnamed,
   cloudV2On,
+  cloudV2OwnModels,
+  cloudV2LastModel,
   cloudV2PendingChip,
+  rememberCloudV2Model,
   cloudV2PickerCatalog,
   cloudV2PickerEntries,
   isCloudV2Chat,
-  cloudV2OwnModels,
-  cloudV2LastModel,
-  rememberCloudV2Model,
+  cloudV2ModelUnnamed,
 } from "./cloudV2";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
@@ -343,9 +344,12 @@ export function ComposerPickers({
     : allEntries;
   const legacyCloud = onCloud && !cloudServed && !v2;
   // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
+  // The plan's included model (cloudV2Inference.ts) leads a new Cloud chat's picker, above the person's own logins.
+  const includedTiers = useCloudInference();
+  const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedOffer(includedTiers) : undefined;
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? cloudPickerEntries(v2Entries)
+      ? withIncludedOffer(cloudPickerEntries(v2Entries), included, included ? t(includedNoteKey(included.tier)) : "")
       : v2Entries
     : legacyCloud
       ? cloudPickerEntries(allEntries)
@@ -985,10 +989,13 @@ export function ComposerPickers({
         : model.name
       : undefined;
   const reportedName = shown
-    ? // Only the exact row: "claude-opus-5-5[1m]" keeps its wide-context name (modelIdName).
-      ((catalogModel?.id === shown || catalogModel?.release === shown ? catalogModel?.name : undefined) ??
-      ownName ??
-      modelIdName(shown, t))
+    ? included && shown === included.model
+      ? // The plan's included model is named as the backend names it ("Particle-1"), never read off its id.
+        included.name
+      : // Only the exact row: "claude-opus-5-5[1m]" keeps its wide-context name (modelIdName).
+        ((catalogModel?.id === shown || catalogModel?.release === shown ? catalogModel?.name : undefined) ??
+        ownName ??
+        modelIdName(shown, t))
     : undefined;
   // An alias the harness names by its family alone ("opus" is "Opus" until Claude Code's own list
   // answers) is named as the release it runs ("Opus 5.5"), never the bare family (Leo 2026-11-02:
