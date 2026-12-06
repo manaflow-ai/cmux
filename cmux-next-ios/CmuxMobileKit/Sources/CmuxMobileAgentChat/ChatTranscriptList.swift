@@ -888,7 +888,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidScroll?(scrollView)
-        movedAt = CACurrentMediaTime()
         readAheadIfNear()
         steadyWarmNear()
         measureStreamIfNear()
@@ -1215,33 +1214,31 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private static let viewedProbe = DiffFile(path: "", status: .modified, lines: [], hasFullContext: false)
     private var shownDisclosures = -1
 
-    /// When the list last moved (the reader's scroll, a fling, the follow).
-    private var movedAt: CFTimeInterval = 0
-    /// A reload waits for the next frame (`reloadSoon`).
+    /// A reload waits for the end of this pass of the run loop (`reloadSoon`).
     private var reloadDue = false
-    private var reloadLink: CADisplayLink?
+    private var reloadObserver: CFRunLoopObserver?
 
     /// A reload for something that arrived by itself: a store change, layouts made off the main
-    /// thread, more of the answer shown. At rest it runs now. While the list moves, those that
-    /// arrive within one frame share one reload at the next: a page landing under a fling came as
-    /// 4 or 5 of them in a frame (its turns, then its rows' layouts in batches), 14 to 17 ms of
-    /// that frame's main thread where one takes 3 to 4.
+    /// thread, more of the answer shown. Those that arrive in one pass of the run loop share one
+    /// reload, run before the pass ends and so before the frame is committed: a page landing under
+    /// a fling came as 4 or 5 of them in a frame (its turns, then its rows' layouts in batches),
+    /// 14 to 17 ms of that frame's main thread where one takes 3 to 4. Nothing waits for a later
+    /// frame: holding them for the next one (a display link) dropped a frame of its own.
     private func reloadSoon() {
-        // A reader following the answer sees each reload's rows at once: the follow moves the list
-        // to them in the same frame, and a frame's wait showed as the newest line arriving late.
-        guard !surface.following, CACurrentMediaTime() - movedAt < 0.1 else { return reload() }
         if reloadDue { ChatPerfSignal.count("chat.reloadsMerged") }
         reloadDue = true
-        guard reloadLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(reloadTick(_:)))
-        link.add(to: .main, forMode: .common)
-        reloadLink = link
-    }
-
-    @objc private func reloadTick(_ link: CADisplayLink) {
-        link.invalidate()
-        reloadLink = nil
-        if reloadDue { reload() }
+        guard reloadObserver == nil else { return }
+        // Before Core Animation's own commit observer (order 2,000,000).
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
+                                                          false, 1_900_000) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reloadObserver = nil
+                if self.reloadDue { self.reload() }
+            }
+        }
+        reloadObserver = observer
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     func reload() {
