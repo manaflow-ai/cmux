@@ -361,6 +361,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const scroller = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   const released = useHiddenRelease(scroller);
+  const releasedRef = useRef(released);
+  useLayoutEffect(() => {
+    releasedRef.current = released;
+  });
   const [adapter] = useState(() => new VirtualListAdapter());
 
   // Viewport geometry and bottom composer/tray stack.
@@ -459,13 +463,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // Live refs read by imperative callbacks / ResizeObserver (written in layout effect, never render).
   const estimateGaps = estimate.gaps ?? EMPTY_GAPS;
   const rowsRef = useRef(rows);
-  const estimateHeightsRef = useRef(estimate.heights);
-  const estimateGapsRef = useRef(estimateGaps);
   const [setSizeBox] = useState(() => new SizeHolder(String(canLoadOlder ? -1 : rows.length)));
   useLayoutEffect(() => {
     rowsRef.current = rows;
-    estimateHeightsRef.current = estimate.heights;
-    estimateGapsRef.current = estimateGaps;
     setSizeBox.set(String(canLoadOlder ? -1 : rows.length));
   });
 
@@ -521,19 +521,35 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     shouldSeatAtFoot && box.height > 0 && rows.length > 0 ? Math.max(0, box.height - rawContentHeight) : 0;
   const paddingStart = contentStart + footRoom + firstGap;
 
-  const measureRowElement = useCallback((element: Element) => {
-    const rawIndex = element.getAttribute("data-index");
-    const index = rawIndex !== null ? Number(rawIndex) : -1;
-    // `drawnHeightOf` returns undefined when the pane is hidden (`display: none`) or skipped;
-    // fall back to the estimate rather than `getBoundingClientRect().height` (`0`) so hidden
-    // panes never poison `itemSizeCache` with 0px heights.
-    const drawn = drawnHeightOf(element as HTMLElement);
-    const heights = estimateHeightsRef.current;
-    const body = drawn ?? (index >= 0 && index < heights.length ? heights[index]! : 56);
-    const gaps = estimateGapsRef.current;
-    const gapBelow = index >= 0 && index + 1 < gaps.length ? gaps[index + 1]! : 0;
-    return body + gapBelow;
-  }, []);
+  const measureRowElement = useCallback(
+    (element: Element) => {
+      const rawIndex = element.getAttribute("data-index");
+      const index = rawIndex !== null ? Number(rawIndex) : -1;
+      // `drawnHeightOf` returns undefined when the pane is hidden (`display: none`) or skipped;
+      // preserve an already-measured height for the same row when hidden, else fall back to the
+      // current commit's estimate so hidden panes never poison `itemSizeCache` with 0px heights.
+      const drawn = drawnHeightOf(element as HTMLElement);
+      let body = drawn;
+      if (body === undefined) {
+        const rowId = element.getAttribute("data-row-id");
+        if (
+          rowId !== null &&
+          index >= 0 &&
+          rowsRef.current[index]?.id === rowId &&
+          index < placedLayoutRef.current.geometry.count
+        ) {
+          const prev = placedLayoutRef.current.geometry.heightAt(index);
+          if (prev > 0) body = prev;
+        }
+      }
+      if (body === undefined) {
+        body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
+      }
+      const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
+      return body + gapBelow;
+    },
+    [estimate.heights, estimateGaps],
+  );
 
   const estimateRowSize = useCallback(
     (index: number) => {
@@ -624,6 +640,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     placedLayoutRef.current = placedLayout;
   });
 
+  // `virtualApi.measure()` clears `itemSizeCache` without re-measuring nodes already in
+  // `elementsCache`. Re-measure mounted `.acpmux-row` nodes synchronously right after so rows whose
+  // `ResizeObserver` box did not change never fall back to estimates and overlap adjacent rows.
+  const remeasureMounted = useCallback(() => {
+    virtualApi.measure();
+    const host = thread.current;
+    if (!host) return;
+    for (const node of host.querySelectorAll<HTMLElement>(".acpmux-row")) {
+      virtualApi.measureElement(node);
+    }
+  }, [virtualApi]);
+
   // Re-measure all cached row heights when width, font/look, or attachment display changes.
   const prevWidthLookRef = useRef({ rowWidth, chatLook, chatScale, attachmentView, registry });
   useLayoutEffect(() => {
@@ -636,9 +664,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       prev.registry !== registry
     ) {
       prevWidthLookRef.current = { rowWidth, chatLook, chatScale, attachmentView, registry };
-      virtualApi.measure();
+      remeasureMounted();
     }
-  }, [virtualApi, rowWidth, chatLook, chatScale, attachmentView, registry]);
+  }, [remeasureMounted, rowWidth, chatLook, chatScale, attachmentView, registry]);
 
   // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
   // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
@@ -779,8 +807,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     followingRef.current = true;
     setFollowingState(true);
     setRefinedSession(UNPOSITIONED);
-    virtualApi.measure();
-  }, [sessionId, virtualApi, olderAsk]);
+    remeasureMounted();
+  }, [sessionId, remeasureMounted, olderAsk]);
 
   // Seen rows & keepFrom reporting (throttled to 1 rAF per scroll frame).
   const [seenTracker] = useState(() => new SeenRows());
@@ -875,9 +903,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, [sessionId, rows, box.height, openAt, virtualApi, onFollowingChange, scheduleVisibleReport, checkOlder]);
 
   // Keep pinned to the live edge when composer/dock padding or streamed content grows while following.
-  // Skip while an explicit smooth jump (`jumpToLatest` / send) is animating so we never abort it mid-flight.
+  // Skip while hidden (`released` or `clientHeight <= 0`) so switching to a terminal never clamps
+  // `scrollOffset` to 0, and skip while an explicit smooth jump (`jumpToLatest` / send) is animating.
   useLayoutEffect(() => {
     if (
+      released ||
       pendingScroll ||
       smoothScrollingRef.current ||
       !followingRef.current ||
@@ -886,14 +916,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     )
       return;
     const el = scroller.current;
-    if (!el || rows.length === 0) return;
+    if (!el || el.clientHeight <= 0 || rows.length === 0) return;
     const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - el.clientHeight);
     if (Math.abs(maxTop - el.scrollTop) > 1) {
       writeScrollTop(el, maxTop, "follow");
       virtualApi.syncOffset(el.scrollTop);
       lastScrollTopRef.current = el.scrollTop;
     }
-  }, [pendingScroll, totalSize, paddingEnd, rows.length, box.height, canLoadNewer, virtualApi]);
+  }, [released, pendingScroll, totalSize, paddingEnd, rows.length, box.height, canLoadNewer, virtualApi]);
 
   // Synchronously keep pinned to latest when the viewport resizes (same-frame paint with zero glide).
   useLayoutEffect(() => {
@@ -901,11 +931,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!el || typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(() => {
       if (
+        releasedRef.current ||
         pendingScrollRef.current ||
         smoothScrollingRef.current ||
         !followingRef.current ||
         turnAnchorRef.current !== null ||
         canLoadNewer ||
+        el.clientHeight <= 0 ||
         rowsRef.current.length === 0
       )
         return;
