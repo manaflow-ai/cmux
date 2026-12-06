@@ -1203,6 +1203,11 @@ impl HybridUnderlay {
             }
             Control::PeerEndpoints { endpoints, relayed, relayed_tls } => {
                 tracing::debug!(?endpoints, ?relayed, ?relayed_tls, "WireGuard peer announced new endpoints");
+                // The route in use, when the peer still lists its address:
+                // the second announcement of one roam (sent once the peer's
+                // other addresses are gathered, when datagrams already take
+                // the new route) or a TURN allocation it took again.
+                let listed = self.direct.filter(|route| endpoints.contains(&route.addr.to_string()));
                 // An empty list says only that the peer's network changed.
                 if !endpoints.is_empty() {
                     // A route a `reach` chose to an address the peer no longer
@@ -1243,8 +1248,10 @@ impl HybridUnderlay {
                 self.spray_until = Some(now + ROAM_SPRAY);
                 self.next_spray = None;
                 self.last_marker = None;
-                // What we sent toward its old network may be lost.
-                self.route_moved = true;
+                // What we sent toward its old network may be lost. The route
+                // moved unless it is still the listed one: then the tunnel
+                // resends and keeps what this route taught it.
+                self.route_moved |= listed.is_none() || self.direct != listed;
                 self.replay_recent(true);
             }
             Control::Reached { from, via_turn } => self.reached(from, via_turn),
@@ -3131,6 +3138,7 @@ mod tests {
         underlay.transmit(b"on the relay", SendClass::Bulk);
         assert_eq!(underlay.direct, Some(relay));
         assert!(underlay.take_path_change(), "the route moved");
+        assert!(underlay.moved_to_new_route(), "and the tunnel starts over on it");
         assert!(!underlay.take_path_change(), "told once per change");
     }
 
@@ -3329,6 +3337,33 @@ mod tests {
         assert!(!underlay.moved_to_new_route());
     }
 
+    /// A roaming peer announces twice: its host addresses at once, then all
+    /// of them once the rest are gathered, by when datagrams already take
+    /// the new route. The second lists the route in use, so it is no move
+    /// (the tunnel resends and keeps the round trip and window it has just
+    /// measured there); an announcement that drops the route's address is.
+    #[tokio::test]
+    async fn an_announcement_that_still_lists_the_route_in_use_is_no_move() {
+        let here: SocketAddr = "192.168.1.20:41000".parse().unwrap();
+        let (mut underlay, _reaches, _control) = told_underlay(here).await;
+        underlay.authenticated(Origin { path: UDP_PATH, addr: Some(here) });
+        assert_eq!(underlay.direct, Some(Route { carrier: Carrier::Udp, addr: here }));
+        let _ = underlay.take_path_change();
+        let announce = |underlay: &mut HybridUnderlay, endpoints: Vec<String>| {
+            underlay.apply(Control::PeerEndpoints {
+                endpoints,
+                relayed: Vec::new(),
+                relayed_tls: Vec::new(),
+            });
+        };
+        announce(&mut underlay, vec![here.to_string(), "203.0.113.9:50002".to_owned()]);
+        assert!(underlay.take_path_change(), "what was sent lately goes again");
+        assert!(!underlay.moved_to_new_route(), "the route in use is still the peer's");
+        announce(&mut underlay, vec!["198.51.100.4:40000".to_owned()]);
+        assert!(underlay.take_path_change());
+        assert!(underlay.moved_to_new_route(), "the peer left the route's address");
+    }
+
     /// The selector leaves a relayed route that works for a direct one that
     /// answers faster. No route was ever silent, and the tunnel is still
     /// told: datagrams now take another road, and what is in flight on the
@@ -3379,6 +3414,7 @@ mod tests {
         underlay.transmit(b"on the direct route", SendClass::Bulk);
         assert_eq!(underlay.direct, Some(direct));
         assert!(underlay.take_path_change(), "the route moved");
+        assert!(underlay.moved_to_new_route(), "and the tunnel starts over on it");
         assert!(!underlay.take_path_change(), "told once per change");
     }
 
