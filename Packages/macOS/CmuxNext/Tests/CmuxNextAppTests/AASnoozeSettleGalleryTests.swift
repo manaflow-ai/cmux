@@ -208,7 +208,7 @@ import Testing
         )
         let (_, sidebar, window) = SidebarRowCloseSpotTests.sidebar()
         defer { window.close() }
-        let size = NSSize(width: 300, height: 420)
+        let size = NSSize(width: 300, height: 520)
         window.setContentSize(size)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let root = NSView(frame: NSRect(origin: .zero, size: size))
@@ -227,15 +227,21 @@ import Testing
         window.orderFrontRegardless()
         sidebar.showPriority(panel)
         sidebar.renderNow()
+        for view in AANestedGroupsGalleryTests.all(root) { view.layoutSubtreeIfNeeded() }
+        defer { PointerHover.setDebugPointer(nil, in: window) }
         let targetID = hoverPinned ? pinnedFirst.id : activeEntries[1].id
-        for case let row as SidebarPriorityRowView in AANestedGroupsGalleryTests.all(root) where row.entry.id == targetID {
+        if let row = AANestedGroupsGalleryTests.all(root).compactMap({ $0 as? SidebarPriorityRowView }).first(where: { $0.entry.id == targetID }) {
+            let point = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+            PointerHover.setDebugPointer(point, in: window)
             row.isHovered = true
             row.needsLayout = true
+            row.needsDisplay = true
         }
         for view in AANestedGroupsGalleryTests.all(root) { view.layoutSubtreeIfNeeded(); view.needsDisplay = true; view.displayIfNeeded() }
         CATransaction.flush()
-        let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
-        root.cacheDisplay(in: root.bounds, to: rep)
+        let shown = NSRect(x: 0, y: max(0, root.bounds.height - 340), width: root.bounds.width, height: min(340, root.bounds.height))
+        let rep = try #require(root.bitmapImageRepForCachingDisplay(in: shown))
+        root.cacheDisplay(in: shown, to: rep)
         return try #require(rep.cgImage)
     }
 
