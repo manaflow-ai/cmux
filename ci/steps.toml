@@ -2912,6 +2912,9 @@ alone = true
 title = "Agent pane on real acpmux"
 about = "the agent pane's new-chat and picks-hold browser tests against a freshly built acpmux daemon"
 needs = ["bun", "node", "rust"]
+# ci/steps.d/agent-pane-real-acpmux.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
+# routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+inputs_from = "ci/steps.d/agent-pane-real-acpmux.reads"
 inputs = [
   # web_subareas.py counts the react-apps-check fleet scripts in agent_pane too (REACT_EXACT).
   "scripts/ci/react-apps-check-fleet.sh",
@@ -3332,6 +3335,10 @@ timeout = 2400
 title = "acpmux instruction counts (Callgrind)"
 about = "each acpmux hot-path case's Callgrind instruction count is within its tolerance of benches/icount_baseline.json"
 needs = ["rust", "valgrind"]
+# ci/steps.d/acpmux-icount.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
+# routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+# No ignore: the bench builds acpmux, which compiles spec/acpmux-abi.compat.json and skills/*/SKILL.md in.
+inputs_from = "ci/steps.d/acpmux-icount.reads"
 inputs = [
   "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/acpmux-client/**",
@@ -3339,10 +3346,6 @@ inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
-]
-ignore = [
-  "cmux-tui/crates/acpmux/**/*.md",
-  "cmux-tui/crates/acpmux/spec/**",
 ]
 run = '''
 cd cmux-tui
@@ -4180,6 +4183,10 @@ timeout = 4200
 title = "cmux_next_ idle daemon tests (idle_wakeups)"
 about = "an idle cmux-tui daemon does not wake up (the post-merge gate's idle_wakeups::cmux_next_ tests) on the pull request's merge commit"
 needs = ["rust", "zig"]
+# ci/steps.d/cmux-next-idle-wakeups.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
+# routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+# No ignore: its crates compile .md files in (acpmux skills/*/SKILL.md, README.md doc includes).
+inputs_from = "ci/steps.d/cmux-next-idle-wakeups.reads"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
@@ -4194,9 +4201,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-platform/**",
   "cmux-tui/crates/cmux-config/**",
   "cmux-tui/crates/cmux-usage-patterns/**",
-]
-ignore = [
-  "cmux-tui/crates/**/*.md",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py
@@ -4683,6 +4687,9 @@ timeout = 2700
 title = "iOS matrix: protocol cells (Rust)"
 about = "the cmux-next-ios/rust workspace's tests and the matrix's rust cells, the Mac scroll to iPhone display gate, and the matrix report for the rust suite"
 needs = ["rust"]
+# ci/steps.d/ios-matrix-protocol.reads (`inputs_from`): every cmux-tui crate the phone workspace builds and the files it
+# includes from outside it (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+inputs_from = "ci/steps.d/ios-matrix-protocol.reads"
 inputs = [
   "cmux-next-ios/rust/**",
   "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
@@ -5002,8 +5009,14 @@ if ! git diff --exit-code -- cmux-next-ios/; then
   exit 1
 fi
 status=0
-# The suites that bound wall-clock time or the process footprint run alone after the rest (among 2580 parallel tests
-# in one process they measured their neighbours). The Instant list bench stays in the kit workflow's push runs.
+# Swift Testing starts every test at once unless capped: on a busy Mac a thousand tests in flight made each one's
+# `.timeLimit(.minutes(1))` measure its neighbours (T38: 31 issues on a loaded fleet Mac). The cores, as
+# package-test-lane.sh and the simulator runs cap it (tests/test_ci_kit_test_width.py).
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
+# The tests that measure the process footprint run alone after the rest (among 2580 parallel tests in one process
+# they measured their neighbours): MockTerminalStreamMemoryTests, and the hub's footprint test, which runs only
+# with CMUX_KIT_MEASURED_ALONE=1. TerminalSelfRecoveryTests runs with the rest: its sessions run on a clock the test
+# moves (T38). The Instant list bench stays in the kit workflow's push runs.
 # CmuxMobileAuthTests, CmuxMobileDesignCoreTests, CmuxMobileModelTests, CmuxMobileNotificationsTests,
 # CmuxMobileRealtimeTests and CmuxMobileTransportTests run on Linux (swift-linux-packages.yml, group ios-kit, which
 # pr-router.yml starts for every change this step's inputs reach in those modules), as cmux-next-ios-kit.yml's macOS
@@ -5012,11 +5025,12 @@ status=0
 # whole 2700 s, and the log named none of them) fails in 5 min instead: the watchdog names the open tests and
 # samples the test helper's stacks, so the red says which test hung and where.
 python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS swift test" -- \
-  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip MockTerminalStreamMemoryTests \
   --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests \
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
-python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
-  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
+CMUX_KIT_MEASURED_ALONE=1 python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests \
+  --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats || status=1
 exit $status
 '''
 
