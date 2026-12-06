@@ -9,6 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
+import { actTurn, until } from "./support/until";
 import { installVirtualSizes } from "./support/virtualSizes";
 import type { FilesStore } from "../src/pages/files/store";
 import type { MockFilesProvider } from "../src/pages/files/mockProvider";
@@ -250,6 +251,7 @@ test("Files buttons: the notice's Dismiss clears it", async () => {
 test("the sidebar's names are ui/Tooltip, not title attributes: each shows on hover after the app's delay", async () => {
   const { doc } = await render();
   expect(doc.querySelectorAll(".fv-root [title]").length).toBe(0);
+  const shownTip = () => doc.querySelector('[role="tooltip"][data-open]');
   const hover = async (target: Element) => {
     for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "mousemove"]) {
       const event = new dom!.window.MouseEvent(type, { bubbles: !type.endsWith("enter"), cancelable: true });
@@ -258,17 +260,15 @@ test("the sidebar's names are ui/Tooltip, not title attributes: each shows on ho
         target.dispatchEvent(event);
       });
     }
-    // The app's hover delay (ui/hoverIntent.ts tooltipDelay, 250 ms), then it shows.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    });
-    const shown = doc.querySelector('[role="tooltip"]')?.textContent;
+    // It shows after the app's hover delay (ui/hoverIntent.ts tooltipDelay): wait for it, not the clock.
+    await until(() => shownTip() !== null, actTurn);
+    const shown = shownTip()?.textContent;
     for (const type of ["pointerout", "pointerleave", "mouseout", "mouseleave"]) {
       act(() => {
         target.dispatchEvent(new dom!.window.MouseEvent(type, { bubbles: !type.endsWith("leave"), cancelable: true }));
       });
     }
-    await settle();
+    await until(() => shownTip() === null, actTurn);
     return shown;
   };
   expect(await hover(doc.querySelector(".fv-sb-root")!)).toBe("/Users/you/code/app");
