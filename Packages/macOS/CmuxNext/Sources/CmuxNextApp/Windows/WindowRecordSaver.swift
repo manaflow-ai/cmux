@@ -232,7 +232,7 @@ final class WindowRecordSaver {
                                           || states[window.id]?.restoresFullScreen == true,
                                       selectedTabs: selectedTabs(window: window, in: value), machines: manager.seenMachine)
             record?.focusedPane = states[window.id].flatMap { $0.focus.state.pane ?? $0.savedFocusedPane }
-            record?.isMiniaturized = controller?.window?.isMiniaturized == true || states[window.id]?.restoresMiniaturized == true // in the Dock, or still to go back there
+            record?.isMiniaturized = controller?.window?.isMiniaturized == true || manager.docking.contains(window.id) // in the Dock, or still to go back there
             record?.focusedPanes = focusedPanes(window: window)
             return record
         }
