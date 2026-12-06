@@ -1,6 +1,6 @@
 //! The model catalog document (`GET /api/models/v1`, `schemaVersion` 1, the
 //! M2 shape `{schemaVersion, generatedAt, source, harnesses, models,
-//! providers}`) and its strict check; `web/services/model-catalog/schema.ts`
+//! providers}`, plus the optional `searchWords`) and its strict check; `web/services/model-catalog/schema.ts`
 //! applies the same rules. Data only: nothing in it is run, and the only URL
 //! field (`docsUrl`) is kept only when it is https on [`DOCS_URL_HOSTS`].
 //!
@@ -52,6 +52,22 @@ pub struct Catalog {
     pub models: BTreeMap<String, ModelInfo>,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderInfo>,
+    /// Words the model picker's search reads besides model names (an effort's or a mode's other
+    /// spellings, a model's other names), so the server adds one without an app release. Optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_words: Option<SearchWords>,
+}
+
+/// `searchWords`: each table maps an id (an effort, a mode, a model) to its other spellings. Data only;
+/// the picker (webviews modelQuery.ts) reads it over its built-in words.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SearchWords {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modes: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -312,6 +328,28 @@ pub(super) fn check_info(reference: &str, info: &ModelInfo) -> Result<(), Catalo
     })
 }
 
+/// One spelling a person types: lowercase letters and digits, then also `.`, `+` or `-`, 32 at most.
+fn spelling_ok(word: &str) -> bool {
+    let mut chars = word.chars();
+    word.chars().count() <= 32
+        && chars.next().is_some_and(|c| c.is_alphanumeric() && !c.is_uppercase())
+        && chars.all(|c| (c.is_alphanumeric() && !c.is_uppercase()) || ".+-".contains(c))
+}
+
+fn check_search_words(words: &SearchWords) -> Result<(), CatalogError> {
+    let tables = [("efforts", &words.efforts), ("modes", &words.modes), ("models", &words.models)];
+    for (name, table) in tables {
+        ensure(table.len() <= MAX_MODELS, || format!("searchWords.{name} has too many entries"))?;
+        for (id, list) in table {
+            let id_fits = if name == "models" { id_ok(id) } else { slug_ok(id) };
+            ensure(id_fits && list.len() <= 32 && list.iter().all(|w| spelling_ok(w)), || {
+                format!("searchWords.{name}[{id:?}] is malformed")
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Drops what a client must not follow: a docs URL off the allowlist.
 fn sanitize(catalog: &mut Catalog) {
     for harness in &mut catalog.harnesses {
@@ -358,6 +396,9 @@ pub fn parse(body: &[u8]) -> Result<Catalog, CatalogError> {
     ensure(catalog.providers.iter().all(|(id, p)| slug_ok(id) && text_ok(&p.name)), || {
         "a provider is malformed".into()
     })?;
+    if let Some(words) = &catalog.search_words {
+        check_search_words(words)?;
+    }
     sanitize(&mut catalog);
     Ok(catalog)
 }

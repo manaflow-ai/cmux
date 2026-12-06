@@ -759,17 +759,20 @@ function Columns({
     runningIndex < 0 && families.current && (current || effort || fast) && (!shown || shown.id === families.current)
       ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: families.current }
       : undefined;
-  // A search leads with its first match, which Enter lands.
+  // A search leads with its first match, which Enter lands, also when the running or held model is among
+  // the matches further down ("pi opus 5.5" on a Claude Code Opus 5.5 chat lands Pi's, Lawrence 2026-12-06).
   const hl =
     modelHl >= 0 && modelHl < rows.length
       ? modelHl
-      : heldIndex >= 0
-        ? heldIndex
-        : runningIndex >= 0
-          ? runningIndex
-          : sessionRow && !query
-            ? -1
-            : firstIndex;
+      : query
+        ? firstIndex
+        : heldIndex >= 0
+          ? heldIndex
+          : runningIndex >= 0
+            ? runningIndex
+            : sessionRow
+              ? -1
+              : firstIndex;
   const focus = hl >= 0 ? rows[hl] : sessionRow;
   /// The row the session's controls apply to: the running model's, or the stand-in.
   const runs = (model: QuickModel) => (sessionRow !== undefined && model === sessionRow) || isRunning(model);

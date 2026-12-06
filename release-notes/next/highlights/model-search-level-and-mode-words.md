@@ -1,0 +1,5 @@
+title: Model search finds a model with its level and Ultracode
+category: improved
+docs: https://cmux.com/docs/next/agents
+
+Type a model with a level or Ultracode in the model menu, such as "neon xhigh" or "opus ultracode", and Return picks the agent that runs it that way. Type an agent's name to pick that agent's copy.
