@@ -90,17 +90,17 @@ final class FileTreePageService: InternalPageProvider {
         var tab = tabs[key] ?? Tab()
         let link = tab.link, onMachine = tab.machine != nil
         let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine, noFollow: onMachine)
-        let listRemote: (@MainActor (URL) async throws -> Data?)? = link.map { git in
-            { @MainActor (dir: URL) async throws -> Data? in
+        var listRemote: (@MainActor (URL) async throws -> Data?)?
+        var reachesThroughLink: (@MainActor (String) async -> Bool)?
+        if let git = link {
+            listRemote = { dir in
                 do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
                 catch is AgentPaneGitFailure {
                     if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }
                     return nil
                 }
             }
-        }
-        let reachesThroughLink: (@MainActor (String) async -> Bool)? = link.map { git in
-            { @MainActor (path: String) async -> Bool in await git.reachesThroughLink(path) }
+            reachesThroughLink = { path in await git.reachesThroughLink(path) }
         }
         let openFile: @MainActor (URL) async -> String? = { [weak self] file in
             guard let self else { return FileTreeStrings.unavailable }
