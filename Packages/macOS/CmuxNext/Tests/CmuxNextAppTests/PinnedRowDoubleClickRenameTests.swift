@@ -328,7 +328,8 @@ struct PinnedRowDoubleClickRenameTests {
         }
         return "row \(row.frame) in window \(row.window != nil) hovered \(row.isHovered) closable \(row.isClosable) "
             + "placeholder \(row.isShowingPlaceholder) needsLayout \(row.needsLayout); close \(view(row.closeSlot.made)); "
-            + "activity \(row.activityState) \(view(row.activity)) glyph \(row.activity.showsGlyph); badge \(view(row.badge))"
+            + "activity \(row.activityState) \(view(row.activity)) glyph \(row.activity.showsGlyph); badge \(view(row.badge)); "
+            + "rowBadge \(view(row.rowBadge)); renaming \(row.renaming); more \(view(row.moreSlot.made))"
     }
 
     /// A working row with unread news: while its name is edited, the spinner, the count and the dot clear, the editor
@@ -379,7 +380,7 @@ struct PinnedRowDoubleClickRenameTests {
         harness.hover(nil)
         row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
-        for mark in marks { #expect(row.drawnIconBox(mark) != nil, "\(type(of: mark)) did not come back after renaming") }
+        for mark in marks { #expect(row.drawnIconBox(mark) != nil, "\(type(of: mark)) did not come back after renaming: \(Self.state(of: row))") }
     }
 
     /// The comparison: an unpinned list row, and a pinned workspace drawn as a list row, rename the same way.
