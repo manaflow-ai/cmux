@@ -7,6 +7,12 @@
         "nullable": true
       }
     },
+    "event:_acpmux/adopt_shown": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "event:_acpmux/cancel_refused": {
       "/*untyped*": {
         "ty": "json",

@@ -954,3 +954,30 @@ fn scoped_registry_isolates_same_remote_across_machines() {
         registry::slot_key(&rec_b.served.machine, &rec_b.remote, &rec_b.name),
     );
 }
+
+#[test]
+fn projection_cache_env_and_pass1_early_bailout_preserve_fit_and_base() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(folder.path()).unwrap();
+    write_text(&root, "AGENTS.md", "# cached\n");
+    write_text(&root, "pkg/src/lib.rs", "pub fn cached() -> i32 { 42 }\n");
+
+    assert!(cache::enabled_by(None));
+    assert!(cache::enabled_by(Some("1")));
+    assert!(!cache::enabled_by(Some("0")));
+    assert!(!cache::enabled_by(Some("false")));
+    assert!(!cache::enabled_by(Some("off")));
+
+    // Exercise Pass 1 early bailout when total_bincode_bytes exceeds fit_budget.
+    for i in 0..40 {
+        write_text(&root, &format!("big-{i:02}/file.txt"), "hello\n");
+    }
+    let fitted = build::build_with_budget(&root, false, &[], None, true, 2_000).unwrap();
+    let raw = fitted.snapshot.read_all().unwrap();
+    let manifest = Manifest::decode(&raw).unwrap();
+    assert!(
+        manifest.resolve(super::super::left_note::NAME).is_some(),
+        "early-bailout pass 1 must still trigger project_fit pruning and emit left note"
+    );
+    assert!(fitted.base_stage.is_some(), "pruned pass 1 must still produce Bring Back base stage");
+}

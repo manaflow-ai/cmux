@@ -92,6 +92,14 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         }
     }
 
+    /// Reads up to `count` rows below the newest `skipping`, newest first, and leaves them on disk
+    /// (a filtered list looks further back for matches without taking the rows off the stack).
+    public func peek(skipping: Int, count: Int) async -> [Row] {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: peekRows(skipping: skipping, count: count)) }
+        }
+    }
+
     /// Deletes every spilled row. Waits for writes already queued, so none lands after it
     /// (sign-out, a new session of the list).
     public func reset() {
@@ -167,6 +175,28 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         if existing.count > maxPages {
             for url in existing.prefix(existing.count - maxPages) { try? FileManager.default.removeItem(at: url) }
         }
+    }
+
+    private func peekRows(skipping: Int, count: Int) -> [Row] {
+        var skip = max(0, skipping), rows: [Row] = []
+        func take(_ chunk: [Row]) {
+            guard skip < chunk.count else {
+                skip -= chunk.count
+                return
+            }
+            rows += chunk[skip...].prefix(count - rows.count)
+            skip = 0
+        }
+        take(tail.rows)
+        // Every page on disk is whole: one skipped is not read.
+        for url in pages().reversed() where rows.count < count {
+            if skip >= pageSize {
+                skip -= pageSize
+                continue
+            }
+            take(load(url) ?? [])
+        }
+        return rows
     }
 
     private func read() -> [Row] {

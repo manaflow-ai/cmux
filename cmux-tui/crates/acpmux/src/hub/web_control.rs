@@ -114,11 +114,12 @@ impl Hub {
                 &["session", "asks"],
                 json!(
                     !table.refused().contains(&family)
-                        && table.config_value_asks(
-                            &self.trusted_mode_family(&m),
-                            Some(id),
-                            Some(value)
-                        )
+                        && (cloud_v2_place_option(&m.harness, id)
+                            || table.config_value_asks(
+                                &self.trusted_mode_family(&m),
+                                Some(id),
+                                Some(value)
+                            ))
                 ),
             );
         }
@@ -259,6 +260,9 @@ impl Hub {
                         m.config_options = Some(v.into());
                     }
                     ModeWrite::MarkSetByCmux(mode) => {
+                        // A mode set on the chat ends any mode it held for its next agent
+                        // (`held_mode.rs`): the newer choice wins.
+                        m.mode_held = None;
                         mark_mode = Some(mode);
                     }
                 }
@@ -849,4 +853,28 @@ pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
         p.get("kind").and_then(Value::as_str) == Some("auto_resume")
             && p.get("manual") != Some(&Value::Bool(true))
     })
+}
+
+/// Whether `id` is one of a Cloud v2 chat's own options (`cloud_machine_size`, `cloud_repo`, the
+/// start's environment and variables, a move: cloud-ts `apps/cmux-bridge/src/extras.ts`). They
+/// choose the machine the chat runs on and what it starts with, never what runs without asking
+/// (that is the chat's mode), so the app pane sets them on the person's pick with no confirmation
+/// sheet, as it does a model or an effort. Only for the `cloud-v2` harness, whose bridge acpmux
+/// itself lists (`config::discover`): another agent's option of such a name is still confirmed.
+fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
+    harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
+}
+
+#[cfg(test)]
+mod cloud_v2_place_option_tests {
+    use super::cloud_v2_place_option;
+
+    #[test]
+    fn only_a_cloud_v2_chats_own_options_skip_the_sheet() {
+        assert!(cloud_v2_place_option("cloud-v2", "cloud_machine_size"));
+        assert!(cloud_v2_place_option("cloud-v2", "cloud_repo"));
+        assert!(!cloud_v2_place_option("cloud-v2", "sandbox_mode"));
+        assert!(!cloud_v2_place_option("cloud-v2", "mode"));
+        assert!(!cloud_v2_place_option("claude", "cloud_repo"));
+    }
 }

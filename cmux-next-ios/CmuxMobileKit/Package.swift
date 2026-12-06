@@ -72,7 +72,13 @@ let package = Package(
         // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
         // and read-ahead sizing. Foundation only; it draws nothing.
         .target(name: "CmuxMobileListKit"),
-        .target(name: "CmuxMobileDesign", dependencies: ["CmuxMobileListKit", .product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxTheme", package: "CmuxTheme")], resources: [.process("Resources")]),
+        // CmuxMobileSupport: RefreshPacer, the minimum turn every pull to refresh shares.
+        .target(name: "CmuxMobileDesign", dependencies: [
+            "CmuxMobileListKit",
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            .product(name: "CmuxTheme", package: "CmuxTheme"),
+        ], resources: [.process("Resources")]),
         // Push payloads, notification buttons, the App Group outbox and chat
         // snapshots: Foundation and UserNotifications only, so the notification
         // extensions link it without the app's modules (verify/rich-push.md).
@@ -128,6 +134,7 @@ let package = Package(
                 "CmuxMobileAuth",
                 "CmuxMobileDesign",
                 "CmuxMobileModel",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             ],
             resources: [.process("Resources")]
@@ -162,6 +169,8 @@ let package = Package(
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
+            // Chief's send outbox (ChiefSendOutbox): when a send waits, resends or is Not Delivered is Rust's.
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ], resources: [.process("Resources")]),
         // Live data: device registry, presence, the Mac link state machine, the
         // daemon tree, acpmux chats, Feed events and Chief over the link.
@@ -304,10 +313,12 @@ let package = Package(
             // terminal_chat_swap: the Rust decision is inside the timed swap.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ]),
-        .testTarget(name: "CmuxMobileShellTests", dependencies: ["CmuxMobileShell", "CmuxMobileNotifications", "CmuxMobileModel", "CmuxMobileLive", "CmuxMobileDesign", "CmuxMobileFeed", .product(name: "CmuxTheme", package: "CmuxTheme")]),
+        .testTarget(name: "CmuxMobileShellTests", dependencies: ["CmuxMobileShell", "CmuxMobileAuth", "CmuxMobileNotifications", "CmuxMobileModel", "CmuxMobileLive", "CmuxMobileDesign", "CmuxMobileFeed", .product(name: "CmuxTheme", package: "CmuxTheme")]),
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
+            // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxChiefList", package: "CmuxChiefList"),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
