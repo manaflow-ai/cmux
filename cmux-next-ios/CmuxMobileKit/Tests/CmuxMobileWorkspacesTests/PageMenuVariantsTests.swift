@@ -136,6 +136,31 @@ import Testing
         }
     }
 
+    /// Today's ≡ row by row: where else the phone offers it (the drawer, a card's long-press menu,
+    /// the palette, the web page's own ⟳). One `PAGEMENU_DUP {json}` line per kind for the report.
+    @Test func todaysRowsAndWhereElseTheyAre() throws {
+        struct Row: Encodable { var title: String; var drawer: Bool; var longPress: Bool; var palette: Bool; var onScreen: Bool }
+        struct Table: Encodable { var kind: String; var rows: [Row] }
+        let (_, source) = make()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        for (kind, id) in Self.kinds {
+            let kit = try #require(source.tabs.first { $0.id == id })
+            let drawer = Set(TabsKitMenuItem.flattened(source.pageMenu(for: kit, from: .tabDrawer)).flatMap { $0 }.map(\.id))
+            // TabsKit adds Close Tab and Close Other Tabs to a card's menu itself.
+            let card = Set(source.cardMenu(for: kit).flatMap { $0 }.map(\.id)).union(["Close Tab"])
+            let palette = Set(source.paletteActions().map { $0.id.replacingOccurrences(of: "menu.", with: "") })
+            let rows = source.pageMenu(for: kit).flatMap { $0 }.map { item in
+                Row(title: item.title, drawer: drawer.contains(item.id), longPress: card.contains(item.id),
+                    palette: palette.contains(item.id) || item.id == WorkspaceTabsSource.paletteItemID,
+                    onScreen: kind == "browser" && item.id == "Reload")
+            }
+            #expect(rows.allSatisfy(\.drawer), "\(kind): today's ≡ lists a row the drawer does not")
+            let json = try encoder.encode(Table(kind: kind, rows: rows))
+            print("PAGEMENU_DUP \(String(decoding: json, as: UTF8.self))")
+        }
+    }
+
     /// B keeps every row of the tab in the ≡ itself (More holds the rest); C reaches every row through
     /// its All Actions… (the palette); A leaves the tab's rows to the drawer.
     @Test func eachVariantReachesTheRestItsOwnWay() throws {
