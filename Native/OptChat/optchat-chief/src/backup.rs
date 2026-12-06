@@ -4,12 +4,16 @@
 //! created with `gh` on the first push. A moved remote branch is fetched and
 //! merged before retrying, never forced.
 //!
-//! Before a push, the export lines added since the last pushed commit are
-//! scanned for secrets (gitleaks when it is on PATH, else a built-in set of
-//! token and key shapes). A hit holds the backup: nothing is pushed, a
-//! `backup_held` trace event is written, and the status file says
-//! `(backup held: possible secret in message N)` until the hit is allowed
-//! (`backup-allow.txt`: one message id or summary name per line). A failed push
+//! Before a push, the export lines added since the last scanned commit
+//! (`refs/optchat/backup-scanned`) are scanned for secrets (gitleaks when it is
+//! on PATH, else a built-in set of token and key shapes). A hit never leaves
+//! the machine and never stops the backup: its line (file and message id) goes
+//! to `backup-kept-out.txt`, a `backup_kept_out` trace event is written, and
+//! from then on each push is a commit of HEAD's tree without the kept-out
+//! lines, so no pushed commit holds them. An id the user allows
+//! (`backup-allow.txt`: one message id or summary name per line) is pushed
+//! again. (A hold never moved the scan base: 2026-12-06, every turn ran
+//! gitleaks over 8,579 commits and nothing pushed for six weeks.) A failed push
 //! is retried with bounded jittered backoff by the persister thread; after the
 //! retry window the status becomes `blocked` instead of retrying forever. It
 //! never blocks a turn.
@@ -37,6 +41,8 @@ pub const ORG: &str = "manaflow-ai";
 const REMOTE: &str = "backup";
 /// The remote-tracking ref of the last pushed commit.
 const PUSHED: &str = "refs/remotes/backup/main";
+/// The last local commit whose added lines were scanned and backed up.
+const SCANNED: &str = "refs/optchat/backup-scanned";
 /// Git's empty tree: the base of the first scan.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const FIRST_RETRY: Duration = Duration::from_secs(30);
@@ -323,6 +329,12 @@ pub fn find_secret(text: &str) -> Option<&'static str> {
     None
 }
 
+/// Whether the user allowed `what` ("message 12": by id or whole name).
+fn is_allowed(allowed: &[String], what: &str) -> bool {
+    let id = what.rsplit(' ').next().unwrap_or("");
+    allowed.iter().any(|a| a == id || a == what)
+}
+
 /// Which message or summary an added export line is.
 fn line_owner(line: &str) -> String {
     match serde_json::from_str::<Value>(line) {
@@ -555,24 +567,18 @@ impl Backup {
             .collect()
     }
 
-    /// A possible secret in the export lines added in `base..HEAD`.
-    fn scan(&self, dir: &Path, base: &str) -> Result<Option<(String, String)>, String> {
-        let allowed = self.allowed();
-        let is_allowed = |what: &str| {
-            let id = what.rsplit(' ').next().unwrap_or("");
-            allowed.iter().any(|a| a == id || a == what)
-        };
-        if let Some(hit) = gitleaks(dir, base)?
-            && !is_allowed(&hit.0)
-        {
-            return Ok(Some(hit));
-        }
+    /// Every possible secret in the export lines added in `base..HEAD`, as
+    /// (file, owner, rule); allowed owners are left out.
+    fn scan(&self, dir: &Path, base: &str) -> Result<Vec<(String, String, String)>, String> {
+        let mut hits = gitleaks(dir, base)?;
         let diff = git(
             dir,
             &[
                 "diff",
                 "--unified=0",
                 "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
                 base,
                 "HEAD",
                 "--",
@@ -580,18 +586,114 @@ impl Backup {
                 "tree",
             ],
         )?;
+        let mut file = String::new();
         for line in diff.lines() {
+            if let Some(path) = line.strip_prefix("+++ b/") {
+                file = path.to_owned();
+                continue;
+            }
             let Some(added) = line.strip_prefix('+').filter(|_| !line.starts_with("+++")) else {
                 continue;
             };
             if let Some(rule) = find_secret(added) {
-                let what = line_owner(added);
-                if !is_allowed(&what) {
-                    return Ok(Some((what, rule.to_owned())));
-                }
+                hits.push((file.clone(), line_owner(added), rule.to_owned()));
             }
         }
-        Ok(None)
+        let allowed = self.allowed();
+        hits.retain(|(_, what, _)| !is_allowed(&allowed, what));
+        Ok(hits)
+    }
+
+    /// `backup-kept-out.txt`: one `file<TAB>owner` line per line kept out.
+    fn kept_out_path(&self) -> PathBuf {
+        self.config.allow.with_file_name("backup-kept-out.txt")
+    }
+
+    fn kept_out(&self) -> Vec<(String, String)> {
+        let allowed = self.allowed();
+        std::fs::read_to_string(self.kept_out_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .filter(|(_, what)| !is_allowed(&allowed, what))
+            .map(|(f, w)| (f.to_owned(), w.to_owned()))
+            .collect()
+    }
+
+    /// The scan base: the last scanned commit, else the last pushed one.
+    #[doc(hidden)]
+    pub fn scan_base(dir: &Path) -> String {
+        git(dir, &["rev-parse", "--verify", "-q", SCANNED])
+            .or_else(|_| git(dir, &["rev-parse", "--verify", "-q", PUSHED]))
+            .unwrap_or_else(|_| EMPTY_TREE.to_owned())
+    }
+
+    /// The commit to push for `head`: `head` itself, or with lines kept out a
+    /// commit of its tree without them on top of the last pushed commit.
+    fn publish(&self, dir: &Path, head: &str) -> Result<String, String> {
+        let kept = self.kept_out();
+        if kept.is_empty() {
+            return Ok(head.to_owned());
+        }
+        let tmp = std::env::temp_dir().join(format!("optchat-backup-{}", std::process::id()));
+        let index = tmp.with_extension("index");
+        let with_index = |args: &[&str]| -> Result<String, String> {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .env("GIT_INDEX_FILE", &index)
+                .output()
+                .map_err(|e| format!("running git: {e}"))?;
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            } else {
+                Err(format!(
+                    "git {}: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ))
+            }
+        };
+        with_index(&["read-tree", head])?;
+        let mut files: Vec<&str> = kept.iter().map(|(f, _)| f.as_str()).collect();
+        files.sort_unstable();
+        files.dedup();
+        for file in files {
+            // Unreadable, the file could carry the line out: no push.
+            let text = git_raw(dir, &["show", &format!("{head}:{file}")])?;
+            let out: String = text
+                .lines()
+                .filter(|l| !kept.iter().any(|(f, w)| f == file && *w == line_owner(l)))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            std::fs::write(&tmp, out).map_err(|e| format!("write kept-out copy: {e}"))?;
+            let blob = git(dir, &["hash-object", "-w", &tmp.display().to_string()])?;
+            with_index(&[
+                "update-index",
+                "--cacheinfo",
+                &format!("100644,{blob},{file}"),
+            ])?;
+        }
+        let tree = with_index(&["write-tree"]);
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&index);
+        let tree = tree?;
+        let parent = git(dir, &["rev-parse", "--verify", "-q", PUSHED]).ok();
+        if let Some(p) = &parent
+            && git(dir, &["rev-parse", &format!("{p}^{{tree}}")])
+                .ok()
+                .as_deref()
+                == Some(tree.as_str())
+        {
+            return Ok(p.clone());
+        }
+        let message = format!("Chief memory at {head} ({} lines kept out)", kept.len());
+        let mut args = vec!["commit-tree", tree.as_str(), "-m", message.as_str()];
+        if let Some(p) = &parent {
+            args.extend(["-p", p.as_str()]);
+        }
+        git(dir, &args)
     }
 
     /// One attempt: scan what is new since the last push, then push it.
@@ -649,18 +751,45 @@ impl Backup {
         let Ok(head) = git(dir, &["rev-parse", "--verify", "-q", "HEAD"]) else {
             return Outcome::UpToDate;
         };
-        let pushed = git(dir, &["rev-parse", "--verify", "-q", PUSHED]).ok();
-        if pushed.as_deref() == Some(head.as_str()) {
+        let base = Self::scan_base(dir);
+        if base == head {
             return Outcome::UpToDate;
         }
-        let base = pushed.clone().unwrap_or_else(|| EMPTY_TREE.to_owned());
-        match self.scan(dir, &base) {
-            Ok(Some((what, rule))) => return Outcome::Held { what, rule },
-            Ok(None) => {}
+        let hits = match self.scan(dir, &base) {
+            Ok(hits) => hits,
             Err(error) => return self.failed(error, now),
+        };
+        let known = self.kept_out();
+        let mut lines = String::new();
+        for (file, what, rule) in hits {
+            if !known.iter().any(|(f, w)| *f == file && *w == what)
+                && !lines.contains(&format!("{file}\t{what}\n"))
+            {
+                trace_event(
+                    &self.config.traces,
+                    "backup_kept_out",
+                    json!({"what": what, "rule": rule}),
+                );
+                lines.push_str(&format!("{file}\t{what}\n"));
+            }
+        }
+        if !lines.is_empty() {
+            use std::io::Write;
+            let written = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.kept_out_path())
+                .and_then(|mut f| f.write_all(lines.as_bytes()));
+            if let Err(error) = written {
+                // Unrecorded, a kept-out line could be pushed by a later attempt.
+                return self.failed(format!("record kept-out lines: {error}"), now);
+            }
         }
         match self.push(dir, &head) {
-            Ok(head) => Outcome::Pushed { head },
+            Ok(pushed) => {
+                let _ = git(dir, &["update-ref", SCANNED, &head]);
+                Outcome::Pushed { head: pushed }
+            }
             Err(error) => self.failed(error, now),
         }
     }
@@ -700,7 +829,8 @@ impl Backup {
         let helper = "credential.helper=!gh auth git-credential";
         let mut head = head.to_owned();
         for _ in 0..=RECONCILE_ATTEMPTS {
-            let refspec = format!("{head}:refs/heads/main");
+            let commit = self.publish(dir, &head)?;
+            let refspec = format!("{commit}:refs/heads/main");
             let mut args: Vec<&str> = Vec::new();
             if self.config.url.is_none() {
                 args.extend(["-c", "credential.helper=", "-c", helper]);
@@ -708,8 +838,8 @@ impl Backup {
             args.extend(["push", "--quiet", REMOTE, &refspec]);
             match git(dir, &args) {
                 Ok(_) => {
-                    git(dir, &["update-ref", PUSHED, &head])?;
-                    return Ok(head);
+                    git(dir, &["update-ref", PUSHED, &commit])?;
+                    return Ok(commit);
                 }
                 Err(push_error) => {
                     let reconcile = reconcile_remote(dir);
@@ -758,7 +888,8 @@ impl Backup {
             Outcome::Off => (json!({"state": "off", "at": at}), None),
             Outcome::UpToDate => return,
             Outcome::Pushed { head } => (
-                json!({"state": "ok", "head": head, "repo": self.config.repo, "at": at}),
+                json!({"state": "ok", "head": head, "repo": self.config.repo, "at": at,
+                    "kept_out": self.kept_out().len()}),
                 Some(("backup_pushed", json!({"head": head}))),
             ),
             Outcome::Held { what, rule } => {
@@ -805,10 +936,10 @@ impl Backup {
     }
 }
 
-/// gitleaks over `base..HEAD`, when it is on PATH: the first finding's
-/// owner and rule, None when clean or when gitleaks is missing or fails
-/// (the built-in scan runs anyway).
-fn gitleaks(dir: &Path, base: &str) -> Result<Option<(String, String)>, String> {
+/// gitleaks over `base..HEAD`, when it is on PATH: each finding's file, owner
+/// and rule; none when clean or when gitleaks is missing or fails (the
+/// built-in scan runs anyway).
+fn gitleaks(dir: &Path, base: &str) -> Result<Vec<(String, String, String)>, String> {
     let report = std::env::temp_dir().join(format!("optchat-gitleaks-{}.json", std::process::id()));
     let range = if base == EMPTY_TREE {
         "HEAD".to_owned()
@@ -832,33 +963,39 @@ fn gitleaks(dir: &Path, base: &str) -> Result<Option<(String, String)>, String> 
         .arg(format!("--log-opts={range}"))
         .output();
     let Ok(out) = out else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     if out.status.code() != Some(3) {
         let _ = std::fs::remove_file(&report);
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let findings: Value = std::fs::read(&report)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null);
     let _ = std::fs::remove_file(&report);
-    let Some(first) = findings.as_array().and_then(|a| a.first()) else {
-        return Ok(Some(("an export line".into(), "gitleaks".into())));
+    let Some(all) = findings.as_array().filter(|a| !a.is_empty()) else {
+        // A finding gitleaks did not describe: hold the push rather than guess.
+        return Err("gitleaks reported a finding without a report".into());
     };
-    let rule = first["RuleID"].as_str().unwrap_or("gitleaks").to_owned();
-    let what = match (first["File"].as_str(), first["StartLine"].as_u64()) {
-        (Some(file), Some(n)) => git(dir, &["show", &format!("HEAD:{file}")])
-            .ok()
-            .and_then(|text| {
-                text.lines()
-                    .nth(n.saturating_sub(1) as usize)
-                    .map(line_owner)
-            })
-            .unwrap_or_else(|| "an export line".to_owned()),
-        _ => "an export line".to_owned(),
-    };
-    Ok(Some((what, rule)))
+    // A finding whose line cannot be read back could not be kept out: no push.
+    all.iter()
+        .map(|f| {
+            let rule = f["RuleID"].as_str().unwrap_or("gitleaks").to_owned();
+            let file = f["File"].as_str().unwrap_or_default().to_owned();
+            let at = f["Commit"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .unwrap_or("HEAD");
+            let n = f["StartLine"].as_u64().unwrap_or(0) as usize;
+            let text = git(dir, &["show", &format!("{at}:{file}")])?;
+            let line = text.lines().nth(n.saturating_sub(1)).filter(|_| n > 0);
+            let what = line
+                .map(line_owner)
+                .ok_or("gitleaks finding without its line")?;
+            Ok((file, what, rule))
+        })
+        .collect()
 }
 
 /// One trace line, `{"ts", "ev", ...}`, in `dir/YYYY-MM-DD.jsonl` (the

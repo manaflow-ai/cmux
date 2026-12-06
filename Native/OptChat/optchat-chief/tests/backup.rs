@@ -1,5 +1,5 @@
 //! The remote backup of the text export (decision 2026-10-06): pushed to a
-//! bare repository after each turn's commit, held on a possible secret,
+//! bare repository after each turn's commit, a possible secret kept out,
 //! retried with bounded jittered backoff when the remote is unreachable, never
 //! forced over another writer's history.
 
@@ -95,57 +95,102 @@ fn each_turn_is_pushed_to_the_backup_repository() {
     assert_eq!(status(&s)["state"], "ok");
 }
 
+/// Every byte the backup repository holds: each commit's files, all history.
+fn everything(bare: &Path) -> String {
+    git(bare, &["log", "-p", "--all", "--format=%H %s"])
+}
+
 #[test]
-fn a_possible_secret_holds_the_backup_until_it_is_allowed() {
+fn a_possible_secret_is_kept_out_and_the_rest_is_pushed() {
     let s = setup();
     init_bare(&s.bare);
     let mut backup = Backup::new(s.config.clone());
     turn(&s.chat, &["hello"], "turn:optchat:0:1");
     assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
-    let pushed = git(&s.bare, &["rev-parse", "main"]);
     let token = format!("my token is ghp_{}", "a1B2".repeat(9));
-    turn(&s.chat, &["hello", &token], "turn:optchat:1:2");
-    assert_eq!(
-        backup.run(&s.chat),
-        Outcome::Held {
-            what: "message 1".into(),
-            rule: "github-token".into()
-        }
+    turn(&s.chat, &["hello", &token, "after"], "turn:optchat:1:2");
+    let Outcome::Pushed { head } = backup.run(&s.chat) else {
+        panic!("a hit must not stop the backup");
+    };
+    assert_ne!(
+        head,
+        git(&s.chat, &["rev-parse", "HEAD"]),
+        "a kept-out copy, not the local commit"
     );
-    assert_eq!(
-        git(&s.bare, &["rev-parse", "main"]),
-        pushed,
-        "nothing pushed"
+    assert_eq!(git(&s.bare, &["rev-parse", "main"]), head);
+    let pushed = git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]);
+    assert!(
+        pushed.contains("hello") && pushed.contains("after"),
+        "{pushed}"
     );
-    assert_eq!(
-        status(&s)["text"],
-        "(backup held: possible secret in message 1)"
+    assert!(
+        !everything(&s.bare).contains("ghp_"),
+        "the secret reached the remote"
     );
+    let kept =
+        std::fs::read_to_string(s.config.allow.with_file_name("backup-kept-out.txt")).unwrap();
+    assert_eq!(kept, "main/2026-10-06.jsonl\tmessage 1\n");
+    assert_eq!(status(&s)["kept_out"], 1);
     let trace = std::fs::read_dir(&s.config.traces)
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path();
-    let line: serde_json::Value = serde_json::from_str(
-        std::fs::read_to_string(trace)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        (line["ev"].as_str(), line["what"].as_str()),
-        (Some("backup_held"), Some("message 1"))
+    let trace = std::fs::read_to_string(trace).unwrap();
+    assert!(trace.contains(r#""ev":"backup_kept_out""#) && trace.contains("message 1"));
+    assert!(
+        !trace.contains("ghp_"),
+        "the trace names the message, never the secret"
     );
-    // Still held at the next turn; pushed once the user allows message 1.
-    assert!(matches!(backup.run(&s.chat), Outcome::Held { .. }));
+    // Later turns stay pushed without it; once allowed, the line goes too.
+    turn(
+        &s.chat,
+        &["hello", &token, "after", "third"],
+        "turn:optchat:2:3",
+    );
+    assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
+    assert!(git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]).contains("third"));
+    assert!(!everything(&s.bare).contains("ghp_"));
+    assert_eq!(backup.run(&s.chat), Outcome::UpToDate);
     std::fs::write(&s.config.allow, "# a test token\n1\n").unwrap();
+    turn(
+        &s.chat,
+        &["hello", &token, "after", "third", "fourth"],
+        "turn:optchat:3:4",
+    );
+    assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
+    assert!(git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]).contains("ghp_"));
+}
+
+#[test]
+fn a_second_scan_reads_only_the_commits_after_the_last_scanned_one() {
+    let s = setup();
+    init_bare(&s.bare);
+    let mut backup = Backup::new(s.config.clone());
+    let token = format!("my token is ghp_{}", "a1B2".repeat(9));
+    turn(&s.chat, &["hello", &token], "turn:optchat:0:1");
+    assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
+    let scanned = git(&s.chat, &["rev-parse", "HEAD"]);
+    // The base is the last scanned local commit, not the (kept-out) pushed one.
+    assert_eq!(Backup::scan_base(&s.chat), scanned);
+    turn(&s.chat, &["hello", &token, "next"], "turn:optchat:1:2");
+    assert_eq!(
+        Backup::scan_base(&s.chat),
+        scanned,
+        "only the new commit is read"
+    );
     assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
     assert_eq!(
-        git(&s.bare, &["rev-parse", "main"]),
+        Backup::scan_base(&s.chat),
         git(&s.chat, &["rev-parse", "HEAD"])
+    );
+    let kept =
+        std::fs::read_to_string(s.config.allow.with_file_name("backup-kept-out.txt")).unwrap();
+    assert_eq!(
+        kept.lines().count(),
+        1,
+        "the old hit is not found again: {kept}"
     );
 }
 
