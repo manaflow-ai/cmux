@@ -351,12 +351,6 @@
       "title" : "Chat Presentation",
       "type" : "string"
     },
-    "agentPane.display.promptCoach" : {
-      "default" : true,
-      "description" : "After a chat with many corrections, shows a better first prompt.",
-      "title" : "Prompt Coach",
-      "type" : "boolean"
-    },
     "agentPane.display.queueing" : {
       "default" : true,
       "description" : "On, Send and ⌘Return queue a prompt sent while a turn runs, and Return steers it into the turn. Off, every send steers, so nothing waits.",
@@ -6065,6 +6059,12 @@
       "title" : "Share Cookies and Site Data on iPhone",
       "type" : "boolean"
     },
+    "mobile.startFromPhone" : {
+      "default" : false,
+      "description" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+      "title" : "Let Your Phone Start cmux",
+      "type" : "boolean"
+    },
     "mobile.terminalSizing" : {
       "default" : "smallest",
       "description" : "The size of a terminal shown on this Mac and a phone at once.",
@@ -6717,6 +6717,12 @@
       ],
       "title" : "Keep Mac Awake for Your Phone",
       "type" : "string"
+    },
+    "phone.keepAwakeWhileConnected" : {
+      "default" : false,
+      "description" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+      "title" : "Stay Awake While a Phone Is Connected",
+      "type" : "boolean"
     },
     "picker.pinned" : {
       "default" : [
@@ -8778,9 +8784,10 @@
       "type" : "string"
     },
     "workspaceColors.indicatorStyle" : {
-      "default" : "leftRail",
+      "default" : "glass",
       "description" : "How a workspace's color shows in the sidebar.",
       "enum" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"

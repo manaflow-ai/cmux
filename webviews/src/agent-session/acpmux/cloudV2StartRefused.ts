@@ -1,5 +1,8 @@
 import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta } from "./cloudV2";
+import { cloudLimit, type CloudLimit } from "./cloudLimit";
+import { cloudSetupName } from "./cloudSetup";
+import { translate } from "./i18n";
 import { isAgentHome } from "./sessionList";
 
 /// A Cloud v2 start refused after Cloud let it in. The plan gates answer before any machine (cloudV2.ts
@@ -74,7 +77,9 @@ export function cloudV2RefusalCarded(
 
 /// A refusal on a later turn of a v2 chat (the model login expired mid-chat, a limit reached since): no start card
 /// (the chat stays), a line above the composer instead. `setUp`: the refusal is one Set up Cloud answers.
-export type CloudV2TurnRefusal = { key: string; message: string; setUp: boolean };
+/// `limit`: the refusal is a plan limit (cloudLimit.ts): the line draws the same ways past it as the start card.
+/// `consent`: the turn waits for the shared-data agreement: the line's Review opens the consent sheet.
+export type CloudV2TurnRefusal = { key: string; message: string; setUp: boolean; consent?: true; limit?: CloudLimit };
 
 export function cloudV2TurnRefusal(
   sessionId: string | undefined,
@@ -84,10 +89,13 @@ export function cloudV2TurnRefusal(
 ): CloudV2TurnRefusal | undefined {
   const refusal = isCloudV2Chat(summary) ? summary?.cloudV2?.refusal : undefined;
   if (!sessionId || !refusal || prompts < 2 || working) return undefined;
+  const limit = cloudLimit(refusal.code, refusal.details);
   return {
     key: `${sessionId}:${prompts}:${refusal.code}`,
     message: refusal.message ?? refusal.code,
     setUp: refusal.code === "cloud_setup_required",
+    ...(refusal.code === "cloud_inference_consent_needed" ? { consent: true as const } : {}),
+    ...(limit ? { limit } : {}),
   };
 }
 
@@ -122,11 +130,17 @@ export function cloudV2LocalHarness(
 
 /// The late card once the model it asked for is connected: the refused chat cannot start again (its machine is
 /// gone), so the card offers Retry, which opens a new Cloud chat with the prompt on the person's click, and Run on
-/// This Mac. Any other card is returned as it is.
+/// This Mac. Its words say what changed ("Claude is connected. Retry…"), never the plain failed start's "The Cloud
+/// machine didn't start": nothing failed, the chat only waits for the click. Any other card is returned as it is.
 export function cloudV2RefusedConnected(start: CloudStartProgress | undefined): CloudStartProgress | undefined {
   if (!cloudV2RefusedCard(start) || !start.cloudSetup) return start;
   const begun = cloudStartBegun(start.key, start.task, undefined);
-  return cloudStartEnded(begun, start.key, { ok: false, code: "cloud_start_failed", details: { retryable: true } });
+  return cloudStartEnded(begun, start.key, {
+    ok: false,
+    code: "cloud_start_failed",
+    message: translate("cloudStart.connectedRetry", { name: cloudSetupName(start.cloudSetup.family) }),
+    details: { retryable: true },
+  });
 }
 
 /// A Set up Cloud card over a Cloud v2 chat whose model got connected without the card's own Connect click (in
@@ -149,4 +163,47 @@ export function cloudV2SetupAwaited(
 ): string | undefined {
   if (start?.state !== "failed" || !start.cloudSetup || !isCloudV2Chat(summary)) return undefined;
   return start.cloudSetup.family;
+}
+
+/// The backend's refusal of a model call that runs in shared-data mode before the person agreed to it
+/// (cloud-ts protocol ext/model-route.ts). The start's card asks with the consent sheet instead of saying a failure.
+export const CLOUD_INFERENCE_CONSENT_NEEDED = "cloud_inference_consent_needed";
+
+/// A failed start whose way on is the consent sheet.
+export function cloudV2ConsentCard(start: CloudStartProgress | undefined): start is CloudStartProgress {
+  return start?.state === "failed" && start.code === CLOUD_INFERENCE_CONSENT_NEEDED;
+}
+
+/// The consent card once the person agreed: nothing failed and nothing is left to set up, so it offers Retry (a new
+/// Cloud chat with the kept prompt, as `cloudV2RefusedConnected`'s) under words that say what changed. The app
+/// sends the prompt again itself from the Agree press; this is the card that stays when that press could not.
+export function cloudV2ConsentAgreed(
+  start: CloudStartProgress | undefined,
+  sessionId: string | null | undefined,
+): CloudStartProgress | undefined {
+  if (!cloudV2ConsentCard(start)) return start;
+  const key = start.key.startsWith(CLOUD_V2_REFUSED_KEY) ? start.key : cloudV2RefusedKey(sessionId);
+  return cloudStartEnded(cloudStartBegun(key, start.task, undefined), key, {
+    ok: false,
+    code: "cloud_start_failed",
+    message: translate("cloudIncluded.agreedRetry"),
+    details: { retryable: true },
+  });
+}
+
+/// The consent card after "Not now": the plain Set up Cloud card for `family` (the person's own model login is the
+/// other way to run this chat), with the prompt kept. Its key is the late card's, so it stays over the refused chat
+/// while the bridge still says a refusal (`cloudV2RefusalCarded`).
+export function cloudV2ConsentDeclined(
+  start: CloudStartProgress | undefined,
+  sessionId: string | null | undefined,
+  family = "claude",
+): CloudStartProgress | undefined {
+  if (!cloudV2ConsentCard(start)) return start;
+  const key = start.key.startsWith(CLOUD_V2_REFUSED_KEY) ? start.key : cloudV2RefusedKey(sessionId);
+  return cloudStartEnded(cloudStartBegun(key, start.task, undefined), key, {
+    ok: false,
+    code: "cloud_setup_required",
+    details: { family },
+  });
 }

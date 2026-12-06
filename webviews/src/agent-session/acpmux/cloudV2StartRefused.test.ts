@@ -160,6 +160,8 @@ test("once a model is connected the late card is a plain Retry, and still draws 
   const connected = cloudV2RefusedConnected(refused)!;
   expect(connected).toMatchObject({ state: "failed", code: "cloud_start_failed", task: "Reply READY" });
   expect(connected.cloudSetup).toBeUndefined();
+  // v15: the card read "The Cloud machine didn't start. Try again." although nothing had failed.
+  expect(connected.message).toBe("Claude is connected. Retry to start this chat in Cloud.");
   expect(cloudStartWayOn(connected)).toEqual(["retry", "run-here"]);
   // The bridge still says the first refusal on the chat: the card stays in place of its words.
   const summary = { harness: "cloud-v2", cloudV2: { refusal: SETUP } };
@@ -219,4 +221,37 @@ test("a repository that did not clone is the step that failed, and the folder th
   const steps = startupChecklist(card);
   expect(steps.find((step) => step.id === "machine")?.status).not.toBe("error");
   expect(steps.find((step) => step.id === "clone")?.status).toBe("error");
+});
+
+test("a later turn refused by a plan limit carries the limit, so the line offers the ways past it", () => {
+  const chat = {
+    harness: "cloud-v2",
+    cloudV2: {
+      refusal: {
+        code: "cloud_inference_limit",
+        message: "This month's included model usage is used.",
+        details: {
+          limit: {
+            kind: "inference_zdr",
+            scope: "person",
+            plan: "next_plus",
+            unit: "usd",
+            used: 8,
+            limit: 8,
+            switch_to: "retained",
+            retained_multiplier: 5,
+            credits: { kind: "inference", balance: 0, can_buy: true },
+          },
+        },
+      },
+    },
+  };
+  const said = cloudV2TurnRefusal("s1", chat as never, 3, false);
+  expect(said?.limit).toMatchObject({
+    kind: "inference_zdr",
+    upgradeTo: "next_pro",
+    switchTo: "retained",
+    retainedMultiplier: 5,
+  });
+  expect(said?.limit?.credits?.canBuy).toBe(true);
 });

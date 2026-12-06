@@ -259,6 +259,8 @@ import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
 import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
+import { cloudInference } from "./cloudV2Inference";
+import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -292,15 +294,6 @@ import {
   turnFramesParams,
   type TurnFrame,
 } from "./liveFrames/turnFrames";
-import {
-  coachIdOf,
-  coachOfferFromRecord,
-  coachRowId,
-  PROMPT_COACH,
-  promptCoachFromRecord,
-} from "./conversation/promptCoach";
-import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
-import { promptCoachEnabled } from "./chatDisplay";
 import { showsChatSnapshot } from "./chatSnapshot/live";
 import { keyFrame } from "./schedule/keyFrame";
 import { afterNextPaint } from "./afterNextPaint";
@@ -1081,8 +1074,6 @@ const AGENT_LOGIN_CAPABILITIES = ["agent_login", "agent-login-v1"];
 const AGENT_LOGIN_MACHINE_FEATURE = "agent_login_machine";
 /// Memory inbox (`memory_offer`, `_acpmux/memory_resolve`); without it no card.
 const MEMORY_INBOX_CAPABILITY = "memory-inbox-v1";
-/// Prompt coach (`coach_offer`/`coach`, `_acpmux/prompt_coach`); else no rewrites.
-const PROMPT_COACH_CAPABILITY = "prompt-coach-v1";
 /// Remote (Cloud, SSH) machine opens side chats itself (`_acpmux/side_chat`).
 const SIDE_CHAT_FEATURE = "side_chat";
 /// `requestId` retries get the first fork (hub/fork_request.rs, #50084); old ones refuse.
@@ -10359,6 +10350,8 @@ export class AcpmuxDirectClient {
     // A Cloud v2 chat's bridge says where its thread is (`_meta["cmux.cloud"]`: start stage, machine, its
     // terminal). The summary keeps the latest; such an update has nothing more to draw.
     const cloudV2 = update?.sessionUpdate === SESSION_INFO_KIND ? cloudV2Meta(update._meta) : undefined;
+    // Included inference's status, when the bridge says it beside a refusal or its machines (cloudV2Inference.ts).
+    if (update?.sessionUpdate === SESSION_INFO_KIND) cloudInference.hear(update._meta);
     if (cloudV2 && this.summary) {
       this.summary = { ...this.summary, cloudV2 };
       if (update.title === undefined) return;
@@ -10482,26 +10475,6 @@ export class AcpmuxDirectClient {
         // Some of an offer's facts settled (accepted or dismissed, here or on another client).
         const offerId = typeof msg.offerId === "string" ? msg.offerId : "";
         if (offerId) this.settleMemoryRow(offerId, msg);
-      } else if (event.kind === "coach_offer") {
-        // The chat qualified for the prompt coach (3+ corrections before moving on): no row. After the
-        // batch is folded, the page asks acpmux once for the rewrite, unless the batch already held it
-        // (`askCoaches`).
-        const offer = this.supportsPromptCoach ? coachOfferFromRecord(msg) : undefined;
-        if (offer) this.considerCoach(offer.coachId, this.selectedSessionId);
-      } else if (event.kind === "coach") {
-        // The rewrite acpmux wrote for a `coach_offer` (conversation/PromptCoachCard.tsx): one whole
-        // card under its turn, never asked again. A replay draws it too (no capabilities; only a
-        // coach-serving daemon logs one). A guest's fed page draws none: the card is the owner's
-        // feedback. Setting off, or a card dismissed on this device, draws nothing.
-        const coachId = coachIdOf(msg);
-        if (coachId) this.coachMade.add(coachId);
-        const sessionId = this.selectedSessionId ?? "";
-        const draws = !this.fedMode && (this.supportsPromptCoach || this.replayThrough !== undefined);
-        const coach = draws ? promptCoachFromRecord(msg, sessionId) : undefined;
-        if (coach && promptCoachEnabled() && !promptCoachDismissed(sessionId)) {
-          const id = coachRowId(coach.coachId);
-          this.rows.set(id, { id, version: 1, at: event.at, kind: PROMPT_COACH, coach });
-        }
       } else if (event.kind === "preset_approval_request") {
         // acpmux refused an agent start on another machine until the person approves its no-prompt
         // preset once: one card per preset and digest (conversation/PresetApprovalCard.tsx).
@@ -14662,10 +14635,6 @@ export class AcpmuxDirectClient {
   get supportsMachineLogin(): boolean {
     return this.features.has(AGENT_LOGIN_MACHINE_FEATURE);
   }
-  /// Whether this acpmux serves the prompt coach (`prompt-coach-v1`).
-  get supportsPromptCoach(): boolean {
-    return this.capabilities?.has(PROMPT_COACH_CAPABILITY) === true || this.features.has(PROMPT_COACH_CAPABILITY);
-  }
   /// Whether this acpmux serves the memory inbox (`memory-inbox-v1`).
   get supportsMemoryInbox(): boolean {
     return this.capabilities?.has(MEMORY_INBOX_CAPABILITY) === true || this.features.has(MEMORY_INBOX_CAPABILITY);
@@ -16513,47 +16482,6 @@ export class AcpmuxDirectClient {
     this.rows.delete(rowId);
     this.emit();
   }
-  /// Prompt coach ids whose `coach` record this page read: never asked again.
-  private readonly coachMade = new Set<string>();
-  /// Prompt coach ids this page asked acpmux for (`_acpmux/prompt_coach`): once each.
-  private readonly coachAsked = new Set<string>();
-  /// `coach_offer` records in the batch being applied, by coach id, with their chat.
-  private readonly coachWaiting = new Map<string, string>();
-  /// A `coach_offer` was folded: decide after its batch applies, as a history page with its `coach`
-  /// record has it after the offer.
-  private considerCoach(coachId: string, sessionId: string | undefined): void {
-    if (!sessionId || this.fedMode || this.replayThrough !== undefined) return;
-    if (this.coachAsked.has(coachId) || this.coachMade.has(coachId)) return;
-    const first = this.coachWaiting.size === 0;
-    this.coachWaiting.set(coachId, sessionId);
-    if (first) queueMicrotask(() => this.askCoaches());
-  }
-  /// Asks acpmux to write each waiting rewrite (`_acpmux/prompt_coach`, one small-model call logging
-  /// the `coach` record): only with the setting on, for a chat whose card wasn't dismissed here, and
-  /// none whose `coach` record was read meanwhile. Fire and forget: `{made: false}` is nothing to do;
-  /// failure is logged.
-  private askCoaches(): void {
-    const waiting = [...this.coachWaiting];
-    this.coachWaiting.clear();
-    if (this.closed || this.disposed) return;
-    for (const [coachId, sessionId] of waiting) {
-      if (this.coachMade.has(coachId) || this.coachAsked.has(coachId)) continue;
-      if (!promptCoachEnabled() || promptCoachDismissed(sessionId)) continue;
-      this.coachAsked.add(coachId);
-      this.typed("_acpmux/prompt_coach", { sessionId, coachId }).catch((error: unknown) =>
-        console.debug("cmux: prompt coach request failed", error),
-      );
-    }
-  }
-  /// The prompt coach card's ×: the chat never draws one again on this device; row removed only if
-  /// it is that chat's, not a card a switch drew since.
-  dismissPromptCoach(rowId: string, sessionId: string): void {
-    if (!sessionId) return;
-    rememberPromptCoachDismissed(sessionId);
-    if (this.rows.get(rowId)?.coach?.sessionId !== sessionId) return;
-    this.rows.delete(rowId);
-    this.emit();
-  }
   /// The chat's preset approval cards, folded from records (conversation/presetApproval.ts).
   private readonly presetApprovals = new PresetApprovalFold();
   /// First record naming each subagent id (`SubagentFold.namedIn`), kept across rebuilds past a cut,
@@ -17083,10 +17011,16 @@ export class AcpmuxDirectClient {
   }
   /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
   /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
-  async setCloudV2Option(configId: string, value: string): Promise<unknown> {
-    const sessionId = this.actingSessionId;
+  /// `to.ticket`: the press reserved for this exact pick (`transport.gesture`), for a set that follows a chat's
+  /// start (a move's bridge chat); `to.sessionId`: that chat, when it is not the one acted on yet.
+  async setCloudV2Option(
+    configId: string,
+    value: string,
+    to?: { ticket?: string | undefined; sessionId?: string | undefined },
+  ): Promise<unknown> {
+    const sessionId = to?.sessionId ?? this.actingSessionId;
     if (!sessionId) return undefined;
-    return this.request("session/set_config_option", { sessionId, configId, value });
+    return this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(to?.ticket) });
   }
   /// The bridge's latest word of the drawn Cloud v2 chat (its machine, terminal and browser), read from the chat's
   /// journal: a chat opened from the list, or in a second pane, heard none of the bridge's live updates, and its
@@ -17113,6 +17047,30 @@ export class AcpmuxDirectClient {
     if (latest && this.summary && this.actingSessionId === sessionId) {
       this.summary = { ...this.summary, cloudV2: { ...this.summary.cloudV2, ...latest } };
       this.emit();
+    }
+    return latest;
+  }
+  /// The bridge's latest word of a move of the drawn Cloud v2 chat (cloudV2Moves.ts `moveEnd`), read from the
+  /// chat's journal: the bridge says a move's start and end to the chat unasked, and asking for them
+  /// (`cloud_move status`) needs a press the person never made. Needs no gesture.
+  async cloudV2MoveRecall(): Promise<CloudV2MoveMeta | undefined> {
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return undefined;
+    const page = await this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: Number.MAX_SAFE_INTEGER,
+      limit: 16,
+      kinds: [SESSION_INFO_KIND],
+    });
+    let latest: CloudV2MoveMeta | undefined;
+    let at = -1;
+    for (const event of records(page?.events)) {
+      const meta = cloudV2MoveMeta({ _meta: sessionUpdate(event)?._meta });
+      const seq = typeof event.seq === "number" ? event.seq : 0;
+      if (meta?.move && seq >= at) {
+        latest = meta;
+        at = seq;
+      }
     }
     return latest;
   }
@@ -17169,13 +17127,17 @@ export class AcpmuxDirectClient {
   /// first: the session's start would spend the press it rides on.
   /// `keepMs`: the session outlives the answer by that long. The bridge answers `cloud_prewarm` at once and asks
   /// the backend afterwards; a session ended with the answer took the bridge's process with it before it had asked.
-  async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0): Promise<unknown> {
-    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
-      intent: { method: "session/set_config_option", params: { configId, value } },
-    }).then(
-      (reply) => reply?.ticket,
-      () => undefined,
-    );
+  /// `pressed`: a ticket already taken at the person's press (the consent sheet's Agree, inferenceConsent.ts), used
+  /// in place of one taken here.
+  async cloudV2Ask(harness: string, configId: string, value: string, keepMs = 0, pressed?: string): Promise<unknown> {
+    const ticket =
+      pressed ??
+      (await postNative<{ ticket?: string }>("transport.gesture", {
+        intent: { method: "session/set_config_option", params: { configId, value } },
+      }).then(
+        (reply) => reply?.ticket,
+        () => undefined,
+      ));
     const made = await this.request("session/new", newSessionParams({}, harness, true));
     const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
     // l10n-allow: never shown.
@@ -17186,6 +17148,17 @@ export class AcpmuxDirectClient {
       if (keepMs > 0) setTimeout(() => this.discard(sessionId), keepMs);
       else this.discard(sessionId);
     }
+  }
+  /// A hint to Cloud v2's bridge from chat `sessionId` itself (cloudV2TypeWake.ts: `cloud_wake`): the one option,
+  /// its answer dropped. The chat's summary is not touched, so nothing on screen changes for it.
+  async cloudV2Hint(sessionId: string, configId: string, value: string): Promise<void> {
+    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
+      intent: { method: "session/set_config_option", params: { configId, value } },
+    }).then(
+      (reply) => reply?.ticket,
+      () => undefined,
+    );
+    await this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(ticket) });
   }
   /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF
   /// Symbol), which every surface draws in place of its harness mark. A Cloud v2 chat takes its agent's mark

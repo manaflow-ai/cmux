@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -58,7 +59,7 @@ enum TabLifecycle {
             // Its cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
             // The chat's folder here, not the daemon's: its resolver skips chats (the strip, the dock's respawn).
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
-            let spawn = SpawnOptions(cwd: chatStart, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+            let spawn = SpawnOptions(cwd: chatStart, size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
             if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
@@ -72,7 +73,7 @@ enum TabLifecycle {
                                        AgentTabGroups.grouping(invocation, pane: $0.pane, services: ctx.services, then: placed) } ?? placed)
             return
         }
-        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
         let store = ctx.services.daemon(for: pane).store, closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false
@@ -115,7 +116,7 @@ enum TabLifecycle {
                 do {
                     _ = try await repair.fillFirstTab(key) {
                         if page { return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services) }
-                        return try await connection.createTerminal(in: key, cwd: NewTerminalStart.defaultFolder(on: daemon)).surface
+                        return try await connection.createTerminal(in: key, cwd: NewTerminalStart.defaultFolder(on: daemon), size: servicesSinglePaneTerminalSize(services)).surface
                     }
                     return nil
                 } catch {

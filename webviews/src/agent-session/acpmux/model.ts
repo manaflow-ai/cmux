@@ -66,7 +66,6 @@ import type { IncomingMessage, IncomingPrompt } from "./conversation/incomingMes
 import type { InboxNotice } from "./conversation/inboxNotice";
 import type { HookRun } from "./conversation/hookRun";
 import { MEMORY_OFFER, memoryCardState, type MemoryOffer } from "./conversation/memoryInbox";
-import { COACH_LINE_PX, coachLines, PROMPT_COACH, type PromptCoach } from "./conversation/promptCoach";
 import { PRESET_APPROVAL, type PresetApproval } from "./conversation/presetApproval";
 import type { TurnCopyPart } from "./conversation/turnCopy";
 import type { LiveWait } from "./conversation/liveWait";
@@ -585,8 +584,6 @@ export type AcpmuxRow = {
   planBuild?: PlanBuild;
   /// A memory inbox row's offer (conversation/memoryInbox.ts): facts for the instructions file.
   memory?: MemoryOffer;
-  /// A prompt coach row's rewrite of the chat's first prompt (conversation/promptCoach.ts).
-  coach?: PromptCoach;
   /// A no-prompt preset's approval card (conversation/presetApproval.ts): the preset an agent tried to
   /// start a chat on another machine from, and the person's answer.
   presetApproval?: PresetApproval;
@@ -1223,6 +1220,8 @@ export type AcpmuxCatalogModel = {
   contextWindow?: number;
   /** The catalog release an alias stands for (picker catalog alias rows). */
   release?: string;
+  /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
+  included?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
@@ -3203,13 +3202,6 @@ function fallbackRowHeight(
         (card.error ? 22 : 0),
     );
   }
-  // A prompt coach card (conversation/PromptCoachCard.tsx): 12px padding, 24px label line, 8px,
-  // rewrite block 16px padding and 20px lines (max eight, then scrolls), 12px padding.
-  // Off in Settings, it draws nothing.
-  if (row.kind === PROMPT_COACH && row.coach)
-    return finish(
-      promptCoachEnabled() ? 12 + 24 + 8 + 16 + coachLines(row.coach.rewrite, width) * COACH_LINE_PX + 12 : 0,
-    );
   // A preset approval card (conversation/PresetApprovalCard.tsx): open, 8px padding around the
   // question, description, starts and warning (20px lines, English lengths), an error line, and a
   // 32px button foot, 1px edges, 8px row margins; closed, one 24px note.
@@ -4870,7 +4862,7 @@ import {
 } from "./conversation/turns";
 import type { Walkthrough } from "./conversation/walkthroughModel";
 import type { AcpmuxSessionEntry } from "./sessionList";
-import { agentName } from "./agents";
+import { agentName, chatAgentName } from "./agents";
 import { type Translate, translate, currentLanguage } from "./i18n";
 import { recapHeight } from "./conversation/recapPoints";
 import { lastBlockBoundary } from "./conversation/incrementalMarkdown";
@@ -4884,7 +4876,6 @@ import {
   currentChatMetrics,
   type ChatMetrics,
   drawnFontSize,
-  promptCoachEnabled,
   transcriptGapScale,
 } from "./chatDisplay";
 import { EDIT_DIFF_LANE, editDiffBox } from "./conversation/editDiffBox";
@@ -4915,7 +4906,10 @@ export function paneHeader(
 ): { title: string; status: string; detail?: string } {
   const harness = snapshot.summary?.harness;
   const title = harness
-    ? agentName(harness, snapshot.catalog?.find((entry) => entry.id === harness)?.name)
+    ? chatAgentName(
+        { harness, model: snapshot.summary?.model },
+        snapshot.catalog?.find((entry) => entry.id === harness)?.name,
+      )
     : t("header.agentChat");
   // Initial connecting, retrying and normal turn events are quiet.
   const connection = snapshot.connection;

@@ -9,12 +9,16 @@
 //!   answered as there already.
 //! - Asked of the Cloud machine that runs the chat (the agent's own `cmux chat move` there):
 //!   Cloud and Auto are a keep toggle, and Local gives it home to the laptop that stands by.
+//! - Asked by another chat's agent, or by an agent's shell that names no chat: the chat moves,
+//!   as for the person (Leo, 2026-12-05: drop the agent chat-move refusal and the ask).
 
 use cmux_auto_session::consts::RENEW_MS;
 use serde_json::{Value, json};
 
 use super::logs::{log_of, log_when, send, until};
 use super::steps::{answered, auto_chat};
+use acpmux::hub::NewRequest;
+
 use super::world::{Daemon, World, device, vm};
 
 /// Asks `daemon` to move the chat; the request's whole answer.
@@ -177,4 +181,55 @@ async fn the_cloud_machine_does_not_move_a_chat_it_does_not_run() {
     let asked = world.machine.request("_acpmux/chat_move", json!({"sessionId": id, "on": "local"}));
     assert!(asked.await.is_err(), "a chat the machine does not have");
     assert_eq!(world.view(&id).holder, device());
+}
+
+/// Asks `daemon` to move the chat from an agent's shell: proven as the agent of chat `caller`, or
+/// with no caller, one that only declares it runs in an agent's environment.
+async fn agent_chat_move(daemon: &Daemon, caller: Option<&str>, id: &str, on: &str) -> Value {
+    let mut acpmux = json!({"callerProtocol": 1, "callerKind": "agent"});
+    if let Some(caller) = caller {
+        let token = acpmux::hub::person::caller_token(caller);
+        acpmux["callerSession"] = json!({"sessionId": caller, "token": token});
+    }
+    let hello = json!({"protocolVersion": 1, "clientCapabilities": {},
+        "clientInfo": {"name": "acpmux-cli", "version": "test"}, "_meta": {"acpmux": acpmux}});
+    let params = json!({"sessionId": id, "on": on, "reason": "agent test"});
+    let asked = daemon.request_from(Some(hello), "_acpmux/chat_move", params);
+    asked.await.unwrap_or_else(|error| panic!("agent chat move --on {on}: {error}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_moves_another_chat_as_the_person_would() {
+    let _hermetic = &crate::HERMETIC;
+    let world = World::new().await;
+    let laptop = world.start_laptop();
+    let id = auto_chat(&world, &laptop, None).await;
+    // Another chat on the laptop: its agent moves the first one.
+    let request = NewRequest { cwd: Some(world.work.clone()), ..NewRequest::default() };
+    let other = laptop.hub.new_session(request).await.expect("another chat").id.clone();
+    assert_ne!(other, id);
+
+    let moved = agent_chat_move(&laptop, Some(&other), &id, "cloud").await;
+    assert_eq!(outcome(&moved), ("moving", "auto", "cloud"), "not refused, not asked: {moved}");
+    world
+        .until_view(&id, "the laptop gave the chat to the machine", |view| view.holder == vm())
+        .await;
+    world.machine_at_rest(&id).await;
+    until("the laptop's row says where the chat is", || {
+        let row = laptop.row(&id);
+        row["here"] == false && row.get("moving").is_none()
+    })
+    .await;
+
+    // An agent's shell that names no chat brings it home, also without asking anyone.
+    let home = agent_chat_move(&laptop, None, &id, "local").await;
+    assert_eq!(outcome(&home), ("moving", "cloud", "local"), "not asked: {home}");
+    world.pass(RENEW_MS);
+    world.until_view(&id, "the chat left the machine", |view| view.holder != vm()).await;
+    world.pass(RENEW_MS);
+    until("Auto is off for the chat on the laptop", || {
+        let row = laptop.row(&id);
+        row["auto"] == false && row["mode"] == "local" && row["here"] == true
+    })
+    .await;
 }
