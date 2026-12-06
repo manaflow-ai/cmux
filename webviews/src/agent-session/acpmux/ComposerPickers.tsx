@@ -1731,6 +1731,7 @@ export function ComposerPickers({
       {picksModel ? (
         <ModelPicker
           catalog={pickerEntries}
+          {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
           model={shown}
           {...(predictedModel ? { predictedModel } : {})}

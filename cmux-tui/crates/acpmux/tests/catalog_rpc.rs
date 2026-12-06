@@ -95,7 +95,8 @@ async fn a_refresh_announces_the_new_catalog_to_every_connection() {
         "harnesses": [{"id": "codex", "name": "Codex", "brand": "openai", "families": ["codex"], "modelSource": "catalog", "models": [
             {"id": "gpt-curated", "ref": "openai/gpt-curated", "name": "GPT Curated", "shortName": "Curated", "provider": "openai", "fast": true}]}],
         "models": {"openai/gpt-curated": {"name": "GPT Curated", "contextWindow": 400000}},
-        "providers": {"openai": {"name": "OpenAI"}}});
+        "providers": {"openai": {"name": "OpenAI"}},
+        "searchWords": {"efforts": {"xhigh": ["ludicrous"]}, "models": {"gpt-curated": ["curio"]}}});
     hub.catalog.attach(dir.clone(), Some(Arc::new(Once(next))));
     let mut watcher = Client::connect(&hub);
     let mut caller = Client::connect(&hub);
@@ -113,6 +114,12 @@ async fn a_refresh_announces_the_new_catalog_to_every_connection() {
     assert_eq!(event["generatedAt"], "2099-01-01T00:00:00.000Z", "{event}");
     let got = caller.call(acpmux::catalog::RPC_GET, json!({})).await;
     assert_eq!(got["catalog"]["harnesses"][0]["models"][0]["id"], "gpt-curated", "{got}");
+    // The picker's search words reach the page with the catalog (webviews modelQuery.ts).
+    assert_eq!(
+        got["catalog"]["searchWords"],
+        json!({"efforts": {"xhigh": ["ludicrous"]}, "models": {"gpt-curated": ["curio"]}}),
+        "{got}"
+    );
 
     let models = caller.call("_acpmux/models", json!({})).await;
     let fcodex = models["harnesses"]

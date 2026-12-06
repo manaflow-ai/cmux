@@ -75,4 +75,14 @@ export interface ModelCatalog {
   harnesses: CatalogHarness[];
   models: Record<string, ModelInfo>;
   providers: Record<string, { name: string }>;
+  /** Words the app's model search reads besides model names, so a spelling ships without an app
+   *  release: each effort's and mode's other spellings ("hi", "uc") and each model's other names, by
+   *  id. The app adds them to its built-in words (webviews modelQuery.ts). Optional. */
+  searchWords?: SearchWords;
+}
+
+export interface SearchWords {
+  efforts?: Record<string, string[]>;
+  modes?: Record<string, string[]>;
+  models?: Record<string, string[]>;
 }
