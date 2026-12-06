@@ -150,6 +150,8 @@ export type QuickModel = {
   /// the menu's Fast mode row lands it with Fast on.
   canFast?: boolean;
   tag?: string;
+  /// The tag in full, its tooltip (a short note's long form: "Included · ZDR").
+  tagTitle?: string;
   /// The provider the row lands, named at its trailing edge (a harness that routes to several).
   provider?: string;
   /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
@@ -183,6 +185,9 @@ export type QuickFamily = {
   models: QuickModel[];
   more: QuickModel[];
   note?: string;
+  /// What its models run on when that is no login of the harness's ("Included with your plan", the Cloud plan's
+  /// included models): the account corner names it in place of the harness's own login.
+  accountName?: string;
   /** Shows the Cloud availability hint below the Connect row. */
   cloudSoon?: boolean;
   /** A Cloud family with no connection yet: its models and levels draw as the local picker's, muted and
