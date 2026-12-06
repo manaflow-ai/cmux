@@ -55,6 +55,18 @@ nonisolated final class PaneHoleMaskLayer: CALayer {
         }
     }
 
+    /// The hole starts `origin` from where it is and `size` larger, and goes there: what is left of an act before
+    /// (``PaneEarlierMove``). `move` gets each part as in ``moveHole(from:_:)``. Each part's edges are linear in the
+    /// hole's, so no rect is made from the start, which may have a size below zero.
+    func moveHole(by origin: CGPoint, size: CGSize, _ move: (CALayer, CGPoint, CGSize) -> Void) {
+        let far = CGPoint(x: origin.x + size.width, y: origin.y + size.height)
+        let starts = [(CGPoint.zero, CGSize(width: 0, height: origin.y)),
+                      (CGPoint(x: 0, y: far.y), CGSize(width: 0, height: -far.y)),
+                      (CGPoint(x: 0, y: origin.y), CGSize(width: origin.x, height: size.height)),
+                      (CGPoint(x: far.x, y: origin.y), CGSize(width: -far.x, height: size.height))]
+        for (part, (shift, grow)) in zip(parts, starts) where shift != .zero || grow != .zero { move(part, shift, grow) }
+    }
+
     /// The four parts of `extent` around `hole` (above, below, left, right); `hole` is inside `extent`.
     static func rects(around hole: CGRect, in extent: CGRect) -> [CGRect] {
         [CGRect(x: extent.minX, y: extent.minY, width: extent.width, height: hole.minY - extent.minY),
