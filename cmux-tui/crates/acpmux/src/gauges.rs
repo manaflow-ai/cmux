@@ -106,6 +106,7 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "hookProviders": hook_providers().status(),
             "promptLegs": prompt_legs().status(),
         })
     }
@@ -502,6 +503,14 @@ impl HookAnswers {
         }
         status
     }
+}
+
+/// `gauges.hookProviders`: the callbacks the daemon relays to the person's registered hook
+/// providers (`hook_providers.rs`): each answer's wall time, and `misses`, the calls whose
+/// provider could not be reached, answered late or answered with an error.
+pub fn hook_providers() -> &'static HookAnswers {
+    static PROVIDERS: OnceLock<HookAnswers> = OnceLock::new();
+    PROVIDERS.get_or_init(HookAnswers::default)
 }
 
 /// `gauges.attach`: a client opening a chat (`_acpmux/attach`, `session/load`, this daemon's or

@@ -807,6 +807,7 @@ impl Started {
             {
                 let _ = tr.plugin_hook_home.set(home.into());
             }
+            let _ = tr.hook_env.set(spec.env.clone());
             if t.fast
                 && let Ok(mut fast) = tr.fast.try_lock()
             {

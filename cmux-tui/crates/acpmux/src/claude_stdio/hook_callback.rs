@@ -184,6 +184,61 @@ impl Translator {
     }
 }
 
+impl Translator {
+    /// This chat's hook providers (`hook_providers.rs`), read from the registry at its
+    /// `initialize`.
+    pub(crate) fn providers(&self) -> Arc<Vec<crate::hook_providers::Provider>> {
+        self.hook_providers
+            .get_or_init(|| Arc::new(crate::hook_providers::load(&crate::config::home())))
+            .clone()
+    }
+
+    /// A provider's callback: POSTed off the stdout reader, answered within four fifths of the
+    /// provider's timeout, its `${VAR}` headers from the harness's env over the daemon's. A
+    /// provider the chat does not hold (a chat a new daemon adopted) is read from the registry
+    /// by name; one no longer registered gives no decision.
+    pub(super) fn provider_hook(&self, rid: &str, req: &Value) {
+        let name = req
+            .get("callback_id")
+            .and_then(Value::as_str)
+            .and_then(|id| id.strip_prefix(crate::hook_providers::CALLBACK_PREFIX))
+            .unwrap_or("")
+            .to_owned();
+        let provider = self
+            .providers()
+            .iter()
+            .find(|p| p.name == name)
+            .cloned()
+            .or_else(|| crate::hook_providers::find(&crate::config::home(), &name));
+        let harness = self.hook_env.get().map(Vec::as_slice).unwrap_or_default();
+        let env: std::collections::BTreeMap<String, String> = provider
+            .iter()
+            .flat_map(|p| p.env.iter())
+            .filter_map(|var| {
+                let set = harness.iter().rev().find(|(k, _)| k == var).map(|(_, v)| v.clone());
+                Some((var.clone(), set.or_else(|| std::env::var(var).ok())?))
+            })
+            .collect();
+        let input = req.get("input").cloned().unwrap_or(Value::Null);
+        let (rid, replies, ready) =
+            (rid.to_owned(), self.stdin_replies.clone(), self.replies_ready.clone());
+        self.scope.spawn_until_cancelled("hook-provider-answer", async move {
+            let output = match provider {
+                Some(provider) => {
+                    let bound = deadline(provider.timeout_s);
+                    crate::hook_providers::answer(&provider, &input, &env, bound).await
+                }
+                None => {
+                    tracing::warn!(%name, "hook provider no longer registered: no decision");
+                    json!({})
+                }
+            };
+            replies.lock().await.push(hook_reply(&rid, output));
+            ready.notify_one();
+        });
+    }
+}
+
 /// The session-tool plugin's answer to a tool callback, or no decision (`{}`).
 async fn plugin_answer(
     tool_callback: bool,

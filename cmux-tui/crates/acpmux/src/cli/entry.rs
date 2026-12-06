@@ -767,6 +767,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        Some(Command::Hooks(cmd)) => match crate::cli::hooks::run(cmd, cli.json).await {
+            0 => Ok(()),
+            code => errors::exit_code(code),
+        },
         Some(Command::Forum(cmd)) => {
             let json_out = cli.json;
             match crate::cli::forum::run(cmd, json_out).await {

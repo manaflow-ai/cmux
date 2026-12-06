@@ -655,6 +655,15 @@ impl Translator {
                     {
                         self.dir_rules_hook(&rid, req).await;
                     }
+                    // One of the person's hook providers (hook_providers.rs): answered off
+                    // the reader, by its deadline.
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str).is_some_and(|id| {
+                            id.starts_with(crate::hook_providers::CALLBACK_PREFIX)
+                        }) =>
+                    {
+                        self.provider_hook(&rid, req);
+                    }
                     // A registered hook fired: answered with no decision (hook_callback.rs).
                     Some("hook_callback") => self.answer_hook_callback(&rid, req).await,
                     // Anything else (mcp_message) is declined with an error
