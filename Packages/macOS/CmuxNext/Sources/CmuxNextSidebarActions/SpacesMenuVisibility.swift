@@ -1,7 +1,8 @@
 public import CmuxNextActions
 import CmuxNextSidebar
 
-/// Keeps spaces out of the menus while the sidebar hides its space switcher, and until the person has a second space.
+/// Keeps spaces out of the menus while the sidebar hides its space switcher, and until the window has a second space;
+/// New Space and New Incognito Space never show in a menu (Lawrence 2026-12-03: discovery is Cmd-Shift-P New Space only).
 ///
 /// Lawrence 2026-11-20: "hide spaces by default, but people can still cmd shift p new space", and 2026-12-01: "it
 /// should only be hidden by default in the bottom center of the sidebar. but user should still be able to make spaces
@@ -17,9 +18,13 @@ import CmuxNextSidebar
 /// ```
 @MainActor
 public struct SpacesMenuVisibility {
-    /// The menu rows that advertise spaces, hidden until a second space.
+    /// The rows that make a space: only the command palette (and keys, CLI, MCP) offers them, never a menu (Lawrence
+    /// 2026-12-03: "only way user can discover spaces is via cmd shift p new space").
+    static let paletteOnlyRows: [ActionID] = ["space.new", "space.newIncognito"]
+
+    /// The menu rows that use spaces, hidden until the window has a second space.
     static let menuRows: [ActionID] = [
-        "space.new", "space.newIncognito", "space.previous", "space.next",
+        "space.previous", "space.next", "sidebar.spaces.show",
         "workspace.moveToSpace", "workspace.duplicateToSpace", "workspaceGroup.moveToSpace",
     ]
 
@@ -62,6 +67,9 @@ public struct SpacesMenuVisibility {
         }
         for id in Self.menuRows {
             ActionTargetVisibility.hideFromMenus(id, in: registry) { !ProfileBarLogic.isVisible(profileCount: spaceCount()) }
+        }
+        for id in Self.paletteOnlyRows {
+            ActionTargetVisibility.hideFromMenus(id, in: registry) { true }
         }
     }
 }
