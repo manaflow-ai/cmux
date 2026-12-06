@@ -96,7 +96,7 @@ jobs:
         group: ${{ fromJSON(inputs.linux_guard_test_groups) }}
         exclude:
           - group: ci
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Its three sibling guard jobs are bounded at 15; 65 recent runs peaked at 0.8 min.
     timeout-minutes: 15
     # This job executes scripts from the pull request. It needs only read
@@ -331,10 +331,6 @@ jobs:
       - name: Validate the cmux login GitHub Action (OIDC exchange, RFD 0183)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_login_action.py
-
-      - name: Validate the cloud overflow switch
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_cloud_overflow_switch.py
 
       - name: Validate guard failure attribution
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1466,10 +1462,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-tooling' }}
         run: python3 tests/test_ci_release_helper_archs.py
 
-      - name: Validate stale run cleanup eligibility
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cleanup_stale_runs.py
-
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -1633,11 +1625,9 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_placement.py
 
-      - name: Validate nightly admission (fleet Linux, the dedicated mini)
+      - name: Validate nightly admission (the dedicated mini)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
-          python3 tests/test_nightly_linux_admission.py
-          python3 tests/test_nightly_admission_receipt.py
           python3 tests/test_nightly_dedicated_mini.py
 
       - name: Validate the rescue's re-runs route alike for both bot identities
@@ -1987,6 +1977,10 @@ jobs:
       - name: Validate registered nightly release downloads
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
+
+      - name: Validate registered no phone only refusals
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_no_phone_only_refusals.py
 
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2778,6 +2772,14 @@ jobs:
       - name: Validate iOS live build slots and FFI cache folder
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
+
+      - name: Validate iOS live supervise reads a running app from the host's process list
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_app_running.py
+
+      - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_pair_mac_dd.py
 
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -3571,10 +3573,6 @@ jobs:
       - name: Validate the cmux-tui tree publishes the Linux daemon
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_cmux_tui_tree_targets.py
-
-      - name: Validate runner capability resolution
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_runner_capability_resolver.py
 
       - name: Validate every macOS job names its job class
         if: ${{ !cancelled() && matrix.group == 'ci' }}

@@ -58,7 +58,8 @@ export const CLOUD = {
   prewarm: "cloud_prewarm",
   wake: "cloud_wake",
   /// Included models and their data tiers (`status`), and the person's own choices: `agree` and `revoke` (that the
-  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin).
+  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin), `agree:team`
+  /// (an admin's one press: the team's switch on and their own agreement).
   /// The answer is `_meta["cmux.cloud"].inference`. A page sets `agree` only on the person's own press.
   inference: "cloud_inference",
 } as const;
@@ -178,8 +179,10 @@ export class Extras {
           this.checkouts.set(s.id, { at: Date.now(), url: made.url });
           return;
         }
-        const change = { agree: { consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
-        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
+        // `agree:team` is a team admin's one press: the mode on for the team and their own agreement, in one request (a
+        // press is spent once, so the two cannot be two asks).
+        const change = { agree: { consent: true }, "agree:team": { team_enabled: true, consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
+        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, agree:team, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
         if (change) await this.host.client.call("PUT", "/v1/model-route/retention", change);
         this.inferences.set(s.id, { at: Date.now(), inference: await this.host.client.call("GET", "/v1/model-route/inference") });
         return;

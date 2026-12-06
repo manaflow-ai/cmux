@@ -29,13 +29,26 @@ export type IncludedOffer = {
   model: string;
   name: string;
   provider: string;
+  /// The tier a chat on it runs in now: shared-data once the person is in shared-data mode and that mode serves it.
   tier: "zdr" | "retained";
+  /// How many times more included usage it has in shared-data mode, when the person is in that mode and the backend
+  /// says a number: the picker says so on the row.
+  more?: number;
   /// The default only for a person with no model login of their own.
   preselect: boolean;
+  /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
+  /// offers none for it, so these are the picker's.
+  efforts?: string[];
+  defaultEffort?: string;
 };
 /// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
   if (!tiers || tiers.state === "unavailable") return [];
+  // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
+  // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
+  const r = tiers.retention;
+  const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
+  const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
   return [...(tiers.offer ?? [])]
     .filter((entry) => entry.agent && entry.model && entry.name)
     .sort((left, right) => left.rank - right.rank)
@@ -45,8 +58,12 @@ export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer
       model: entry.model!,
       name: entry.name,
       provider: entry.provider,
-      tier: entry.tier,
+      tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
+      ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
       preselect: entry.preselect === "no_login",
+      ...(entry.efforts?.length
+        ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
+        : {}),
     }));
 }
 /// The included model a new Cloud chat starts on: the offer's first.
@@ -131,7 +148,7 @@ type PickerEntry<M> = {
 export function withIncludedEntries<M extends PickerModel, E extends PickerEntry<M>>(
   entries: readonly E[],
   offers: readonly IncludedOffer[],
-  note: (tier: "zdr" | "retained") => string,
+  note: (tier: "zdr" | "retained", more?: number) => string,
 ): E[] {
   const runs = offers.filter((offer) => entries.some((entry) => entry.id === offer.agent));
   if (runs.length === 0) return [...entries];
@@ -139,7 +156,15 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   for (const offer of runs) {
     const id = includedEntryId(offer.provider);
     const name = includedRowName(offer);
-    const row = { id: offer.model, name, shortName: name, included: note(offer.tier) } as unknown as M;
+    // The row's levels are the offer's (the picker's Reasoning column reads a row's `efforts` and `defaultEffort`).
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    const row = {
+      id: offer.model,
+      name,
+      shortName: name,
+      included: note(offer.tier, offer.more),
+      ...levels,
+    } as unknown as M;
     const entry = led.get(id) ?? ({ id, name: offer.provider, mark: id, pickable: true, models: [] } as unknown as E);
     led.set(id, { ...entry, models: [...entry.models.filter((model) => model.id !== offer.model), row] });
   }

@@ -188,11 +188,13 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         // centered on it, and 48 pt bottom controls whose centers sit 52 pt
         // above the bottom edge (the Tapback/Reply capsule is 111 pt wide,
         // 28 pt in). See ConversationPhotoViewerLayout for iOS 27.
-        titleLabel.frame = CGRect(x: 76, y: safe.top, width: width - 152, height: 44)
-        let barMidY = view.bounds.height - 52
-        closeButton.frame = ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: safe.top)
-        shareButton.frame = ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: safe.top, bottom: view.bounds.height)
-        actionsBar.frame = CGRect(x: 28, y: barMidY - 24, width: 111, height: 48)
+        // The chrome stays inside each side's own safe-area inset (a Duo's
+        // vertical system bar); the photo and backdrop stay full screen.
+        let sides = ConversationSideInsets(left: safe.left, right: safe.right)
+        titleLabel.frame = ConversationPhotoViewerLayout.titleFrame(width: width, safeTop: safe.top, sides: sides)
+        closeButton.frame = ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: safe.top, sides: sides)
+        shareButton.frame = ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: safe.top, bottom: view.bounds.height, sides: sides)
+        actionsBar.frame = ConversationPhotoViewerLayout.actionsFrame(bottom: view.bounds.height, sides: sides)
         actionsBar.layer.cornerRadius = 24
         actionsBar.subviews.first { $0 is UIVisualEffectView }?.frame = actionsBar.bounds
         tapbackButton.frame = CGRect(x: 6, y: 0, width: 48, height: 48)
