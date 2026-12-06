@@ -75,6 +75,7 @@ GIB = 1024 ** 3
 FAKE_CARGO = r"""#!/usr/bin/env bash
 # Fake cargo: `cargo build -p PKG [--bin B]... --release --locked --target T [--features=F]`.
 set -euo pipefail
+[[ "${FAKE_CARGO_FAIL:-0}" == 0 ]] || exit "$FAKE_CARGO_FAIL"
 [[ "$1" == build ]] || { echo "fake cargo: unexpected $*" >&2; exit 2; }
 shift
 pkg="" target="" bins=() features=""
@@ -98,12 +99,48 @@ sleep "$FAKE_CARGO_SLEEP"
 for b in "${bins[@]}"; do
   printf '%s features=%s commit=%s\n' "$b" "$features" "${CMUX_TUI_BUILD_COMMIT:-}" > "$out/$b"
   chmod +x "$out/$b"
-  if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed ]]; then
+  if [[ "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed && "${FAKE_CARGO_MISSING_DSYM:-0}" == 0 ]]; then
     mkdir -p "$out/$b.dSYM/Contents/Resources/DWARF"
     echo "$b" > "$out/$b.dSYM/Contents/Resources/DWARF/$b"
   fi
 done
 echo "$pkg $(date +%s.%N) end" >> "$FAKE_CARGO_LOG"
+"""
+
+FAKE_CACHE_HELPER = r"""#!/usr/bin/env bash
+set -euo pipefail
+phase=$1; shift
+printf '%s %s\n' "$phase" "$*" >> "$FAKE_CACHE_LOG"
+out=""
+while (($#)); do
+  case "$1" in
+    --output-dir) out=$2; shift 2 ;;
+    --) break ;;
+    *) shift ;;
+  esac
+done
+if [[ "$phase" == publish ]]; then
+  [[ "$FAKE_CACHE_MODE" != publish-fail ]]
+  exit $?
+fi
+[[ ! -e "$out" ]] || exit 19
+case "$FAKE_CACHE_MODE" in
+  miss|publish-fail) exit 3 ;;
+  error) exit 17 ;;
+esac
+mkdir -p "$out"
+products=(cmux-tui cmux-tui-hook cmux-tui-host cmux-holder cmux-app-host cmux-relay chatmux-relay acpmux-standalone acpmux)
+[[ "${FAKE_CACHE_PREREAD:-false}" != true ]] || products+=(cmux-launch-preread)
+[[ "$FAKE_CACHE_MODE" != partial ]] || products=(cmux-tui)
+for product in "${products[@]}"; do
+  printf 'cached %s\n' "$product" > "$out/$product"
+  chmod +x "$out/$product"
+  if [[ "$product" != acpmux && "${CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO:-}" == packed ]]; then
+    mkdir -p "$out/$product.dSYM/Contents/Resources/DWARF"
+    printf '%s\n' "$product" > "$out/$product.dSYM/Contents/Resources/DWARF/$product"
+  fi
+done
+mkdir -p "$out/acpmux.dSYM"
 """
 
 
@@ -130,6 +167,11 @@ def make_repo(root: Path) -> None:
         if not (ROOT / "scripts" / "ci" / script).exists():
             continue  # the base before the memory gate has no such script
         shutil.copy2(ROOT / "scripts" / "ci" / script, root / "scripts" / "ci" / script)
+    cache_library = ROOT / "scripts/ci/lib/compile-output-cache.sh"
+    if cache_library.exists():
+        (root / "scripts/ci/lib").mkdir()
+        shutil.copy2(cache_library, root / "scripts/ci/lib/compile-output-cache.sh")
+        shutil.copy2(ROOT / "scripts/ci/timeout.sh", root / "scripts/ci/timeout.sh")
     for crate in ("acpmux", "acpmux-standalone"):
         manifest = root / "cmux-tui" / "crates" / crate / "Cargo.toml"
         manifest.parent.mkdir(parents=True)
@@ -147,7 +189,9 @@ def expected_features(root: Path, triple: str) -> str:
 class MacLegsRunCargoAtOnce(unittest.TestCase):
     def run_step(self, name: str, triple: str, memsize: int | None = 48 * GIB,
                  sleep: float = SLEEP, ncpu: int | None = 12,
-                 budget: str | None = None, preread: bool = False) -> tuple[float, Path, str, str]:
+                 budget: str | None = None, preread: bool = False,
+                 cache_mode: str | None = None, cargo_failure: int = 0,
+                 missing_dsym: bool = False, expected_status: int = 0) -> tuple[float, Path, str, str]:
         script = str(step(name)["run"]).replace("${{ matrix.build_target }}", triple)
         self.assertNotIn("${{", script, "the step reads an expression this test does not fill")
         tmp = Path(tempfile.mkdtemp(prefix="mac-legs-"))
@@ -181,14 +225,64 @@ class MacLegsRunCargoAtOnce(unittest.TestCase):
         env.pop("CARGO_BUILD_JOBS", None)
         env.pop("GITHUB_ACTIONS", None)
         env.pop("CMUX_CI_CPU_BUDGET", None)
+        env.pop("CMUX_COMPILE_CACHE_HELPER", None)
+        env.pop("CMUX_CLIENT_CACHE_OUTPUT_DIR", None)
+        env["FAKE_CARGO_FAIL"] = str(cargo_failure)
+        env["FAKE_CARGO_MISSING_DSYM"] = str(int(missing_dsym))
+        if cache_mode is not None:
+            self.assertTrue((root / "scripts/ci/lib/compile-output-cache.sh").is_file())
+            helper = bindir / "compile-cache-helper"
+            helper.write_text(FAKE_CACHE_HELPER)
+            helper.chmod(0o755)
+            env.update(CMUX_COMPILE_CACHE_HELPER=str(helper), FAKE_CACHE_MODE=cache_mode,
+                       FAKE_CACHE_LOG=str(tmp / "cache.log"), FAKE_CACHE_PREREAD=str(preread).lower())
         if budget is not None:
             env["CMUX_CI_CPU_BUDGET"] = budget
         started = time.monotonic()
         done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                               cwd=root / "cmux-tui", env=env, capture_output=True, text=True)
         took = time.monotonic() - started
-        self.assertEqual(done.returncode, 0, f"{name} failed:\n{done.stdout}\n{done.stderr}")
-        return took, root / "cmux-tui" / "target" / triple / "release", log.read_text(), expected_features(root, triple)
+        self.assertEqual(done.returncode, expected_status, f"{name} failed:\n{done.stdout}\n{done.stderr}")
+        return took, root / "cmux-tui" / "target" / triple / "release", log.read_text() if log.exists() else "", expected_features(root, triple)
+
+    def test_cache_hit_skips_both_mac_producers_and_restores_complete_products(self) -> None:
+        for name, triple in (("Build cmux-tui (native)", "aarch64-apple-darwin"),
+                             ("Build cmux-tui (macOS cross)", "x86_64-apple-darwin")):
+            with self.subTest(name=name):
+                _, release, log, _ = self.run_step(name, triple, cache_mode="hit", preread=True)
+                self.assertEqual(log, "")
+                for product in (*BINARIES, "acpmux", "cmux-launch-preread"):
+                    self.assertEqual((release / product).read_text(), f"cached {product}\n")
+                self.assertTrue((release / "cmux-tui.dSYM/Contents/Resources/DWARF/cmux-tui").is_file())
+                self.assertFalse((release / "acpmux.dSYM").exists())
+                cache_log = (release.parents[4] / "cache.log").read_text()
+                self.assertIn("--recipe client-tree", cache_log)
+                self.assertIn("--state-file", cache_log)
+                self.assertNotIn("publish ", cache_log)
+
+    def test_cache_misses_errors_and_incomplete_products_run_the_producer(self) -> None:
+        for cache_mode in ("miss", "error", "partial", "publish-fail"):
+            with self.subTest(cache_mode=cache_mode):
+                _, release, log, _ = self.run_step("Build cmux-tui (native)", "aarch64-apple-darwin",
+                                                  16 * GIB, sleep=0, cache_mode=cache_mode)
+                self.assertEqual(log.count(" start"), CALLS)
+                self.assertNotIn("cached", (release / "cmux-tui").read_text())
+                cache_log = (release.parents[4] / "cache.log").read_text()
+                self.assertEqual("publish " in cache_log, cache_mode != "partial")
+
+    def test_cache_does_not_publish_a_failed_producer_or_change_its_status(self) -> None:
+        _, release, _, _ = self.run_step("Build cmux-tui (native)", "aarch64-apple-darwin",
+                                         16 * GIB, sleep=0, cache_mode="miss", cargo_failure=23,
+                                         expected_status=23)
+        cache_log = (release.parents[4] / "cache.log").read_text()
+        self.assertNotIn("publish ", cache_log)
+
+    def test_incomplete_cache_staging_preserves_successful_producer(self) -> None:
+        _, release, log, _ = self.run_step("Build cmux-tui (native)", "aarch64-apple-darwin",
+                                          16 * GIB, sleep=0, cache_mode="miss", missing_dsym=True)
+        self.assertEqual(log.count(" start"), CALLS)
+        self.assertTrue((release / "cmux-tui").is_file())
+        self.assertFalse((release / "cmux-tui.dSYM").exists())
 
     def check(self, name: str, triple: str, memsize: int | None = 48 * GIB, ncpu: int | None = 12,
               budget: str | None = None) -> None:
