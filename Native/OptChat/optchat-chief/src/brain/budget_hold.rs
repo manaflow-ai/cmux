@@ -182,7 +182,7 @@ pub fn held_news(untold: &[String], spawns: &[String]) -> Option<String> {
     ];
     if !untold.is_empty() {
         lines.push(format!(
-            "- finished, outcome not told yet: {} (what changed and its link, what is still open)",
+            "- finished, outcome not told yet: {} (one line: what changed for the person and its link)",
             untold.join(", ")
         ));
     }

@@ -542,9 +542,9 @@ pub fn batched_due(since_ms: u64, now: u64) -> u64 {
 fn untold_note(ids: &[String]) -> String {
     format!(
         "{UNTOLD_TAG} These subagents finished and the person has not been told their outcome: {}.\n\
-         Tell the person now in one message, one line each, naming each id: what changed and its \
-         link, what is still open, and what you do about it (follow up, restart, or done). If one \
-         needs nothing from them, still say its result in that one line.",
+         Tell the person now in one message, one short line each, naming each id: what changed for \
+         them and its link, plus a step only they can take. Leave out work still in motion and what \
+         you do about it.",
         ids.join(", ")
     )
 }

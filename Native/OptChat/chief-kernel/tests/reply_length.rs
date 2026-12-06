@@ -5,7 +5,7 @@
 //! cuts it itself (so no fact is changed by another model); a second send
 //! posts as is, so a long answer the user asked for still goes out.
 
-use chief_kernel::replies::{REPLY_MAX_WORDS, length_check, reply_words};
+use chief_kernel::replies::{REPLY_MAX_WORDS, length_check, reply_ids, reply_words};
 
 #[test]
 fn a_link_counts_as_its_text_not_its_url() {
@@ -107,4 +107,59 @@ fn prose_beside_a_list_is_judged_on_its_own() {
         refusal.contains(&format!("{} words", REPLY_MAX_WORDS + 1)),
         "{refusal}"
     );
+}
+
+// Dec 5, Lawrence's last 300 replies: median 37 words under the 45-word cap,
+// 83% with PR numbers, shas or object ids ("number soup"). A reply names work
+// in the person's words; the link carries the number.
+
+#[test]
+fn a_reply_of_the_old_median_length_is_now_cut() {
+    let text = "a1477 is adding the out of terminals error to cmux, based on upstream, as a PR. \
+It's in Chief's workspaces as PTY exhaustion error in cmux, and it lands after the fleet checks pass today.";
+    assert!(reply_words(text) > REPLY_MAX_WORDS, "{}", reply_words(text));
+    assert!(length_check(text, REPLY_MAX_WORDS, false).is_some());
+}
+
+#[test]
+fn number_soup_is_refused_with_the_ids_named() {
+    let text = "a1212 idle CPU: builds for [#74713](https://github.com/manaflow-ai/cmux/pull/74713), \
+[#74451](https://github.com/manaflow-ai/cmux/pull/74451) and [b2327d2](https://github.com/manaflow-ai/cmux/commit/b2327d2da6) requeued.";
+    assert_eq!(reply_ids(text), ["#74713", "#74451", "b2327d2"]);
+    let refusal = length_check(text, REPLY_MAX_WORDS, false).expect("refused");
+    assert!(
+        refusal.contains("3 ids (#74713, #74451, b2327d2)"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("user's words"), "{refusal}");
+    assert_eq!(
+        length_check(text, REPLY_MAX_WORDS, true),
+        None,
+        "the second send posts"
+    );
+}
+
+#[test]
+fn named_links_subagent_ids_and_code_spans_are_not_ids() {
+    let text = "a1479: [shortcut hints](https://github.com/manaflow-ai/cmux/pull/74916) are ready \
+([dev build](http://127.0.0.1:17320/pr-74916-v4)). Reply `merge #74916` or `hold #74916`.";
+    assert!(reply_ids(text).is_empty(), "{:?}", reply_ids(text));
+    assert_eq!(length_check(text, REPLY_MAX_WORDS, false), None);
+}
+
+#[test]
+fn one_id_passes_and_ranges_hq_numbers_and_object_ids_count() {
+    assert_eq!(
+        length_check(
+            "Fixed in [#74367](https://x/pull/74367).",
+            REPLY_MAX_WORDS,
+            false
+        ),
+        None
+    );
+    assert_eq!(
+        reply_ids("Landed 0217a26..6a61d23 and hq#49086 in ws_9f3a1c2e8b, step #1."),
+        ["0217a26..6a61d23", "hq#49086", "ws_9f3a1c2e8b"]
+    );
+    assert!(reply_ids("C# and ## headings, 2026, deadbeef, a1470").is_empty());
 }

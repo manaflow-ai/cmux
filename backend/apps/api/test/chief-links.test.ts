@@ -14,7 +14,7 @@ describe("Cloud Chief links", () => {
   it("carries the local Chief's link rule", () => {
     expect(prompt).toContain("never write a raw URL, id, sha or path")
     expect(prompt).toContain("Write a Markdown link whose text is a short")
-    expect(prompt).toContain("[#123](https://github.com/OWNER/REPO/pull/123)")
+    expect(prompt).toContain("[Shift+Enter fix](https://github.com/OWNER/REPO/pull/123)")
     expect(prompt).toContain("headings, bold text, lists and tables included")
   })
 
