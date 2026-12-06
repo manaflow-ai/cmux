@@ -179,7 +179,9 @@ fn screen_share_grant_request(params: &Value) -> Result<(String, Value), RpcErro
         .get("grant")
         .and_then(Value::as_str)
         .filter(|grant| matches!(*grant, "screen_recording" | "accessibility"))
-        .ok_or_else(|| RpcError::invalid_params("grant must be screen_recording or accessibility"))?;
+        .ok_or_else(|| {
+            RpcError::invalid_params("grant must be screen_recording or accessibility")
+        })?;
     Ok((daemon, json!({"op": "screen_share_open_grant", "deviceId": device, "grant": grant})))
 }
 
