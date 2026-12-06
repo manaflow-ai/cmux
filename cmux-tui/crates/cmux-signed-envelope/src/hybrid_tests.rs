@@ -311,7 +311,8 @@ fn shipped_partners_match_web_update_keys() {
 #[test]
 fn the_shipped_partner_verifies_the_production_keys_signature() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../tests/fixtures/production_ml_dsa_87_partner.json")).unwrap();
+        serde_json::from_str(include_str!("../tests/fixtures/production_ml_dsa_87_partner.json"))
+            .unwrap();
     let b64 = base64::engine::general_purpose::STANDARD;
     let signature = b64.decode(fixture["signature"].as_str().unwrap()).unwrap();
     let message = fixture["message"].as_str().unwrap().as_bytes();
