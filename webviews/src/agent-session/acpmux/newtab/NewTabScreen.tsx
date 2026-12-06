@@ -98,7 +98,7 @@ import { useChipPick } from "../lastPick";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
-import { listingWanted, omnibarFolders, omnibarFolder, expandHome } from "./launchRows";
+import { listingWanted, omnibarFolders, omnibarFolder, pickedFolderPath } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
@@ -421,12 +421,6 @@ type Props = NewTabScreenActions & {
   /// returns and shows the failure with Retry, as for a start failing while shown (App.tsx `startLeftNewTab`).
   startFailure?: Omit<NewTabStartFailure, "retry">;
 };
-
-/// A folder as the person picked or typed it, as the path every start names: `~/…` under `home` (this Mac's, when
-/// the page knows it), anything else as it is.
-export function pickedFolderPath(cwd: string, home: string | undefined): string {
-  return cwd.startsWith("~/") ? expandHome(cwd, home) : cwd;
-}
 
 /// `/`, `/Users`, a home folder: never a chat's start folder (AgentPaneStartFolders drops them).
 function homeOrAbove(cwd: string | undefined): boolean {
