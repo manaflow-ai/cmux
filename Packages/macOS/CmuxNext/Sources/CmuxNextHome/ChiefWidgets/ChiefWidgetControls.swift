@@ -8,6 +8,7 @@ import CmuxHomeCore
 /// One button of the bar. Primary: the accent fill. Destructive: the danger fill. Secondary: text only.
 @MainActor
 func cwButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escaping @MainActor (String) -> Void) -> NSView {
+    if action.isBig { return cwBigButton(action, ink: ink, send: send) }
     let filled = action.role != .secondary
     let color: NSColor = switch action.role {
     case .primary: ink.accent
@@ -16,17 +17,42 @@ func cwButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escaping 
     }
     let textColor = filled ? ink.onAccent : ink.text
     var parts: [NSView] = []
-    if action.confirm == .touchID || action.symbol != nil {
-        parts.append(cwSymbol(action.confirm == .touchID ? "touchid" : action.symbol, textColor, size: 12, weight: .semibold))
+    if let symbol = action.symbol {
+        parts.append(cwSymbol(symbol, filled ? textColor : ink.secondary, size: 12, weight: .semibold))
     }
     parts.append(cwLabel(action.label, filled ? ink.bodyStrong : ink.body, textColor))
     let row = cwRowStack(parts, spacing: 5)
     let box = cwBox(row, fill: filled ? color : ink.well, radius: ChiefWidgetMetrics.controlRadius,
                     padding: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
     box.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
+    return cwClickable(box, action: action, send: send)
+}
+
+/// The big button, as a pull request's "Open dev build": full width, the glyph, what it does in bold, exactly
+/// what it opens or touches under it, and an arrow when it goes somewhere.
+@MainActor
+func cwBigButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escaping @MainActor (String) -> Void) -> NSView {
+    let fill = action.role == .destructive ? ink.tone(.danger) : ink.accent
+    var parts: [NSView] = []
+    if let symbol = action.symbol { parts.append(cwSymbol(symbol, ink.onAccent, size: 16, weight: .semibold)) }
+    var words: [NSView] = [cwLabel(action.label, ink.bodyStrong, ink.onAccent)]
+    if let detail = action.detail { words.append(cwLabel(detail, ink.detail, ink.onAccent.withAlphaComponent(0.78))) }
+    parts.append(cwColumn(words, spacing: 1, fill: false))
+    parts.append(cwSpacer())
+    if action.opens { parts.append(cwSymbol("arrow.up.right", ink.onAccent.withAlphaComponent(0.85), size: 12, weight: .bold)) }
+    let row = cwRowStack(parts, spacing: 10)
+    let box = cwBox(row, fill: fill, radius: ChiefWidgetMetrics.controlRadius + 2,
+                    padding: NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
+    box.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+    return cwClickable(box, action: action, send: send)
+}
+
+@MainActor
+private func cwClickable(_ box: NSView, action: ChiefWidgetAction, send: @escaping @MainActor (String) -> Void) -> NSView {
     let area = CWClickArea(box) { send(action.reply) }
     area.setAccessibilityRole(.button)
-    area.setAccessibilityLabel(action.label)
+    area.setAccessibilityLabel([action.label, action.detail].compactMap(\.self).joined(separator: ", "))
+    area.setAccessibilityIdentifier("chiefWidget.action.\(action.id)")
     return area
 }
 

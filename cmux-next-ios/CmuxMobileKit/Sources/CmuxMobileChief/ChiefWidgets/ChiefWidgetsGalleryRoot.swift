@@ -4,7 +4,7 @@ import CmuxMobileModel
 import SwiftUI
 
 /// DEBUG ONLY: the Chief widget mocks on the iPhone (plans/cmux-next/chief-widgets-DESIGN.md). The
-/// top ten use cases of ``ChiefWidgetCatalog``, each variant in a Chief chat: Chief's line, then the
+/// top twelve use cases of ``ChiefWidgetCatalog``, each variant in a Chief chat: Chief's line, then the
 /// glass card, the composer below. Buttons are live: a tap shows the reply the card would send.
 ///
 /// Open it with `-cmux-mobile-chief-widgets [ID]` (no id: the index) plus
@@ -40,7 +40,7 @@ public struct ChiefWidgetsGalleryRoot: View {
             } else {
                 NavigationStack {
                     List {
-                        // visible-only: ten fixed rows.
+                        // visible-only: twelve fixed rows.
                         ForEach(ChiefWidgetCatalog.phone, id: \.id) { useCase in
                             Section {
                                 ForEach(Array(useCase.variants.enumerated()), id: \.offset) { index, variant in

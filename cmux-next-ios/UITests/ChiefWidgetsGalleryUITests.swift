@@ -1,6 +1,6 @@
 import XCTest
 
-/// The Chief widget mocks (plans/cmux-next/chief-widgets-DESIGN.md): every variant of the top ten use
+/// The Chief widget mocks (plans/cmux-next/chief-widgets-DESIGN.md): every variant of the top twelve use
 /// cases of the DEBUG gallery (`ChiefWidgetsGalleryRoot`, CmuxMobileChief), each in its own launch,
 /// light and dark. Screens only; it asserts no taste. Attachments are named
 /// `chiefwidgets__<id>__v<variant>__<appearance>`.
@@ -8,10 +8,10 @@ import XCTest
 /// Environment (TEST_RUNNER_ prefix through xcodebuild): `CMUX_CHIEF_WIDGETS_ONLY=a,b` limits the use
 /// cases, `CMUX_CHIEF_WIDGETS_LOOKS=light,dark` the looks.
 final class ChiefWidgetsGalleryUITests: XCTestCase {
-    /// The top ten and their variant counts, as ChiefWidgetCatalog has them.
+    /// The top twelve and their variant counts, as ChiefWidgetCatalog ranks them (`phoneCount`).
     static let cases: [(id: String, variants: Int)] = [
-        ("subagent-report", 2), ("decision", 3), ("merge-hold", 3), ("agent-progress", 2), ("approve", 2),
-        ("needs-you", 2), ("ci-run", 1), ("money-pick", 2), ("dev-build", 2), ("before-after", 1),
+        ("subagent-report", 2), ("decision", 3), ("merge-hold", 3), ("agent-progress", 2), ("agent-stopped", 2), ("approve", 2),
+        ("needs-you", 2), ("ci-run", 1), ("money-pick", 2), ("review-findings", 2), ("dev-build", 2), ("before-after", 1),
     ]
 
     override func setUp() {

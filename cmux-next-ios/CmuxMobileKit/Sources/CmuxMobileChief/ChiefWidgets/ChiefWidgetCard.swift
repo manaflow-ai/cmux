@@ -50,34 +50,73 @@ struct ChiefWidgetCard: View {
         }
     }
 
-    /// Quiet buttons first, the one primary (or destructive) last, sharing the row.
+    /// One main button and the quiet ones. A big main button (it has a detail line) spans the card with the
+    /// quiet ones under it; otherwise quiet buttons first and the main one last, sharing the row.
+    @ViewBuilder
     private var buttons: some View {
         let quiet = widget.actions.filter { $0.role == .secondary }
         let main = widget.actions.first { $0.role != .secondary }
-        return HStack(spacing: 10) {
-            ForEach(quiet, id: \.id) { action in
-                Button { send(action.reply) } label: { label(action).frame(maxWidth: .infinity) }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.roundedRectangle(radius: 12))
-                    .controlSize(.large)
+        if let main, main.isBig {
+            VStack(spacing: 10) {
+                bigButton(main)
+                if !quiet.isEmpty {
+                    HStack(spacing: 10) { ForEach(quiet, id: \.id) { quietButton($0) } }
+                }
             }
-            if let main {
-                Button { send(main.reply) } label: { label(main).frame(maxWidth: .infinity) }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.roundedRectangle(radius: 12))
-                    .controlSize(.large)
-                    .tint(main.role == .destructive ? .red : nil)
+        } else {
+            HStack(spacing: 10) {
+                ForEach(quiet, id: \.id) { quietButton($0) }
+                if let main {
+                    Button { send(main.reply) } label: { label(main).frame(maxWidth: .infinity) }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.roundedRectangle(radius: 12))
+                        .controlSize(.large)
+                        .tint(main.role == .destructive ? .red : nil)
+                }
             }
         }
     }
 
+    private func quietButton(_ action: ChiefWidgetAction) -> some View {
+        Button { send(action.reply) } label: { label(action).frame(maxWidth: .infinity) }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.roundedRectangle(radius: 12))
+            .controlSize(.large)
+    }
+
+    /// The big button, as a pull request's "Open dev build": the glyph, what it does in bold, exactly what it
+    /// opens or touches under it, and an arrow when it goes somewhere.
+    private func bigButton(_ action: ChiefWidgetAction) -> some View {
+        Button { send(action.reply) } label: {
+            HStack(spacing: 12) {
+                if let symbol = Self.symbol(action) { Image(systemName: symbol).font(.title3.weight(.semibold)) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: action.label).font(.body.weight(.semibold)).lineLimit(1)
+                    if let detail = action.detail {
+                        Text(verbatim: detail).font(.footnote).opacity(0.8).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if action.opens { Image(systemName: "arrow.up.right").font(.footnote.weight(.bold)).opacity(0.85) }
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .controlSize(.large)
+        .tint(action.role == .destructive ? .red : nil)
+        .accessibilityIdentifier("chiefWidget.action.\(action.id)")
+    }
+
+    /// The phone proves with Face ID where the Mac uses Touch ID.
+    private static func symbol(_ action: ChiefWidgetAction) -> String? {
+        action.confirm == .touchID ? "faceid" : action.symbol
+    }
+
     private func label(_ action: ChiefWidgetAction) -> some View {
         HStack(spacing: 6) {
-            if action.confirm == .touchID {
-                Image(systemName: "faceid")
-            } else if let symbol = action.symbol {
-                Image(systemName: symbol)
-            }
+            if let symbol = Self.symbol(action) { Image(systemName: symbol) }
             Text(verbatim: action.label).lineLimit(1)
         }
         .font(.body.weight(action.role == .secondary ? .regular : .semibold))

@@ -1,5 +1,5 @@
 {
- "title": "Chief Widgets Gallery: 34 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 2)",
+ "title": "Chief Widgets Gallery: 57 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 2)",
  "steps": [
   {
    "title": "Launch",
@@ -7,7 +7,7 @@
    "shot": false
   },
   {
-   "title": "7. CI run, variant 1, light",
+   "title": "7. Needs you, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -22,11 +22,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r07-ci-run-v1-light"
+    "name": "r07-needs-you-v1-light"
    }
   },
   {
-   "title": "7. CI run, variant 1, dark",
+   "title": "7. Needs you, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -41,11 +41,49 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r07-ci-run-v1-dark"
+    "name": "r07-needs-you-v1-dark"
    }
   },
   {
-   "title": "8. Money pick, variant 1, light",
+   "title": "7. Needs you, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 7,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r07-needs-you-v2-light"
+   }
+  },
+  {
+   "title": "7. Needs you, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 7,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r07-needs-you-v2-dark"
+   }
+  },
+  {
+   "title": "8. CI run, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -60,11 +98,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r08-money-pick-v1-light"
+    "name": "r08-ci-run-v1-light"
    }
   },
   {
-   "title": "8. Money pick, variant 1, dark",
+   "title": "8. CI run, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -79,49 +117,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r08-money-pick-v1-dark"
+    "name": "r08-ci-run-v1-dark"
    }
   },
   {
-   "title": "8. Money pick, variant 2, light",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "home.chiefWidgetsPlayground",
-     "args": {
-      "widget": 8,
-      "variant": 2,
-      "dark": false
-     },
-     "origin": "script"
-    }
-   },
-   "wait": 1.2,
-   "shot": {
-    "name": "r08-money-pick-v2-light"
-   }
-  },
-  {
-   "title": "8. Money pick, variant 2, dark",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "home.chiefWidgetsPlayground",
-     "args": {
-      "widget": 8,
-      "variant": 2,
-      "dark": true
-     },
-     "origin": "script"
-    }
-   },
-   "wait": 1.2,
-   "shot": {
-    "name": "r08-money-pick-v2-dark"
-   }
-  },
-  {
-   "title": "9. Dev build to try, variant 1, light",
+   "title": "9. Money pick, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -136,11 +136,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r09-dev-build-v1-light"
+    "name": "r09-money-pick-v1-light"
    }
   },
   {
-   "title": "9. Dev build to try, variant 1, dark",
+   "title": "9. Money pick, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -155,11 +155,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r09-dev-build-v1-dark"
+    "name": "r09-money-pick-v1-dark"
    }
   },
   {
-   "title": "9. Dev build to try, variant 2, light",
+   "title": "9. Money pick, variant 2, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -174,11 +174,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r09-dev-build-v2-light"
+    "name": "r09-money-pick-v2-light"
    }
   },
   {
-   "title": "9. Dev build to try, variant 2, dark",
+   "title": "9. Money pick, variant 2, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -193,11 +193,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r09-dev-build-v2-dark"
+    "name": "r09-money-pick-v2-dark"
    }
   },
   {
-   "title": "10. Before and after, variant 1, light",
+   "title": "10. Review findings, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -212,11 +212,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r10-before-after-v1-light"
+    "name": "r10-review-findings-v1-light"
    }
   },
   {
-   "title": "10. Before and after, variant 1, dark",
+   "title": "10. Review findings, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -231,11 +231,49 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r10-before-after-v1-dark"
+    "name": "r10-review-findings-v1-dark"
    }
   },
   {
-   "title": "11. Nightly and release, variant 1, light",
+   "title": "10. Review findings, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 10,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r10-review-findings-v2-light"
+   }
+  },
+  {
+   "title": "10. Review findings, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 10,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r10-review-findings-v2-dark"
+   }
+  },
+  {
+   "title": "11. Dev build to try, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -250,11 +288,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r11-nightly-v1-light"
+    "name": "r11-dev-build-v1-light"
    }
   },
   {
-   "title": "11. Nightly and release, variant 1, dark",
+   "title": "11. Dev build to try, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -269,11 +307,49 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r11-nightly-v1-dark"
+    "name": "r11-dev-build-v1-dark"
    }
   },
   {
-   "title": "12. Before/after numbers, variant 1, light",
+   "title": "11. Dev build to try, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 11,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r11-dev-build-v2-light"
+   }
+  },
+  {
+   "title": "11. Dev build to try, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 11,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r11-dev-build-v2-dark"
+   }
+  },
+  {
+   "title": "12. Before and after, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -288,11 +364,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r12-perf-v1-light"
+    "name": "r12-before-after-v1-light"
    }
   },
   {
-   "title": "12. Before/after numbers, variant 1, dark",
+   "title": "12. Before and after, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -307,11 +383,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r12-perf-v1-dark"
+    "name": "r12-before-after-v1-dark"
    }
   },
   {
-   "title": "13. Crash or hang, variant 1, light",
+   "title": "13. Nightly and release, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -326,11 +402,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r13-incident-v1-light"
+    "name": "r13-nightly-v1-light"
    }
   },
   {
-   "title": "13. Crash or hang, variant 1, dark",
+   "title": "13. Nightly and release, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -345,11 +421,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r13-incident-v1-dark"
+    "name": "r13-nightly-v1-dark"
    }
   },
   {
-   "title": "14. Secret request, variant 1, light",
+   "title": "14. Before/after numbers, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -364,11 +440,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r14-secret-request-v1-light"
+    "name": "r14-perf-v1-light"
    }
   },
   {
-   "title": "14. Secret request, variant 1, dark",
+   "title": "14. Before/after numbers, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -383,11 +459,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r14-secret-request-v1-dark"
+    "name": "r14-perf-v1-dark"
    }
   },
   {
-   "title": "15. Settings toggles, variant 1, light",
+   "title": "15. Crash or hang, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -402,11 +478,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r15-settings-v1-light"
+    "name": "r15-incident-v1-light"
    }
   },
   {
-   "title": "15. Settings toggles, variant 1, dark",
+   "title": "15. Crash or hang, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -421,11 +497,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r15-settings-v1-dark"
+    "name": "r15-incident-v1-dark"
    }
   },
   {
-   "title": "16. Sign-in step, variant 1, light",
+   "title": "16. Secret request, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -440,11 +516,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r16-sign-in-v1-light"
+    "name": "r16-secret-request-v1-light"
    }
   },
   {
-   "title": "16. Sign-in step, variant 1, dark",
+   "title": "16. Secret request, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -459,11 +535,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r16-sign-in-v1-dark"
+    "name": "r16-secret-request-v1-dark"
    }
   },
   {
-   "title": "17. Deploy, variant 1, light",
+   "title": "17. Settings toggles, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -478,83 +554,7 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r17-deploy-v1-light"
-   }
-  },
-  {
-   "title": "17. Deploy, variant 1, dark",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "home.chiefWidgetsPlayground",
-     "args": {
-      "widget": 17,
-      "variant": 1,
-      "dark": true
-     },
-     "origin": "script"
-    }
-   },
-   "wait": 1.2,
-   "shot": {
-    "name": "r17-deploy-v1-dark"
-   }
-  },
-  {
-   "title": "18. Cost and usage, variant 1, light",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "home.chiefWidgetsPlayground",
-     "args": {
-      "widget": 18,
-      "variant": 1,
-      "dark": false
-     },
-     "origin": "script"
-    }
-   },
-   "wait": 1.2,
-   "shot": {
-    "name": "r18-cost-usage-v1-light"
-   }
-  },
-  {
-   "title": "18. Cost and usage, variant 1, dark",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "home.chiefWidgetsPlayground",
-     "args": {
-      "widget": 18,
-      "variant": 1,
-      "dark": true
-     },
-     "origin": "script"
-    }
-   },
-   "wait": 1.2,
-   "shot": {
-    "name": "r18-cost-usage-v1-dark"
-   }
-  },
-  {
-   "title": "19. Pick a design direction, variant 1, light",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "action": "home.chiefWidgetsPlayground",
-     "args": {
-      "widget": 19,
-      "variant": 1,
-      "dark": false
-     },
-     "origin": "script"
-    }
-   },
-   "wait": 1.2,
-   "shot": {
-    "name": "r19-design-pick-v1-light"
+    "name": "r17-settings-v1-light"
    }
   }
  ]

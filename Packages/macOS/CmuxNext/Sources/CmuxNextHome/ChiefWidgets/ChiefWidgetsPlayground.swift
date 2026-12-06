@@ -5,7 +5,7 @@ import CmuxNextDesign
 
 /// DEBUG ONLY: Debug > Chief Widgets Gallery (`home.chiefWidgetsPlayground`; user 2026-12-05: "think
 /// of a lot more widgets for chief like generative UI type things, and options things … more liquid
-/// glassy … do mocks and take screenshots"). Every use case of ``ChiefWidgetCatalog`` (34, ranked by how
+/// glassy … do mocks and take screenshots"). Every use case of ``ChiefWidgetCatalog`` (57, ranked by how
 /// often it came up in Chief's chat and how much a card helps), each variant drawn by the real AppKit
 /// renderer in the app's glass, light and dark side by side over a chat wallpaper. Buttons are live:
 /// a tap shows the reply the card would send to Chief. Labels are DEV-only English, as the other
@@ -17,7 +17,7 @@ public final class ChiefWidgetsPlayground: NSObject, NSWindowDelegate {
     private let model = ChiefWidgetsPlaygroundModel()
     private let window: NSWindow
 
-    /// Shows the gallery (one window), on use case `widget` (its rank, 1 to 34), `variant` (1 to 3) and
+    /// Shows the gallery (one window), on use case `widget` (its rank, 1 to 57), `variant` (1 to 3) and
     /// look (`dark` true: dark only, false: light only); nil keeps what it shows. With no arguments at
     /// all it shows both looks.
     public static func show(widget: Int?, variant: Int?, dark: Bool?) {

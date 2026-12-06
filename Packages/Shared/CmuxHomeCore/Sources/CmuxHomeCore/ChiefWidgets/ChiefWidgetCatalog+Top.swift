@@ -1,15 +1,15 @@
 import Foundation
 
-/// Ranks 1 to 6: the moments that come up most and matter most. Each has two or three variants.
+/// The moments that come up most and matter most. Each has two or three variants.
 extension ChiefWidgetCatalog {
     static let top: [ChiefWidgetUseCase] = [subagentReport, decision, mergeHoldMany, agentProgress, approve, needsYou]
 
     // 1. A subagent finished: what it did, where it landed, the proof, one next step.
     static let subagentReport = ChiefWidgetUseCase(
-        id: "subagent-report", rank: 1, title: "Agent report",
+        id: "subagent-report", title: "Agent report",
         purpose: "A finished agent's report as one card: state, what landed, proof, the one next step.",
         lookAt: "The state reads first (Done, green dot); the commit range and proof are rows, not prose.",
-        mentions: 11_499, value: 5, onPhone: true,
+        mentions: 11_499, value: 5,
         variants: [
             .init(name: "Report card", lead: "a1506 is done.", widget: ChiefWidget(
                 id: "report", title: "Hook error fixed at the cause", subtitle: "a1506 · 42 min", symbol: "checkmark.seal",
@@ -22,19 +22,23 @@ extension ChiefWidgetCatalog {
                                        value: "a1184"),
                     ]),
                 ],
-                actions: [quiet("diff", "View diff", "open the diff"), primary("Try it", "open the dev build", symbol: "play.fill")])),
+                actions: [openButton("Open dev build", "hook-error-fix · 2af1f65 · built 6 min ago", target: "http://127.0.0.1:17320/hook-error-fix",
+                                    symbol: "play.fill"),
+                               quiet("diff", "View diff · +86 −12", "open the diff", symbol: "plus.forwardslash.minus",
+                                     target: "https://github.com/manaflow-ai/cmux/pull/75190/files")])),
             .init(name: "One line", lead: "a1506 is done.", widget: ChiefWidget(
                 id: "report-line", title: "a1506 · Done", subtitle: "Hook error fixed · merged 838078a..2af1f65 · 8 tests pass",
                 symbol: "checkmark.seal", tone: .success,
-                actions: [primary("Open", "open the pull request")])),
+                actions: [openButton("Open #75190", "Merged · 8 tests pass", target: "https://github.com/manaflow-ai/cmux/pull/75190",
+                                    symbol: "arrow.triangle.merge")])),
         ])
 
     // 2. A decision with options, the default already picked.
     static let decision = ChiefWidgetUseCase(
-        id: "decision", rank: 2, title: "Decision with a default",
+        id: "decision", title: "Decision with a default",
         purpose: "One question, each option in full, Chief's pick already selected, so one tap confirms it.",
         lookAt: "The default is picked and marked; the primary button says what happens, not \"OK\".",
-        mentions: 3_069, value: 5, onPhone: true,
+        mentions: 3_069, value: 5,
         variants: [
             .init(name: "List", lead: "Which safe-browsing source should cmux use?", widget: ChiefWidget(
                 id: "decision-list", title: "Safe-browsing source", symbol: "shield.lefthalf.filled",
@@ -42,29 +46,31 @@ extension ChiefWidgetCatalog {
                     option("paid", "Commercial lookup API", "Allowed in a paid app", value: "$0.50 / 1k"),
                     option("free", "Free lookup list", "Non-commercial use only", value: "Free"),
                 ], picked: ["paid"], recommended: "paid"))],
-                actions: [quiet("later", "Later", "ask me later"), primary("Use commercial API", "use the commercial lookup API")],
+                actions: [primary("Use commercial API", "use the commercial lookup API", detail: "$0.50 per 1,000 lookups · about $4/month",
+                                       symbol: "checkmark"),
+                               quiet("later", "Ask me tomorrow", "ask me tomorrow", symbol: "clock")],
                 footnote: "Default picked: the free list's license forbids a paid app.")),
             .init(name: "Segmented", lead: "Which safe-browsing source should cmux use?", widget: ChiefWidget(
                 id: "decision-seg", title: "Safe-browsing source", subtitle: "The free list is non-commercial only.",
                 blocks: [.options(ChiefWidgetOptionGroup(id: "source", style: .segmented, options: [
                     option("paid", "Commercial API"), option("free", "Free list"),
                 ], picked: ["paid"], recommended: "paid"))],
-                actions: [primary("Confirm", "use the picked source")])),
+                actions: [primary("Use commercial API", "use the commercial lookup API", symbol: "checkmark")])),
             .init(name: "Tiles", lead: "Which safe-browsing source should cmux use?", widget: ChiefWidget(
                 id: "decision-tiles", title: "Safe-browsing source",
                 blocks: [.options(ChiefWidgetOptionGroup(id: "source", style: .tiles, options: [
                     option("paid", "Commercial API", "Paid apps OK", value: "$0.50 / 1k", symbol: "building.columns"),
                     option("free", "Free list", "Non-commercial", value: "Free", symbol: "gift"),
                 ], picked: ["paid"], recommended: "paid"))],
-                actions: [primary("Use commercial API", "use the commercial lookup API")])),
+                actions: [primary("Use commercial API", "use the commercial lookup API", detail: "Starts on the next nightly", symbol: "checkmark")])),
         ])
 
     // 3. Merge or hold across many pull requests.
     static let mergeHoldMany = ChiefWidgetUseCase(
-        id: "merge-hold", rank: 3, title: "Merge or hold",
+        id: "merge-hold", title: "Merge or hold",
         purpose: "Every pull request that waits on the person, each with Merge | Hold already set, one Apply.",
         lookAt: "Each row is one PR with its checks; the picks are pre-set; one Apply button sends them all.",
-        mentions: 2_900, value: 5, onPhone: true,
+        mentions: 2_900, value: 5,
         variants: [
             .init(name: "Rows with Merge | Hold", lead: "5 PRs are green and wait on you.", widget: ChiefWidget(
                 id: "merge-rows", title: "5 pull requests wait on you", symbol: "arrow.triangle.merge",
@@ -80,7 +86,8 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "74444", status: .attention, title: "#74444 Profanity check", detail: "CLA pending",
                                    choice: mergeHold("74444", merge: false)),
                 ])],
-                actions: [primary("Apply: merge 3, hold 2", "apply the merge and hold picks", touchID: false)],
+                actions: [primary("Merge 3, hold 2", "apply the merge and hold picks", detail: "#74358 · #74323 · #74889 merge now",
+                                       symbol: "arrow.triangle.merge")],
                 footnote: "Defaults: small and green merge; big or pending hold.")),
             .init(name: "Checklist", lead: "5 PRs are green and wait on you.", widget: ChiefWidget(
                 id: "merge-check", title: "Merge these?",
@@ -91,7 +98,9 @@ extension ChiefWidgetCatalog {
                     option("75438", "#75438 Chief voice", "big · needs dogfood"),
                     option("74444", "#74444 Profanity check", "CLA pending"),
                 ], picked: ["74358", "74323", "74889"]))],
-                actions: [quiet("hold", "Hold all", "hold all"), primary("Merge 3", "merge the checked pull requests")])),
+                actions: [primary("Merge 3 pull requests", "merge the checked pull requests", detail: "Squash · all checks green",
+                                       symbol: "arrow.triangle.merge"),
+                               quiet("hold", "Hold all 5", "hold all", symbol: "pause")])),
             .init(name: "One at a time", lead: "5 PRs are green and wait on you.", widget: ChiefWidget(
                 id: "merge-stack", title: "#74358 Cmd+Enter steers queued", subtitle: "1 of 5 · 7/7 green · 84 lines",
                 symbol: "arrow.triangle.merge",
@@ -100,15 +109,18 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetMetric(id: "size", label: "Lines", value: "84"),
                     ChiefWidgetMetric(id: "age", label: "Waiting", value: "2 d"),
                 ])],
-                actions: [quiet("hold", "Hold", "hold #74358"), primary("Merge", "merge #74358")])),
+                actions: [quiet("hold", "Hold", "hold #74358", symbol: "pause"),
+                               quiet("open", "Open #74358", "open #74358", symbol: "arrow.up.right",
+                                     target: "https://github.com/manaflow-ai/cmux/pull/74358"),
+                               primary("Merge #74358", "merge #74358", symbol: "arrow.triangle.merge")])),
         ])
 
     // 4. What every agent is doing, how far along.
     static let agentProgress = ChiefWidgetUseCase(
-        id: "agent-progress", rank: 4, title: "Agents at work",
+        id: "agent-progress", title: "Agents at work",
         purpose: "The status reply (\"~85% done\") as live bars: one row per agent, what it does, how far.",
         lookAt: "Percent and the one-word phase per agent; a blocked agent is the only colored row.",
-        mentions: 2_642, value: 5, onPhone: true,
+        mentions: 2_642, value: 5,
         variants: [
             .init(name: "Bars", lead: "~78% done overall.", widget: ChiefWidget(
                 id: "progress-bars", title: "4 agents working", symbol: "person.3.sequence",
@@ -119,7 +131,8 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetProgress(id: "a1472", label: "a1472 · Build fixes", fraction: 0.35, detail: "Blocked: restore race",
                                         tone: .attention),
                 ])],
-                actions: [primary("Open a1472", "open a1472")])),
+                actions: [openButton("Open a1472's workspace", "Blocked 12 min on a restore race", target: "cmux://workspace/a1472",
+                                    symbol: "rectangle.stack")])),
             .init(name: "Timeline", lead: "a1485 is building the combined dogfood build.", widget: ChiefWidget(
                 id: "progress-timeline", title: "Combined dogfood build", subtitle: "a1485 · 60%",
                 blocks: [.timeline([
@@ -128,15 +141,16 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetTimelineItem(id: "3", time: "now", title: "Fleet build", detail: "4th in queue", state: .now),
                     ChiefWidgetTimelineItem(id: "4", time: "~23:30", title: "Dev build link", state: .next),
                 ])],
-                actions: [primary("Notify me", "tell me when the build is up")])),
+                actions: [primary("Tell me when it is up", "tell me when the build is up", detail: "About 23:30 · a notification and a message",
+                                       symbol: "bell")])),
         ])
 
     // 5. Approve an action that needs the person, with Touch ID.
     static let approve = ChiefWidgetUseCase(
-        id: "approve", rank: 5, title: "Approve with Touch ID",
+        id: "approve", title: "Approve with Touch ID",
         purpose: "A step only the person may allow (a destructive or money step), proved with Touch ID.",
         lookAt: "What happens and what it touches are rows; the one button carries the Touch ID glyph.",
-        mentions: 1_859, value: 5, onPhone: true,
+        mentions: 1_859, value: 5,
         variants: [
             .init(name: "Card", lead: "a1397 wants to delete 2 idle Cloud machines.", widget: ChiefWidget(
                 id: "approve-card", title: "Delete 2 idle Cloud machines", subtitle: "Asked by a1397", symbol: "trash",
@@ -145,24 +159,22 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "vm1", symbol: "server.rack", title: "build-lane-14", detail: "idle 3 d", value: "$1.90/day"),
                     ChiefWidgetRow(id: "vm2", symbol: "server.rack", title: "build-lane-22", detail: "idle 5 d", value: "$1.90/day"),
                 ])],
-                actions: [quiet("deny", "Deny", "deny"), ChiefWidgetAction(id: "allow", label: "Delete", role: .destructive,
-                                                                              confirm: .touchID, reply: "delete both machines",
-                                                                              symbol: "touchid")],
-                footnote: "Their disks are not backed up.")),
+                actions: [destroy("Delete 2 machines", "delete both machines", detail: "Saves $3.80/day · disks are not backed up"),
+                          quiet("deny", "Keep them", "deny", symbol: "xmark")])),
             .init(name: "Compact", lead: "a1397 wants to delete 2 idle Cloud machines.", widget: ChiefWidget(
                 id: "approve-compact", title: "Delete 2 idle machines?", subtitle: "build-lane-14, build-lane-22 · saves $3.80/day",
                 symbol: "trash", tone: .danger,
-                actions: [quiet("deny", "Deny", "deny"), ChiefWidgetAction(id: "allow", label: "Delete", role: .destructive,
-                                                                              confirm: .touchID, reply: "delete both machines",
-                                                                              symbol: "touchid")])),
+                actions: [quiet("deny", "Keep", "deny", symbol: "xmark"),
+                          ChiefWidgetAction(id: "allow", label: "Delete both", role: .destructive, confirm: .touchID,
+                                            reply: "delete both machines", symbol: "touchid")])),
         ])
 
     // 6. Everything that waits on the person, in one place.
     static let needsYou = ChiefWidgetUseCase(
-        id: "needs-you", rank: 6, title: "Needs you",
+        id: "needs-you", title: "Needs you",
         purpose: "The \"Needs you\" list: each item a self-contained question with its options in place.",
         lookAt: "Each row answers in place (chips); nothing points to text elsewhere.",
-        mentions: 1_412, value: 5, onPhone: true,
+        mentions: 1_412, value: 5,
         variants: [
             .init(name: "Inline answers", lead: "3 things need you.", widget: ChiefWidget(
                 id: "needs-inline", title: "Needs you", symbol: "hand.raised", tone: .attention,
@@ -177,11 +189,12 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "75438", title: "#75438 Chief voice", detail: "Big; dogfood first",
                                    choice: mergeHold("75438", merge: false)),
                 ])],
-                actions: [primary("Send answers", "send the picked answers")])),
+                actions: [primary("Send 3 answers", "send the picked answers", symbol: "paperplane")])),
             .init(name: "One at a time", lead: "3 things need you.", widget: ChiefWidget(
                 id: "needs-stack", title: "Accept the developer invite", subtitle: "1 of 3 · expires Dec 7, 01:38",
                 symbol: "hand.raised", tone: .attention,
                 blocks: [.text(ChiefWidgetText("Only you can accept it: the invite is in your email."))],
-                actions: [quiet("skip", "Next", "next item"), primary("Open invite", "open the invite")])),
+                actions: [openButton("Accept invite", "In your email · expires Dec 7, 01:38", target: "https://appleid.apple.com", symbol: "envelope.open"),
+                               quiet("skip", "Next: build machines", "next item", symbol: "chevron.right")])),
         ])
 }

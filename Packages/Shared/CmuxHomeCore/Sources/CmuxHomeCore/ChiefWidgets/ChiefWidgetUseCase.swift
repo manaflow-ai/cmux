@@ -19,7 +19,8 @@ public struct ChiefWidgetUseCase: Hashable, Sendable, Identifiable {
     }
 
     public var id: String
-    public var rank: Int
+    /// Its place in ``ChiefWidgetCatalog/all`` (1 is best), set from ``score``.
+    public internal(set) var rank = 0
     public var title: String
     /// What the card is for, one line.
     public var purpose: String
@@ -29,20 +30,15 @@ public struct ChiefWidgetUseCase: Hashable, Sendable, Identifiable {
     public var mentions: Int
     /// How much a card helps over words, 1 to 5.
     public var value: Int
-    /// The iPhone gallery draws it too (the top ten).
-    public var onPhone: Bool
     public var variants: [Variant]
 
-    public init(id: String, rank: Int, title: String, purpose: String, lookAt: String, mentions: Int, value: Int,
-                onPhone: Bool = false, variants: [Variant]) {
+    public init(id: String, title: String, purpose: String, lookAt: String, mentions: Int, value: Int, variants: [Variant]) {
         self.id = id
-        self.rank = rank
         self.title = title
         self.purpose = purpose
         self.lookAt = lookAt
         self.mentions = mentions
         self.value = value
-        self.onPhone = onPhone
         self.variants = variants
     }
 
@@ -54,21 +50,52 @@ public struct ChiefWidgetUseCase: Hashable, Sendable, Identifiable {
 public struct ChiefWidgetCatalog: Sendable {
     public init() {}
 
-    public static let all: [ChiefWidgetUseCase] = (top + work + ops).sorted { $0.rank < $1.rank }
+    /// Ranked by score (value times the log of mentions); ties keep the order they are listed in.
+    public static let all: [ChiefWidgetUseCase] = (top + work + ops + agents + people)
+        .enumerated()
+        .sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }
+        .enumerated()
+        .map { index, entry in
+            var useCase = entry.element
+            useCase.rank = index + 1
+            return useCase
+        }
 
-    /// The ten the iPhone gallery draws.
-    public static var phone: [ChiefWidgetUseCase] { all.filter(\.onPhone) }
+    /// How many the iPhone gallery draws: the top dozen.
+    public static let phoneCount = 12
+
+    /// The ones the iPhone gallery draws.
+    public static var phone: [ChiefWidgetUseCase] { Array(all.prefix(phoneCount)) }
+
+    /// It is among the iPhone's dozen.
+    public static func isOnPhone(_ useCase: ChiefWidgetUseCase) -> Bool { useCase.rank <= phoneCount }
 
     public static func useCase(_ id: String) -> ChiefWidgetUseCase? { all.first { $0.id == id } }
 
     // MARK: Small builders the fixtures share.
 
-    static func primary(_ label: String, _ reply: String, symbol: String? = nil, touchID: Bool = false) -> ChiefWidgetAction {
-        ChiefWidgetAction(id: "primary", label: label, role: .primary, confirm: touchID ? .touchID : .none, reply: reply, symbol: symbol)
+    /// The main button. With a `detail` line it is the big two-line button.
+    static func primary(_ label: String, _ reply: String, detail: String? = nil, symbol: String? = nil,
+                        touchID: Bool = false) -> ChiefWidgetAction {
+        ChiefWidgetAction(id: "primary", label: label, role: .primary, confirm: touchID ? .touchID : .none, reply: reply,
+                          symbol: touchID ? "touchid" : symbol, detail: detail)
     }
 
-    static func quiet(_ id: String, _ label: String, _ reply: String) -> ChiefWidgetAction {
-        ChiefWidgetAction(id: id, label: label, role: .secondary, reply: reply)
+    /// The big button that opens something real, as a pull request's "Open dev build": what it opens, the tag or
+    /// count under it, an arrow.
+    static func openButton(_ label: String, _ detail: String, target: String, symbol: String, reply: String? = nil) -> ChiefWidgetAction {
+        ChiefWidgetAction(id: "open", label: label, role: .primary, reply: reply ?? label.lowercased(), symbol: symbol,
+                          detail: detail, target: target)
+    }
+
+    /// The big red button for a step that deletes or stops something, behind Touch ID.
+    static func destroy(_ label: String, _ reply: String, detail: String) -> ChiefWidgetAction {
+        ChiefWidgetAction(id: "destroy", label: label, role: .destructive, confirm: .touchID, reply: reply, symbol: "touchid",
+                          detail: detail)
+    }
+
+    static func quiet(_ id: String, _ label: String, _ reply: String, symbol: String? = nil, target: String? = nil) -> ChiefWidgetAction {
+        ChiefWidgetAction(id: id, label: label, role: .secondary, reply: reply, symbol: symbol, target: target)
     }
 
     static func mergeHold(_ id: String, merge: Bool) -> ChiefWidgetOptionGroup {

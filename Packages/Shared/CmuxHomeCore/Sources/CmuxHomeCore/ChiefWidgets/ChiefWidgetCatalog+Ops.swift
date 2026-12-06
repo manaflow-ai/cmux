@@ -1,12 +1,12 @@
 import Foundation
 
-/// Ranks 18 to 34: cost, machines, schedules, pictures, issues and housekeeping.
+/// Cost, machines, schedules, pictures, issues and housekeeping.
 extension ChiefWidgetCatalog {
     static let ops: [ChiefWidgetUseCase] = [costUsage, designPick, fleetQueue, machines, budget, diff, deadline, schedule,
                                             modelPick, video, checklist, disk, digest, connect, issues, invite, workspace]
 
     static let costUsage = ChiefWidgetUseCase(
-        id: "cost-usage", rank: 18, title: "Cost and usage",
+        id: "cost-usage", title: "Cost and usage",
         purpose: "What today cost and where it went, without a spreadsheet.",
         lookAt: "Today's total leads; the table is right-aligned numbers; no colors unless over budget.",
         mentions: 1_076, value: 4,
@@ -21,7 +21,7 @@ extension ChiefWidgetCatalog {
             ]))])
 
     static let designPick = ChiefWidgetUseCase(
-        id: "design-pick", rank: 19, title: "Pick a design direction",
+        id: "design-pick", title: "Pick a design direction",
         purpose: "Variants side by side; tap the one to keep.",
         lookAt: "The picked direction has the ring; one Keep button names it.",
         mentions: 938, value: 4,
@@ -32,10 +32,10 @@ extension ChiefWidgetCatalog {
                 .init(id: "c", caption: "Warm", hue: 0.07), .init(id: "d", caption: "Mint", hue: 0.42),
             ], pick: ChiefWidgetOptionGroup(id: "icon", options: [option("a", "Glass"), option("b", "Mono"), option("c", "Warm"),
                                                                     option("d", "Mint")], picked: ["a"], recommended: "a")))],
-            actions: [primary("Keep Glass", "keep the picked direction")]))])
+            actions: [primary("Keep Glass", "keep the picked direction", detail: "Ships in the next dev build", symbol: "checkmark")]))])
 
     static let fleetQueue = ChiefWidgetUseCase(
-        id: "fleet-queue", rank: 20, title: "Build queue",
+        id: "fleet-queue", title: "Build queue",
         purpose: "Where a job is in the queue and why it waits.",
         lookAt: "Position and wait time are the numbers; the bottleneck is one quiet line.",
         mentions: 6_580, value: 3,
@@ -47,10 +47,10 @@ extension ChiefWidgetCatalog {
                           ChiefWidgetMetric(id: "running", label: "Running", value: "106")]),
                 .text(ChiefWidgetText("Bottleneck: compile checks (112 waiting).")),
             ],
-            actions: [primary("Move up", "give my build higher priority")]))])
+            actions: [primary("Move my build up", "give my build higher priority", detail: "Next in line · about 3 min", symbol: "arrow.up.to.line")]))])
 
     static let machines = ChiefWidgetUseCase(
-        id: "machines", rank: 21, title: "Machines",
+        id: "machines", title: "Machines",
         purpose: "Which machines are up, what runs on each, which one needs the person.",
         lookAt: "Status dots; the one red machine has its reason as the detail.",
         mentions: 5_890, value: 3,
@@ -62,10 +62,10 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "m3", status: .danger, symbol: "macmini", title: "mini-4", detail: "Disk full", value: "98%"),
                 ChiefWidgetRow(id: "m4", status: .success, symbol: "cloud", title: "Cloud machine", detail: "Rust builds", value: "63%"),
             ])],
-            actions: [primary("Free mini-4", "clean up mini-4's disk")]))])
+            actions: [primary("Free 61 GB on mini-4", "clean up mini-4's disk", detail: "Deletes old dev builds only", symbol: "internaldrive")]))])
 
     static let budget = ChiefWidgetUseCase(
-        id: "budget", rank: 22, title: "Spend limit",
+        id: "budget", title: "Spend limit",
         purpose: "A cap the person sets once, with what it means today.",
         lookAt: "The slider's value is the big number; the line under it says what the cap stops.",
         mentions: 640, value: 4,
@@ -74,10 +74,10 @@ extension ChiefWidgetCatalog {
             blocks: [.slider(ChiefWidgetSlider(id: "cap", label: "Stop new work at", min: 10, max: 200, step: 10, value: 80,
                                                format: "${v}/day", minLabel: "$10", maxLabel: "$200")),
                      .text(ChiefWidgetText("Today: $41 of $80. Running work always finishes."))],
-            actions: [primary("Set limit", "set the daily limit")]))])
+            actions: [primary("Set $80/day limit", "set the daily limit", touchID: true)]))])
 
     static let diff = ChiefWidgetUseCase(
-        id: "diff", rank: 23, title: "Diff summary",
+        id: "diff", title: "Diff summary",
         purpose: "What a change touched: files with +/− counts and one hunk worth seeing.",
         lookAt: "Counts right-aligned; the hunk is monospaced; Open diff opens the full viewer.",
         mentions: 3_702, value: 3,
@@ -89,10 +89,11 @@ extension ChiefWidgetCatalog {
                 ], numeric: [1, 2])),
                 .text(ChiefWidgetText("- cmd: ./hooks/title.sh\n+ cmd: $CLAUDE_PROJECT_DIR/hooks/title.sh", style: .mono)),
             ],
-            actions: [primary("Open diff", "open the diff")]))])
+            actions: [openButton("Open diff", "4 files · +86 −12", target: "https://github.com/manaflow-ai/cmux/pull/75190/files",
+                                    symbol: "plus.forwardslash.minus")]))])
 
     static let deadline = ChiefWidgetUseCase(
-        id: "deadline", rank: 24, title: "Deadline",
+        id: "deadline", title: "Deadline",
         purpose: "Something expires; the time left is the headline.",
         lookAt: "The countdown is the biggest text; the action does the thing, not \"remind me\".",
         mentions: 382, value: 4,
@@ -100,10 +101,11 @@ extension ChiefWidgetCatalog {
             id: "deadline", title: "Developer team invite", symbol: "hourglass", tone: .attention,
             blocks: [.metrics([ChiefWidgetMetric(id: "left", label: "Expires in", value: "26 h"),
                                ChiefWidgetMetric(id: "at", label: "At", value: "Dec 7, 01:38")])],
-            actions: [quiet("later", "Remind me tonight", "remind me tonight"), primary("Open invite", "open the invite")]))])
+            actions: [openButton("Accept invite", "In your email", target: "https://appleid.apple.com", symbol: "envelope.open"),
+                               quiet("later", "Remind me at 21:00", "remind me tonight", symbol: "bell")]))])
 
     static let schedule = ChiefWidgetUseCase(
-        id: "schedule", rank: 25, title: "Schedule",
+        id: "schedule", title: "Schedule",
         purpose: "What Chief will do later, when, and how to change it.",
         lookAt: "Each run is a row with its time; repeating ones say how often.",
         mentions: 257, value: 4,
@@ -114,10 +116,10 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetTimelineItem(id: "2", time: "08:00", title: "Morning brief", detail: "Every day", state: .next),
                 ChiefWidgetTimelineItem(id: "3", time: "Mon 09:00", title: "Merge sweep", detail: "Every week", state: .next),
             ])],
-            actions: [primary("Add…", "add a scheduled task")]))])
+            actions: [quiet("add", "Add a task", "add a scheduled task", symbol: "plus")]))])
 
     static let modelPick = ChiefWidgetUseCase(
-        id: "model-pick", rank: 26, title: "Model and effort",
+        id: "model-pick", title: "Model and effort",
         purpose: "Which model and effort agents use, as a pick and a slider.",
         lookAt: "Current model picked; effort slider at High; the cost line moves with it.",
         mentions: 1_484, value: 3,
@@ -132,7 +134,7 @@ extension ChiefWidgetCatalog {
             ]))])
 
     static let video = ChiefWidgetUseCase(
-        id: "video", rank: 27, title: "Video to watch",
+        id: "video", title: "Video to watch",
         purpose: "A recording with its length and the moment to look at.",
         lookAt: "The play mark and length on the poster; the timestamp row jumps there.",
         mentions: 1_227, value: 3,
@@ -143,7 +145,7 @@ extension ChiefWidgetCatalog {
                      .rows([ChiefWidgetRow(id: "t", symbol: "clock", title: "Look at 0:06", detail: "The new answer slides in")])]))])
 
     static let checklist = ChiefWidgetUseCase(
-        id: "checklist", rank: 28, title: "Checklist",
+        id: "checklist", title: "Checklist",
         purpose: "A list of gaps with what is done, so progress is countable.",
         lookAt: "Done rows are quiet; critical ones lead; the count is in the title.",
         mentions: 786, value: 3,
@@ -155,10 +157,10 @@ extension ChiefWidgetCatalog {
                         ChiefWidgetRow(id: "2", status: .danger, title: "Safe browsing", detail: "Critical"),
                         ChiefWidgetRow(id: "3", status: .success, title: "Sandbox", detail: "Done"),
                      ])],
-            actions: [primary("All 19", "show all parity issues")]))])
+            actions: [openButton("Open all 19 gaps", "2 critical · 10 open · 7 done", target: "cmux://workspace/browser-parity", symbol: "checklist")]))])
 
     static let disk = ChiefWidgetUseCase(
-        id: "disk", rank: 29, title: "Disk space",
+        id: "disk", title: "Disk space",
         purpose: "A disk filling up, what fills it, and the safe cleanup.",
         lookAt: "The bar is red past 90%; the table says what is safe to delete.",
         mentions: 762, value: 3,
@@ -167,10 +169,10 @@ extension ChiefWidgetCatalog {
             blocks: [.progress([ChiefWidgetProgress(id: "d", label: "Used", fraction: 0.98, detail: "8 GB free", tone: .danger)]),
                      .table(ChiefWidgetTable(columns: ["What", "Size"], rows: [["Old dev builds", "61 GB"], ["Build caches", "44 GB"]],
                                              numeric: [1]))],
-            actions: [primary("Delete old builds", "delete the old dev builds", touchID: true)]))])
+            actions: [destroy("Delete 38 old dev builds", "delete the old dev builds", detail: "Frees 61 GB on mini-4")]))])
 
     static let digest = ChiefWidgetUseCase(
-        id: "digest", rank: 30, title: "Morning brief",
+        id: "digest", title: "Morning brief",
         purpose: "The night's work in four numbers and the one thing to do first.",
         lookAt: "Four metrics in a row; one row says what needs the person first.",
         mentions: 102, value: 4,
@@ -180,10 +182,10 @@ extension ChiefWidgetCatalog {
                                ChiefWidgetMetric(id: "f", label: "Failed", value: "1", deltaGood: false),
                                ChiefWidgetMetric(id: "c", label: "Spent", value: "$38")]),
                      .rows([ChiefWidgetRow(id: "first", status: .attention, title: "First: accept the team invite", detail: "Expires in 26 h")])],
-            actions: [primary("Start", "show what waits on me")]))])
+            actions: [primary("Start with the invite", "show what waits on me", detail: "3 things wait on you · about 2 min", symbol: "sunrise")]))])
 
     static let connect = ChiefWidgetUseCase(
-        id: "connect", rank: 31, title: "Connect a tool",
+        id: "connect", title: "Connect a tool",
         purpose: "An agent wants a tool server; who it is, what it can do, who gets it.",
         lookAt: "Verified mark, the access line, and Connect; the scope is a pick with a default.",
         mentions: 405, value: 3,
@@ -192,10 +194,10 @@ extension ChiefWidgetCatalog {
             blocks: [.options(ChiefWidgetOptionGroup(id: "scope", style: .segmented, options: [
                 option("chat", "This chat"), option("chief", "Chief"), option("all", "Everywhere"),
             ], picked: ["chief"], recommended: "chief"))],
-            actions: [quiet("no", "Cancel", "cancel"), primary("Connect", "connect the tool")]))])
+            actions: [quiet("no", "Not now", "cancel", symbol: "xmark"), primary("Connect for Chief", "connect the tool", symbol: "link")]))])
 
     static let issues = ChiefWidgetUseCase(
-        id: "issues", rank: 32, title: "Issues",
+        id: "issues", title: "Issues",
         purpose: "A project's issues with owner and state, linked.",
         lookAt: "Identifier, title, owner initials; state as a dot, not a word.",
         mentions: 179, value: 3,
@@ -206,10 +208,10 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "2", status: .attention, title: "CMUX-2524 Safe browsing", detail: "a1509", value: "Blocked"),
                 ChiefWidgetRow(id: "3", status: .success, title: "CMUX-2525 Sandbox", detail: "a1508", value: "Done"),
             ])],
-            actions: [primary("Open project", "open the project")]))])
+            actions: [openButton("Open project", "19 issues · 3 agents on it", target: "cmux://workspace/browser-parity", symbol: "list.bullet.rectangle")]))])
 
     static let invite = ChiefWidgetUseCase(
-        id: "invite", rank: 33, title: "Invite someone",
+        id: "invite", title: "Invite someone",
         purpose: "Add a person to the team with their role picked.",
         lookAt: "Name and role; Invite is the only button.",
         mentions: 285, value: 2,
@@ -218,14 +220,16 @@ extension ChiefWidgetCatalog {
             blocks: [.options(ChiefWidgetOptionGroup(id: "role", style: .segmented, options: [
                 option("member", "Member"), option("admin", "Admin"),
             ], picked: ["member"], recommended: "member"))],
-            actions: [primary("Invite", "send the invite")]))])
+            actions: [primary("Invite lucas@ as member", "send the invite", symbol: "paperplane")]))])
 
     static let workspace = ChiefWidgetUseCase(
-        id: "workspace", rank: 34, title: "Workspace done",
+        id: "workspace", title: "Workspace done",
         purpose: "Confirms a workspace change (pinned, renamed) with Undo.",
         lookAt: "One line saying what changed; Undo is quiet.",
         mentions: 41, value: 2,
         variants: [.init(name: "Done", lead: "Done.", widget: ChiefWidget(
             id: "ws", title: "Pinned “Browser Security Parity”", symbol: "pin", tone: .success,
-            actions: [quiet("undo", "Undo", "undo the pin"), primary("Open", "open the workspace")]))])
+            actions: [quiet("undo", "Undo", "undo the pin", symbol: "arrow.uturn.backward"),
+                               quiet("open", "Open workspace", "open the workspace", symbol: "arrow.up.right",
+                                     target: "cmux://workspace/browser-parity")]))])
 }

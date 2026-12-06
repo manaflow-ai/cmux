@@ -1,15 +1,15 @@
 import Foundation
 
-/// Ranks 7 to 17: builds, checks, numbers, sign-ins and settings.
+/// Builds, checks, numbers, sign-ins and settings.
 extension ChiefWidgetCatalog {
     static let work: [ChiefWidgetUseCase] = [ciRun, moneyPick, devBuild, beforeAfter, nightly, perf, incident, secretRequest,
                                              settings, signIn, deploy]
 
     static let ciRun = ChiefWidgetUseCase(
-        id: "ci-run", rank: 7, title: "CI run",
+        id: "ci-run", title: "CI run",
         purpose: "A pull request's checks at a glance: how many passed, the one red and why, rerun in place.",
         lookAt: "The count leads; only the failing check is a row; Rerun is the one action.",
-        mentions: 6_916, value: 4, onPhone: true,
+        mentions: 6_916, value: 4,
         variants: [.init(name: "Checks", lead: "#74358's checks finished.", widget: ChiefWidget(
             id: "ci", title: "#74358 · 98 of 99 checks passed", subtitle: "Cmd+Enter steers queued", symbol: "checklist",
             tone: .attention,
@@ -18,13 +18,15 @@ extension ChiefWidgetCatalog {
                 .rows([ChiefWidgetRow(id: "red", status: .danger, title: "Linux pool · swift test", detail: "Timed out after 30 min (flake?)",
                                       value: "Log")]),
             ],
-            actions: [primary("Rerun failed", "rerun the failed check")]))])
+            actions: [primary("Rerun 1 failed job", "rerun the failed check", detail: "Linux pool · about 18 min", symbol: "arrow.clockwise"),
+                       quiet("log", "Open log", "open the log", symbol: "doc.text",
+                             target: "https://github.com/manaflow-ai/cmux/actions/runs/39221907733")]))])
 
     static let moneyPick = ChiefWidgetUseCase(
-        id: "money-pick", rank: 8, title: "Money pick",
+        id: "money-pick", title: "Money pick",
         purpose: "A spend choice with the price per day in each option and the cheaper default picked.",
         lookAt: "$/day is the biggest text in each tile; nothing is spent until the button is pressed.",
-        mentions: 902, value: 5, onPhone: true,
+        mentions: 902, value: 5,
         variants: [
             .init(name: "Tiles", lead: "Builds wait 40 min. More machines would cut that.", widget: ChiefWidget(
                 id: "money-tiles", title: "Add build machines", symbol: "creditcard",
@@ -32,7 +34,8 @@ extension ChiefWidgetCatalog {
                     option("spot", "Spot", "Can be taken back", value: "$9/day", symbol: "leaf"),
                     option("ondemand", "On-demand", "Always there", value: "$50/day", symbol: "bolt"),
                 ], picked: ["spot"], recommended: "spot"))],
-                actions: [quiet("none", "Not now", "no new spend"), primary("Add spot · $9/day", "add spot machines", touchID: true)],
+                actions: [primary("Add spot machines · $9/day", "add spot machines", detail: "Queue wait drops to about 12 min", touchID: true),
+                               quiet("none", "Not now", "no new spend", symbol: "xmark")],
                 footnote: "Default picked: spot covers the queue at night.")),
             .init(name: "Budget slider", lead: "Builds wait 40 min. More machines would cut that.", widget: ChiefWidget(
                 id: "money-slider", title: "Daily build budget", symbol: "creditcard",
@@ -41,14 +44,14 @@ extension ChiefWidgetCatalog {
                                               format: "${v}/day", minLabel: "Slower", maxLabel: "Faster")),
                     .metrics([ChiefWidgetMetric(id: "wait", label: "Queue wait", value: "~12 min", delta: "−70%")]),
                 ],
-                actions: [primary("Set $9/day", "set the build budget", touchID: true)])),
+                actions: [primary("Set $9/day", "set the build budget", detail: "Starts now · change it any time", touchID: true)])),
         ])
 
     static let devBuild = ChiefWidgetUseCase(
-        id: "dev-build", rank: 9, title: "Dev build to try",
+        id: "dev-build", title: "Dev build to try",
         purpose: "A build of the change, one click to open, with what to try and what should be different.",
         lookAt: "One big Open button; the steps are two short rows; the tag is small.",
-        mentions: 707, value: 5, onPhone: true,
+        mentions: 707, value: 5,
         variants: [
             .init(name: "Try card", lead: "The dev build for #74358 is up.", widget: ChiefWidget(
                 id: "build", title: "Try #74358", subtitle: "Cmd+Enter steers queued messages", symbol: "hammer",
@@ -57,18 +60,19 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "2", symbol: "2.circle", title: "Press Cmd+Enter on the second",
                                    detail: "It sends now, ahead of the first"),
                 ])],
-                actions: [primary("Open dev build", "open the dev build", symbol: "play.fill")],
-                footnote: "Tag cmd-enter-steer · built 4 min ago")),
+                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · built 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
+                                    symbol: "play.fill")])),
             .init(name: "Button only", lead: "The dev build for #74358 is up.", widget: ChiefWidget(
                 id: "build-line", title: "#74358 dev build", subtitle: "Built 4 min ago", symbol: "hammer",
-                actions: [primary("Open", "open the dev build", symbol: "play.fill")])),
+                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · built 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
+                                    symbol: "play.fill")])),
         ])
 
     static let beforeAfter = ChiefWidgetUseCase(
-        id: "before-after", rank: 10, title: "Before and after",
+        id: "before-after", title: "Before and after",
         purpose: "Screenshots that compare, in one grid: Before | After by Light | Dark.",
         lookAt: "Headers over the columns; each picture opens full size; nothing else on the card.",
-        mentions: 3_351, value: 4, onPhone: true,
+        mentions: 3_351, value: 4,
         variants: [.init(name: "Grid", lead: "Settings, before and after the cleanup.", widget: ChiefWidget(
             id: "shots", title: "Settings cleanup", symbol: "photo.on.rectangle",
             blocks: [.images(ChiefWidgetImageGrid(columns: 2, items: [
@@ -77,10 +81,12 @@ extension ChiefWidgetCatalog {
                 .init(id: "bd", caption: "Dark", look: .dark, hue: 0.08),
                 .init(id: "ad", caption: "Dark", look: .dark, hue: 0.58),
             ], headers: ["Before", "After"]))],
-            actions: [primary("Looks good", "the after shots look good")]))])
+            actions: [primary("Ship the after look", "the after shots look good", symbol: "checkmark"),
+                     quiet("full", "Open full size", "open the shots", symbol: "arrow.up.right.square",
+                           target: "https://github.com/manaflow-ai/cmux/pull/75190")]))])
 
     static let nightly = ChiefWidgetUseCase(
-        id: "nightly", rank: 11, title: "Nightly and release",
+        id: "nightly", title: "Nightly and release",
         purpose: "Where tonight's build is, from tree to update feed, as one timeline.",
         lookAt: "Done steps are quiet, the current one is bold, the failed one is red with its reason.",
         mentions: 3_023, value: 4,
@@ -94,7 +100,7 @@ extension ChiefWidgetCatalog {
             ])]))])
 
     static let perf = ChiefWidgetUseCase(
-        id: "perf", rank: 12, title: "Before/after numbers",
+        id: "perf", title: "Before/after numbers",
         purpose: "A fix's measured effect: the number before, after, and the change, with a small trend.",
         lookAt: "Big numbers with green deltas; the sparkline shows the drop.",
         mentions: 2_974, value: 4,
@@ -106,7 +112,7 @@ extension ChiefWidgetCatalog {
             ])]))])
 
     static let incident = ChiefWidgetUseCase(
-        id: "incident", rank: 13, title: "Crash or hang",
+        id: "incident", title: "Crash or hang",
         purpose: "A crash seen in the field: how often, since which build, who is on it.",
         lookAt: "Count and first build up top; the owner row; one action to see the stack.",
         mentions: 2_106, value: 4,
@@ -119,10 +125,10 @@ extension ChiefWidgetCatalog {
                           ChiefWidgetMetric(id: "since", label: "Since", value: "Dec 4")]),
                 .rows([ChiefWidgetRow(id: "owner", symbol: "person.crop.circle", title: "a1193 is on it", detail: "Fix in review")]),
             ],
-            actions: [primary("View stack", "show the stack trace")]))])
+            actions: [openButton("Open crash log", "Newest of 37 · nightly 2026-12-05", target: "cmux://crash/split-close", symbol: "doc.text.magnifyingglass")]))])
 
     static let secretRequest = ChiefWidgetUseCase(
-        id: "secret-request", rank: 14, title: "Secret request",
+        id: "secret-request", title: "Secret request",
         purpose: "An agent needs a key; the person types it into a private field the agent never sees.",
         lookAt: "Who asks and why; the field is masked; the key goes to the keychain, not the chat.",
         mentions: 2_073, value: 4,
@@ -132,10 +138,11 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "use", symbol: "lock", title: "Stored in your keychain", detail: "Agents use it; no one reads it back"),
                 ChiefWidgetRow(id: "scope", symbol: "person.crop.circle.badge.checkmark", title: "Only a1509 and Chief"),
             ])],
-            actions: [quiet("no", "Not now", "skip the key"), primary("Add key…", "open the private key field", touchID: true)]))])
+            actions: [primary("Add key with Touch ID", "open the private key field", detail: "Goes to your keychain, not the chat", touchID: true),
+                       quiet("no", "Not now", "skip the key", symbol: "xmark")]))])
 
     static let settings = ChiefWidgetUseCase(
-        id: "settings", rank: 15, title: "Settings toggles",
+        id: "settings", title: "Settings toggles",
         purpose: "\"Turn X off\" answered with the switch itself, so the person sees and can flip it back.",
         lookAt: "The changed switch is already flipped; the shortcut shows beside it.",
         mentions: 2_009, value: 4,
@@ -148,7 +155,7 @@ extension ChiefWidgetCatalog {
             ])]))])
 
     static let signIn = ChiefWidgetUseCase(
-        id: "sign-in", rank: 16, title: "Sign-in step",
+        id: "sign-in", title: "Sign-in step",
         purpose: "A site needs a sign-in: which profile already has one, else one Touch ID tap.",
         lookAt: "The found sign-ins are rows; the button is Touch ID, not a password field.",
         mentions: 1_539, value: 4,
@@ -158,10 +165,11 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "p1", status: .success, symbol: "safari", title: "Default profile", detail: "Signed in", value: "Use"),
                 ChiefWidgetRow(id: "p2", symbol: "globe", title: "Work profile", detail: "Not signed in"),
             ])],
-            actions: [primary("Use passkey", "sign in with the passkey", symbol: "touchid", touchID: true)]))])
+            actions: [primary("Use Default profile's sign-in", "sign in with the default profile", detail: "Already signed in · no code",
+                               symbol: "person.badge.key")]))])
 
     static let deploy = ChiefWidgetUseCase(
-        id: "deploy", rank: 17, title: "Deploy",
+        id: "deploy", title: "Deploy",
         purpose: "Staging passed; promote to production with the checks that passed listed.",
         lookAt: "Staging checks are green rows; Promote is the one primary action, with Touch ID.",
         mentions: 1_288, value: 4,
@@ -172,5 +180,7 @@ extension ChiefWidgetCatalog {
                 ChiefWidgetRow(id: "s2", status: .success, title: "Database migration", value: "rehearsed"),
                 ChiefWidgetRow(id: "s3", status: .success, title: "Error rate", value: "0.02%"),
             ])],
-            actions: [quiet("hold", "Hold", "hold the deploy"), primary("Promote", "promote to production", touchID: true)]))])
+            actions: [primary("Promote 9d589a1 to production", "promote to production", detail: "Staging green 22 min · rollback ready",
+                               touchID: true),
+                       quiet("hold", "Hold", "hold the deploy", symbol: "pause")]))])
 }

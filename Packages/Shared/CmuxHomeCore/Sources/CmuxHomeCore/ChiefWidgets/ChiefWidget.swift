@@ -290,22 +290,37 @@ public struct ChiefWidgetAction: Codable, Hashable, Sendable {
     /// What the person proves before the reply is sent.
     public enum Confirm: String, Codable, Hashable, Sendable { case none, touchID }
     public var id: String
+    /// Verb and the real object: "Open dev build", "Merge #74358", "Restart a329", never "OK" or "Open".
     public var label: String
     public var role: ChiefWidgetRole
     public var confirm: Confirm
     /// The words sent to Chief as the person's answer ("merge #74358").
     public var reply: String
     public var symbol: String?
+    /// A quiet second line under the label: exactly what it opens or does ("chief-widgets · 6a2e569 · built 4 min
+    /// ago"). A primary button with a detail line is the big button: full width, two lines, like a pull
+    /// request's "Open dev build".
+    public var detail: String?
+    /// What the button opens: a page, a dev build, a workspace (`http…`, `cmux://…`). An opening button shows
+    /// an arrow and opens it; its reply still goes in the chat.
+    public var target: String?
 
     public init(id: String, label: String, role: ChiefWidgetRole = .secondary, confirm: Confirm = .none, reply: String,
-                symbol: String? = nil) {
+                symbol: String? = nil, detail: String? = nil, target: String? = nil) {
         self.id = id
         self.label = label
         self.role = role
         self.confirm = confirm
         self.reply = reply
         self.symbol = symbol
+        self.detail = detail
+        self.target = target
     }
+
+    /// The big two-line button.
+    public var isBig: Bool { role != .secondary && detail != nil }
+    /// It goes somewhere (a page, a build, a workspace) rather than answering in the chat.
+    public var opens: Bool { target != nil }
 }
 
 public typealias ChiefWidgetRole = ChiefWidgetAction.Role

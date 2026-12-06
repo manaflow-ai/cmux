@@ -53,10 +53,17 @@ struct ChiefWidgetCardBuilder {
         return row
     }
 
-    /// Quiet buttons first, the primary (or destructive) last, all trailing.
+    /// One main button and the quiet ones. A big main button (it has a detail line) spans the card with the
+    /// quiet ones under it, leading; otherwise quiet buttons first and the main one last, all trailing.
     private func buttonBar(_ actions: [ChiefWidgetAction]) -> NSView {
-        let ordered = actions.filter { $0.role == .secondary } + actions.filter { $0.role != .secondary }.prefix(1)
-        return cwRowStack([cwSpacer()] + ordered.map { cwButton($0, ink: ink, send: send) }, spacing: 8)
+        let quiet = actions.filter { $0.role == .secondary }.map { cwButton($0, ink: ink, send: send) }
+        guard let main = actions.first(where: { $0.role != .secondary }) else {
+            return cwRowStack([cwSpacer()] + quiet, spacing: 8)
+        }
+        guard main.isBig else { return cwRowStack([cwSpacer()] + quiet + [cwButton(main, ink: ink, send: send)], spacing: 8) }
+        var rows: [NSView] = [cwButton(main, ink: ink, send: send)]
+        if !quiet.isEmpty { rows.append(cwRowStack(quiet + [cwSpacer()], spacing: 8)) }
+        return cwColumn(rows, spacing: 8)
     }
 }
 

@@ -1,5 +1,5 @@
 {
- "title": "Chief Widgets Gallery: 34 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 1)",
+ "title": "Chief Widgets Gallery: 57 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 1)",
  "steps": [
   {
    "title": "Launch",
@@ -405,7 +405,7 @@
    }
   },
   {
-   "title": "5. Approve with Touch ID, variant 1, light",
+   "title": "5. Agent stopped or stuck, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -420,11 +420,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r05-approve-v1-light"
+    "name": "r05-agent-stopped-v1-light"
    }
   },
   {
-   "title": "5. Approve with Touch ID, variant 1, dark",
+   "title": "5. Agent stopped or stuck, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -439,11 +439,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r05-approve-v1-dark"
+    "name": "r05-agent-stopped-v1-dark"
    }
   },
   {
-   "title": "5. Approve with Touch ID, variant 2, light",
+   "title": "5. Agent stopped or stuck, variant 2, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -458,11 +458,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r05-approve-v2-light"
+    "name": "r05-agent-stopped-v2-light"
    }
   },
   {
-   "title": "5. Approve with Touch ID, variant 2, dark",
+   "title": "5. Agent stopped or stuck, variant 2, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -477,11 +477,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r05-approve-v2-dark"
+    "name": "r05-agent-stopped-v2-dark"
    }
   },
   {
-   "title": "6. Needs you, variant 1, light",
+   "title": "6. Approve with Touch ID, variant 1, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -496,11 +496,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r06-needs-you-v1-light"
+    "name": "r06-approve-v1-light"
    }
   },
   {
-   "title": "6. Needs you, variant 1, dark",
+   "title": "6. Approve with Touch ID, variant 1, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -515,11 +515,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r06-needs-you-v1-dark"
+    "name": "r06-approve-v1-dark"
    }
   },
   {
-   "title": "6. Needs you, variant 2, light",
+   "title": "6. Approve with Touch ID, variant 2, light",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -534,11 +534,11 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r06-needs-you-v2-light"
+    "name": "r06-approve-v2-light"
    }
   },
   {
-   "title": "6. Needs you, variant 2, dark",
+   "title": "6. Approve with Touch ID, variant 2, dark",
    "rpc": {
     "method": "action.run",
     "params": {
@@ -553,7 +553,7 @@
    },
    "wait": 1.2,
    "shot": {
-    "name": "r06-needs-you-v2-dark"
+    "name": "r06-approve-v2-dark"
    }
   }
  ]
