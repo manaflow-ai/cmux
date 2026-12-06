@@ -483,7 +483,7 @@ fn check(
         Look::Take { commit, committed_at } => (commit, committed_at),
     };
     team_set_ready(cmux_link::app_caller::signed_app_build(), payload.tree_key.as_deref(), |key| {
-        live::fetch_team_signed_completion(
+        super::team_signed::fetch_team_signed_completion(
             &live::files_base(),
             key,
             &store.root,

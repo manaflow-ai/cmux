@@ -71,6 +71,7 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
+mod team_signed;
 mod tip;
 use resolve::read_live;
 
@@ -1204,7 +1205,7 @@ fn team_files(
     store: &Store,
 ) -> Result<Vec<Wanted>, String> {
     let Live::Found(payload) = live else { return Err("the live file is missing".to_owned()) };
-    live::team_files_from_live(files, payload, base, store)
+    team_signed::team_files_from_live(files, payload, base, store)
 }
 
 /// Refuses a file not signed with this build's Team ID.

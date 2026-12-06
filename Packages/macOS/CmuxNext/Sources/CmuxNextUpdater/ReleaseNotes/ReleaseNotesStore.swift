@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Fetches, verifies and caches signed release notes (R114 changelog).
@@ -78,8 +79,8 @@ nonisolated public struct ReleaseNotesStore: Sendable {
             if let (doc, _) = verifiedFlagsEnvelope(envelope),
                Self.isMonotonicSeq(candidate: doc, existing: seqFloor),
                armFlagsEnvelopeRatchet() {
-                try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-                try? envelope.write(to: cache.appending(path: "flags.envelope.json"), options: .atomic)
+                try? FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+                try? envelope.blockingWrite(to: cache.appending(path: "flags.envelope.json"), options: .atomic)
                 return doc
             }
             return existing
@@ -91,10 +92,10 @@ nonisolated public struct ReleaseNotesStore: Sendable {
            ContentSignature.verify(data, signature: text, publicKey: publicKey),
            let doc = KillSwitchDocument(data: data),
            Self.isMonotonicSeq(candidate: doc, existing: seqFloor) {
-            try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            try? FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
             // Write the signature before the payload so a crash between writes never pairs new data with an old signature.
-            try? sig.write(to: cache.appending(path: "flags.json.sig"), options: .atomic)
-            try? data.write(to: cache.appending(path: "flags.json"), options: .atomic)
+            try? sig.blockingWrite(to: cache.appending(path: "flags.json.sig"), options: .atomic)
+            try? data.blockingWrite(to: cache.appending(path: "flags.json"), options: .atomic)
             return doc
         }
         return existing
@@ -118,7 +119,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         let path = url.path(percentEncoded: false)
         let attrs: [FileAttributeKey: Any]
         do {
-            attrs = try FileManager.default.attributesOfItem(atPath: path)
+            attrs = try FileManager.checked.attributesOfItem(atPath: path)
         } catch {
             let nsError = error as NSError
             if (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError)
@@ -127,8 +128,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         }
         guard attrs[.type] as? FileAttributeType == .typeRegular,
               let size = attrs[.size] as? Int, size <= Self.maxRatchetBytes else { return nil }
-        // concurrency-allow: called from @concurrent flags(), never on the main thread; small ratchet file.
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = try? Data(blockingContentsOf: url) else { return nil }
         nonisolated struct RatchetFile: Decodable {
             let schema: Int
             let armed: [String]
@@ -143,9 +143,9 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         let url = cache.appending(path: Self.flagsUpgradeRatchetFile)
         let payload = Data("{\"schema\":1,\"armed\":[\"feature-flags\"]}\n".utf8)
         do {
-            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-            try payload.write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path(percentEncoded: false))
+            try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+            try payload.blockingWrite(to: url, options: .atomic)
+            try? FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path(percentEncoded: false))
             return true
         } catch {
             return false
@@ -192,8 +192,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
 
     private func cachedFlags(armed: Bool, now: Date = Date()) -> KillSwitchDocument? {
         let envURL = cache.appending(path: "flags.envelope.json")
-        // concurrency-allow: called from @concurrent flags(), never on the main thread; small cached file.
-        if let envData = try? Data(contentsOf: envURL) {
+        if let envData = try? Data(blockingContentsOf: envURL) {
             return verifiedFlagsEnvelope(envData, now: now)?.0
         }
         if armed { return nil }
