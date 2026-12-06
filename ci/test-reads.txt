@@ -82,6 +82,7 @@
 .github/workflows/billing-nightly.yml
 .github/workflows/billing.yml
 .github/workflows/cas-replay.yml
+.github/workflows/changed-tests.yml
 .github/workflows/chief-evals.yml
 .github/workflows/ci-cloud-overflow-probe.yml
 .github/workflows/ci-compile-attribution.yml
@@ -193,6 +194,8 @@
 .github/workflows/internal-token-staging.yml
 .github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
+.github/workflows/ios-beta-promote.yml
+.github/workflows/ios-beta-testflight.yml
 .github/workflows/ios-cmux-testflight.yml
 .github/workflows/ios-e2e.yml
 .github/workflows/ios-fast-verdict-dispatch.yml
@@ -414,7 +417,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefSettingsView.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/PageCallDeadline.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/LayoutModel.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/CmuxRemote/CmuxRemoteService.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/**
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteContentView.swift
@@ -540,6 +542,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AudioSessionRecorder.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/VoiceBuild.swift
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
@@ -600,6 +603,7 @@ cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
+cmux-next-ios/verify/public-beta.md
 cmux-next-ios/verify/tui-fast-scroll.md
 cmux-next-ios/verify/url-truncation.md
 cmux-tui/Cargo.lock

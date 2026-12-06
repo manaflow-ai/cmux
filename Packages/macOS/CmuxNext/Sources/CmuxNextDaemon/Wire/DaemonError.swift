@@ -116,6 +116,27 @@ extension DaemonError {
         if case .command(_, _, let code, _, _) = self { return code == Self.remoteDeniedCode }
         return false
     }
+
+    /// The daemon refused a layout size write because `expected_layout_revision` no longer matched
+    /// the screen's `layout_revision` (`layout-revision-fence-v1`).
+    public static let staleLayoutRevisionCode = "stale-layout-revision"
+
+    /// The daemon refused a `set-row-heights` write because the column's row set changed (`rows-v1`).
+    public static let rowSetStaleCode = "row-set-stale"
+
+    /// Whether the daemon refused this layout size write because its `expected_layout_revision` was stale.
+    public var isStaleLayoutRevision: Bool {
+        if case .command(_, _, let code, _, _) = self { return code == Self.staleLayoutRevisionCode }
+        return false
+    }
+
+    /// Whether the daemon refused a `set-row-heights` write because the row set changed or layout revision moved.
+    public var isStaleRowLayout: Bool {
+        if case .command(_, _, let code, _, _) = self {
+            return code == Self.staleLayoutRevisionCode || code == Self.rowSetStaleCode
+        }
+        return false
+    }
 }
 
 /// A machine's refusal of a request that carries the reason code its far daemon gave (acpmux's `data.reason`, such as
