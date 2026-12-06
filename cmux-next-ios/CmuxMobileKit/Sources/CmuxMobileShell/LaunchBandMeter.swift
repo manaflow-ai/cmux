@@ -2,11 +2,12 @@
 import QuartzCore
 import UIKit
 
-/// `-cmux-mobile-launch-band-meter X,Y,W,H`: reads a band of the screen (points) at every display
-/// frame from launch for `duration` seconds, as the render server drew it
+/// `-cmux-mobile-launch-band-meter X,Y,W,H`: reads a band of the screen (points) at each display
+/// link frame from launch for `duration` seconds, as the screen showed it
 /// (`drawHierarchy(afterScreenUpdates: false)`: what was on screen then, animations included), and
-/// writes one line per frame to `Documents/launch-band-meter.txt` with what the band showed
-/// (`LaunchBandRead`): placeholder bars, ink (text, icons), or nothing.
+/// writes one line per frame read to `Documents/launch-band-meter.txt` with what the band showed
+/// (`LaunchBandRead`): placeholder bars, ink (text, icons), or nothing. A read costs about 20 ms on a
+/// fleet simulator, so it reads about every other display frame (`gap=` and `cap=` on each line).
 ///
 /// WorkspacesLaunchStatesUITests reads it for the first-load hand-off: from the first frame that
 /// draws the page's placeholder rows to the rows, no frame may show an empty band (T42: six frames

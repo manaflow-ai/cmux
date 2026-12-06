@@ -79,11 +79,14 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
     /// `retry-first-launch-handoff`, 2.5 s a phase). From the first frame that draws the page's
     /// placeholder rows to the rows, every frame draws something in the rows' band.
     ///
-    /// Every frame, not samples: the app reads the band at each display frame as the screen showed
-    /// it (`-cmux-mobile-launch-band-meter`, `LaunchBandMeter`) and the test judges its timeline.
-    /// T42: a screenshot loop saw one frame in four to six, and the blank between the page's
-    /// placeholder rows and the list's own (six frames, about 0.1 s: the list's rows came a run-loop
-    /// turn later and faded in from transparent) failed 2 runs in 5.
+    /// The app reads the band at its display frames as the screen showed them
+    /// (`-cmux-mobile-launch-band-meter`, `LaunchBandMeter`), and the test judges that timeline. A
+    /// read costs about 20 ms on a fleet simulator, so the meter reads about every other display
+    /// frame (gaps of 25-50 ms; up to about 180 ms where the app's own update at a phase change holds
+    /// the main thread, when it commits no new frame either). T42: a screenshot loop saw one frame
+    /// in four to six, and the blank between the page's placeholder rows and the list's own (six
+    /// frames, about 0.1 s: the list's rows came a run-loop turn later and faded in from
+    /// transparent) failed 2 runs in 5; the meter saw it in every run on the base (4 of 4).
     @MainActor
     func testFirstLoadHandOffKeepsThePlaceholderRowsUntilTheRows() { judgeHandOff(dark: false) }
 
@@ -95,9 +98,11 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
     /// on every iPhone the suite runs on (16e 390 x 844 to 17 Pro Max 440 x 956); the placeholder
     /// rows fill it in every phase.
     static let handOffBand = CGRect(x: 20, y: 190, width: 360, height: 330)
-    /// The longest wait between two frames the meter read, for the run to judge every frame: one
-    /// frame skipped at 60 Hz at most. A longer one makes the run INCONCLUSIVE, never a pass.
-    static let maxFrameGap: TimeInterval = 0.034
+    /// How often the meter must have read the band for the run to judge it: its median gap at most
+    /// three 60 Hz frames, and no gap past 0.3 s (the main thread held, the meter stopped). Past
+    /// either, the run is INCONCLUSIVE, never a pass. On the base the blank lasted 0.1 s and more.
+    static let maxMedianFrameGap: TimeInterval = 0.05
+    static let maxFrameGap: TimeInterval = 0.3
     /// The demo's phases, as the app notes them in the meter's file (DemoDriver).
     static let handOffPhases = ["team-loading", "macs-known", "mac-line", "rows"]
 
@@ -168,11 +173,17 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
             return .inconclusive("INCONCLUSIVE (\(name)): \(wrong.count) frames with a background luma not \(name) (\(wrong.prefix(5)))", gapMs: nil)
         }
         let blanks = window.filter(\.blank)
-        let maxGap = window.dropFirst().map(\.gapMs).max() ?? 0
+        let gaps = window.dropFirst().map(\.gapMs).sorted()
+        let maxGap = gaps.last ?? 0
+        let medianGap = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
         // A blank seen is a blink whatever the gaps: the frames read are what the screen showed.
         guard blanks.isEmpty else {
             return .blink("the placeholder rows blinked out (\(name)): \(blanks.count) blank frames of \(window.count) from the first "
                 + "placeholder frame (max gap \(Int(maxGap)) ms):\n" + blanks.prefix(40).map(\.line).joined(separator: "\n"))
+        }
+        guard medianGap <= maxMedianFrameGap * 1000 else {
+            return .inconclusive("INCONCLUSIVE (\(name)): the meter read every \(Int(medianGap)) ms (median), over "
+                + "\(Int(maxMedianFrameGap * 1000)) ms", gapMs: Int(medianGap))
         }
         guard maxGap <= maxFrameGap * 1000 else {
             let late = window.dropFirst().filter { $0.gapMs > maxFrameGap * 1000 }.prefix(10).map(\.line)
