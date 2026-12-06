@@ -46,6 +46,7 @@ if [[ "$1" == metadata ]]; then
   exit
 fi
 printf '%s\\n' "$*" >> "$CARGO_LOG"
+[[ -n "${SHARD_LOG:-}" ]] && printf '%s\\n' "${ACPMUX_TEST_SHARD:-unset}" >> "$SHARD_LOG"
 if [[ -n "${STALE_LOCK:-}" ]]; then
   case "$STALE_LOCK" in
     create) echo "error: cannot create the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2 ;;
@@ -80,6 +81,35 @@ ratchet_json() {
 case "${CLIPPY_JSON:-}" in
   killed)
     echo 'error: could not compile `pkg-b` (lib test); 1 warning emitted' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
+    exit 101 ;;
+  killed-acpmux)
+    if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
+      echo 'error: could not compile `acpmux` (lib test); 1 warning emitted' >&2
+      echo "Caused by:" >&2
+      echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+      exit 101
+    fi
+    if [[ "${ACPMUX_TEST_SHARD}" == "${SHARD_COMPILE_FAIL:-}" ]]; then
+      printf '{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425"},"message":"cannot find value `x` in this scope","rendered":"error[E0425]: cannot find value `x` in this scope\\\\n  --> crates/acpmux/src/lib.rs:1:9\\\\n","spans":[{"is_primary":true,"file_name":"crates/acpmux/src/lib.rs","line_start":1,"column_start":9}]}}\\n'
+      summary_json; echo '{"reason":"build-finished","success":false}'; exit 101
+    fi
+    if [[ "${ACPMUX_TEST_SHARD}" == "${SHARD_KILLED:-}" ]]; then
+      echo 'error: could not compile `acpmux` (lib test)' >&2
+      echo "Caused by:" >&2
+      echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+      exit 101
+    fi
+    if [[ "${ACPMUX_TEST_SHARD}" == "${SHARD_LINT:-}" ]]; then
+      printf '{"reason":"compiler-message","message":{"level":"warning","code":{"code":"clippy::needless_return"},"message":"unneeded `return` statement","rendered":"warning: unneeded `return` statement\\\\n  --> crates/acpmux/src/lib.rs:1:1\\\\n","spans":[{"is_primary":true,"file_name":"crates/acpmux/src/lib.rs","line_start":1,"column_start":1}]}}\\n'
+    fi
+    echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  killed-acpmux-and-other)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+    echo 'error: could not compile `pkg-b` (lib test)' >&2
     echo "Caused by:" >&2
     echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
     exit 101 ;;
@@ -287,9 +317,92 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, "--autofixed-ok", self.head(),
                                 env_extra={"CLIPPY_JSON": "killed", "FIX_FILE": "cmux-tui/crates/b/src/lib.rs",
                                            "FIXABLE": "1"})
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 137)
         self.assertIn("killed (SIGKILL) on pkg-b (lib test)", result.stdout)
         self.assertFalse(any("--fix" in call for call in self.calls()))
+
+    def add_acpmux_and_hack(self) -> None:
+        self.write("cmux-tui/crates/acpmux/Cargo.toml", '[package]\nname = "acpmux"\n')
+        self.write("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() {}\n")
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "acpmux and hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/acpmux"] = "acpmux"
+        self.members["crates/hack"] = "cmux-workspace-hack"
+
+    def test_killed_acpmux_lib_test_at_j1_recovers_by_sharding(self) -> None:
+        # When unsharded `acpmux (lib test)` is SIGKILLed even at -j1, retry its lib-test target one
+        # ACPMUX_TEST_SHARD at a time while keeping cmux-workspace-hack in the resolve so deps stay Fresh.
+        self.add_acpmux_and_hack()
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        shard_log = self.tmp / "shards.log"
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { return; }\n")
+        result = self.run_check(
+            "--base", self.base, "--lints-on-changed-lines",
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1",
+                       "CARGO_TARGET_DIR": str(target), "SHARD_LOG": str(shard_log)},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(shard_log.read_text().splitlines(), ["unset", "hub", "server", "cli", "rest"])
+        shard_calls = self.calls()[1:]
+        want_shard_call = ["clippy", "--locked", "--keep-going", "-p", "acpmux", "-p", "cmux-workspace-hack",
+                           "--lib", "--profile", "test", "--message-format=json", *SHARED]
+        self.assertEqual(shard_calls, [want_shard_call] * 4)
+
+        # A changed-line lint emitted inside a sharded recovery pass still fails --lints-on-changed-lines.
+        self.log.unlink()
+        shard_log.unlink()
+        result = self.run_check(
+            "--base", self.base, "--lints-on-changed-lines",
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1",
+                       "SHARD_LINT": "cli", "SHARD_LOG": str(shard_log)},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("clippy%3A%3Aneedless_return (a line this change adds)", result.stdout)
+
+    def test_killed_acpmux_lib_test_shard_compile_error_or_kill_still_fails(self) -> None:
+        self.add_acpmux_and_hack()
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 1; }\n")
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1", "SHARD_COMPILE_FAIL": "server"},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("clippy found compile errors", result.stdout)
+
+        self.log.unlink()
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1", "SHARD_KILLED": "hub"},
+        )
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("killed (SIGKILL) on acpmux (lib test)", result.stdout)
+
+    def test_killed_acpmux_lib_test_only_shards_at_j1_and_only_when_sole_killed_unit(self) -> None:
+        self.add_acpmux_and_hack()
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 2; }\n")
+        # Above -j1, fail fast so the caller's -j1 retry tries unsharded first (keeping the panic ratchet Fresh).
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "2"},
+        )
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("killed (SIGKILL) on acpmux (lib test)", result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+
+        # If another unit was also killed at -j1, do not mask that failure with acpmux sharding.
+        self.log.unlink()
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux-and-other", "CARGO_BUILD_JOBS": "1"},
+        )
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("pkg-b (lib test)", result.stdout)
+        self.assertEqual(len(self.calls()), 1)
 
     def test_the_autofix_is_not_tried_past_the_job_budget(self) -> None:
         self.change("cmux-tui/crates/b/src/lib.rs")

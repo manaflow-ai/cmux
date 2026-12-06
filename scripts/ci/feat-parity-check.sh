@@ -131,6 +131,15 @@ use_pinned_cargo() { # DIR
   export PATH
   echo "cargo: $cargo_bin"
 }
+# Memory-capped Linux slots (cmux-linux 14-24 GiB on 96-thread hosts, blacksmith-8vcpu 32 GiB):
+# clippy-driver on acpmux --all-targets peaks past 9.2 GiB by itself (cmux-tui-spec.yml CLIPPY_GIB_PER_JOB=10).
+# Uses cargo-mem-jobs.sh (not cargo-mem-env.sh) so RUSTC_WRAPPER stays identical to clippy-base-seed.yml.
+cap_clippy_jobs() {
+  local s="$root/scripts/ci/cargo-mem-jobs.sh" jobs
+  [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || return 0
+  jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+  [[ -z "$jobs" ]] || { export CARGO_BUILD_JOBS="$jobs"; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; }
+}
 # Puts the cargo rustup selects in ROOT first on PATH, for the rest of the step.
 use_root_cargo() { # ROOT
   local cargo_bin
@@ -435,9 +444,25 @@ if [[ "$mode" == clippy-changed ]]; then
   # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  cap_clippy_jobs
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
-  step "cargo clippy --all-targets on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base"
+  clippy_changed_pass() {
+    local log rc=0
+    log="$(mktemp)"
+    export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+    python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+      echo "clippy-changed: a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); retrying the remaining units at -j1"
+      rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"
+      rc=0
+      CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" || rc=$?
+    fi
+    unset CMUX_CLIPPY_SEED_MARKER_KEEP
+    rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
+    return "$rc"
+  }
+  step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_pass
   clippy_rc=$last_rc
   unset CMUX_CLIPPY_BASE_RED_FILE
   host_identity() {
@@ -482,6 +507,7 @@ if [[ "$mode" == head-check ]]; then
   if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
   use_pinned_cargo "$root/cmux-tui" || exit 3
   use_pinned_go "$root" || exit 3
+  cap_clippy_jobs
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
@@ -569,6 +595,7 @@ if [[ "$mode" == compile-rust ]]; then
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  cap_clippy_jobs
   compile_rust_pass() {
     local log rc=0
     log="$(mktemp)"
@@ -579,6 +606,7 @@ if [[ "$mode" == compile-rust ]]; then
       rc=0
       CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines || rc=$?
     fi
+    unset CMUX_CLIPPY_SEED_MARKER_KEEP
     rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
     return "$rc"
   }

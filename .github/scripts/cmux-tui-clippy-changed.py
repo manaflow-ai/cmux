@@ -178,6 +178,9 @@ COMPILE_ERROR_CODE = re.compile(r"^E\d{4}$")
 ERROR_SUMMARY = re.compile(r"^(?:aborting due to |could not compile |\d+ previous errors?)")
 CARGO_ERROR = re.compile(r"^error(?:\[|: )")
 MAX_ANNOTATIONS = 50
+# Exit code for a compiler killed by the kernel (128 + SIGKILL): the fleet's required checks treat
+# exit > 128 as a runner fault to retry rather than exit 1 (a cached verdict on the PR's inputs).
+KILLED_RC = 137
 LIB_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"})
 # Cargo's own words for a Cargo.lock that no longer matches its manifests under --locked: each spelling
 # scripts/cmux-next/cargo-locks.py knows (cargo changed the sentence, and a missing lock is "create").
@@ -460,6 +463,8 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
 SEED_MARKER = ".cmux-clippy-workspace-seed"
 # cargo-hakari's workspace-hack member (cmux-tui/.config/hakari.toml): the workspace's unified dependency features.
 HACK = "cmux-workspace-hack"
+# crates/acpmux/build.rs `test_shards`: the four in-crate #[cfg(test)] shards of acpmux.
+ACPMUX_TEST_SHARDS = ("hub", "server", "cli", "rest")
 # Written beside the target's seed marker when the clippy step consumes it: the panic ratchet's run after it, in the
 # same job, lints the same resolve (ratchet_scope: `workspace`, or `hack` for the selection plus HACK), and consumes
 # this in turn.
@@ -569,6 +574,61 @@ def run_split(command: list[str], changed: set[str], cwd: Path, repo: Path, text
     return ClippyRun(next((run.rc for run in runs if run.rc), 0), list(dict.fromkeys(files)),
                      next((run.lock for run in runs if run.lock), None), lints,
                      sum(run.compile_errors for run in runs), sum(run.lint_errors for run in runs))
+
+
+def acpmux_lib_test_command(command: list[str], use_hack: bool) -> list[str] | None:
+    """The cargo clippy command for `acpmux (lib test)` alone (`--lib --profile test`), keeping HACK when the
+    original resolve used it so dependencies stay Fresh."""
+    if "--all-targets" not in command:
+        return None
+    if "--workspace" in command:
+        start = command.index("--workspace")
+    elif "-p" in command:
+        start = command.index("-p")
+    else:
+        return None
+    all_targets = command.index("--all-targets")
+    head, tail = command[:start], command[all_targets + 1:]
+    pkgs = ["-p", "acpmux", *(["-p", HACK] if use_hack else [])]
+    return [*head, *pkgs, "--lib", "--profile", "test", *tail]
+
+
+def run_sharded_acpmux_lib_test(command: list[str], prior: ClippyRun, cwd: Path, repo: Path,
+                                hidden: frozenset[str], use_hack: bool) -> tuple[ClippyRun, list[str]] | None:
+    """Retry a SIGKILLed `acpmux (lib test)` one ACPMUX_TEST_SHARD at a time at -j1, merging its diagnostics with
+    PRIOR (the other targets that already finished under --keep-going). Returns None when COMMAND has no sharded form."""
+    shard_cmd = acpmux_lib_test_command(command, use_hack)
+    if shard_cmd is None:
+        return None
+    print(f"cmux-tui-clippy-changed: acpmux (lib test) was killed at -j1 (memory); retrying its lib tests by "
+          f"ACPMUX_TEST_SHARD ({', '.join(ACPMUX_TEST_SHARDS)})", flush=True)
+    shard_text: list[str] = []
+    runs: list[ClippyRun] = []
+    for shard in ACPMUX_TEST_SHARDS:
+        print(f"ACPMUX_TEST_SHARD={shard} {' '.join(shard_cmd)}", flush=True)
+        env = {**os.environ, "ACPMUX_TEST_SHARD": shard, "CARGO_BUILD_JOBS": "1"}
+        part_text: list[str] = []
+        run = run_clippy(warnings_soft(shard_cmd, repo), cwd, repo, part_text, hidden, env=env)
+        shard_text.extend(part_text)
+        runs.append(run)
+        if run.rc and killed_units(part_text):
+            break
+    files = list(dict.fromkeys([*prior.red_files, *(path for run in runs for path in run.red_files)]))
+    lints, seen = [], set()
+    for lint in [*prior.lints, *(lint for run in runs for lint in run.lints)]:
+        key = (lint["code"], lint["file"], lint["line"], lint["column"], lint["message"])
+        if key not in seen:
+            seen.add(key)
+            lints.append(lint)
+    merged = ClippyRun(
+        next((run.rc for run in runs if run.rc), 0),
+        files,
+        prior.lock or next((run.lock for run in runs if run.lock), None),
+        lints,
+        prior.compile_errors + sum(run.compile_errors for run in runs),
+        prior.lint_errors + sum(run.lint_errors for run in runs),
+    )
+    return merged, shard_text
 
 
 def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
@@ -759,6 +819,15 @@ def main(argv: list[str] | None = None) -> int:
     text: list[str] = []
     lint_started = time.monotonic()
     result = run_split(command, touched_members, repo / ROOT, repo, text, hidden)
+    if (result.rc and not result.lock and not result.compile_errors
+            and os.environ.get("CARGO_BUILD_JOBS") == "1"
+            and not os.environ.get("ACPMUX_TEST_SHARD")):
+        killed = killed_units(text)
+        if killed and killed[1:] == ["acpmux (lib test)"]:
+            use_hack = HACK in command or ("--workspace" in command and HACK in workspace.values())
+            recovered = run_sharded_acpmux_lib_test(command, result, repo / ROOT, repo, hidden, use_hack)
+            if recovered is not None:
+                result, text = recovered
     lint_seconds = time.monotonic() - lint_started
     report_lints(result.lints, scope, args.lints_on_changed_lines)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
@@ -773,7 +842,7 @@ def main(argv: list[str] | None = None) -> int:
               f"Rerun the job; the autofix was not tried (it cannot repair a kill)")
         if skipped:
             report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, False)
-        return 1
+        return KILLED_RC
     if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
             and autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
         return 0
@@ -1033,7 +1102,7 @@ class ClippyRun(NamedTuple):
 
 
 def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None = None,
-               hidden: frozenset[str] = frozenset()) -> ClippyRun:
+               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None) -> ClippyRun:
     """Run clippy (`--message-format=json`) with each diagnostic's rendered text and cargo's own lines
     passed to stderr as they come, and sort what it said into lints and compile errors. TEXT, when given,
     collects every raw line (ci-oops fault isolation reads cargo's `could not compile` lines from it).
@@ -1045,7 +1114,7 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
     lock = None
     compile_errors = lint_errors = 0
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, errors="replace")
+                               text=True, errors="replace", env=env)
     assert process.stdout is not None
     for line in process.stdout:
         if text is not None:

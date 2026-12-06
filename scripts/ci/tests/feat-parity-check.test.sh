@@ -11,6 +11,7 @@ TMP=$(mktemp -d); git_fixture_trap_exit 'rm -rf "$TMP"'
 fail() { echo "FAIL: $*"; exit 1; }
 python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"; exit 0; }
 mkdir -p "$TMP/bin"
+ln -s "$(command -v python3)" "$TMP/bin/python3"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
 # rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
@@ -295,16 +296,32 @@ grep -q "^base: $fork$" < <(printf '%s\n' "$out") || fail "a depth-1 HEAD must b
 # so the panic ratchet, which would lint HEAD and the base again, does not run; a green clippy step runs it.
 C="$TMP/clippy"
 mkdir -p "$C/.github/scripts" "$C/ghostty-next" "$C/cmux-tui/crates/cmux-tailnet" "$C/scripts/ci"
+cp "$ROOT/scripts/ci/cargo-mem-jobs.sh" "$C/scripts/ci/cargo-mem-jobs.sh"
 cat >"$C/.github/scripts/cmux-tui-clippy-changed.py" <<PY
 import os, sys
-open("$TMP/calls", "a").write("clippy-changed incremental=" + os.environ.get("CARGO_INCREMENTAL", "unset") + " "
-                              + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n")
+from pathlib import Path
+target = os.environ.get("CARGO_TARGET_DIR", "")
+seed = Path(target) / ".cmux-clippy-workspace-seed" if target else None
+seed_present = int(seed is not None and seed.is_file())
+open("$TMP/calls", "a").write(
+    "clippy-changed incremental=" + os.environ.get("CARGO_INCREMENTAL", "unset")
+    + " jobs=" + os.environ.get("CARGO_BUILD_JOBS", "unset")
+    + " wrapper=" + os.environ.get("RUSTC_WRAPPER", "unset")
+    + f" seed={seed_present} "
+    + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n"
+)
+if os.environ.get("CLIPPY_KILLED_FIRST") == "1" and "--panic-ratchet" not in sys.argv and os.environ.get("CARGO_BUILD_JOBS") != "1":
+    print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test)")
+    sys.exit(137)
+if os.environ.get("CLIPPY_KILLED_ALWAYS") == "1" and "--panic-ratchet" not in sys.argv:
+    print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test)")
+    sys.exit(137)
 sys.exit(int(os.environ.get("CLIPPY_RED", "0")) if "--panic-ratchet" not in sys.argv else 0)
 PY
 printf 'import sys\nsys.exit(0)\n' >"$C/.github/scripts/test_cmux_tui_clippy_changed.py"
 : >"$C/.github/scripts/cmux-tui-fmt-changed.py"
 printf 'import sys\nsys.exit(1)\n' >"$C/scripts/ci/cargo_test_verdict.py"
-printf '#!/bin/bash\necho "clippy-base-seed $*" >> "%s/calls"\n' "$TMP" >"$C/scripts/ci/clippy-base-seed.sh"
+printf '#!/bin/bash\necho "clippy-base-seed $*" >> "%s/calls"\n[[ "$1" != restore ]] || { mkdir -p "$2"; echo inputs > "$2/.cmux-clippy-workspace-seed"; }\n' "$TMP" >"$C/scripts/ci/clippy-base-seed.sh"
 : >"$C/ghostty-next/build.zig"
 echo 1.24.0 >"$C/cmux-tui/crates/cmux-tailnet/go-version"
 git_fixture_init "$C" && git -C "$C" add -A && git -C "$C" -c user.email=t@t -c user.name=t commit -qm base
@@ -336,6 +353,34 @@ grep -q '^Rust panic ratchet on changed cmux-tui packages *pass' < <(printf '%s\
 [[ "$(grep -n -m1 -e '^clippy-base-seed restore' -e '^clippy-changed' "$TMP/calls" | cut -d: -f2 | cut -c1-17)" == 'clippy-base-seed ' ]] || fail "clippy-base-seed must run before clippy: $(calls)"
 # Not incremental: sccache cannot cache an incremental unit, so each workspace crate would be checked from nothing.
 [[ "$(grep -c '^clippy-changed incremental=0 ' "$TMP/calls")" == 2 ]] || fail "clippy and the ratchet must run with CARGO_INCREMENTAL=0: $(calls)"
+# Memory-capped slot (24 GiB cgroup on a 96-thread host): cap CARGO_BUILD_JOBS at 10 GiB/job (-j2) without
+# changing RUSTC_WRAPPER (so the clippy base seed stays Fresh), and retry remaining units at -j1 after a SIGKILL
+# while keeping .cmux-clippy-workspace-seed alive for the retry and removing it afterward.
+mkdir -p "$TMP/cg/slot" "$TMP/membin"
+printf '#!/bin/sh\necho 96\n' >"$TMP/membin/getconf"; chmod +x "$TMP/membin/getconf"
+echo "0::/slot" >"$TMP/proc-cgroup"
+echo max >"$TMP/cg/memory.max"
+echo $((24 * 1073741824)) >"$TMP/cg/slot/memory.max"
+echo "MemTotal:       $((256 * 1048576)) kB" >"$TMP/meminfo"
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
+  CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
+  CLIPPY_KILLED_FIRST=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "clippy-changed SIGKILL retry failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 --repo --base$' "$TMP/calls" || fail "first clippy-changed pass did not cap jobs at 2 (10 GiB/job) or keep seed: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=1 --repo --base$' "$TMP/calls" || fail "killed clippy-changed pass did not retry at -j1 with seed: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet did not run after -j1 recovery with seed marker cleaned: $(calls)"
+# Still killed at -j1: preserve exit 137 (runner fault, retried) instead of exit 1 (cached verdict).
+: >"$TMP/calls"
+status=0; out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
+  CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
+  CLIPPY_KILLED_ALWAYS=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || status=$?
+[[ "$status" == 137 ]] || fail "clippy-changed still killed at -j1 must exit 137, got $status: $out"
+# compile-rust also caps its first pass at 10 GiB/job on a memory-capped slot.
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
+  CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
+  /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust capped pass failed: $out"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 --repo --base --lints-on-changed-lines$' "$TMP/calls" || fail "compile-rust did not cap jobs at 2 (10 GiB/job): $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
