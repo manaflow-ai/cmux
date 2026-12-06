@@ -2473,8 +2473,10 @@ jobs:
           path: ${{ steps.compiler-cache.outputs.dir }}
           key: ${{ steps.compiler-cache.outputs.key }}
 
+      # Saved from feat-cmux-next pushes only: its readers (ci-web.yml, cmux-next-base-autofix.yml) run on
+      # the base, and this run's Mac jobs get the bundles by artifact, so a pull request's entry went unread.
       - name: Cache the web bundles under this source key
-        if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: web-bundles-out
