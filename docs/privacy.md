@@ -10,6 +10,12 @@ Crash and error reports go to the crash reporting host below, only while anonymo
 you turn it on (Settings > Privacy and Security > Send Crash Reports and Analytics, `app.sendAnonymousTelemetry`;
 the page asks before it turns it on), and the `DisableTelemetry` managed policy keeps it off for everyone on a
 managed Mac. A fresh install starts no crash reporter and no analytics (`FreshInstallSendsNothingTests`).
+One exception, for the people who build cmux: a NIGHTLY build on a Mac whose signed-in account is in the cmux team
+starts the crash reporter until that person makes a choice in the setting (`TeamNightlyCrashReportsTests`). It sends
+crash reports and the reports the crash reporter carries (app hangs, lag spikes, memory pressure, browser failures,
+hourly stall counts), named with the member's name, and no analytics. The setting shows On there, and turning it Off
+stops it at the next launch (`TeamNightlyTelemetryRowTests`); the person's own On or Off is kept in the settings file
+and wins at every later launch. Signing out or leaving the team stops it at the next launch.
 Team usage sharing (`diagnostics.usageSharing`) is off until your team's admin enables it, you have seen its notice and
 acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
 
@@ -201,6 +207,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `gateway.ai.cloudflare.com` | connects | the Cloudflare AI Gateway at the account and gateway you name, when you add it in Settings > Models | your prompts, the files and output the agent sends, and your Cloudflare AI Gateway key; the key alone when Settings reads its model list | when you add Cloudflare AI Gateway in Settings > Models, or an agent uses your Cloudflare AI Gateway key | remove the Cloudflare AI Gateway key in Settings > Models |
 | `generativelanguage.googleapis.com` | connects | the Google AI API, when you give an agent a Google AI API key | your prompts, the files and output the agent sends, and your Google AI key | when an agent uses your Google AI key or sign-in | remove the Google AI key or sign-in |
 | `geocoding-api.open-meteo.com` | connects | the clock and weather widget's city search, only when you install it (a customize template) | the city name you search | when you search a city in the clock and weather widget | remove the widget (a customize template you installed) |
+| `github-production-user-asset-6210df.s3.amazonaws.com` | connects | a video or file attached to a GitHub issue or pull request (github.com/user-attachments), which github.com redirects to this storage host with a short-lived signed address; shown when a reply links it | a download request for the file (your IP address and the file's signed address; no GitHub account data) | when a chat reply you open links a GitHub attachment (a video loads with no click, other files after a click; never when agentPane.images.remote is never) | set agentPane.images.remote to never |
 | `github.com` | connects | git, the GitHub CLI and the GitHub API for repos, PRs and Cloud machines; release media | your GitHub token and the repo, PR and file requests you or an agent make | when you or an agent use git, gh or the app's GitHub views | sign out of GitHub (`gh auth logout`) |
 | `gitlab.com` | connects | repositories you add from GitLab | your git requests and credentials for that repository | when you add or sync a GitLab repository | don't add GitLab repositories |
 | `herdr.dev` | connects | the agent-detection catalog, read by the daemon | a plain download request, no account data | when the daemon refreshes its catalog | no setting yet |

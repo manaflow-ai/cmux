@@ -8,7 +8,7 @@ use cmux_projection::s3::{Bucket, Config, Keys, Pushed, Store};
 use std::time::{Duration, Instant};
 
 fn install() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     capture::install().unwrap();
 }
 

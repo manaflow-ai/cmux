@@ -1165,7 +1165,7 @@ fn run_in_process(plan: Vec<String>, scope: Scope, env: &dyn Fn(&str) -> Option<
 /// provider of its own (cmux-vm's default-tls feature is off here): install
 /// ring, as the other HTTPS verbs do.
 pub(super) fn client_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tokio::runtime::Builder::new_multi_thread().enable_all().build()
 }
 

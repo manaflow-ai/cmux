@@ -3,6 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDesign
 import Foundation
 import Testing
 
@@ -45,7 +46,9 @@ struct PasswordManagerRouteTests {
     /// run again (the app's `NSApp.sendEvent` by default; a test whose window is never key passes its window's).
     /// `environment` is the app's launch environment (empty by default; a test of a first-run page turns onboarding on).
     /// `memoryPressureSource`: one the test drives (normal unless it sets a level), never the kernel's (`AppServices.init`).
-    static func withApp(home: String = NSHomeDirectory(), environment: [String: String] = [:],
+    /// `launchReveal`: the app's launch readiness and its page gate (the process's own by default); a test that holds the
+    /// gate gives its own, so no other test in the process waits on it.
+    static func withApp(home: String = NSHomeDirectory(), environment: [String: String] = [:], launchReveal: LaunchReveal = .shared,
                         agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource = ManualMemoryPressureSource(),
                         heldKeyReplay: @escaping HeldKeyReplay = { event, _, _ in NSApp?.sendEvent(event) },
                         _ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
@@ -59,7 +62,7 @@ struct PasswordManagerRouteTests {
             environment: { ["HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh", "TERM": "xterm-256color"] })
         let owner = AppTestDaemonOwner(launcher)
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current(environment), agentPaneEnvironment: agentPaneEnvironment,
+        let services = AppServices(environment: AppEnvironment.current(environment), launchReveal: launchReveal, agentPaneEnvironment: agentPaneEnvironment,
                                    memoryPressureSource: memoryPressureSource, heldKeyReplay: heldKeyReplay)
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false

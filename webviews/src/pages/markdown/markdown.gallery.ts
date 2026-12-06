@@ -65,6 +65,19 @@ tags: [release, notes]
 - **Fixed** a crash when a tab closed during a drag.
 `;
 
+// A skill file (Lawrence, 2026-12-04): the name row in bold, a long description that wraps, a
+// boolean in mono (frontmatter.ts).
+const SKILL = `---
+name: agent-harnesses
+description: Choose the model, effort and approval mode for each coding agent (Claude Code, Codex, Antigravity, OpenCode, Cursor's CLI, pi and others) the way the person chose them, without hard-coded model ids or stale flags. Use before starting an agent chat or terminal agent, when the person names a model or a permission mode, and when an agent refuses a flag or a model.
+cmux-managed: true
+---
+
+# Agent harnesses
+
+Each coding agent takes its model, effort and approval mode in its own way. Read the person's choice first.
+`;
+
 // A plan with front matter and a heading outline (frontmatter.ts, OutlineRail.tsx): the metadata
 // table at the top, the dash rail at the left (test/markdown-outline.test.ts).
 const PLAN = `---
@@ -432,8 +445,13 @@ export default markdownPageEntry({
       path: "/Users/you/src/atlas-web/RELEASE.md",
       text: FRONTMATTER,
     },
+    "frontmatter-skill": {
+      note: "A skill file's front matter as a key and value table: the name row in bold, the long description wrapping, the boolean in mono.",
+      path: "/Users/you/.claude/skills/agent-harnesses/SKILL.md",
+      text: SKILL,
+    },
     "frontmatter-outline": {
-      note: "Front matter as a key and value table, and the outline rail at the left: a dash per heading, the current section darker.",
+      note: "Front matter as a key and value table (title row first, lists as chips), and the outline rail at the left: a dash per heading, the current section darker.",
       path: PLAN_PATH,
       text: PLAN,
     },

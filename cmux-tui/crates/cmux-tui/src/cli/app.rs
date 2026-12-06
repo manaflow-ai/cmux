@@ -55,6 +55,9 @@ mod open;
 mod open_link;
 mod options;
 mod page;
+mod page_lease;
+mod refusals;
+use refusals::{chief_action_refusal, command_refusal};
 mod passkey;
 mod perf_doctor;
 mod phone;
@@ -66,6 +69,7 @@ mod run;
 mod settings;
 mod skew;
 mod space;
+pub(in crate::cli) mod timed_run;
 mod try_cmd;
 mod version;
 pub(super) mod wait;
@@ -866,11 +870,10 @@ pub(super) fn run_action(
     if !arguments.is_empty() {
         params.insert("args".into(), Value::Object(arguments));
     }
-    let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
     Ok(AppCommand::Call {
         method: "action.run",
+        timeout: Some(timed_run::run_timeout(action, &params)),
         params: Value::Object(params),
-        timeout: Some(if wait { waiting_run_timeout(action) } else { READ_TIMEOUT }),
         pick: None,
     })
 }
@@ -1121,23 +1124,6 @@ fn typed(code: &str, message: String, socket: Option<&AppSocket>) -> Value {
     json!({ "code": code, "message": message, "details": details, "retryable": false })
 }
 
-/// Chief writes (cx-ebm.60.9 layer 1): refused for agents pre-connect.
-fn chief_action_refusal(method: &str, params: &Value) -> Option<Value> {
-    if method != "action.run" {
-        return None;
-    }
-    let action = params.get("action").and_then(Value::as_str)?;
-    super::chief::registry::agent_app_action_refusal(action)
-}
-
-/// [`chief_action_refusal`] of a command that calls one action.
-fn command_refusal(command: &AppCommand) -> Option<Value> {
-    match command {
-        AppCommand::Call { method, params, .. } => chief_action_refusal(method, params),
-        _ => None,
-    }
-}
-
 fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ran {
     let (method, mut params, timeout, pick, screenshot_out) = match command {
         AppCommand::Call { method, params, timeout, pick } => (method, params, timeout, pick, None),
@@ -1229,6 +1215,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     };
     if let Some(refusal) = chief_action_refusal(method, &params) {
         return Ran::Done(super::wire::print_operation_error(&refusal, global.output));
+    }
+    if let Some(refusal) = refusals::lease_refusal(stream, method, &params) {
+        return Ran::Done(super::wire::print_local_error(&refusal, global.output, 1));
     }
     let cli_name = params.get("cli") == Some(&Value::Bool(true));
     // Keyed so a retry isn't a second run.

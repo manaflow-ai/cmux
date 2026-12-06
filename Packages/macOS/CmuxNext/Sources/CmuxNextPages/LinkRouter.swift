@@ -57,7 +57,7 @@ public final class LinkRouter {
     /// recorded instead of opened. Every open is recorded either way (``recorded``).
     public let recordsExternalOpens = ProcessInfo.processInfo.environment["CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS"] == "1"
     /// Where links went, oldest first: `browser:<url>` (`browser-background:` for a background
-    /// tab, `browser-program:` for a terminal program's link shown without the focus), `system:<url>`, `app:<app name>:<path>`, `default:<path>` (its default app), `finder:<path>`, `file:<path>` (a cmux file page).
+    /// tab, `browser-program:` for a terminal program's link shown without the focus), `system:<url>`, `app:<app name>:<path>`, `default:<path>` (its default app), `finder:<path>`, `file:<path>` (a cmux file page), `cmux:<url>` (a link the app opened itself, ``appLink``).
     public var recorded: [String] = []
     #endif
 
@@ -109,7 +109,7 @@ public final class LinkRouter {
 
     /// `program`: a terminal program asked for the link (``openTerminalLink``), so a background tab still shows (``openProgramLink``).
     private func open(_ url: URL, otherTarget: Bool, explicit: Bool, background: Bool, source: String?, program: Bool) -> LinkRouting.Target? {
-        if appLink(url, Click(otherTarget: otherTarget, explicit: explicit, background: background, source: source)) { return nil }
+        if openApp(url, Click(otherTarget: otherTarget, explicit: explicit, background: background, source: source)) { return nil }
         let target = target(for: url, otherTarget: otherTarget, explicit: explicit)
         open(url, in: target, background: background, source: source, program: program)
         return target
@@ -193,6 +193,13 @@ public final class LinkRouter {
     public func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Opens a cmux app link in the app (``appLink``), recording `cmux:<url>` (DEBUG); false when it is no app link.
+    public func openApp(_ url: URL, _ click: Click = Click()) -> Bool {
+        guard appLink(url, click) else { return false }
+        record("cmux:" + url.absoluteString)
+        return true
     }
 
     /// Records `entry` (DEBUG); true when the open must not happen (a recording run).

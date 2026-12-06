@@ -94,7 +94,9 @@ extension TerminalFindController {
         selected = index
         revealPending = false
         let match = matches[index]
-        if target?.revealHistoryMatch(match, columns: columns) != true {
+        if target?.revealHistoryMatch(match, columns: columns) == true {
+            historySelectionShown = true
+        } else {
             target?.setSearchNeedle(match.text)
             target?.navigateSearch(.next)
         }

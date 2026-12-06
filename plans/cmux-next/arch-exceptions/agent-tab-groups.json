@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-05",
+  "row": "app_lines",
+  "allow": 41,
+  "why": "CMUX-2251 agent tab groups: the logic (owner, per-agent lock, join or create, the opener's group, the group name from the agent's chat or terminal, symbol, strings) and its ledger live in CmuxNextDaemonService (AgentTabGroups beside TabGroupWrites; AgentTabGroupLedger in TabAgentMarks). The App keeps only what needs App types: one hook each in TabLifecycle.newBrowser, TabLifecycle.newTerminal and AppBrowserHost's placed-child callback, and in NewTabSlot.swift the pane's NewTabSlot turn (AppServices, PaneController) and the setting read. TabLifecycle's close and rename moved to TabCloseGuard.swift (the god-file split that keeps TabLifecycle under its ceiling). CMUX-2253 Measure: its runtime, messages and guides live in CmuxNextBrowser (BrowserMeasureScript, BrowserMeasure) and its Copy for Agent is a design mode pick in the page, so the App keeps one stored BrowserMeasure and one call in BrowserDesignModeController.receive (4 lines).",
+  "author": "claude session for lawrencecchen (agent tab groups)",
+  "owner": "lawrencecchen (moves the glue with TabLifecycle when the Handlers row of the destination map moves)",
+  "receipt": "Review (independent read-only code-review subagents, not the author: four passes over 5de87e0..68296e3, every finding fixed or answered on PR #75041; the last pass found none): SHIP at 68296e38db6b988ae0a7c7774dd5ff6b17531120",
+  "expiry": "2027-03-05"
+}

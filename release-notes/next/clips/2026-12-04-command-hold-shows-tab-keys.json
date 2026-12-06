@@ -1,0 +1,16 @@
+{
+  "caption": "Hold ⌘: the tabs show their ⌃1…9 keys beside the sidebar's ⌘1…9.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A workspace of its own", "cmux": ["workspace", "new", "--name", "Tabs"]},
+    {"title": "Show it", "cmux": ["workspace", "name:Tabs", "focus"], "wait": 1.5},
+    {"title": "Tab 2: a page", "cmux": ["tab", "new-browser", "--url", "https://example.com"], "wait": 3},
+    {"title": "Tab 3: another page", "cmux": ["tab", "new-browser", "--url", "https://www.iana.org/domains/reserved"], "wait": 3},
+    {"title": "Hold ⌘", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "cmd", "force": true}}, "wait": 1.5, "clip": true},
+    {"title": "Let go", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "release", "force": true}}, "wait": 1, "clip": true},
+    {"title": "Hold ⌘ again", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "cmd", "force": true}}, "wait": 1.5, "clip": true},
+    {"title": "End", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "release", "force": true}}, "wait": 0.3}
+  ],
+  "crop": [0, 0, 0.62, 0.42]
+}

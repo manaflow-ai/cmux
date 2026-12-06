@@ -192,7 +192,7 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
         return Verdict::Unreachable("no check for this provider".into());
     };
     let base = base.trim_end_matches('/');
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = match crate::happy_dial::http_client()
         .timeout(timeout)
         // timeout: connecting to a model provider to check a pasted key; the whole check keeps CHECK_TIMEOUT

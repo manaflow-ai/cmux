@@ -110,9 +110,9 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         sidebar.container.sidebarView.onSearch = { [weak registry = services.registry] _ in
             _ = registry?.perform("commandPalette", invocation: ActionInvocation(origin: .user))
         }
-        sidebar.container.sidebarView.followSearchShortcut { [registry = services.registry] in
-            registry.shortcutDisplay(for: "commandPalette")
-        }
+        // The titlebar's + is the person's New Workspace (`newTab`, Cmd-N; SidebarBridge+Intents) and Search is the
+        // Command Palette: each tooltip ends in that action's key as bound now.
+        sidebar.container.sidebarView.setChromeActions(newWorkspace: "newTab", search: "commandPalette")
         DebugTimings.markLaunch("window.sidebar_made"); root = WindowRootView(sidebar: sidebar.container, activeLook: services.activeLook) // startup-tti sub-marks
         services.wallpaperBadge.add(root.backdropView) // a live wallpaper's badge shows the signed-in account
         // The static toggle runs the same action as the shortcut, palette and menu (R68).
@@ -120,8 +120,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             _ = registry?.perform("toggleSidebar", invocation: ActionInvocation(origin: .user))
         }
         let registry = services.registry
-        root.toolbarBand.followToggleDescription(title: { registry.descriptor(for: "toggleSidebar")?.title ?? "" },
-                                                 shortcut: { registry.shortcutDisplay(for: "toggleSidebar") })
+        root.toolbarBand.followToggleDescription(title: { registry.descriptor(for: "toggleSidebar")?.title ?? "" })
         root.toolbarBand.appButtons = services.apps.client.toolbarButtons(in: root.toolbarBand, reveal: root.titlebarReveal, registry: services.registry)
         DebugTimings.markLaunch("window.root_made"); let window = ShellWindow(
             contentRect: frame ?? NSRect(origin: .zero, size: Self.defaultSize),

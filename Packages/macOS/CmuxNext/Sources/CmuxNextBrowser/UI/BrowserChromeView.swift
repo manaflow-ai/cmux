@@ -420,7 +420,7 @@ public final class BrowserChromeView: NSView {
     /// Permission prompts in the bar; JavaScript dialogs as cmux dialogs on this tab.
     /// A verification code offer shows under its code field instead (`VerificationSuggestionController`).
     func renderPrompt() {
-        let first = tab.pendingPrompts.first
+        let first = BrowserPrompt.shown(in: tab.pendingPrompts)
         let suggested: Bool
         if case .verificationOffer = first?.kind { suggested = verificationSuggestions.render(first) } else {
             suggested = verificationSuggestionsIfMade?.render(nil) ?? false

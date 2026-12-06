@@ -385,6 +385,30 @@ struct InstantCreateIntentTests {
         #expect(store.mirrorViolations.isEmpty)
     }
 
+    /// Columns that end short of the window are shown filling it (`ColumnStripGeometry.frames`): New Column keeps the
+    /// last one at that width, so no column changes width on screen (R3b), as the daemon does (`fill_strip_before_insert`).
+    @Test func newColumnKeepsAShortStripsLastColumnAtTheWidthItShows() throws {
+        let store = DaemonStore()
+        let other = PaneID(rawValue: 5)
+        var tree = Self.base
+        tree.screens[0].layout = .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(Self.pane), b: .leaf(other))
+        tree.screens[0].panes.append(PaneSnapshot(id: other, tabs: [TabSnapshot(surface: SurfaceID(rawValue: 6))]))
+        tree.screens[0].columns = [ColumnSnapshot(id: ColumnID(rawValue: 1), width: 0.5, layout: .leaf(Self.pane)),
+                                   ColumnSnapshot(id: ColumnID(rawValue: 2), width: 0.25, layout: .leaf(other))]
+        store.apply(snapshot: DaemonTree(workspaceRevision: 1, workspaces: [tree]))
+        let provisional = ProvisionalPane(columnWidth: 0.4)
+        let transaction = ClientTransactionID.generate()
+        store.intend(.splitPane(pane: Self.pane, direction: .right, ratio: 0.5, provisional: provisional), transaction: transaction)
+        let screen = try #require(store.workspace(id: Self.baseKey.rawValue)?.screens.first)
+        #expect(screen.columns.map(\.layout.paneIDs) == [[Self.pane], [provisional.handle], [other]])
+        #expect(screen.columns.map(\.width) == [0.5, 0.4, 0.5])
+        // A refusal gives the stored widths back exactly.
+        store.rejectIntent(transaction)
+        let after = try #require(store.workspace(id: Self.baseKey.rawValue)?.screens.first)
+        #expect(after.columns.map(\.width) == [0.5, 0.25])
+        #expect(store.mirrorViolations.isEmpty)
+    }
+
     // MARK: New Row
 
     /// New Row (`new-row` with client-minted ids, `row-client-keys-v1`): in the intent's turn a

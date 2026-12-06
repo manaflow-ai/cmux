@@ -2206,6 +2206,8 @@ struct TunnelSpec<'a> {
     socket: UdpSocket,
     private_key: Zeroizing<[u8; 32]>,
     peer_key: [u8; 32],
+    /// The ML-KEM-1024 preshared key (dial/wireguard_pq.rs); None with an older peer.
+    preshared_key: Option<Zeroizing<[u8; 32]>>,
     own_ip: Ipv4Addr,
     peer_ip: Ipv4Addr,
     peer_endpoints: &'a [String],
@@ -2291,7 +2293,7 @@ fn start_tunnel(
         addresses: vec![InterfaceAddress { address: IpAddr::V4(spec.own_ip), prefix: 32 }],
         mtu: MTU,
         peer_public_key: spec.peer_key,
-        preshared_key: None,
+        preshared_key: spec.preshared_key,
         allowed_ips: vec![host(spec.peer_ip)],
         endpoint: None,
         // Align Keepalives (phone only): the link pings on every 10 s beat
@@ -2400,6 +2402,7 @@ impl Dialer for WireGuardDialer {
             }
             options.timeline.mark("endpoints_gathered");
             let (private_key, public_key) = keypair();
+            let pq_offer = if options.wg_pq { Some(super::wireguard_pq::offer()?) } else { None };
             let own_endpoints = endpoints.clone();
             signaling
                 .send_signal(
@@ -2414,6 +2417,7 @@ impl Dialer for WireGuardDialer {
                         relayed_tls,
                         version: WG_VERSION,
                         relay: relay_offer,
+                        pq_key: pq_offer.as_ref().map(|offer| offer.public.clone()),
                     },
                 )
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
@@ -2423,7 +2427,16 @@ impl Dialer for WireGuardDialer {
             let webrtc_media_agreed;
             // This side's relay ticket comes stamped on the Mac's answer (`relayTicket`).
             let relay_ticket;
-            let (peer_key, peer_endpoints, peer_ip, peer_relayed, peer_relayed_tls, peer_version, peer_relay) = loop {
+            let (
+                peer_key,
+                peer_endpoints,
+                peer_ip,
+                peer_relayed,
+                peer_relayed_tls,
+                peer_version,
+                peer_relay,
+                pq_ciphertext,
+            ) = loop {
                 match events.next().await? {
                     SessionEvent::Signal(envelope) => match envelope.payload {
                         SignalPayload::WgResp {
@@ -2435,6 +2448,7 @@ impl Dialer for WireGuardDialer {
                             relayed_tls,
                             version,
                             relay,
+                            pq_ciphertext,
                         } => {
                             options.timeline.mark("wg_resp_received");
                             let ip: Ipv4Addr = overlay_ip
@@ -2453,6 +2467,7 @@ impl Dialer for WireGuardDialer {
                                 relayed_tls,
                                 version,
                                 relay,
+                                pq_ciphertext,
                             );
                         }
                         SignalPayload::Bye { reason } => return Err(DialError::Bye(reason)),
@@ -2475,12 +2490,28 @@ impl Dialer for WireGuardDialer {
                 return Err(options.diagnosis.blocked());
             }
             let tunnel_keys = super::TunnelKeys { dialer: b64(&public_key), answerer: b64(&peer_key) };
+            // An older Mac sends no ciphertext: the tunnel stays classical, as before.
+            options.timeline.mark(if pq_ciphertext.is_some() { "wg_pq" } else { "wg_classical" });
+            if pq_ciphertext.is_none() {
+                tracing::info!(peer = mac, "WireGuard tunnel without ML-KEM: the Mac sent no pqCiphertext");
+            }
+            let preshared_key = match (pq_offer, pq_ciphertext) {
+                (Some(offer), Some(ciphertext)) => Some(offer.finish(
+                    &ciphertext,
+                    &super::wireguard_pq::Binding { session_id, dialer: &public_key, answerer: &peer_key },
+                )?),
+                (None, Some(_)) => {
+                    return Err(DialError::Unexpected("pqCiphertext without a pqKey".into()));
+                }
+                (_, None) => None,
+            };
             let spec = TunnelSpec {
                 session_id,
                 peer_device: mac,
                 socket,
                 private_key,
                 peer_key,
+                preshared_key,
                 own_ip: DIALER_OVERLAY,
                 peer_ip,
                 peer_endpoints: &peer_endpoints,
@@ -2584,6 +2615,7 @@ impl Dialer for WireGuardDialer {
                 relayed_tls: peer_relayed_tls,
                 version: peer_version,
                 relay: peer_relay,
+                pq_key,
             } = first.payload
             else {
                 return Err(DialError::Unexpected("expected wg-init".into()));
@@ -2633,12 +2665,32 @@ impl Dialer for WireGuardDialer {
             endpoints.extend(own_relayed.iter().cloned());
             let (private_key, own_public) = keypair();
             let tunnel_keys = super::TunnelKeys { dialer: b64(&peer_key), answerer: b64(&own_public) };
+            // A phone that offered an ML-KEM-1024 key gets a post-quantum tunnel; an older one does not.
+            // A build from before the exchange (``DialOptions::wg_pq`` off) ignores the phone's key.
+            let pq_key = pq_key.filter(|_| options.wg_pq);
+            options.timeline.mark(if pq_key.is_some() { "wg_pq" } else { "wg_classical" });
+            if pq_key.is_none() {
+                tracing::info!(peer = %first.from, "WireGuard tunnel without ML-KEM: the phone sent no pqKey");
+            }
+            let (pq_ciphertext, preshared_key) = match &pq_key {
+                Some(pq_key) => {
+                    let binding = super::wireguard_pq::Binding {
+                        session_id: &first.session_id,
+                        dialer: &peer_key,
+                        answerer: &own_public,
+                    };
+                    let (ciphertext, key) = super::wireguard_pq::answer(pq_key, &binding)?;
+                    (Some(ciphertext), Some(key))
+                }
+                None => (None, None),
+            };
             let spec = TunnelSpec {
                 session_id: &first.session_id,
                 peer_device: &first.from,
                 socket,
                 private_key,
                 peer_key,
+                preshared_key,
                 own_ip,
                 peer_ip,
                 peer_endpoints: &peer_endpoints,
@@ -2702,6 +2754,7 @@ impl Dialer for WireGuardDialer {
                         relayed_tls: own_relayed_tls,
                         version: WG_VERSION,
                         relay: relay_offer,
+                        pq_ciphertext,
                     },
                 )
                 .map_err(|e| DialError::Signaling(e.to_string()))?;

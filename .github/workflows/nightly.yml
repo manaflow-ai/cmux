@@ -208,6 +208,8 @@ jobs:
       vm_host_3: ${{ steps.census.outputs.vm_host_3 }}
       vm_host_4: ${{ steps.census.outputs.vm_host_4 }}
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
+      vm_host_6: ${{ steps.census.outputs.vm_host_6 }}
+      vm_host_7: ${{ steps.census.outputs.vm_host_7 }}
     if: &nightly-decision inputs.verify_xcode_27_2 || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
     runs-on: &nightly-control-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 3 }}
@@ -4713,7 +4715,7 @@ jobs:
         include: ${{ fromJSON(needs.runner-preflight.outputs.vm_route) }}
     # The leg's pool label, routed by runner-preflight (vm_routes), read as that job's output so the fallback check
     # settles it (VM_LEGS_MAX legs).
-    runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
+    runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 || matrix.i == 6 && needs.runner-preflight.outputs.vm_host_6 || matrix.i == 7 && needs.runner-preflight.outputs.vm_host_7 }}
     timeout-minutes: 380
     permissions:
       contents: read
@@ -4792,6 +4794,8 @@ jobs:
       host_3: ${{ steps.route.outputs.host_3 }}
       host_4: ${{ steps.route.outputs.host_4 }}
       host_5: ${{ steps.route.outputs.host_5 }}
+      host_6: ${{ steps.route.outputs.host_6 }}
+      host_7: ${{ steps.route.outputs.host_7 }}
     steps:
       - *github-token-for-git
       - &macos-matrix-decisions
@@ -4827,7 +4831,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.macos-matrix-retry-route.outputs.retry) }}
-    runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 }}
+    runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 || matrix.i == 6 && needs.macos-matrix-retry-route.outputs.host_6 || matrix.i == 7 && needs.macos-matrix-retry-route.outputs.host_7 }}
     timeout-minutes: 380
     permissions:
       contents: read
@@ -4858,6 +4862,9 @@ jobs:
       - name: macOS matrix passed
         if: steps.matrix.outputs.verdict == 'pass'
         run: echo "every supported macOS passed"
+      - name: macOS matrix could not run
+        if: failure() && steps.matrix.outputs.verdict == 'cannot-run'
+        run: echo "gate skipped, infra"
 
   publish-nightly:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-publish-nightly-comments.md
@@ -4896,7 +4903,7 @@ jobs:
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-5.md
-    if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && (needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
+    if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && (needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || needs.macos-matrix-nightly.outputs.verdict == 'cannot-run' || !vars.MACOS_MATRIX_BLOCKS)"
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-3.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-trusted-next-signing' }}
     timeout-minutes: ${{ 180 }}
@@ -4952,7 +4959,7 @@ jobs:
           REPUBLISHED_SOURCE_ARCHIVE: ${{ needs.republish-nightly-next.outputs.source_archive }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-select-build.sh
       - name: Refuse a build the macOS matrix did not check
-        if: needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.republish-nightly-next.result != 'success'
+        if: needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.republish-nightly-next.result != 'success' && vars.MACOS_MATRIX_BLOCKS && needs.macos-matrix-nightly.outputs.verdict == 'pass'
         env:
           CHECKED: ${{ needs.macos-matrix-nightly.outputs.checked }}
           SOURCE: ${{ steps.source.outputs.source }}

@@ -366,7 +366,7 @@ struct TerminalSurfaceCommitSizeTests {
         func press(_ direction: LayoutDirection) async -> (moved: Bool, turnMs: Double?) {
             let frame = root.context.hosts["p2"]?.frame
             let pressed = ContinuousClock.now
-            let moved = PaneResize.press("p2", direction, model: model, view: root)
+            let moved = PaneResize.press(direction == .right ? "p1" : "p2", direction, model: model, view: root) // one edge: the pane with the divider on the arrow's side
             let committed = await withCheckedContinuation { (done: CheckedContinuation<ContinuousClock.Instant?, Never>) in
                 CommitBoundary().after { outcome in done.resume(returning: outcome == .committed ? .now : nil) }
             }

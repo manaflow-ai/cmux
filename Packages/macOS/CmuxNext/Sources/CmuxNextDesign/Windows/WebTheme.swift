@@ -238,7 +238,9 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // The menu and popover look a theme file sets (`appearance.menu.*`, `appearance.popover.*`) as the
             // pages' look tokens (`--menu-*`, webviews/src/ui/README.md "Menu tokens a look sets", and
             // `--popover-*`): only the keys that are set, so an unset one leaves each page's own value.
-            .merging(DesignSettings.shared.menuLook.webVariables) { own, _ in own }
+            .merging(DesignSettings.shared.effectiveMenuLook.webVariables) { own, _ in own }
+            // The debug menu style's own page tokens (hover ink and fill, type size, icons, material fill).
+            .merging(DesignSettings.shared.menuStyle.spec.webVariables) { own, _ in own }
             // Wallpaper lighting (glass.css WALLPAPER LIGHTING): the key window's light, empty while off.
             .merging(BackdropImageStore.shared.light.cssVariables) { own, _ in own }
         colorScheme = tokens.isDark ? "dark" : "light"
@@ -591,7 +593,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     @MainActor
     public static var pushInputs: [String] {
         let design = DesignSettings.shared
-        return [Borders.current.mode.rawValue, design.fontSmoothing.rawValue, design.appFont ?? "", "\(design.liquidGlass)", "\(design.previousGlass)", "\(design.menuLook)", "\(ChromeTunables.dividerStrength.value)", design.effectiveTitleAreaTone.rawValue,
+        return [Borders.current.mode.rawValue, design.fontSmoothing.rawValue, design.appFont ?? "", "\(design.liquidGlass)", "\(design.previousGlass)", "\(design.menuLook)", design.menuStyle.rawValue, "\(ChromeTunables.dividerStrength.value)", design.effectiveTitleAreaTone.rawValue,
                 "\(design.titleAreaContrast)", "\(Metrics.mainPaneChromeShade(isDark: false))", "\(Metrics.mainPaneChromeShade(isDark: true))"]
     }
 

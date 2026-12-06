@@ -205,6 +205,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import locale
 import os
 import platform
 import re
@@ -1401,6 +1402,25 @@ def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str]
     return process.returncode, out + err
 
 
+def run_through_files(args: list[str], data: bytes | str, *, text: bool = False, **kwargs) -> subprocess.CompletedProcess:
+    """subprocess.run(ARGS, input=DATA, capture_output=True, text=TEXT, **KWARGS) with DATA, stdout and stderr in
+    temporary files, never pipes. On a developer machine under heavy load a new pipe can hold only 512 bytes:
+    subprocess.run then blocks for good in its write of DATA while the child blocks in its write of output that
+    nobody reads yet, and a `timeout` in KWARGS never fires. A file never fills, so no write blocks, and the timeout
+    holds. TEXT encodes DATA and decodes the output the way subprocess.run's text mode does."""
+    encoding = locale.getpreferredencoding(False)
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        stdin.write(data.encode(encoding) if text else data)
+        stdin.seek(0)
+        done = subprocess.run(args, stdin=stdin, stdout=stdout, stderr=stderr, **kwargs)
+        stdout.seek(0)
+        stderr.seek(0)
+        out, err = stdout.read(), stderr.read()
+    if text:
+        out, err = (b.decode(encoding).replace("\r\n", "\n").replace("\r", "\n") for b in (out, err))
+    return subprocess.CompletedProcess(args, done.returncode, out, err)
+
+
 def fill(cmd: list[str], tree: Path) -> list[str]:
     tree = absolute(tree)
     return [c.format(root=tree, pkg=tree / PKG, s=tree / SCRIPTS) for c in cmd]
@@ -1645,7 +1665,7 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
         args = [str(binary), "--edition", edition, "--config-path", str(config), "--emit", "stdout"]
         source = (tree / path).read_bytes()
         try:
-            done = subprocess.run(args, cwd=scope, input=source, env=env, capture_output=True, timeout=loaded_timeout(60))
+            done = run_through_files(args, source, cwd=scope, env=env, timeout=loaded_timeout(60))
         except subprocess.TimeoutExpired:
             # It started and did not finish: no verdict on the file, not a pass (no rustfmt at all, below, warns).
             return f"rustfmt gave no verdict: timed out after 60s on {path}"
@@ -3181,7 +3201,7 @@ def yaml_problem(text: str) -> tuple[bool, str | None]:
     if ruby is None:
         return False, None
     try:
-        result = subprocess.run([ruby, "-e", RUBY_YAML_PARSE], input=text, text=True, capture_output=True, timeout=loaded_timeout(30))
+        result = run_through_files([ruby, "-e", RUBY_YAML_PARSE], text, text=True, timeout=loaded_timeout(30))
     except (OSError, subprocess.SubprocessError):
         return False, None
     if result.returncode == 0:
@@ -3196,8 +3216,8 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
 
     Its external linters are off (-shellcheck= -pyflakes=): syntax is what keeps GitHub from loading a workflow."""
     try:
-        result = subprocess.run([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
-                                 "-stdin-filename", path, "-"], input=text, text=True, capture_output=True, timeout=loaded_timeout(60))
+        result = run_through_files([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
+                                    "-stdin-filename", path, "-"], text, text=True, timeout=loaded_timeout(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode not in (0, 1):
@@ -3818,6 +3838,34 @@ INTEGRATION_PUSH_REFS = ("refs/heads/feat-cmux-next", "refs/heads/main")
 INTEGRATION_PUSH_PREFIXES = ("refs/heads/perf/",)
 # What this run leaves to CI (main sets it from deferred_ci_layers; empty everywhere else, CI included).
 DEFERRED_CHECKS: frozenset[str] = frozenset()
+
+
+# PRs only into feat-cmux-next (Lawrence, 2026-12-03: "from now on, we can no longer push to feat-cmux-next, we must
+# do PRs properly and have dev builds for me to dogfood"). GitHub's `jail` ruleset refuses the push too; the hook says
+# why before any check runs. Only manaflow-ai/cmux's own branch: a fork, a test repository or a delete is not refused.
+PR_ONLY_REF = "refs/heads/feat-cmux-next"
+PR_ONLY_REMOTE_RE = re.compile(r"github\.com[:/]manaflow-ai/cmux(\.git)?/?$", re.IGNORECASE)
+PR_ONLY_MESSAGE = """prepush-gate: push refused. feat-cmux-next takes changes only through pull requests (Lawrence, 2026-12-03).
+  1. Push your own branch:  git push -u <remote> HEAD:refs/heads/<your-branch>
+  2. Open the PR:           gh pr create --repo manaflow-ai/cmux --base feat-cmux-next --fill
+  3. A PR head Lawrence's agents push gets a dev build automatically; its install command is the PR's
+     "Dev build" comment. Put the PR link and that command in your report.
+  4. Do not merge your PR yourself unless your owner's rules say you may: Lawrence's agents never merge; he merges
+     after he dogfoods the dev build. Rules: CLAUDE.md "CI, review and merge"."""
+
+
+def pr_only_refusal(repo: Path, pushed_lines: list[str], remote: str) -> str:
+    """PR_ONLY_MESSAGE when the push updates manaflow-ai/cmux's feat-cmux-next, else ''."""
+    zero = re.compile(r"^0+$")
+    if not any(len(parts) == 4 and parts[2] == PR_ONLY_REF and not zero.match(parts[1])
+               for parts in (line.split() for line in pushed_lines)):
+        return ""
+    url = remote
+    if "/" not in remote and ":" not in remote:
+        found = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", remote],
+                               capture_output=True, text=True)
+        url = found.stdout.strip() if found.returncode == 0 else ""
+    return PR_ONLY_MESSAGE if PR_ONLY_REMOTE_RE.search(url) else ""
 
 
 def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
@@ -4458,8 +4506,8 @@ def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]
     """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
     if not paths:
         return {}
-    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
-                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    proc = run_through_files(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                             "".join(f"{rev}:{p}\n" for p in paths).encode(), timeout=60)
     out, at, found = proc.stdout, 0, {}
     for path in paths:
         end = out.index(b"\n", at)
@@ -4996,6 +5044,10 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         if args.pre_push:
             pushed_lines = sys.stdin.read().splitlines()
+            refusal = pr_only_refusal(repo, pushed_lines, args.remote)
+            if refusal:
+                print(refusal)
+                return 1
             ranges, errors = push_range.pushed_ranges(repo, pushed_lines, args.remote)
         else:
             # A run by hand fetches the shared base first, as a push does (push_range.manual_range); an installed

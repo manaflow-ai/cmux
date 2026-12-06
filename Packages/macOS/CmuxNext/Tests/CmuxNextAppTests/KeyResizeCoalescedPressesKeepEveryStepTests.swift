@@ -54,7 +54,8 @@ struct KeyResizeCoalescedPressesKeepEveryStepTests {
         #expect(abs(landed - twoSteps) < 0.5, "two presses inside one frame landed at \(landed), two steps is \(twoSteps), one step \(oneStep): a press was lost")
     }
 
-    /// A press and its reverse inside one frame: the edge stays where it was and no terminal sends a grid.
+    /// A press and its reverse inside one frame (Ctrl-Shift-H on p2, then Ctrl-Shift-L on p1, the pane across the same
+    /// edge: pane keys, "One edge"): the edge stays where it was and no terminal sends a grid.
     @Test func aPressAndItsReverseInsideOneFrameLeaveTheEdge() async throws {
         let rig = Ground.Rig(Ground.column(Ground.pair), focused: "p2")
         defer { rig.close() }
@@ -62,7 +63,7 @@ struct KeyResizeCoalescedPressesKeepEveryStepTests {
         for pane in panes { _ = try await Pin.grids(pane, rig) }
         let start = try Self.edge(rig)
         #expect(PaneResize.press("p2", .left, model: rig.model, view: rig.root))
-        #expect(PaneResize.press("p2", .right, model: rig.model, view: rig.root))
+        #expect(PaneResize.press("p1", .right, model: rig.model, view: rig.root))
         Self.land(rig)
         let landed = try Self.edge(rig)
         #expect(abs(landed - start) < 0.5, "a press and its reverse moved the edge from \(start) to \(landed)")

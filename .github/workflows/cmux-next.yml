@@ -122,6 +122,7 @@ on:
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
       - tests/test_web_ota_pointer_openssl.py
+      - tests/test_web_ota_pointer_hybrid.py
       - scripts/cmux-next/web-ota-pointer.py
       - scripts/cmux-next/web-pieces-file.py
       - scripts/cmux-next/web-pieces-publish.sh
@@ -531,6 +532,7 @@ on:
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
       - tests/test_web_ota_pointer_openssl.py
+      - tests/test_web_ota_pointer_hybrid.py
       - scripts/cmux-next/web-ota-pointer.py
       - scripts/cmux-next/web-pieces-file.py
       - scripts/cmux-next/web-pieces-publish.sh

@@ -286,14 +286,11 @@ public final class SidebarView: NSView {
     /// The footer's Search button was pressed: the App opens Search (`palette.open`, scope
     /// `search`), the same centered palette as Cmd-P. Nil leaves the button doing nothing.
     public var onSearch: ((NSView) -> Void)?
-    /// Keeps the Search button's tooltip key (the Command Palette's, "⇧⌘P") current through a rebind.
-    private var searchShortcutObservation: Task<Void, Never>?
-    public func followSearchShortcut(_ shortcut: @escaping @MainActor () -> String?) {
-        searchShortcutObservation?.cancel()
-        // task-owner: the sidebar view (cancelled on the next call); event-driven (Observation)
-        searchShortcutObservation = Task { [weak self] in
-            for await key in ObservationStream({ shortcut() }) { self?.searchButton.themedToolTipShortcut = key }
-        }
+    /// The actions the titlebar row's + and the footer's Search run (the App's ids, `newTab` and `commandPalette`):
+    /// each tooltip ends in its action's key as bound now, a rebind or a cleared key included (`themedToolTipAction`).
+    public func setChromeActions(newWorkspace: String?, search: String?) {
+        newButton.themedToolTipAction = newWorkspace
+        searchButton.themedToolTipAction = search
     }
 
     /// The profile menu the footer's profile control opens

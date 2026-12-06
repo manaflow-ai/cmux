@@ -25,6 +25,8 @@ export type UnreadSide = "in" | "above" | "below";
 /// `count`: the messages under the line ("157 new messages", sinceNews.ts `sinceCount`), kept current
 /// while the line is unread and frozen once it is read, so a dissipating label never changes under
 /// the eye. Unknown (the label reads "New") until the transcript counts.
+/// `firstAt`: when the first message under the line arrived (ms), for a bar that says since when
+/// (unreadBar.ts `words`). Frozen with the count.
 export type UnreadView = {
   mark: string;
   side: UnreadSide;
@@ -34,6 +36,7 @@ export type UnreadView = {
   quiet?: boolean;
   placed?: boolean;
   count?: number;
+  firstAt?: number;
 };
 
 /// How the banner shows, the `agentPane.display.unreadBanner` setting (chatDisplay.ts): expanded
@@ -55,7 +58,8 @@ function publish(next: UnreadView): void {
     now.hidden === next.hidden &&
     now.quiet === next.quiet &&
     now.placed === next.placed &&
-    now.count === next.count
+    now.count === next.count &&
+    now.firstAt === next.firstAt
   )
     return;
   view = next;
@@ -102,10 +106,10 @@ export function noteUnreadNews(mark: string, news: boolean): void {
 /// How many messages came under the line for `mark` (the transcript's `sinceCount`; Leo, 2026-11-15,
 /// of the terminal's "157 new messages" rule: "we needto properly do somthing like this in the gui
 /// somehow"). Only the label's words change: the row takes no height either way. Frozen once read.
-export function noteUnreadCount(mark: string, count: number | undefined): void {
+export function noteUnreadCount(mark: string, count: number | undefined, firstAt?: number): void {
   const now = of(mark);
   if (now.read || count === undefined) return;
-  publish({ ...now, count });
+  publish({ ...now, count, firstAt });
 }
 
 /// The line was on screen to a reader at the pane for the dwell (SinceDivider.tsx `useDissipate`):

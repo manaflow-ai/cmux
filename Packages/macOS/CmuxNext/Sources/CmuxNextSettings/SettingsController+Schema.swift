@@ -59,7 +59,9 @@ extension SettingsController {
                     let plan = try plannedWrite(descriptor, value, by: writer, in: root)
                     // Before the write, so an observer of the new value already sees what the hook
                     // recorded; the hook's undo runs if the write fails.
-                    if writer == .user, let undo = userWillWrite?(descriptor, plan.value) { undos.append(undo) }
+                    // The value the person asked for, not the one stored: setting a key to its
+                    // default stores nothing, and a consent hook must still see the on or off.
+                    if writer == .user, let undo = userWillWrite?(descriptor, value) { undos.append(undo) }
                     written.append((descriptor, plan.value))
                     planned = plan.edits
                 }
@@ -98,7 +100,11 @@ extension SettingsController {
         // A key the active theme file sets keeps an explicit value even at its default: removing
         // it would let the file's value apply again (#44894). Only a reset (nil) returns to the file.
         let overThemeFile = value != nil && setsInThemeFile(descriptor.id)
-        if let written = value, !overThemeFile, isUnsetValue(written, of: descriptor) { value = nil }
+        // The crash reports and analytics consent keeps the person's own on or off in the file even
+        // at this build's default: the default follows the channel and the team (a team NIGHTLY's is
+        // on), so an unstored choice would read differently at the next launch.
+        let keepsChoice = descriptor.path == AnonymousTelemetryConsent.configPath
+        if let written = value, !overThemeFile, !keepsChoice, isUnsetValue(written, of: descriptor) { value = nil }
         // The window background's opacity and material leave Ghostty, or return to it, together.
         // A material the active theme file sets stays the file's: Opacity alone moved (#44894).
         var linked = windowBackgroundLinkedEdits(writing: descriptor.path, value: value, inFile: root)

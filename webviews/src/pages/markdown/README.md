@@ -16,7 +16,7 @@ Every markdown file opens editable, whoever opened it (Open File..., `cmux open`
 
 ## Front matter, outline and printing
 
-In rich text, YAML front matter shows as a key and value table at the top (`frontmatter.ts`): a list as its items, a nested map or a block scalar on one row. It is a view only: the label's chevron or a click opens the source, which is what a save writes, byte for byte. TOML front matter and front matter with no `key: value` line keep the folded source alone.
+In rich text, YAML front matter shows as a compact key and value table at the top (`frontmatter.ts`): one row per key in file order, keys in mono, a line between rows, a rounded box that clips its corners. Every value shows as written; a key with no value shows a dash. The `title` (or `name`) row is in semibold; lists show as chips; numbers, dates, booleans and links show in mono. A narrow pane stacks each key over its value. It is a view only: a click, or the Front matter label that shows on hover, opens the source, which is what a save writes, byte for byte. TOML front matter, front matter with no `key: value` line and front matter whose values are all empty keep the folded source alone.
 
 A file with two headings or more has the **outline rail** at the left (`OutlineRail.tsx`, `outline.ts`): a dash per heading, shorter and further in a level down, the current section's dash darker as the page scrolls. Pointing at the rail opens the contents beside it (a click pins them open; Escape closes); a heading there scrolls to it through the `#heading` path, so Back returns.
 

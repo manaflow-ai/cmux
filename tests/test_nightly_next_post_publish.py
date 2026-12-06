@@ -10,9 +10,11 @@ the live feed still serves the build they describe.
 import re
 import sys
 from pathlib import Path
-from nightly_workflow_text import nightly_text
 
 ROOT = Path(__file__).resolve().parents[1]
+# `python3 -I` puts no script folder on sys.path: name tests/ for the sibling module.
+sys.path.insert(0, str(ROOT / "tests"))
+from nightly_workflow_text import nightly_text  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 TEXT = nightly_text()
 
@@ -107,10 +109,12 @@ def post_publish_runnable() -> list[str]:
 
     def requires_a_skipped_job(term: str, skipped: set[str]) -> bool:
         """The term holds only if one of the skipped jobs ran: needs.<job>.result or an output equals a non-empty value,
-        or an output is not empty (a skipped job's outputs are all '': report-nightly-fix-forward, #47756)."""
+        or an output is not empty (a skipped job's outputs are all '': report-nightly-fix-forward, #47756), or its result
+        is not 'skipped' (macos-matrix-retry-route runs only after a macos-matrix-vm that ran, #73944)."""
         alternatives = [alt.strip() for alt in unwrap(term).split("||")]
         found = [re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.(?:result|outputs\.[A-Za-z0-9_]+) == '[^']+'", alt)
                  or re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_]+ != ''", alt)
+                 or re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.result != 'skipped'", alt)
                  for alt in alternatives]
         return all(found) and all(match.group(1) in skipped for match in found)
 

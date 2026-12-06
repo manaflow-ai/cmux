@@ -160,6 +160,21 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
 
+      # Post-quantum migration: a new classical-only signature or key exchange (Ed25519, P-256, X25519, ES256/EdDSA
+      # JWTs, Noise/HPKE over X25519) needs the hybrid ML-DSA-87 / ML-KEM-1024 form or an allowlist entry with a
+      # reason and a deadline (scripts/ci/classical-crypto-allowlist.json; pq-crypto-watch.yml fails past a deadline).
+      - name: No new classical-only signature or key exchange
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_classical_crypto.py
+
+      - name: Post-quantum library floors and guard tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_pq_libraries.py
+
+      - name: Hybrid Ed25519 + ML-DSA-87 web-ota-pointer tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_web_ota_pointer_hybrid.py
+
       # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
       # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
       - name: No language-model call in CI/CD
@@ -294,6 +309,7 @@ jobs:
           python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
           python3 tests/test_ios_flow_manifest_suites.py
+          python3 tests/test_ios_ui_states.py
           python3 tests/test_indexnow_notification.py
 
       - name: Validate the green receipts that skip unchanged checks
@@ -1349,6 +1365,10 @@ jobs:
       - name: Validate post-edit formatting touches only the edited file
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_format_post_edit.py
+
+      - name: Validate the agent hook refuses a whole checkout written into a temp folder
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_tree_copy_hook.py
 
       - name: Validate bead auto-close on merged pull requests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3228,6 +3248,14 @@ jobs:
       - name: Validate every nightly step has a pull request counterpart
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_step_coverage.py
+
+      # .github/nightly-publish-gates.json: a new nightly publish gate lands advisory and blocks only after 10 green
+      # real nightly-next runs, counted by scripts/ci/nightly_gate_record.py (the hourly nightly-next watchdog).
+      - name: Validate nightly publish gates land advisory until their record holds
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: |
+          python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_gate_record.py
 
       - name: Dry-run the nightly's tested-DMG gate for the old feed
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

@@ -14,7 +14,7 @@ struct SidebarRowMenu {
         guard let view = list.rowViews[.workspace(id)] as? WorkspaceRowView, let menu = menu(for: id) else { return }
         // A menu look that draws (`sidebar.drawnMenus`): the same menu as a GlassMenu under the
         // button. It does not track modally, so the row keeps its lit button until the menu closes.
-        if DesignSettings.shared.sidebarDrawnMenus, let window = view.window {
+        if DesignSettings.shared.drawsSidebarMenus, let window = view.window {
             let glass = GlassMenu(menu: menu)
             view.showsMenu = true
             glass.onClose = { [weak view] in view?.showsMenu = false }

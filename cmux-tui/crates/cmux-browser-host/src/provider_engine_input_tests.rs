@@ -45,7 +45,11 @@ fn a_lease_refused_input_emits_nothing_and_takes_no_seq() {
     let first = session(&provider, "webkit", "s1");
     let (gate, seen) = input_gate(&provider, "s2");
     let act = |target: &str| {
-        gate.driver_call("input.key", json!({"targetId": target, "type": "down", "key": "a"}))
+        // A held tab's act waits for a hand back within its timeout: short here.
+        gate.driver_call(
+            "input.key",
+            json!({"targetId": target, "type": "down", "key": "a", "timeoutMs": 200}),
+        )
     };
     // The app has handled every frame sent before this call's reply.
     let barrier = || provider.call("tab.info", &json!({"targetId": "Y"})).unwrap();
@@ -58,9 +62,9 @@ fn a_lease_refused_input_emits_nothing_and_takes_no_seq() {
     act("W").unwrap();
     first.call("tab.navigate", &json!({"targetId": "X", "url": "https://b.test/"})).unwrap();
     refused("X", "lease_held");
+    // A person's input never takes the tab (the app keeps it off the page).
     app.send(Frame::UserInput { target_id: "W".into() });
     barrier();
-    refused("W", "paused_by_user");
     app.send(Frame::LeaseUser { op: "take_over".into(), target_id: Some("W".into()), actor: None });
     barrier();
     refused("W", "user_driving");

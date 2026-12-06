@@ -77,10 +77,12 @@ export type QuickMenu = {
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
   /// Search (Lawrence 2026-10-22: "spacing + needs search"): the models a typed query finds, with
-  /// the full picker's matching (ModelPicker's `searchModels`), and the pick of one, which lands
-  /// the effort and fast mode the query named. Without it typing opens the full picker.
+  /// the full picker's matching (ModelPicker's `quickSearch`), and the pick of one, which lands
+  /// the effort and fast mode the query named. Without it typing opens the full picker. `find` gives
+  /// the same array for the same query while the catalog holds, so the menu reads a query's matches once.
+  /// Each harness's matches come in the picker's order (modelRank.ts newestFirst, stronger matches first).
   search?: {
-    find(query: string): QuickModel[];
+    find: (query: string) => QuickModel[];
     /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
     /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
     pick(model: QuickModel): boolean | void;
@@ -235,7 +237,7 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
 /// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
 /// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
 /// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
-/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
+/// the tab draws Antigravity's mark over both routes. Each route still lists every model its harness reports (including Claude
 /// and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
@@ -251,7 +253,7 @@ export type QuickTab = {
   name: string;
   routes: QuickFamily[];
   /// The mark the rail draws for a tab whose routes are other products: its brand's (the Gemini
-  /// mark also while the Antigravity route is shown). Absent: the shown route's own.
+  /// tab draws Antigravity's, whichever route is shown). Absent: the shown route's own.
   mark?: string;
 };
 
@@ -277,12 +279,12 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
-    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
-    // logo everywhere instead of the antigravity logo").
+    // The Gemini tab shows as Antigravity, Google's current name for its agent, under Antigravity's
+    // own mark from its press kit (Lawrence 2026-11-27: "let's call it antigravity", "needs the new
+    // antigravity logo"; 2026-12-05: "we need better logo for antigravity chats tabs").
     if (tab.key === GEMINI_TAB) {
-      tab.name = "Antigravity";
-      tab.mark = GEMINI_TAB;
+      tab.name = AGENT_BRANDS.antigravity.name;
+      tab.mark = "antigravity";
     }
   }
   return geminiUnderCodex([...tabs.values()]);
@@ -349,7 +351,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
 /// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled and
 /// unavailable sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity is available in
 /// the same tab. Installed signed-out sibling routes stay visible so the person can switch to or
-/// sign in to them from the account card.
+/// sign in to them from the account card. A launch entry whose probe failed stays too: it keeps its
+/// one-click launch (`unavailable` above; hidden by #70391, model-menu-started-chat-fork.test.tsx).
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const hasWorkingAntigravity =
@@ -362,7 +365,7 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       route.id !== ownerId &&
       !route.notInstalled &&
       !route.setUp &&
-      !route.unavailable &&
+      (!route.unavailable || route.launch) &&
       !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
@@ -450,14 +453,17 @@ export function searchGroups(
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {
       const note = rows.find((row) => row.setupNote)?.setupNote;
-      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
-      const ordered = [
-        ...newestFirst(
-          rows,
-          (row) => row.name,
-          (row) => row.match ?? 0,
-        ),
-      ];
+      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts). One route's
+      // matches came ordered (QuickMenu `search.find`), so a group of one route keeps their order.
+      const ordered = rows.some((row) => row.family !== rows[0]!.family)
+        ? [
+            ...newestFirst(
+              rows,
+              (row) => row.name,
+              (row) => row.match ?? 0,
+            ),
+          ]
+        : rows;
       return { id, name, ...(note ? { note } : {}), rows: ordered };
     })
     .map((group, index) => ({ group, index, rank: rank(group) }))
@@ -472,7 +478,7 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   for (const group of groups) {
     const seen = new Map<string, QuickModel>();
     for (const row of group.rows) {
-      const key = [row.name, row.harness ?? row.family, row.hint ?? row.provider ?? ""].join("\u0000");
+      const key = `${row.name}\u0000${row.harness ?? row.family}\u0000${row.hint ?? row.provider ?? ""}`;
       const first = seen.get(key);
       if (first) twins.add(first).add(row);
       else seen.set(key, row);

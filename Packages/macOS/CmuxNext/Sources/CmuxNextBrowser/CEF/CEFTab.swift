@@ -117,6 +117,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         end: { [weak self] in self?.endHiddenHungRenderer() })
     /// The renderer's next end is the hidden-hang bound's, not a crash or the person's Exit page.
     @ObservationIgnored var rendererEndedForHang = false
+    /// The way out of a hung page (Reload, Back, an address) that waits for its renderer's end (`CEFTab+HungExit`).
+    @ObservationIgnored var hungExit = BrowserHungExit()
     /// The system's memory pressure, read when the renderer ends; a test gives a fixed level.
     @ObservationIgnored var memoryPressure: () -> MemoryPressureLevel = { KernelMemoryPressureLevel().read() }
     /// Title changes reach `machine` at most 4 a second (`TitleCoalescer`, idle power).
@@ -680,7 +682,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         let pressure = memoryPressure()
         hiddenHangBound.cancel()
         let owed: Bool
-        if rendererEndedForHang {
+        if endedForHungExit() {
+            // The person's way out of the hang ended it (`CEFTab+HungExit`): their navigation follows, not a reload.
+            owed = false
+        } else if rendererEndedForHang {
             // cmux ended it for staying hung while hidden: the page reloads once when shown.
             rendererEndedForHang = false
             owed = exitRecovery.endedForHang(now: .now)
@@ -688,6 +693,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             owed = exitRecovery.processEnded(exit, pressure: pressure, now: .now)
         }
         runtime.recordRendererExit(exit, tab: self, pressure: pressure, reloads: owed)
+        // The person's way out of the hung page ended it: their navigation runs now, on a new renderer.
+        if runHungExit() { return }
         if owed, host.visibleTab === self, !isOccluded { reloadOwedAfterExit() }
     }
 
@@ -717,104 +724,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     // MARK: BrowserTab
-
-    public func load(_ url: URL) {
-        guard !isClosed else { return }
-        if firstRequestedURL == nil { firstRequestedURL = url }
-        automaticDownloads.userGesture()
-        refusesDownloadsUntilGesture = false
-        guard browserID != nil || isCreationPending else {
-            // No browser, and none on its way: a page made before any pane shows its tab (a rest on the tab, a
-            // hibernated page restored in the background, an agent's read). Chromium makes its browser when a pane
-            // shows it or an agent needs one, and loads nothing before, so a navigation started here never ended:
-            // the tab read as loading and its strip spun forever (Lawrence 2026-11-23). It keeps the address, as
-            // Chrome's unloaded tab does, and loads when its browser is on its way.
-            pendingURL = url
-            loadAwaitsBrowser = true
-            machine.apply(.addressPending(url))
-            // If this tab is already the pane's visible tab and not waiting on deferred creation (e.g. an
-            // earlier creation failed or was skipped), create its browser now so Reload or typing a URL
-            // recovers instead of leaving the tab permanently unloaded. Joining the live window shows it
-            // (`CEFPaneHost.ensureCreated`).
-            if host.visibleTab === self, !awaitsWindowMove,
-               !host.deferredCreations.contains(where: { $0.tab === self }) {
-                host.ensureCreated(self)
-            }
-            return
-        }
-        loadAwaitsBrowser = false
-        let id = makeNavigationID()
-        navigation = id
-        machine.apply(.started(id, url: url))
-        if let browserID {
-            runtime.shim?.loadURL(browserID, url.absoluteString)
-        } else {
-            pendingURL = url
-            // Creation already read the URL: `attach` loads this one.
-            if isCreationPending { loadSinceCreation = url }
-        }
-    }
-
-    public func goBack() {
-        refusesDownloadsUntilGesture = false
-        if !nativeHistory.back, restored.step(by: -1) { return }
-        browserID.map { runtime.shim?.goBack($0) }
-    }
-
-    /// Saved forward entries sit right after Chromium's first entry
-    /// (`BrowserRestoredHistory`), so they come first from there.
-    public func goForward() {
-        refusesDownloadsUntilGesture = false
-        if !nativeHistory.back, restored.step(by: 1) { return }
-        browserID.map { runtime.shim?.goForward($0) }
-    }
-
-    public func reload() { reload(bypassingCache: false) }
-
-    /// Hard Reload (``BrowserCacheBypassingReload``): Chrome's Cmd-Shift-R, the entry ignoring the cache.
-    public func reloadBypassingCache() { reload(bypassingCache: true) }
-
-    private func reload(bypassingCache: Bool) {
-        refusesDownloadsUntilGesture = false
-        guard let browserID else {
-            if let url = pendingURL ?? state.url { load(url) }
-            return
-        }
-        switch reloadPlan {
-        case .reloadEntry:
-            if bypassingCache { runtime.shim?.reloadIgnoreCache(browserID) } else { runtime.shim?.reload(browserID) }
-        case .load(let url):
-            // The sad tab clears now, not when the new renderer's first
-            // callback arrives.
-            let id = makeNavigationID()
-            navigation = id
-            machine.apply(.started(id, url: url))
-            runtime.shim?.loadURL(browserID, url.absoluteString)
-        }
-    }
-
-    /// How Reload recovers the page.
-    enum ReloadPlan: Equatable {
-        /// Chromium reloads its current (last committed) entry.
-        case reloadEntry
-        /// Load this URL (the page died before any load committed).
-        case load(URL)
-    }
-
-    var reloadPlan: ReloadPlan {
-        // With a committed entry Chromium reloads it (history kept); only a
-        // page that died before its first commit is loaded by URL.
-        guard state.processExit != nil, committedURL == nil, let url = state.url else { return .reloadEntry }
-        return .load(url)
-    }
-
-    /// Answers "Page unresponsive": wait restarts Chromium's hang timer,
-    /// terminate ends the renderer (the sad tab follows).
-    public func answerUnresponsivePage(terminate: Bool) {
-        guard state.isUnresponsive else { return }
-        if let browserID { _ = runtime.shim?.unresponsiveReply(browserID, terminate ? 1 : 0) }
-        if !terminate { machine.apply(.unresponsiveChanged(false)); hiddenHangChanged() }
-    }
 
     public func stop() {
         clearTitleBeforeCommit()

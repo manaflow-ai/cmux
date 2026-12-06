@@ -57,7 +57,7 @@ impl HttpsFetcher {
     fn build(allow_http: bool) -> Result<HttpsFetcher> {
         // reqwest is built without a default crypto provider; the tree
         // already carries ring through rustls.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = cmux_egress::blocking_client_builder("cmux_server::store::fetch")
             .https_only(!allow_http)
             .connect_timeout(Duration::from_secs(20))

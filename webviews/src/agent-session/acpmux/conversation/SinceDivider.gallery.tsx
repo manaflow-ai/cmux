@@ -16,6 +16,8 @@ import { componentEntry } from "../../../gallery/format";
 import wallpaper from "../../../gallery/fixtures/assets/liquid-glass-wallpaper.jpg?inline";
 import { SinceDivider, UnreadBanner, type SinceLook } from "./SinceDivider";
 import type { UnreadBannerMode } from "./unreadState";
+import { unreadBarConfig } from "./unreadBar";
+import type { UnreadBarArm } from "./unreadBar.experiment";
 
 type Theme = "light" | "dark" | "image";
 type Part = "line" | "banner";
@@ -128,6 +130,8 @@ type Props = {
   recapAlt?: RecapAlt;
   /// The recap's text; two points by default when set, as Leo's screenshot had.
   recapText?: string;
+  /// An unread-bar arm (unreadBar.ts): its look, words and the first new message's time.
+  bar?: UnreadBarArm;
 };
 
 /// A "Background task finished" line (BackgroundTurnLine.tsx), the turn's tail: 8 px under the row
@@ -160,6 +164,7 @@ function UnreadLooks({
   tokens = false,
   recapAlt,
   recapText = RECAP,
+  bar,
 }: Props) {
   const gap = task ? TAIL_GAP : TURN_GAP;
   return (
@@ -231,10 +236,11 @@ function UnreadLooks({
               ...(recap && { recap: { key: `gallery-${theme}-${look}`, text: recapText, awayMs: 38 * 60_000 } }),
             }}
             onDismissRecap={() => {}}
-            look={look}
+            look={look ?? (bar ? unreadBarConfig(bar).look : undefined)}
             read={read}
             dwellMs={60 * 60_000}
             {...(count > 0 && { count })}
+            {...(bar && { bar: unreadBarConfig(bar), firstNewAt: FIRST_NEW })}
           />
         )}
       </div>
@@ -270,6 +276,48 @@ export default componentEntry<Props>({
   styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("./unread.css")]),
   load: async () => UnreadLooks,
   variants: {
+    // The unread-bar arms (unreadBar.experiment.ts; Lawrence, 2026-12-05: "we should have concept of
+    // 'new' bar for our chief; make prototypes and show me"), each in light and dark, 3 new messages.
+    "bar-quiet": {
+      note: 'A (the pick): a thin accent line across the gap and "New" at its end in the accent. Nothing else; the count is on Jump to latest when more arrive.',
+      props: { part: "line", theme: "dark", bar: "quiet", count: 3 },
+    },
+    "bar-quiet-light": {
+      note: "A in the light theme.",
+      props: { part: "line", theme: "light", bar: "quiet", count: 3 },
+    },
+    "bar-labeled": {
+      note: 'B: gray hairlines with "NEW" and the first new message\'s time in the middle, as team chat apps draw it. It stays until you leave the chat.',
+      props: { part: "line", theme: "dark", bar: "labeled", count: 3 },
+    },
+    "bar-labeled-light": {
+      note: "B in the light theme.",
+      props: { part: "line", theme: "light", bar: "labeled", count: 3 },
+    },
+    "bar-count": {
+      note: 'C: an accent line with "3 new messages since 3:42 PM" in the middle; the chat opens at the latest message with the banner to jump up.',
+      props: { part: "line", theme: "dark", bar: "count", count: 3 },
+    },
+    "bar-count-light": {
+      note: "C in the light theme.",
+      props: { part: "line", theme: "light", bar: "count", count: 3 },
+    },
+    "bar-pill": {
+      note: 'D: a small accent "New" pill at the end of the gap, no line.',
+      props: { part: "line", theme: "dark", bar: "pill", count: 3 },
+    },
+    "bar-pill-light": {
+      note: "D in the light theme.",
+      props: { part: "line", theme: "light", bar: "pill", count: 3 },
+    },
+    "bar-current": {
+      note: 'E (today\'s): "3 new messages" at the end of the next Worked for line, its rule lit.',
+      props: { part: "line", theme: "dark", bar: "current", look: "worked", count: 3 },
+    },
+    "bar-current-light": {
+      note: "E in the light theme.",
+      props: { part: "line", theme: "light", bar: "current", look: "worked", count: 3 },
+    },
     "line-worked": {
       note: 'B (shipped): folded into the next turn\'s Worked for line: "157 new messages" at its end and its rule lit in the accent; no height, it fades back to the plain rule.',
       props: { part: "line", theme: "dark", look: "worked" },

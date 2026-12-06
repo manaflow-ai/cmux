@@ -34,12 +34,21 @@ public struct TabHoverCardGallery {
         asking.indicator = .waiting(kind: .permission)
         asking.hover = TabHoverFacts(kind: .agentChat, activity: .needsInput, since: now.addingTimeInterval(-40), model: "Opus 5.5")
         asking.hover.latest = "Allow Bash: git push origin fix-upload-test?"
+        // CMUX-2256: the "now" line and the one button.
+        var hung = page, playing = page, heavy = page
+        (hung.id, playing.id, heavy.id) = (TabID("gallery-hung"), TabID("gallery-playing"), TabID("gallery-heavy"))
+        (hung.hover.unresponsive, playing.audio) = (true, .playing)
+        var answering = TabItem(id: TabID("gallery-answering"), title: "Plan the release notes", subtitle: "https://claude.ai/chat", icon: .browser)
+        answering.applyPage(audio: nil, unresponsive: false, answering: true, answeredUnseen: false) // CMUX-2267
+        answering.hover.kind = .browser
         let samples: [(TabItem, [Double], UInt64)] = [
             (running, [0.6, 1.2, 2.4, 3.1, 2.8, 3.4], 840), (failed, [], 0), (page, [0.05, 0.1, 0.02], 106), (blank, [], 0),
             (chat, [0.2, 0.3, 0.25], 46), (replied, [0.01, 0.02], 212), (asking, [0.01], 38),
+            (hung, [0.98], 412), (playing, [0.2, 0.25], 180), (heavy, [0.1, 0.12], 1_840), (answering, [0.3, 0.4], 520),
         ]
         return [("Terminal running", 0), ("Terminal failed", 1), ("Browser tab", 2), ("Blank page", 3), ("Agent chat", 4),
-                ("Agent chat idle", 5), ("Agent chat needs input", 6)].map { name, index in
+                ("Agent chat idle", 5), ("Agent chat needs input", 6), ("Page not responding", 7), ("Page playing", 8),
+                ("Heavy page in the background", 9), ("Chat site answering", 10)].map { name, index in
             let (item, cpu, megabytes) = samples[index]
             let card = TabHoverCardView()
             card.configure(.tab(item))

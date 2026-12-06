@@ -15,7 +15,7 @@ public nonisolated struct BrowserToolbarPolicy {
     public nonisolated init() {}
     public static func state(_ button: BrowserToolbarButton, _ facts: BrowserToolbarFacts,
                              shortcut: String? = nil) -> BrowserToolbarButtonState {
-        var state = labeledState(button, facts, shortcut: shortcut)
+        var state = labeledState(button, facts)
         state.showsToolTip = toolTipInforms(button, state, shortcut: shortcut)
         return state
     }
@@ -33,20 +33,19 @@ public nonisolated struct BrowserToolbarPolicy {
         }
     }
 
-    private static func labeledState(_ button: BrowserToolbarButton, _ facts: BrowserToolbarFacts,
-                                     shortcut: String?) -> BrowserToolbarButtonState {
-        func hinted(_ text: String) -> String { shortcut.map { "\(text) (\($0))" } ?? text }
+    /// The button's name only: the tooltip draws the action's key as bound now on its keycap (`themedToolTipAction`).
+    private static func labeledState(_ button: BrowserToolbarButton, _ facts: BrowserToolbarFacts) -> BrowserToolbarButtonState {
         switch button {
         case .media:
-            return BrowserToolbarButtonState(icon: .browserToolbarMedia, label: hinted(Strings.toolbarMedia))
+            return BrowserToolbarButtonState(icon: .browserToolbarMedia, label: Strings.toolbarMedia)
         case .zoom:
             return BrowserToolbarButtonState(icon: BrowserZoom.percent(facts.zoom) < 100 ? .browserToolbarZoomOut : .browserToolbarZoomIn,
-                                             label: hinted(Strings.toolbarZoom(BrowserZoom.percent(facts.zoom))))
+                                             label: Strings.toolbarZoom(BrowserZoom.percent(facts.zoom)))
         case .favorites:
-            return BrowserToolbarButtonState(icon: .browserToolbarBookmarks, label: hinted(Strings.toolbarFavorites))
+            return BrowserToolbarButtonState(icon: .browserToolbarBookmarks, label: Strings.toolbarFavorites)
         case .downloads:
             var state = BrowserToolbarButtonState(icon: facts.downloads.inProgress ? .browserToolbarDownloadsActive : .browserToolbarDownloads,
-                                                  label: hinted(Strings.toolbarDownloads),
+                                                  label: Strings.toolbarDownloads,
                                                   isActive: facts.downloads.inProgress)
             // Chrome's ring around the Downloads icon while a download runs.
             if facts.downloads.inProgress { state.progress = facts.downloads.progress ?? -1 }
@@ -54,7 +53,7 @@ public nonisolated struct BrowserToolbarPolicy {
         case .designMode:
             // chrome-icons: allow Chrome has no Annotate Page button; the omnibar's pointer (`AnnotatePageButton`)
             return BrowserToolbarButtonState(icon: .computeruseClick,
-                                             label: hinted(Strings.toolbarDesignMode),
+                                             label: Strings.toolbarDesignMode,
                                              isActive: facts.designMode)
         case .profile:
             let label = facts.profileName.map(Strings.toolbarProfile) ?? Strings.toolbarProfileUnknown
@@ -66,7 +65,7 @@ public nonisolated struct BrowserToolbarPolicy {
                 let reason = facts.engine == .cef ? Strings.toolbarDevToolsNeedsChromium : Strings.toolbarDevToolsUnavailable
                 return BrowserToolbarButtonState(icon: .browserToolbarDevtools, label: reason, isEnabled: false)
             }
-            return BrowserToolbarButtonState(icon: .browserToolbarDevtools, label: hinted(Strings.toolbarDevTools),
+            return BrowserToolbarButtonState(icon: .browserToolbarDevtools, label: Strings.toolbarDevTools,
                                              isActive: facts.devToolsOpen)
         case .overflow:
             // The pane's ⋮ (`OverflowButton.paneGlyph`, Chrome's), as on the tab bar above it (Lawrence msg 19627).

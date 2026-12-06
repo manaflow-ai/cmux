@@ -15,7 +15,7 @@ const HOST: &str = "share.cmux.dev";
 #[test]
 fn the_share_token_rides_only_in_authorization() {
     capture::install().unwrap();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_build_space::init_process(Ok(None));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let token = "SEEDshareRoomToken-2a8e";

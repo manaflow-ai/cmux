@@ -11,6 +11,7 @@
 #![cfg(unix)]
 
 pub mod client;
+pub mod error_code;
 pub mod holder;
 pub mod link;
 pub mod pty;
@@ -187,6 +188,12 @@ pub const ORPHAN_GRACE_ENV: &str = "CMUX_HOLDER_ORPHAN_GRACE_MS";
 /// after [`holder::UNADOPTABLE_GRACE`]. An environment variable, so an older
 /// holder that does not know it still starts.
 pub const TOKEN_FILE_ENV: &str = "CMUX_HOLDER_TOKEN_FILE";
+
+/// A test's full PTY table: the first N PTY opens of this holder fail as
+/// `openpty` fails when every PTY of the machine is in use (ENXIO), so a
+/// daemon test can drive a new terminal into "no free PTY" without taking
+/// the machine's PTYs. Read once, at the first open.
+pub const TEST_OPENPTY_FAILURES_ENV: &str = "CMUX_HOLDER_TEST_OPENPTY_FAILURES";
 
 /// A shorter [`holder::UNADOPTABLE_GRACE`] in milliseconds, for tests.
 pub const UNADOPTABLE_GRACE_ENV: &str = "CMUX_HOLDER_UNADOPTABLE_GRACE_MS";

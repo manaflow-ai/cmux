@@ -2,9 +2,10 @@ public import CmuxNextDaemon
 public import CmuxNextTerminalFind
 import Foundation
 
-/// A terminal's whole-history find, served by its daemon (`terminal-find`): Cmd-F in the terminal
-/// searches every retained row, not the screen Ghostty mirrors. The daemon matches and pages; this
-/// sends the request and maps the answer.
+/// A terminal's whole-history find, served by its daemon (`terminal-find`): Cmd-F with a case,
+/// whole-word or regex toggle on searches every retained row (a plain query is Ghostty's own search,
+/// drawn in Ghostty's search colors). The daemon matches and pages; this sends the request and maps
+/// the answer.
 @MainActor
 public final class DaemonHistoryFind: TerminalFindHistory {
     private weak var daemon: DaemonService?

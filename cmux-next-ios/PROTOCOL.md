@@ -1306,6 +1306,21 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
   `home_confirmed: true`), `agent_session.harness_missing`. Spec:
   cmux-tui/spec/commands.md, agent-session-start.
+- `chief`: splice to the Mac's Chief conversation owner (JSON lines, as
+  `daemon`), every line both ways through hostd's `ChiefPolicy`.
+  **Compressed lines (added 2026-12-05, backward compatible).** A phone that
+  opens it with `{"compression":"deflate"}` gets each line of 16 KiB or more
+  from the Mac as one envelope in place of that line, smaller lines as they
+  are: `0x00`, the text length (u32 big-endian), the deflate length (u32
+  big-endian), then the raw deflate (RFC 1951) of the line's JSON text, its
+  newline left out and none after the envelope. JSON never starts with `0x00`,
+  so the phone reads an envelope at a line's start before it looks for a
+  newline (the envelope's bytes may hold some), and refuses one that inflates
+  past 32 MiB or to any other length than its header says (`DaemonClient`,
+  `DeflatedMessage.swift`; hostd `link_deflate::line_frame`). History pages are
+  most of these bytes: a 100-message page of a long Chief is 69 KB of JSON and
+  about 18 KB deflated, its whole history 8.2 MB and about 2 MB. A Mac before
+  it ignores the argument and sends lines; a phone that sends none gets lines.
 - `acpmux`: splice to the acpmux loopback WebSocket. One WebSocket text
   message (a JSON value) is one write in each direction. A message above
   256 KiB arrives as several data frames, and the receiver joins frames until
@@ -2314,6 +2329,40 @@ too (`not_paired`, `app_missing`, `launch_failed`, others) and a Mac whose helpe
 button; the latter shows Start cmux again when the helper connects again. A Mac without `standby` shows
 the offline words as before. A phone that predates this ignores the field.
 
+## Post-quantum key exchange (`wg-pq-psk-v1`; added 2026-12-06, backward compatible)
+
+WireGuard agrees its keys with X25519 alone, so a recording of a tunnel could be opened by whoever
+breaks X25519 later. Its handshake mixes in an optional 32-byte preshared key; cmux fills it from an
+ML-KEM-1024 exchange (FIPS 203, the CNSA 2.0 parameter set), so the tunnel's keys depend on both
+X25519 and ML-KEM (`cmux-mobile-link` `dial/wireguard_pq.rs`).
+
+- `wg-init` `pqKey` (optional): the phone's ML-KEM-1024 encapsulation key for this session only,
+  base64 of 1568 bytes. A fresh key pair per dial.
+- `wg-resp` `pqCiphertext` (optional): the Mac's ML-KEM-1024 ciphertext to that key, base64 of
+  1568 bytes. Sent only when `wg-init` had `pqKey`.
+- Both sides set WireGuard's preshared key to HKDF-SHA256 (salt `cmux wireguard ml-kem-1024 psk v1`)
+  of the ML-KEM shared secret, with info = the session id's length (8 bytes, big-endian), the session
+  id, the phone's WireGuard public key and the Mac's.
+- An older phone sends no `pqKey`, and an older Mac ignores it and sends no `pqCiphertext`: the
+  tunnel is classical, as before (each side marks `wg_classical` on its dial timeline and logs it).
+  A ciphertext changed in flight gives the two sides different preshared keys, so the WireGuard
+  handshake fails; that never becomes a classical tunnel.
+- Scope: this guards against a passive recording of the tunnel ("record now, decrypt later").
+  Stripping or changing `pqCiphertext` fails the handshake, because the Mac already keyed its
+  tunnel with ML-KEM. An active attacker on signaling who strips `pqKey` from `wg-init` still gets
+  a classical tunnel. That attacker
+  can already swap the WireGuard keys, because the phone's `auth` (v1) does not cover the tunnel.
+  Closing both needs the phone on a proof over the tunnel keys and this exchange, plus a per-Mac
+  record that the Mac answered with ML-KEM before (a follow-up).
+- Both values are public. The exchange needs signaling only to deliver them unchanged, as it does
+  for the WireGuard public keys beside them. The Worker forwards them like any other payload field
+  (a text frame stays far under its 64 KiB cap).
+
+The phone's own TLS (signaling to the mobile Worker, the WebSocket relay, the API, TURN over TLS)
+uses rustls's aws-lc-rs provider, which offers X25519MLKEM768 first. The Worker negotiates it
+(measured 2026-12-06). The WebRTC media session (browser video only) stays on DTLS with classical
+ECDHE until WebRTC stacks offer a post-quantum group.
+
 ## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
 Settings → Transport → **Tailscale only**: the phone reaches its Macs at their
@@ -2896,6 +2945,39 @@ label ...`, questions joined by `\u{0}`). It is pushed once per tab in 30 s,
 though Claude Code fires two hooks for it in either order (PermissionRequest
 carries no `tool_use_id`). The phone answers a notification only while that
 very question is pending on its tab; any other push is answered from the Feed card.
+
+## Quiet asks while the person is at the Mac (API 0.21.0, CMUX-2252)
+
+With many agents at work, the phone rang for every question and permission even while the person sat at the
+Mac, where the same ask already showed. The Mac now says how each ask's push shows.
+
+**Where the person is: hostd reads it.** Away while this login's screen is locked or no input came for 2 minutes
+(the window server's `CGSSessionScreenIsLocked` and seconds since the last input event, read in process when an ask
+goes out), and from the app's `going_offline` `sleep` on. No observer and no poll: while a quiet ask is open, hostd
+keeps one deadline at the moment the last input would be 2 minutes old, and reads again then. Off macOS nothing says
+the person is here: every ask rings, as before.
+
+**App → hostd (stdin).** `{"type":"phone_alerts","phone_alerts":"when_away"|"always"}`: the person's
+`mobile.phoneAlerts` setting, `when_away` until the line.
+
+**Mac → Worker: `alert` on `POST /v1/devices/:macId/notify`.** Only on `question` and `permission`:
+
+| `alert` | When | The push |
+| --- | --- | --- |
+| `quiet` | the person is at the Mac and `phone_alerts` is `when_away` | `interruption-level: passive`, no sound, `apns-priority: 5`: the ask waits in Notification Center and the Needs-you list |
+| `ring` | the person is away, or `phone_alerts` is `always` | `interruption-level: time-sensitive` with sound, as before |
+| absent | a host before 0.21.0 | as `ring` |
+
+When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep), hostd sends each ask that went out
+`quiet` and is still open (its session still waits on the person) once more, as `ring`, with the event id
+`<first 59 characters of id>:ring`. The Worker keys the collapse id of an ask it may ring again (kind `question` or
+`permission` with a `p-` id) by the first 59 characters of its id without `:ring`, so the ring replaces the quiet
+banner instead of adding a second one; every other id keeps 64. The person's answer anywhere (the session's
+`permission_decision` record, or a status other than `waiting`) ends the session's open asks, so none of them is
+rung; a policy's `permission_auto` does not, since it may be for a tool call that opened no ask. Only the acpmux asks
+hostd's watch classifies go out quiet: a terminal agent's ask (its hooks never say when it is answered) and a
+Needs-you push carry no `alert` and ring, as before. A sealed push keeps `alert` in clear (a routing field). A Worker
+before 0.21.0 ignores `alert` and rings every ask.
 
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)
 

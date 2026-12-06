@@ -15,6 +15,15 @@ rules say that kind of pull request may merge (a pull request they asked for
 is not a merge they asked for). Someone else's pull request is theirs: never
 push to it, comment on it or merge it unasked; tell the person instead.
 
+## 0. When the merge is not yours
+
+Some branches merge only after a person's OK: the repository's AGENTS.md or
+CLAUDE.md, or the person's rules, say so (for example "no merge until the
+person dogfoods the dev build"). Then do everything below except the merge:
+get the checks green, put the pull request link and its dev build link in
+your report, and leave the merge to that person. Their OK is their decision,
+not a blocker of yours: name it and stop.
+
 ## 1. Merge on green, pinned
 
 When your checks are green (skill `ci-wait`) and nothing in section 2 blocks:
@@ -53,6 +62,6 @@ Does not block (say it in one line, then merge):
 
 ## 4. After the merge
 
-- Report the merge commit as a link (`[abc1234](https://github.com/OWNER/REPO/commit/SHA)`).
+- Report the merge commit as a link named for the work (`[the merge](https://github.com/OWNER/REPO/commit/SHA)`).
 - Delete your branch and remove your worktree.
 - Your merge broke the base branch: revert it or fix it forward yourself, the same day.

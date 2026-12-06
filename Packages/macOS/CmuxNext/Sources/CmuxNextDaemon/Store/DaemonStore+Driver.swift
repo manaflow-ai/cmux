@@ -315,7 +315,6 @@ extension DaemonStore {
                 let consumed = min(barrier, driver.inbox.takenThrough)
                 snapshotCoveredPersonal(through: consumed)
                 advanceAppliedSequence(to: consumed)
-                resyncPacer.reset()
                 if seedAgents {
                     do {
                         apply(agents: try await driver.connection.agents())
@@ -326,6 +325,7 @@ extension DaemonStore {
                         logger.info("resync: \(DaemonError.remoteDeniedCode, privacy: .public) for list-agents; agent rows come from events")
                     }
                 }
+                resyncPacer.reset() // after the agents read: a failed one backs off, never a resync every 100 ms (887b84df, ResyncAgentsBackoffTests)
             } catch {
                 logger.error("resync failed: \(String(describing: error), privacy: .public)")
                 failed = true

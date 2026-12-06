@@ -1,4 +1,5 @@
 @testable import CmuxNextApp
+import CmuxNextCloudUI
 import Foundation
 import Testing
 
@@ -24,7 +25,9 @@ struct CloudStartSessionFactsTests {
         #expect(refused?.details["machine_image_stamp"] == "vm-ee9fd501" && refused?.message == "route refused", "\(String(describing: refused))")
         order = []
         let kept = await run(made: true) { throw ActionFailure(message: "delete refused") }
-        #expect(order == ["facts", "delete"] && kept?.details["machine_image_stamp"] == "vm-ee9fd501", "\(order)")
+        // A refused delete is tried again (CloudStartRelease.standard, #71818): the facts are read once, first.
+        let deletes = Array(repeating: "delete", count: CloudStartRelease.standard.tries + 1)
+        #expect(order == ["facts"] + deletes && kept?.details["machine_image_stamp"] == "vm-ee9fd501", "\(order)")
         order = []
         _ = await run(made: false)
         #expect(order.isEmpty, "a machine the start found is neither read nor deleted: \(order)")

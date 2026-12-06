@@ -84,8 +84,9 @@ nonisolated public struct ReleaseNotesStore: Sendable {
            let text = String(data: sig, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            ContentSignature.verify(data, signature: text, publicKey: publicKey) {
             try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-            try? data.write(to: cache.appending(path: name), options: .atomic)
+            // Write the signature before the payload so a crash between writes never pairs new data with an old signature.
             try? sig.write(to: cache.appending(path: name + ".sig"), options: .atomic)
+            try? data.write(to: cache.appending(path: name), options: .atomic)
             return data
         }
         return cacheFirst ? nil : cached(name)

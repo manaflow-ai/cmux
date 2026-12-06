@@ -79,7 +79,7 @@ extension TerminalSurfaceView: NSMenuItemValidation {
         menu.addItem(withTitle: String(localized: "terminal.menu.paste", defaultValue: "Paste", bundle: .localizedModule), action: #selector(paste(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: String(localized: "terminal.menu.selectAll", defaultValue: "Select All", bundle: .localizedModule), action: #selector(selectAll(_:)), keyEquivalent: "")
-        for item in menu.items { item.target = self }
+        for item in menu.items { item.target = self; TerminalMenuKeys.show(on: item) }
         return NSMenu.withoutSystemItems(menu)
     }
 
@@ -103,5 +103,17 @@ extension TerminalSurfaceView: NSMenuItemValidation {
         }
         window?.makeFirstResponder(self)
         return true
+    }
+}
+
+/// The action each row of the terminal's own right-click menu does, so the row shows that action's key as bound now
+/// (a rebind or a cleared key too), as every registry menu row does.
+enum TerminalMenuKeys {
+    static let actions: [Selector: String] = [#selector(TerminalSurfaceView.copy(_:)): "terminalCopy",
+                                              #selector(TerminalSurfaceView.paste(_:)): "terminalPaste",
+                                              #selector(TerminalSurfaceView.selectAll(_:)): "terminal.selectAll"]
+
+    static func show(on item: NSMenuItem) {
+        if let action = item.action, let id = actions[action] { DesignSettings.shared.actionShortcuts.show(id, on: item) }
     }
 }

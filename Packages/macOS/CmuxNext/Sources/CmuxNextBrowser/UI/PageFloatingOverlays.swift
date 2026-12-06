@@ -38,6 +38,11 @@ final class PageFloatingOverlays {
         /// Its top left at `topLeft` in the page (points from the page's top left corner), kept
         /// inside the page's insets (the verification code suggestion under its field).
         case anchored(topLeft: CGPoint)
+        /// Centered on the page's top edge, `inset` plus its lift below it (the agent's badge and
+        /// Take over card, the Hand back pill: clear of the bottom cards).
+        case topCenter
+        /// The whole page area, edge to edge (the agent's border; it passes clicks through).
+        case fill
     }
 
     private struct Card {
@@ -83,9 +88,11 @@ final class PageFloatingOverlays {
         MainActor.assumeIsolated {
             if let pagesObserver { notifications.removeObserver(pagesObserver) }
             for card in cards { card.handle?.dismiss() }
+            linkPreviewIfMade?.end()
         }
     }
 
+    var linkPreviewIfMade: LinkPreview? // the Shift-hover link preview (`linkPreview`, CMUX-2260)
     /// The cards, bottom of the stack first (tests, diagnostics, lookups).
     var views: [NSView] { cards.map(\.view) }
 
@@ -185,7 +192,7 @@ final class PageFloatingOverlays {
                 presented = true
                 setOnScreen(index, true)
                 if let holder = view.superview {
-                    cards[index].bottom = pin(view, in: holder, lift: cards[index].lift, placement: cards[index].placement)
+                    cards[index].bottom = Self.pin(view, in: holder, lift: cards[index].lift, placement: cards[index].placement)
                 }
             }
             guard let holder = view.superview, let handle = cards[index].handle else { continue }
@@ -269,19 +276,27 @@ final class PageFloatingOverlays {
     }
 
     /// Where `card` shows in window coordinates over the page area `clip`, at its place
-    /// (``pin(_:in:lift:placement:)``): with its solved size while presented, the size it had when
+    /// (``PageFloatingOverlays/pin(_:in:lift:placement:)``): with its solved size while presented, the size it had when
     /// last presented while off, its fitting size only before it ever showed.
     private func placedRect(of card: Card, in clip: CGRect) -> CGRect {
         let inset = BrowserMetrics.overlayInset
         let size = if card.handle != nil, card.view.frame.width > 0 { card.view.frame.size } else { card.lastSize ?? card.view.fittingSize }
         let width = min(size.width, max(0, clip.width - inset * 2))
         let x = switch card.placement {
-        case .bottomCenter: clip.midX - width / 2
+        case .bottomCenter, .topCenter: clip.midX - width / 2
         case .bottomLeading: clip.minX + inset
         case .anchored(let topLeft): min(max(clip.minX + topLeft.x, clip.minX + inset), clip.maxX - inset - width)
+        case .fill: clip.minX
         }
-        if case .anchored(let topLeft) = card.placement {
+        switch card.placement {
+        case .anchored(let topLeft):
             return CGRect(x: x, y: clip.maxY - topLeft.y - size.height, width: width, height: size.height).intersection(clip)
+        case .topCenter:
+            return CGRect(x: x, y: clip.maxY - inset - card.lift - size.height, width: width, height: size.height).intersection(clip)
+        case .fill:
+            return clip
+        case .bottomCenter, .bottomLeading:
+            break
         }
         // A card taller than a short page shows cut by it, as before: only what of it the page holds counts.
         return CGRect(x: x, y: clip.minY + inset + card.lift, width: width, height: size.height).intersection(clip)
@@ -304,42 +319,16 @@ final class PageFloatingOverlays {
     func setLift(_ lift: CGFloat, for view: NSView) {
         guard let index = cards.firstIndex(where: { $0.view === view }), cards[index].lift != lift else { return }
         cards[index].lift = lift
-        if case .anchored = cards[index].placement { return }
-        cards[index].bottom?.constant = -BrowserMetrics.overlayInset - lift
+        switch cards[index].placement {
+        case .anchored, .fill: return
+        case .topCenter: cards[index].bottom?.constant = BrowserMetrics.overlayInset + lift
+        case .bottomCenter, .bottomLeading: cards[index].bottom?.constant = -BrowserMetrics.overlayInset - lift
+        }
         sync()
     }
 
     /// The lift of `view` (tests, diagnostics); nil when it is not a card here.
     func lift(of view: NSView) -> CGFloat? { cards.first { $0.view === view }?.lift }
-
-    /// The card's place in its overlay clip, as it was in the chrome; answers its bottom constraint.
-    private func pin(_ view: NSView, in holder: NSView, lift: CGFloat, placement: Placement) -> NSLayoutConstraint {
-        let inset = BrowserMetrics.overlayInset
-        if case .anchored(let topLeft) = placement {
-            // Under its field; the insets win when the field is near an edge.
-            let top = view.topAnchor.constraint(equalTo: holder.topAnchor, constant: topLeft.y)
-            NSLayoutConstraint.activate([
-                top,
-                view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: topLeft.x).prioritized(.defaultHigh),
-                view.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: inset),
-                view.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -inset),
-            ])
-            return top
-        }
-        let horizontal = switch placement {
-        case .bottomCenter: view.centerXAnchor.constraint(equalTo: holder.centerXAnchor)
-        case .bottomLeading: view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset)
-        case .anchored: view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset)
-        }
-        let bottom = view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -inset - lift)
-        NSLayoutConstraint.activate([
-            horizontal,
-            bottom,
-            view.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: inset),
-            view.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -inset),
-        ])
-        return bottom
-    }
 
     /// Whether a click at `view`'s center goes to the overlay host
     /// (diagnostics); nil when it is not presented.

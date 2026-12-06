@@ -10,6 +10,7 @@ on:
     # Exactly what the jobs below read, generate or test.
     paths:
       - design/agent-icons/**
+      - cmux-tui/crates/acpmux/harnesses/**
       - scripts/agent-icons/**
       - scripts/icons/build_pack.py
       - Packages/Shared/CmuxAgentBrands/**
@@ -24,6 +25,7 @@ on:
     branches: [main]
     paths:
       - design/agent-icons/**
+      - cmux-tui/crates/acpmux/harnesses/**
       - scripts/agent-icons/**
       - scripts/icons/build_pack.py
       - Packages/Shared/CmuxAgentBrands/**
@@ -59,6 +61,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/agent-icons/generate.py --check --sizes
+      - run: python3 tests/test_agent_icons_generate.py
 
   swift-test:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-mac' }}

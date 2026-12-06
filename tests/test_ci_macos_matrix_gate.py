@@ -45,6 +45,7 @@ FALLBACK_JOB = "macos-matrix-vm-fallback"
 HANDOFF = "Hand the final DMG to the macOS matrix job"
 WAIT = "Wait for the macOS matrix job's verdict"
 MARKER = "macOS matrix passed"
+INFRA_MARKER = "macOS matrix could not run"
 ARTIFACT = "macos-matrix-dmg-${{ github.run_attempt }}"
 RECOVERED_ARTIFACT = "macos-matrix-dmg-recovered-${{ github.run_attempt }}"
 VERIFY_JOBS = ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered-nightly-next")
@@ -118,13 +119,13 @@ class GateDecisionsTest(unittest.TestCase):
         cached = self.dir / "cached.txt"
         cached.write_text("\n".join(f"{by_major[m]['ref']}@{by_major[m]['digest']}" for m in ("14", "27")) + "\n")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "14,27 14.0,15,26")
+                         "14,27 14.0,15,15.0,26,26.0,27.0")
         # A macOS 27 guest needs a macOS 27 host.
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "26.6", "--cached-file", str(cached)),
-                         "14 14.0,15,26,27")
+                         "14 14.0,15,15.0,26,26.0,27,27.0")
         cached.write_text("")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "- 14,14.0,15,26,27")
+                         "- 14,14.0,15,15.0,26,26.0,27,27.0")
 
 
 
@@ -165,7 +166,22 @@ class AwaitVerdictTest(unittest.TestCase):
                 raise reply
             return reply
 
-        return gate.await_job(fetch, MATRIX_JOB, MARKER, hold_s, clock=clock.clock, sleep=clock.sleep, interval_s=60)
+        return gate.await_job(fetch, MATRIX_JOB, MARKER, hold_s, clock=clock.clock, sleep=clock.sleep, interval_s=60,
+                              infra_marker=INFRA_MARKER)
+
+    def test_a_matrix_that_could_not_run_is_an_infra_skip_and_a_fail_still_holds(self) -> None:
+        """Chief's default (2026-12-04): no gate holds a build for a reason that is not about the app. Runs
+        47187656696..47231628853 held every nightly 7 h because a host was short of its disk floor (cannot-run);
+        a FAIL of any macOS still holds the build."""
+        infra = job(MATRIX_JOB, conclusion="failure", marker="skipped")
+        infra["steps"].append({"name": INFRA_MARKER, "conclusion": "success"})
+        ok, why = self.wait([[infra]])
+        self.assertTrue(ok, why)
+        self.assertTrue(why.startswith(gate.INFRA_SKIP), why)
+        failed = job(MATRIX_JOB, conclusion="failure", marker="skipped")
+        failed["steps"].append({"name": INFRA_MARKER, "conclusion": "skipped"})
+        ok, why = self.wait([[failed]])
+        self.assertFalse(ok, why)
 
     def test_a_pass_lets_the_build_go_on(self) -> None:
         ok, why = self.wait([[job(MATRIX_JOB, "queued", runner="")], [job(MATRIX_JOB, "in_progress")], [job(MATRIX_JOB)]])
@@ -462,7 +478,8 @@ exit 0
         majors = [i["major"] for i in json.loads(IMAGES.read_text())["images"]]
         # The largest image first (it comes down while the build is still signed), then the rest by size.
         majors.sort(key=lambda m: -gate.need_gb(IMAGES, m))
-        self.assertEqual(majors[0], "27")
+        self.assertEqual(majors[0], max(majors, key=lambda m: gate.need_gb(IMAGES, m)))
+        self.assertTrue(majors[0].startswith("27"), "a macOS 27 image is the largest")
         events = [c.split()[1] for c in self.calls() if c.startswith("vm ") or c.startswith("tart pull")]
         # pull, run, pull, run...: each image comes down once, the largest first.
         self.assertEqual(events, [e for m in majors for e in ("pull", m)])
@@ -512,7 +529,7 @@ exit 0
         first_reclaim = next(i for i, c in enumerate(calls) if c.startswith("reclaim "))
         first_pull = next(i for i, c in enumerate(calls) if c.startswith("tart pull"))
         self.assertLess(first_reclaim, first_pull, calls)
-        need = gate.need_gb(IMAGES, "27")
+        need = max(gate.need_gb(IMAGES, i["major"]) for i in json.loads(IMAGES.read_text())["images"])
         self.assertEqual(calls[first_reclaim], f"reclaim --pressure --apply --need {need + 100}")
 
     def test_the_image_volume_is_counted_by_its_own_room_not_the_data_volumes_floor(self) -> None:
@@ -868,6 +885,7 @@ class MatrixJobWiringTest(unittest.TestCase):
 
         self.assertTrue(publishes("nightly-next", "success", "pass"))
         self.assertFalse(publishes("nightly-next", "failure", "fail"))
+        self.assertTrue(publishes("nightly-next", "failure", "cannot-run"), "a host that could not run is no hold")
         self.assertFalse(publishes("nightly-next", "success", ""), "a job that checked nothing is not a pass")
         self.assertFalse(publishes("nightly-next", "skipped", ""), "a skipped matrix job is not a pass")
         self.assertFalse(publishes("nightly-next", "", ""), "a missing matrix job is not a pass")
@@ -884,6 +902,19 @@ class MatrixJobWiringTest(unittest.TestCase):
             run = subprocess.run(["bash", "-c", check["run"]], env={"CHECKED": checked, "SOURCE": source, "PATH": "/usr/bin:/bin"},
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, ok, (checked, source))
+
+    def test_a_cannot_run_verdict_marks_an_infra_skip_that_the_waits_read(self) -> None:
+        steps, names = self.steps(MATRIX_JOB)
+        step = steps[names.index(INFRA_MARKER)]
+        self.assertEqual(step["if"], "failure() && steps.matrix.outputs.verdict == 'cannot-run'")
+        self.assertLess(names.index(MARKER), names.index(INFRA_MARKER))
+        wait = self.steps("nightly-next-one")[0][self.steps("nightly-next-one")[1].index(WAIT)]
+        default = re.search(r'"--infra-marker", default="([^"]+)"', TOOL.read_text()).group(1)
+        self.assertTrue(INFRA_MARKER in wait["run"] or default == INFRA_MARKER, "await-job reads the step's name")
+        steps, names = self.steps("publish-nightly")
+        check = steps[names.index("Refuse a build the macOS matrix did not check")]
+        self.assertIn("vars.MACOS_MATRIX_BLOCKS", check["if"], "advisory until the switch is set")
+        self.assertIn(f"needs.{MATRIX_JOB}.outputs.verdict == 'pass'", check["if"], "only a pass names a checked build")
 
     def test_the_wait_covers_the_whole_check(self) -> None:
         """The signing job waits longer than the matrix job's check takes once it has the DMG, so a slow pass is never
@@ -930,6 +961,40 @@ class DailyMatrix(unittest.TestCase):
             runs = [{"id": 7}]
             jobs = {7: [dict(job, name="macos-matrix-nightly")]}
             self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
+
+    def test_a_success_that_checked_nothing_does_not_count(self):
+        """Run 47262057604 (2026-12-04): the gate ended in success with "nothing to check" and every later run
+        that day was not due, so no nightly-next build was checked on any macOS that day."""
+        gate = self._gate()
+        steps_skipped = [{"name": "Every supported macOS passed on a host of the pool", "conclusion": "success"},
+                         {"name": gate.PASSED_MARKER, "conclusion": "skipped"}]
+        jobs = {7: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success",
+                     "steps": steps_skipped}]}
+        self.assertTrue(gate.due([{"id": 7}], lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+        jobs[7][0]["steps"][1]["conclusion"] = "success"
+        self.assertFalse(gate.due([{"id": 7}], lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+
+    def test_the_marker_step_name_is_the_workflow_s(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("- name: " + self._gate().PASSED_MARKER + "\n", text)
+
+    def test_status_names_each_run_s_verdict_and_legs(self):
+        gate = self._gate()
+        marker = [{"name": gate.PASSED_MARKER, "conclusion": "success"}]
+        jobs = {
+            3: [{"name": "macos-matrix-due", "conclusion": "success", "status": "completed"},
+                {"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success", "steps": marker},
+                {"name": "macos-matrix-nightly leg 14.0 (primary)", "status": "completed", "conclusion": "success"},
+                {"name": "macos-matrix-nightly leg 27 (primary)", "status": "completed", "conclusion": "failure"}],
+            2: [{"name": "macos-matrix-due", "conclusion": "success", "status": "completed"},
+                {"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success",
+                 "steps": [{"name": gate.PASSED_MARKER, "conclusion": "skipped"}]}],
+            1: [{"name": "macos-matrix-due", "conclusion": "skipped", "status": "completed"}],
+        }
+        lines = gate.status_lines([{"id": 3}, {"id": 2}, {"id": 1}], lambda r: jobs[r], "macos-matrix-nightly")
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("matrix=pass 14.0 (primary)=success 27 (primary)=failure", lines[0])
+        self.assertIn("matrix=nothing-checked", lines[1])
 
     def test_own_run_and_cancelled_do_not_count(self):
         gate = self._gate()

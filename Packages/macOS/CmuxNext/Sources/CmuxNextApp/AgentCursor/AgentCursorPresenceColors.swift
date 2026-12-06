@@ -1,8 +1,10 @@
 import CmuxNextAgentCursor
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar
+import CmuxNextTabs
 import QuartzCore
 
 /// Browser cursors in the presence color of the agent driving them (cx-gg84):
@@ -35,12 +37,18 @@ final class AgentCursorPresenceColors {
 
     /// The fill for `session`'s cursor; `enabled` is the presence toggle.
     func color(for session: String, store: DaemonStore?, enabled: Bool = SidebarTunables.presenceDots.value) -> CGColor {
-        guard enabled,
-              let terminal = holders.values.first(where: { $0.session == session })?.terminal,
-              let tab = store?.tab(terminalResource: terminal),
-              let key = SidebarMapping.shared.presenceColorKey(tab) else {
-            return AgentCursorStack.sessionColor(session)
-        }
+        guard enabled, let key = presenceKey(for: session, store: store) else { return AgentCursorStack.sessionColor(session) }
         return AgentPresenceColor(key: key).color.cgColor
+    }
+
+    /// `session`'s terminal's presence color key, when its lease named a terminal in `store`.
+    private func presenceKey(for session: String, store: DaemonStore?) -> String? {
+        guard let held = holders.values.first(where: { $0.session == session }), let tab = store?.tab(terminalResource: held.terminal) else { return nil }
+        return SidebarMapping.shared.presenceColorKey(tab)
+    }
+
+    /// A leased browser tab chip's mark, in its agent's presence color when known.
+    func tabPresence(of lease: BrowserAgentLeaseBoard.Lease, store: DaemonStore?) -> TabPresence {
+        TabPresence(colorKey: presenceKey(for: lease.session, store: store) ?? lease.session, summary: lease.summary, drive: lease.agentDrives ? .browser : nil)
     }
 }

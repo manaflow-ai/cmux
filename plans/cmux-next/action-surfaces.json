@@ -20910,8 +20910,8 @@
       },
       "palette_suggested" : null,
       "title" : "Go Back or Forward to…",
-      "title_key" : "action.browser.goToHistoryEntry",
-      "title_table" : "ActionCatalog"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -25012,8 +25012,8 @@
       },
       "palette_suggested" : null,
       "title" : "Pause or Resume Download",
-      "title_key" : "action.browser.download.togglePause",
-      "title_table" : "BrowserToolbarActions"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -25157,8 +25157,8 @@
       },
       "palette_suggested" : null,
       "title" : "Pin or Unpin Browser Toolbar Button…",
-      "title_key" : "action.browser.toolbar.togglePin",
-      "title_table" : "BrowserToolbarActions"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -36826,6 +36826,13 @@
           "kind" : "string",
           "name" : "command",
           "required" : true
+        },
+        {
+          "kind" : "int",
+          "max" : 300000,
+          "min" : 1,
+          "name" : "timeoutMs",
+          "required" : false
         }
       ],
       "cli" : "offered",
@@ -40156,8 +40163,8 @@
       },
       "palette_suggested" : null,
       "title" : "Reassign to…",
-      "title_key" : "action.cloud.team.reassign",
-      "title_table" : "ActionCatalog"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -41674,8 +41681,8 @@
       },
       "palette_suggested" : null,
       "title" : "Pin or Unpin Tab Bar Button…",
-      "title_key" : "action.tabs.toolbar.togglePin",
-      "title_table" : "ActionCatalog"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -48568,8 +48575,8 @@
       },
       "palette_suggested" : null,
       "title" : "Scroll to Top",
-      "title_key" : "action.terminal.scrollToTop",
-      "title_table" : "LayoutActions"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -48599,8 +48606,8 @@
       },
       "palette_suggested" : null,
       "title" : "Scroll to Bottom",
-      "title_key" : "action.terminal.scrollToBottom",
-      "title_table" : "LayoutActions"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [

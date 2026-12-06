@@ -45,10 +45,10 @@ public final class TabStripView: NSView {
         get { newTabButton.themedToolTip }
         set { newTabButton.themedToolTip = newValue }
     }
-    /// The + action's shortcut as the person sees it ("⌘T"), read when the pointer comes onto the +.
-    public var newTabShortcut: (() -> String?)? {
-        get { newTabButton.shortcut }
-        set { newTabButton.shortcut = newValue }
+    /// The action the + runs (`newTab.default`): its tooltip ends in its key as bound now (`themedToolTipAction`).
+    public var newTabAction: String? {
+        get { newTabButton.themedToolTipAction }
+        set { newTabButton.themedToolTipAction = newValue }
     }
     /// A strip exposes its menu on a normal press, with a visible chevron on +.
     public var opensNewTabMenuOnPress = false {

@@ -33,7 +33,7 @@ public final class TerminalSession {
     public let view: TerminalHostView
     /// The find bar over this terminal and the search it drives.
     public let find = TerminalFindController()
-    /// The daemon's whole-history search for this terminal (set by its owner); nil searches only the screen.
+    /// The daemon's whole-history search (set by its owner) for a toggled query; nil offers no toggles.
     public var historyFind: (any TerminalFindHistory)?
     public weak var delegate: (any TerminalSessionDelegate)? {
         didSet { linkCheck = delegate?.terminalSessionLinkCheck(self) }
@@ -194,7 +194,7 @@ public final class TerminalSession {
     /// - Parameter localEcho: The app's `terminal.predictiveLocalEcho`, which ``predictsLocalEcho`` starts from and
     ///   follows; nil predicts.
     /// - Parameter blankClock: The clock of the blank-pane check after a reveal; tests pass a manual clock.
-    /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses; nil searches the screen only.
+    /// - Parameter historyFind: The daemon's whole-history search for a Cmd-F query with a toggle on; nil offers none.
     public init(io: any TerminalIO, ownsGeometry: Bool = true, localEcho: TerminalLocalEchoPreference? = nil,
                 blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil,
                 initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
@@ -526,7 +526,7 @@ public final class TerminalSession {
         #endif
         switch event {
         case .replay(let data):
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || surfaceView.lane?.cursorHidden == true { swapSurface() }
             surfaceView.lane?.processOutput(data, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
@@ -537,7 +537,7 @@ public final class TerminalSession {
             // this view attaches in snapshot mode (S2b), the VT part is
             // replayed and on-screen Kitty images come back only when the
             // program draws them again.
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || surfaceView.lane?.cursorHidden == true { swapSurface() }
             surfaceView.lane?.processOutput(replay.vt, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
@@ -565,10 +565,11 @@ public final class TerminalSession {
             guard columns > 0, rows > 0 else { return }
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
         case .exited:
-            model.hasExited = true
+            model.hasExited = true // A scripted IO's end; a daemon's view reports `.status(.exited)`.
             frameHold.end()
         case .status(let status):
             model.connection = status
+            if status == .exited, !model.hasExited { surfaceView.lane?.hideCursor() } // no process, no input
             model.hasExited = status == .exited
             if status == .exited { frameHold.end() }
             surfaceView.updateReflowPreview()

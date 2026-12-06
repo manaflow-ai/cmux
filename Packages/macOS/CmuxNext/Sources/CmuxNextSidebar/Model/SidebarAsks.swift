@@ -14,14 +14,16 @@ public final class SidebarAsks {
     private struct Ask {
         var card: SidebarNoticeCard
         var answer: CheckedContinuation<String?, Never>
+        /// A notice that waits behind every question (the memory pressure card): it never holds one back.
+        var yields = false
     }
 
     private var asks: [Ask] = []
 
     public init() {}
 
-    /// The oldest open question's card, nil for none.
-    public var card: SidebarNoticeCard? { asks.first?.card }
+    /// The oldest open question's card, else the oldest yielding notice's; nil for none.
+    public var card: SidebarNoticeCard? { (asks.first { !$0.yields } ?? asks.first)?.card }
 
     /// Shows `card` (a unique id; its prominent action is the yes) until the person answers.
     /// `asker` (an agent chat) is watched with `present` (observed): once the asker is gone, the
@@ -32,8 +34,10 @@ public final class SidebarAsks {
     }
 
     /// Shows `card` like ``ask(_:asker:present:)`` and returns the id of the button the person
-    /// clicked; nil for the x, a cancelled caller or an asker that went away.
-    public func choose(_ card: SidebarNoticeCard, asker: String? = nil, present: @escaping @MainActor @Sendable (String) -> Bool = { _ in true }) async -> String? {
+    /// clicked; nil for the x, a cancelled caller or an asker that went away. A `yields` card (a notice no one waits
+    /// on, the memory pressure card) shows only while no other question is open, so it never holds an agent back.
+    public func choose(_ card: SidebarNoticeCard, asker: String? = nil, yields: Bool = false,
+                       present: @escaping @MainActor @Sendable (String) -> Bool = { _ in true }) async -> String? {
         var card = card
         card.awaitsAnswer = true
         let id = card.id
@@ -47,7 +51,7 @@ public final class SidebarAsks {
         defer { watch?.cancel() }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { answer in
-                if Task.isCancelled { answer.resume(returning: nil) } else { asks.append(Ask(card: card, answer: answer)) }
+                if Task.isCancelled { answer.resume(returning: nil) } else { asks.append(Ask(card: card, answer: answer, yields: yields)) }
             }
         } onCancel: {
             Task { @MainActor in self.answer(id, action: nil) }

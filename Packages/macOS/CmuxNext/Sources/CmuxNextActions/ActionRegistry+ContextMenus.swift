@@ -69,8 +69,7 @@ extension ActionRegistry {
         guard let descriptor = descriptor(for: id), ActionFeature.turnedOff(descriptor, in: disabledFeatures) == nil,
               let item = makeMenuItem(for: id) else { return nil }
         item.representedObject = ActionMenuPayload(id: descriptor.id, target: target, arguments: arguments, implied: implied)
-        item.keyEquivalent = ""
-        item.keyEquivalentModifierMask = []
+        hideShortcut(on: item)
         if let title { item.title = title }
         return item
     }
@@ -112,10 +111,6 @@ extension ActionRegistry {
                 payload.menu = menu
                 item.representedObject = payload
                 item.image = rowIcon(descriptor.symbol)
-                // A row whose job another action's key does on the selected object shows that key (Mark as Unread: Toggle Unread).
-                if let source = ContextMenuEssentials.sharedShortcuts[id], let shortcut = effectiveShortcut(for: source) {
-                    (item.keyEquivalent, item.keyEquivalentModifierMask) = (shortcut.key, shortcut.modifiers)
-                }
                 // A menu-only short title (the palette keeps the action's title).
                 if let label = labels[id] { item.title = label }
                 // Built per click: names the target's change (Pin or Unpin, over the label), says why it is disabled.

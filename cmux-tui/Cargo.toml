@@ -704,10 +704,11 @@ regex-automata = "0.4"
 # reqwest and time are already in the dependency graph via iroh; declaring
 # them here adds no new transitive code. chatmux-relay uses reqwest for the
 # single pairing bootstrap POST and time for enrollment expiry parsing.
-# rustls-no-provider: ride the ring provider the tree already enables via
-# tungstenite instead of pulling in aws-lc-rs (cmake/nasm native builds).
+# rustls-no-provider: the process installs its provider itself. Every TLS client in the tree installs
+# rustls's aws-lc-rs provider (prefer-post-quantum: X25519MLKEM768 first, the hybrid key exchange every
+# cmux server offers); ring stays for signatures. aws-lc-sys builds with cc, no cmake or nasm.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "ring", "std", "tls12", "prefer-post-quantum"] }
 time = { version = "0.3", default-features = false, features = ["parsing", "std"] }
 jsonschema = { version = "0.34", default-features = false }
 # QuickJS-ng for the app host (one VM per app process). Exact pin: the app
@@ -741,7 +742,9 @@ notify = "8"
 # platform-verifier: iroh-relay verifies relay TLS against the OS trust store
 # (Apple Security.framework, Windows, Linux native roots), not its compiled-in
 # webpki list, which still trusted the leaked emSign (eMudhra) roots (#25452).
-iroh = { version = "1.0.3", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-ring", "platform-verifier"] }
+# tls-aws-lc-rs: iroh's QUIC (noq), iroh-relay client, and iroh-dns DoH negotiate
+# X25519MLKEM768 (tls-ring prefers ring even when aws-lc-rs is in the tree).
+iroh = { version = "1.0.3", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-aws-lc-rs", "platform-verifier"] }
 subtle = "2.6.1"
 parking_lot = "0.12"
 # One-load published snapshots (cmux-tui-core `published.rs`, R-DAEMON-STATE); already in the tree through iroh-dns.
@@ -768,6 +771,10 @@ quick-xml = { version = "0.41", default-features = false }
 # Ed25519 verification of the signed channel manifest (cmux-server-core).
 # ring is already in the graph through rustls; this adds no new code.
 ring = "0.17"
+# ML-DSA-87 (FIPS 204) for the hybrid signed envelope (cmux-signed-envelope src/hybrid.rs) and
+# ML-KEM. AWS-LC is FIPS 140-3 validated, ML-DSA and ML-KEM included; no aws-lc-sys bindgen,
+# the C build uses cc (no cmake or nasm on macOS or Linux).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # TCP keepalive on accepted daemon WebSocket sockets (cmux-tui-core).
 socket2 = { version = "0.6", features = ["all"] }
 snow = "0.10"

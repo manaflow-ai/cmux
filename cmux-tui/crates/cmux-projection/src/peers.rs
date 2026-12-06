@@ -138,7 +138,7 @@ pub struct Http {
 
 impl Http {
     pub fn new() -> anyhow::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = cmux_egress::blocking_client_builder("cmux_projection::peers")
             .connect_timeout(Duration::from_millis(500))
             .timeout(Duration::from_secs(20))
@@ -1319,7 +1319,7 @@ pub fn post_beat(
 /// is due ([`post_beat`]), so one slow or failed answer never costs the seed its listing; it never
 /// stops the seed.
 pub fn heartbeat(url: &str, token: Option<&str>, beat: &dyn Fn() -> Beat) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let policy = BeatPolicy::DEFAULT;
     let Ok(client) = cmux_egress::blocking_client_builder("cmux_projection::peers")
         .connect_timeout(Duration::from_secs(5))

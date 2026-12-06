@@ -1462,7 +1462,7 @@ Enforced (Oct 23, Lawrence: "ensure this will always be true, and future agents 
    change this note in the same commit and name who asked for it (a Lawrence message id).
 2. Do not take back a look another commit chose in the last week without naming that commit here.
 3. Failing test first, then the fix. Real-app captures from the Mac-mini fleet, before and after.
-4. Land on `feat-cmux-next` (rebase, plain push). Add the commit to the log at the end of this note.
+4. Land through a pull request into `feat-cmux-next` with its dev build link; Lawrence merges (no direct pushes since 2026-12-03). Add the commit to the log at the end of this note.
 
 ## No two icons in a row share a box (2026-11-22)
 

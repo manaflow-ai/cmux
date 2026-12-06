@@ -60,7 +60,7 @@ import Testing
 
     @Test func paneToolbarButtonsAreNamedAndIdentified() {
         let toolbar = PaneToolbarView(frame: .zero)
-        toolbar.show([PaneToolbarItem(id: "pane.splitRight", title: "Split Right", symbol: "rectangle.split.2x1", shortcut: nil)])
+        toolbar.show([PaneToolbarItem(id: "pane.splitRight", title: "Split Right", symbol: "rectangle.split.2x1")])
         let host = window(toolbar, size: NSSize(width: 120, height: 32))
         defer { host.close() }
         expectClean(toolbar, "pane toolbar")
@@ -73,7 +73,7 @@ import Testing
 
     @Test func titlebarBandButtonsAreNamedAndIdentified() {
         let band = TitlebarToolbarBand(frame: .zero)
-        band.describeToggle(title: "Toggle Left Sidebar", shortcut: nil)
+        band.describeToggle(title: "Toggle Left Sidebar")
         band.describeHistory(back: "Go Back", forward: "Go Forward")
         let host = window(band, size: NSSize(width: band.slots().width, height: 32))
         defer { host.close() }

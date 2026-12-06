@@ -101,8 +101,8 @@ struct DensityControlsProportionTests {
             band.layoutSubtreeIfNeeded()
             checkButtons([band.sidebarToggle, band.backButton, band.forwardButton], in: band)
             let pane = PaneToolbarView(frame: CGRect(x: 0, y: 0, width: 400, height: Metrics.tabStripHeight))
-            pane.show([PaneToolbarItem(id: "split", title: "Split", symbol: "rectangle.split.2x1", shortcut: nil),
-                       PaneToolbarItem(id: "pin", title: "Pin", symbol: "pin", shortcut: nil)], zoomed: true)
+            pane.show([PaneToolbarItem(id: "split", title: "Split", symbol: "rectangle.split.2x1"),
+                       PaneToolbarItem(id: "pin", title: "Pin", symbol: "pin")], zoomed: true)
             pane.layoutSubtreeIfNeeded()
             checkButtons(pane.buttons + [pane.zoomButton], in: pane)
         }

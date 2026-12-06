@@ -533,7 +533,7 @@ fn run_git(repo: &Path, arguments: &[&str]) {
 
 #[test]
 fn serves_only_manifest_allowlisted_files() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let root = std::env::temp_dir().join(format!(
         "cmux-diff-sidecar-test-{}-{}",
         std::process::id(),

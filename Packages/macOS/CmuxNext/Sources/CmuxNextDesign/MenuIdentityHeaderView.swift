@@ -95,9 +95,19 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
 
 /// The name field: commits a changed, non-empty name once per opening.
 public final class MenuNameField: NSTextField, NSTextFieldDelegate {
-    private let original: String
+    /// The name the menu opened with.
+    public let original: String
     private let onRename: (String) -> Void
     private var done = false
+    /// A drawn menu's hooks (``GlassMenu`` hosts the header, so `NSMenu.cancelTracking` reaches nothing):
+    /// the text changed, Return (true: handled), Up or Down (true: handled), and close the menu.
+    public var onChange: ((String) -> Void)?
+    public var onReturn: (() -> Bool)?
+    public var onArrow: ((NSEvent) -> Bool)?
+    public var onCloseMenu: (() -> Void)?
+    /// Whether closing the menu keeps a changed name (Chrome's rule). Off where the box also searches:
+    /// the text typed is a query until the Rename row runs.
+    public var commitsOnClose = true
 
     /// Edits with a ``MenuFieldEditor``: ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z work in the open menu (#71459).
     public override class var cellClass: AnyClass? {
@@ -168,18 +178,22 @@ public final class MenuNameField: NSTextField, NSTextFieldDelegate {
             done = true
             return
         }
-        commit()
+        if commitsOnClose { commit() } else { done = true }
     }
+
+    public func controlTextDidChange(_ notification: Notification) { onChange?(stringValue) }
 
     private static let escapeKeyCode: UInt16 = 53
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
+            if onReturn?() == true { return true }
             commit()
             closeMenu()
             return true
         case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+            if let onArrow, let event = NSApp.currentEvent, event.type == .keyDown, onArrow(event) { return true }
             // The arrows leave the field for the menu's rows (the name typed so far is kept); the
             // same press then moves the menu's highlight.
             // Only once the field let go, so the press can't come back here.
@@ -197,6 +211,7 @@ public final class MenuNameField: NSTextField, NSTextFieldDelegate {
     }
 
     private func closeMenu() {
+        if let onCloseMenu { return onCloseMenu() }
         var menu = enclosingMenuItem?.menu
         while let parent = menu?.supermenu { menu = parent }
         menu?.cancelTracking()
@@ -215,6 +230,10 @@ public final class MenuSwatchStrip: NSView {
     let current: GroupColor?
     /// The row that removes the color, drawn first as the No Color swatch; nil draws none.
     public let clearChoice: NSMenuItem?
+    /// The swatches' order in every menu: grey, then the hue circle.
+    static let spectrum: [GroupColor] = [.grey, .red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink]
+    /// A drawn menu's close (``GlassMenu`` hosts the strip); nil closes the enclosing `NSMenu`.
+    public var onCloseMenu: (() -> Void)?
     /// Whether the target has no color now: the No Color swatch is ringed.
     let clearIsCurrent: Bool
     private var hovered: Int?
@@ -238,8 +257,15 @@ public final class MenuSwatchStrip: NSView {
     /// `clearIsCurrent`.
     public init(title: String, choices: [NSMenuItem], colors: [GroupColor?], current: GroupColor?,
                 clear: NSMenuItem? = nil, clearIsCurrent: Bool = false) {
-        self.choices = choices
-        self.colors = colors
+        // One order for every menu's swatches, the spectrum (the workspace and group menus listed theirs differently).
+        let order = Self.spectrum
+        let sorted = zip(choices, colors).enumerated().sorted { lhs, rhs in
+            let left = lhs.element.1.flatMap { order.firstIndex(of: $0) } ?? order.count
+            let right = rhs.element.1.flatMap { order.firstIndex(of: $0) } ?? order.count
+            return left == right ? lhs.offset < rhs.offset : left < right
+        }
+        self.choices = sorted.map(\.element.0)
+        self.colors = sorted.map(\.element.1)
         self.current = clearIsCurrent ? nil : current
         clearChoice = clear
         self.clearIsCurrent = clear != nil && clearIsCurrent
@@ -380,9 +406,13 @@ public final class MenuSwatchStrip: NSView {
     private func run(_ index: Int) {
         let offset = clearChoice == nil ? 0 : 1
         guard let choice = index < offset ? clearChoice : choices.indices.contains(index - offset) ? choices[index - offset] : nil else { return }
-        var menu = enclosingMenuItem?.menu
-        while let parent = menu?.supermenu { menu = parent }
-        menu?.cancelTracking()
+        if let onCloseMenu {
+            onCloseMenu()
+        } else {
+            var menu = enclosingMenuItem?.menu
+            while let parent = menu?.supermenu { menu = parent }
+            menu?.cancelTracking()
+        }
         if let action = choice.action { NSApp.sendAction(action, to: choice.target, from: choice) }
     }
 }

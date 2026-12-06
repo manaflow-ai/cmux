@@ -59,7 +59,7 @@ fn observe_after_hand_back_lets_the_session_act_again() {
     let (app, provider) = FakeApp::start(vec![tab("W", "webkit")]);
     let first = session(&provider, "webkit", "s1");
     first.call("tab.navigate", &json!({"targetId": "W", "url": "https://b.test/"})).unwrap();
-    app.send(Frame::UserInput { target_id: "W".into() });
+    app.send(Frame::LeaseUser { op: "take_over".into(), target_id: Some("W".into()), actor: None });
     app.send(Frame::LeaseUser { op: "hand_back".into(), target_id: Some("W".into()), actor: None });
     provider.call("tab.info", &json!({"targetId": "W"})).unwrap();
     let evaluations = calls(&app, "frame.evaluate");
@@ -136,7 +136,7 @@ fn a_failed_observe_is_not_the_fresh_read() {
     let (app, provider) = FakeApp::start(vec![tab("W", "webkit")]);
     let first = session(&provider, "webkit", "s1");
     first.call("tab.navigate", &json!({"targetId": "W", "url": "https://b.test/"})).unwrap();
-    app.send(Frame::UserInput { target_id: "W".into() });
+    app.send(Frame::LeaseUser { op: "take_over".into(), target_id: Some("W".into()), actor: None });
     app.send(Frame::LeaseUser { op: "hand_back".into(), target_id: Some("W".into()), actor: None });
     provider.call("tab.info", &json!({"targetId": "W"})).unwrap();
     first.call("tab.info", &json!({"targetId": "W", "failForTest": true})).unwrap_err();
@@ -217,7 +217,7 @@ fn a_host_world_check_is_not_the_fresh_read_after_hand_back() {
     let (app, provider) = FakeApp::start(vec![tab("W", "webkit")]);
     let first = session(&provider, "webkit", "s1");
     first.call("tab.navigate", &json!({"targetId": "W", "url": "https://b.test/"})).unwrap();
-    app.send(Frame::UserInput { target_id: "W".into() });
+    app.send(Frame::LeaseUser { op: "take_over".into(), target_id: Some("W".into()), actor: None });
     app.send(Frame::LeaseUser { op: "hand_back".into(), target_id: Some("W".into()), actor: None });
     provider.call("tab.info", &json!({"targetId": "W"})).unwrap();
     first

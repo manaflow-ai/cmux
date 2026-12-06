@@ -39,10 +39,11 @@ pub use link::{
 pub use signaling::SignalingClient;
 pub use timing::Timeline;
 
-/// Install rustls's ring provider once (HTTP and WebSocket TLS).
+/// Install rustls's aws-lc-rs provider once (HTTP and WebSocket TLS): it offers the post-quantum
+/// X25519MLKEM768 key exchange first, which the mobile Worker negotiates.
 pub fn install_crypto_provider() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }

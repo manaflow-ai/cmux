@@ -242,4 +242,8 @@ extension Strings {
     static var devToolsClose: String {
         String(localized: "browser.devtools.close", defaultValue: "Close Developer Tools", bundle: .localizedModule)
     }
+    /// The Shift-hover link preview's page (VoiceOver; CMUX-2260).
+    static var linkPreviewPage: String {
+        String(localized: "browser.linkPreview.page", defaultValue: "Link preview", bundle: .localizedModule)
+    }
 }

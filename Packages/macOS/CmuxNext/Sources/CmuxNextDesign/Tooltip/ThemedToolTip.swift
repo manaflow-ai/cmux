@@ -5,13 +5,24 @@ extension NSView {
     /// It is also the view's accessibility help. Nil or empty: no tooltip.
     public var themedToolTip: String? {
         get { TooltipTracker.whole(of: self)?.text }
-        set { TooltipTracker.setWhole(newValue, shortcut: themedToolTipShortcut, on: self) }
+        set { TooltipTracker.setWhole(newValue, shortcut: TooltipTracker.whole(of: self)?.fixedShortcut, on: self) }
     }
 
-    /// The keyboard shortcut shown after the tooltip's text, in the secondary ink ("⌘T").
+    /// The keyboard shortcut shown after the tooltip's text, in the secondary ink ("⌘T"). Reading it answers what
+    /// shows: a fixed key set here, else the live key of ``themedToolTipAction``. Set it only for a key no action
+    /// owns (a page's own key); a control that runs an action names the action instead.
     public var themedToolTipShortcut: String? {
         get { TooltipTracker.whole(of: self)?.shortcut }
         set { TooltipTracker.setWhole(themedToolTip, shortcut: newValue, on: self) }
+    }
+
+    /// The action this control runs (an action id, as `cmux keybinding list` names it: `newTab`). Its tooltip ends in
+    /// that action's key as bound now, read from ``ActionShortcuts`` each time it shows: a rebind in
+    /// Settings or cmux.json shows on the next hover with no restart, a cleared binding shows no key, and a chord reads
+    /// `⌘J I`. The one source for a tooltip's key: no control keeps a copy of a binding.
+    public var themedToolTipAction: String? {
+        get { TooltipTracker.action(of: self) }
+        set { TooltipTracker.setAction(newValue, on: self) }
     }
 
     /// Tooltips for parts of the view (AppKit's `addToolTip(_:owner:userData:)`), in its coordinates;
@@ -52,10 +63,28 @@ final class TooltipTracker: NSResponder {
     /// The region in the view's coordinates; nil: the whole view.
     let region: NSRect?
     private(set) var text: String?
-    private(set) var shortcut: String?
+    /// A key set as text on the view (``NSView/themedToolTipShortcut``); wins over the action's.
+    private(set) var fixedShortcut: String?
     private var area: NSTrackingArea?
 
+    /// The key the tooltip shows: the fixed one, else its view's action's live binding (nil: none, or no binding).
+    var shortcut: String? {
+        if let fixedShortcut { return fixedShortcut }
+        guard region == nil, let view, let action = Self.action(of: view) else { return nil } // a region has its own text
+        return DesignSettings.shared.actionShortcuts.keys(for: action)
+    }
+
     static func whole(of view: NSView) -> TooltipTracker? { trackers.object(forKey: view)?.whole }
+
+    static func action(of view: NSView) -> String? { trackers.object(forKey: view)?.action }
+
+    static func setAction(_ action: String?, on view: NSView) {
+        let action = action?.isEmpty == false ? action : nil
+        guard action != self.action(of: view) else { return }
+        guard action != nil || trackers.object(forKey: view) != nil else { return }
+        set(of: view).action = action
+        if let tracker = whole(of: view) { TooltipPresenter.shared.changed(tracker) }
+    }
 
     /// The trackers of `view` (tests).
     static func all(of view: NSView) -> [TooltipTracker] {
@@ -70,7 +99,7 @@ final class TooltipTracker: NSResponder {
         let tracker = existing ?? TooltipTracker(view, region: nil)
         if existing == nil { set(of: view).whole = tracker }
         tracker.text = text
-        tracker.shortcut = shortcut?.isEmpty == false ? shortcut : nil
+        tracker.fixedShortcut = shortcut?.isEmpty == false ? shortcut : nil
         view.setAccessibilityHelp(text)
         tracker.track(text != nil && !(set(of: view).defers && !canShow(view)))
         TooltipPresenter.shared.changed(tracker)
@@ -180,4 +209,6 @@ final class TrackerSet {
     var regions: [TooltipTracker] = []
     /// ``NSView/defersThemedToolTipTracking``.
     var defers = false
+    /// ``NSView/themedToolTipAction``.
+    var action: String?
 }

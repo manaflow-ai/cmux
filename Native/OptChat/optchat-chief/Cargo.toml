@@ -89,6 +89,7 @@ test-in-process-peer = []
 
 [dev-dependencies]
 optchat-chief = { path = ".", features = ["test-in-process-peer"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 tempfile = "3"
 # The Chief fast evals (examples/chief_eval.rs): check regexes.
 regex = "1"

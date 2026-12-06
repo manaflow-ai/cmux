@@ -164,6 +164,7 @@ experiment turn-end-fold-look = fade
 experiment turn-error-card = card
 experiment turn-fold-replies = answer
 experiment turn-fold-steered = in-order
+experiment unread-bar = quiet
 experiment wait-spinner-delay = at-once
 experiment waiting-messages-order = arrival
 experiment worked-for-messages = calls

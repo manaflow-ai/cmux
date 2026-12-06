@@ -73,7 +73,7 @@ impl HttpModel {
     /// `base_url` without `/v1/messages`; `key` goes in `x-api-key`.
     pub fn new(base_url: &str, key: String, server_fallback: bool) -> HttpModel {
         HttpModel {
-            agent: ureq::AgentBuilder::new()
+            agent: optchat_host::tls::agent_builder()
                 .timeout_connect(Duration::from_secs(30))
                 .timeout_read(IDLE)
                 .build(),

@@ -41,7 +41,7 @@ nonisolated struct CEFDocumentScripts: Equatable, Sendable {
     /// protected media probe (page world), protected media relay (media world); the web notification wrapper (page
     /// world) and its relay (media world), main frame only.
     var media: [Script]
-    /// The email verification detector (its own world, main frame).
+    /// The email verification detector and the one-time code field watcher (their own world, main frame).
     var verification: [Script]
     /// The first contentful paint report (its own world, main frame); the page-channel path only:
     /// the DevTools path reads Page.lifecycleEvent instead (`CEFFirstPaintBridge`).
@@ -49,6 +49,9 @@ nonisolated struct CEFDocumentScripts: Equatable, Sendable {
     /// The settled scroll report (its own world, main frame); the page-channel path only: a fork
     /// without it keeps the position measured when the person leaves the app and at quit.
     var scrollReport: [Script]
+    /// Whether an AI chat site answers (its own world, main frame); the page-channel path only, like
+    /// `scrollReport`: a fork without it shows no chat busy mark.
+    var chatBusy: [Script]
     /// The Chrome Web Store's install buttons say cmux, not Chrome (its own world, main frame;
     /// the script returns at once on every other page).
     var webStoreLabels: [Script]
@@ -80,6 +83,10 @@ nonisolated struct CEFDocumentScripts: Equatable, Sendable {
         verification = [Script(world: VerificationPageScripts.world,
                                source: VerificationPageScripts.detectorScript(post: post.send(verifyChannel, "JSON.stringify(report)"),
                                                                               ready: post.ready(verifyChannel)),
+                               allFrames: false),
+                        Script(world: VerificationPageScripts.world,
+                               source: OneTimeCodeFieldScript.watcherScript(post: post.send(verifyChannel, "JSON.stringify(report)"),
+                                                                            ready: post.ready(verifyChannel)),
                                allFrames: false)]
         let paintChannel = BrowserFirstPaintScript.channel
         firstPaint = post == .pageChannel
@@ -93,11 +100,17 @@ nonisolated struct CEFDocumentScripts: Equatable, Sendable {
                       source: BrowserScrollReportScript.source(post: post.send(scrollChannel, "String(y)"), ready: post.ready(scrollChannel)),
                       allFrames: false)]
             : []
+        let chatChannel = BrowserChatBusyScript.channel
+        chatBusy = post == .pageChannel
+            ? [Script(world: BrowserChatBusyScript.world,
+                      source: BrowserChatBusyScript.source(post: post.send(chatChannel, "state"), ready: post.ready(chatChannel)),
+                      allFrames: false)]
+            : []
         webStoreLabels = [Script(world: BrowserWebStoreLabels.world, source: BrowserWebStoreLabels.source, allFrames: false)]
     }
 
     /// Every script, in install order.
-    var all: [Script] { media + verification + firstPaint + scrollReport + webStoreLabels }
+    var all: [Script] { media + verification + firstPaint + scrollReport + chatBusy + webStoreLabels }
 
     /// Installs every script and channel for every browser (fork API 29). Returns the names the
     /// shim refused (empty when all went in).

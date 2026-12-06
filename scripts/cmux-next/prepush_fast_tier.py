@@ -228,11 +228,17 @@ def main(argv=None) -> int:
 
             for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 signal.signal(signum, stop_worker)
-            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True, start_new_session=True)
+            # The refs reach the worker through a file, never a pipe: where a new pipe holds only 512 bytes, a write
+            # of more into one blocks in the kernel while the worker writes its own output first, and the timeout
+            # below never fires. The output pipes are only read, under that timeout, so they cannot hold it up.
+            with tempfile.TemporaryFile("w+", dir=scratch) as refs_file:
+                refs_file.write(refs)
+                refs_file.seek(0)
+                proc = subprocess.Popen(command, stdin=refs_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        text=True, start_new_session=True)
             started_worker.append(proc.pid)
             try:
-                out, err = proc.communicate(refs, timeout=WORK_SECONDS)
+                out, err = proc.communicate(timeout=WORK_SECONDS)
                 receipt.update(json.loads(out))
             except (subprocess.TimeoutExpired, ValueError):
                 # The group, whatever the worker's state: a worker that exited with no result can leave a child

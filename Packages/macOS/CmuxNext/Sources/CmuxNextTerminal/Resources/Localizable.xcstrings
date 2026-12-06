@@ -8916,6 +8916,923 @@
         }
       }
     },
+    "terminal.noFreePty.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is out of terminals"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نفدت الطرفيات على هذا الـ Mac"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj Mac je ostao bez terminala"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac har ikke flere terminaler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Mac hat keine freien Terminals mehr"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac se ha quedado sin terminales"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce Mac n’a plus de terminaux disponibles"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo Mac ha esaurito i terminali"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この Mac のターミナルの空きがありません"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac នេះអស់ terminal ហើយ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac에서 더 이상 터미널을 열 수 없습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Macen har ikke flere terminaler"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ten Mac nie ma już wolnych terminali"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac ficou sem terminais"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На этом Mac закончились терминалы"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac เครื่องนี้ไม่มีเทอร์มินัลว่างแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac’te boş terminal kalmadı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На цьому Mac закінчилися термінали"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Mac này đã hết terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac 的终端已用尽"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac 的終端機已用盡"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.title.remote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This machine is out of terminals"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "نفدت الطرفيات على هذا الجهاز"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ova mašina je ostala bez terminala"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne maskine har ikke flere terminaler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Rechner hat keine freien Terminals mehr"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta máquina se ha quedado sin terminales"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cette machine n’a plus de terminaux disponibles"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questa macchina ha esaurito i terminali"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このマシンのターミナルの空きがありません"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ាស៊ីននេះអស់ terminal ហើយ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 컴퓨터에서 더 이상 터미널을 열 수 없습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne maskinen har ikke flere terminaler"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ta maszyna nie ma już wolnych terminali"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esta máquina ficou sem terminais"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На этой машине закончились терминалы"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เครื่องนี้ไม่มีเทอร์มินัลว่างแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu makinede boş terminal kalmadı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На цій машині закінчилися термінали"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy này đã hết terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台机器的终端已用尽"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台機器的終端機已用盡"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.wait": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close tabs or apps you no longer need. The shell starts once one is free."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "أغلق علامات التبويب أو التطبيقات التي لم تعد تحتاجها. تبدأ الصدفة عندما تتوفر واحدة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zatvorite kartice ili aplikacije koje vam više ne trebaju. Ljuska se pokreće čim se jedan oslobodi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Luk faner eller apps, du ikke længere har brug for. Skallen starter, så snart en er ledig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schließe Tabs oder Apps, die du nicht mehr brauchst. Die Shell startet, sobald eines frei ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cierra las pestañas o apps que ya no necesites. La shell se inicia en cuanto haya uno libre."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fermez les onglets ou les apps dont vous n’avez plus besoin. Le shell démarre dès qu’un terminal se libère."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chiudi le schede o le app che non ti servono più. La shell si avvia appena se ne libera uno."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "不要になったタブやアプリを閉じてください。空きができるとシェルが起動します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បិទផ្ទាំង ឬកម្មវិធីដែលអ្នកលែងត្រូវការ។ សែលនឹងចាប់ផ្ដើមនៅពេលមានមួយទំនេរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "더 이상 필요 없는 탭이나 앱을 닫으세요. 자리가 나면 셸이 시작됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lukk faner eller apper du ikke lenger trenger. Skallet starter så snart en er ledig."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zamknij niepotrzebne karty lub aplikacje. Powłoka uruchomi się, gdy któryś się zwolni."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feche as abas ou apps de que não precisa mais. O shell inicia assim que um ficar livre."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Закройте ненужные вкладки или приложения. Оболочка запустится, как только один освободится."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปิดแท็บหรือแอปที่ไม่ต้องใช้แล้ว เชลล์จะเริ่มเมื่อมีที่ว่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Artık gerekmeyen sekmeleri veya uygulamaları kapatın. Biri boşalınca kabuk başlar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Закрийте непотрібні вкладки або програми. Оболонка запуститься, щойно один звільниться."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đóng các tab hoặc ứng dụng bạn không còn cần. Shell sẽ khởi động khi có chỗ trống."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "关闭不再需要的标签页或应用。有空闲时 shell 会自动启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉不再需要的分頁或 App。有空位時 shell 會自動啟動。"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.full.cmux": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS allows %1$lld at a time. All are in use, %2$lld of them by cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يسمح macOS بـ %1$lld في الوقت نفسه. جميعها قيد الاستخدام، منها %2$lld بواسطة cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS dozvoljava %1$lld istovremeno. Svi su u upotrebi, od toga %2$lld u cmuxu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillader %1$lld ad gangen. Alle er i brug, %2$lld af dem af cmux."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS erlaubt %1$lld gleichzeitig. Alle sind belegt, %2$lld davon von cmux."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS permite %1$lld a la vez. Todos están en uso, %2$lld de ellos por cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS en autorise %1$lld à la fois. Tous sont utilisés, dont %2$lld par cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne consente %1$lld alla volta. Sono tutti in uso, %2$lld da cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS で同時に使えるのは %1$lld 個です。すべて使用中で、そのうち %2$lld 個が cmux です。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS អនុញ្ញាត %1$lld ក្នុងពេលតែមួយ។ ទាំងអស់កំពុងប្រើ ក្នុងនោះ %2$lld ដោយ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS는 한 번에 %1$lld개까지 허용합니다. 모두 사용 중이며 그중 %2$lld개를 cmux가 사용합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillater %1$lld om gangen. Alle er i bruk, %2$lld av dem av cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS pozwala na %1$lld naraz. Wszystkie są w użyciu, w tym %2$lld przez cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O macOS permite %1$lld de cada vez. Todos estão em uso, %2$lld deles pelo cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS разрешает %1$lld одновременно. Все заняты, из них %2$lld — cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS อนุญาตครั้งละ %1$lld ทั้งหมดถูกใช้อยู่ โดย cmux ใช้ %2$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS aynı anda %1$lld izin veriyor. Hepsi kullanımda, %2$lld tanesi cmux’ta."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS дозволяє %1$lld одночасно. Усі зайняті, з них %2$lld — cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS cho phép %1$lld cùng lúc. Tất cả đang được dùng, %2$lld trong số đó bởi cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同时允许 %1$lld 个。已全部占用，其中 %2$lld 个由 cmux 使用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同時允許 %1$lld 個。已全部占用，其中 %2$lld 個由 cmux 使用。"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS allows %lld at a time. All are in use."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يسمح macOS بـ %lld في الوقت نفسه. جميعها قيد الاستخدام."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS dozvoljava %lld istovremeno. Svi su u upotrebi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillader %lld ad gangen. Alle er i brug."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS erlaubt %lld gleichzeitig. Alle sind belegt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS permite %lld a la vez. Todos están en uso."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS en autorise %lld à la fois. Tous sont utilisés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne consente %lld alla volta. Sono tutti in uso."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS で同時に使えるのは %lld 個です。すべて使用中です。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS អនុញ្ញាត %lld ក្នុងពេលតែមួយ។ ទាំងអស់កំពុងប្រើ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS는 한 번에 %lld개까지 허용합니다. 모두 사용 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillater %lld om gangen. Alle er i bruk."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS pozwala na %lld naraz. Wszystkie są w użyciu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O macOS permite %lld de cada vez. Todos estão em uso."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS разрешает %lld одновременно. Все заняты."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS อนุญาตครั้งละ %lld ทั้งหมดถูกใช้อยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS aynı anda %lld izin veriyor. Hepsi kullanımda."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS дозволяє %lld одночасно. Усі зайняті."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS cho phép %lld cùng lúc. Tất cả đang được dùng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同时允许 %lld 个。已全部占用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同時允許 %lld 個。已全部占用。"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.used.cmux": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS allows %1$lld at a time. %2$lld are in use, %3$lld of them by cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يسمح macOS بـ %1$lld في الوقت نفسه. %2$lld قيد الاستخدام، منها %3$lld بواسطة cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS dozvoljava %1$lld istovremeno. U upotrebi: %2$lld, od toga %3$lld u cmuxu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillader %1$lld ad gangen. %2$lld er i brug, %3$lld af dem af cmux."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS erlaubt %1$lld gleichzeitig. %2$lld sind belegt, %3$lld davon von cmux."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS permite %1$lld a la vez. Hay %2$lld en uso, %3$lld de ellos por cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS en autorise %1$lld à la fois. %2$lld sont utilisés, dont %3$lld par cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne consente %1$lld alla volta. %2$lld sono in uso, %3$lld da cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS で同時に使えるのは %1$lld 個です。%2$lld 個が使用中で、そのうち %3$lld 個が cmux です。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS អនុញ្ញាត %1$lld ក្នុងពេលតែមួយ។ %2$lld កំពុងប្រើ ក្នុងនោះ %3$lld ដោយ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS는 한 번에 %1$lld개까지 허용합니다. %2$lld개가 사용 중이며 그중 %3$lld개를 cmux가 사용합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillater %1$lld om gangen. %2$lld er i bruk, %3$lld av dem av cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS pozwala na %1$lld naraz. W użyciu: %2$lld, w tym %3$lld przez cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O macOS permite %1$lld de cada vez. %2$lld estão em uso, %3$lld deles pelo cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS разрешает %1$lld одновременно. Занято %2$lld, из них %3$lld — cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS อนุญาตครั้งละ %1$lld ใช้อยู่ %2$lld โดย cmux ใช้ %3$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS aynı anda %1$lld izin veriyor. %2$lld kullanımda, %3$lld tanesi cmux’ta."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS дозволяє %1$lld одночасно. Зайнято %2$lld, з них %3$lld — cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS cho phép %1$lld cùng lúc. %2$lld đang được dùng, %3$lld trong số đó bởi cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同时允许 %1$lld 个。已占用 %2$lld 个，其中 %3$lld 个由 cmux 使用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同時允許 %1$lld 個。已占用 %2$lld 個，其中 %3$lld 個由 cmux 使用。"
+          }
+        }
+      }
+    },
+    "terminal.noFreePty.used": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS allows %1$lld at a time. %2$lld are in use."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يسمح macOS بـ %1$lld في الوقت نفسه. %2$lld قيد الاستخدام."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS dozvoljava %1$lld istovremeno. U upotrebi: %2$lld."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillader %1$lld ad gangen. %2$lld er i brug."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS erlaubt %1$lld gleichzeitig. %2$lld sind belegt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS permite %1$lld a la vez. Hay %2$lld en uso."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS en autorise %1$lld à la fois. %2$lld sont utilisés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne consente %1$lld alla volta. %2$lld sono in uso."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS で同時に使えるのは %1$lld 個です。%2$lld 個が使用中です。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS អនុញ្ញាត %1$lld ក្នុងពេលតែមួយ។ %2$lld កំពុងប្រើ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS는 한 번에 %1$lld개까지 허용합니다. %2$lld개가 사용 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS tillater %1$lld om gangen. %2$lld er i bruk."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS pozwala na %1$lld naraz. W użyciu: %2$lld."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O macOS permite %1$lld de cada vez. %2$lld estão em uso."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS разрешает %1$lld одновременно. Занято %2$lld."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS อนุญาตครั้งละ %1$lld ใช้อยู่ %2$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS aynı anda %1$lld izin veriyor. %2$lld kullanımda."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS дозволяє %1$lld одночасно. Зайнято %2$lld."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS cho phép %1$lld cùng lúc. %2$lld đang được dùng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同时允许 %1$lld 个。已占用 %2$lld 个。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 最多同時允許 %1$lld 個。已占用 %2$lld 個。"
+          }
+        }
+      }
+    },
     "terminal.sizedFor.help": {
       "extractionState": "manual",
       "localizations": {

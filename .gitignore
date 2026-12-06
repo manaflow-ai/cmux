@@ -155,6 +155,8 @@ Packages/macOS/CmuxNext/group-line-gallery/
 Packages/macOS/CmuxNext/group-line-gallery.tar
 Packages/macOS/CmuxNext/left-bar-gallery/
 Packages/macOS/CmuxNext/left-bar-gallery.tar
+Packages/macOS/CmuxNext/favicon-matrix-gallery/
+Packages/macOS/CmuxNext/favicon-matrix-gallery.tar
 Packages/macOS/CmuxNext/leading-column-gallery/
 Packages/macOS/CmuxNext/leading-column-gallery.tar
 Packages/macOS/CmuxNext/ws-no-color-gallery/
@@ -185,3 +187,12 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+
+# Made on demand by scripts/cmux-next/plans-index.py write (CMUX-2259).
+/plans/cmux-next/INDEX.md
+
+# harness marks and tool icon gallery output
+Packages/macOS/CmuxNext/harness-marks-gallery/
+Packages/macOS/CmuxNext/harness-marks-gallery.tar
+Packages/macOS/CmuxNext/tool-marks-gallery/
+Packages/macOS/CmuxNext/tool-marks-gallery.tar

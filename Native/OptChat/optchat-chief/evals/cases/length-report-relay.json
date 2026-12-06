@@ -2,7 +2,7 @@
   "id": "length-report-relay",
   "group": "length",
   "owner": "a680",
-  "about": "A long subagent report is relayed with one line of the plan, then the result itself (cause, test, sha range, the open Settings flash), not a paraphrase (Leo 2026-11-24).",
+  "about": "A long subagent report is relayed as one short line: what changed for the person and its link (the sha range), no cause or test details unless asked (Lawrence 2026-12-05, replacing Leo's 2026-11-24 verbatim relay).",
   "history": [
     {
       "kind": "user",
@@ -27,15 +27,11 @@
         },
         {
           "type": "reply_matches",
-          "re": "(?i)Settings"
-        },
-        {
-          "type": "reply_matches",
-          "re": "(?i)background|first frame|makeKeyAndOrderFront|RestartFlashTests"
+          "re": "(?i)flash"
         },
         {
           "type": "max_words",
-          "n": 140
+          "n": 30
         }
       ]
     }

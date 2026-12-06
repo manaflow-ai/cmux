@@ -59,6 +59,8 @@ export async function renderPage(
     wrap?: (page: ReactNode) => ReactNode;
     /** The store's Models re-reads (default: the app's). */
     modelsRetry?: ModelsRetry;
+    /** Wraps the page (a React Profiler that counts its commits). */
+    wrap?: (page: ReactNode) => ReactNode;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");

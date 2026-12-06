@@ -77,7 +77,7 @@ pub struct Applied {
 /// Open `items` for `machine_id` (the answer's own machine must match it). The personal vault's value wins over the
 /// team's for one name. Returns the values to write and the new state.
 pub fn open_all(
-    daemon_private: &[u8; 32],
+    daemon_private: &[u8],
     machine_id: &str,
     answered_machine: &str,
     items: &[Delivered],

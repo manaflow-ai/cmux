@@ -225,6 +225,10 @@
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
     },
+    "mobile.phoneAlerts": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
     "phone.keepAwake": {
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
@@ -849,6 +853,11 @@
               "key": "tabs.hideLoneChatTab",
               "title": "Hide tab bar for a single chat",
               "summary": "Hide the tab strip when a pane holds only one chat."
+            },
+            {
+              "key": "tabs.agentTabGroups",
+              "title": "Group the tabs each agent opens",
+              "summary": "Put the pages an agent opens in one tab group per agent, named for its chat."
             }
           ]
         },
@@ -1895,6 +1904,11 @@
               "key": "mobile.phoneFolderAccess",
               "title": "Let iPhones browse folders",
               "summary": "iPhones you allow can list and open the folders cmux can open here."
+            },
+            {
+              "key": "mobile.phoneAlerts",
+              "title": "Ring iPhone for agent questions",
+              "summary": "Questions reach your iPhone quietly while you use this Mac, and ring when you're away."
             }
           ]
         },

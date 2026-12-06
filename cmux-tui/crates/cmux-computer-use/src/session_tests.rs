@@ -61,3 +61,37 @@ fn hostile_session_keys_stay_one_file_in_the_sessions_folder() {
     assert!(Sessions::open(Some(&dir)).has_grant("../../etc/x", "a"));
     assert_ne!(file_name("a:b"), file_name("a_b"));
 }
+
+#[test]
+fn one_agent_session_is_one_key_whatever_connection_asks() {
+    let env = |pairs: Vec<(&'static str, String)>| {
+        move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone())
+    };
+    let named = ["ACPMUX_COMPUTER_USE_SESSION", "CMUX_AGENT_SESSION"];
+    // A chat cmux started: the session cmux named wins over the agent's own id.
+    let chat =
+        env(vec![("CMUX_AGENT_SESSION", "s-1".into()), ("CLAUDE_CODE_SESSION_ID", "abc".into())]);
+    assert_eq!(agent_key(&named, chat).as_deref(), Some("s-1"));
+    // A terminal's Claude Code: every server it starts and its shell see the same id.
+    let terminal =
+        env(vec![("CLAUDE_CODE_SESSION_ID", " abc ".into()), ("CMUX_AGENT_SESSION", "  ".into())]);
+    assert_eq!(agent_key(&named, terminal).as_deref(), Some("claude:abc"));
+    assert_eq!(
+        agent_key(&[], env(vec![("CODEX_THREAD_ID", "t-9".into())])).as_deref(),
+        Some("codex:t-9")
+    );
+    // Outside an agent there is no shared key: the caller keeps its own.
+    // Codex started from Claude Code's shell inherits Claude's id: no shared session, no grant of Claude's.
+    let nested =
+        env(vec![("CLAUDE_CODE_SESSION_ID", "abc".into()), ("CODEX_THREAD_ID", "t-9".into())]);
+    assert_eq!(agent_key(&[], nested), None);
+    let nested_chat = env(vec![
+        ("CMUX_AGENT_SESSION", "s-1".into()),
+        ("CLAUDE_CODE_SESSION_ID", "abc".into()),
+        ("CODEX_THREAD_ID", "t-9".into()),
+    ]);
+    assert_eq!(agent_key(&named, nested_chat), None);
+    assert_eq!(agent_key(&named, env(vec![("HOME", "/Users/me".into())])), None);
+    let key = agent_key(&[], env(vec![("CLAUDE_CODE_SESSION_ID", "x".repeat(500))])).unwrap();
+    assert_eq!(key.len(), "claude:".len() + 128, "a hostile id is cut, never a huge key");
+}

@@ -4,7 +4,8 @@ public import Foundation
 /// Whether this launch sends crash reports, and how they are labeled.
 ///
 /// The consent rule: the person's `sendAnonymousTelemetry` choice (off until
-/// the person turns it on: a fresh install sends nothing), the `DisableTelemetry` managed policy
+/// the person turns it on: a fresh install sends nothing; a cmux team member's NIGHTLY is the one
+/// exception, ``crashReportsOptIn(in:bundleID:isDebugBuild:)``), the `DisableTelemetry` managed policy
 /// winning over it, read once per launch, never inside a test process, and
 /// only for a build that identifies as cmux (forks keep the public source
 /// and its DSN; their reports must not reach us).
@@ -91,6 +92,22 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
     /// to make sure it's opt out by defautl i assume?").
     public static func telemetryOptIn(in defaults: UserDefaults) -> Bool {
         (defaults.object(forKey: telemetryKey) as? Bool) ?? false
+    }
+
+    /// Whether this launch sends crash reports: the person's choice in `defaults` when they made
+    /// one (on or off). With no choice, a NIGHTLY build sends crash reports on a Mac whose last
+    /// signed-in account was a member of the cmux team (``CrashReportIdentity/cmuxTeamMemberKey``),
+    /// so the people who build cmux see their own dogfood crashes. Everyone else, and every other
+    /// channel, stays off until the person turns it on (#55065). Only the crash reporter reads this
+    /// (with it, every report gated on its start: hangs, lag spikes, memory pressure, browser
+    /// failures, stall counts); hang report invitations and analytics keep ``telemetryOptIn(in:)``.
+    /// - Parameters:
+    ///   - defaults: The app's own defaults.
+    ///   - bundleID: The bundle identifier (its channel).
+    ///   - isDebugBuild: Whether this is a Debug compile (always the DEV channel).
+    public static func crashReportsOptIn(in defaults: UserDefaults, bundleID: String?, isDebugBuild: Bool) -> Bool {
+        if let choice = defaults.object(forKey: telemetryKey) as? Bool { return choice }
+        return TeamNightlyCrashReports.applies(in: defaults, bundleID: bundleID, isDebugBuild: isDebugBuild)
     }
 
     /// The channel and tag of a cmux bundle, or nil for a foreign build.

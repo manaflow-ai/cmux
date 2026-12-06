@@ -1,0 +1,60 @@
+{
+  "caption": "Type pin in the palette: it reads Pin Workspace, and Unpin Workspace once the workspace is pinned.",
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "Search the palette for pin",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.open",
+          "args": {
+            "query": "pin"
+          },
+          "focus": true
+        }
+      },
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "Pin the workspace",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.toggleWorkspacePin"
+        }
+      },
+      "wait": 1.5,
+      "shot": false
+    },
+    {
+      "title": "The same search now reads Unpin Workspace",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.open",
+          "args": {
+            "query": "pin"
+          },
+          "focus": true
+        }
+      },
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.2,
+    0.05,
+    0.6,
+    0.85
+  ]
+}

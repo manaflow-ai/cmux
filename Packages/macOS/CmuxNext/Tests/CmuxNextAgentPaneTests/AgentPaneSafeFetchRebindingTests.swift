@@ -79,6 +79,10 @@ struct AgentPaneSafeFetchRebindingTests {
 
         // The check's lookup says public; every later lookup says 127.0.0.1.
         let dns = RebindingResolver()
+        // `127.1` is a name the egress gate does not list (#54026), and a debug build enforces the gate: it would be
+        // refused before the fetch's own check ever looked it up. Named as a person names a self-hosted server, it
+        // reaches the check this test is about.
+        CmuxEgress.allowNamed("127.1")
         var fetch = AgentPaneSafeFetch()
         fetch.guarded.resolver = dns
         fetch.guarded.timeout = .seconds(3)

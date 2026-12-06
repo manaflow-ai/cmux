@@ -17,6 +17,9 @@ needs = ["rust", "zig"]
 # --write; tests/test_cargo_step_reads.py fails on drift), and the fake agent the matrix drives.
 inputs_from = "ci/steps.d/acpmux-skew-matrix.reads"
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
   "cmux-tui/crates/acpmux/tests/fake_agent.py",
   "ghostty-next",
   "scripts/cmux-next/acpmux-skew-matrix.py",
@@ -35,6 +38,8 @@ export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
 unset CMUX_ZIG ZIG
 # The last feat-cmux-next push's build (read only; a miss builds cold).
 ../scripts/ci/cmux-tui-test-target.sh restore
+# The linux job's slot is memory-capped: one cargo job per 6 GiB, the giant rustc one at a time (tests/test_ci_steps_giant_cargo_mem.py).
+source "$(git rev-parse --show-toplevel)/scripts/ci/cargo-mem-env.sh"
 cargo build --locked -p cmux-tui --bin cmux-tui -p acpmux --bin acpmux
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 cd "$root"

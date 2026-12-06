@@ -282,7 +282,8 @@ pub(super) fn apply(
     if let (Some(last), Some(input)) = (&state.last, input.as_object_mut()) {
         input.insert("last".to_owned(), last.clone());
     }
-    let mut reply = cmux_web_pieces::evaluate_with(&input, keys);
+    let ratchet = dir.join("pq-ratchet.json");
+    let mut reply = cmux_web_pieces::evaluate_with_ratchet(&input, keys, Some(&ratchet));
     report_only(&command.channel, &mut reply);
     let taken = reply.get("taken").and_then(Value::as_bool).unwrap_or(false);
     if taken {
@@ -458,7 +459,7 @@ pub(super) fn log(path: &Path, line: &Value, refused: bool, max: u64) -> Result<
 /// `cmux_web_pieces::MAX_BYTES` of a body are read. The client is the one `cmux customize use`
 /// fetches its signed pointers with (cli/customize/pr.rs).
 pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {

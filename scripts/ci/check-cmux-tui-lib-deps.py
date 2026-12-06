@@ -27,6 +27,9 @@ ONLY_IN_BIN = {
     ("dependencies", "", "cmux-tui-lib"),
     ("dev-dependencies", "", "cmux-tui-test-modules"),
     ("dependencies", "", "cmux-build-identity"),
+    # The bench-only `mimalloc-mac` allocator (#71104): only src/bin/cmux-tui.rs names it, a binary of cmux-tui's
+    # own that cmux-tui-lib (src/main.rs) never compiles, and cmux-tui-lib has no `mimalloc-mac` feature to enable it.
+    ("dependencies", 'cfg(target_os = "macos")', "mimalloc"),
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 

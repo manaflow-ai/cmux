@@ -117,7 +117,7 @@ impl ChatArgs {
 
 /// rustls needs a process-wide crypto provider; the workspace builds reqwest without one.
 pub fn install_tls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 /// Runs `cmux-autocloud` with these arguments (the first names the program, as `args_os` gives)

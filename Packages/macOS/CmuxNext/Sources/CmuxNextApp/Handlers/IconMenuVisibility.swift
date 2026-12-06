@@ -31,7 +31,10 @@ enum IconMenuVisibility {
         hide("screen.clearIcon", registry) { invocation in
             guard let target = invocation.target, target.kind == .screen else { return nil }
             let screens = context.services.machines.daemons.lazy.flatMap(\.store.workspaces).flatMap(\.screens)
-            return lookup(screens.first { $0.id == target.id }) { $0.icon }
+            guard let screen = screens.first(where: { $0.id == target.id }) else { return nil }
+            // On several selected screens the row clears every one: shown while any has an icon.
+            let ref = invocation.actsOnTabSelection ? context.screen(invocation) : nil
+            return (ref.map { context.actingScreens(invocation, $0) } ?? [screen]).contains { !($0.icon ?? "").isEmpty }
         }
     }
 

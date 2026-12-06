@@ -189,3 +189,55 @@ fn a_settings_file_with_auto_cloud_true_turns_the_hybrid_start_on() {
     assert_eq!(flag(Some("{}")), None);
     assert_eq!(flag(None), None);
 }
+
+#[test]
+fn verify_refuses_non_canonical_base64_and_wrong_length_signature() {
+    let pair = key_pair();
+    let key = encode(pair.public_key().as_ref());
+    let data = br#"{"version":1}"#;
+    let sig = encode(pair.sign(data).as_ref());
+    assert!(verify(data, sig.as_bytes(), &key));
+    // Non-canonical trailing base64 bits (64-byte sig ends with "=="; low 4 bits of char 85 are unused).
+    let mut bytes = sig.as_bytes().to_vec();
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let pos = alphabet.iter().position(|b| *b == bytes[85]).unwrap();
+    bytes[85] = alphabet[pos ^ 1];
+    assert!(!verify(data, &bytes, &key), "non-canonical base64 padding bits must be refused");
+    // Embedded whitespace and wrong-length key/signature must be refused.
+    assert!(!verify(data, format!("{} {}", &sig[..10], &sig[10..]).as_bytes(), &key));
+    assert!(!verify(data, encode(&[0u8; 63]).as_bytes(), &key));
+}
+
+#[test]
+fn store_refuses_rollback_expired_and_oversized_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let pair = key_pair();
+    let key = encode(pair.public_key().as_ref());
+    let sign = |doc: &[u8]| encode(pair.sign(doc).as_ref());
+
+    // Store seq 5 first.
+    let v5 = br#"{"version":1,"seq":5,"default":{"DisabledFeatures":["x"]}}"#;
+    store(root.path(), v5, sign(v5).as_bytes(), &key).unwrap();
+    // Replaying older seq 4 must be refused and keep seq 5.
+    let v4 = br#"{"version":1,"seq":4,"default":{"DisabledFeatures":[]}}"#;
+    assert!(
+        store(root.path(), v4, sign(v4).as_bytes(), &key).is_err(),
+        "lower seq replay must be refused"
+    );
+    assert_eq!(cached(root.path(), &key).unwrap()["seq"], 5);
+
+    // An already-expired document must be refused.
+    let expired = br#"{"version":1,"seq":6,"expires_at":1,"default":{"DisabledFeatures":[]}}"#;
+    assert!(
+        store(root.path(), expired, sign(expired).as_bytes(), &key).is_err(),
+        "expired flags document must be refused"
+    );
+
+    // An oversized document (> 256 KiB) must be refused.
+    let pad = "a".repeat(300 * 1024);
+    let huge = format!(r#"{{"version":1,"seq":7,"pad":"{pad}","default":{{}}}}"#);
+    assert!(
+        store(root.path(), huge.as_bytes(), sign(huge.as_bytes()).as_bytes(), &key).is_err(),
+        "oversized flags document must be refused"
+    );
+}

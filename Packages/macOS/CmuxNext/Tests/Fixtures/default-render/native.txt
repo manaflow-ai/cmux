@@ -102,6 +102,7 @@ tunable agentPane.debug.thoughtFoldThreshold = .every
 tunable agentPane.debug.thoughtHeader = .duration
 tunable agentPane.debug.topStripStyle = .default
 tunable agentPane.debug.turnActionsPlacement = .left
+tunable agentPane.debug.unreadBar = .quiet
 tunable appearance.borders = .default
 tunable apps.section.look = .card
 tunable apps.store.surface = .web

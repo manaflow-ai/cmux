@@ -65,7 +65,7 @@ impl Surface {
             env,
         };
         let service = HolderService::for_root(&spawn.host_root)?;
-        let terminal = service.spawn(&request, &spawn.seed)?;
+        let terminal = service.spawn(&request, &spawn.seed).map_err(no_free_pty_typed)?;
         crate::debug_spans::mark("surface.holder_spawned");
         let launched = Self::run_on_holder(
             &terminal,
@@ -308,9 +308,30 @@ fn holder_environment(
     for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
         env.remove(OsStr::new(key));
     }
+    // A test's injected PTY failures are the holder's alone, never a shell's.
+    env.remove(OsStr::new(cmux_holder::TEST_OPENPTY_FAILURES_ENV));
     env
 }
 
 #[cfg(test)]
 #[path = "holder_spawn_tests.rs"]
 mod tests;
+
+/// A holder SPAWN refused for lack of a free PTY as the same typed launch
+/// failure a terminal host reports (`HostLaunchFailureKind::PtyCapacityExhausted`),
+/// so the owner reclaims PTYs, keeps the tab and names the cause
+/// (`mux::pty_reclaim::is_pty_exhaustion`); any other error as it is. The
+/// holder became the default terminal model on macOS (#54418) answering a
+/// full table with a bare "open a PTY" error, which no caller could tell
+/// from any other failure.
+fn no_free_pty_typed(error: std::io::Error) -> anyhow::Error {
+    use crate::terminal_host_protocol::{HostLaunchFailure, HostLaunchFailureKind};
+    if cmux_holder::link::spawn_found_no_free_pty(&error) {
+        return HostLaunchFailure::bounded(
+            HostLaunchFailureKind::PtyCapacityExhausted,
+            format!("terminal launch failed: PTY capacity exhausted: {error}"),
+        )
+        .into();
+    }
+    error.into()
+}

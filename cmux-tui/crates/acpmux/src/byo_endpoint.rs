@@ -911,7 +911,7 @@ pub(crate) async fn fetch_model_list(
 ) -> Result<Vec<String>, String> {
     // The person typed this endpoint: the gate lets it through (docs/privacy.md "hosts you name").
     cmux_egress::allow_named(url);
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .timeout(timeout)
         // timeout: connecting to the endpoint's model list (a check of a harness being added); the whole fetch keeps FETCH_TIMEOUT
@@ -1021,7 +1021,7 @@ fn certificate_error(error: &reqwest::Error) -> bool {
 pub(crate) async fn check_cloudflare(base: &str, model: &str, key: &str) -> Result<(), String> {
     // The person typed this gateway: the gate lets it through (docs/privacy.md "hosts you name").
     cmux_egress::allow_named(base);
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())

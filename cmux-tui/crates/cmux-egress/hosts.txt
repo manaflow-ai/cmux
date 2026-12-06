@@ -484,6 +484,11 @@ generativelanguage.googleapis.com
 # when: when you search a city in the clock and weather widget
 # off: remove the widget (a customize template you installed)
 geocoding-api.open-meteo.com
+# a video or file attached to a GitHub issue or pull request (github.com/user-attachments), which github.com redirects to this storage host with a short-lived signed address; shown when a reply links it
+# sends: a download request for the file (your IP address and the file's signed address; no GitHub account data)
+# when: when a chat reply you open links a GitHub attachment (a video loads with no click, other files after a click; never when agentPane.images.remote is never)
+# off: set agentPane.images.remote to never
+github-production-user-asset-6210df.s3.amazonaws.com
 # git, the GitHub CLI and the GitHub API for repos, PRs and Cloud machines; release media
 # sends: your GitHub token and the repo, PR and file requests you or an agent make
 # when: when you or an agent use git, gh or the app's GitHub views

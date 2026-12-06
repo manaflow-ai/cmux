@@ -23,6 +23,7 @@ pub use dpi::dropped_wireguard_datagrams;
 pub mod tailnet;
 pub mod webrtc;
 pub mod wireguard;
+pub mod wireguard_pq;
 
 /// The transport switch (PROTOCOL.md "Transport switch").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -239,6 +240,10 @@ pub struct DialOptions {
     /// dialed with [`crate::LinkConfig::aligned`] pings on every 10 s beat
     /// instead ([`crate::keepalive`]).
     pub aligned_keepalives: bool,
+    /// WireGuard takes an ML-KEM-1024 preshared key (dial/wireguard_pq.rs): the dialer offers
+    /// `pqKey`, the answerer answers it. Off, this side acts as a build from before it (it offers
+    /// none and ignores a phone's): tests of an older peer.
+    pub wg_pq: bool,
     /// Bound on the whole dial or answer.
     pub timeout: Duration,
     /// Dial side, WebRTC: how long an offer waits for the Mac's answer. An
@@ -279,6 +284,7 @@ impl Default for DialOptions {
     fn default() -> Self {
         Self {
             ice_servers: Vec::new(),
+            wg_pq: true,
             relay: None,
             force_relay: false,
             diagnosis: diagnosis::Diagnosis::default(),
