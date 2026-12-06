@@ -50,6 +50,10 @@ let quickSlideSpace = TabsScreenSpace.name
     /// How far the dock's row is scrolled along its track (0 unless its tabs overflow the screen).
     var dockScroll: CGFloat = 0
     var dockOpen: CGFloat = 0
+    /// Whether the docked card is moving on an animation (its glide under the finger, the dock
+    /// opening): a pop of the card's page stays up until it stops (`DockPagePop`).
+    private(set) var cardMoves = false
+    @ObservationIgnored private var cardMotion = 0
     var landProgress: CGFloat = 0
     /// The entry the dock released on.
     var landingTarget: Int?
@@ -98,10 +102,22 @@ let quickSlideSpace = TabsScreenSpace.name
         let focus = g.dockFisheye.focus(forFinger: x + scroll) - scroll
         if UIAccessibility.isReduceMotionEnabled {
             dockFocus = focus
-        } else {
-            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { dockFocus = focus }
+        } else if focus != dockFocus {
+            moveCard(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { dockFocus = focus }
         }
         edgeScroller.follow(finger: x, geometry: g, state: self)
+    }
+
+    /// Moves the docked card on `animation` (`change` sets its focus, or how open the dock is), with
+    /// `cardMoves` set until the last motion started is over (its animation removed).
+    func moveCard(_ animation: Animation, _ change: () -> Void) {
+        cardMotion += 1
+        let motion = cardMotion
+        if !cardMoves { cardMoves = true }
+        withAnimation(animation, completionCriteria: .removed, change) { [weak self] in
+            guard let self, self.cardMotion == motion else { return }
+            self.cardMoves = false
+        }
     }
 
     /// One edge-scroll step: the row moved to `scroll`; the finger, still, is over another entry.
@@ -895,10 +911,14 @@ private struct DockStage: View {
                     top: g.dockTop, width: g.size.width, scroll: state.dockScroll, focus: state.dockFocus, open: state.dockOpen,
                     land: state.landProgress, colors: colors, probe: state.frames)
                 .allowsHitTesting(false)
+            let shownMidX = g.size.width > 0 ? (g.shownMinX + g.shownWidth / 2) / g.size.width : 0.5
             DockPreviewPage(entry: pageEntry, dimmed: pageEntry != previewEntry, still: still, preview: preview,
-                            reduceMotion: reduceMotion, pops: target == nil, colors: colors, probe: state.frames,
-                            shownMidX: g.size.width > 0 ? (g.shownMinX + g.shownWidth / 2) / g.size.width : 0.5)
+                            colors: colors, probe: state.frames, shownMidX: shownMidX)
                 .equatable()
+                // One page at a time: a new tab swaps in place and pops (0.95 to 1 and back), not
+                // while the card lands.
+                .modifier(DockPagePop(entry: pageEntry, pops: !reduceMotion && target == nil, cardMoves: state.cardMoves,
+                                      anchor: UnitPoint(x: shownMidX, y: 0.5)))
                 .modifier(DockPreviewPlacement(
                     label: DockPreviewLabel(symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
                                             title: Self.title(entries, previewEntry), entry: previewEntry, count: entries.count,
@@ -1089,9 +1109,6 @@ private nonisolated struct DockPreviewPage: View, Equatable {
     var dimmed: Bool
     var still: UIImage?
     var preview: (Int) -> AnyView?
-    var reduceMotion: Bool
-    /// A new tab's page pops in (0.95 to 1); not while the card lands.
-    var pops: Bool
     var colors: TabsKitTheme.Colors
     var probe: QuickSlideFrameProbe
     /// The middle of what the docked card shows, as a share of the page's width (0.5; the band's
@@ -1099,8 +1116,7 @@ private nonisolated struct DockPreviewPage: View, Equatable {
     var shownMidX: CGFloat = 0.5
 
     static func == (a: Self, b: Self) -> Bool {
-        a.entry == b.entry && a.dimmed == b.dimmed && a.still === b.still && a.reduceMotion == b.reduceMotion && a.pops == b.pops
-            && a.shownMidX == b.shownMidX
+        a.entry == b.entry && a.dimmed == b.dimmed && a.still === b.still && a.shownMidX == b.shownMidX
     }
 
     @MainActor var body: some View {
@@ -1127,47 +1143,69 @@ private nonisolated struct DockPreviewPage: View, Equatable {
         }
         .opacity(dimmed ? 0.55 : 1)
         .animation(.easeOut(duration: 0.12), value: dimmed)
-        // One page at a time: a new tab swaps in place and pops (from 0.95 to 1 and back) on a spring.
-        .modifier(DockPagePop(entry: entry, pops: !reduceMotion && pops, anchor: UnitPoint(x: shownMidX, y: 0.5)))
     }
 }
 
-/// The card's page, about the middle of what the card shows: at 0.95 between tabs, and when another
-/// tab's page swaps in (`entry` changes) it springs to 1 and back (`DockPagePopCurve`), as the
-/// `phaseAnimator([0.95, 1.0], trigger: entry)` it replaces did. No pop (Reduce Motion, the landing): 1.
-/// Keyframes, worked out on every frame: the phase animator animated the scale as an effect of its
-/// own, and while it ran the page kept its place on screen as the card moved on under the finger, cut
-/// at the card's old edge with the dim showing beside it (iPhone Duo, 40 frames of one slide, by up to
-/// 59 points; the iPhone too). A scale worked out by an animatable modifier never reached the screen
-/// (fleet run a4cb9def: the logged scale ran 0.95 to 1, the recorded page stayed at 1).
+/// The card's page, about the middle of what the card shows: the `phaseAnimator([0.95, 1.0], trigger:
+/// entry)` it replaces, drawn by keyframes. The page rests at 0.95; when another tab's page swaps in
+/// (`entry` changes) it springs to 1, and back to rest once its spring has run and the card has
+/// stopped moving (`cardMoves`); a swap while it is up sends it back to rest. That is what the phase
+/// animator did under the moving card: it moved to its next phase only once the card's glide was
+/// over (a probe app on the iPhone Duo simulator: 0.001-0.03 s after the glide's animation was
+/// removed; iPhone, base 1a74b198: back 0.67-0.83 s after the swap), and a trigger at its upper
+/// phase took it down. Keyframes, worked out on every frame, because the phase animator's scale was
+/// an animation of its own under the moving card: while it ran the page kept its place on screen as
+/// the card moved on, cut at the card's old edge with the dim beside it (iPhone Duo, 40 frames of
+/// one slide, by up to 59 points; the iPhone too); the probe pinned the page with any animated
+/// effect there, the scale or the opacity. No pop (Reduce Motion, the landing): 1.
 private struct DockPagePop: ViewModifier {
     var entry: Int
     /// Pops at all (no Reduce Motion, not while the card lands).
     var pops: Bool
+    var cardMoves: Bool
     var anchor: UnitPoint
+    @State private var up = false
+    @State private var poppedAt = ContinuousClock.now
+
+    private struct Turn: Equatable {
+        var up: Bool
+        var cardMoves: Bool
+    }
 
     func body(content: Content) -> some View {
-        content.keyframeAnimator(initialValue: DockPagePopCurve.rest, trigger: entry) { page, scale in
-            page.scaleEffect(pops ? scale : 1, anchor: anchor)
-        } keyframes: { _ in
-            DockPagePopCurve.keyframes
-        }
+        content
+            .keyframeAnimator(initialValue: DockPagePopCurve.rest, trigger: up) { page, scale in
+                page.scaleEffect(pops ? scale : 1, anchor: anchor)
+            } keyframes: { _ in
+                DockPagePopCurve.keyframes(up: up)
+            }
+            .onChange(of: entry) {
+                up.toggle()
+                if up { poppedAt = .now }
+            }
+            .task(id: Turn(up: up, cardMoves: cardMoves)) {
+                guard up, let hold = DockPagePopCurve.hold(after: poppedAt.duration(to: .now), cardMoves: cardMoves) else { return }
+                if hold > .zero { try? await Task.sleep(for: hold) }
+                if !Task.isCancelled { up = false }
+            }
     }
 }
 
-/// The card page's pop on the phase animator's spring: from where it rests up to 1 for the spring's
-/// duration (0.22 s, where the phase animator moved on to its next phase), then back down to rest until
-/// the spring settles. Measured on iPhone with the phase animator: the page reached 1 and started back
-/// about 0.2 s after the swap, and was at 0.95 again 0.15 s later.
+/// The card page's pop on the phase animator's spring: up to 1 at a swap, back to rest after.
 enum DockPagePopCurve {
     static let rest: CGFloat = 0.95
     static let spring = Spring(response: 0.22, dampingRatio: 0.8)
 
-    static var keyframes: some Keyframes<CGFloat> {
-        KeyframeTrack {
-            SpringKeyframe<CGFloat>(1, duration: spring.duration, spring: spring)
-            SpringKeyframe<CGFloat>(rest, duration: spring.settlingDuration, spring: spring)
-        }
+    /// One leg of the pop, from wherever the page is: up to 1, or back to rest.
+    static func keyframes(up: Bool) -> some Keyframes<CGFloat> {
+        KeyframeTrack { SpringKeyframe<CGFloat>(up ? 1 : rest, spring: spring) }
+    }
+
+    /// How much longer a pop `elapsed` after its swap stays up: the rest of its spring's duration
+    /// (0.22 s), or nil while the card moves (it turns back once the card has stopped).
+    static func hold(after elapsed: Duration, cardMoves: Bool) -> Duration? {
+        guard !cardMoves else { return nil }
+        return max(.zero, .seconds(spring.duration) - elapsed)
     }
 }
 

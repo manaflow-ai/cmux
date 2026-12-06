@@ -169,20 +169,30 @@ struct QuickSlideLandingTests {
         #expect(portrait.dockStillSize == portrait.dockCardSize)
     }
 
-    /// The card's page pops as the phase animator it replaced did (measured on iPhone, fleet run
-    /// a4cb9def): at rest 0.95; at the swap it springs to 1 by 0.15 s, starts back at 0.22 s (the
-    /// spring's duration), and is at 0.95 again 0.15 s later, until the spring settles.
+    /// The card's page pops as the phase animator it replaced did (a probe app on the iPhone Duo
+    /// simulator; iPhone, base 1a74b198): at a swap up to 1 on its spring, held for at least the
+    /// spring's duration and until the card stops moving, then back to 0.95 on the same spring.
     @Test func theDocksPagePopsToWholeAndBackToNinetyFivePercent() {
-        let pop = KeyframeTimeline(initialValue: DockPagePopCurve.rest) { DockPagePopCurve.keyframes }
         let spring = DockPagePopCurve.spring
         #expect(DockPagePopCurve.rest == 0.95)
         #expect(spring.duration == 0.22)
-        #expect(pop.value(time: 0) == 0.95)
-        #expect(abs(pop.value(time: 0.15) - 1) < 0.002)
-        #expect(abs(pop.value(time: spring.duration) - 1) < 0.002)
-        #expect(abs(pop.value(time: spring.duration + 0.15) - 0.95) < 0.003)
-        #expect(abs(pop.value(time: pop.duration) - 0.95) < 0.0005)
-        #expect(abs(pop.duration - (spring.duration + spring.settlingDuration)) < 1e-9)
+        let up = KeyframeTimeline(initialValue: DockPagePopCurve.rest) { DockPagePopCurve.keyframes(up: true) }
+        #expect(up.value(time: 0) == 0.95)
+        #expect(abs(up.value(time: 0.15) - 1) < 0.002)
+        #expect(abs(up.value(time: up.duration) - 1) < 0.0005)
+        let back = KeyframeTimeline(initialValue: 1) { DockPagePopCurve.keyframes(up: false) }
+        #expect(back.value(time: 0) == 1)
+        #expect(abs(back.value(time: 0.15) - 0.95) < 0.003)
+        #expect(abs(back.value(time: back.duration) - 0.95) < 0.0005)
+
+        func seconds(_ d: Duration?) -> Double? {
+            d.map { Double($0.components.seconds) + Double($0.components.attoseconds) * 1e-18 }
+        }
+        // The spring's duration from the swap, and never while the card moves.
+        #expect(abs((seconds(DockPagePopCurve.hold(after: .zero, cardMoves: false)) ?? -1) - 0.22) < 1e-9)
+        #expect(abs((seconds(DockPagePopCurve.hold(after: .milliseconds(100), cardMoves: false)) ?? -1) - 0.12) < 1e-9)
+        #expect(DockPagePopCurve.hold(after: .milliseconds(100), cardMoves: true) == nil)
+        #expect(DockPagePopCurve.hold(after: .milliseconds(700), cardMoves: false) == .zero)
     }
     #endif
 }
