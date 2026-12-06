@@ -31,8 +31,9 @@ class SidebarScroll(unittest.TestCase):
                    {"start_unix_ms": 130, "end_unix_ms": 150, "complete": True}]
         one = types.SimpleNamespace(stdout="\n".join(stream_event(at) for at in (110, 140)))
         two = types.SimpleNamespace(stdout=stream_event(118))
-        with mock.patch.object(scroll.subprocess, "run", side_effect=[one, two]):
-            scroll.verify_load(samples, types.SimpleNamespace(cli="acpmux", env={}), ["one", "two"], 2)
+        with mock.patch.object(scroll.subprocess, "run", side_effect=[one, two]) as run:
+            scroll.verify_load(samples, types.SimpleNamespace(cli="acpmux", env={}), {"one": 100_000, "two": 0}, 2)
+        self.assertEqual(run.call_args_list[0].args[0], ["acpmux", "session", "tail", "one", "--since", "100000"])
         self.assertEqual(samples[0]["stream_chunks"], {"one": 1, "two": 1})
         self.assertTrue(samples[0]["complete"])
         self.assertFalse(samples[1]["complete"])
@@ -348,6 +349,20 @@ class SettledAndOddities(unittest.TestCase):
         self.assertTrue(s["end_matches_reference"])
         self.assertEqual(s["settled_ms"], 8.0)
         self.assertEqual(s["oddities"], [])
+
+
+class ChatTabReadback(unittest.TestCase):
+    def test_action_error_still_allows_a_tab_confirmed_by_session_id(self):
+        control = mock.Mock()
+        control.action.return_value = {"error": "action returned no destination"}
+        harness = tsf.Harness(None, types.SimpleNamespace(control=control), None, None)
+        harness.pane_id = "pane_1"
+        tabs = [{"id": "tab_other", "agent_session": "other"},
+                {"id": "pending_tab_chat", "agent_session": "chat"},
+                {"id": "tab_chat", "agent_session": "chat"}]
+        harness.pane_tabs = lambda: (tabs, None)
+        self.assertEqual(harness.open_chat_tab("chat"), "tab_chat")
+        control.action.assert_called_once_with("agent.openSessionTab", session="chat", target="pane:pane_1")
 
 
 class SetupFaultRows(unittest.TestCase):

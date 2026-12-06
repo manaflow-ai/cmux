@@ -99,9 +99,9 @@ def verify_load(samples, agents, sessions, expected):
     """Read transcripts after all measured windows so evidence collection adds no measured load."""
     windows = [(s["start_unix_ms"], s["end_unix_ms"]) for s in samples]
     counts, errors = {}, []
-    for session in sessions:
+    for session, cursor in sessions.items():
         try:
-            tail = subprocess.run([agents.cli, "session", "tail", session, "--since", "0"], env=agents.env,
+            tail = subprocess.run([agents.cli, "session", "tail", session, "--since", str(cursor)], env=agents.env,
                                   capture_output=True, text=True, check=True, timeout=60)
             counts[session] = count_chunks(tail.stdout.splitlines(), windows)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
@@ -111,4 +111,4 @@ def verify_load(samples, agents, sessions, expected):
         sample["stream_chunks"] = chunks
         sample["stream_errors"] = errors
         sample["expected_streams"] = expected
-        sample["complete"] &= len(chunks) == expected and all(chunks.values())
+        sample["complete"] &= not errors and len(chunks) == expected and all(chunks.values())
