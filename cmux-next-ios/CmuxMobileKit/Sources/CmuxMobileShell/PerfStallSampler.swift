@@ -24,6 +24,29 @@ final class PerfStallSampler: Sendable {
     static let bar: TimeInterval = 0.012
     /// The pause between a ping answered and the next.
     static let gap: UInt32 = 8000
+    /// `CMUX_MOBILE_STALL_STACKS=MS` (a bench's launch environment): every hold of the main thread
+    /// of MS or longer is appended to Documents/stall-stacks.log, one line each: the app's uptime in
+    /// seconds, the hold's milliseconds and the stack. The scroll bench's runner reads the file
+    /// beside its own frame times, so a slow frame has a name (the app's work, a lock, or nothing
+    /// at all: a host that did not run the app).
+    private static let logBarMs: Double? = ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_STACKS"]
+        .flatMap(Double.init).flatMap { $0 >= 8 ? $0 : nil }
+
+    @MainActor
+    static func startLogIfRequested() {
+        guard let least = logBarMs,
+              let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let file = folder.appending(path: "stall-stacks.log")
+        try? FileManager.default.removeItem(at: file)
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        guard let handle = try? FileHandle(forWritingTo: file) else { return }
+        shared.start { ms, stack, _ in
+            guard ms >= least else { return }
+            let line = String(format: "%.3f %.1f ", ProcessInfo.processInfo.systemUptime, ms) + stack + "\n"
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+        }
+    }
     /// A hold longer than this is the app suspended, not the main thread busy.
     static let ceiling: Double = 10_000
     /// Frames kept of one stack: the innermost, then the app's own.
