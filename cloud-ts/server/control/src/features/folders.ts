@@ -11,7 +11,7 @@ import type {
   ProjectionErrorCode,
   ProjectionFetch,
 } from "@cloud-ts/protocol/ext/folder";
-import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_NS, PROJECTION_BULK_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx } from "./types.ts";
 
@@ -172,10 +172,20 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
       c.sql.exec("CREATE TABLE IF NOT EXISTS folder_arrivals (id TEXT PRIMARY KEY, owner TEXT, at INTEGER NOT NULL, arrival TEXT NOT NULL)");
     },
     onClientExt(client, msg: Ext) {
-      if (msg.ns !== FOLDER_NS || msg.type !== "serve") return;
+      if (msg.ns !== FOLDER_NS || (msg.type !== "serve" && msg.type !== "changed")) return;
       const ids = (msg.body as { ids?: unknown })?.ids;
       if (!Array.isArray(ids)) return;
       const owner = client.principal?.userId ?? null;
+      // Something changed in a folder on its owner's computer: its machine is told, and asks what. A machine
+      // that is asleep or not linked is not woken for it; it asks by itself when the folder is next used.
+      if (msg.type === "changed") {
+        for (const id of ids.slice(0, 256)) {
+          if (typeof id !== "string") continue;
+          const p = loadProjected(id);
+          if (p && p.owner === owner) ctx.sendToMachine(p.machineId, { op: "ext", ns: FOLDER_NS, type: "changed", body: { id } });
+        }
+        return;
+      }
       for (const id of ids.slice(0, 256)) {
         if (typeof id !== "string") continue;
         const p = loadProjected(id);
@@ -237,16 +247,27 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           const id = req.params.id!;
           const p = loadProjected(id);
           if (!p || !isMachine(rc, p.machineId)) return fail(403, "forbidden", "forbidden");
-          const b = (await req.json().catch(() => ({}))) as Partial<ProjectionFetch> & { off?: unknown; len?: unknown };
-          if (!okPath(b.path)) return errno("ENOENT", 400, "bad path");
+          const b = (await req.json().catch(() => ({}))) as { op?: unknown; path?: unknown; off?: unknown; len?: unknown };
+          const path = b.path;
+          if (b.op !== "changes" && !okPath(path)) return errno("ENOENT", 400, "bad path");
           rc.setIdleTimeout?.(Math.ceil(fetchMs / 1000) + 5);
           if (b.op === "list") {
             const forgot = Array.isArray((b as { forgot?: unknown }).forgot) ? ((b as { forgot: unknown[] }).forgot.filter((f) => f === "" || okPath(f)) as string[]).slice(0, PROJECTION_FORGOT_PATHS) : [];
             const walk = (b as { walk?: unknown }).walk;
-            return relay(id, p, { op: "list", path: b.path, ...(forgot.length ? { forgot } : {}), ...(walk === "deep" || walk === "wide" ? { walk } : {}) });
+            const only = (b as { only?: unknown }).only === true;
+            return relay(id, p, { op: "list", path: path as string, ...(forgot.length ? { forgot } : {}), ...(walk === "deep" || walk === "wide" ? { walk } : {}), ...(only ? { only } : {}) });
+          }
+          // What changed on the computer since the machine last asked: the machine reads those directories again.
+          if (b.op === "changes") {
+            const since = (b as { since?: unknown }).since;
+            return relay(id, p, { op: "changes", since: typeof since === "string" && since.length <= 64 ? since : "" });
           }
           if (b.op === "read" && Number.isSafeInteger(b.off) && Number.isSafeInteger(b.len) && (b.off as number) >= 0 && (b.len as number) >= 0)
-            return relay(id, p, { op: "read", path: b.path, off: b.off as number, len: Math.min(b.len as number, PROJECTION_READ_BYTES) });
+            return relay(id, p, { op: "read", path: path as string, off: b.off as number, len: Math.min(b.len as number, PROJECTION_READ_BYTES) });
+          if (b.op === "bulk" && b.path === "" && Array.isArray((b as { paths?: unknown }).paths)) {
+            const paths = ((b as { paths: unknown[] }).paths.filter((x) => x !== "" && okPath(x)) as string[]).slice(0, PROJECTION_BULK_FILES);
+            if (paths.length) return relay(id, p, { op: "bulk", path: "", paths });
+          }
           return errno("EIO", 400, "bad fetch");
         },
       },

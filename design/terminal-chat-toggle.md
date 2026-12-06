@@ -70,7 +70,8 @@ terminal and its chat hand the conversation over and never share it. The rule is
     closes. acpmux's own take over knows nothing of the terminal: it found the conversation "still open in
     another process" and offered Fork It or Open Anyway. A conversation no terminal of this app runs keeps
     acpmux's own take over.
-  - A terminal the person started stays a pair, as before: its chat follows it and its tab never closes.
+  - A terminal the person started is taken over the same way (user 2026-12-04: "it should simply replace the
+    terminal/chat with the opposite"): see "Switch to Chat on a terminal the person opened" below.
 - **What counts as work below a terminal's agent** (acpmux `terminal_owner.rs` `work_below`): a child process in
   another session than the agent's. A command the agent runs for the person is detached from the agent's
   terminal (measured 2026-12-03: Antigravity 1.5.23 gives it a terminal of its own, Claude Code 2.1 and Codex
@@ -108,7 +109,6 @@ terminal and its chat hand the conversation over and never share it. The rule is
     cell (`NewTabSuccession.order`): the stand-in is the terminal's successor, and the real tab the stand-in's.
   - A chat that runs a turn keeps its tab beside the new terminal until the turn ends. The terminal reads as
     itself until then, and takes the chat's look when the chat's tab closes.
-  - Not covered: a terminal the person opened stays beside its chat.
 - **Switch to Terminal** on the chat: the chat's agent stops and a new terminal resumes the conversation. The
   chat's run stays in acpmux.
   - An idle chat (no turn, and no background work or work the person agreed to stop in the sheet): the terminal opens in the chat's slot and the chat's tab closes
@@ -129,8 +129,24 @@ terminal and its chat hand the conversation over and never share it. The rule is
   delete the old tab"), also when its agent quit there before and it is back at its shell, and when it has no
   shell (it exited, or its daemon did): then there is no process to end, and the chat comes back in its place.
   Reopen Last Closed Tab brings a closed tab back.
-- **A terminal the person opened stays.** Only a terminal a hand-off opened closes at Switch to Chat. A terminal
-  where the person started the agent by hand keeps its shell, and the chat opens right after it.
+- **Switch to Chat on a terminal the person opened** (the person started the agent there by hand) replaces it too
+  (user 2026-12-04: "it should simply replace the terminal/chat with the opposite"). The switch asks for the
+  conversation (Rust: `asks_back`), so the chat takes it over: the terminal's agent ends, with the question when
+  a turn runs, and the chat opens in the terminal's place. The terminal's tab, with its shell and scrollback,
+  closes once its agent is over (`TerminalChatRules.agentOver`). A refused adopt leaves the terminal running the
+  conversation, with the chat beside it saying why. Reopen Last Closed Tab brings back the tab, not its process.
+  Before, the chat opened beside the terminal as a View Only watch and the terminal kept the agent.
+  - The terminal stays out of the strip from the chat's first frame until it closes (`NewTabSlot.Hold`), and
+    shows again when it stays. Before, it came back beside the chat for the seconds the take over ran.
+  - Claude Code and Codex: the chat opens as the terminal's watch first, then takes over (acpmux ends a
+    terminal on adopt only where one process runs the conversation). A terminal whose agent is already over
+    has nothing to watch: its chat adopts the conversation and the terminal closes at once.
+  - The terminal closes only when its daemon's read agrees that no agent runs (`runsNoAgent`), not on a report
+    that went away alone.
+  - Work below (`terminal.works_below`) still opens the chat beside the terminal, with no question.
+  - Open Terminal as Chat (the CLI's, MCP's) asks for nothing: it leaves the terminal and its agent running.
+  - A terminal of another machine (this Mac's acpmux cannot end its agent: `hands_over` false) still shows its
+    chat beside it as a View Only watch.
 - **The agent quits by itself in the hand-off's terminal:** the chat's run takes the conversation back with no
   gesture. The terminal stays at its shell with its Switch to Chat row, which puts the chat in its place.
 - **A held chat goes to its hand-off's terminal.** The terminal counts as the conversation's terminal while the

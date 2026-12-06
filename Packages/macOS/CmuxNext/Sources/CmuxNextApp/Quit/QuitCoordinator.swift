@@ -226,7 +226,7 @@ final class QuitCoordinator {
                     stopSavingWindows: { services.windows.stopSavingForTermination() },
                     sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: services.harnessIcons.icons, on: services.work) },
                     homeCache: { await services.home.flushCacheForQuit() },
-                    cloud: { await services.cloud.prepareForTermination() }
+                    cloud: { async let phones: Void = services.iphone.quitting(); await services.cloud.prepareForTermination(); await phones } // phones hear cmux is not open (bounded)
                 ).run(steps)
             },
             endLocalSessions: { await services.daemon.endSessionsAndStop(choice) },

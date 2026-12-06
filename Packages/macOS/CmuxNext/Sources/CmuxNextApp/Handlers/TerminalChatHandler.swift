@@ -73,10 +73,10 @@ enum TerminalChatHandler {
         }
         let services = context.services, tabs = services.agentTabs, terminal = tab.kind == .pty
         // On a terminal, `mode: chat` is its own chat asking for the conversation (`takeBack` runs the switch from the
-        // terminal that reports it): Rust's route takes over then, with the question for a turn that cuts.
-        let asksBack = terminal && invocation["mode"]?.stringValue == "chat"
-        var asked = facts(tab, services: services); asked.facts.asksBack = asksBack
-        let read = asked, key = read.key, terminals = read.terminals
+        // terminal that reports it), and Switch to Chat (`watches`) asks for it too (``switchFacts``). Open Terminal as
+        // Chat asks nothing: the terminal stays open.
+        let asked = terminal && invocation["mode"]?.stringValue == "chat"
+        let read = switchFacts(tab, services: services, asksBack: watches || asked), key = read.key, terminals = read.terminals
         // A chat that asks for its conversation back (`mode: chat`) never goes the other way (TerminalChatHandOff).
         if !terminal, invocation["mode"]?.stringValue == "chat" {
             return try takeBack(invocation, chat: tab, holder: terminals.first, context: context, watches: watches)
@@ -162,9 +162,15 @@ enum TerminalChatHandler {
                 // The turn the terminal's agent runs ends with it: the person says so first.
                 if cutsTurn, try asks(invocation, about: .cutsTurn, on: asker ?? tab, services: services) { return .done } // over the chat that asks
                 // A chat that could follow this terminal does, when the terminal's agent runs work of its own (Rust's route for a busy one).
-                var busy = read.facts; busy.busy = true
+                // As before Switch to Chat asked: work below opens the chat beside the terminal, with no question.
+                var busy = read.facts; busy.busy = true; busy.asksBack = asked
                 let follows = if case .toChat(_, _, false, _)? = WindowRules().terminalChatToggle(busy) { true } else { false }
-                return try takeOver(adopt, existing: existing, terminal: tab, in: pane, invocation: invocation, services: services, follows: follows, asker: asker)
+                // Whether the chat can follow this terminal at all (Rust's route for an idle agent nobody asks back): such a chat
+                // opens as the terminal's watch first, then takes over (acpmux ends a terminal on adopt only where one process runs it).
+                var alone = read.facts; alone.asksBack = false; alone.ownTerminal = false; alone.busy = false
+                let watchesFirst = if case .toChat(_, _, false, _)? = WindowRules().terminalChatToggle(alone) { true } else { false }
+                return try takeOver(adopt, existing: existing, terminal: tab, in: pane, invocation: invocation, services: services,
+                                    follows: follows, watchesFirst: watchesFirst, asker: asker)
             }
             // Two tabs from here: the terminal reads as itself beside the chat that follows it (`TerminalChatTabs.faces`).
             tabs.terminalChat.dropFace(tab.surface)
@@ -248,6 +254,18 @@ enum TerminalChatHandler {
         facts.handOffOpen = handOff.flatMap { made in made.tab.flatMap { id in made.machine.flatMap { services.locateTab(id, onMachine: $0) } } } != nil // its own machine's
         facts.now = Date().timeIntervalSince1970
         return (facts, key, terminals)
+    }
+
+    /// The facts the switch itself reads (``facts(_:services:membership:)``, all of them). On a terminal, Switch to Chat (`asksBack`) asks
+    /// for the conversation (`asksBack`): the chat takes the terminal's place (user 2026-12-04: "it should simply replace
+    /// the terminal/chat with the opposite"), also on a terminal the person started the agent in, as its own chat's Take
+    /// Over does (`mode: chat`; ``takeBack(_:chat:holder:context:watches:)`` runs the switch from the terminal). Rust's
+    /// route takes over then, with the question for a turn that cuts. A terminal whose agent this Mac cannot end (another
+    /// machine's: `handsOver` false) still shows its chat beside it.
+    static func switchFacts(_ tab: TabModel, services: AppServices, asksBack: Bool = true) -> (facts: WindowRules.ToggleFacts, key: String?, terminals: [String]) {
+        var read = facts(tab, services: services)
+        read.facts.asksBack = asksBack && tab.kind == .pty
+        return read
     }
 
     /// Chat `tab`'s session: the outside one it adopted, else (started here) its acpmux run's conversation (its lane's `agentSessionId`), else the run.

@@ -129,7 +129,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
-        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }
+        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map { pane in NewTabOmnibarRow.paneField(key: "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { pane.services.cache.suggestionEngine(forPage: $0) }, history: pane.services.cache.history(for: .default), open: { [weak pane] in _ = pane?.newBrowserTab(url: $0) }, focusPage: { [weak pane] in pane?.focusContent() }) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
         view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
@@ -148,7 +148,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         observation?.cancel()
         hoverLoad.cancel()
         tabItems.cancelAll()
-        services.presentation.cancel(self)
+        services.presentation.cancel(self); view.paintHold.cancel()
         launchFrames.withdrawAhead(in: view.contentHost)
         // No-op for a tab that moved to another pane: its new pane owns it.
         services.cache.removePresenter(self)
@@ -272,7 +272,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                                                  firstShownTab: tabs.first?.id, firstRecordTab: pane.tabs.first?.id)
         return Snapshot(tabs: tabs, items: local, groups: groups, defaultIndex: pane.defaultTabIndex, generation: store.generation?.rawValue, hidesStrip: chrome.hidesStrip,
                          fullWidthTab: services.paneFullWidthTabs.contains(paneKey), zoomed: ownWorkspace?.screens.contains { $0.zoomedPane == pane.handle } ?? false,
-                         verticalTabs: .shown(in: ownWorkspace?.id, unless: chrome.verticalTabsRefused, store: services.workspaceVerticalTabs),
+                         verticalTabs: .shown(unless: chrome.verticalTabsRefused, store: services.workspaceVerticalTabs),
                          keepsFirstTab: chrome.keepsFirstTab, takesNewTabs: chrome.takesNewTabs)
     }
 
@@ -542,7 +542,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     func showWhileWaiting() { // perf-hot: 1ms launch-first-frame (REOPEN-F1: a visible terminal waiting for its surface shows its last frame)
         guard presence == .visible, !isSuspended, !view.hostsContent, showsLiveTerminal, let key = stripModel.selectedID?.rawValue else { return }
         services.themes.applyPaneBackground(self, waitsForTerminal: true) // its terminal's ground under the frame, or alone (m81)
-        launchFrames.showAhead(key, in: view.contentHost); if let tab = pane.tabs.first(where: { $0.id == key }) { services.cache.attachAhead(tab, daemon: daemon) } // its attach starts now, its surface later (startup-tti)
+        launchFrames.showAhead(key, in: view.contentHost); if let tab = pane.tabs.first(where: { $0.id == key }) { services.cache.attachAhead(tab, daemon: daemon, targetSize: existingTerminalSize) } // its attach starts now, its surface later (startup-tti)
     }
 
     /// Shows stand-in `key` again once its key's frame committed (within the frame's surface budget); false: it shows no more.
