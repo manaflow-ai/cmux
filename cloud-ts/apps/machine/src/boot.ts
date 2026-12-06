@@ -4,7 +4,7 @@
 // arrival is all that separates it from dialing home. The same file tells a clone of a live
 // machine that it is a new machine, and a pid file lets the host park the link before a pause.
 
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
 /** What the boot file holds (JSON). `instance` names the host instance the identity is for. */
@@ -118,6 +118,57 @@ export function watchResume(limitMs: () => number, onGap: (gapMs: number) => voi
     if (gap > limitMs() && worked < gap / 2) onGap(gap);
   }, tickMs);
   return () => clearInterval(t);
+}
+
+/**
+ * The platform's pausing mark: root writes it just before it asks the provider to pause this machine (its
+ * modification time is when the pause was asked for). A provider that wakes a paused machine on any inbound
+ * packet wakes it for whatever the control plane sends on a link left open (a ping, an answer to a question
+ * asked just before the freeze), the platform pauses it again, and the wake a person then asks for meets that
+ * second pause: minutes, where a quiet machine wakes in seconds. So the link is closed when the mark is written.
+ */
+export const PAUSING_MARK = "/run/cmux-pausing";
+/** A mark older than this when it is first seen is a pause that has come and gone (or never came), not one to close for. */
+export const PAUSING_FRESH_MS = 2_000;
+
+/**
+ * Says, for each reading of the mark's time, whether it is a pause asked for since the last one acted on.
+ * `first` is the mark as it was when the watch began: a mark from before this process is no pause of its.
+ */
+export function pauseMarkWatch(first: number | null, freshMs = PAUSING_FRESH_MS) {
+  let seen = first;
+  return (mark: number | null, now: number): boolean => {
+    if (mark === null || (seen !== null && mark <= seen)) return false;
+    seen = mark;
+    return now - mark <= freshMs;
+  };
+}
+
+/** Calls `onPause` when the platform marks a pause as coming. The directory is watched and the mark read often: the freeze follows within a moment. */
+export function watchPausingMark(onPause: () => void, path = process.env.CLOUD_TS_PAUSING_MARK || PAUSING_MARK, tickMs = 100) {
+  const at = () => {
+    try {
+      return statSync(path).mtimeMs;
+    } catch {
+      return null;
+    }
+  };
+  const fresh = pauseMarkWatch(at());
+  const look = () => {
+    if (fresh(at(), Date.now())) onPause();
+  };
+  const t = setInterval(look, tickMs);
+  let w: ReturnType<typeof watch> | undefined;
+  try {
+    w = watch(dirname(path), (_e, name) => {
+      if (!name || name === basename(path)) look();
+    });
+    w.on("error", () => {});
+  } catch {}
+  return () => {
+    clearInterval(t);
+    w?.close();
+  };
 }
 
 export function writePidFile() {

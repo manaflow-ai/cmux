@@ -612,9 +612,15 @@ build_slot_count() {
 #   shim SHIM_DIR TOOL ARG... TOOL (xcodebuild, cargo) from PATH after SHIM_DIR; only a build action takes a slot.
 # A caller that holds a slot (IOS_LIVE_BUILD_SLOT, set for the build) takes no second one. With every slot held it says
 # so once (stderr, and FILE), keeps WAIT_FILE.waiting.PID while it waits, polls every IOS_LIVE_BUILD_POLL s (5), then
-# appends "START_MS END_MS" of its wait to WAIT_FILE.
+# appends "START_MS END_MS" of its wait to WAIT_FILE. The holder of slot I is in LOCK_DIR/build.I.holder.
+# Warm prep builds (IOS_LIVE_WARM=1, the warm keeper's _warm-one) give way to real ones: a warm build runs at nice 10 or
+# more and leads its own process group; it takes no slot while a real build waits (LOCK_DIR/build.want.PID, kept by a
+# real build until it has a slot); and a real build that finds every slot held stops a warm build holding one (SIGTERM
+# to its group, SIGKILL after IOS_LIVE_PREEMPT_KILL_S, default 60), then takes that slot. The warm keeper builds again
+# at a later tick. cmux13s-mac-mini (1 build slot), 2026-12-06: a warm test tree build held the only slot for about
+# 65 min (xcodebuild pid 53034 from 14:13Z) while a pair swap and another agent's build-for-testing waited.
 build_slot_py='
-import fcntl, os, signal, socket, sys, time
+import fcntl, json, os, signal, socket, sys, time
 mode, lock_dir, n, wait_file, args = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5:]
 say = args.pop(0)[len("--say="):] if args and args[0].startswith("--say=") else ""
 XCODE_BUILDS = {"build", "build-for-testing", "test", "archive", "analyze", "install", "installsrc", "docbuild"}
@@ -672,16 +678,64 @@ def redirect():
 if os.environ.get("IOS_LIVE_BUILD_SLOT"):
     redirect(); os.execvp(argv[0], argv)
 
+warm = os.environ.get("IOS_LIVE_WARM") == "1"
+kill_after = float(os.environ.get("IOS_LIVE_PREEMPT_KILL_S") or 60)
+
+def tell(line):
+    sys.stderr.write(line); sys.stderr.flush()
+    if say:
+        with open(say, "a") as f: f.write(line)
+
+def alive(pid):
+    try: os.kill(pid, 0)
+    except ProcessLookupError: return False
+    except PermissionError: return True
+    return True
+
+def real_waiting():  # a real build waits for a slot (its build.want.PID, the process alive); stale files go
+    try: names = os.listdir(lock_dir)
+    except OSError: return False
+    for name in names:
+        if not name.startswith("build.want."): continue
+        try: pid = int(name[len("build.want."):])
+        except ValueError: continue
+        if alive(pid): return True
+        try: os.remove(os.path.join(lock_dir, name))
+        except OSError: pass
+    return False
+
+stopped = {}
+def preempt():  # every slot held: stop the warm builds holding one (their records name them; a warm one leads its group)
+    for i in range(1, n + 1):
+        try:
+            with open(os.path.join(lock_dir, "build.%d.holder" % i)) as f: h = json.load(f)
+            pid = int(h["pid"])
+        except Exception: continue
+        if h.get("warm") is not True or pid <= 1 or pid == os.getpid() or not alive(pid): continue
+        try:
+            if os.getpgid(pid) != pid: continue
+            if pid not in stopped:
+                os.killpg(pid, signal.SIGTERM); stopped[pid] = time.time()
+                tell("ios-live: stopped the warm prep build holding build slot %d (pid %d: %s): a real build comes first; %s\n"
+                     % (i, pid, h.get("label", "?"), label))
+            elif stopped[pid] and time.time() - stopped[pid] >= kill_after:
+                os.killpg(pid, signal.SIGKILL); stopped[pid] = 0
+        except OSError: pass
+
 def gone(signum, frame):
     raise SystemExit(128 + signum)
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, gone)
 os.makedirs(lock_dir, exist_ok=True)
 poll = float(os.environ.get("IOS_LIVE_BUILD_POLL") or 5)
-t0, marker, held = time.time(), None, None
+t0, marker, held, want = time.time(), None, None, None
 try:
+    if not warm:
+        want = os.path.join(lock_dir, "build.want.%d" % os.getpid())
+        open(want, "w").close()
     while held is None:
-        for i in range(1, n + 1):
+        yielding = warm and real_waiting()
+        for i in ([] if yielding else range(1, n + 1)):
             path = os.path.join(lock_dir, "build.%d.lock" % i)
             fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
             try:
@@ -689,27 +743,37 @@ try:
             except OSError:
                 os.close(fd)
                 continue
-            held = (fd, path)
+            held = (fd, path, i)
             break
-        else:
+        if held is None:
             if marker is None:
                 marker = "%s.waiting.%d" % (wait_file, os.getpid())
                 open(marker, "w").close()
-                line = ("ios-live: waiting for a build slot: %s runs at most %d builds at once (IOS_LIVE_BUILD_SLOTS); %s\n"
-                        % (socket.gethostname().split(".")[0], n, label))
-                sys.stderr.write(line); sys.stderr.flush()
-                if say:
-                    with open(say, "a") as f: f.write(line)
+                tell("ios-live: waiting for a build slot: %s runs at most %d builds at once (IOS_LIVE_BUILD_SLOTS)%s; %s\n"
+                     % (socket.gethostname().split(".")[0], n, ", and a warm build lets a real one go first" if yielding else "",
+                        label))
+            if not warm:
+                preempt()
             time.sleep(poll)
     if marker is not None:
         with open(wait_file, "a") as f:
             f.write("%d %d\n" % (t0 * 1000, time.time() * 1000))
 finally:
-    if marker is not None:
-        try: os.remove(marker)
-        except OSError: pass
+    for f in (marker, want):
+        if f is not None:
+            try: os.remove(f)
+            except OSError: pass
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, signal.SIG_DFL)
+if warm:
+    try: os.setpriority(os.PRIO_PROCESS, 0, max(10, os.getpriority(os.PRIO_PROCESS, 0)))
+    except OSError: pass
+    try: os.setpgid(0, 0)
+    except OSError: pass
+try:
+    with open(os.path.join(lock_dir, "build.%d.holder" % held[2]), "w") as f:
+        json.dump({"pid": os.getpid(), "warm": warm, "label": label, "since": int(time.time())}, f)
+except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
@@ -1022,6 +1086,8 @@ app_cache_install() {
 # for days can lose a runtime it still lists as available: every create in a device set says "runtime path not found"
 # with the runtime mounted and Ready (cmux25 pair 1, 2026-12-05: this user's service up 4d11h; a restart fixed it).
 # Only when no simulator of this user runs (no launchd_sim), so no booted device of another slot or pair goes down.
+# The service is signalled through launchd by its job label in this user's domain, never by a name or pattern:
+# a pattern also matches any other process whose arguments name the service (the fleet rule lint).
 sim_create() {
   local err out
   err="$(mktemp -t sim-create)"
@@ -1032,7 +1098,7 @@ sim_create() {
   fi
   rm -f "$err"
   echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
-  pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService || true
+  launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
   sleep 2
   simctl create "$@"
 }
@@ -1384,8 +1450,9 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 #   - under the floor plus one cold slot the supervisor trims (_disk-trim, in the background, at most every 10 min),
 #     until the volume is back over that mark: test runs that ended over 2 h ago with nothing open in them (lsof), then
 #     the build products of free slots, the highest slot first: the FFI cargo targets older builds left behind
-#     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then the test tree's host-side
-#     cargo target (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
+#     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then pair-e2e's kept Mac
+#     DerivedData (test-dd/mac-dd, ~14 GiB, cmux-next-ios-sim.sh), the test tree's host-side cargo target
+#     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
 #     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build.
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
@@ -1537,8 +1604,9 @@ def old_runs(i, s):
         remove(i, d, "test run %s (ended %.1f h ago)" % (x, age / 3600))
 def leftovers(i, s):
     for rel in ("src/cmux-next-ios/rust/target", "test-src/cmux-next-ios/rust/target"): remove(i, os.path.join(s, rel), rel)
-def builds(i, s):  # the host-side cargo target first: test-dd keeps the next test run of a slot warm
-    for rel in ("test-src/cmux-tui/target", "test-dd"):
+def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its tree uses it), the host-side cargo target, then
+    # test-dd, which keeps the next test run of a slot warm
+    for rel in ("test-dd/mac-dd", "test-src/cmux-tui/target", "test-dd"):
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
@@ -1775,7 +1843,9 @@ plist_label=com.cmux.ios-live.supervise
 # 9: pick_xcode matches CoreSimulator.framework so supervise never triggers Xcode_26.6 -runFirstLaunch,
 # host-wide sim boot lock (sim_boot_and_wait) serializes simulator boots, and supervise shuts down idle
 # simulators on disk-cap or unleased slots above warm_cap_slots (fill_tick skips disk-cap slots).
-supervisor_version=9
+# 10: warm builds give way to real ones (_warm-one's legs run as IOS_LIVE_WARM=1 at nice 10; build_slot_py), and the
+# disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
+supervisor_version=10
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -1916,12 +1986,14 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
     echo "$(date -u +%FT%TZ) warm slot $n at ${tip:0:12}: start"
     t0=$(now_ms); rc=0
+    # Both legs at nice 10 and as warm builds (IOS_LIVE_WARM=1, build_slot_py): a real build waiting for a build slot
+    # goes first, and stops a warm build that holds one; the leg then fails and the next tick builds again.
     # publish: built in the slot's own DerivedData (that is what keeps a swap there warm), and stored in the app cache.
-    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
+    IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
     echo "$(date -u +%FT%TZ) warm slot $n: up exit $rc in $(( ($(now_ms) - t0) / 1000 )) s"
     if [[ "$rc" == 0 ]]; then
       t1=$(now_ms); rc2=0
-      id="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
+      id="$(IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
       # Until the run is done or died (test-status): a run that died with no rc no longer holds the warm keeper for good.
       st="test-start exit $rc2"
       while [[ "$rc2" == 0 ]]; do
@@ -2074,6 +2146,12 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
     tdir="${1:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
     unset IOS_LIVE_BUILD_SLOT
+    # The warm keeper's test tree build (_warm-one) runs at nice 10 or more whichever way it started: test-start's own
+    # fork keeps its caller's nice, a run in the user's GUI session (test_gui_job) starts at launchd's 0.
+    if [[ "${IOS_LIVE_WARM:-}" == 1 ]]; then
+      python3 -I -c 'import os, sys
+p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(os.PRIO_PROCESS, p)))' "$$" 2>/dev/null || true
+    fi
     # rc gets the step's exit code (step_rc), set only once the step has run: a run that ends before it (a checkout that
     # failed, a full disk) writes "died", never a test verdict (test_run_end, at the top).
     step_rc=""

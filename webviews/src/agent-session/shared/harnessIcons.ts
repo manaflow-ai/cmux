@@ -84,7 +84,12 @@ const CLOUD_BRIDGE = "cloud-v2";
 
 // Replaced, never mutated, on each change: the map is the useSyncExternalStore snapshot, so a
 // compiled (memoized) component that reads it re-renders when an icon changes.
-let icons: ReadonlyMap<string, HarnessIconSpec> = new Map();
+// Marks the page knows before any list: a model provider with a picker entry of its own and no artwork in
+// design/agent-icons yet draws a monogram (Particle, the Cloud plan's included models: cloudV2Inference.ts).
+const BUILT_IN: readonly (readonly [string, HarnessIconSpec])[] = [
+  ["particle", { kind: "monogram", text: "P", hue: 258, source: "default" }],
+];
+let icons: ReadonlyMap<string, HarnessIconSpec> = new Map(BUILT_IN);
 const listeners = new Set<() => void>();
 
 const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
