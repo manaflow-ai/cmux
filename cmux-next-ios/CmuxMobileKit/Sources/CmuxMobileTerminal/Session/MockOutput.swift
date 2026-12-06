@@ -241,12 +241,16 @@ extension MockOutput {
         guard long else {
             return names.isEmpty ? [] : [names.map { $0.hasSuffix("/") ? sgr("1;34", String($0.dropLast())) : $0 }.joined(separator: "  ")]
         }
-        let owner = path.hasPrefix(home) ? "demo  staff" : "root  wheel"
-        return ["total \(names.count * 8)"] + names.map { name in
+        let owner = sgr("33", path.hasPrefix(home) ? "demo  staff" : "root  wheel")
+        var lines = ["total \(names.count * 8)"]
+        for name in names {
             let folder = name.hasSuffix("/")
+            let mode = folder ? "drwxr-xr-x" : "-rw-r--r--"
+            let size = sgr("32", (folder ? "128B" : "2.4K").leftPad(5))
             let shown = folder ? sgr("1;34", String(name.dropLast())) : name
-            return "\(folder ? "drwxr-xr-x" : "-rw-r--r--")  \(sgr("33", owner)) \(sgr("32", (folder ? "128B" : "2.4K").leftPad(5))) \(sgr("2", "Oct 12 09:30")) \(shown)"
+            lines.append("\(mode)  \(owner) \(size) \(sgr("2", "Oct 12 09:30")) \(shown)")
         }
+        return lines
     }
 
     /// The prompt's place: home as `~`.
@@ -280,7 +284,7 @@ extension MockOutput {
     static func date(_ now: Date = Date(), utc: Bool = false) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = utc ? TimeZone(identifier: "UTC") : .current
+        formatter.timeZone = (utc ? TimeZone(identifier: "UTC") : nil) ?? TimeZone.current
         func part(_ format: String) -> String {
             formatter.dateFormat = format
             return formatter.string(from: now)

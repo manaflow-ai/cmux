@@ -492,7 +492,10 @@ public final class MockTerminalSession: TerminalSession {
 
     /// `git` in the repository: the subcommands a reviewer is likely to try.
     private func git(_ arguments: [String]) async throws {
-        switch arguments.first {
+        guard let subcommand = arguments.first else {
+            return write("usage: git [--version] [--help] <command> [<args>]\r\n")
+        }
+        switch subcommand {
         case "log": try await stream(MockOutput.gitLog)
         case "status": try await stream(MockOutput.gitStatus)
         case "branch": try await stream(MockOutput.gitBranch)
@@ -500,8 +503,7 @@ public final class MockTerminalSession: TerminalSession {
         case "pull": write("Already up to date.\r\n")
         case "fetch": break
         case "--version", "version": write("git version 2.50.1 (Apple Git-155)\r\n")
-        case nil: write("usage: git [--version] [--help] <command> [<args>]\r\n")
-        case let other?: write("git: '\(other)' is not a git command. See 'git --help'.\r\n")
+        default: write("git: '\(subcommand)' is not a git command. See 'git --help'.\r\n")
         }
     }
 
