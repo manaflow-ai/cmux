@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import routers from "../../../test/fixtures/lawrence-router-models.json";
 import {
   sizeStore,
   fitEffortWidth,
@@ -7,6 +8,7 @@ import {
   MODEL_MENU_MIN_WIDTH,
   modelMenuHeight,
   modelMenuWidth,
+  naturalMenuWidth,
   setModelMenuHeight,
   setModelMenuWidth,
 } from "./modelMenuWidth";
@@ -94,4 +96,71 @@ test("a size kept under a retired key is dropped once; the new key keeps the nex
     if (saved) Object.defineProperty(globalThis, "localStorage", saved);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
+});
+
+// The menu's default width fits its widest model name (QuickModelColumns menuSizeNames: every name of
+// every tab). Blink keeps every text a canvas measured until the canvas goes (measureContext.ts), so a
+// measure of each of a router's thousands of names held 6 MB of the page, and its first collection
+// came on a key of the search (cmux#74194, the catalog ten times over). The widest is found measuring a
+// few: the same width, from about a hundred measures, not one per name.
+test("the default width fits the widest of thousands of names, measuring a few of them", () => {
+  // A proportional font: each character its own width, a few pairs drawn closer (kerning).
+  const advance = (char: string) =>
+    /[mwMW@]/u.test(char) ? 11 : /[A-Z]/u.test(char) ? 9 : /[ilj.,:;'|!/-]/u.test(char) ? 3 : /\d/u.test(char) ? 7 : 6.5;
+  let measures = 0;
+  const context = {
+    font: "",
+    measureText(text: string) {
+      measures += 1;
+      let width = 0;
+      for (let at = 0; at < text.length; at++) {
+        width += advance(text[at]!);
+        if (/^(?:AV|To|Wa|ry)$/u.test(text.slice(at - 1, at + 1))) width -= 1.5;
+      }
+      return { width };
+    },
+  };
+  const box = (width: number) => ({ width, height: 20, top: 0, left: 0, right: width, bottom: 20 });
+  const styles = new Map<object, Record<string, string>>();
+  const view = {
+    getComputedStyle: (element: object) =>
+      styles.get(element) ?? { fontStyle: "normal", fontWeight: "400", fontSize: "13px", fontFamily: "system-ui" },
+  };
+  const doc = { defaultView: view, createElement: () => ({ getContext: () => context }) };
+  const name = {
+    ownerDocument: doc,
+    closest: () => undefined,
+    children: [],
+    clientWidth: 200,
+    getBoundingClientRect: () => box(200),
+  };
+  styles.set(name, {
+    fontStyle: "normal",
+    fontWeight: "400",
+    fontSize: "13px",
+    fontFamily: "system-ui",
+    paddingLeft: "8px",
+    paddingRight: "8px",
+    columnGap: "6px",
+  });
+  const list = {
+    ownerDocument: doc,
+    querySelector: () => name,
+    getBoundingClientRect: () => box(260),
+    parentElement: { parentElement: {} as object },
+  };
+  styles.set(list.parentElement, { gridTemplateColumns: "48px 260px" });
+  styles.set(list.parentElement.parentElement, { gridTemplateColumns: "308px 200px" });
+  const names = Array.from({ length: 10 }, (_, copy) =>
+    [...routers.opencode, ...routers.pi].map((id) => (copy === 0 ? id : `${id}-copy${copy}`)),
+  ).flat();
+  expect(names.length).toBeGreaterThan(4000);
+  const width = naturalMenuWidth(names, list as unknown as HTMLElement);
+  const used = measures;
+  // Every name measured: the width the menu had.
+  let longest = "";
+  for (const each of names) if (context.measureText(each).width > context.measureText(longest).width) longest = each;
+  expect(width).toBeGreaterThan(0);
+  expect(naturalMenuWidth([longest], list as unknown as HTMLElement)).toBe(width!);
+  expect(used, "texts measured for the menu's default width").toBeLessThanOrEqual(150);
 });

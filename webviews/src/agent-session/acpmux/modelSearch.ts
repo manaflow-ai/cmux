@@ -9,9 +9,11 @@ import { matchStrength, newestFirstBySection } from "./modelRank";
 import { acpmuxPerf } from "./perf";
 import {
   fitsKeys,
+  harnessKeys,
   narrows,
   queryFlatWords,
   searchKeys,
+  type HarnessKeys,
   type ParsedQuery,
   type QueryModel,
   type SearchKeys,
@@ -28,17 +30,25 @@ const HISTORY = 32;
 
 /// Search keys by what they are made of (harness, id, name): a live catalog update makes every
 /// model object again, and the index made for it then makes keys only for the models that changed.
-/// Bounded; past it, the next index starts it over.
+/// Kept by harness name and id, so no key string is made per model (cmux#74194). Bounded; past it, the
+/// next index starts it over.
 const KEYS_KEPT = 50_000;
-const keysKept = new Map<string, SearchKeys>();
-function keptKeys(model: QueryModel, harnessName: string): SearchKeys {
-  const key = `${harnessName}\u0000${model.id}\u0000${model.name}`;
-  let keys = keysKept.get(key);
-  if (!keys) {
-    if (keysKept.size >= KEYS_KEPT) keysKept.clear();
-    keys = searchKeys(model, harnessName);
-    keysKept.set(key, keys);
-  }
+/// A model's keys with the name they were made from (`of`): one object a model, kept and read.
+type KeptKeys = SearchKeys & { of: string };
+type HarnessKept = { keys: HarnessKeys; byId: Map<string, KeptKeys> };
+const keysKept = new Map<string, HarnessKept>();
+let keptCount = 0;
+function keptHarness(harnessName: string): HarnessKept {
+  let kept = keysKept.get(harnessName);
+  if (!kept) keysKept.set(harnessName, (kept = { keys: harnessKeys(harnessName), byId: new Map() }));
+  return kept;
+}
+function keptKeys(model: QueryModel, harness: HarnessKept): SearchKeys {
+  const known = harness.byId.get(model.id);
+  if (known?.of === model.name) return known;
+  const keys: KeptKeys = { ...searchKeys(model, harness.keys), of: model.name };
+  if (!known) keptCount += 1;
+  harness.byId.set(model.id, keys);
   return keys;
 }
 
@@ -48,10 +58,14 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   private history = new Map<string, Result<M, E>>();
 
   constructor(entries: readonly E[], models: (entry: E) => readonly M[], harnessName: (entry: E) => string) {
+    if (keptCount >= KEYS_KEPT) {
+      keysKept.clear();
+      keptCount = 0;
+    }
     const rows: SearchRow<M, E>[] = [];
     for (const entry of entries) {
-      const name = harnessName(entry);
-      for (const model of models(entry)) rows.push({ model, entry, keys: keptKeys(model, name) });
+      const harness = keptHarness(harnessName(entry));
+      for (const model of models(entry)) rows.push({ model, entry, keys: keptKeys(model, harness) });
     }
     this.rows = rows;
   }

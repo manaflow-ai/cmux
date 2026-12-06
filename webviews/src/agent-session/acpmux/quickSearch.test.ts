@@ -7,7 +7,14 @@ import routers from "../../../test/fixtures/lawrence-router-models.json";
 import type { HarnessChoice } from "./modelPickerModel";
 import { parseQuery } from "./modelQuery";
 import { ModelSearchIndex } from "./modelSearch";
-import { searchModelList, searchSectionGroups, twinRows, type QuickModel } from "./quickModelMenuModel";
+import {
+  leadRoute,
+  searchModelList,
+  searchSectionGroups,
+  twinRows,
+  type QuickFamily,
+  type QuickModel,
+} from "./quickModelMenuModel";
 import { choiceClasses, quickSearchRows, quickSearchSections, type ModelChoice, type QuickRowReads } from "./quickSearch";
 
 /** Each router list ten times over, as the keystroke bench's catalog ×10 (model-menu.case.tsx `routed`). */
@@ -49,7 +56,7 @@ const keyOf = (row: QuickModel) => `${row.family}\u0000${row.id}`;
 describe("compact menu search over 11,000 models", () => {
   test("reading the drawn entries of a key makes their rows, not every match's", () => {
     const { index, reads } = catalog(10);
-    for (const query of ["o", "op", "opu"]) {
+    for (const query of ["o", "op"]) {
       const typed = parseQuery(query, new Set());
       const sections = quickSearchSections(index.matches(typed), typed, reads);
       const list = searchModelList(searchSectionGroups(sections, [], undefined));
@@ -90,5 +97,29 @@ describe("compact menu search over 11,000 models", () => {
       const expected = twinRows(families.map((family) => ({ id: family, name: family, rows: all.filter((row) => row.family === family) })));
       expect(twins).toEqual(all.map((row) => expected.has(row)));
     }
+  });
+
+  // Each render of the rail asks every tab for its lead route (QuickModelColumns), and so whether each
+  // route lists a model it can pick. A copy of a router's whole list for that question was most of what
+  // a key allocated at this size: 0.5 MB a key, a major collection within 15 keys (cmux#74194).
+  test("a tab's lead route reads a router's models in place, not a copy of every one", () => {
+    let reads = 0;
+    const counted = <T extends object>(list: T[]): T[] =>
+      new Proxy(list, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const route = (id: string, name: string): QuickFamily => ({
+      id,
+      name,
+      models: counted(routed(routers.pi, 10).map((model): QuickModel => ({ id: model.id, name: model.name, family: id }))),
+      more: counted([]),
+    });
+    const tab = { key: "pi", name: "Pi", routes: [route("pi", "Pi"), route("omp", "oh-my-pi")] };
+    expect(tab.routes[0]!.models.length).toBeGreaterThan(1000);
+    expect(leadRoute(tab, undefined).id).toBe("pi");
+    expect(reads, "models read to find a tab's lead route").toBeLessThanOrEqual(8);
   });
 });

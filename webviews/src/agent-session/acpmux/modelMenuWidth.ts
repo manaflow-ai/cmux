@@ -304,6 +304,40 @@ export function tuneMetrics(tune: HTMLElement | null | undefined): TuneMetrics |
   };
 }
 
+/// The widest of `texts` on `context`'s font, in px, measuring only the texts that could be it. A text is
+/// at most as wide as its characters measured apart, added (kerning and ligatures draw letters closer; a
+/// little room is left for a font that draws a pair apart): texts are measured widest bound first, until
+/// the next bound is under the widest measured. Blink keeps every text a canvas that never draws measured
+/// (measureContext.ts), so measuring every model name of a router's thousands held 6 MB of the page and
+/// brought a collection on a key of the search (cmux#74194); the widest is among the first few measured.
+export function widestText(context: { measureText(text: string): { width: number } }, texts: readonly string[]): number {
+  const ascii = new Float64Array(128).fill(-1);
+  const other = new Map<number, number>();
+  const charWidth = (code: number) => {
+    let width = code < 128 ? ascii[code]! : (other.get(code) ?? -1);
+    if (width < 0) {
+      width = context.measureText(String.fromCharCode(code)).width;
+      if (code < 128) ascii[code] = width;
+      else other.set(code, width);
+    }
+    return width;
+  };
+  const bounds = new Float64Array(texts.length);
+  for (let index = 0; index < texts.length; index++) {
+    const text = texts[index]!;
+    let sum = 0;
+    for (let at = 0; at < text.length; at++) sum += charWidth(text.charCodeAt(at));
+    bounds[index] = sum * 1.02 + 2;
+  }
+  const order = Array.from({ length: texts.length }, (_, index) => index).sort((a, b) => bounds[b]! - bounds[a]!);
+  let longest = 0;
+  for (const index of order) {
+    if (bounds[index]! <= longest) break;
+    longest = Math.max(longest, context.measureText(texts[index]!).width);
+  }
+  return longest;
+}
+
 /// The menu's default width, in px: the rail, a models column that fits the longest of `names` on
 /// one line, then the effort column at `settings` (effortColumnWidth), else at its drawn width.
 /// `list` is a rendered models column with a
@@ -331,8 +365,7 @@ export function naturalMenuWidth(
   const font = menuNameFont(list);
   if (!font) return undefined;
   context.font = font;
-  let longest = 0;
-  for (const each of names) longest = Math.max(longest, context.measureText(each).width);
+  const longest = widestText(context, names);
   const view = doc.defaultView;
   const columns = (view?.getComputedStyle(lists).gridTemplateColumns ?? "").split(" ");
   const sides = (view?.getComputedStyle(body).gridTemplateColumns ?? "").split(" ");

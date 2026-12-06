@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
+import routers from "../../../test/fixtures/lawrence-router-models.json";
 import {
   effortWords,
+  fitsKeys,
   fitsQuery,
   matchingModels,
   narrows,
   parseQuery,
+  queryFlatWords,
   settledWords,
   type ParsedQuery,
+  type SearchKeys,
 } from "./modelQuery";
 import { matchStrength, newestFirstBySection } from "./modelRank";
 import { ModelSearchIndex } from "./modelSearch";
@@ -213,4 +217,42 @@ test("the index lists each harness's bigger versions first, harnesses in catalog
     "Claude Code: Fable 5.2",
     "Claude Code: Fable 5.1",
   ]);
+});
+
+// A router lists thousands of models whose id is their name (cmux#74194: Pi's and OpenCode's lists ten
+// times over held 21 MB, and the page's first collection came on a key). Each model's keys hold its name
+// once, and a harness's name once for all its models; a query finds what one text of name, id and
+// harness name found.
+test("a router model's search keys hold its name once and share its harness's", () => {
+  const router: Entry = { name: "Pi", models: routers.pi.map((id) => ({ id, name: id })) };
+  const all = [...entries, router];
+  const index = new ModelSearchIndex(
+    all,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  const routed = index.rows.filter((row) => row.entry === router);
+  expect(routed.length).toBeGreaterThan(100);
+  for (const row of routed) expect(row.keys.text).toBe(row.model.id.toLowerCase());
+  expect(new Set(routed.map((row) => row.keys.harness)).size).toBe(1);
+  // The keys before: name, id and harness name in one text, and the same with only letters and digits.
+  const compact = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const before = (model: Model, harness: string): SearchKeys => ({
+    text: `${model.name} ${model.id} ${harness}`.toLowerCase(),
+    flat: `${compact(model.name)} ${compact(model.id)} ${compact(harness)}`,
+    harness: { text: "", flat: "" },
+  });
+  const queries = ["o", "op", "opus", "pi", "claude", "code", "claude code", "5.5", "gpt-5", "gpt5", "openai/", "hi-fi"];
+  for (const query of queries) {
+    const parsed = parseQuery(query, new Set());
+    const flats = queryFlatWords(parsed);
+    const expected = all.flatMap((entry) =>
+      entry.models.filter((model) => fitsKeys(before(model, entry.name), model, parsed, flats)),
+    );
+    expect(expected.length, query).toBeGreaterThan(0);
+    expect(
+      index.matches(parsed).map((row) => row.model),
+      query,
+    ).toEqual(expected);
+  }
 });

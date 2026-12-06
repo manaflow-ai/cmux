@@ -93,12 +93,13 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
     const flat = flats[index]!;
     if (flat === "") return false;
     for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1))
-      if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]!)) return true;
-    // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words.
-    let tail = flatName;
+      if (at === 0 || !letterOrDigit(text, at - 1)) return true;
+    // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words. Read in
+    // place: a router's names hold "op" inside a word ("copy") by the thousand (cmux#74194).
+    let at = 0;
     for (const part of nameWords) {
-      if (tail.startsWith(flat)) return true;
-      tail = tail.slice(part.length);
+      if (flatName.startsWith(flat, at)) return true;
+      at += part.length;
     }
     return false;
   };
@@ -120,15 +121,32 @@ function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: 
   return lastQuery;
 }
 
-/// A name lowercased, its words, those joined, and whether it states a version: once per name.
+/// Whether the character at `at` is a letter or a digit: ASCII by its code, the rest by Unicode class.
+function letterOrDigit(text: string, at: number): boolean {
+  const code = text.charCodeAt(at);
+  if (code < 128) return (code >= 48 && code <= 57) || (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
+  return /[\p{L}\p{N}]/u.test(text[at]!);
+}
+
+/// Reads a name's rank keys (its version key and its words) into the caches: a catalog's names when it is
+/// indexed, so the first key that orders a router's thousands of matches reads them, not parses them
+/// (cmux#74194: parsing 1,350 names took most of 2.5 ms of one key).
+export function readName(name: string): void {
+  nameParts(name);
+}
+
+/// A name lowercased, its words, those joined, and whether it states a version: once per name, not per key.
+/// Strings and a flag only: a router's thousands of names are kept, and a typed array per name (an array
+/// buffer each) made the collector's pause longer (cmux#74194).
 type NameParts = { text: string; nameWords: string[]; flatName: string; numbered: boolean };
 const partsKept = new Map<string, NameParts>();
 function nameParts(name: string): NameParts {
   let parts = partsKept.get(name);
   if (parts) return parts;
   const nameWords = words(name);
+  const text = name.toLowerCase();
   parts = {
-    text: name.toLowerCase(),
+    text,
     nameWords,
     flatName: nameWords.join(""),
     numbered: versionKey(name).version.length > 0,
@@ -160,33 +178,61 @@ export function newestFirst<T>(
   strength?: (row: T) => number,
   fixed?: (row: T) => boolean,
 ): readonly T[] {
-  if (rows.length < 2) return rows;
-  const items = rows.map((row, index) => ({
-    row,
-    index,
-    key: versionKey(nameOf(row)),
-    strength: strength?.(row) ?? 0,
-  }));
-  // Stronger matches first; the sort is stable, so each strength keeps the list's order.
-  if (strength) items.sort((a, b) => a.strength - b.strength);
-  const numbered = new Set(items.filter((item) => item.key.version.length > 0).map((item) => item.key.line));
-  const lines = new Map<string, number[]>();
-  items.forEach((item, at) => {
+  const count = rows.length;
+  if (count < 2) return rows;
+  // Each row's key and strength by its index, read once (cmux#74194: a router's thousands of matches are
+  // ordered on a key, so no object or string is made per row).
+  const keys = new Array<VersionKey>(count);
+  const strengths = new Array<number>(count);
+  let small = true;
+  for (let index = 0; index < count; index++) {
+    const row = rows[index]!;
+    keys[index] = versionKey(nameOf(row));
+    const value = strength?.(row) ?? 0;
+    strengths[index] = value;
+    if (!(Number.isInteger(value) && value >= 0 && value < 16)) small = false;
+  }
+  // Stronger matches first; each strength keeps the list's order (a stable sort: counted when the
+  // strengths are small whole numbers, as matchStrength's are).
+  let order: number[];
+  if (!strength) order = Array.from({ length: count }, (_, index) => index);
+  else if (small) {
+    const starts = new Array<number>(17).fill(0);
+    for (const value of strengths) starts[value + 1]! += 1;
+    for (let value = 1; value <= 16; value++) starts[value]! += starts[value - 1]!;
+    order = new Array<number>(count);
+    for (let index = 0; index < count; index++) order[starts[strengths[index]!]!++] = index;
+  } else
+    order = Array.from({ length: count }, (_, index) => index).sort(
+      (a, b) => strengths[a]! - strengths[b]! || a - b,
+    );
+  const numbered = new Set<string>();
+  for (const key of keys) if (key.version.length > 0) numbered.add(key.line);
+  // Each line's places, by strength then line.
+  const lines = new Map<number, Map<string, number[]>>();
+  for (let at = 0; at < count; at++) {
+    const index = order[at]!;
+    const row = rows[index]!;
     // The agent's Default is no line's version, and a `fixed` row (one that can't be picked) never
     // takes another's place: each stays in its own.
-    if (isDefaultChoice({ id: "", name: nameOf(item.row) }) || fixed?.(item.row)) return;
-    const line = `${item.strength}\u0000${lineOf(item.key, numbered)}`;
-    const places = lines.get(line);
+    if (isDefaultChoice({ id: "", name: nameOf(row) }) || fixed?.(row)) continue;
+    let byLine = lines.get(strengths[index]!);
+    if (!byLine) lines.set(strengths[index]!, (byLine = new Map()));
+    const line = lineOf(keys[index]!, numbered);
+    const places = byLine.get(line);
     if (places) places.push(at);
-    else lines.set(line, [at]);
-  });
-  const ordered = [...items];
-  for (const places of lines.values()) {
-    if (places.length < 2) continue;
-    const members = places.map((at) => items[at]!).sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
-    places.forEach((at, slot) => (ordered[at] = members[slot]!));
+    else byLine.set(line, [at]);
   }
-  return ordered.every((item, at) => item.index === at) ? rows : ordered.map((item) => item.row);
+  const ordered = [...order];
+  for (const byLine of lines.values())
+    for (const places of byLine.values()) {
+      if (places.length < 2) continue;
+      const members = places
+        .map((at) => order[at]!)
+        .sort((a, b) => compareVersions(keys[a]!, keys[b]!) || a - b);
+      places.forEach((at, slot) => (ordered[at] = members[slot]!));
+    }
+  return ordered.every((index, at) => index === at) ? rows : ordered.map((index) => rows[index]!);
 }
 
 /// `newestFirst` within each run of rows that share a section (a harness), sections kept in place:

@@ -1810,7 +1810,7 @@ function Columns({
             id={group.id}
             name={group.name}
             note={group.note}
-            mark={list.find((family) => family.id === group.rows()[0]?.family)?.mark}
+            mark={list.find((family) => family.id === group.row(0).family)?.mark}
           />
         );
       }}

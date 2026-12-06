@@ -1250,7 +1250,7 @@ test("search groups made on read list what searchGroups lists", async () => {
   const lazy = searchSectionGroups(sectionsOfRows(found), familyRail, "claude");
   const read = (groups: readonly { id: string; name: string; note?: string; rows: readonly QuickModel[] }[]) =>
     groups.map((group) => [group.id, group.name, group.note, group.rows.map((row) => `${row.family}/${row.id}`)]);
-  expect(lazy.map((group) => group.made())).toEqual(lazy.map(() => undefined));
+  expect(lazy.map((group) => group.made(0))).toEqual(lazy.map(() => undefined));
   expect(lazy.map((group) => group.size)).toEqual(eager.map((group) => group.rows.length));
   expect(read(lazy.map((group) => ({ ...group, rows: group.rows() })))).toEqual(read(eager));
   // The list reads a group's rows only for an entry of it: the headings and the count read none.
@@ -1258,10 +1258,10 @@ test("search groups made on read list what searchGroups lists", async () => {
   const list = searchModelList(groups);
   expect(list.count).toBe(eager.length + found.length - 1);
   expect([...Array(list.count).keys()].filter((index) => list.heading(index)).length).toBe(eager.length);
-  expect(groups.map((group) => group.made())).toEqual(groups.map(() => undefined));
+  expect(groups.map((group) => group.made(0))).toEqual(groups.map(() => undefined));
   const first = eager[0]!.rows[0]!;
   expect(list.key(1)).toBe(`${first.family}\u0000${first.id}`);
-  expect(groups.map((group) => group.made() !== undefined)).toEqual(groups.map((_, at) => at === 0));
+  expect(groups.map((group) => group.made(0) !== undefined)).toEqual(groups.map((_, at) => at === 0));
 });
 
 test("the symbols row draws one tab per family and the Account row switches its route", async () => {

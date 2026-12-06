@@ -271,17 +271,22 @@ function Harness({
                       .filter((row) => row.name.toLowerCase().includes(query))
                       .map((row) => row.id);
                     let made: QuickModel[] | undefined;
+                    const rows = () => {
+                      if (made) return made;
+                      calls.rowsRead.push(family.id);
+                      made = find(query).filter((row) => row.family === family.id);
+                      calls.rowsMade.push(made.length);
+                      return made;
+                    };
                     return {
                       family: family.id,
                       harness: family.name,
+                      size: ids.length,
                       ids,
-                      rows: () => {
-                        if (made) return made;
-                        calls.rowsRead.push(family.id);
-                        made = find(query).filter((row) => row.family === family.id);
-                        calls.rowsMade.push(made.length);
-                        return made;
-                      },
+                      rows,
+                      row: (index: number) => rows()[index]!,
+                      made: (index: number) => made?.[index],
+                      twin: () => false,
                     };
                   }),
               }

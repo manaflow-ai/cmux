@@ -107,15 +107,29 @@ export function matchingModels<Model>(
 
 export type QueryModel = { id: string; name: string; efforts?: string[]; fast?: boolean };
 
-/// What a query matches a model against: its name, id and harness name, lowercased (`text`) and
-/// with only their letters and digits (`flat`). A search index (modelSearch.ts) makes these once per
-/// catalog, so a typed key reads them rather than making them again for every model.
-export type SearchKeys = { text: string; flat: string };
+/// What a query matches a model against: its name and id, lowercased (`text`) and with only their letters
+/// and digits (`flat`), and its harness's name the same two ways (`harness`, one object a harness's models
+/// share). A search index (modelSearch.ts) makes these once per catalog, so a typed key reads them rather
+/// than making them again for every model. A query word holds no space, so it matches inside one of these
+/// or none: the name and id are one text, the id left out when it is the name (a router's models), and the
+/// harness name is read from its own (cmux#74194: three names in one string for each of a router's
+/// thousands of models held more of the page's memory than the models, and brought a collection on a key).
+export type SearchKeys = { text: string; flat: string; harness: HarnessKeys };
+export type HarnessKeys = { text: string; flat: string };
 
-export function searchKeys(model: QueryModel, harnessName: string): SearchKeys {
+export function harnessKeys(harnessName: string): HarnessKeys {
+  return { text: harnessName.toLowerCase(), flat: compact(harnessName) };
+}
+
+export function searchKeys(model: QueryModel, harness: HarnessKeys): SearchKeys {
+  const name = model.name.toLowerCase();
+  const id = model.id.toLowerCase();
+  const flatName = compact(model.name);
+  const flatId = id === name ? flatName : compact(model.id);
   return {
-    text: `${model.name} ${model.id} ${harnessName}`.toLowerCase(),
-    flat: `${compact(model.name)} ${compact(model.id)} ${compact(harnessName)}`,
+    text: id === name ? name : `${name} ${id}`,
+    flat: flatId === flatName ? flatName : `${flatName} ${flatId}`,
+    harness,
   };
 }
 
@@ -144,7 +158,8 @@ export function fitsKeys(
   for (let index = 0; index < query.words.length; index += 1) {
     const word = query.words[index]!;
     const flatWord = flatWords[index]!;
-    if (keys.text.includes(word) || (flatWord !== "" && keys.flat.includes(flatWord))) continue;
+    if (keys.text.includes(word) || keys.harness.text.includes(word)) continue;
+    if (flatWord !== "" && (keys.flat.includes(flatWord) || keys.harness.flat.includes(flatWord))) continue;
     // A family followed by a version ("astra-6.2") also names "gpt-6.2-astra".
     const reversed = FAMILY_VERSION.exec(word);
     if (!reversed) return false;
@@ -160,7 +175,7 @@ export function fitsKeys(
 /// Whether `model` of `harnessName` fits the query: every word in its name, id or harness name;
 /// the named effort among its efforts and fast mode among its options, when the catalog lists them.
 export function fitsQuery(model: QueryModel, harnessName: string, query: ParsedQuery): boolean {
-  return fitsKeys(searchKeys(model, harnessName), model, query, queryFlatWords(query));
+  return fitsKeys(searchKeys(model, harnessKeys(harnessName)), model, query, queryFlatWords(query));
 }
 
 /// Whether every model `next` fits also fits `previous`, so `next`'s matches are among

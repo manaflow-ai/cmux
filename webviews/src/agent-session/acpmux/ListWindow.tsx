@@ -52,7 +52,7 @@ const laidOutHeight = (scroller: HTMLElement) =>
   scroller.clientHeight || (scroller.ownerDocument.defaultView?.innerHeight ?? 0);
 
 /** The least scroll from `top` that shows entry `active` whole (its nearest edge). */
-function followedTop(view: View, starts: readonly number[], active: number, top: number): number {
+function followedTop(view: View, starts: ArrayLike<number>, active: number, top: number): number {
   const at = view.margin + starts[active]!;
   const size = starts[active + 1]! - starts[active]!;
   if (at < top) return at;
@@ -78,7 +78,7 @@ function measureDrawn(
   first: number,
   last: number,
   keys: WindowKeys,
-  starts: readonly number[],
+  starts: ArrayLike<number>,
   sizes: ReadonlyMap<string, number>,
   learned: ReadonlyMap<number, number>,
   estimate: (index: number) => number,
@@ -115,11 +115,13 @@ function placeEntries(
   learned: ReadonlyMap<number, number>,
   estimate: (index: number) => number,
   reach: number,
-): number[] {
-  const at = [0];
+): Float64Array {
+  // A typed array: one object however long the list (cmux#74194: a search over 10,000 router models
+  // placed 10,000 entries on each key, an array the garbage collector then traced).
+  const at = new Float64Array(keys.count + 1);
   for (let index = 0; index < keys.count; index++) {
     const key = at[index]! < reach ? keys.key(index) : keys.known(index);
-    at.push(at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index))));
+    at[index + 1] = at[index]! + ((key === undefined ? undefined : sizes.get(key)) ?? unmeasured(learned, estimate(index)));
   }
   return at;
 }
@@ -143,7 +145,7 @@ function drawnKeys(keys: WindowKeys, first: number, last: number): string {
 }
 
 /** The entries from the one that ends after `from` to the one that starts before `to` (none of an empty list). */
-function drawnRange(starts: readonly number[], from: number, to: number) {
+function drawnRange(starts: ArrayLike<number>, from: number, to: number) {
   const count = starts.length - 1;
   let first = 0;
   while (first < count - 1 && starts[first + 1]! <= from) first += 1;
