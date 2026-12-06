@@ -208,7 +208,6 @@ cmux-tui/crates/acpmux/src/hub/transfer_out.rs	2
 cmux-tui/crates/acpmux/src/hub/web_control.rs	2
 cmux-tui/crates/acpmux/src/hub_carrier_kept_saved.rs	1
 cmux-tui/crates/acpmux/src/link_v2_gates.rs	1
-cmux-tui/crates/acpmux/src/prompt_coach.rs	1
 cmux-tui/crates/acpmux/src/server/fork_through.rs	1
 cmux-tui/crates/acpmux/src/server/github_prs.rs	1
 cmux-tui/crates/acpmux/src/server/mesh_relay.rs	1
