@@ -42,6 +42,13 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
     /// The link service of the Chief owner (cmux-mobile-host `chief`).
     public static let service = "chief"
 
+    /// The conversation the Mac's Home shows as Chief in a `conversation-list` reply's
+    /// `conversations`, nil before the Mac starts it. A caller that read the list already passes it
+    /// as `conversationID`, so the backend does not read the list again.
+    public static func chiefConversation(in conversations: [[String: Any]], identity: ChiefIdentity = .standard) -> String? {
+        ChiefWire(identity: identity).chiefConversation(in: conversations)
+    }
+
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
         let channel = try await link.openChannel(service: service, args: DaemonClient.compressedLineArgs)
@@ -167,7 +174,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// Sends one command and returns its `data` object, or throws the
         /// daemon's refusal (`error_code` / reason) as a backend error.
         func call(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
-            let line = try await client.request(cmd, params: params)
+            try Self.data(of: try await client.request(cmd, params: params), cmd)
+        }
+
+        /// A reply line's `data` object, or the daemon's refusal as a backend error.
+        static func data(of line: Data, _ cmd: String) throws -> [String: Any] {
             guard let reply = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                 throw ConversationBackendError(code: -32700, message: "bad reply to \(cmd)")
             }
@@ -390,8 +401,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             self.continuation = continuation
             do {
                 let id = try await resolve()
-                _ = try await call("subscribe")
-                try await connect(id: id, lagged: false)
+                try await connect(id: id, lagged: false, state: subscribeAndReadState(id))
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
@@ -402,8 +412,26 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             continuation.yield(.disconnected(reason: "daemon channel closed"))
         }
 
-        private func connect(id: String, lagged: Bool) async throws {
-            let snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": 1])
+        /// `subscribe` and the conversation's state (`conversation-snapshot` tail 1) in one write: one
+        /// round trip, not two. The daemon answers a connection's lines in order, so the state is read
+        /// after the subscription starts, and `rev` drops the events it already holds. The store's
+        /// first page stays its own read after `.connected`: a newest-page read is always fresh.
+        private func subscribeAndReadState(_ id: String) async throws -> [String: Any] {
+            let replies = await client.requests([("subscribe", [:]),
+                                                 ("conversation-snapshot", ["conversation": id, "tail": 1])])
+            _ = try Self.data(of: replies[0].get(), "subscribe")
+            return try Self.data(of: replies[1].get(), "conversation-snapshot")
+        }
+
+        /// Takes the conversation's state from `state` (read with `subscribe` as the session starts),
+        /// else from a `tail 1` snapshot (a gap in `rev`), and tells the store it is connected.
+        private func connect(id: String, lagged: Bool, state: [String: Any]? = nil) async throws {
+            let snapshot: [String: Any]
+            if let state {
+                snapshot = state
+            } else {
+                snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": 1])
+            }
             guard let summary = snapshot["conversation"] as? [String: Any], var info = wire.info(summary) else {
                 throw ConversationBackendError(code: -4, message: "conversation-snapshot returned no conversation")
             }
