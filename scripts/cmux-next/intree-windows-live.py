@@ -56,7 +56,12 @@ parser.add_argument("--record", action="store_true", help="debug.window_record e
 parser.add_argument("--only", default="", help="comma list of rows to run (default: every row but bitwarden)")
 parser.add_argument("--bitwarden", default="", help="an unpacked Bitwarden extension: loaded in place of the passkey probe")
 opts = parser.parse_args()
+ROWS = {"1255": 1, "1256": 1, "1257": 1, "1271": 1, "1272": 1, "window": 2, "split": 1, "1474": 1, "bitwarden": 1}  # rows each records
 ONLY = {x.strip() for x in opts.only.split(",") if x.strip()}
+if ONLY - set(ROWS):
+    sys.exit(f"--only: unknown rows {sorted(ONLY - set(ROWS))}; known: {', '.join(ROWS)}")
+if opts.bitwarden and "1272" in ONLY:
+    sys.exit("--bitwarden replaces the passkey probe that row 1272 reads; run 1272 without --bitwarden")
 if ONLY & {"1256", "1257"}:
     ONLY.add("1255")
 if opts.bitwarden and not ONLY:
@@ -202,6 +207,24 @@ def onscreen(pid, every_ms=0, for_ms=0):
     return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
 
 
+def sample_close(pid, close):
+    """Runs `close()` while the window server samples the app's windows every 16 ms for 1.5 s. Returns the samples
+    and the close's asked and answered times on the sampler's own clock: its first line (a sample before the close) is
+    read first, and the close counts from that line. Counting from the sampler's launch instead put every sample later
+    than its `t_ms` said by the sampler's start-up time, so a window that lingered that long read as gone."""
+    sampler = subprocess.Popen([opts.onscreen, str(pid), "16", "1500"], stdout=subprocess.PIPE, text=True)
+    first = sampler.stdout.readline()
+    zero = time.monotonic()
+    base = json.loads(first)["t_ms"] if first.strip() else 0
+    time.sleep(0.05)  # test harness: a few samples before the close
+    asked_ms = base + (time.monotonic() - zero) * 1000
+    reply = close()
+    answered_ms = base + (time.monotonic() - zero) * 1000
+    rest = sampler.communicate(timeout=30)[0]
+    samples = [json.loads(line) for line in [first] + rest.splitlines() if line.strip()]
+    return samples, asked_ms, answered_ms, reply
+
+
 def record(name):
     if opts.record:
         # One recording at a time: a row starts its clip once the row before's has ended.
@@ -305,16 +328,10 @@ try:
                 wait(lambda: panels() and jsj("window.__pop && window.__pop.document.readyState === 'complete'"), 20)
                 wait_stable(lambda: json.dumps([(x.get("key"), x.get("visible")) for x in panels()]), "the popup again",
                             timeout=5, interval=0.1, reads=6, raise_on_timeout=False)
-            sampler = subprocess.Popen([opts.onscreen, str(app.pid), "16", "1500"], stdout=subprocess.PIPE, text=True) if opts.onscreen else None
-            started = time.monotonic()
-            time.sleep(0.05)  # test harness: the sampler's first line is before the close
-            asked_ms = (time.monotonic() - started) * 1000
-            if how == "close-button":
-                rpc("debug.popups", {"action": "close"})
-            else:
-                js("window.__pop && window.__pop.close()")
-            answered_ms = (time.monotonic() - started) * 1000
-            samples = [json.loads(line) for line in (sampler.communicate(timeout=30)[0].splitlines() if sampler else []) if line.strip()]
+            if not panels():
+                raise RuntimeError(f"no popup open to close ({how}): row 1255 or the reopen did not leave one")
+            samples, asked_ms, answered_ms, _ = sample_close(app.pid, (lambda: rpc("debug.popups", {"action": "close"}))
+                                                             if how == "close-button" else (lambda: js("window.__pop && window.__pop.close()")))
             gone = wait(lambda: not panels(), 5)
             # Visible: a window of the app not on screen before the popup, alpha above 5%, sampled after the close
             # call answered (the window's close ran by then: debug.popups closes in its call; window.close() asks
@@ -425,19 +442,14 @@ try:
         wait(lambda: (rpc("debug.cef.devtools_layout") or {}).get("open"), 15)
         layout = rpc("debug.cef.devtools_layout") or {}
         numbers = {w["n"] for w in tools()}
-        sampler = subprocess.Popen([opts.onscreen, str(app.pid), "16", "1500"], stdout=subprocess.PIPE, text=True)
-        started = time.monotonic()
-        time.sleep(0.05)  # test harness: the sampler's first line is before the close
-        asked_ms = (time.monotonic() - started) * 1000
-        reply = rpc("action.run", {"action": "devtools.close"})
-        answered_ms = (time.monotonic() - started) * 1000
-        samples = [json.loads(line) for line in sampler.communicate(timeout=30)[0].splitlines() if line.strip()]
+        samples, asked_ms, answered_ms, reply = sample_close(app.pid, lambda: rpc("action.run", {"action": "devtools.close"}))
         visible = lambda w: w["n"] not in before and w["alpha"] > 0.05  # noqa: E731
         lingering = [{"t_ms": x["t_ms"], "windows": [w for w in x["windows"] if visible(w)]}
                      for x in samples if x["t_ms"] >= answered_ms and any(visible(w) for w in x["windows"])]
         until_ms = round(lingering[-1]["t_ms"] - answered_ms) if lingering else 0
         closed = wait(lambda: not (rpc("debug.cef.devtools_layout") or {}).get("open"), 5)
-        row("1474 devtools-close-gone", bool(shown) and bool(numbers) and until_ms <= 50,
+        row("1474 devtools-close-gone", bool(shown) and bool(numbers) and bool(closed) and "error" not in (reply or {"error": 1})
+            and until_ms <= 50,
             opened=bool(shown), devtools_windows=sorted(numbers), layout_open=layout.get("open"), dock=layout.get("dock"),
             close_reply=reply, closed=bool(closed), close_asked_ms=round(asked_ms), close_answered_ms=round(answered_ms),
             until_ms=until_ms, samples=len(samples),
@@ -445,7 +457,13 @@ try:
             series=[(x["t_ms"], [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 3)) for w in x["windows"]])
                     for x in lingering][::2])
     if runs("1474"):
-        guarded("1474 devtools-close-gone", row_1474)
+        try:
+            guarded("1474 devtools-close-gone", row_1474)
+        finally:
+            # The rows after this one need no DevTools window (it can hold the keys).
+            if (rpc("debug.cef.devtools_layout") or {}).get("open"):
+                rpc("action.run", {"action": "devtools.close"})
+                wait(lambda: not (rpc("debug.cef.devtools_layout") or {}).get("open"), 5)
 
     # 1272 with the real Bitwarden extension (`--bitwarden`): whether it took the page's WebAuthn get (its page script
     # wraps navigator.credentials only for a signed-in account), and how many popouts one press on Verify opened.
@@ -473,9 +491,11 @@ try:
         inside = lambda a, b: a is not b and b[1] <= a[1] and b[2] <= a[2] and a[1] + a[3] <= b[1] + b[3] and a[2] + a[4] <= b[2] + b[4]  # noqa: E731
         outer = [a for a in shown if not any(inside(a, b) for b in shown)]
         bitwarden_panels = [x for x in panels() if "chrome-extension://" in str(x.get("url", ""))]
-        # One press, one request: at most one Bitwarden popout (none when the get went to the browser's own sheet).
-        row("1272 bitwarden", bool(loaded) and len(bitwarden_panels) <= 1 and len(outer) <= 1,
-            bitwarden_loaded=loaded, registered=registered, get_wrapped=wrapped, bitwarden_popouts=len(bitwarden_panels),
+        # One press, one request: one Bitwarden popout. A get Bitwarden never took (no signed-in or locked account:
+        # its passkey scripts are not registered) checks nothing, so the row fails as inconclusive.
+        took = bool(loaded) and wrapped is True
+        row("1272 bitwarden", took and len(bitwarden_panels) == 1 and len(outer) <= 1,
+            verdict=("checked" if took else "inconclusive: Bitwarden did not take the get (signed out?)"), bitwarden_loaded=loaded, registered=registered, get_wrapped=wrapped, bitwarden_popouts=len(bitwarden_panels),
             panel_urls=[x.get("url") for x in panels()], outer_windows=len(outer), on_screen=shown,
             page_status=js("window.__status"), log=(jsj("window.__log") or [])[-8:])
         rpc("debug.popups", {"action": "close"})
@@ -571,6 +591,6 @@ finally:
     except subprocess.TimeoutExpired:
         app.terminate()
 failed = [k for k, v in RESULT["rows"].items() if not v["ok"]]
-enough = len(RESULT["rows"]) >= (1 if ONLY else 5)
+enough = len(RESULT["rows"]) >= sum(n for name, n in ROWS.items() if runs(name))
 print("ALL PASS" if not failed and enough else f"FAILED {failed}", flush=True)
 sys.exit(0 if not failed and enough else 1)
