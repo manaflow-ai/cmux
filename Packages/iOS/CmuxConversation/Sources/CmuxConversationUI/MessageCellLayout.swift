@@ -94,18 +94,18 @@ final class MessageLayoutCache {
     private struct Key: Hashable {
         var model: MessageRowModel
         var width: CGFloat
-        var margin: CGFloat
+        var margins: ConversationSideInsets
     }
 
     private var cache: [String: (Key, MessageCellLayout)] = [:]
     private var attributed: [String: (ConversationBubbleInputs, NSAttributedString)] = [:]
 
-    func layout(for model: MessageRowModel, width: CGFloat, margin: CGFloat) -> MessageCellLayout {
-        let key = Key(model: model, width: width, margin: margin)
+    func layout(for model: MessageRowModel, width: CGFloat, margins: ConversationSideInsets) -> MessageCellLayout {
+        let key = Key(model: model, width: width, margins: margins)
         if let (cachedKey, layout) = cache[model.rowID], cachedKey == key {
             return layout
         }
-        let layout = MessageCellLayout.compute(model: model, width: width, margin: margin, text: attributedText(for: model))
+        let layout = MessageCellLayout.compute(model: model, width: width, margins: margins, text: attributedText(for: model))
         cache[model.rowID] = (key, layout)
         return layout
     }
@@ -142,12 +142,12 @@ final class MessageLayoutCache {
     }
 
     /// Of `models`, those this cache has no layout for at `width` and
-    /// `margin` and that can be measured off the main thread (plain text,
+    /// `margins` and that can be measured off the main thread (plain text,
     /// emoji and photo rows; link cards, polls and audio measure here).
-    func unmeasured(_ models: [MessageRowModel], width: CGFloat, margin: CGFloat) -> [MessageRowModel] {
+    func unmeasured(_ models: [MessageRowModel], width: CGFloat, margins: ConversationSideInsets) -> [MessageRowModel] {
         models.filter { model in
             guard Self.measuresOffMain(model) else { return false }
-            if let (key, _) = cache[model.rowID], key == Key(model: model, width: width, margin: margin) { return false }
+            if let (key, _) = cache[model.rowID], key == Key(model: model, width: width, margins: margins) { return false }
             return true
         }
     }
@@ -159,17 +159,17 @@ final class MessageLayoutCache {
     /// Text and layout for `model`, exactly as `layout(for:)` builds them,
     /// for any thread. Run it inside the transcript's traits
     /// (`performAsCurrent`) so text styles resolve to the same fonts.
-    nonisolated static func measure(_ model: MessageRowModel, width: CGFloat, margin: CGFloat) -> Measured {
+    nonisolated static func measure(_ model: MessageRowModel, width: CGFloat, margins: ConversationSideInsets) -> Measured {
         let text = MessageCellLayout.attributedBody(attributedInputs(model))
-        let layout = MessageCellLayout.compute(model: model, width: width, margin: margin, text: text)
+        let layout = MessageCellLayout.compute(model: model, width: width, margins: margins, text: text)
         return Measured(model: model, layout: layout, text: text)
     }
 
     /// Adopts rows measured ahead, unless the cache moved on meanwhile.
-    func adopt(_ measured: [Measured], width: CGFloat, margin: CGFloat) {
+    func adopt(_ measured: [Measured], width: CGFloat, margins: ConversationSideInsets) {
         for item in measured {
             let model = item.model
-            let key = Key(model: model, width: width, margin: margin)
+            let key = Key(model: model, width: width, margins: margins)
             if let (cachedKey, _) = cache[model.rowID], cachedKey == key { continue }
             cache[model.rowID] = (key, item.layout)
             attributed[model.rowID + (model.isOutgoing ? "o" : "i")] = (Self.attributedInputs(model), item.text)
@@ -352,9 +352,10 @@ extension MessageCellLayout {
     }
 
     /// The width a text bubble's lines wrap at in a transcript `width`
-    /// wide with `margin` on each side.
-    static func bubbleTextWidth(width: CGFloat, margin: CGFloat) -> CGFloat {
-        ConversationTheme.maxBubbleWidth(forAvailableWidth: width - 2 * margin) - 2 * ConversationTheme.bubbleHorizontalPadding
+    /// wide with `margins` (each side's own layout margin).
+    static func bubbleTextWidth(width: CGFloat, margins: ConversationSideInsets) -> CGFloat {
+        let columns = ConversationTranscriptColumns(width: width, margins: margins)
+        return ConversationTheme.maxBubbleWidth(forAvailableWidth: columns.available) - 2 * ConversationTheme.bubbleHorizontalPadding
     }
 
     /// `value` rounded up to the screen's pixel grid, as ChatKit sizes balloons.
@@ -423,20 +424,23 @@ extension MessageCellLayout {
         text.filter { !$0.isWhitespace }.count
     }
 
-    /// `margin` is the system layout margin (16 pt on 402-wide phones, 20 on 440).
-    static func compute(model: MessageRowModel, width: CGFloat, margin: CGFloat, text: NSAttributedString) -> MessageCellLayout {
-        if model.poll != nil { return computePoll(model: model, width: width, margin: margin) }
+    /// `margins` are each side's own layout margin: the system margin (16 pt
+    /// on 402-wide phones, 20 on 440) plus that side's safe-area inset (an
+    /// iPhone Duo's vertical system bar sits on one side only).
+    static func compute(model: MessageRowModel, width: CGFloat, margins: ConversationSideInsets, text: NSAttributedString) -> MessageCellLayout {
+        if model.poll != nil { return computePoll(model: model, width: width, margins: margins) }
         let t = ConversationTheme.self
         let message = model.message
         let avatarColumn = model.reservesAvatarColumn ? t.avatarSize + t.avatarGap : 0
         // Body edges (tails extend tailWidth beyond these).
-        let incomingBodyLeading = margin + avatarColumn
+        let columns = ConversationTranscriptColumns(width: width, margins: margins)
+        let incomingBodyLeading = columns.incomingBodyLeading(avatarColumn: avatarColumn)
         let isFailed = model.footer == .notDelivered
-        let outgoingBodyTrailing = width - margin - (isFailed ? 32 : 0)
+        let outgoingBodyTrailing = columns.outgoingBodyTrailing(reserve: isFailed ? 32 : 0)
         // Messages sizes every balloon against the transcript between its
         // margins (280.67 pt on a 402 pt phone); its slack already leaves room
         // for a group's avatar column, so incoming group rows share the width.
-        let maxBubbleWidth = t.maxBubbleWidth(forAvailableWidth: width - 2 * margin)
+        let maxBubbleWidth = t.maxBubbleWidth(forAvailableWidth: columns.available)
         let hasReactions = !model.reactionKinds.isEmpty
 
         /// Frame (tail area included) for a bubble whose body is `w` wide.
@@ -448,7 +452,7 @@ extension MessageCellLayout {
 
         // The reply line runs in its own column at the transcript's leading
         // edge (a group's avatar column), whichever side the bubbles are on.
-        let column = model.isGroup ? margin + t.avatarSize / 2 : margin + ConversationReplyThread.columnInset
+        let column = model.isGroup ? margins.left + t.avatarSize / 2 : margins.left + ConversationReplyThread.columnInset
 
         var y: CGFloat = 0
         var quoteFrame: CGRect?
@@ -467,9 +471,9 @@ extension MessageCellLayout {
             let bodyWidth = min(maxBubbleWidth, max(Self.quoteMinimumWidth, size.width + 2 * inset))
             let h = pixelRound(Self.quoteHeight * quoteFont.pointSize / 11)
             // The quote sits on the original sender's side.
-            let quoteLeading = margin + (model.isGroup ? t.avatarSize + t.avatarGap : 0)
+            let quoteLeading = margins.left + (model.isGroup ? t.avatarSize + t.avatarGap : 0)
             let frame = quote.isOutgoing
-                ? CGRect(x: width - margin - bodyWidth, y: y, width: bodyWidth + t.tailWidth, height: h)
+                ? CGRect(x: width - margins.right - bodyWidth, y: y, width: bodyWidth + t.tailWidth, height: h)
                 : CGRect(x: quoteLeading - t.tailWidth, y: y, width: bodyWidth + t.tailWidth, height: h)
             quoteFrame = frame
             let bodyMinX = quote.isOutgoing ? frame.minX : frame.minX + t.tailWidth
@@ -533,7 +537,7 @@ extension MessageCellLayout {
         func placeLinkCard() {
             guard let split = model.linkSplit, let preview = message.linkPreview else { return }
             let reserved = model.isGroup && !model.isOutgoing ? t.avatarSize + t.avatarGap : 0
-            let cardMax = 0.85 * (width - 2 * margin - reserved) - 27.83
+            let cardMax = 0.85 * (columns.available - reserved) - 27.83
             let card = ConversationLinkPreviewView.layout(for: preview, maxWidth: cardMax)
             if split.cardFirst == false, !bodyText.isEmpty { y += t.groupedSpacing }
             linkCard = card
@@ -574,7 +578,7 @@ extension MessageCellLayout {
             y += rowHeight
         } else if !bodyText.isEmpty {
             let hPad = t.bubbleHorizontalPadding, vPad = t.bubbleVerticalPadding
-            let size = BubbleTextCache.shared.size(of: text, width: bubbleTextWidth(width: width, margin: margin))
+            let size = BubbleTextCache.shared.size(of: text, width: bubbleTextWidth(width: width, margins: margins))
             let textHeight = max(size.height, t.bubbleFont.lineHeight)
             // ChatKit rounds the balloon up to the pixel grid ("Are we still on
             // for dinner tonight?" is 249.70 pt of text in a 278.00 x 40.33
@@ -627,12 +631,12 @@ extension MessageCellLayout {
         var avatarFrame: CGRect?
         if model.showsAvatar {
             let top = ConversationTranscriptMetrics.avatarMinY(bodyBottom: primary.maxY, tailDrop: drawsTail ? t.tailDrop : nil, avatarSize: t.avatarSize)
-            avatarFrame = CGRect(x: margin, y: top, width: t.avatarSize, height: t.avatarSize)
+            avatarFrame = CGRect(x: margins.left, y: top, width: t.avatarSize, height: t.avatarSize)
         }
 
         var failedBadgeFrame: CGRect?
         if isFailed {
-            failedBadgeFrame = CGRect(x: width - margin - 24, y: primary.midY - 12, width: 24, height: 24)
+            failedBadgeFrame = CGRect(x: columns.failedBadgeX(size: 24), y: primary.midY - 12, width: 24, height: 24)
         }
 
         // Footers sit 20 pt inside the body edge on the sender's side.
@@ -645,8 +649,8 @@ extension MessageCellLayout {
         var footerFrame: CGRect?
         func footerRect(_ y: CGFloat, inset: CGFloat = footerInset) -> CGRect {
             model.isOutgoing
-                ? CGRect(x: margin, y: y, width: bodyTrailing - inset - margin, height: footerHeight)
-                : CGRect(x: bodyLeading + inset, y: y, width: width - bodyLeading - inset - margin, height: footerHeight)
+                ? CGRect(x: margins.left, y: y, width: bodyTrailing - inset - margins.left, height: footerHeight)
+                : CGRect(x: bodyLeading + inset, y: y, width: width - bodyLeading - inset - margins.right, height: footerHeight)
         }
         var audioExpiryFrame: CGRect?
         if let audio = message.audioAttachment?.audio, audio.expiresAt != nil || audio.isKept {

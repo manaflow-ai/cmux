@@ -195,6 +195,12 @@ fn new_tab_and_jump() {
         json!({"case": "newTabInputReady", "token": "t"})
     );
     refused("newTab.inputReady", json!({"token": "t".repeat(129)}));
+    assert_eq!(
+        ask("newTab.viewShown", json!({"shown": false})),
+        json!({"case": "newTabViewShown", "shown": false})
+    );
+    refused("newTab.viewShown", json!({"shown": "no"}));
+    refused("newTab.viewShown", json!({}));
     for (method, name) in [
         ("newTab.touched", "touched"),
         ("newTab.context", "newTabContext"),
