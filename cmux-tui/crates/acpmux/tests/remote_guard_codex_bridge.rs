@@ -681,12 +681,12 @@ async fn only_the_person_issues_a_phone_credential_and_a_new_one_ends_the_old() 
     assert!(hub.pairing.device_for(&old_token).is_none(), "the old credential ended");
     assert!(hub.pairing.full_access(&new_id), "the setting moved to the new credential");
     assert!(!hub.pairing.full_access(&old_id));
-    // The old credential is no longer the owner's phone: held to the Web's rules again (its
-    // marked prompt needs a setting, a Web-only rule refuses it), where the new one is not.
+    // The old credential ended: its open connection runs nothing more (`server/pairing.rs`
+    // `gate`), where the new one runs.
     let r = old.call("session/prompt", marked(prompt(&s))).await;
-    assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "the old one: {r}");
+    assert_eq!(r["error"]["data"]["reason"], "device.revoked", "the old one: {r}");
     let r = old.call("_acpmux/workflows", json!({})).await;
-    assert_eq!(r["error"]["data"]["reason"], "workflows.remote", "the old one: {r}");
+    assert_eq!(r["error"]["data"]["reason"], "device.revoked", "the old one: {r}");
     let mut phone = Client::device(&hub, &new_token, false);
     let r = phone.call("session/prompt", marked(prompt(&s))).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "the new one: {r}");
