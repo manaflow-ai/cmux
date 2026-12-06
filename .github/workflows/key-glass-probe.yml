@@ -52,8 +52,10 @@ jobs:
           persist-credentials: false
 
       - name: Install the toolchain
+        # rustup, not any cargo: a runner's distro cargo (1.75) ignores
+        # rust-toolchain.toml and cannot parse the edition-2024 crates; rustup picks the pinned toolchain.
         run: |
-          command -v cargo >/dev/null || {
+          command -v rustup >/dev/null || {
             curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           }
