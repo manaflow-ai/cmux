@@ -80,6 +80,34 @@ import UIKit
         unseen.update(rows: [Self.message("b"), Self.message("c")], following: false)
         #expect(unseen.count == 1)
     }
+
+    static func call(_ id: String) -> ACPToolCall { ACPToolCall(id: id, title: "Edit a.swift", kind: .edit, status: .inProgress) }
+
+    /// #72315 review (P1): the newest row was a running call (`c-X`) that ended as an edit (`e-X`);
+    /// the count looked for `c-X`, never found it again, and froze. Red on base: the count stays 0.
+    @Test func aNewestCallThatEndsAsAnEditKeepsCounting() {
+        var unseen = SubagentUnseen()
+        unseen.update(rows: [Self.message("a"), .tool(Self.call("x"))], following: false)
+        unseen.update(rows: [Self.message("a"), .edit(Self.call("x"))], following: false)
+        #expect(unseen.count == 0, "the call that became an edit is the row the reader saw")
+        unseen.update(rows: [Self.message("a"), .edit(Self.call("x")), Self.message("b")], following: false)
+        #expect(unseen.count == 1, "a row after the edit counts")
+        unseen.update(rows: [Self.message("a"), .edit(Self.call("x")), Self.message("b"), Self.message("c")], following: false)
+        #expect(unseen.count == 2)
+    }
+
+    /// The newest row seen is gone some other way (replaced by a row with another id): the rows seen
+    /// before it place it, and the count keeps moving. Red on base: frozen at 0.
+    @Test func aReplacedNewestRowIsPlacedByTheRowsBeforeIt() {
+        var unseen = SubagentUnseen()
+        unseen.update(rows: [Self.message("a"), Self.message("b"), .question("q1")], following: false)
+        unseen.update(rows: [Self.message("a"), Self.message("b"), Self.message("answer")], following: false)
+        #expect(unseen.count == 0, "the row in the seen row's place is not new")
+        unseen.update(rows: [Self.message("a"), Self.message("b"), Self.message("answer"), Self.message("c")], following: false)
+        #expect(unseen.count == 1, "rows after it count")
+        unseen.update(rows: [Self.message("b"), Self.message("answer"), Self.message("c"), Self.message("d")], following: false)
+        #expect(unseen.count == 2, "re-keyed on the row now in its place, so the top leaving moves nothing")
+    }
 }
 
 /// The pill on a live transcript host: counted while the reader is away, the jump puts them on the
@@ -109,7 +137,8 @@ import UIKit
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }
     }
 
-    /// Three new rows (an answer, a thought, a tool run), and more of the answer's text (no new row).
+    /// Two new rows (an answer and a tool run; the thought draws none, cmux#74479), and more of the
+    /// answer's text (no new row).
     static func arrive(_ store: AgentChatStore, _ window: UIWindow) async {
         store.apply(.subagentUpdate(subagentID: "s", .agentMessageChunk(text: "A new answer", messageId: "new-m1")))
         store.apply(.subagentUpdate(subagentID: "s", .agentThoughtChunk(text: "A new thought")))
@@ -130,7 +159,7 @@ import UIKit
         #expect(!host.follows)
         #expect(newRows.count == 0, "nothing arrived yet")
         await Self.arrive(store, window)
-        #expect(newRows.count == 3, "three rows arrived below the reader (the two calls are one run)")
+        #expect(newRows.count == 2, "two rows arrived below the reader (the two calls are one run)")
         let jump = try #require(newRows.jump, "the pill has a jump")
         jump()
         #expect(view.layer.animationKeys() == nil, "with Reduce Motion the jump does not slide")
@@ -150,10 +179,10 @@ import UIKit
         let view = host.list.collectionView
         await Self.leaveTheEnd(host, window)
         await Self.arrive(store, window)
-        #expect(newRows.count == 3)
+        #expect(newRows.count == 2)
         newRows.jump?()
         #expect(view.layer.animationKeys()?.isEmpty == false, "without Reduce Motion the jump slides")
-        #expect(newRows.count == 3, "the pill stays through its slide")
+        #expect(newRows.count == 2, "the pill stays through its slide")
         var waited = 0
         while newRows.count > 0, waited < 120 {
             await ListWorkCountersTests.frame(window)
@@ -171,7 +200,7 @@ import UIKit
         let view = host.list.collectionView
         await Self.leaveTheEnd(host, window)
         await Self.arrive(store, window)
-        #expect(newRows.count == 3)
+        #expect(newRows.count == 2)
         // The reader scrolls back down to the end and lets go there.
         view.contentOffset.y = Self.bottom(view)
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }

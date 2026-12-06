@@ -123,8 +123,10 @@ public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
     }
 
     /// The live tokens.
-    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { uncachedCurrent } }
-    @MainActor private static var uncachedCurrent: PaneChromeMetrics {
+    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { derived } }
+
+    /// ``current`` worked out from its inputs, without the memo (`Metrics.memo`, `TokenMemo`).
+    @MainActor static var derived: PaneChromeMetrics {
         PaneChromeMetrics(stripHeight: Metrics.tabStripHeight, tabHeight: Metrics.tabHeight, panePadding: Metrics.stripTopOutset,
                           outlinedContent: Metrics.paneBorder != .none)
     }
@@ -142,7 +144,7 @@ public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
     // MARK: - cmux-design-core
 
     /// The one request the `tokens.chrome_pane*` ops read (each takes the fields it names).
-    private struct Ask: Encodable {
+    private struct Ask: Encodable, Hashable, Sendable {
         var metrics: PaneChromeMetrics
         var scale: CGFloat
         var centerY: CGFloat?

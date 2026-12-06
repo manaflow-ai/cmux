@@ -186,7 +186,7 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # runs 46161165035 and 46161772976, both musl legs, 2026-11-28, after #64863), and on an uncapped 30 GiB VM
   # groups 1 and 5 at once ended in a runner shutdown (run 46157448774 attempt 2). Unless the budget holds
   # CARGO_GROUPS_HEAVY_GIB (16) per heavy group, they run one after another; light groups start meanwhile.
-  heavy_gib=${CARGO_GROUPS_HEAVY_GIB:-16} heavy_n=$(wc -w <<<"${CARGO_GROUPS_HEAVY:-}")
+  heavy_gib=${CARGO_GROUPS_HEAVY_GIB:-16} heavy_n=$(wc -w < <(printf '%s\n' "${CARGO_GROUPS_HEAVY:-}"))
   if ((heavy_n > 1)) && [[ -n "$budget" ]] && ((budget < heavy_n * heavy_gib)); then
     heavy_serial=1
     echo "cargo groups: $source ${budget} GiB holds fewer than ${heavy_n} heavy groups (${CARGO_GROUPS_HEAVY}) at ${heavy_gib} GiB each: one at a time"

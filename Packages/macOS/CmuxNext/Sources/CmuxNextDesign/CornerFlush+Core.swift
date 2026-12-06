@@ -6,7 +6,7 @@ internal import Foundation
 // set, so each op runs once per distinct request (`Metrics.memo.core`, a `DesignCore.Cache`) and a layout
 // read never crosses the FFI. A fallback (a CCmuxAppFFI pin without the op, in Release) is the pill: `off`, no gap.
 
-nonisolated struct CornerFlushCurrentRequest: Encodable, Sendable {
+nonisolated struct CornerFlushCurrentRequest: Encodable, Hashable, Sendable {
     var compact: Bool
     var gooeyTabs: Bool
     var tunableOverride: CornerFlush?
@@ -21,7 +21,7 @@ nonisolated struct CornerFlushCurrentReply: Decodable, Sendable {
 }
 
 /// What `tokens.corner_flush_default_fits` reads: the enums' raw values, and whether each override is set.
-nonisolated struct CornerFlushDefaultFitsRequest: Encodable, Sendable {
+nonisolated struct CornerFlushDefaultFitsRequest: Encodable, Hashable, Sendable {
     var chromeStyle: String
     var tabBarPosition: String
     var tabBarOrder: String
@@ -38,7 +38,7 @@ nonisolated struct CornerFlushDefaultFitsRequest: Encodable, Sendable {
     var mainPaneCornerRadiusSet: Bool
 }
 
-nonisolated struct CornerFlushMetricsRequest: Encodable, Sendable {
+nonisolated struct CornerFlushMetricsRequest: Encodable, Hashable, Sendable {
     var value: CornerFlush
     var scale: CGFloat
     var standardWindowCornerRadius: CGFloat
@@ -52,12 +52,12 @@ nonisolated struct CornerFlushMetricsReply: Decodable, Sendable {
     var sidebarGap: CGFloat?
 }
 
-nonisolated struct CornerFlushRowFlowsRequest: Encodable, Sendable {
+nonisolated struct CornerFlushRowFlowsRequest: Encodable, Hashable, Sendable {
     var current: CornerFlush
     var tabShapeRunsIntoCard: Bool
 }
 
-nonisolated struct CornerFlushShadeRequest: Encodable, Sendable {
+nonisolated struct CornerFlushShadeRequest: Encodable, Hashable, Sendable {
     var isDark: Bool
     var shadeDark: Double
     var shadeLight: Double

@@ -1,8 +1,8 @@
 #if os(iOS)
 import CmuxConversationCore
 import CmuxMobileArtifacts
-import CmuxMobileDesign
 import CmuxConversationUI
+import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSupport
 import SwiftUI
@@ -86,11 +86,8 @@ public struct ChiefConversationScreen: View {
             // showed leaves none for the next visit (its text stays).
             .onDisappear { session.dropCarriedComposerFocus() }
             .ignoresSafeArea()
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarOwned(.hidden)
             .navigationBarBackButtonHidden()
-            // Its own layer: the list's bar, or Settings', never draws over the
-            // chat through a push or a swipe back (Leo, 2026-11-24).
-            .cmuxMobilePaneLayer()
             .navigationDestination(isPresented: $showsInfo) {
                 // Message: back to the conversation with the keyboard up.
                 ChiefSettingsView(session: session) { [link] in
@@ -270,11 +267,15 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         // App Review 5.1.2(i): nothing goes to the AI providers before the person agrees.
         // The conversation asks this before every send path (Send, Return, the effect
         // picker, voice, polls, Send Now); Not Now keeps the draft and sends nothing.
+        // The question names the services of the engine Chief runs on (the Mac's engine
+        // report); an agreement covers those, so a move to another company asks again.
         conversation.sendGate = { [weak self] retry in
-            guard let self, self.asksAIConsent, !ChiefAIConsent.isGranted else { return true }
+            // The App Review demo Mac's Chief answers in the phone and shares nothing with any AI: no ask.
+            guard let self, self.asksAIConsent, !(self.session.backend is ReviewDemoChiefBackend),
+                  !ChiefAIConsent.isGranted(for: self.session.aiProviders) else { return true }
             if self.presentedViewController == nil {
                 // Agreeing sends it, unless Chief can't take sends yet: then the draft stays.
-                self.present(ChiefAIConsent.alert { [weak self] in
+                self.present(ChiefAIConsent.alert(for: self.session.aiProviders) { [weak self] in
                     guard let self else { return }
                     if self.session.acceptsSendsNow { retry() } else { self.holdUnsentMessage() }
                 }, animated: true)

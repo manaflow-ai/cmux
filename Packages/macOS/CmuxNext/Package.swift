@@ -16,6 +16,8 @@ import PackageDescription
 //   CmuxNextTabs, Sidebar, Layout, Browser -> CmuxNextDesign; Tabs, Home -> DesignTokens (the tab close rule); Tabs, Sidebar -> CmuxNextIcons; Palette -> Design, Actions; Tabs -> CCmuxAppFFI (the gooey tabs' goo plans, cmux-motion)
 //   Feature UI modules never import CmuxNextDaemon; the App maps daemon state into their view models.
 //   CmuxNextTerminal -> CmuxNextTerminalGeometry, CmuxNextCopyMode (pure), CmuxGhosttyKit (binary), CCmuxAppFFI (predictive echo)
+//   CmuxNextTerminalSharing -> Actions, Compat, Daemon, Devices, Settings, Terminal (the daemon's size state as the
+//     terminal's chip and Connected Devices, and the terminal.connectedDevices action's binding; the App wires it)
 //   CmuxNextCompat -> swift-atomics, system frameworks (back-ports of newer system APIs for the
 //     macOS 14 floor: Mutex, Atomic; any module may import it; plans/cmux-next/macos-floor.md)
 //   CmuxNextWakeups -> Compat, Signposts, CCmuxAppFFI (Interactivity: the interactivity policy), system frameworks (the only sanctioned wakeup primitives:
@@ -67,6 +69,8 @@ import PackageDescription
 //   CmuxNextHistoryDaemon -> Daemon, History, Wakeups (the daemon history module's client, `history-v1`)
 //   CmuxNextStash -> Compat, Daemon, DaemonService (Stash on this Mac's daemon: Save and Close, the
 //     Stashed Tabs page's restore and delete; the App answers StashHost)
+//   CmuxNextFeedback -> Actions, Compat, Design, Icons, CmuxEgress (Help > Send Feedback: Classic's composer and its client
+//     for cmux.com's feedback route; the App presents it)
 //   CmuxNextAppInstallLink -> Compat, Daemon, Design (cmux.com's Open in cmux link: forwards it to the bundled
 //     `cmux apps install-link`, shows its consent card and runs Install only on the person's yes)
 //   CmuxNextBrowserAutomation -> Browser, Compat, Wakeups, CCmuxAppFFI (the WebKit driver; its rules in Rust, cmux-browser-rules)
@@ -94,7 +98,7 @@ import PackageDescription
 //     rule and snapshot stream; the App opens the tabs and runs the kill action)
 //   CmuxNextAgentPane -> Design, Actions, Dictation, CCmuxAppFFI (WKWebView host for the React agent pane and the acpmux
 //     handshake; the page talks to acpmux itself; no daemon; the page frames' duplicate-key check in Rust)
-//   CmuxNextAgentCursor -> CmuxAgentCursor (vendored; agent cursor commands from input events and the layout)
+//   CmuxNextAgentCursor -> CmuxAgentCursor (vendored), CmuxAgentCursorKit (the shared cursor); input events to commands
 //   CmuxNextAgentCursorVisibility -> CCmuxAppFFI, AgentCursor (visibility of a cursor target: snapshot in,
 //     visible / hidden anchor / not drawn out, from cmux-focus-core's rules through the typed app FFI call;
 //     no AppKit; the App builds the snapshot from the live models)
@@ -197,7 +201,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 181758d1ca4ce4eed4df3de2ccf7b551b011a97e88e9f9ca608b2ccbcec4b157
+// app-ffi-pin-checksum: a05da5ab75537e2076cf7a94b5e7164a96e1b471c2a1e929ca71b76a784104dc
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -460,6 +464,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextErrorJournal",
                 "CmuxNextFavicons",
                 "CmuxNextFeedClient",
+                "CmuxNextFeedback",
                 "CmuxNextFiles",
                 "CmuxNextFilesUI",
                 "CmuxNextFloating",
@@ -524,6 +529,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalComments",
                 "CmuxNextTerminalFind",
                 "CmuxNextTerminalGeometry",
+                "CmuxNextTerminalSharing",
                 "CmuxNextUpdater",
                 "CmuxNextVSCodeServer",
                 "CmuxNextWakeups",
@@ -688,6 +694,29 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // Help > Send Feedback (`sendFeedback`): cmux Classic's feedback composer as a cmux dialog (email, message,
+        // up to 10 images) and its client, which posts to cmux.com's feedback route (web/app/api/feedback).
+        .target(
+            name: "CmuxNextFeedback",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDesign",
+                "CmuxNextIcons",
+                "CmuxNextSettings",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
+            ],
+            resources: [
+                .process("Resources"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextFeedbackTests",
+            dependencies: ["CmuxNextControl", "CmuxNextFeedback", "CmuxNextSettings"],
+            swiftSettings: uiSwiftSettings
+        ),
         // Stash (a native OneTab, cx-rws36): Save and Close, and the Stashed Tabs page's restore and delete, on this Mac's daemon.
         // The App only answers `StashHost`.
         // The daemon history module's client (`history-v1`): visits, entries, clearing.
@@ -809,6 +838,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
                 "CmuxNextWindowRules",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
                 .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows"),
             ],
@@ -1009,13 +1039,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextAgentIntegrations",
+                "CmuxNextBrowser",
                 "CmuxNextBrowserImport",
                 "CmuxNextCompat",
+                "CmuxNextDaemon",
+                "CmuxNextDaemonService",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
                 "CmuxNextPages",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
+                .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
             ],
             resources: [
                 .process("Resources"),
@@ -1275,6 +1309,21 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // A shared terminal's sizing as its view shows it (the dimensions chip, Connected Devices): the
+        // daemon's size state mapped for the terminal view, the terminal.connectedDevices action, and this
+        // Mac's Terminal Size When Shared setting handed to the popover.
+        .target(
+            name: "CmuxNextTerminalSharing",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCompat",
+                "CmuxNextDaemon",
+                "CmuxNextDevices",
+                "CmuxNextSettings",
+                "CmuxNextTerminal",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         // Computer Use's live preview in the surface its agent runs in (ComputerUsePreviewRouter):
         // the daemon's `computer-use-preview` events to the agent chat's or the terminal pane's card.
         .target(
@@ -1411,13 +1460,14 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Agent cursor (plans/cmux-next/agent-cursor.md, R130): maps published
         // automation.input events through the live layout to cursor commands
-        // for the window overlay. No layers, no timers; the App supplies the
-        // resolver and the layer host.
+        // for the window overlay, drawn by the shared agent cursor
+        // (Packages/Shared/CmuxAgentCursorKit, the one Computer Use draws).
         .target(
             name: "CmuxNextAgentCursor",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextDesign",
                 .product(name: "CmuxAgentCursor", package: "CmuxAgentCursor"),
+                .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -2681,6 +2731,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextCopyMode",
                 "CmuxNextDesign",
+                // VariantSwitch.terminalDigestRepair (TerminalDigestRepair).
+                "CmuxNextDesignTokens",
                 "CmuxNextDictation",
                 "CmuxNextHibernation",
                 "CmuxNextIcons",
@@ -2688,6 +2740,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalFind",
                 "CmuxNextTerminalGeometry",
                 "CmuxNextWakeups",
+                .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
                 .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit"),
             ],
             resources: [
@@ -2702,6 +2755,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextDesignTokens",
                 "CmuxNextDictation",
                 "CmuxNextTerminal",
                 "CmuxNextTerminalFind",
@@ -3183,6 +3237,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPalette",
                 "CmuxNextProcessEnvironment",
                 "CmuxNextRemote",
+                "CmuxNextRemoteFetch",
                 "CmuxNextRemoteLocalhostService",
                 "CmuxNextRemoteViewSessions",
                 "CmuxNextScreenshots",
@@ -3196,6 +3251,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTabs",
                 "CmuxNextTaskManagerPage",
                 "CmuxNextTerminalGeometry",
+                "CmuxNextTerminalSharing",
                 "CmuxNextTestExitTrace",
                 "CmuxNextTestSupport",
                 "CmuxNextUpdater",
@@ -3282,6 +3338,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPages",
                 "CmuxNextSettings",
                 "CmuxNextTestSupport",
+                "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
             ],
             swiftSettings: uiSwiftSettings
@@ -3361,6 +3418,7 @@ let package = !targetsLinux ? Package(
         .package(path: "../../Shared/CmuxAgentBrands"),
         // Vendored from manaflow-ai/cmux-cua at CMUX_CUA_PINNED_SHA (scripts/cmux_agent_cursor_vendor.py).
         .package(path: "../../Shared/CmuxAgentCursor"),
+        .package(path: "../../Shared/CmuxAgentCursorKit"),
         .package(path: "../../Shared/CmuxHomeCore"),
         // The one Chief list rule, shared with the iPhone's Home.
         .package(path: "../../Shared/CmuxChiefList"),

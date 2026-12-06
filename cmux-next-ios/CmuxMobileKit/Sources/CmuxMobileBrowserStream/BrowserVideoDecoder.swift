@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 import CoreMedia
 import Foundation
 import os
@@ -44,11 +45,56 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     public var now: @Sendable () -> UInt64 = { 0 }
     /// After each shown frame, on the decode queue.
     public var shown: @Sendable (Shown) -> Void = { _ in }
-    #if DEBUG
-    /// DEBUG only: each decoded picture right after the layer got it, on the decode queue (the
-    /// screen-stream eval's marker probe, `ScreenSharingRdLinkRoot`). Set it before frames arrive.
-    public var debugPicture: (@Sendable (CVPixelBuffer) -> Void)?
-    #endif
+    /// The page's color at its top edge, filling the area between the page and the top of the
+    /// screen (under the toolbar). It takes each frame's color in the same Core Animation
+    /// transaction as the frame is handed to `layer`, on the decode queue, so a page that
+    /// changes its background never shows one frame's color over another frame's page.
+    public let topEdge: CALayer = {
+        let edge = CALayer()
+        edge.backgroundColor = CGColor(gray: 0, alpha: 1)
+        return edge
+    }()
+    /// The top edge's color changed (quantized, so not on every frame), on the decode queue:
+    /// the toolbar reads it for its own light or dark.
+    public var topColorChanged: @Sendable (CGColor) -> Void = { _ in }
+    private var lastTopKey: UInt32?
+
+    /// Draws a picture on the layer once the host has laid the layer out for it.
+    public typealias Draw = @Sendable () -> Void
+    /// A picture of a new pixel size is ready (on the decode queue): the host calls `draw` on
+    /// the main thread and lays the layer out for the new size in that same turn, so the
+    /// picture never shows in the frame laid out for the previous size (I30: the old
+    /// picture fitted, shrunk in both dimensions, into the keyboard-shortened page).
+    /// `pictureSize` becomes the new size only in `draw`: a layout before it (the keyboard's
+    /// rise lays the page out every frame) keeps the frame of the picture still on the layer.
+    /// The layer draws an enqueued picture a frame or more after the layout commits, so
+    /// `previous` (the picture on the layer until now; nil before the first) is for the host
+    /// to hold in its frame until the layer shows the new one.
+    public typealias PictureResize = @Sendable (_ pixels: CGSize, _ previous: PictureImage?, _ draw: @escaping Draw) -> Void
+    /// A shown picture as an image, for the host to hold over the layer.
+    public struct PictureImage: @unchecked Sendable {
+        public let image: CGImage
+        /// Its pixel size.
+        public var size: CGSize { CGSize(width: image.width, height: image.height) }
+    }
+    private struct Shared {
+        var resize: PictureResize?
+        /// The picture on the layer (set as it draws).
+        var size: CGSize?
+    }
+    private let shared = OSAllocatedUnfairLock(initialState: Shared())
+    /// The pixel size of the picture on the layer (nil before the first one).
+    public var pictureSize: CGSize? { shared.withLock { $0.size } }
+    /// Sets (or clears) the host's layout hook for a picture of a new size.
+    public func setPictureResize(_ resize: PictureResize?) { shared.withLock { $0.resize = resize } }
+    /// A new-size picture waits for the host's layout: pictures decoded meanwhile wait too
+    /// (only the newest), so none reaches the layer before the layout.
+    private var awaitingLayout = false
+    private var waitingPixels: CVPixelBuffer?
+    /// The newest picture's size drawn or handed to the host (decode queue).
+    private var offeredSize: CGSize?
+    /// The newest picture drawn or handed to the host (decode queue).
+    private var offeredPixels: CVPixelBuffer?
 
     public init(layer: AVSampleBufferDisplayLayer = AVSampleBufferDisplayLayer()) {
         self.layer = layer
@@ -84,12 +130,12 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
             guard !frozen else { return }
             guard let held = heldPixels else {
                 // The layer may have lost its picture meanwhile (flushed in the background).
-                if let lastPixels { enqueue(lastPixels) }
+                if let lastPixels { show(lastPixels) }
                 return thawed(false)
             }
             heldPixels = nil
             lastPixels = held
-            enqueue(held)
+            show(held)
             thawed(true)
         }
     }
@@ -98,7 +144,7 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// frame: iOS may have flushed the layer in the background, and a frozen
     /// decoder draws nothing new until it thaws).
     public func redrawLastPicture() {
-        queue.async { [self] in if let lastPixels { enqueue(lastPixels) } }
+        queue.async { [self] in if let lastPixels { show(lastPixels) } }
     }
 
     /// Drops the decoder (link gone, or the page stalled); the next keyframe
@@ -172,10 +218,7 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
             heldPixels = pixels
         } else {
             lastPixels = pixels
-            enqueue(pixels)
-            #if DEBUG
-            debugPicture?(pixels)
-            #endif
+            show(pixels)
         }
         let done = now()
         let decodeMicros = UInt32(clamping: done >= started ? done - started : 0)
@@ -237,6 +280,50 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         return true
     }
 
+    /// Draws `pixels`, or, when its size differs from the picture on the layer, hands it to
+    /// the host to lay the layer out first (`setPictureResize`). On the decode queue.
+    private func show(_ pixels: CVPixelBuffer) {
+        if awaitingLayout {
+            waitingPixels = pixels
+            return
+        }
+        let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+        let previous = offeredPixels
+        offeredPixels = pixels
+        guard size != offeredSize else { return enqueue(pixels) }
+        offeredSize = size
+        let picture = Picture(pixels: pixels)
+        // The layer's picture is this size from its draw on, not before (the host may lay the
+        // layer out meanwhile, for the picture still on it).
+        let draw: Draw = { [self] in
+            shared.withLock { $0.size = size }
+            enqueue(picture.pixels)
+        }
+        guard let resize = shared.withLock({ $0.resize }) else { return draw() }
+        awaitingLayout = true
+        resize(size, previous.flatMap(Self.image)) { [self] in
+            draw()
+            queue.async { [self] in
+                awaitingLayout = false
+                guard let next = waitingPixels else { return }
+                waitingPixels = nil
+                // A newer picture of yet another size lays the layer out again.
+                show(next)
+            }
+        }
+    }
+
+    /// `pixels` as an image (only when the picture's size changes: the keyboard shows or hides).
+    private static func image(_ pixels: CVPixelBuffer) -> PictureImage? {
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image) == noErr, let image else { return nil }
+        return PictureImage(image: image)
+    }
+
+    /// A decoded picture handed to the main thread for one draw (the layer's renderer
+    /// takes pictures from any thread; nothing else touches it there).
+    private struct Picture: @unchecked Sendable { let pixels: CVPixelBuffer }
+
     private func enqueue(_ pixels: CVPixelBuffer) {
         var description: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixels, formatDescriptionOut: &description)
@@ -254,6 +341,72 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         }
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
-        renderer.enqueue(sample)
+        // TODO(stream-top-color): when the Mac sends each frame's page background with the frame
+        // (a field beside the access unit in RemoteBrowserWire), use that value here instead of
+        // sampling the picture; it is exact where a page's top row is an image.
+        if let color = Self.topColor(of: pixels) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            topEdge.backgroundColor = color.cgColor
+            renderer.enqueue(sample)
+            CATransaction.commit()
+            let key = color.key
+            if key != lastTopKey {
+                lastTopKey = key
+                topColorChanged(color.cgColor)
+            }
+        } else {
+            renderer.enqueue(sample)
+        }
+    }
+
+    /// A color read from a decoded picture, 0...1 per channel.
+    struct TopColor: Equatable {
+        var red: Double
+        var green: Double
+        var blue: Double
+        var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
+        /// 5 bits per channel: a change smaller than that is the same color to the toolbar.
+        var key: UInt32 {
+            func q(_ v: Double) -> UInt32 { UInt32(max(0, min(31, (v * 31).rounded()))) }
+            return q(red) << 10 | q(green) << 5 | q(blue)
+        }
+    }
+
+    /// The page's color along its top: the median of a few samples across the picture's second
+    /// row (the first can carry an encoder's edge), in the 4:2:0 bi-planar video-range format
+    /// the decoder makes (BT.709 unless the picture says BT.601). Nil for another format.
+    static func topColor(of pixels: CVPixelBuffer) -> TopColor? {
+        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              CVPixelBufferGetPlaneCount(pixels) == 2 else { return nil }
+        let width = CVPixelBufferGetWidth(pixels), height = CVPixelBufferGetHeight(pixels)
+        guard width >= 8, height >= 4 else { return nil }
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let yBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 0),
+              let cBase = CVPixelBufferGetBaseAddressOfPlane(pixels, 1) else { return nil }
+        let yRow = yBase.advanced(by: 2 * CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)).assumingMemoryBound(to: UInt8.self)
+        let cRow = cBase.advanced(by: CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)).assumingMemoryBound(to: UInt8.self)
+        let bt601 = (CVBufferCopyAttachment(pixels, kCVImageBufferYCbCrMatrixKey, nil) as? String)
+            == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String)
+        var samples: [TopColor] = []
+        for i in 1...7 {
+            let x = (width * i / 8) & ~1
+            samples.append(rgb(y: yRow[x], cb: cRow[x], cr: cRow[x + 1], bt601: bt601))
+        }
+        // Per channel median: a logo or a word in the top row does not tint the edge.
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        return TopColor(red: median(samples.map(\.red)), green: median(samples.map(\.green)), blue: median(samples.map(\.blue)))
+    }
+
+    /// Video-range Y'CbCr to sRGB-encoded RGB (the encoder's values, no transfer change).
+    static func rgb(y: UInt8, cb: UInt8, cr: UInt8, bt601: Bool) -> TopColor {
+        let yy = (Double(y) - 16) / 219, pb = (Double(cb) - 128) / 224, pr = (Double(cr) - 128) / 224
+        let (kr, kb) = bt601 ? (0.299, 0.114) : (0.2126, 0.0722)
+        let r = yy + 2 * (1 - kr) * pr
+        let b = yy + 2 * (1 - kb) * pb
+        let g = (yy - kr * r - kb * b) / (1 - kr - kb)
+        func clamp(_ v: Double) -> Double { max(0, min(1, v)) }
+        return TopColor(red: clamp(r), green: clamp(g), blue: clamp(b))
     }
 }

@@ -186,20 +186,7 @@ pub(crate) fn daemon_limits() -> SessionLimits {
 /// missing or names none.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn daemon_session_config(path: &std::path::Path) -> Option<crate::config::SessionResourceConfig> {
-    use std::io::Read as _;
-    #[derive(serde::Deserialize)]
-    struct OnlySession {
-        #[serde(default)]
-        session: crate::config::SessionResourceConfig,
-    }
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Default::default()),
-        Err(_) => return None,
-        Ok(_) => {}
-    }
-    let mut text = String::new();
-    crate::config::private_state_file(path).ok()?.read_to_string(&mut text).ok()?;
-    serde_json::from_str::<OnlySession>(&text).ok().map(|c| c.session)
+    crate::config::Config::section_at(path, "session")
 }
 
 #[cfg(test)]

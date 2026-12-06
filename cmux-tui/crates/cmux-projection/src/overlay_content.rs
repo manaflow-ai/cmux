@@ -304,6 +304,20 @@ fn disk_free(path: &Path) -> u64 {
     u64::from(out.f_bavail).saturating_mul(u64::from(out.f_frsize))
 }
 
+/// The size of `path`'s disk (0 when it cannot be read).
+fn disk_size(path: &Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return 0 };
+    // SAFETY: a zeroed statvfs is a valid out buffer; `path` is NUL-terminated.
+    let mut out: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are valid for the call.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut out) } != 0 {
+        return 0;
+    }
+    #[allow(clippy::useless_conversion)] // u64 on 64-bit Linux, narrower elsewhere
+    u64::from(out.f_blocks).saturating_mul(u64::from(out.f_frsize))
+}
+
 impl Content {
     /// The store in `dir` (made when missing), with what an earlier daemon left in it. A store
     /// that cannot be made is `None`: the overlay works without it, fetching as before.
@@ -403,6 +417,11 @@ impl Content {
     /// The bytes the store may still take before its disk is down to its floor.
     pub(super) fn room(&self) -> u64 {
         disk_free(&self.blobs).saturating_sub(self.floor.load(Ordering::Relaxed))
+    }
+
+    /// The size of the disk the store is on (0 when it cannot be read).
+    pub(super) fn disk_total(&self) -> u64 {
+        disk_size(&self.blobs)
     }
 
     pub(super) fn set_floor(&self, bytes: u64) {

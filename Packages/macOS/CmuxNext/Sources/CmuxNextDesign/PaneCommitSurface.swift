@@ -32,20 +32,6 @@ public protocol PaneCommitSurface: NSView {
     ///   - ready: Call it once, on the main actor: when a picture drawn for the new size shows in a commit made from
     ///     then on, or in this call (one already shows, or the surface trails its pane, as a Chromium page does).
     func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void)
-
-    /// The frame ticks this view's next commit may wait for its report, when the view needs more than the commit's own
-    /// bound (`ScreenContentView.commitBound`); nil: that bound. The layout reads it right after
-    /// ``commitWillResize(by:ready:)`` and takes it up to `ScreenContentView.longestCommitWait`.
-    ///
-    /// No surface in the app asks for more since 2026-11-28: a Chromium page that took its size ahead reports in the
-    /// change's own turn and trails its pane (the user's rule: no resize waits for anything). The layout's tests' fake
-    /// surfaces still do.
-    var commitWaitTicks: Int? { get }
-}
-
-public extension PaneCommitSurface {
-    /// The commit's own bound: a surface that draws in time asks for no more.
-    var commitWaitTicks: Int? { nil }
 }
 
 public extension NSView {

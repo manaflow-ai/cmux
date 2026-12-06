@@ -271,6 +271,7 @@ impl OutputPublisher {
         for ParsedOutput { generation, title_update, terminal_notifications, finished_commands } in
             events
         {
+            surface.apply_program_resume_reports();
             // Durable publications commit on the mux's terminal publisher: the
             // next output must not wait for the registry (#35413).
             surface.queue_pending_publications();

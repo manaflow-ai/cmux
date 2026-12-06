@@ -7,7 +7,7 @@ import Testing
 /// account menu's glass dropped to the grey frost when its submenu took the keys: a menu's panel
 /// had plain Liquid Glass, which follows its window's key state. Every menu, submenu and popover
 /// panel (`Glass.makeMenuPanel`, a child window of an app window) keeps the app window's key look.
-@MainActor @Suite(.closesItsWindows) struct MenuActiveLookTests {
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff) struct MenuActiveLookTests {
     /// An app window with the backdrop glass and the app's scope, as `NSWindow.install` gives it.
     private func appWindow(_ scope: ActiveLookScope) -> NSWindow {
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 300), styleMask: [], backing: .buffered, defer: true)

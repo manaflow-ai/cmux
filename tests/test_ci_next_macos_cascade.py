@@ -1087,6 +1087,13 @@ class Rerun(unittest.TestCase):
         # With no idle mini the overflow is the free label, as on attempt 1.
         self.assertEqual(cascade.place(self.rerun(CASCADE_RUNS=runs), (), free, free).retry_runner, SMALL)
 
+    @staticmethod
+    def step_run(step: dict) -> str:
+        """The step's shell: its `run`, or the script it names (`bash -e scripts/ci/cmux-next-steps/X.sh`), inline."""
+        run = step["run"]
+        named = re.fullmatch(r"bash -e (scripts/ci/cmux-next-steps/\S+\.sh)\s*", run)
+        return (ROOT / named.group(1)).read_text(encoding="utf-8") if named else run
+
     def placement_job(self) -> dict:
         return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["macos-placement"]
 
@@ -1118,8 +1125,8 @@ class Rerun(unittest.TestCase):
     def test_the_rerun_writes_the_cascade_and_only_its_allocated_side_route(self):
         place = next(step for step in self.placement_job()["steps"] if step.get("id") == "place")
         call = "python3 scripts/ci/side_lane_placement.py\n"
-        self.assertEqual(place["run"].count(call), 1)
-        shell = place["run"].replace(call, ":\n")
+        self.assertEqual(self.step_run(place).count(call), 1)
+        shell = self.step_run(place).replace(call, ":\n")
         idle = {"name": "mini", "status": "online", "busy": False,
                 "labels": [{"name": label} for label in ("self-hosted", "glaeda-light-xcode-26.6", SIDE)]}
         for attempt, actor in (("2", BOT), ("1", "teamleaderleo")):
@@ -1176,7 +1183,7 @@ class Rerun(unittest.TestCase):
         """placement.main() on the bot's attempt 2, then the step's shell, as the runner runs them."""
         place = next(step for step in self.placement_job()["steps"] if step.get("id") == "place")
         call = "python3 scripts/ci/side_lane_placement.py\n"
-        shell = place["run"].replace(call, ":\n")
+        shell = self.step_run(place).replace(call, ":\n")
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out"
             values = env(**{"ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
@@ -1299,7 +1306,7 @@ class Rerun(unittest.TestCase):
             for attempt, written in (("2", ""), ("1", "runner=x\ngui_runner=y\n")):
                 with self.subTest(attempt=attempt):
                     output.write_text("")
-                    subprocess.run(["bash", "-e", "-c", place["run"]], check=True, cwd=tmp, capture_output=True,
+                    subprocess.run(["bash", "-e", "-c", self.step_run(place)], check=True, cwd=tmp, capture_output=True,
                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": str(output),
                                         "GITHUB_RUN_ATTEMPT": attempt, "SIDE_LABEL": SIDE})
                     self.assertEqual(output.read_text(), written)
@@ -1322,7 +1329,7 @@ class Rerun(unittest.TestCase):
                     (scripts / "side_lane_placement.py").write_text(
                         f"import os\nopen(os.environ['GITHUB_OUTPUT'], 'a').write({written!r})\n")
                     output.write_text("")
-                    subprocess.run(["bash", "-e", "-c", place["run"]], check=True, cwd=tmp, capture_output=True,
+                    subprocess.run(["bash", "-e", "-c", self.step_run(place)], check=True, cwd=tmp, capture_output=True,
                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_OUTPUT": str(output),
                                         "GITHUB_RUN_ATTEMPT": "1", "SIDE_LABEL": SIDE,
                                         "GUI_LAST_RESORT": evaluate(place["env"]["GUI_LAST_RESORT"],
@@ -2626,6 +2633,9 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.
         "cmux-next-pair-e2e-vm.yml pair-e2e: runs-on[0]",
+        # Counts the decisions a fresh Mac's first launch shows (#70435): a clean VM with no Claude Code, no Codex and
+        # no cmux state. An owned side-lane Mac has all three, and the walk reads one as "not judged", never a count.
+        "first-run-decisions-check.yml walk: runs-on[0]",
         # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
         "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
@@ -2636,6 +2646,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cmux-tui-team-signed.yml build-helper: runs-on[0]",
         "cmux-tui-team-signed.yml sign-helper: runs-on[0]",
         "ios-appstore-upload.yml upload: runs-on[0]",
+        # cmux β's RC signer: the release environment's App Store Connect key and distribution certificate.
+        "ios-beta-testflight.yml upload: runs-on[0]",
         "ios-e2e.yml mac-ios-e2e: runs-on[0]",
         "ios-internal-nightly.yml archive: runs-on[0]",
         "ios-internal-nightly.yml upload: runs-on[0]",
@@ -2673,8 +2685,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # macOS literal, cutting a parenthesis, and the expression fell to the literal scan below (swift-canary).
         text = re.sub(
             r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
-            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26'"
-            r"|\(startsWith\(inputs\.pr_runner, 'blacksmith-'\) && inputs\.pr_runner \|\| 'cmux-mac'\))",
+            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26')",
             "false", expression,
         ).replace("vars.CI_SIDE_LANE_RUNNER", f"'{SIDE}'")
         # reload-build's explicit-ref path keeps an untrusted revision on the
@@ -2735,7 +2746,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # The switch resumes Blacksmith with no code change: `on` reaches it again where it did before.
         for where in ("cmux-next.yml daemon-test: runs-on[0]", "cmux-next.yml swift-test: runs-on[0]",
                       "cmux-next.yml fast-tier: runs-on[0]", "cmux-next.yml release-compile: runs-on[0]"):
-            # Not GUI_LAST_RESORT: #68244 retired its Blacksmith literal ("don't keep teh bullshit labels around
+            # Not GUI_LAST_RESORT: #68244 retired its Blacksmith literal ("don't keep teh nonsense labels around
             # anymore anywhere"), so `on` sends the GUI last resort to the owned cmux-mac, not Blacksmith.
             with self.subTest(where=where):
                 self.assertTrue(self.blacksmith_labels(routes[where], ("on",)), where)

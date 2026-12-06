@@ -8,6 +8,7 @@ public import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextMacScreen
 import CmuxNextNotifications
 import CmuxNextPages
@@ -96,10 +97,9 @@ final class AppControl {
         service.router.register(FeedControl.methods(services: services))
         service.router.register(ServerReachControl.methods(services: services))
         service.router.register(KeybindingControl.methods(services: services))
-        // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
-        service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
-        let build = services.environment.build
+        // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
+        service.router.register(VideoControl().methods() + FeedbackControl().methods())
+        let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
         service.router.register([.agentAcpmux {
             let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
             return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
@@ -408,6 +408,10 @@ final class AppControl {
             .mainActor("debug.app_activation") { call in
                 .value(DebugAppActivation.send(call.params))
             },
+            // The main window off the screen and back without activating, its page layers sampled (CEFPageRevealProbe).
+            .mainActor("debug.page_reveal") { [probe = CEFPageRevealProbe()] call in
+                .value(CmuxNextSettings.JSONValue(foundation: probe.run(action: call.params["action"]?.stringValue ?? "samples")) ?? .null)
+            },
             .mainActor("debug.palette.capture") { [weak services] call in
                 guard let services else { return .value(.null) }
                 return .value(DebugPaletteCapture.capture(call.params, services: services))
@@ -693,6 +697,11 @@ final class AppControl {
             .mainActor("debug.sidebar_group_drag") { [weak services] call in
                 guard let services else { return .value(.null) }
                 return .value(DebugSidebarGroupDrag.run(call.params, services: services))
+            },
+            // `debug.views_at {x, y}`: every view of the main window over a window point, with its layer's moves and masks.
+            .mainActor("debug.views_at") { [weak services] call in
+                guard let window = services?.windows.controllers.first?.window else { return .value(.object(["error": .string("no window")])) }
+                return .value(CmuxNextSettings.JSONValue(foundation: ViewsAtReport.report(in: window, x: call.params["x"]?.doubleValue ?? 0, y: call.params["y"]?.doubleValue ?? 0)) ?? .null)
             },
             // `debug.view_key {view, key, modifiers?, window?}`: a real key-down/up into a
             // named view made first responder; `debug.focus_ring`: the sidebar's ring (cx-tupd).

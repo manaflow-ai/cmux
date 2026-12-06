@@ -21,7 +21,12 @@
 //!
 //! 1. It checks the signed nightly-live pointer (`channels/mac-live.json`) 30 s
 //!    after it starts, then every 15 s plus jitter. It re-reads the setting at
-//!    every check, so a turn on or off takes effect without a restart.
+//!    every check, so a turn on or off takes effect without a restart. A
+//!    daemon that can never take an update (not NIGHTLY or the tip app, not
+//!    release-stamped, not the app's own session, `CI` or
+//!    `CMUX_DAEMON_UPDATES=off`) stops at its first look ([`lasting_refusal`]):
+//!    its thread looked every 15 s for good before, 13 to 15 thread wakes a
+//!    look in an idle DEV app's two daemons (cmux20-bench 2026-12-02).
 //! 2. It takes a pointer only when all of these hold:
 //!    - it verifies;
 //!    - it lists the app's CMUXCommit in `daemon_from`;
@@ -157,6 +162,33 @@ pub(super) fn gate(inputs: &Gate<'_>) -> Result<(), &'static str> {
         return Err("not the app's own daemon");
     }
     Ok(())
+}
+
+/// A refusal of [`gate`] that holds for this process's whole life: its bundle, build stamp, session and environment
+/// never change while it runs, whatever the setting and the managed policy say (those a person can change). The
+/// worker ends on one instead of looking again every 15 s for good.
+pub(super) fn lasting_refusal(inputs: &Gate<'_>) -> Option<&'static str> {
+    let falsy =
+        |value: &str| matches!(value.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no");
+    if (inputs.env)("CMUX_DAEMON_UPDATES").is_some_and(|value| falsy(&value)) {
+        return Some("CMUX_DAEMON_UPDATES");
+    }
+    if (inputs.env)("CI").is_some_and(|value| !value.is_empty()) {
+        return Some("CI");
+    }
+    let Some((bundle_id, feed)) = inputs.bundle else {
+        return Some("not in an app bundle");
+    };
+    if !bundle_takes_updates(bundle_id, feed) {
+        return Some("only NIGHTLY and the tip app take daemon updates");
+    }
+    if !inputs.release_build {
+        return Some("not a release build");
+    }
+    if !inputs.app_session {
+        return Some("not the app's own daemon");
+    }
+    None
 }
 
 /// The commit a check takes, or why it takes none.
@@ -355,6 +387,8 @@ fn worker(session: &str, socket: Option<PathBuf>) {
     let mut child: Option<cmux_process::Child> = None;
     // The commit waiting on input, and since when (ms): the hold is capped per commit.
     let mut held: Option<(String, u64)> = None;
+    // Set by a look whose refusal holds for this process's life ([`lasting_refusal`]).
+    let mut ends = false;
     loop {
         // One apply at a time: a child still running holds every look.
         let running = child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
@@ -362,7 +396,7 @@ fn worker(session: &str, socket: Option<PathBuf>) {
             "an apply is still running".to_owned()
         } else {
             child = None;
-            match check(session, socket.as_deref(), &mut held) {
+            match check(session, socket.as_deref(), &mut held, &mut ends) {
                 Ok((line, started)) => {
                     child = Some(started);
                     line
@@ -374,6 +408,9 @@ fn worker(session: &str, socket: Option<PathBuf>) {
             crate::client_log::info(LOG_AREA, &line);
             last_line = line;
         }
+        if ends {
+            return;
+        }
         std::thread::sleep(next_wait(jitter_draw()));
     }
 }
@@ -384,6 +421,7 @@ fn check(
     session: &str,
     socket: Option<&Path>,
     held: &mut Option<(String, u64)>,
+    ends: &mut bool,
 ) -> Result<(String, cmux_process::Child), String> {
     let exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
     let app = exe.as_deref().and_then(crate::app_identity::containing_app_bundle);
@@ -400,15 +438,19 @@ fn check(
     let env = |name: &str| std::env::var(name).ok();
     let managed = cmux_config::managed::default_reader(env).read();
     let settings = crate::feature_flags::settings();
-    gate(&Gate {
+    let inputs = Gate {
         settings: settings.as_ref(),
         managed_forced: &managed.forced,
         env: &env,
         release_build: crate::version_report::RELEASE_STAMPED,
         bundle: bundle_id.as_deref().map(|id| (id, feed.as_deref())),
         app_session,
-    })
-    .map_err(|why| format!("off ({why})"))?;
+    };
+    if let Some(why) = lasting_refusal(&inputs) {
+        *ends = true;
+        return Err(format!("off ({why}) for as long as this daemon runs; the updater stops"));
+    }
+    gate(&inputs).map_err(|why| format!("off ({why})"))?;
     let app = app.ok_or("off (not in an app bundle)")?;
     let store = Store::default_root(Some(&app))
         .map(|root| Store { root })

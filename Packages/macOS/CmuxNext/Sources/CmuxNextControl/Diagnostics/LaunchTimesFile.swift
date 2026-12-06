@@ -347,13 +347,9 @@ public nonisolated struct LaunchTimesFile: Sendable {
         return support.appending(path: bundleID, directoryHint: .isDirectory)
     }
 
-    /// The app's file; nil in a test process (`swift test`, XCTest hosts), so no test writes the person's file.
+    /// The app's file; nil in a test process (``TestProcess``), so no test writes the person's file.
     public static func app(bundleID: String, process: ProcessInfo = .processInfo) -> LaunchTimesFile? {
-        let environment = process.environment
-        if ["swiftpm-testing-helper", "xctest"].contains(process.processName)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains(where: environment.keys.contains) {
-            return nil
-        }
+        if TestProcess(process).matches { return nil }
         return LaunchTimesFile(url: supportDirectory(bundleID: bundleID).appending(path: fileName))
     }
 

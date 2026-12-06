@@ -51,10 +51,20 @@ poll_head() {
   fi
 }
 moved() { [[ "$1" =~ ^[0-9a-f]{40}$ && "$1" != "$TIP_SHA" ]]; }
+# The run of the commit nightly-next moved to, so a yielded run names what built instead of reading as a plain success.
+newer_run_url() {
+  gh_bounded run list --repo "$REPOSITORY" --workflow nightly.yml --branch nightly-next --limit 20 --json headSha,url \
+    --jq ".[] | select(.headSha == \"$1\") | .url" 2>/dev/null | head -n 1 || true
+}
 leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
-  echo "::notice title=Superseded::nightly-next moved from $TIP_SHA to $1; the newer push's run builds it"
+  yielded_to="$(newer_run_url "$1")"
+  {
+    echo "### Yielded, built nothing"
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the newer push's run}); nothing from this run is published."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the newer push's run}"
   exit 0
 }
 current="$(next_head)"
@@ -75,7 +85,7 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   # With no start time in the answer (an older reading), it counts to now as before.
   if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
       --jq '[(.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
-    read -r ended admitted _ <<<"$slot" || true
+    read -r ended admitted _ < <(printf '%s\n' "$slot") || true
     waited=""
     if [[ -n "${admitted:-}" ]]; then waited="$(minutes_between "$ended" "$admitted" || true)"; else waited="$(minutes_since "${ended:-}" || true)"; fi
     if [[ "$waited" =~ ^-?[0-9]+$ ]] && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
@@ -156,7 +166,7 @@ newer_marked() {
   shas="$(gh_bounded api "repos/$REPOSITORY/compare/$TIP_SHA...$tip" \
     --jq 'select(.status == "ahead" and .ahead_by == (.commits | length)) | .commits[].sha' 2>/dev/null)" || return 0
   [[ -n "$shas" ]] || return 0
-  (( $(wc -l <<<"$shas") <= ${NEWER_CHECK_MAX:-60} )) || return 0
+  (( $(wc -l < <(printf '%s\n' "$shas")) <= ${NEWER_CHECK_MAX:-60} )) || return 0
   deadline=$(( $(date -u +%s) + ${NEWER_CHECK_SECONDS:-90} ))
   # Newest first: the tick promotes the newest buildable commit, and markers are written for a window from the tip.
   while IFS= read -r sha; do
@@ -176,7 +186,7 @@ newer_marked() {
       1) ;;
       *) return 0 ;;
     esac
-  done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' <<<"$shas")
+  done < <(awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' < <(printf '%s\n' "$shas"))
   # A last read that ended past the bound is not a clean answer: leave as before.
   (( $(date -u +%s) <= deadline )) || return 0
   echo none

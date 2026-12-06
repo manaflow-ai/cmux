@@ -114,7 +114,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     # cache_restore_receipt.py stays out.
     "scripts/ci/actions_artifact_prune.py",
     "scripts/ci/build_graph_health.py",
-    "scripts/ci/cleanup-stale-runs.py",
     "scripts/ci/cmux_workload_profile.py",
     # The portable guard runner and its regression suite execute only in the
     # Linux guard jobs. They are CI control-plane inputs, not native product
@@ -232,6 +231,9 @@ _NON_RUNNING_FILES = frozenset({
     ".github/language-boundaries.toml",
     ".github/mobile-worker-prod-deploy/request",
     ".github/nightly-known-bad.json",
+    # The NIGHTLY's gate list (#71944): tests/test_nightly_next_gates.py reads it against
+    # request-nightly-next.sh's refusals; the scripts it names in prose run from elsewhere.
+    ".github/nightly-next-gates.toml",
     ".github/nightly-step-coverage.json",
     ".github/piece-swap.json",
     ".github/post-merge-batch.json",

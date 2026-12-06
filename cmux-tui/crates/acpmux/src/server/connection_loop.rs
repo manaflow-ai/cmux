@@ -88,6 +88,8 @@ pub(super) async fn serve_connection_from(
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
+        page_hidden: AtomicBool::new(false),
+        list_hidden_at: AtomicU64::new(0),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -467,6 +469,16 @@ pub(super) async fn serve_connection_from(
                     }
                     let error = crate::request_cancel::cancelled_error();
                     conn.send_replying(&Message::err(id.clone(), error), Some(&cancelled));
+                }
+            }
+            // Page-level visibility hint from the host (`_acpmux/view {visible}` notification):
+            // pauses pushing other chats' list updates while hidden and sends one catch-up on show.
+            Message::Notification { method: m, params } if m == method::MUX_VIEW => {
+                if let Some(params) = params.as_ref()
+                    && crate::author::author(params).ok().flatten().is_none()
+                    && let Some(visible) = params.get("visible").and_then(Value::as_bool)
+                {
+                    view::set_page_visible(&hub, &conn, visible);
                 }
             }
             // A `_acpmux/v2` notification not in a frame line's form is no frame (`link_v2.rs`).
