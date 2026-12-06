@@ -176,13 +176,32 @@ final class PerfStallSampler: Sendable {
     }
 
     /// What to add a hold up by: the app's innermost function on the stack (who asked for the
-    /// work, whatever system code it was in by then), and for a stack with none of the app's, the
-    /// system library it was in. Two holds of one cause differ only below it.
+    /// work, whatever system code it was in by then). Two holds of one cause differ only below it.
+    /// The app's entry point is on every stack and a copy the compiler made is nobody's request,
+    /// so neither is a cause; a stack with nothing else of the app's (UIKit drawing a frame by
+    /// itself) is the innermost system function with a name outside the language runtimes, and
+    /// with none, the library it was in.
     static func cause(_ all: [Frame]) -> String {
         let frames = held(all)
-        if let own = frames.first(where: \.own) { return short(own.symbol) }
+        if let own = frames.first(where: { $0.own && asks($0.symbol) }) { return short(own.symbol) }
         guard let leaf = frames.first else { return "no stack" }
-        return "system: \(leaf.image)"
+        let named = frames.first { !$0.own && !runtimes.contains($0.image) && $0.past <= nameReach && $0.symbol != "?" && !$0.symbol.hasPrefix("<") }
+        return named.map { "system: \(short($0.symbol)) (\($0.image))" } ?? "system: \(leaf.image)"
+    }
+
+    /// Libraries every stack ends in, whatever asked for the work.
+    private static let runtimes: Set<String> = ["libobjc.A.dylib", "libswiftCore.dylib", "libsystem_malloc.dylib", "libsystem_platform.dylib",
+                                                "libsystem_kernel.dylib", "libsystem_c.dylib", "libdispatch.dylib", "CoreFoundation"]
+
+    /// Whether one of the app's own functions asked for work: not its entry point, and not a
+    /// copy, a release or a thunk the compiler wrote.
+    static func asks(_ symbol: String) -> Bool {
+        guard symbol != "main", symbol != "?", !symbol.hasSuffix("_main") else { return false }
+        for made in ["outlined ", "initializeWithCopy ", "initializeWithTake ", "assignWithCopy ", "assignWithTake ", "destroy value witness",
+                     "value witness", "type metadata", "__swift_", "block_copy_helper", "block_destroy_helper", "@objc completion handler"] {
+            if symbol.hasPrefix(made) { return false }
+        }
+        return true
     }
 
     static func line(_ all: [Frame]) -> String {
