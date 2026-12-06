@@ -26,7 +26,6 @@ export type StoreLifecycleHost = {
   setLastKnownScrollTop(top: number): void;
   setParkedExplicitly(value: boolean): void;
   setDownwardInput(value: boolean): void;
-  setUnprocessedWheelDelta(value: boolean): void;
   setFollowing(next: boolean): void;
   captureParkedAnchor(): void;
   reconcileParkedAnchorAfterResize(): void;
@@ -77,7 +76,6 @@ export function applyInitialScrollPosition(host: StoreLifecycleHost, count: numb
 }
 
 export function reconcileStoreDomScroll(host: StoreLifecycleHost): void {
-  host.setUnprocessedWheelDelta(false);
   const el = host.getScrollElement();
   if (!el || !host.isMounted() || el.clientHeight <= 0) return;
   if (host.isFollowing() && host.momentum.isHolding(performance.now())) {
@@ -132,14 +130,40 @@ export function syncStoreScrollAfterCommit(
   }
 }
 
-export function syncUnmountedItemEstimates(args: {
+export type UnmountedEstimateContext = {
+  el: HTMLDivElement | null;
   prevItems: readonly unknown[] | undefined;
   nextItems: readonly unknown[] | undefined;
   virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
   mountedNodes: ReadonlyMap<string, HTMLElement>;
+  lastKnownScrollTop: number;
   readItemKey: (index: number) => VirtualKey;
   readEstimateSize: (index: number) => number;
-}): boolean {
+};
+
+export function hasMatchingUnmountedShrinkAbove(args: UnmountedEstimateContext): boolean {
+  const { el, prevItems, nextItems, virtualizer, mountedNodes, lastKnownScrollTop, readItemKey, readEstimateSize } =
+    args;
+  if (!el || !prevItems || !nextItems || prevItems === nextItems || prevItems.length !== nextItems.length) return false;
+  const liveDelta = el.scrollTop - lastKnownScrollTop;
+  if (liveDelta >= -0.5) return false;
+  const cache = virtualizer.measurementsCache;
+  const len = Math.min(nextItems.length, cache.length);
+  let shrinkAbove = 0;
+  for (let i = 0; i < len; i += 1) {
+    if (prevItems[i] === nextItems[i]) continue;
+    const item = cache[i];
+    if (!item || item.end > lastKnownScrollTop) continue;
+    const key = String(readItemKey(i));
+    const node = mountedNodes.get(key);
+    if (node && node.isConnected && measureChatElementSync(node, virtualizer) !== undefined) continue;
+    const delta = readEstimateSize(i) - item.size;
+    if (delta < 0) shrinkAbove += delta;
+  }
+  return shrinkAbove < -0.5 && liveDelta >= shrinkAbove - 1.5;
+}
+
+export function syncUnmountedItemEstimates(args: UnmountedEstimateContext): boolean {
   const { prevItems, nextItems, virtualizer, mountedNodes, readItemKey, readEstimateSize } = args;
   if (!prevItems || !nextItems || prevItems === nextItems || prevItems.length !== nextItems.length) return false;
   let changed = false;
@@ -171,7 +195,6 @@ export function attachStoreViewportInput(host: StoreLifecycleHost, node: HTMLDiv
         }
         return;
       }
-      host.setUnprocessedWheelDelta(true);
       host.setDownwardInput(false);
       const opts = host.getOptions();
       opts.onUserInput?.();
@@ -184,7 +207,6 @@ export function attachStoreViewportInput(host: StoreLifecycleHost, node: HTMLDiv
     },
     onWheelDown: () => {
       host.momentum.clear();
-      host.setUnprocessedWheelDelta(true);
       host.setDownwardInput(true);
       host.getOptions().onUserInput?.();
       if (!host.isFollowing() && node.clientHeight > 0) {

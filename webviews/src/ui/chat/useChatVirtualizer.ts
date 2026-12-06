@@ -18,11 +18,7 @@ export type {
   VirtualKey,
 } from "./chatVirtualMeasure";
 
-export function useChatVirtualStoreSync(
-  store: ChatVirtualStore,
-  options: ChatVirtualizerOptions,
-  totalSize: number,
-): void {
+export function useChatVirtualOptionsSync(store: ChatVirtualStore, options: ChatVirtualizerOptions): void {
   const {
     count,
     items,
@@ -78,8 +74,10 @@ export function useChatVirtualStoreSync(
     initialIndex,
     initialOffsetInItem,
   ]);
+}
 
-  // Keep scrollTop atomic with React's DOM commit of spacer height and item tops before paint.
+export function useChatVirtualCommitSync(store: ChatVirtualStore, totalSize: number): void {
+  // Keep scrollTop atomic with React's DOM commit of spacer height and measured item tops before paint.
   useLayoutEffect(() => {
     store.syncScrollAfterCommit(totalSize);
   }, [store, totalSize]);
@@ -114,6 +112,7 @@ export function useChatVirtualStore(options: ChatVirtualizerOptions): {
 
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const { store, virtualizer } = useChatVirtualStore(options);
-  useChatVirtualStoreSync(store, options, virtualizer.snapshot.totalSize);
+  useChatVirtualOptionsSync(store, options);
+  useChatVirtualCommitSync(store, virtualizer.snapshot.totalSize);
   return virtualizer;
 }

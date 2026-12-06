@@ -17,8 +17,9 @@ import { cx } from "../cx";
 import { MessageScrollerContext, useMessageScroller } from "./messageScrollerContext";
 import type { ChatVirtualStore } from "./chatVirtualStore";
 import {
+  useChatVirtualCommitSync,
+  useChatVirtualOptionsSync,
   useChatVirtualStore,
-  useChatVirtualStoreSync,
   type ChatVirtualizerOptions,
   type ScrollToIndexOptions,
   type VirtualKey,
@@ -45,16 +46,8 @@ export type MessageScrollerProviderProps = {
   children: ReactNode;
 };
 
-function MessageScrollerStoreSync({
-  store,
-  options,
-  totalSize,
-}: {
-  store: ChatVirtualStore;
-  options: ChatVirtualizerOptions;
-  totalSize: number;
-}) {
-  useChatVirtualStoreSync(store, options, totalSize);
+function MessageScrollerOptionsSync({ store, options }: { store: ChatVirtualStore; options: ChatVirtualizerOptions }) {
+  useChatVirtualOptionsSync(store, options);
   return null;
 }
 
@@ -95,6 +88,7 @@ export function MessageScrollerProvider({
     initialOffsetInItem,
   };
   const { store, virtualizer } = useChatVirtualStore(storeOptions);
+  useChatVirtualCommitSync(store, virtualizer.snapshot.totalSize);
 
   const contextValue = useMemo(() => {
     const scrollToMessage = (messageId: string, options?: ScrollToIndexOptions): boolean => {
@@ -114,7 +108,7 @@ export function MessageScrollerProvider({
 
   return (
     <MessageScrollerContext.Provider value={contextValue}>
-      <MessageScrollerStoreSync store={store} options={storeOptions} totalSize={virtualizer.snapshot.totalSize} />
+      <MessageScrollerOptionsSync store={store} options={storeOptions} />
       {children}
     </MessageScrollerContext.Provider>
   );

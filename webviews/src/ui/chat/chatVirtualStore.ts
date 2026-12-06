@@ -32,6 +32,7 @@ import {
   applyInitialScrollPosition,
   attachStoreViewportInput,
   handleStoreViewportResize,
+  hasMatchingUnmountedShrinkAbove,
   reconcileStoreDomScroll,
   syncStoreScrollAfterCommit,
   syncUnmountedItemEstimates,
@@ -53,7 +54,7 @@ export class ChatVirtualStore {
   private jumpShownState = false;
   private pointerHoldActive = false;
   private sawDownwardInput = false;
-  private hasUnprocessedWheelDelta = false;
+  private suppressUnappliedDelta = false;
   private lastKnownScrollTop = 0;
   private lastObservedTotalSize = 0;
   private notifyVirtualOffset: ((offset: number, isScrolling: boolean) => void) | null = null;
@@ -94,9 +95,6 @@ export class ChatVirtualStore {
       },
       setDownwardInput: (value) => {
         this.sawDownwardInput = value;
-      },
-      setUnprocessedWheelDelta: (value) => {
-        this.hasUnprocessedWheelDelta = value;
       },
       setFollowing: (next) => this.setFollowing(next),
       captureParkedAnchor: () => this.captureParkedAnchor(),
@@ -149,7 +147,7 @@ export class ChatVirtualStore {
       instance,
       writer: this.latestOptions.onWriteScrollTop,
       lastKnownScrollTop: this.lastKnownScrollTop,
-      allowUnappliedDelta: this.hasUnprocessedWheelDelta,
+      allowUnappliedDelta: !this.suppressUnappliedDelta,
       onSettled: (scrollTop, notify) => {
         this.lastKnownScrollTop = scrollTop;
         if (notify) this.notifyVirtualOffset?.(scrollTop, false);
@@ -192,7 +190,7 @@ export class ChatVirtualStore {
 
   private syncLiveOffsetIfMoved(): void {
     const el = this.scrollElement;
-    if (!el || !this.mounted || this.isFollowingState || !this.hasUnprocessedWheelDelta) return;
+    if (!el || !this.mounted || this.isFollowingState || this.suppressUnappliedDelta) return;
     const liveTop = el.scrollTop;
     if (isShrinkInducedClamp(el, this.virtualizer, this.lastKnownScrollTop, liveTop)) return;
     if (
@@ -212,7 +210,7 @@ export class ChatVirtualStore {
       isFollowing: this.isFollowingState,
       virtualizer: this.virtualizer,
       lastKnownScrollTop: this.lastKnownScrollTop,
-      allowUnappliedDelta: this.hasUnprocessedWheelDelta,
+      allowUnappliedDelta: !this.suppressUnappliedDelta,
     });
     this.parkedAnchor = next.anchor;
     this.lastKnownScrollTop = next.lastKnownScrollTop;
@@ -228,7 +226,6 @@ export class ChatVirtualStore {
   }
 
   private handlePointerHoldChange(active: boolean): void {
-    if (active) this.hasUnprocessedWheelDelta = false;
     this.pointerHoldActive = active;
     this.virtualizer.setOptions(this.buildOptions(this.latestOptions));
     if (!active && this.isFollowingState && this.scrollElement) {
@@ -284,7 +281,7 @@ export class ChatVirtualStore {
     return () => {
       detachListeners();
       this.pointerHoldActive = false;
-      this.hasUnprocessedWheelDelta = false;
+      this.suppressUnappliedDelta = false;
       unmount();
       if (this.scrollElement === node) {
         this.scrollElement = null;
@@ -300,6 +297,17 @@ export class ChatVirtualStore {
     const structural =
       prev.count !== opts.count || prev.paddingStart !== opts.paddingStart || prev.paddingEnd !== opts.paddingEnd;
     this.latestOptions = opts;
+    const itemCtx = {
+      el: this.scrollElement,
+      prevItems: prev.items,
+      nextItems: opts.items,
+      virtualizer: this.virtualizer,
+      mountedNodes: this.mountedNodes,
+      lastKnownScrollTop: this.lastKnownScrollTop,
+      readItemKey: this.readItemKey,
+      readEstimateSize: this.readEstimateSize,
+    };
+    this.suppressUnappliedDelta = this.mounted && !this.isFollowingState && hasMatchingUnmountedShrinkAbove(itemCtx);
     this.syncLiveOffsetIfMoved();
     if (this.mounted && this.scrollElement && !this.isFollowingState && structural && !this.parkedAnchor) {
       this.captureParkedAnchor();
@@ -307,19 +315,7 @@ export class ChatVirtualStore {
     this.virtualizer.setOptions(this.buildOptions(opts));
     this.virtualizer._willUpdate();
     if (structural) this.reconcileMountedMeasurements();
-    if (
-      this.mounted &&
-      syncUnmountedItemEstimates({
-        prevItems: prev.items,
-        nextItems: opts.items,
-        virtualizer: this.virtualizer,
-        mountedNodes: this.mountedNodes,
-        readItemKey: this.readItemKey,
-        readEstimateSize: this.readEstimateSize,
-      })
-    ) {
-      this.virtualizer._willUpdate();
-    }
+    if (this.mounted && syncUnmountedItemEstimates(itemCtx)) this.virtualizer._willUpdate();
     this.applyInitialPosition(opts.count);
     this.refreshSnapshot(true);
   }
@@ -334,6 +330,7 @@ export class ChatVirtualStore {
     const totalChanged = committedTotalSize !== this.lastObservedTotalSize;
     this.lastObservedTotalSize = committedTotalSize;
     syncStoreScrollAfterCommit(this.host, committedTotalSize, totalChanged);
+    this.suppressUnappliedDelta = false;
   }
 
   readonly measureElement = (node: HTMLElement | null): (() => void) | void => {
@@ -363,7 +360,7 @@ export class ChatVirtualStore {
   readonly scrollToEnd = (options?: { behavior?: ScrollBehavior }): void => {
     this.momentum.armOnJumpToEnd(performance.now());
     this.sawDownwardInput = false;
-    this.hasUnprocessedWheelDelta = false;
+    this.suppressUnappliedDelta = false;
     this.jumpShownState = false;
     this.parkedExplicitly = false;
     this.setFollowing(true);
@@ -374,7 +371,7 @@ export class ChatVirtualStore {
   };
 
   readonly scrollToIndex = (index: number, options?: ScrollToIndexOptions): void => {
-    this.hasUnprocessedWheelDelta = false;
+    this.suppressUnappliedDelta = false;
     this.parkedExplicitly = true;
     this.setFollowing(false);
     this.virtualizer.scrollToIndex(index, options);
