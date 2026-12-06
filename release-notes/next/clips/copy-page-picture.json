@@ -1,0 +1,107 @@
+{
+  "caption": "In Annotate Page, press P over a box, or right-click it for Copy Picture: the box goes to the clipboard, framed.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A fixed window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1200,
+            800
+          ]
+        }
+      },
+      "wait": 0.5
+    },
+    {
+      "title": "A browser workspace, shown and focused",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "newBrowserWorkspace",
+          "focus": true
+        }
+      },
+      "wait": 4
+    },
+    {
+      "title": "A page",
+      "rpc": {
+        "method": "debug.omnibar_type",
+        "params": {
+          "text": "https://example.com/",
+          "commit": true
+        }
+      },
+      "wait": 4
+    },
+    {
+      "title": "Annotate Page on",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "toggleBrowserDesignMode",
+          "focus": true
+        }
+      },
+      "wait": 2
+    },
+    {
+      "title": "Point at the heading",
+      "rpc": {
+        "method": "debug.mouse",
+        "params": {
+          "action": "move",
+          "x": 600,
+          "y": 330
+        }
+      },
+      "wait": 1.0,
+      "clip": true
+    },
+    {
+      "title": "P copies the picture",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "p",
+          "modifiers": []
+        }
+      },
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "Its menu: Copy Picture",
+      "rpc": {
+        "method": "debug.mouse",
+        "params": {
+          "action": "click",
+          "button": "right",
+          "x": 600,
+          "y": 330
+        }
+      },
+      "wait": 1.8,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.15,
+    0.1,
+    0.85,
+    0.85
+  ]
+}

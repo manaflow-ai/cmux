@@ -131,7 +131,7 @@
     failed: "Not answered", resolve: "Resolve", addButton: "Add", delete: "Delete", cancel: "Cancel",
     saveButton: "Save", select: "Select", region: "Region", draw: "Draw", erase: "Erase", measure: "Measure", done: "Done",
     comment: "Comment", copy: "Copy", copyHTML: "Copy HTML", copySelector: "Copy Selector",
-    selectParent: "Select Parent", copied: "Copied",
+    selectParent: "Select Parent", copied: "Copied", picture: "Copy Picture",
   };
   // The number each pick's marker shows, by its selector: its number in the agent chat's annotations
   // (`setPinNumbers`), so a marker and the chat's chip agree. A pick the chat has not echoed yet
@@ -1338,7 +1338,7 @@
     menuHead.className = "menu-head";
     menu.append(menuHead);
     const menuButtons = new Map();
-    for (const [action, key] of [["comment", "↵"], ["copy", "C"], ["html", ""], ["selector", ""], ["-", ""], ["parent", "↑"]]) {
+    for (const [action, key] of [["comment", "↵"], ["copy", "C"], ["picture", "P"], ["html", ""], ["selector", ""], ["-", ""], ["parent", "↑"]]) {
       if (action === "-") {
         menu.append(document.createElement("hr"));
         continue;
@@ -2729,18 +2729,48 @@
     return copied;
   };
 
+  // "Copied" on `element`'s badge for a moment.
+  const flashCopied = (element) => {
+    if (element?.isConnected) hoveredElement = element;
+    badgeFlash = strings.copied;
+    badgeFlashUntil = now() + 900;
+    refreshOverlay();
+    setTimeout(() => {
+      if (now() >= badgeFlashUntil) badgeFlash = null;
+      scheduleOverlayRefresh();
+    }, 920);
+  };
+
   const copyElement = (element, kind) => {
     void writeClipboard(copyText(element, kind)).then((copied) => {
-      if (!copied) return;
-      hoveredElement = element;
-      badgeFlash = strings.copied;
-      badgeFlashUntil = now() + 900;
-      refreshOverlay();
-      setTimeout(() => {
-        if (now() >= badgeFlashUntil) badgeFlash = null;
-        scheduleOverlayRefresh();
-      }, 920);
+      if (copied) flashCopied(element);
     });
+  };
+
+  // Copy Picture (P): cmux cuts `rect` (viewport points) from its own capture of the page as shown,
+  // frames it on a backdrop and puts it on the clipboard (BrowserPagePicture), then calls
+  // `pictureCopied`. A box: its element's boxes; Region mode: the last area drawn; Shift-P: the page.
+  let pictureElement = null;
+  const requestPicture = (rect, element) => {
+    const width = globalThis.innerWidth || 0, height = globalThis.innerHeight || 0;
+    const x = Math.max(0, rect.x), y = Math.max(0, rect.y);
+    const w = Math.min(width, rect.x + rect.width) - x, h = Math.min(height, rect.y + rect.height) - y;
+    if (!(w >= 1 && h >= 1)) return false;
+    pictureElement = element || null;
+    try { handler?.postMessage({ type: "picture", x, y, width: w, height: h, viewport: width }); } catch (_) { return false; }
+    return true;
+  };
+  const elementRect = (element) => {
+    const rects = [...element.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    if (!rects.length) return element.getBoundingClientRect();
+    const left = Math.min(...rects.map((r) => r.left)), top = Math.min(...rects.map((r) => r.top));
+    return { x: left, y: top, width: Math.max(...rects.map((r) => r.right)) - left, height: Math.max(...rects.map((r) => r.bottom)) - top };
+  };
+  const pictureOfElement = (element) => requestPicture(elementRect(element), element);
+  const pictureOfPage = () => requestPicture({ x: 0, y: 0, width: globalThis.innerWidth || 0, height: globalThis.innerHeight || 0 }, null);
+  const pictureOfLastRegion = () => {
+    const region = addedRegions().at(-1) || regionReferences.at(-1);
+    return region ? requestPicture(regionSnapshotFor(region).bounds, null) : false;
   };
 
   // Right click in Select: react-grab's menu for the element there (Comment, Copy, Copy HTML, Copy
@@ -2769,7 +2799,7 @@
     for (const [action, button] of overlay.menuButtons) {
       button.firstChild.textContent = {
         comment: strings.comment, copy: strings.copy, html: strings.copyHTML, selector: strings.copySelector,
-        parent: strings.selectParent,
+        parent: strings.selectParent, picture: strings.picture,
       }[action];
     }
     overlay.menu.style.display = "block";
@@ -2799,6 +2829,7 @@
     closeMenu();
     if (!element?.isConnected) return;
     if (action === "comment") return void pickElement(element);
+    if (action === "picture") return void pictureOfElement(element);
     if (action === "parent") {
       hoveredElement = element;
       hoverTrail = hoverTrail.length && hoverTrail[0].contains(element) ? hoverTrail : [];
@@ -3123,17 +3154,20 @@
   };
 
   // The dock's and the hover's keys: V, R, D, E pick a mode; ↑ and ↓ walk the hover; Return comments
-  // on the hovered element; C copies it. A page field with focus keeps its typing.
+  // on the hovered element; C copies it; P copies its picture (Region: the last area; Shift-P: the page). A page field with focus keeps its typing.
   const onShortcutKey = (event) => {
     if (event.metaKey || event.ctrlKey || editableTarget()) return false;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const modes = { v: "select", r: "region", d: "draw", e: "erase" };
     if (!event.altKey && modes[key]) return setInteractionMode(modes[key]), true;
     if (!event.altKey && key === "m") return requestMeasure(), true;
+    if (!event.altKey && key === "p" && event.shiftKey) return pictureOfPage();
+    if (!event.altKey && key === "p" && interactionMode === "region") return pictureOfLastRegion();
     if (key === "ArrowUp" || key === "ArrowDown") return walkHover(key === "ArrowUp");
     if (interactionMode !== "select" || !hoveredElement?.isConnected || event.altKey) return false;
     if (key === "Enter") return pickElement(hoveredElement), true;
     if (key === "c") return copyElement(hoveredElement, "copy"), true;
+    if (key === "p") return pictureOfElement(hoveredElement);
     return false;
   };
 
@@ -3280,11 +3314,11 @@
 
     // The bubble's, thread cards', dock's and menu's words in the app's language: `{placeholder, add,
     // save, send, sending, sent, answered, failed, resolve, addButton, delete, cancel, saveButton, select,
-    // region, draw, erase, measure, done, comment, copy, copyHTML, copySelector, selectParent, copied}`.
+    // region, draw, erase, measure, done, comment, copy, copyHTML, copySelector, selectParent, copied, picture}`.
     configure(words) {
       for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
         "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "measure", "done", "comment", "copy",
-        "copyHTML", "copySelector", "selectParent", "copied"]) {
+        "copyHTML", "copySelector", "selectParent", "copied", "picture"]) {
         if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
       }
       return snapshot();
@@ -3613,6 +3647,13 @@
       if (pendingAnnotation?.id !== String(id || "")) return snapshot();
       resetPendingAnnotation(false);
       return snapshot();
+    },
+
+    // cmux put the picture `requestPicture` asked for on the clipboard (`copied`), or could not.
+    pictureCopied(copied) {
+      if (copied) flashCopied(pictureElement);
+      pictureElement = null;
+      return true;
     },
 
     prepareCapture() {
