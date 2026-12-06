@@ -392,7 +392,7 @@ import { lingeringTrayItems, trayItemEnd, useTrayLinger, TRAY_LINGER_MS } from "
 import { useSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
 import { AnnotationLayer } from "./annotations/AnnotationLayer";
 import { setQuoteReplySink } from "./conversation/selectionReplyModel";
-import { agentTone, agentTones } from "./subagents/agentTones";
+import { agentTones } from "./subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
 import { createWorkflowAdapter, workflowDetailRequest, type WorkflowDetailRequest } from "./summary/foldWorkflows";
@@ -401,17 +401,8 @@ import { useWorkflowTranscript } from "./summary/useWorkflowTranscript";
 import { SubagentViewCorner } from "./subagents/SubagentViewCorner";
 import { releaseReaderScroll, useHeldWhileScrolling } from "./summary/heldWhileScrolling";
 import type { WorkflowAgent, WorkflowSummary } from "./summary/workflow";
-import {
-  backToOpeningChat,
-  showSubagent as showSubagentIn,
-  revealedSubagent,
-  subagentTabTitle,
-  paneHeading,
-  useAutoOpenSubagents,
-  useOpenNewSubagents,
-  subagentRowMark,
-} from "./subagents/subagentPanes";
-import { shownSubagentFacts, useShownSubagent } from "./subagents/subagentShown";
+import { revealedSubagent, paneHeading } from "./subagents/subagentPanes";
+import { useSubagentNavigation, useSubsessions } from "./subagents/useSubagents";
 import { turnCounts } from "./changes/turnCheckpoint";
 import { TurnCountsContext, type TurnCountsFor } from "./changes/TurnCountsContext";
 import { shotTurnId, TurnShotCache, type TurnShotsReader } from "./turnChanges/turnShots";
@@ -738,7 +729,6 @@ import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subag
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
 import { knownMark } from "../shared/AgentMark";
-import { useSenderIconLook } from "./subagents/senderIconLook";
 import {
   SubagentHarnessContext,
   SubagentNavContext,
@@ -748,7 +738,6 @@ import {
   SubagentViewsContext,
   running,
 } from "./subagents/subagentGroupModel";
-import { useEscapeClosesSubagent } from "./subagents/subagentEscape";
 import { endedEditRow, markRows, type RowMarks } from "./rowMarks";
 import { ShellActionsContext, type ShellActions } from "./shell/shellRowModel";
 import { useBackgroundNotice } from "./conversation/backgroundNotice";
@@ -804,7 +793,7 @@ import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "./sta
 import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
 import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
 import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
-import { SubsessionStore, type Subsessions, subsessionRows } from "./subagents/subsessions";
+import { subsessionRows } from "./subagents/subsessions";
 import {
   type StartedCache,
   type StartedSession,
@@ -2787,24 +2776,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => [...subagentsIn(snapshot.rows, snapshot.subagentViews).values()],
     [snapshot.rows, snapshot.subagentViews],
   );
-  /// A subagent's pane tab name (subagentPanes.ts subagentTabTitle): its own, else its task, else "Subagent".
-  const subagentTitle = (id: string) =>
-    subagentTabTitle(
-      freshAgents.find((agent) => agent.id === id),
-      t("tray.kind.subagent"),
-    );
-  // The mark its row draws, also drawn by its pane's tab (subagentPanes.ts `subagentRowMark`).
-  const senderBadge = useSenderIconLook().badge;
-  const chatMark = knownMark(snapshot.summary?.harness, snapshot.summary?.family);
-  const subagentMark = (id: string) =>
-    subagentRowMark(
-      freshAgents.find((agent) => agent.id === id),
-      chatMark,
-      senderBadge,
-    );
-  // For callbacks with a stable identity (showSubagent names a pane's tab and icon with them).
-  const subagentTitleRef = useRef({ title: subagentTitle, mark: subagentMark });
-  subagentTitleRef.current = { title: subagentTitle, mark: subagentMark };
   const workflowAdapter = useMemo(createWorkflowAdapter, []);
   const workflows = useMemo(
     () => (workflowLabsEnabled && shownSessionId ? workflowAdapter(freshAgents, shownSessionId) : []),
@@ -3064,24 +3035,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
   }, []);
   const sessionHover = useMemo<SessionHover>(() => ({ store: hoverStore.current!, open: openOfferChat }), []);
-  // Sub-session cards read state from one store, so a change never redraws a turn
-  // (subagents/subsessions.ts); a name opens its chat beside this one.
-  const subsessionStore = useRef<SubsessionStore | null>(null);
-  if (!subsessionStore.current) {
-    // Made holding the first snapshot's list: the effect runs after the first render, and a received
-    // line fixes its sender machine's slot when drawn (SenderChip, #50242), so an effect-filled store
-    // left lines drawn at open without their machine. Nothing reads it yet, so no notify.
-    subsessionStore.current = new SubsessionStore();
-    subsessionStore.current.set(snapshot.sessions);
-  }
-  useLayoutEffect(() => {
-    subsessionStore.current!.set(snapshot.sessions);
-  }, [snapshot.sessions]);
+  // The transcript's sub-session cards' store, filled from the first snapshot (subagents/useSubagents.ts).
+  const { subsessions, store: subsessionStore } = useSubsessions(snapshot.sessions, notices);
   // A hidden chat keeps the session list, not stores made from it (hq#21290: 100 open chats each
   // held a card and name index per listed chat). Shown again, stores are rebuilt from the latest
   // list before the first frame, without redrawing the pane.
   useLayoutEffect(() => {
-    const stores = [hoverStore.current!, subsessionStore.current!];
+    const stores = [hoverStore.current!, subsessionStore];
     const sync = () => {
       const hidden = document.visibilityState === "hidden";
       for (const store of stores) {
@@ -3096,16 +3056,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       for (const store of stores) store.restore();
     };
   }, []);
-  const subsessions = useMemo<Subsessions>(
-    () => ({
-      store: subsessionStore.current!,
-      open: openOfferChat,
-      openSender: openSenderChat,
-      // A sender chip whose name acpmux resolves to no chat says so in a toast.
-      senderMissing: notices.senderMissing,
-    }),
-    [notices],
-  );
   /// The Quick Composer panel (`"surface": "quick"` in the host's ready reply) or a tab's pane.
   const [surface, setSurface] = useState<PaneSurface>("pane");
   const [previewHost, setPreviewHost] = useState(false);
@@ -6159,15 +6109,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
-  // Only Claude Code's agents and workflows stop on their own (acpmux `_acpmux/subagent_stop`), whatever the harness is named.
-  const stopsSubagents = canBackground;
-  const stopSubagent = useMemo(
-    () =>
-      stopsSubagents
-        ? (id: string) => directClient.current?.stopSubagent(id) ?? Promise.reject(new Error())
-        : undefined,
-    [stopsSubagents],
-  );
   // When nothing moves (nothing foreground, a refusal, no answer), a line above the composer says so
   // (conversation/backgroundNotice.ts).
   const background = useBackgroundNotice(shownSessionId);
@@ -6195,44 +6136,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     "foreground",
   );
   foregroundNow.current = foreground;
-  const [autoOpenSubagents, setAutoOpenSubagents] = useAutoOpenSubagents();
-  /// Shows subagent `id`: a person's open goes to a focused pane right of the chat; a new subagent's
-  /// own open (`focus` false) only while the summary card's switch is on (subagents/subagentPanes.ts).
-  const showSubagent = useCallback(
-    (id: string, focus = true) =>
-      void showSubagentIn(callNative, id, focus, {
-        panes: autoOpenSubagents,
-        inSubagentPane: subagentPane.current,
-        here: setSubagentView,
-        title: subagentTitleRef.current.title(id),
-        tone: workflowPaneRequest(id) ? undefined : agentTone(id),
-        // Seed a new pane from this chat's kept tail before its attach answers, carried on the pane's
-        // request so the host has it before deciding how to open (#36650).
-        beforeOpen: () => directClient.current?.tailHandOver(),
-        mark: workflowPaneRequest(id) ? undefined : subagentTitleRef.current.mark(id),
-      }),
-    [autoOpenSubagents],
-  );
-  /// Shows subagent `id`'s view in place, or the chat's (`undefined`). In a pane opened on a subagent,
-  /// going to the chat returns to the opening chat's tab and closes this one, so the chat never shows
-  /// twice (subagentPanes.ts backToOpeningChat); a pane no chat opened shows it in place.
-  const navigateSubagent = useCallback((id: string | undefined) => {
-    if (id !== undefined || !subagentPane.current) return setSubagentView(id);
-    void backToOpeningChat(callNative).then((back) => {
-      if (!back) setSubagentView(undefined);
-    });
-  }, []);
-  // Escape closes a subagent's view to the chat's, like its corner's × (subagents/subagentEscape.ts).
-  useEscapeClosesSubagent(!quick && !!subagentView, () => navigateSubagent(undefined));
-  // A subagent pane's tab name follows what it shows (review of #28497 at 995299ff). Not before the
-  // opened subagent has shown (the app's name would flash away), nor while this page has no rows for it
-  // (they load after open), which would name it "Subagent".
-  // A subagent the rows no longer hold is known from its own records (subagentOwnLog.ts).
-  const shownAgent = subagentView
-    ? (freshAgents.find((agent) => agent.id === subagentView) ?? ownLogged?.agent)
-    : undefined;
-  const shownSubagentTitle =
-    ownSubagentPane && subagentView && shownAgent ? subagentTabTitle(shownAgent, t("tray.kind.subagent")) : undefined;
+  // Opening, showing and stopping the chat's subagents (subagents/useSubagents.ts).
+  const {
+    stopSubagent,
+    autoOpenSubagents,
+    setAutoOpenSubagents,
+    showSubagent,
+    navigateSubagent,
+    shownAgent,
+    shownSubagentTitle,
+  } = useSubagentNavigation({
+    snapshot,
+    t,
+    shownSessionId,
+    quick,
+    freshAgents,
+    ownLoggedAgent: ownLogged?.agent,
+    subagentView,
+    setSubagentView,
+    ownSubagentPane,
+    subagentPaneRef: subagentPane,
+    inSubagentPane: subagentPane.current,
+    directClientRef: directClient,
+    canBackground,
+  });
   // A subagent pane heads with the subagent in the chat's one line (paneHeading), from the handshake
   // frame (`requestedSubagent`), so the header height never changes when rows arrive. With Subagent Of
   // in Header on (agentPane.display.subagentOf, off by default) the line also says whose it is.
@@ -6249,19 +6176,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       : undefined,
     { title: chatName },
   );
-  const shownFacts = useMemo(
-    () => (shownAgent ? shownSubagentFacts(shownAgent, snapshot.clockOffsetMs ?? 0) : undefined),
-    [shownAgent, snapshot.clockOffsetMs],
-  );
-  // Its tab's hover card and spinner show the subagent's state, not its chat's.
-  useShownSubagent(
-    callNative,
-    ownSubagentPane,
-    subagentView,
-    shownSubagentTitle,
-    shownFacts,
-    subagentRowMark(shownAgent, chatMark, senderBadge),
-  );
   const showWorkflowAgent = useCallback(
     (agent: WorkflowAgent) => {
       const workflow = workflows.find((entry) => entry.agents.some((candidate) => candidate.id === agent.id));
@@ -6269,14 +6183,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (request) showSubagent(workflowPaneId(request));
     },
     [workflows, showSubagent],
-  );
-  useOpenNewSubagents(
-    quick || subagentPane.current ? undefined : shownSessionId,
-    snapshot.rows,
-    snapshot.subagentViews,
-    autoOpenSubagents,
-    (id) => showSubagent(id, false),
-    snapshot.clockOffsetMs ?? 0,
   );
   // Each subagent's color (agentTones.ts), shared with the transcript's rows. A streamed chunk makes a
   // new list of the same agents: the last one stays while nothing shown changed, so streaming text redraws no row or tone.
@@ -10186,7 +10092,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const otherChatsLive = useRef<(sessions: readonly AcpmuxSessionEntry[]) => boolean>(() => true);
   otherChatsLive.current = (sessions) => {
     hoverStore.current!.set(sessions);
-    subsessionStore.current!.set(sessions);
+    subsessionStore.set(sessions);
     return (
       steering ||
       !snapshot.sessionId ||
