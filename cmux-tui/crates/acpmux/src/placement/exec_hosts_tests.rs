@@ -12,7 +12,7 @@ fn registry() -> Value {
         },
         "role_holders": {
             "agent-exec-source": ["mac-a"],
-            "agent-exec": ["lin-1", "lin-2", "mac-exec", "mac-a"],
+            "agent-exec": ["lin-2", "lin-1", "mac-exec", "mac-a"],
         }
     });
     super::super::fold_role_holders(&mut r);
@@ -23,7 +23,8 @@ fn registry() -> Value {
 fn a_source_by_role_or_alias_gets_the_role_holders_split_by_os_and_never_itself() {
     let r = registry();
     let t = targets_in(Some(&r), None, "mac-a").unwrap();
-    assert_eq!(t.linux, vec!["lin-1", "lin-2"]);
+    // The role_holders order is the preference order.
+    assert_eq!(t.linux, vec!["lin-2", "lin-1"]);
     assert_eq!(t.mac, vec!["mac-exec"]);
     assert_eq!(targets_in(Some(&r), None, "MBP"), Some(t));
 }
@@ -78,15 +79,13 @@ fn rust_and_go_go_to_linux_apple_work_to_a_mac_and_ignored_input_runs_stay() {
 }
 
 #[test]
-fn the_pick_is_stable_per_checkout_and_passes_over_a_down_host() {
-    let hosts: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
-    let first = pick(&hosts, "w1", |_| false).unwrap();
-    assert_eq!(pick(&hosts, "w1", |_| false).unwrap(), first);
-    let other = pick(&hosts, "w1", |h| h == first).unwrap();
-    assert_ne!(other, first);
-    // Every host down: still one, so the failure is the host's own answer.
-    assert!(pick(&hosts, "w1", |_| true).is_some());
-    assert_eq!(pick(&[], "w1", |_| false), None);
+fn the_pick_takes_the_first_up_host_in_order() {
+    let hosts: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(pick(&hosts, |_| false).as_deref(), Some("a"));
+    assert_eq!(pick(&hosts, |h| h == "a").as_deref(), Some("b"));
+    // Every host down: still the first, so the failure is the host's own answer.
+    assert_eq!(pick(&hosts, |_| true).as_deref(), Some("a"));
+    assert_eq!(pick(&[], |_| false), None);
 }
 
 #[test]

@@ -20,9 +20,8 @@
 //! Rust and Go builds and tests go to the Linux holders; Swift and Xcode builds, and a Rust build
 //! for an Apple target, go to the Mac holders. With no holder, the settings' `execRouter.target`
 //! (a host name or a list of them, reached by `ssh NAME`) are the Linux targets. Among several,
-//! the pick is stable per checkout (rendezvous hashing), so a checkout keeps its warm build
-//! folder; a host with a transfer failure inside reach's cooldown is passed over while another
-//! is up.
+//! the first in the registry's `role_holders` order is taken; a host whose ssh failed inside
+//! reach's cooldown is passed over while another is up.
 //!
 //! **What is shipped** ([`HostLink::prepare`]): the checkout's files as `run_vm.rs` snapshots them
 //! (tracked, modified and untracked; `.gitignore`d files never), as one commit pushed with git
@@ -142,11 +141,21 @@ pub fn targets_in(registry: Option<&Value>, settings: Option<&Value>, me: &str) 
         return None;
     }
     let mut t = Targets::default();
+    // The registry's `role_holders` order is the preference order; a machine that holds the role
+    // only in its own `roles` comes after them, by name.
+    let mut order: Vec<String> =
+        names(registry.and_then(|r| r.pointer(&format!("/role_holders/{ROLE}"))));
     for (name, m) in machines.into_iter().flatten() {
-        if !holds(m, ROLE) || is_me(name, m, me) {
+        if holds(m, ROLE) && !order.contains(name) {
+            order.push(name.clone());
+        }
+    }
+    for name in order {
+        let Some(m) = machines.and_then(|ms| ms.get(&name)) else { continue };
+        if !holds(m, ROLE) || is_me(&name, m, me) {
             continue;
         }
-        if is_mac(m) { t.mac.push(name.clone()) } else { t.linux.push(name.clone()) }
+        if is_mac(m) { t.mac.push(name) } else { t.linux.push(name) }
     }
     if t.linux.is_empty() && t.mac.is_empty() {
         t.linux = names(settings.and_then(|d| crate::user_settings::value(d, TARGET_KEY)).as_ref())
@@ -230,27 +239,22 @@ pub fn key(parts: &[&str]) -> String {
     h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The host among `hosts` for checkout key `wkey`: highest rendezvous score, a host `down`
-/// answers a reason for passed over while another is up.
-pub fn pick(hosts: &[String], wkey: &str, down: impl Fn(&str) -> bool) -> Option<String> {
-    let score = |h: &String| key(&[h, wkey]);
-    let up: Vec<&String> = hosts.iter().filter(|h| !down(h)).collect();
-    let from: Vec<&String> = if up.is_empty() { hosts.iter().collect() } else { up };
-    from.into_iter().max_by_key(|h| score(h)).cloned()
+/// The host among `hosts` (in preference order): the first one not `down`, else the first, so
+/// the failure is the host's own answer. Every checkout of a source goes to the same host while
+/// it is up, which keeps its working copy warm.
+pub fn pick(hosts: &[String], down: impl Fn(&str) -> bool) -> Option<String> {
+    hosts.iter().find(|h| !down(h)).or_else(|| hosts.first()).cloned()
 }
 
-/// The host for `os` from `t`, for checkout key `wkey`.
-pub fn target_for(t: &Targets, os: Os, wkey: &str) -> Option<String> {
+/// The host for `os` from `t`.
+pub fn target_for(t: &Targets, os: Os) -> Option<String> {
     let hosts = match os {
         Os::Linux => &t.linux,
         Os::Mac => &t.mac,
     };
     let failures = super::reach::Failures::load();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    pick(hosts, wkey, |h| failures.failure(h, now).is_some())
+    let now = crate::store::now_ms();
+    pick(hosts, |h| failures.failure(h, now).is_some())
 }
 
 /// The variables that name this host's own places: each takes the target's own value.
@@ -466,7 +470,20 @@ impl ForkLink for HostLink {
         let mut ssh = cmux_process::Command::new("ssh");
         ssh.args(ssh_opts()).arg(target);
         ssh.arg(format!("sh -c {} sh {skey} {wkey}", sh_word(SETUP)));
-        let dir = run(ssh, "setting up the exec host").await?;
+        let dir = match run(ssh, "setting up the exec host").await {
+            Ok(dir) => dir,
+            Err(e) => {
+                // ssh's own failure (255: no route, refused, timed out): the next command passes
+                // this host over for reach's cooldown instead of waiting on it again.
+                if e.contains("exit 255") {
+                    let now = crate::store::now_ms();
+                    let _ = super::reach::Failures::update(&crate::config::home(), |f| {
+                        f.record(target, "exec host ssh failed", now)
+                    });
+                }
+                return Err(e);
+            }
+        };
         let dir = String::from_utf8_lossy(&dir).lines().last().unwrap_or("").trim().to_owned();
         if !dir.starts_with('/') || !dir.contains(MIRROR) {
             return Err(format!("the exec host answered no working copy ({dir:?})"));
@@ -571,8 +588,7 @@ pub async fn host_or_here(
         return Ok(None);
     };
     let cwd = std::env::current_dir()?;
-    let wkey = key(&[&me, &cwd.to_string_lossy()]);
-    let Some(target) = target_for(&t, os, &wkey) else {
+    let Some(target) = target_for(&t, os) else {
         eprintln!("{NOTE_RAN_HERE}no exec host");
         return Ok(None);
     };
