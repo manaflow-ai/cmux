@@ -78,7 +78,7 @@ final class MacScreenPageService: InternalPageProvider {
 
     private func openGrant(daemonId: String, deviceId: String, grant: HubScreenShare.Grant) async {
         guard let services else { return }
-        let failure = L.t("macScreen.home.openGrantFailed", "Couldn’t open the screen sharing permissions on this device.")
+let failure = MacScreenPages.openGrantFailure
         guard let environment = QuitAgents.environment(services),
               let line = await AcpmuxPersonLine.open(environment, deadline: .seconds(30)) else {
             services.registry.refuse(failure)

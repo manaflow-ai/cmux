@@ -429,11 +429,13 @@ public final class MacScreenPages {
         for viewer in hubViewers { viewer.hubGone(reason: reason) }
     }
 
+    package nonisolated static var openGrantFailure: String {
+        L.t("macScreen.home.openGrantFailed", "Couldn’t open the screen sharing permissions on this device.")
+    }
+
     func grantRoute(for device: HubDevice) -> MacScreenGrantRoute? {
-        guard events.openGrant != nil, device.online, device.screenShare?.state == .needsGrant,
-              let daemonID = device.screenShare?.daemonId,
-              let grant = MacScreenHomeView.firstMacGrant(device.screenShare) else { return nil }
-        return MacScreenGrantRoute(daemonID: daemonID, grant: grant)
+        guard events.openGrant != nil, device.online else { return nil }
+        return MacScreenGrantRoute.reported(by: device.platform, screenShare: device.screenShare)
     }
 
     func openGrant(for deviceID: String, route: MacScreenGrantRoute) {

@@ -24,7 +24,7 @@ public struct MacScreenUiScene {
     static let readiness: [MacScreenHomeSnapshot.Device] = [
         .init(id: "studio", name: "Studio", isPhone: false, online: true, access: .init(.view),
               screenShare: .init(state: .granted, daemonId: "studio-daemon")),
-        .init(id: "office", name: "Office Mac", isPhone: false, online: true, access: .init(.ask),
+        .init(id: "office", name: "Office Mac", isPhone: false, online: true, access: .init(.ask), platform: .macos,
               screenShare: .init(state: .needsGrant, missing: ["screen_recording"], daemonId: "office-daemon")),
         .init(id: "desk", name: "Desk Mac", isPhone: false, online: true, access: .init(.ask),
               screenShare: .init(state: .notInstalled, daemonId: "desk-daemon")),

@@ -74,6 +74,13 @@ final class MacScreenChromeActions {
 struct MacScreenGrantRoute: Equatable {
     let daemonID: String
     let grant: HubScreenShare.Grant
+
+    static func reported(by platform: DevicePlatform?, screenShare: HubScreenShare?) -> Self? {
+        guard platform == .macos, screenShare?.state == .needsGrant,
+              let daemonID = screenShare?.daemonId, !daemonID.isEmpty,
+              let grant = MacScreenHomeView.firstMacGrant(screenShare) else { return nil }
+        return Self(daemonID: daemonID, grant: grant)
+    }
 }
 
 struct MacScreenHostReadiness: Equatable {

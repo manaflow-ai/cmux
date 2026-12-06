@@ -206,8 +206,12 @@ struct MacScreenAppKitViewTests {
                   screenShare: .init(state: .granted)),
             .init(id: "ask", name: "Lab", isPhone: false, online: true, access: .init(.ask),
                   screenShare: .init(state: .granted)),
-            .init(id: "office-device", name: "Office", isPhone: false, online: true, access: .init(.ask), screenShare: missing),
-            .init(id: "old", name: "Archive", isPhone: false, online: true, access: .init(.ask), screenShare: noRoute),
+            .init(id: "office-device", name: "Office", isPhone: false, online: true, access: .init(.ask),
+                  platform: .macos, screenShare: missing),
+            .init(id: "old", name: "Archive", isPhone: false, online: true, access: .init(.ask),
+                  platform: .macos, screenShare: noRoute),
+            .init(id: "linux", name: "Linux", isPhone: false, online: true, access: .init(.ask),
+                  platform: .linux, screenShare: missing),
             .init(id: "gone", name: "Home", isPhone: false, online: false, access: .init(.ask),
                   screenShare: .init(state: .granted), lastSeenAt: Date.now.addingTimeInterval(-60)),
         ]
@@ -230,6 +234,7 @@ struct MacScreenAppKitViewTests {
         permission.performClick(nil)
         #expect(grant?.daemon == "office-daemon" && grant?.device == "office-device" && grant?.kind == .screenRecording)
         #expect(findView("macScreen.home.openGrant.Archive", under: home) == nil)
+        #expect(findView("macScreen.home.openGrant.Linux", under: home) == nil)
         #expect(findView("macScreen.home.share.Home", under: home) == nil)
         #expect(texts(under: home).contains { $0.hasPrefix("Offline · seen ") })
         let unsupported = HubDevice(id: "unsupported", name: "Unsupported", platform: .macos, online: true,
@@ -263,7 +268,10 @@ struct MacScreenAppKitViewTests {
         hub.showFixture([device])
         first.performClick(nil)
         #expect(grants.count == 1)
-        #expect(await settle { findView(id, under: tab) !== first })
+        #expect(await settle {
+            guard let button = findView(id, under: tab) as? NSButton else { return false }
+            return button !== first
+        })
         let second = try #require(findView(id, under: tab) as? NSButton)
         second.performClick(nil)
         #expect(grants.last == "second-daemon/\(viewDeviceID)/screen_recording")

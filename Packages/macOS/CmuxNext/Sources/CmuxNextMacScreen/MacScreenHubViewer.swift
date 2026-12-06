@@ -344,12 +344,9 @@ public final class MacScreenHubViewer {
         switch MacScreenHomeView.rowState(.init(device, access: access, hubConnected: hub.connection == .connected)) {
         case .readyToShare, .usable: return nil
         case .needsGrant:
-            let route: MacScreenGrantRoute?
-            if openGrant != nil, device.online, let daemonID = report.daemonId, let grant = MacScreenHomeView.firstMacGrant(report) {
-                route = MacScreenGrantRoute(daemonID: daemonID, grant: grant)
-            } else {
-                route = nil
-            }
+            let route = openGrant != nil && device.online
+                ? MacScreenGrantRoute.reported(by: device.platform, screenShare: report)
+                : nil
             let title = L.t("macScreen.home.permissionNeeded", "Screen sharing permission needed")
             let detail = MacScreenHomeView.grantTitle(report)
             return MacScreenHostReadiness(title: title, detail: detail == title ? nil : detail, grantRoute: route)
