@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47697250387",
+  "recorded_at": "2026-12-06T22:56:09Z",
+  "reason": "cmux-tui f41fd1174ed1 changes the image's cmux-tui (pinned a2468d67ba13)",
+  "dry_run": false,
+  "cmux_tui": "f41fd1174ed15dd3d86951b05cd5847d37b61439",
+  "fixes": [
+    {
+      "sha": "8b8aca7cafef8b6de2695af0d66c7c47326aa573",
+      "mergedAt": "2026-12-06T11:57:40-08:00",
+      "subject": "acpmux: a recovered elicitation's answer wait is the hub scope's task (spawn-owner base red from #75641) (#75782)"
+    },
+    {
+      "sha": "dbf039f5408a753844158e2d437b3a4a85dea766",
+      "mergedAt": "2026-12-06T11:44:54-08:00",
+      "subject": "acpmux: removing a paired phone closes its open connection again (T45) (#75979)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T22:56:09Z",
+    "snapshot_id": "sh-a4df3633a74d487fa21e925a7a295b85",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47697250387): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "00c077dc36bb0ec5b9dbf24206e5676d4fe872f8",
+    "image": "cloud-native-auto-f41fd117-47697250387-1",
+    "revision": "ci-47697250387-1",
+    "at": "2026-12-06T22:56:09Z"
+  },
+  "rolled_back": false
+}
