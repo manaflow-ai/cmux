@@ -55,9 +55,15 @@ def level(mods: str) -> str:
 def scan_decls(text: str):
     """Yield (lineno, level, name) for each type declared at file top level or nested in a type (not in a func)."""
     for n, raw in enumerate(text.splitlines(), 1):
-        m = TYPE_DECL.match(strip(raw))
+        line = strip(raw)
+        m = TYPE_DECL.match(line)
         if m:
             yield n, level(m.group("mods")), m.group("name"), len(raw) - len(raw.lstrip())
+        # a type declared after a `{` on the same line (`enum Outer { struct State {} }`) is nested
+        for k in [k for k, ch in enumerate(line) if ch == "{"]:
+            inner = TYPE_DECL.match(line[k + 1:])
+            if inner:
+                yield n, level(inner.group("mods")), inner.group("name"), 1
 
 
 def signature(lines: list[str], i: int, kind: str) -> str:
@@ -78,6 +84,53 @@ def signature(lines: list[str], i: int, kind: str) -> str:
         if kind in ("var", "let", "typealias") or (depth <= 0 and "(" in " ".join(out)):
             break
     return " ".join(out)
+
+
+EXT_DECL = re.compile(r"^\s*(?:(?:@\w+(?:\([^)]*\))?|public|open|internal|private|fileprivate)\s+)*extension\s+(?P<name>[A-Za-z_][\w.]*)")
+
+
+def enclosing_is_low(lines: list[str], i: int, low_names: set[str]) -> bool:
+    """A member of a type that is not public itself: Swift caps its effective access at the type's, so a `public`
+    on it never makes the error (cmux#74798's CI fast guards: public lets inside internal WebAuthn structs). The
+    enclosing declaration is the nearest line above at a smaller indent; an extension counts as its extended type."""
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    if indent == 0:
+        return False
+    for j in range(i - 1, -1, -1):
+        raw = strip(lines[j])
+        if not raw.strip():
+            continue
+        if len(raw) - len(raw.lstrip()) >= indent:
+            continue
+        m = TYPE_DECL.match(raw)
+        if m:
+            return level(m.group("mods")) != "public"
+        e = EXT_DECL.match(raw)
+        if e:
+            return e.group("name").split(".")[-1] in low_names
+        if raw.strip().startswith("}"):
+            continue
+        return False
+    return False
+
+
+def enclosing_generics(lines: list[str], i: int) -> set[str]:
+    """Generic parameters of every type declaration enclosing line i (`class C<Hidden>`): in scope in its members."""
+    out: set[str] = set()
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    for j in range(i - 1, -1, -1):
+        if indent == 0:
+            break
+        raw = strip(lines[j])
+        if not raw.strip() or len(raw) - len(raw.lstrip()) >= indent:
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        m = TYPE_DECL.match(raw)
+        if m:
+            g = re.match(r"\s*<([^>]*)>", raw[m.end():])
+            if g:
+                out |= {x.strip().split(":")[0].strip() for x in g.group(1).split(",")}
+    return out
 
 
 def lint(roots: list[Path]) -> list[str]:
@@ -102,7 +155,8 @@ def lint(roots: list[Path]) -> list[str]:
         names = {k for k in low if k not in pub}
         if not names:
             continue
-        pat = re.compile(r"\b(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")\b")
+        # a module-qualified name (`CmuxHomeCore.Message`) is another module's type, not this target's
+        pat = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")\b")
         for p, t in texts.items():
             lines = t.splitlines()
             for i, raw in enumerate(lines):
@@ -111,10 +165,13 @@ def lint(roots: list[Path]) -> list[str]:
                 m = PUB_DECL.match(strip(raw))
                 if not m or m.group("kind") in ("struct", "class", "enum", "protocol", "actor"):
                     continue
+                if enclosing_is_low(lines, i, set(low)):
+                    continue
                 sig = signature(lines, i, m.group('kind'))
                 sig_head = re.sub(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:func|var|let|init|subscript|typealias)\s+\w*", "", sig)
                 generics = set(re.findall(r"<([^>]*)>", sig_head.split("(")[0]))
                 gp = {g.strip().split(":")[0].strip() for gs in generics for g in gs.split(",")}
+                gp |= enclosing_generics(lines, i)
                 for hit in sorted(set(pat.findall(sig_head)) - gp):
                     where, line = low[hit]
                     findings.append(f"{p}:{i + 1}: public {m.group('kind')} uses the non-public type {hit} "
