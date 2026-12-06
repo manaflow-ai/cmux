@@ -54,8 +54,7 @@ final class BrowserDownloadsPopup {
 
     /// A download finished in a tab whose toolbar is on screen: opens the
     /// popup there without the keys (typing stays where it was) and closes
-    /// it after `autoCloseDelay`, once every download is done (Chrome).
-    /// False when it cannot show (the tab is
+    /// it after `autoCloseDelay`. False when it cannot show (the tab is
     /// hidden, the app or its window is not active), so the caller falls
     /// back to the notice over the tab.
     @discardableResult
@@ -66,10 +65,7 @@ final class BrowserDownloadsPopup {
               !anchor.isHiddenOrHasHiddenAncestor else { return false }
         // Already open (a click, or another download): it stays as it is and lists the new row.
         if popup.isShown { return true }
-        // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185).
-        // While another one still runs the popup waits for the last finish; this one's finish shows as the notice
-        // over the tab (false), so it is never lost when the other one then fails or is cancelled.
-        guard !list.items.contains(where: { $0.status == .inProgress }), show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
+        guard show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
         model.entered = false
         autoClose.schedule(after: Self.autoCloseDelay) { @MainActor [weak self] in
             guard let self, !self.model.entered else { return }
@@ -251,8 +247,7 @@ struct BrowserDownloadsPopupView: View {
             }
             .padding(.vertical, 4)
         }
-        // Chrome's bubble width: DISTANCE_BUBBLE_PREFERRED_WIDTH = kSmallDialogWidth (download_bubble_primary_view.cc:125).
-        .frame(width: 320)
+        .frame(width: 340)
         .onHover { inside in if inside { model.pointerEntered() } }
         .accessibilityIdentifier("browser.downloads.popup")
     }

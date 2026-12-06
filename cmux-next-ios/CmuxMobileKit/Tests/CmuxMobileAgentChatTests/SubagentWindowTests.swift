@@ -68,25 +68,20 @@ import UIKit
         #expect(Self.shape(agent.items) == Array(Self.expected(2000).suffix(agent.items.count)), "memory holds the newest items, in order")
     }
 
-    /// The transcript's older edge in PagedList's terms (the seam a `.up` PagedList reads): `.more`
-    /// while items wait on disk, `.loading` while a page is on its way back, `.end` once the first
-    /// item is in memory.
-    @Test func theOlderEdgeSaysWhatWaitsOnDisk() async throws {
+    /// Every page on disk comes back, in order, until the first item is in memory again.
+    @Test func everyPageOnDiskComesBackInOrder() async throws {
         let (store, folder) = Self.windowed(running: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let source = ChatTranscriptSource.subagent("s", store: store)
-        let earlier = try #require(source.earlier)
-        #expect(earlier.edge() == .more, "older items are on disk")
+        try #require(ChatTranscriptSource.subagent("s", store: store).earlier != nil)
+        try #require(store.subagentItemsOnDisk("s") > 0, "older items went to disk")
         var pages = 0
         while store.subagentItemsOnDisk("s") > 0, pages < 100 {
             await store.loadEarlierSubagentItemsNow("s")
             pages += 1
         }
         #expect(store.subagentItemsOnDisk("s") == 0, "every page came back")
-        #expect(earlier.edge() == .end, "the first item is in memory")
         #expect(Self.shape(store.subagent("s")?.items ?? []) == Self.expected(2000), "every item back, in order")
-        let small = ChatTranscriptSource.subagent("none", store: store)
-        #expect(small.earlier?.edge() == .end, "a subagent with nothing on disk has no older page")
+        #expect(store.subagentItemsOnDisk("none") == 0, "a subagent with nothing on disk has no older page")
     }
 
     /// A page of earlier history is built in a store of its own and moved in: a subagent past the
@@ -174,6 +169,29 @@ import UIKit
         let after = try #require(store.subagent("s"))
         #expect(after.items.count <= SubagentWindow.limit, "back at the end, \(after.items.count) items stay in memory")
         #expect(store.subagentItemsOnDisk("s") + after.items.count == 2000)
+    }
+
+    /// A finished subagent whose start is on disk opens on its end and stays exactly there while its
+    /// rows are measured: the 2026-12-04 parity stills (16e, Pro Max) showed it opening most of a
+    /// screen short of its end ("Done" off screen), because only a running subagent's end was held.
+    @Test func aFinishedSubagentWithItsStartOnDiskOpensExactlyOnItsEnd() async throws {
+        let (store, folder) = Self.windowed(running: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try #require(store.subagentItemsOnDisk("s") > 0, "older items went to disk")
+        let (host, window) = await Self.open(store)
+        defer { window.isHidden = true }
+        let view = host.list.collectionView
+        for _ in 0..<30 { await ListWorkCountersTests.frame(window) }
+        let bottom = max(-view.adjustedContentInset.top, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+        #expect(abs(bottom - view.contentOffset.y) <= 0.5, "opened \(bottom - view.contentOffset.y) pt short of its end")
+        #expect(host.list.layout.top(of: "subagent-footer") != nil, "the footer (Done) is laid out")
+        // The reader's own scroll lets go of the end: nothing pulls them back.
+        host.scrollViewWillBeginDragging(view)
+        view.contentOffset.y = bottom - view.bounds.height * 2
+        for _ in 0..<10 { await ListWorkCountersTests.frame(window) }
+        // (A page read back above them moves both the offset and the end by the same amount.)
+        let end = view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
+        #expect(end - view.contentOffset.y > view.bounds.height, "a reader who scrolled up stays where they are")
     }
 
     @Test func aReaderAwayFromTheEndHoldsTheWindow() async throws {

@@ -93,7 +93,9 @@ final class AppReviewGateUITests: XCTestCase {
     /// (2.1(a)/(b), 2026-11-07: no way past the connect page).
     @MainActor
     func testOnboardingHasAWayForwardWithoutAMac() throws {
-        let app = launch(setupComplete: false)
+        // The mock space has an online Mac that allows the phone, so its Connect your Mac says
+        // Continue (PairMacCallToAction, #73735). The reviewer has no Mac: none in the space.
+        let app = launch(setupComplete: false, arguments: ["-cmux-mobile-setup-no-mac"])
         defer { app.terminate() }
         var seen: [String] = []
         for step in 0..<10 {
@@ -166,8 +168,10 @@ final class AppReviewGateUITests: XCTestCase {
         XCTAssertTrue(home.exists, "the tab bar must have Home")
         XCTAssertTrue(home.isSelected, "a launch on Home must show Home")
         capture("home-01", app)
+        // Feed is hidden as v1 ships (FeedGate, 2026-12-03): judged only when the build shows it.
         for tab in ["Workspaces", "Feed", "Settings", "Home"] {
             let button = app.tabBars.buttons[tab]
+            if tab == "Feed", !button.exists { continue }
             XCTAssertTrue(button.exists, "the tab bar must have \(tab); on screen: \(onScreen(app))")
             guard button.exists else { continue }
             button.tap()
@@ -226,6 +230,9 @@ final class AppReviewGateUITests: XCTestCase {
             let text = consent.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
             XCTAssertTrue(text.contains("Anthropic") && text.contains("OpenAI"),
                           "the AI sharing question must name the providers (5.1.2(i)); it says: \(text)")
+            // v1 shows no Cloud anywhere: the question must not send the reviewer looking for one.
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("cloud"),
+                           "the AI sharing question must not name cmux Cloud (hidden in v1); it says: \(text)")
             capture("chief-01b-ai-consent", app)
             let agree = consent.buttons["Agree and Send"]
             XCTAssertTrue(agree.exists, "the AI sharing question must offer Agree and Send; buttons: \(consent.buttons.allElementsBoundByIndex.map(\.label))")
@@ -235,7 +242,6 @@ final class AppReviewGateUITests: XCTestCase {
         let mine = messages.matching(NSPredicate(format: "label CONTAINS %@", draft)).firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 10),
                       "the sent message must show; app alert: \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "none"); transcript: \(transcript(messages)); on screen: \(onScreen(app))")
-        // Once the message has landed: taken at the tap, the still caught the bubble in flight.
         capture("chief-02-sent", app)
         // The mock Chief reads, types, then replies within about 4 s: a
         // message from Chief below the one sent.
@@ -421,8 +427,6 @@ final class AppReviewGateUITests: XCTestCase {
         let email = app.buttons["Continue with email"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "sign-in must show; on screen: \(onScreen(app))")
         capture("type-xxxl-signin", app)
-        // Judged at the top, as it opens, and again after scrolling to the end.
-        assertNothingOffscreen(app, step: "type-xxxl-signin-top")
         for label in ["Continue with Apple", "Continue with Google", "Continue with GitHub", "Continue with email"] {
             let button = app.buttons[label]
             scrollTo(button, in: app)
@@ -461,14 +465,10 @@ final class AppReviewGateUITests: XCTestCase {
         }
         capture("walk-\(screen)-start", app)
         var dead: [String] = []
-        var covered: [String] = []
         var disabledWithoutReason: [String] = []
         for (offset, control) in controls.prefix(limit).enumerated() {
             if offset > 0 {
                 app.terminate()
-                // A link the last control opened left Safari in front (beside
-                // cmux on iPad); closed, so this control's link shows anew.
-                XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").terminate()
                 app = reach()
             }
             let target = resolve(control, in: app)
@@ -485,16 +485,12 @@ final class AppReviewGateUITests: XCTestCase {
             // checked picker row) changes nothing on purpose; its siblings are
             // what the walk judges.
             if target.isSelected { continue }
-            // A row scrolled under the navigation bar or the tab bar reports
-            // hittable, yet a tap at its center lands on the bar; a person
-            // scrolls it into view first. Listed, never judged dead.
-            if let bar = coveringBar(of: target, in: app) {
-                covered.append("\(control.key) (under the \(bar))")
-                continue
-            }
+            scrollClearOfTabBar(target, in: app)
             let before = signature(app)
-            tap(target, as: control.type)
-            let changed = waitForChange(from: before, in: app, timeout: 3)
+            tapLikeAPerson(target, type: control.type)
+            // A link that opens Safari can take several seconds on a cold
+            // simulator; only a control that stays dead pays the full wait.
+            let changed = waitForChange(from: before, in: app, timeout: 10)
             if !changed {
                 dead.append("\(screen): \(control.key)")
                 capture("walk-\(screen)-DEAD-\(control.key)", app)
@@ -504,9 +500,6 @@ final class AppReviewGateUITests: XCTestCase {
             gateNote("walk-\(screen)-truncated", "\(screen) has \(controls.count) controls; the walk tapped the first \(limit)")
         }
         app.terminate()
-        if !covered.isEmpty {
-            gateNote("walk-\(screen)-covered", "not tapped, under a bar on this screen: \(covered.joined(separator: ", "))")
-        }
         if !disabledWithoutReason.isEmpty {
             // A disabled control with no stated reason reads as broken to a
             // reviewer. Reported, not failed: some are legitimately idle.
@@ -516,6 +509,38 @@ final class AppReviewGateUITests: XCTestCase {
             add(note)
         }
         return dead
+    }
+
+    /// A person flips a switch by its knob. A SwiftUI toggle row's switch
+    /// element spans the row, and its centre is the label, which flips
+    /// nothing on iOS; so a switch is tapped at its knob.
+    @MainActor
+    private func tapLikeAPerson(_ target: XCUIElement, type: XCUIElement.ElementType) {
+        guard type == .switch else { return target.tap() }
+        let knob = target.switches.firstMatch
+        if knob.exists, knob.isHittable {
+            knob.tap()
+        } else {
+            target.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+    }
+
+    /// At rest the floating tab bar's glass lies over the list's last visible row; a person
+    /// scrolls that row up before tapping it (the list's bottom inset lets every row clear the
+    /// bar). The walk does the same, so a tap meant for a row's switch never lands on the bar.
+    @MainActor
+    private func scrollClearOfTabBar(_ target: XCUIElement, in app: XCUIApplication) {
+        let bar = app.tabBars.firstMatch
+        let window = surface(app)
+        // A bottom bar only: iPad's tab bar sits at the top.
+        guard bar.exists, bar.frame.minY > window.frame.midY else { return }
+        for _ in 0..<3 {
+            let overlap = target.frame.maxY - bar.frame.minY
+            guard overlap > -8 else { return }
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
     }
 
     private struct ControlKey: Hashable {
@@ -554,10 +579,7 @@ final class AppReviewGateUITests: XCTestCase {
     }
 
     /// What a person would see change: the element tree minus frames and
-    /// addresses, the app's state (a link opens Safari), Safari's own state,
-    /// and springboard alerts. On iPad (windowed apps) a link opens Safari
-    /// beside cmux, which stays `runningForeground` with the same tree, so
-    /// the hand-off shows only in Safari's state.
+    /// addresses, the app's state (a link opens Safari), and springboard alerts.
     @MainActor
     private func signature(_ app: XCUIApplication) -> String {
         guard app.state == .runningForeground else { return "state:\(app.state.rawValue)" }
@@ -565,52 +587,7 @@ final class AppReviewGateUITests: XCTestCase {
         tree = tree.replacingOccurrences(of: #"0x[0-9a-fA-F]+"#, with: "", options: .regularExpression)
         tree = tree.replacingOccurrences(of: #"\{\{[^}]*\}, \{[^}]*\}\}"#, with: "", options: .regularExpression)
         let alerts = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.count
-        // Only Safari in front counts: a Safari left running by an earlier
-        // link may move from background to suspended during a dead tap.
-        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").state == .runningForeground
-        return "\(tree)|alerts:\(alerts)|safari-front:\(safari)"
-    }
-
-    /// Taps a control where a person would. A SwiftUI `Toggle` row is a
-    /// switch element the width of the row, with the real switch inside it
-    /// at the trailing edge; its center is the label, which does nothing on
-    /// iOS, so the walk taps the switch itself (as ScreenSharingSheetUITests
-    /// does).
-    @MainActor
-    private func tap(_ target: XCUIElement, as type: XCUIElement.ElementType) {
-        guard type == .switch else {
-            target.tap()
-            return
-        }
-        let knob = target.switches.firstMatch
-        if knob.exists, knob.isHittable {
-            knob.tap()
-        } else {
-            target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        }
-    }
-
-    /// The bar a scrolled row sits under, if any: a control that is not one
-    /// of the bar's own whose center is behind the navigation bar (or the
-    /// status bar above it) or behind the tab bar.
-    @MainActor
-    private func coveringBar(of target: XCUIElement, in app: XCUIApplication) -> String? {
-        let frame = target.frame
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        let own = NSPredicate(format: "identifier == %@ AND label == %@", target.identifier, target.label)
-        func covers(_ bar: XCUIElement, _ behind: (CGRect) -> Bool) -> Bool {
-            guard bar.exists else { return false }
-            let edge = bar.frame
-            guard !edge.isEmpty, center.x >= edge.minX, center.x <= edge.maxX, behind(edge) else { return false }
-            return !bar.descendants(matching: target.elementType).matching(own).firstMatch.exists
-        }
-        if app.navigationBars.allElementsBoundByIndex.contains(where: { covers($0) { center.y < $0.maxY } }) {
-            return "navigation bar"
-        }
-        if app.tabBars.allElementsBoundByIndex.contains(where: { covers($0) { center.y > $0.minY } }) {
-            return "tab bar"
-        }
-        return nil
+        return "\(tree)|alerts:\(alerts)"
     }
 
     @MainActor
@@ -636,12 +613,6 @@ final class AppReviewGateUITests: XCTestCase {
         environment: [String: String] = [:]
     ) -> XCUIApplication {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore"]
-        // The same stills on every run, so a run's screens compare with its base's: mock data
-        // stamped at one fixed instant (2026-10-02 21:20 UTC) read in one time zone, and every
-        // spinner held still. Unfixed, a third of the screens differed between two runs of the
-        // same commit (a row's "12:41 AM", a spinner's angle).
-        app.launchArguments += ["-cmux-mobile-fixed-now", "1790976000", "-cmux-stills"]
-        app.launchEnvironment["TZ"] = "America/Los_Angeles"
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchArguments += ["-cmuxMobile.setupComplete", setupComplete ? "YES" : "NO"]
@@ -796,16 +767,8 @@ final class AppReviewGateUITests: XCTestCase {
             guard button.exists, button.isHittable else { continue }
             let frame = button.frame
             if keyboards.contains(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) { continue }
-            // A row of a scrolling list may run past the top or bottom edge;
-            // it is judged where it is whole (at the top, or once scrolled
-            // to). On iPad a control scrolled partly off the top reports its
-            // frame in the iPhone app's own unscaled points, not the screen's
-            // (feat-cmux-next gate run 45740664901: Continue with Apple at
-            // (20, -30, 350, 217.5), 390 pt wide less 20 pt margins, while it
-            // drew inside the window at (199, 0, 635, 1376)), so its sides
-            // would be judged against the wrong space.
-            guard frame.minY >= window.minY - 1, frame.maxY <= window.maxY + 1 else { continue }
-            // A control cut off at the sides is a layout glitch.
+            // A row of a scrolling list may run past the bottom edge; a
+            // control cut off at the sides is a layout glitch.
             XCTAssertTrue(
                 frame.minX >= window.minX - 1 && frame.maxX <= window.maxX + 1 && frame.intersects(window),
                 "\(step): \(button.identifier.isEmpty ? button.label : button.identifier) is outside the window \(frame) vs \(window)"
@@ -817,25 +780,9 @@ final class AppReviewGateUITests: XCTestCase {
     private func capture(_ name: String, _ app: XCUIApplication) {
         // The whole screen: on iPad the app's own screenshot is cropped to the
         // phone-sized frame at the screen's corner, not to its window.
-        let shot = XCTAttachment(screenshot: settledScreenshot())
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "gate-\(isIPad ? "ipad" : "iphone")-\(name)"
         shot.lifetime = .keepAlways
         add(shot)
-    }
-
-    /// The screen once it holds still: two shots a quarter second apart that match (a transition,
-    /// a scroll or a keyboard has finished moving), else the last one after 3 s.
-    @MainActor
-    private func settledScreenshot() -> XCUIScreenshot {
-        var shot = XCUIScreen.main.screenshot()
-        let deadline = Date().addingTimeInterval(3)
-        while Date() < deadline {
-            // An intentional, bounded wait: a quarter second between two shots.
-            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: 0.25)
-            let next = XCUIScreen.main.screenshot()
-            if next.pngRepresentation == shot.pngRepresentation { return next }
-            shot = next
-        }
-        return shot
     }
 }

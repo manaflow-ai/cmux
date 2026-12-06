@@ -1685,7 +1685,7 @@ export default agentPaneEntry({
       },
     },
     "attachment-inline-caret": {
-      note: 'Leo: "How many motherfucking times have I said, like the macOS fucking iMessage app?" A screenshot is pasted between words at the caret. Backspace removes the atom in one press; undo restores it. The strip remains available in Settings.',
+      note: 'Leo: "How many times have I said, like the macOS iMessage app?" A screenshot is pasted between words at the caret. Backspace removes the atom in one press; undo restores it. The strip remains available in Settings.',
       snapshot: chat(finished),
       ready: { draft: "Compare this with the previous result." },
       play: pasteComparison,
@@ -1775,7 +1775,7 @@ export default agentPaneEntry({
       },
     },
     "attachment-inline-image-and-file": {
-      note: 'Leo: "How many motherfucking times have I said, like the macOS fucking iMessage app?" A screenshot pasted after "Compare this" and a notes file pasted after "the notes in" sit in the text where they were pasted, as iMessage places them. With the strip view, both sit above the text.',
+      note: 'Leo: "How many times have I said, like the macOS iMessage app?" A screenshot pasted after "Compare this" and a notes file pasted after "the notes in" sit in the text where they were pasted, as iMessage places them. With the strip view, both sit above the text.',
       snapshot: chat(finished),
       ready: { draft: "Compare this with the notes in and summarize." },
       play: async (ctx) => {
@@ -2527,7 +2527,7 @@ export default agentPaneEntry({
             throw new Error(`the + menu lost ${id}`);
       },
     },
-    // Leo, 2026-10-31: "our + button is ass" / "inside chat and in the composer it's ass". The chat
+    // Leo, 2026-10-31: "our + button is bad" / "inside chat and in the composer it's bad". The chat
     // advertises 30 skills (synthetic names), Plan and Goal: + lists attach, then Plan, Goal, @, then one
     // Commands and skills… row, then the searches, each row one line, in a bounded panel; no skill is
     // a row (recent ones: gallery agent-pane.composer-plus).

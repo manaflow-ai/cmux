@@ -125,6 +125,9 @@ class WebOverlayExitWatchTests(unittest.TestCase):
         self.start()
         os.kill(int((self.tmp / "child.pid").read_text()), signal.SIGKILL)  # the server crashes
         self.assertTrue(self.wait_for(lambda: "server" not in json.loads(self.web_dev.read_text())))
+        # watch_exit clears web-dev.json's server, then writes the note: wait for it as for the clear (on base 0774d850
+        # this read came first in 2 of 6 Linux runs).
+        self.assertTrue(self.wait_for(lambda: (self.state / "dev-server.exit").exists()))
         note = (self.state / "dev-server.exit").read_text()
         self.assertIn(f"it served port {self.port}", note)
         self.assertFalse((self.state / "dev-server.pid").exists())

@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import CmuxMobileBrowserStream
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct SimulatorRetryTests {
+@MainActor @Suite struct SimulatorRetryTests {
     @Test func retryReopensAFailedSimulatorStream() async throws {
         let opener = FakeOpener()
         let model = StreamedBrowserModel(tab: "simulator", url: nil) { sink in

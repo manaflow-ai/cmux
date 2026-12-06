@@ -8,7 +8,13 @@
 //! `viewer_backlog_bytes` and `snapshot-request` reach the viewer as a
 //! new READY snapshot; the viewer is never disconnected for being slow. Two
 //! seconds after output goes idle the viewer gets `digest {generation, offset,
-//! version, sha256}` of the host's READY encoding.
+//! version, sha256, screen}`: `sha256` of the host's READY encoding, and
+//! `screen {version, alt, cols, rows, cursor: [x, y], row_hashes}`, the
+//! policy-free screen digest of the same terminal state (libghostty-vt
+//! `ghostty_terminal_screen_digest`; one 16-hex-digit hash per active row),
+//! which a mirror compares with its own screen (`ghostty_surface_screen_digest`)
+//! to notice drift and send `snapshot-request` with reason `digest_mismatch`.
+//! A viewer that does not know `screen` ignores it.
 //!
 //! Capability `terminal-snapshot-history-v1`: every READY is followed by
 //! `snapshot {phase: "history", generation, offset, version, compression:
@@ -444,13 +450,35 @@ fn deflate(raw: &[u8]) -> std::io::Result<Vec<u8>> {
 
 fn digest_json(surface: SurfaceId, digest: &TerminalSnapshotDigest) -> Value {
     let sha256 = hex(&digest.sha256);
-    json!({
+    let mut value = json!({
         "event": "digest",
         "surface": surface,
         "generation": digest.generation,
         "offset": digest.offset,
         "version": digest.version,
         "sha256": sha256,
+    });
+    if let (Some(screen), Some(object)) = (&digest.screen, value.as_object_mut()) {
+        object.insert("screen".to_owned(), screen_digest_json(screen));
+    }
+    value
+}
+
+/// `screen` of the idle digest: libghostty-vt's policy-free screen digest
+/// (`ghostty_terminal_screen_digest`), each row hash as 16 lowercase hex
+/// digits (a JSON number cannot hold every u64).
+fn screen_digest_json(screen: &ghostty_vt::ScreenDigest) -> Value {
+    json!({
+        "version": screen.version,
+        "alt": screen.alternate,
+        "cols": screen.cols,
+        "rows": screen.rows,
+        "cursor": [screen.cursor_x, screen.cursor_y],
+        "row_hashes": screen
+            .row_hashes
+            .iter()
+            .map(|hash| format!("{hash:016x}"))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -933,3 +961,7 @@ mod tests;
 #[cfg(all(test, unix))]
 #[path = "terminal_snapshot_socket_tests.rs"]
 mod socket_tests;
+
+#[cfg(all(test, unix))]
+#[path = "terminal_snapshot_screen_digest_tests.rs"]
+mod screen_digest_tests;

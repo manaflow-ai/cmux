@@ -1,6 +1,5 @@
 /* The live preview card of computer use (ComputerUsePreviewCard.tsx): at the chat's top right, under
-   the header, beside the column: while it shows, the column's end keeps its room (--cv-inset-end
-   below), so no message runs under it. The card is the app's window alone (the Codex app's preview):
+   the header, floating over the chat: it never moves or narrows the column. The card is the app's window alone (the Codex app's preview):
    no glass, no edge, no inset. The frame keeps its own rounded corners (a window capture with
    transparent corners) and floats on a soft shadow that follows them. No app name shows (the card's
    label has it). A small dark round close button sits on the window's top left corner; done, the
@@ -14,16 +13,6 @@
    (computerUsePreview.ts COMPUTER_USE_PREVIEW_WIDTH; one chat a page, so vw is the pane's width). */
 :root {
   --cu-preview-small: clamp(180px, 28vw, 320px);
-}
-/* The column's end while the card shows beside it (App.tsx sets data-cu-preview on .acpmux-main, only
-   in a pane wide enough and with Session Info closed): the card's width, 12px from the edge and a 12px
-   gap, or the column's own inset when that is wider. The transcript's rows, the composer and the dock's
-   bands read it; model.ts transcriptColumn mirrors it (computerUsePreviewReserve). */
-.acpmux-main[data-cu-preview] {
-  --cv-inset-end: max(var(--cv-inset), calc(var(--cu-preview-small) + 24px));
-}
-.acpmux-main[data-cu-preview] .acpmux-composer {
-  padding-right: var(--cv-inset-end);
 }
 .acpmux-cu-preview {
   /* The window's shadow: the shared elevation steps, as drop shadows so they follow the frame's own
@@ -66,9 +55,8 @@
 }
 /* With Session Info open (either place), directly under its card: the layout's 8px gap, right-aligned
    with it (the Codex app's preview under its summary panel). Session Info publishes the place on the
-   shell (session-info/underSessionInfo.ts, once per resize of the panel). Floating, the column keeps its
-   room (data-cu-preview stays), so opening or closing the panel never reflows the chat; Push always's
-   column keeps the chat clear of both instead. Closed, the card is back at the top right. */
+   shell (session-info/underSessionInfo.ts, once per resize of the panel). Closed, the card is back at
+   the top right. */
 .acpmux-shell[data-session-info-chat-placement] .acpmux-cu-preview {
   top: var(--acpmux-session-info-under-top, calc(var(--acpmux-header-height, 44px) + 8px));
   right: var(--acpmux-session-info-under-right, 12px);

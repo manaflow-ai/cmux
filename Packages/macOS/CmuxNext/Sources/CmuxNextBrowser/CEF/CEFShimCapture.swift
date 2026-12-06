@@ -21,6 +21,9 @@ nonisolated struct CEFShimCapture {
     let allow: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
     /// Ends a tab's captures: for the Stop control still to come (no caller yet; design note §9).
     let stop: (@convention(c) (Int32) -> Void)?
+    /// Before CefInitialize: pages' location comes from the helper's worker (`CEFShim/src/shim_location.mm`). 1 when
+    /// it will.
+    let useHelperLocation: (@convention(c) () -> Int32)?
 
     init(_ r: CEFShimLibrary.Resolver) {
         supported = r.optional("cmux_shim_capture_supported")
@@ -29,6 +32,7 @@ nonisolated struct CEFShimCapture {
         ask = r.optional("cmux_shim_capture_ask")
         allow = r.optional("cmux_shim_display_capture_allow")
         stop = r.optional("cmux_shim_browser_stop_capture")
+        useHelperLocation = r.optional("cmux_shim_capture_use_helper_location")
     }
 
     /// Whether pages' screen shares can go to the helper with this shim and engine.

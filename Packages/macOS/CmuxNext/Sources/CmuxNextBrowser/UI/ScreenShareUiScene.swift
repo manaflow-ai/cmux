@@ -2,9 +2,10 @@
 public import AppKit
 import CmuxNextDesign
 
-/// DEBUG ONLY: the UI shell's screen-share scenes (Prototypes/UiLayerHost `cmux-ui-browser --shoot DIR --scene
-/// screen-share-picker,screen-share-grant`): every state of the screen-share picker and of the Screen Sharing
-/// helper's grant notice in the real prompt bar (``PromptBarView``), one window per state, captioned.
+/// DEBUG ONLY: the UI shell's Screen Sharing helper scenes (Prototypes/UiLayerHost `cmux-ui-browser --shoot DIR --scene
+/// screen-share-picker,screen-share-grant,page-location`): every state of the screen-share picker, of the helper's
+/// grant notice, and of a page's location read by the helper, in the real prompt bar (``PromptBarView``), one window
+/// per state, captioned.
 @MainActor
 public struct ScreenShareUiScene {
     public init() {}
@@ -12,12 +13,13 @@ public struct ScreenShareUiScene {
     static let helper = "cmux NIGHTLY Helper"
     static let origin = "meet.example.com"
 
-    /// Opens the scene `name`'s windows (`screen-share-picker`, `screen-share-grant`) and returns what the caller
-    /// keeps alive for the shot.
+    /// Opens the scene `name`'s windows (`screen-share-picker`, `screen-share-grant`, `page-location`) and returns
+    /// what the caller keeps alive for the shot.
     public static func show(_ name: String) -> [AnyObject] {
         switch name {
         case "screen-share-picker": picker()
         case "screen-share-grant": grant()
+        case "page-location": location()
         default: []
         }
     }
@@ -44,6 +46,18 @@ public struct ScreenShareUiScene {
         ]
     }
 
+    /// A page's location: cmux's question (unchanged), then each notice the helper's worker can lead to.
+    private static func location() -> [AnyObject] {
+        [
+            open("The page asks", .permission(.location), origin: mapsOrigin),
+            open("Location Services off for the helper", .helperLocationOff(helper: helper, reason: .denied), origin: mapsOrigin),
+            open("Location Services off on this Mac", .helperLocationOff(helper: helper, reason: .servicesOff), origin: mapsOrigin),
+            open("The helper did not start", .helperLocationOff(helper: helper, reason: .notRunning), origin: mapsOrigin),
+        ]
+    }
+
+    static let mapsOrigin = "maps.example.com"
+
     /// Two displays, then windows of other apps, as the worker lists them.
     private static let sources: [BrowserCaptureSource] = {
         var list = [
@@ -59,7 +73,7 @@ public struct ScreenShareUiScene {
         return list
     }()
 
-    private static func open(_ caption: String, _ kind: BrowserPromptKind) -> NSWindow {
+    private static func open(_ caption: String, _ kind: BrowserPromptKind, origin: String = ScreenShareUiScene.origin) -> NSWindow {
         let content = SceneBackdrop()
         let label = content.caption
         label.stringValue = caption
@@ -80,7 +94,7 @@ public struct ScreenShareUiScene {
             bar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -inset),
         ])
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "Screen share: \(caption)"
+        window.title = "\(origin == mapsOrigin ? "Location" : "Screen share"): \(caption)"
         window.isReleasedWhenClosed = false
         window.contentView = content
         content.layoutSubtreeIfNeeded()

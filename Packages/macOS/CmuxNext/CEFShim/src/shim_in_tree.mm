@@ -22,4 +22,10 @@ int cmux_shim_browser_in_tree_widget_drawing(int browser_id) {
   return fork_api().browser_in_tree_widget_drawing(browser_id);
 }
 
+// Fork API 40: the page's frame at its new size starts now; it never waits (1 began, 0 declined, -1 none).
+int cmux_shim_browser_in_tree_draw_now(int browser_id) {
+  if (!fork_api().browser_in_tree_draw_now) return -1;
+  return fork_api().browser_in_tree_draw_now(browser_id);
+}
+
 }  // extern "C"

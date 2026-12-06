@@ -51,6 +51,9 @@ mod browser;
 // `__browser-capture`: web pages' screen capture in cmux, under the Screen Sharing helper's grant.
 #[cfg(all(target_os = "macos", feature = "browser-capture"))]
 pub mod browser_capture;
+// Location for web pages in cmux, in the same worker, under the helper's Location Services grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+mod browser_location;
 #[cfg(target_os = "linux")]
 mod capture;
 mod capture_backend;

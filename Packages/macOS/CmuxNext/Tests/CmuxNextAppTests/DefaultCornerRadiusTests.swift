@@ -44,12 +44,10 @@ import Testing
         let corner = (Self.omnibarRadius * CGFloat(density.scaleFactor) * 2).rounded() / 2
         #expect(Metrics.cornerRadius == corner, "\(density): the default radius is \(Metrics.cornerRadius) pt")
         // Lawrence 2026-11-11, "same roundness as chrome": the bar takes the tab's radius, or at a browser density Helium's
-        // 8 on 28 on its own bar, the same roundness at every density (Lucas 2026-11-14). Default's bar is Chrome 156's
-        // pill (Chrome parity program 2026-12-02).
-        let bar: CGFloat = density == .cozy ? 17 : corner
-        #expect(OmnibarStyle.barCornerRadius == bar,
-                "\(density): the omnibar is \(OmnibarStyle.barCornerRadius) pt, want \(bar) pt")
-        #expect(OmnibarGlassLook.standard.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight) == bar)
+        // 8 on 28 on its own bar, the same roundness at every density (Lucas 2026-11-14).
+        #expect(OmnibarStyle.barCornerRadius == corner,
+                "\(density): the omnibar is \(OmnibarStyle.barCornerRadius) pt, want \(corner) pt")
+        #expect(OmnibarGlassLook.standard.resolvedCornerRadius(barHeight: OmnibarStyle.barHeight) == corner)
     }
 
     /// A set radius moves the omnibar with it.

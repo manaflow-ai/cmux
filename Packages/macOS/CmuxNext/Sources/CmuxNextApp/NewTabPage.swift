@@ -240,9 +240,9 @@ extension PaneController {
         NewTabPage.open(in: self, seed: seed, reusingShown: reusingShown, then: then)
     }
 
-    /// Focus Location Bar: a browser tab's address bar; on a New Tab page its own (React) field; in a
-    /// chat dock beside a browser that browser's address bar; in an agent chat its composer; anywhere else a new New Tab page, whose field takes the keyboard
-    /// (cx-e2aa; Lawrence 2026-10-10: the New Tab page is React only, no native omnibar row). ⌃L
+    /// Focus Location Bar: a browser tab's address bar; on a New Tab page the browser's omnibar row over it
+    /// (`NewTabOmnibarRow`); in a chat dock beside a browser that browser's address bar; in an agent chat its composer;
+    /// anywhere else a new New Tab page, whose field takes the keyboard (cx-e2aa). ⌃L
     /// stays the terminal's (clear screen).
     func focusLocation(_ invocation: ActionInvocation) {
         if case .browser = currentContent {

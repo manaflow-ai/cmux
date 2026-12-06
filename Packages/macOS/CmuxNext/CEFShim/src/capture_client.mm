@@ -263,6 +263,29 @@ bool Client::Stop(uint64_t id) {
   return Send("{\"stop\":{\"id\":" + std::to_string(id) + "}}");
 }
 
+bool Client::OpenLocation(uint64_t id, const Consent& consent) {
+  return Send("{\"location_open\":{\"id\":" + std::to_string(id) + ",\"grant\":" + JsonString(consent.grant) +
+              ",\"browser\":" + std::to_string(consent.browser) + ",\"origin\":" + JsonString(consent.origin) +
+              ",\"not_after_ms\":" + std::to_string(consent.not_after_ms) + ",\"token\":" +
+              JsonString(consent.token) + "}}");
+}
+
+bool Client::CloseLocation(const std::string& origin) {
+  return Send("{\"location_close\":{\"origin\":" + JsonString(origin) + "}}");
+}
+
+bool Client::WatchLocation(bool high_accuracy) {
+  return Send(std::string("{\"location_watch\":{\"high_accuracy\":") + (high_accuracy ? "true" : "false") + "}}");
+}
+
+bool Client::UnwatchLocation() {
+  return Send("{\"location_unwatch\":{}}");
+}
+
+bool Client::RequestLocationPermission() {
+  return Send("{\"request_permission\":{\"kind\":\"location\"}}");
+}
+
 void Client::ReadLines() {
   std::string pending;
   char chunk[4096];

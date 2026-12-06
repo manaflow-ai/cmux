@@ -36,8 +36,9 @@ public enum ChiefAIConsent {
     /// Tests: forget this process's answer, so UserDefaults decides again.
     static func forgetAnswerForTesting() { answered = nil }
 
-    /// The providers named to the person. cmux Cloud runs Chief and its agents on
-    /// Anthropic's Claude and OpenAI's models; the privacy policy lists AI model providers.
+    /// The providers named to the person: Chief and its agents run on Anthropic's Claude and
+    /// OpenAI's models (on the person's Mac; v1 shows no Cloud); the privacy policy lists AI
+    /// model providers.
     static var providers: String {
         String(localized: "mobile.chief.aiConsent.providers", defaultValue: "Anthropic (Claude) and OpenAI", bundle: .module)
     }
@@ -48,7 +49,7 @@ public enum ChiefAIConsent {
 
     static var message: String {
         let format = String(localized: "mobile.chief.aiConsent.message",
-                            defaultValue: "To answer, Chief sends what you write, attach or say to the third-party AI models that run it and your agents, from cmux Cloud or your Mac: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
+                            defaultValue: "To answer, Chief sends what you write, attach or say to the third-party AI models that run it and your agents: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info.",
                             bundle: .module)
         return String(format: format, providers)
     }

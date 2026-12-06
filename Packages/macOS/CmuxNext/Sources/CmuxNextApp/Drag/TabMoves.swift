@@ -1,3 +1,4 @@
+import CmuxNextAgentLanes
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -34,7 +35,8 @@ enum TabMoves {
         // The tab shows in its new pane in this turn (the intent), and a pane it empties leaves in it. Marked first (where the tab is).
         // A cross-pane move the daemon refuses answers `moved: false` (Home's pinned tab), not an error: it fails as one, the pane shows again.
         let leave = depart(tab, into: pane, from: source, services: services), send = daemon.intendNow("move-tab", .moveTab(surface: surface, toPane: target, index: index), transaction: transaction) { connection -> Void in
-            if try await connection.moveTab(surface, to: target, index: wire, transaction: echoes ? transaction : nil).moved == false, crosses { throw DaemonError.command(cmd: "move-tab", message: "not moved", code: nil) }
+            let daemonPane = try await daemon.store.daemonTarget(target)
+            if try await connection.moveTab(surface, to: daemonPane, index: wire, transaction: echoes ? transaction : nil).moved == false, crosses { throw DaemonError.command(cmd: "move-tab", message: "not moved", code: nil) }
         }, completion = leave(true, completion)
         services.registry.track(Task {
             let ok = await send() != nil
@@ -296,7 +298,10 @@ enum TabMoves {
         }
         let offTheRecord = tab.kind == .browser && (incognito ?? (services.cache.browserTabs.isIncognitoTab(tab.id) == true))
         let pageTitle = tab.kind == .browser && !offTheRecord ? services.cache.existingBrowser(tab.id)?.tab.state.title : nil
-        return NewWorkspaceName.Tab(kind: kind, userName: tab.name, title: tab.titleText, pageTitle: pageTitle,
+        // A terminal that reads as its chat (a hand-off's, `TerminalChatTabs.faces`) names its workspace as that chat does: one conversation, one name.
+        let kept = tab.kind != .pty ? nil : services.agentTabs.terminalChat.face(of: tab, machine: services.agentTabs.daemonListing(tab)?.machineID)
+        let title = kept.map { TerminalChatTabs.title(of: $0, lane: $0.run.flatMap { services.agentLanes.lane($0) }) } ?? tab.titleText
+        return NewWorkspaceName.Tab(kind: kind, userName: tab.name, title: title, pageTitle: pageTitle,
                                     url: tab.url, cwd: tab.cwd)
     }
 

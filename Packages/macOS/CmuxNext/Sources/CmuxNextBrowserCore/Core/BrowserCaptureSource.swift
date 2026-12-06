@@ -40,3 +40,19 @@ public nonisolated enum BrowserHelperGrantStage: Hashable, Sendable {
     /// The helper did not start or did not answer: the page's request was refused (answered `.accept`, OK).
     case notRunning
 }
+
+/// Why a page cmux allowed gets no location from the Screen Sharing helper, as the prompt bar tells it
+/// (`BrowserPromptKind.helperLocationOff`; plans/cmux-next/browser-permissions-shared-helper.md §7.2).
+public nonisolated enum BrowserHelperLocationOff: Hashable, Sendable {
+    /// macOS keeps Location Services off for the helper (the person said no, or turned it off).
+    case denied
+    /// Location Services are off for the whole Mac.
+    case servicesOff
+    /// The helper did not start or did not answer.
+    case notRunning
+
+    /// System Settings' Location Services list, where the person turns the helper (or the service) on.
+    public var settingsURL: URL? {
+        self == .notRunning ? nil : URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+    }
+}

@@ -56,10 +56,6 @@ impl Hub {
             // changed/removed profiles (`model_lists`): their ACP list, read under another
             // profile, is dropped, and their live list turns stale until its probe answers.
             // Listeners, peers, store and policy stay put.
-            self.known_efforts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|name, _| current.harnesses.get(name) == next.harnesses.get(name));
             for name in current.harnesses.keys() {
                 if current.harnesses.get(name) != next.harnesses.get(name) {
                     self.model_lists.profile_changed(name);

@@ -27,7 +27,7 @@ import {
   belowCheckout,
 } from "./projectRepos";
 import { SourcePicker, type SourcePickerOptions } from "./SourcePicker";
-import { matchesSourceQuery } from "./sourcePickerModel";
+import { matchesSourceQuery, menuCloudFolders } from "./sourcePickerModel";
 
 const NO_FOLDERS: FolderChoice[] = [];
 const NO_REPOS: readonly AddedRepo[] = [];
@@ -229,7 +229,7 @@ export function FolderPopover({
   const cloudRows = useMemo(
     () =>
       new Map(
-        (cloudFolders ?? [])
+        menuCloudFolders(cloudFolders ?? [])
           .filter((folder) => matchesSourceQuery(`${folder.label} ${folder.id} ${folder.machine}`, typed))
           .map((folder) => [`\u0000cloud:${JSON.stringify([folder.peer, folder.id])}`, folder]),
       ),

@@ -111,7 +111,11 @@ in it. So:
    `anchor apple generic and certificate leaf[subject.OU] = <its own team>` with a `com.cmuxterm.app*`
    identifier (the rule `cmux-rd-host/src/webrtc_child.rs` applies to its child); an ad hoc DEV helper accepts
    only its spawning cmux process, by pid and start time from the inherited channel's audit token matched
-   against its parent, and refuses any other process, including one the descriptor leaked to. In a cmux Remote build the same channel goes through cmux Remote's app socket,
+   against its parent. That token names the last process to use the app's end, not the pair's maker: the worker
+   reads it again before each line and ends when another process used that end last, but that catches a leaked
+   descriptor only while the app has not used its end since. What keeps other processes off the channel is that the
+   app's end is close-on-exec and never handed on, and a `start` still needs the consent key. In a cmux Remote build
+   the same channel goes through cmux Remote's app socket,
    which admits only the verified app by audit token plus the per-launch secret (docs/cmux-remote.md, IPC).
 3. **A consent token per capture.** Each start carries a token minted by cmux's own prompt answer for that page
    and origin (section 6). The worker refuses a start without a valid, unused, unexpired token of the same kind.
@@ -172,8 +176,11 @@ spawns the worker (`SignedHelperLaunch`, the same staging and disclaim) and hand
   start names its own grant. Camera and microphone: the fork passes the requesting frame's browser id at device
   start (the audio broker has `render_process_id()`/`render_frame_id()`, `content/browser/media/audio_input_stream_broker.cc:124-131`;
   the video path resolves the session's requester), and the start consumes that browser's unused token of the
-  kind. Location: Chromium's system source is process wide, so the worker watches while at least one tab holds a
-  live location grant; the shim tracks them and stops the worker when the last one goes.
+  kind. Location: Chromium's system source is process wide, so the worker watches while at least one site holds a
+  live location grant. The grant is Chrome's one-time grant for the origin, which serves every tab showing it until
+  the last one closes or navigates away, so the token opens the site's session and the shim closes it with that
+  last tab (`CEFShim/src/location_sessions.h`); a grant whose site lost its session (refused, no worker, the worker
+  ended) is taken back, so the page asks again.
 - **Every capture passes cmux's decision.** Chromium would otherwise remember an Allow and start the next capture
   without asking cmux. The fork maps cmux's Allow for camera, microphone and location to Chrome's one-time grant
   (`delegate_->AcceptThisTime`, `libcef/browser/permission_prompt.cc:145-150`, behind switch
@@ -274,8 +281,17 @@ new UI, and a new indicator design gets two variants for review before it ships.
   this design ships with the next fork engine and app build. It adds to the helper: the Info.plist usage strings
   (camera, microphone, location, screen capture) and the hardened runtime entitlements
   `com.apple.security.device.camera`, `com.apple.security.device.audio-input` and
-  `com.apple.security.personal-information.location` (`bundle-screen-sharing-helper.sh`, `sign-cmux-bundle.sh`
-  step 2b), and the notices entry stays `rust-cmux-cli`.
+  `com.apple.security.personal-information.location`, and the notices entry stays `rust-cmux-cli`.
+  - Slice 2 (location) adds the location usage strings to every helper (`bundle-screen-sharing-helper.sh`: English in
+    its Info.plist, every other language from `Resources/ScreenSharingHelper/InfoPlist.xcstrings` in
+    `<lang>.lproj/InfoPlist.strings`) and `scripts/cmux-next/screen-sharing-helper.entitlements` (location only),
+    which a build signed with a real identity applies with the hardened runtime. Camera and microphone join both in
+    slice 3.
+  - The PR that moves the engine pin to API 42 also has release signing apply that file: `sign-cmux-bundle.sh` step 2,
+    the Linux release signer (`scripts/ci/release-signer/sign-app.sh`, the helper's executable in `ent`), and the
+    team-signed helper `cmux app try` swaps in (`cmux-tui-team-signed.yml`, `screen_sharing_helper_release.py`). Until
+    then a shipped helper never runs CoreLocation (it has no `browser-capture`), so it needs no entitlement, and
+    release signing stays as it is.
 - **A build with no helper** (a local build with no cached helper binary) or **a fork below API 42** keeps today's
   path: capture in cmux, `BrowserSystemCaptureGate`, cmux's own grants and its restart text.
 - **The helper's `browser-capture` feature is turned on with the engine.** Slice 1 lands the worker, the shim and

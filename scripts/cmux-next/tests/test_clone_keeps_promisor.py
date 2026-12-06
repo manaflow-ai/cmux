@@ -92,7 +92,7 @@ class CloneKeepsPromisorTests(unittest.TestCase):
 
     def test_a_bare_shared_mirror_adds_a_worktree(self):
         mirror = self.tmp / "mirror.git"
-        self.git("clone", "-q", "--bare", "--shared", str(self.step), str(mirror))
+        git_fixture_env.clone_repo(self.step, mirror, "--bare", "--shared", env=self.env)
         self.keep(self.step, mirror)
         self.git("-C", str(mirror), "worktree", "add", "-q", "--detach", str(self.tmp / "arm"), "HEAD")
         self.assertEqual((self.tmp / "arm/design/shot1.png").read_text(), "pixels 1\n")

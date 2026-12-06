@@ -692,3 +692,27 @@ fn update_handoff_a_swapped_daemon_follows_the_relaunched_app() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// `supervisor.ownerApp` names the app launch the daemon follows (`ACPMUX_OWNER_APP_PID`), and is
+/// null for a daemon no app started. Another launch of the same app reads it to leave a newer
+/// launch's daemon alone (`AcpmuxPersonKey.swift`): two DEV launches that each handed the other's
+/// daemon off restarted it 267 times in 7 minutes (2026-12-01, try5).
+#[test]
+fn the_status_names_the_app_launch_the_daemon_follows() {
+    let dir = scratch("ownerapp");
+    let _shutdown = Shutdown(&dir);
+    let mut app = fake_app(None);
+    let pid = app.id().to_string();
+    let daemon = spawn_daemon(daemon_env::bin(), &dir, &[("ACPMUX_OWNER_APP_PID", pid.as_str())]);
+    daemon.ready(Duration::from_secs(60));
+    let owner = status(&dir).expect("the daemon answers")["supervisor"]["ownerApp"].clone();
+    end_child(&mut app);
+    assert_eq!(owner, json!({"pid": app.id(), "gone": false}), "the owner app is named");
+
+    let other = scratch("noowner");
+    let _other = Shutdown(&other);
+    let alone = spawn_daemon(daemon_env::bin(), &other, &[]);
+    alone.ready(Duration::from_secs(60));
+    let none = status(&other).expect("the daemon answers")["supervisor"].clone();
+    assert!(none["ownerApp"].is_null(), "a daemon no app started names none: {none}");
+}

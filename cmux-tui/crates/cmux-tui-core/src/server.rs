@@ -44,8 +44,6 @@ use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]
-use sha2::Digest;
-#[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
 
@@ -3146,7 +3144,7 @@ use resource_clients::{
     resource_session_id, resource_session_snapshot, resource_terminal_surface,
     resource_terminal_viewer_release, resource_terminal_viewer_resize,
 };
-mod resource_attach;
+pub(crate) mod resource_attach;
 #[cfg(test)]
 use resource_attach::browser_resource_frame;
 use resource_attach::{
@@ -3293,6 +3291,10 @@ mod agent_session_attach_tests;
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_start_phone_tests.rs"]
 mod agent_session_start_phone_tests;
+
+#[cfg(all(test, unix))]
+#[path = "server/agent_session_start_app_tab_tests.rs"]
+mod agent_session_start_app_tab_tests;
 
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_credentials_tests.rs"]

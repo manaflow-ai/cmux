@@ -17,8 +17,11 @@ import Foundation
         let window = services.windows.active, name = { (level: MemoryPressureLevel?) -> JSONValue in level.map { .string($0.rawValue) } ?? .null }, count = { (value: Int) in JSONValue.number(Double(value)) }
         return .value(.object(["pressure": name(services.cache.hibernation?.pressure), "level": name(services.memoryPressure.level), "injected": name(override.injected), "reads": count(override.reads),
             "reporter_levels_sampled": services.memoryPressureReporter.map { count($0.levelsSampled) } ?? .null, "new_tab_spares": count(services.newTabSpares.spares.count), "webkit_spare": .string(services.cache.webKit.spareTab.state),
-            "cef_spare_page": .string(services.cache.cef.sparePageState), "page_host_hosts": count(services.pageHostPool.hostCount), "cmd_n_reserved": window.map { JSONValue.bool($0.reservedContent.ready != nil) } ?? .null,
+            "page_host_hosts": count(services.pageHostPool.hostCount), "cmd_n_reserved": window.map { JSONValue.bool($0.reservedContent.ready != nil) } ?? .null,
             "prewarm_mounts": count(WorkspacePrewarmBudget(pressure: services.memoryPressure.level ?? .normal, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory).mounts), "workspace_hibernation": name(services.workspaceHibernation.pressure)]))
+    }, .mainActor("debug.workspace_prewarm") { [weak services] _ in // what each window's warm-up holds and why (workspace-prewarm-DESIGN.md)
+        .value(.object(["windows": .array(services?.windows.controllers.map { $0.prewarm.report(window: $0.state.id, shown: $0.state.workspaceID) } ?? []),
+                        "attached_ahead": .array(services?.cache.attachAhead.keys.map { .string($0) } ?? [])]))
     }] }
 }
 #endif

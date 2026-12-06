@@ -73,7 +73,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: refs/heads/feat-cmux-next
+          # The dispatched commit: the daily run is dispatched on feat-cmux-next, so this is its tip; a
+          # run dispatched on a lane branch measures that branch. Pinned to feat-cmux-next, run
+          # 47182594794 (dispatched on #73813's head fd489ccd) measured feat-cmux-next's cff3b798 instead.
+          ref: ${{ github.sha }}
           fetch-depth: 1
           submodules: false
           # A thin client on the gateway runner (glaeda GATEWAY_JOBS): only the summary script it runs
@@ -369,7 +372,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.kept.outputs.artifacts == '0'
         with:
-          ref: refs/heads/feat-cmux-next
+          ref: ${{ github.sha }}
           fetch-depth: 1
           submodules: false
           filter: blob:none

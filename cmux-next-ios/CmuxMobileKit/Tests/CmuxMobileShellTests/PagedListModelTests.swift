@@ -221,7 +221,7 @@ struct PagedListModelGuardTests {
         #expect(model.valuesInMemory <= 200)
     }
 
-    // PagedListSection lives in PagedListController.swift, which builds for iOS only.
+    // Sections (`PagedListSection`) come with the UIKit list, iOS only.
     #if os(iOS)
     /// MEM-CAP for a list in sections (Workspaces: Needs You, Pinned, Recent): 10,000 rows in one
     /// windowed model, each carrying its section, with the sections built from the window. However

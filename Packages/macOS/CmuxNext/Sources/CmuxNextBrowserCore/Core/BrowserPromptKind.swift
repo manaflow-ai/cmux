@@ -84,6 +84,10 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// helper did not start (`.notRunning`): answered `.accept` (Continue, Open System Settings, OK) or `.cancel`
     /// (Don't Allow, Not Now).
     case helperCaptureOff(helper: String, stage: BrowserHelperGrantStage)
+    /// The page was allowed its location, but the Screen Sharing helper `helper`, which reads it, cannot
+    /// (`reason`): told, with System Settings one click away. Answered `.accept` (Open System Settings, or OK when
+    /// the helper did not start) or `.cancel` (Not Now).
+    case helperLocationOff(helper: String, reason: BrowserHelperLocationOff)
     /// Chromium's password manager asks to save (or, with `update`, to
     /// replace) the sign-in a person submitted (fork API 20). Answered
     /// `.accept` (Save / Update), `.deny` (never for the site) or `.cancel`

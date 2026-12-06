@@ -60,6 +60,9 @@ struct IntroStep: View {
                 }
             }
         }
+        // The bar stays when Skip leaves it: with no item, it collapsed on the last page and the
+        // strip jumped up and grew (Aziz 2026-12-02: "preserve the top inset").
+        .toolbarVisibility(.visible, for: .navigationBar)
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
         .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupContinue { next() } }
@@ -200,7 +203,7 @@ struct IntroTourPage: Identifiable, Sendable {
     static let all: [IntroTourPage] = [
         IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: "Your terminals",
                       detail: "Type, scroll back, stop a process.",
-                      shows: "A terminal of the Mac, open on the phone, with its key row."),
+                      shows: "Codex in a terminal of the Mac, open on the phone, with its key row."),
         IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: "Your agent sessions",
                       detail: "Answer your agents' questions, review the diff.",
                       shows: "A Claude Code session on the Mac, asking which transport to use, under its diff."),

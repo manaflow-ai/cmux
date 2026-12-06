@@ -31,10 +31,10 @@ for round in $(seq 1 "$rounds"); do
     out="$(ACPMUX_BENCH_QUIET=$quiet cargo test -p acpmux --release --test app_stream_bytes app_stream_bytes_bench \
       -- --ignored --nocapture 2>&1)"
     status=$?
-    line="$(grep '^app-stream-bytes' <<<"$out")"
+    line="$(grep '^app-stream-bytes' < <(printf '%s\n' "$out"))"
     if [[ $status -ne 0 || -z "$line" ]]; then
       echo "app-stream-bytes: round $round quiet=$quiet failed (exit $status)" >&2
-      tail -20 <<<"$out" >&2
+      tail -20 < <(printf '%s\n' "$out") >&2
       rc=1
       continue
     fi
