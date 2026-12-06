@@ -3,7 +3,8 @@ public import AppKit
 /// Helpers that keep browser chrome and Chromium content consistent across `PanePaintHold`
 /// without growing `BrowserChromeView` or `CEFTab`.
 @MainActor
-public enum BrowserPaintHoldSupport {
+public struct BrowserPaintHoldSupport {
+    public init() {}
     /// True when `chrome` currently displays live pixels that can serve as an outgoing
     /// `PanePaintHold` cover (not awaiting a tab, not a blank deferred placeholder, and not
     /// a closed/detached Chromium tab).
