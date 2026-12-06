@@ -23,6 +23,7 @@ import type { HarnessIconSpec } from "../../shared/harnessIcons";
 import { DEFAULT_SUGGESTION_ORDER, type SuggestionOrder } from "./suggestionOrder";
 import type { ScreenSections } from "./templates";
 import { TOP_SITES } from "./topSites";
+import { SHORT_INPUT_LENGTH, siteCompletion } from "./siteCompletion";
 import { translateNewTab, type NewTabTranslate } from "./strings";
 import { type FolderListing, launchRows, type LaunchAgent, type LaunchRow } from "./launchRows";
 
@@ -124,8 +125,9 @@ export const MAX_MATCH_ROWS = 4;
 export const MAX_SUGGESTIONS = 8;
 /// Addresses that complete the typed word ("reddit" to reddit.com).
 export const MAX_COMPLETIONS = 3;
-/// Shortest word an address completes: "go" or "no" stays a prompt.
-const MIN_COMPLETION_LENGTH = 3;
+/// Shortest word the top sites list completes: shorter text completes only from the person's own
+/// visits (siteCompletion.ts), so "go" or "no" stays a prompt unless the history says otherwise.
+const MIN_COMPLETION_LENGTH = SHORT_INPUT_LENGTH;
 /// Agent starts for text naming no agent (a path, a folder): the best two; named ("codex cmux")
 /// they lead, up to launchRows' cap.
 export const MAX_UNNAMED_LAUNCH_ROWS = 2;
@@ -159,10 +161,15 @@ export function screenRows(
     home?: string;
     ask?: ScreenAsk;
     order?: SuggestionOrder;
-  } & ScreenAgentSources,
+  } & ScreenAgentSources &
+    ShortCompletionContext,
 ): ScreenRow[] {
   return withProfileRows(navigationRows(text, context), text, context);
 }
+
+/// Short text's history completion (siteCompletion.ts): `now` ages the visits; `refused` is text whose
+/// completion the person deleted (Backspace over the ghost), which then stays a prompt.
+export type ShortCompletionContext = { now?: number; refused?: string };
 
 /// A typed web address gets Open in Profile… (with several profiles) and Open in New Profile under
 /// its open row, when the host names profiles. Files, searches and prompts get none.
@@ -233,7 +240,8 @@ function typingPort(text: string, home?: string): { kind: "url"; url: string } |
 
 function navigationRows(
   text: string,
-  context: { omnibar: OmnibarContext; home?: string; ask?: ScreenAsk; order?: SuggestionOrder } & ScreenAgentSources,
+  context: { omnibar: OmnibarContext; home?: string; ask?: ScreenAsk; order?: SuggestionOrder } & ScreenAgentSources &
+    ShortCompletionContext,
 ): ScreenRow[] {
   const intent =
     typingPort(text, context.home) ?? classifyNewTabInput(text, context.home ? { home: context.home } : {});
@@ -251,7 +259,8 @@ function navigationRows(
 function typedRows(
   text: string,
   intent: Exclude<NewTabIntent, { kind: "none" | "terminal" | "refused" }>,
-  context: { omnibar: OmnibarContext; home?: string; ask?: ScreenAsk; order?: SuggestionOrder } & ScreenAgentSources,
+  context: { omnibar: OmnibarContext; home?: string; ask?: ScreenAsk; order?: SuggestionOrder } & ScreenAgentSources &
+    ShortCompletionContext,
 ): ScreenRow[] {
   const order = context.order ?? DEFAULT_SUGGESTION_ORDER;
   const query = text.trim();
@@ -296,11 +305,14 @@ function typedRows(
   const search: ScreenRow[] =
     intent.kind === "url" && intent.url.startsWith("file:") ? [] : [{ type: "search", text: query }];
   const open: ScreenRow[] = intent.kind === "url" ? [{ type: "open", url: intent.url, text: query }] : [];
-  const completed = completions(query, context.omnibar);
+  // A space after the word starts a sentence: no site completes it ("gm " stays a prompt).
+  const completed = completions(query, context.omnibar, /\s$/.test(text) ? { ...context, refused: query } : context);
   const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
   // Leads above Ask: the address, the page a site's whole name or host-like word completes
-  // ("reddit", "reddit.c"; "reddi" or "app" ask), or a tab or workspace named exactly that.
-  const addressTop = open.length > 0 || namesSite(query, completed[0]);
+  // ("reddit", "reddit.c"; "reddi" or "app" ask), the site short text completes from history ("gm"),
+  // or a tab or workspace named exactly that.
+  const addressTop =
+    open.length > 0 || (query.length < SHORT_INPUT_LENGTH && completed.length > 0) || namesSite(query, completed[0]);
   const top = addressTop ? found[0] : exactMatch(query, found, context.omnibar);
   const rest = found.filter((row) => row !== top);
   const cap = order === "minimal" ? MINIMAL_MATCH_ROWS : MAX_MATCH_ROWS;
@@ -476,6 +488,15 @@ export function inlineCompletion(text: string, rows: readonly ScreenRow[]): stri
   return completion;
 }
 
+/// The dimmed rest the field draws after the caret: an address completion's tail only ("gm" draws
+/// "ail.com"), never a folder fill or a prompt. Empty when there is none.
+export function ghostSuffix(text: string, rows: readonly ScreenRow[]): string {
+  const top = rows[0];
+  if (top?.type !== "open" && top?.type !== "history") return "";
+  const completion = inlineCompletion(text, rows);
+  return completion ? completion.slice(text.trim().length) : "";
+}
+
 /// Whether Return on `text` with no row is an address (never a prompt). A `/name` naming one of
 /// the agent's `commands` is a prompt (newTabIntent.ts `commands`).
 export function isAddress(text: string, home?: string, commands?: ReadonlySet<string>): boolean {
@@ -509,9 +530,18 @@ function matchTexts(row: OmnibarRow): (string | undefined)[] {
   return [];
 }
 
-/// Visited pages, then top sites, whose address starts with the typed word.
-function completions(query: string, omnibar: OmnibarContext): ScreenRow[] {
-  if (query.length < MIN_COMPLETION_LENGTH || /\s/.test(query)) return [];
+/// Visited pages, then top sites, whose address starts with the typed word. Shorter than
+/// MIN_COMPLETION_LENGTH: only the one site the person's history clearly leads with (siteCompletion.ts).
+function completions(query: string, omnibar: OmnibarContext, short: ShortCompletionContext = {}): ScreenRow[] {
+  if (/\s/.test(query) || short.refused === query) return [];
+  if (query.length < MIN_COMPLETION_LENGTH) {
+    if (!omnibar.sites?.length) return [];
+    const host = siteCompletion(query, omnibar.sites, short.now ?? Date.now());
+    if (!host) return [];
+    // The visited page of that site, with its title and icon, when the recent pages hold it.
+    const page = omnibar.history.find((entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url) === host);
+    return [page ? historyRow(page) : { type: "open", url: `https://${host}`, text: host }];
+  }
   const needle = bareAddress(query.toLowerCase());
   const visited = omnibar.history
     .filter((entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url).toLowerCase().startsWith(needle))

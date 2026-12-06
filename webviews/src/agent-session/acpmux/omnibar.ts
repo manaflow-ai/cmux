@@ -1,5 +1,6 @@
 import type { TabKind } from "./newTabModel";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
+import { omnibarSites, type OmnibarSite } from "./newtab/siteCompletion";
 
 /// What the omnibar can suggest besides the typed text: the window's open tabs and
 /// workspaces (jumping to one beats opening a duplicate), recent sessions, folders,
@@ -23,6 +24,9 @@ export type OmnibarContext = {
   /// a profile the page names (`tab.open` `profile` / `newProfile`). Unset: the page offers no
   /// profile rows.
   profiles?: OmnibarProfile[];
+  /// The sites the person visits most, by host, with typed and plain visit counts (newtab/siteCompletion.ts):
+  /// what short text ("gm") completes to. Unset: short text completes nothing.
+  sites?: OmnibarSite[];
 };
 
 /// The most pick-history keys accepted from the host (AgentPaneOmnibar.maximumUses).
@@ -136,6 +140,7 @@ export function omnibarContext(value: unknown): OmnibarContext | undefined {
     actions: omnibarActions(object.actions),
     ...(omnibarUses(object.uses) ? { uses: omnibarUses(object.uses) } : {}),
     ...(Array.isArray(object.profiles) ? { profiles: omnibarProfiles(object.profiles) } : {}),
+    ...(Array.isArray(object.sites) ? { sites: omnibarSites(object.sites) } : {}),
   };
 }
 

@@ -269,6 +269,52 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
         }
     }
 
+    /// A site the person visits, by host (`gmail.com`, no `www.`): its typed and plain visits and its
+    /// last visit, ms since 1970. What the page's short text completes to (newtab/siteCompletion.ts).
+    public struct Site: Codable, Sendable, Equatable {
+        public var host: String
+        public var typed: Int
+        public var visits: Int
+        public var last: Double
+
+        public init(host: String, typed: Int, visits: Int, last: Double) {
+            self.host = host
+            self.typed = typed
+            self.visits = visits
+            self.last = last
+        }
+    }
+
+    /// The sites of `visits` (url, typed visits, all visits, last visit), most weighted first as the page
+    /// weighs them (a typed visit counts 10, halving every 30 days from `now`), at most ``maximumSites``.
+    /// Web pages only; one row per host, its counts summed.
+    public static func sites(of visits: [(url: URL, typed: Int, visits: Int, last: Date)], now: Date) -> [Site] {
+        var byHost: [String: Site] = [:]
+        for visit in visits {
+            guard let scheme = visit.url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+                  var host = visit.url.host()?.lowercased(), !host.isEmpty else { continue }
+            if host.hasPrefix("www.") { host.removeFirst(4) }
+            if let port = visit.url.port { host += ":\(port)" }
+            let last = visit.last.timeIntervalSince1970 * 1_000
+            var site = byHost[host] ?? Site(host: host, typed: 0, visits: 0, last: 0)
+            site.typed += visit.typed
+            site.visits += visit.visits
+            site.last = max(site.last, last)
+            byHost[host] = site
+        }
+        let nowMS = now.timeIntervalSince1970 * 1_000
+        func weight(_ site: Site) -> Double {
+            Double(10 * site.typed + site.visits) * pow(0.5, max(0, nowMS - site.last) / siteHalfLifeMS)
+        }
+        return Array(byHost.values.map { ($0, weight($0)) }.sorted { $0.1 > $1.1 || ($0.1 == $1.1 && $0.0.host < $1.0.host) }
+            .prefix(maximumSites).map(\.0))
+    }
+
+    /// Bound for ``sites``: enough for every short prefix's leader, a few kilobytes.
+    public static let maximumSites = 200
+    /// A visit's weight halves every 30 days (newtab/siteCompletion.ts HALF_LIFE_MS).
+    static let siteHalfLifeMS: Double = 30 * 24 * 60 * 60 * 1_000
+
     /// A host-owned action the omnibar may invoke by id: a Commands palette (Cmd-Shift-P) row.
     public struct Action: Codable, Sendable, Equatable {
         public var id: String
@@ -338,10 +384,12 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
     /// This Mac's browser profiles, Default first; nil where the host opens no address in a named
     /// profile (the page then offers no profile rows).
     public var profiles: [Profile]?
+    /// The sites the person visits most (``sites(of:now:)``), at most ``maximumSites``.
+    public var sites: [Site]
 
     public init(tabs: [Tab] = [], workspaces: [Workspace] = [], folders: [String] = [], projects: [String] = [],
                 actions: [Action] = [], commands: [String] = [], history: [Page] = [], bookmarks: [Page] = [], uses: [String: Double] = [:],
-                profiles: [Profile]? = nil) {
+                profiles: [Profile]? = nil, sites: [Site] = []) {
         let cap = Self.maximumEntries
         self.tabs = tabs
         self.workspaces = workspaces
@@ -355,9 +403,10 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
             ? Dictionary(uniqueKeysWithValues: uses.sorted { $0.value > $1.value }.prefix(Self.maximumUses).map { ($0.key, $0.value) })
             : uses
         self.profiles = profiles.map { Array($0.prefix(Self.maximumProfiles)) }
+        self.sites = Array(sites.prefix(Self.maximumSites))
     }
 
-    private enum CodingKeys: String, CodingKey { case tabs, workspaces, folders, projects, actions, commands, history, bookmarks, uses, profiles }
+    private enum CodingKeys: String, CodingKey { case tabs, workspaces, folders, projects, actions, commands, history, bookmarks, uses, profiles, sites }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -371,7 +420,8 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
             history: try values.decodeIfPresent([Page].self, forKey: .history) ?? [],
             bookmarks: try values.decodeIfPresent([Page].self, forKey: .bookmarks) ?? [],
             uses: try values.decodeIfPresent([String: Double].self, forKey: .uses) ?? [:],
-            profiles: try values.decodeIfPresent([Profile].self, forKey: .profiles)
+            profiles: try values.decodeIfPresent([Profile].self, forKey: .profiles),
+            sites: try values.decodeIfPresent([Site].self, forKey: .sites) ?? []
         )
     }
 
@@ -396,6 +446,7 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
             "history": history.map { optional([("url", $0.url), ("title", $0.title), ("icon", $0.icon)]) },
             "bookmarks": bookmarks.map { optional([("url", $0.url), ("title", $0.title), ("icon", $0.icon)]) },
             "uses": uses,
+            "sites": sites.map { ["host": $0.host, "typed": $0.typed, "visits": $0.visits, "last": $0.last] as [String: Any] },
         ].merging(profiles.map { ["profiles": $0.map { optional([("id", $0.id), ("name", $0.name), ("color", $0.color)]) }] } ?? [:]) { left, _ in left }
     }
 }
