@@ -633,6 +633,24 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/grant", { kind: a.kind, credits: a.credits, key: str(a, "key") ?? `cli:${crypto.randomUUID()}` })), exit: EXIT.ok }),
   },
   {
+    tool: "cloud_inference_credits_buy",
+    cli: [["inference", "credits", "buy"]],
+    summary: "The payment page for one pack of credits (--kind inference|machine_minutes --pack pack_10|pack_25|pack_100): answers its URL. Refused where no payment is taken.",
+    props: {
+      kind: s("What the credits top up.", { enum: ["inference", "machine_minutes"] }),
+      pack: s("The pack.", { enum: ["pack_10", "pack_25", "pack_100"] }),
+      "success-url": s("Where the payment page returns once paid (https)."),
+      "cancel-url": s("Where it returns on cancel (https)."),
+    },
+    required: ["kind", "pack"],
+    kind: "write",
+    run: async (c, a) => ({
+      ok: true,
+      ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/checkout", { kind: a.kind, pack: a.pack, success_url: str(a, "success-url") ?? "https://cmux.com/", cancel_url: str(a, "cancel-url") ?? "https://cmux.com/" })),
+      exit: EXIT.ok,
+    }),
+  },
+  {
     tool: "cloud_inference_credits_redeem",
     cli: [["inference", "credits", "redeem"]],
     summary: "Turn machine-minute credits into machine time for this month (--credits N): what the balance has, up to N.",

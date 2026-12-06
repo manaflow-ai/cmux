@@ -37,7 +37,7 @@ async function jwt(sub: string) {
 const RESET = Date.UTC(2027, 0, 1);
 const credits = { inference: 0, machine_minutes: 0, grants: new Set<string>() };
 const balances = () => (["inference", "machine_minutes"] as const).map((kind) => ({ kind, balance: credits[kind], granted: 0, spent: 0, expires_at: null }));
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, checkouts: [] as unknown[] };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -94,7 +94,12 @@ const router = Bun.serve({
       if (b.overage_cap_usd !== undefined) state.cap = b.overage_cap_usd ?? 25;
       return Response.json(retention());
     }
-    if (url.pathname === "/v1/inference/credits") return Response.json({ enabled: true, can_grant: true, balances: balances() });
+    if (url.pathname === "/v1/inference/credits") return Response.json({ enabled: true, can_grant: true, can_buy: state.shop, balances: balances() });
+    if (url.pathname === "/v1/inference/credits/checkout") {
+      const b = (await req.json()) as { pack: string };
+      state.checkouts.push(b);
+      return state.shop ? Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" }) : refuse(403, "credits.purchases_unavailable", "purchases are not available here");
+    }
     if (url.pathname === "/v1/inference/credits/grant") {
       const b = (await req.json()) as { kind: "inference" | "machine_minutes"; credits: number; key: string };
       const granted = !credits.grants.has(b.key);
@@ -348,6 +353,20 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     expect(usage.credits.find((b) => b.kind === "inference")?.balance).toBe(1000);
     expect(usage.packs.map((p) => p.id)).toEqual(["pack_10", "pack_25", "pack_100"]);
     expect(usage.can_grant).toBe(true);
+    // Auto top-up is not built: never offered, whatever the router's overage says.
+    expect(usage.auto_top_up.available).toBe(false);
+    expect(usage.auto_top_up.enabled).toBe(false);
+    // Buying a pack: the payment page's URL where the router sells them; where it takes no payment, its own words.
+    expect(usage.can_buy).toBe(true);
+    expect(await run("cloud_inference_credits_buy", { kind: "inference", pack: "pack_25" })).toMatchObject({ ok: true, id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+    expect(state.checkouts.at(-1)).toEqual({ kind: "inference", pack: "pack_25", success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+    state.shop = false;
+    try {
+      await expect(run("cloud_inference_credits_buy", { kind: "inference", pack: "pack_25" })).rejects.toMatchObject({ message: expect.stringContaining("purchases are not available here") });
+      expect(((await run("cloud_account_usage")) as unknown as AccountUsage).can_buy).toBe(false);
+    } finally {
+      state.shop = true;
+    }
     expect(usage.retained).toMatchObject({ available: true, providers: ["Particle"], active: false });
   } finally {
     c.auth.close();

@@ -244,6 +244,8 @@ export type AccountUsage = {
   estimated_prompts: { zdr: number | null; retained: number | null };
   auto_top_up: { available: boolean; enabled: boolean; cap_usd: number; default_cap_usd: number; max_cap_usd: number; used_usd: number };
   packs: CreditPack[];
+  /** Whether a pack can be bought here (`POST /v1/model-route/credits/checkout`); false where no payment is taken. */
+  can_buy?: boolean;
   /** Whether a person may grant themselves credits here (development only). */
   can_grant: boolean;
 };

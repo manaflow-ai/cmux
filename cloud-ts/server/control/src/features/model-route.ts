@@ -45,7 +45,7 @@ const providerOf = (model: string) => {
 };
 
 /** The cmux model router's `GET /v1/inference/credits`. */
-type RouterCredits = { enabled: boolean; can_grant: boolean; balances: CreditBalance[] };
+type RouterCredits = { enabled: boolean; can_grant: boolean; can_buy?: boolean; balances: CreditBalance[] };
 import { MODEL_DIRECT_ENV, MODEL_ROUTE_THREAD_ENV } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import { plansFor } from "./plans.ts";
@@ -508,7 +508,7 @@ export function modelRoute(): ModelRouteFeature {
       ...(typeof d.resets_at === "number" ? { resets_at: d.resets_at } : {}),
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
-      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: true } } : {}),
+      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: credits.can_buy === true } } : {}),
       ...(more ? { switch_to: "retained" as const, retained_multiplier: more } : {}),
     };
   };
@@ -949,6 +949,19 @@ export function modelRoute(): ModelRouteFeature {
           const r = await router(req, rc.principal?.userId, "/credits/grant", grant, "POST");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
+        // The payment page of one pack (the router's `credits/checkout`): its URL, or the router's refusal as it is
+        // ("purchases are not available here" wherever no payment is taken). The credits come from the paid event.
+        "POST /v1/model-route/credits/checkout": async (req, rc) => {
+          const b = (await req.json().catch(() => null)) as { kind?: unknown; pack?: unknown; success_url?: unknown; cancel_url?: unknown } | null;
+          if (!b || (b.kind !== "inference" && b.kind !== "machine_minutes") || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string")
+            return json({ error: "name kind (inference or machine_minutes), pack, success_url and cancel_url" }, 400);
+          const r = await router(req, rc.principal?.userId, "/credits/checkout", { kind: b.kind, pack: b.pack, success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
+          if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
+          if (r.status === 200) return json(r.body);
+          // The router's refusal in this API's shape: its words as `error`, its code beside them.
+          const e = ((r.body as { error?: unknown }).error ?? {}) as { code?: unknown; message?: unknown };
+          return json({ error: typeof e.message === "string" ? e.message : "the pack could not be bought", ...(typeof e.code === "string" ? { code: e.code } : {}) }, r.status);
+        },
         // Machine-minute credits become machine time of the team's month: taken from the router's ledger once (the key
         // is made here), then added to the plan's meter. What the ledger did not have is not added.
         "POST /v1/model-route/credits/redeem": async (req, rc) => {
@@ -1022,9 +1035,12 @@ export function modelRoute(): ModelRouteFeature {
             },
             retained_multiplier: ret?.retained_multiplier ?? null,
             estimated_prompts: ret?.estimated_prompts ?? { zdr: null, retained: null },
-            auto_top_up: { available: !!o?.available, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
+            // Not built: nothing tops a balance up by itself, so it is never offered (the caps are the plan's, kept for
+            // the day it is).
+            auto_top_up: { available: false, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
             // Buying is the billing area's: packs are offered where credits are spent.
             packs: credits?.enabled ? [...CREDIT_PACKS] : [],
+            can_buy: credits?.can_buy === true,
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);
         },
