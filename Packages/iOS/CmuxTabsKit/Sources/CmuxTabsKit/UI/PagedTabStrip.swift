@@ -830,7 +830,13 @@ struct PagedTabStrip: View {
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, m.stripChipPadding)
             .frame(width: width, height: m.stripChipHeight)
-            .contentShape(.capsule)
+            // The New Tab chip's button starts where the strip's tap gives a touch to it
+            // (`stripIndex`): in its leading `newTabCut` the chip sliding under the held New Tab
+            // chip still shows, and a tap there is that chip's. With the whole capsule, the New Tab
+            // button took that tap first when the chips' buttons act (the quick slide off, Release's
+            // default) and a tap on the neighbor opened New Tab ("tap 9 from 0",
+            // PagedTabStripUITests.testChipTapQuickSlideOff, 2026-12-05).
+            .contentShape(ChipTapShape(leadingInset: entry.isNewTab ? newTabCut : 0))
         }
         .buttonStyle(GlassContentButtonStyle())
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
@@ -1053,6 +1059,19 @@ struct StripEdgeFade: View {
 /// `.chip` places its subview's leading edge there. `.cut` is the mask of the chips sliding under
 /// it: its first subview covers the strip up to `fade` points before `inset` points into the held
 /// chip, its second (a gradient to clear) those `fade` points.
+/// A chip's tap area: its capsule, less `leadingInset` points at its leading edge.
+struct ChipTapShape: Shape {
+    var leadingInset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let capsule = Capsule().path(in: rect)
+        guard leadingInset > 0 else { return capsule }
+        let kept = CGRect(x: rect.minX + leadingInset, y: rect.minY,
+                          width: max(0, rect.width - leadingInset), height: rect.height)
+        return capsule.intersection(Path(kept))
+    }
+}
+
 struct NewTabHold: Layout {
     enum Part { case chip, cut }
 
