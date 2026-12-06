@@ -6,16 +6,17 @@
 // sidebar". The Environment list is the real one, with the cloud rows where Remote Control was.
 // The sidebar's rows are native (CmuxNextSidebar), so the mark here is a sketch of them for
 // choosing a look; the Swift row follows the pick.
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { setHeaderState } from "../header/headerState";
 import { componentEntry } from "../../../gallery/format";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
 import type { MachinePlaceLook } from "./machinePlace";
+import type { MachineChooserLook } from "../machine/MachineChip";
 import type { SessionInfoCloudLook } from "./SessionInfoCloud";
 import { MOVES } from "../place/fixtures";
-import type { PlaceReserve } from "../place/placeModel";
 
 type Props =
   | {
@@ -34,20 +35,10 @@ type Props =
       move?: keyof typeof MOVES;
       /// A Cloud chat whose machine's name is a raw id: the row shows "Cloud", the id only in the tooltip.
       cloudRaw?: boolean;
-      /// AutoCloud's reserve row, as Rust's `reserve_row::row` reads it.
-      reserve?: keyof typeof RESERVES;
+      /// The machine row menu's chooser look.
+      chooser?: MachineChooserLook;
     }
   | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook };
-
-// Rust's `reserve_row::row` for: half kept and the agents well under; a quarter kept and over (CPU at 38%);
-// the rule holding this chat out on RAM; and a daemon too old to publish its reading.
-const STOPS = [0, 25, 50, 75];
-const RESERVES = {
-  calm: { keep: 50, stops: STOPS, index: 2, limit: 50, used: 18, over: false },
-  over: { keep: 75, stops: STOPS, index: 3, limit: 25, used: 38, over: true },
-  out: { keep: 50, stops: STOPS, index: 2, limit: 50, used: 61, over: true, out: "memory" },
-  unmeasured: { keep: 50, stops: STOPS, index: 2, limit: 50, over: false },
-} satisfies Record<string, PlaceReserve>;
 
 const VIEWS: Record<"off" | "on" | "waiting", HybridView> = {
   off: { lit: false, pin: "auto", at: "local", used: 1, total: 3 },
@@ -65,10 +56,17 @@ function Info({
   blocked,
   move,
   cloudRaw,
-  reserve,
+  chooser,
 }: Extract<Props, { stage: "info" }>) {
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
-  const [kept, setKept] = useState<PlaceReserve | undefined>(reserve ? RESERVES[reserve] : undefined);
+  // The app's chat state carries the move (`pane.tabState`'s `place`): the machine row's end word and menu read it.
+  useLayoutEffect(() => {
+    setHeaderState({
+      place: move ? { mode: "local", at: "local", move: { ...MOVES[move], session: "hybrid-gallery" } } : undefined,
+      // The move the app offers this chat now (`pane.tabState`'s `moves`), as it does in the app.
+      moves: [cloudRaw ? "cloudBringBack" : "cloudMove"],
+    });
+  }, [move, cloudRaw]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
@@ -91,25 +89,10 @@ function Info({
             ...(machinePlace ? { modes: ["local", "cloud", "auto"] as const } : {}),
             ...(blocked ? { blocked: { why: blocked } } : {}),
             ...(move ? { move: MOVES[move], cancel: () => undefined, retry: () => undefined } : {}),
-            ...(kept
-              ? {
-                  reserve: kept,
-                  setReserve: (keep: number) =>
-                    setKept(
-                      (now) =>
-                        now && {
-                          ...now,
-                          keep,
-                          index: STOPS.indexOf(keep),
-                          limit: 100 - keep,
-                          over: now.used !== undefined && now.used > 100 - keep,
-                        },
-                    ),
-                }
-              : {}),
           }}
           remoteControl={{ on: false, set: () => undefined }}
           machinePlaceLook={machinePlace}
+          {...(chooser ? { machineChooserLook: chooser } : {})}
           cloudLook={look}
           cloudToggleLook={toggleLook}
         />
@@ -169,12 +152,12 @@ export default componentEntry<Props>({
   pane: true,
   height: 300,
   widths: { narrow: 320, normal: 420 },
-  covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx", "agent-session/acpmux/hybrid/AutoCloudReserveRow.tsx"],
+  covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx"],
   load: async () => Stage,
   variants: {
     // Leo, 2026-12-01: "cuz this area could also have the move to cloud/local we just have to make sure we have the state".
     "machine-moving": {
-      note: "The machine row's choices on, no plan slots: a move to Cloud under way, its step and Cancel, from the composer chip's own state.",
+      note: "A move to Cloud under way: the row's end word says it (the chip's state), Cancel is in the row's menu, and no step line or card is drawn.",
       props: {
         stage: "info",
         look: "where",
@@ -186,7 +169,7 @@ export default componentEntry<Props>({
       },
     },
     "machine-move-failed": {
-      note: "A failed move: the plain failure, 'Still running on This Mac', and Retry. The chat stays where it ran.",
+      note: "A failed move: the row's end word says Failed, Retry and the plain failure are in the row's menu; no line under the row.",
       props: {
         stage: "info",
         look: "where",
@@ -230,46 +213,10 @@ export default componentEntry<Props>({
         cloudRaw: true,
       },
     },
-    // Leo, 2026-12-01: "the remote control row i was thinking about it being the autocloud slider for how many
-    // resources it'd be until auto moving to cloud and back and whatnot". Remote Control stays under it.
-    "autocloud-reserve": {
-      note: "Chosen: AutoCloud's row in Remote Control's old slot. The slider picks how much of this Mac AutoCloud keeps free (0, 25, 50, 75%); the line under it is the agents' use against what that leaves. Above it, chats move to Cloud; under it, back.",
-      props: {
-        stage: "info",
-        look: "where",
-        state: "off",
-        machinePlace: "menu",
-        pin: "auto",
-        noKeep: true,
-        reserve: "calm",
-      },
-    },
-    "autocloud-reserve-over": {
-      note: "Three quarters kept, the agents at 38% of a 25% limit: the line turns warning and says AutoCloud moves chats to Cloud.",
-      props: {
-        stage: "info",
-        look: "where",
-        state: "off",
-        machinePlace: "menu",
-        pin: "auto",
-        noKeep: true,
-        reserve: "over",
-      },
-    },
-    "autocloud-reserve-out": {
-      note: "The rule holds this chat on Cloud (its agents over on memory): the line says it stays there until this computer frees up.",
-      props: {
-        stage: "info",
-        look: "where",
-        state: "off",
-        machinePlace: "menu",
-        pin: "auto",
-        noKeep: true,
-        reserve: "out",
-      },
-    },
-    "autocloud-reserve-off": {
-      note: "The chat on Local: the slider is readable but set aside, one line says to pick AutoCloud from the machine row.",
+    // Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
+    // One choice list: picking Cloud is the move, no separate Move to Cloud, no name head repeating the row.
+    "machine-chooser-list": {
+      note: "Chosen: the row names the machine and where the chat runs; its menu is one list, Local and Cloud with a one-line hint each and a check on the current one. Picking Cloud is the move.",
       props: {
         stage: "info",
         look: "where",
@@ -277,19 +224,44 @@ export default componentEntry<Props>({
         machinePlace: "menu",
         pin: "local",
         noKeep: true,
-        reserve: "calm",
+        chooser: "list",
       },
     },
-    "autocloud-reserve-unmeasured": {
-      note: "A daemon too old to publish its reading: the slider still sets the share, the line says it is not measured yet.",
+    "machine-chooser-this-mac": {
+      note: "Alternative: the same list, Local named This Mac. Reads as a place, but the row already names this Mac.",
       props: {
         stage: "info",
         look: "where",
         state: "off",
         machinePlace: "menu",
-        pin: "auto",
+        pin: "local",
         noKeep: true,
-        reserve: "unmeasured",
+        chooser: "thisMac",
+      },
+    },
+    "machine-chooser-compact": {
+      note: "Alternative: names only, no hints. Tightest, but loses what Cloud buys (keeps running when this Mac sleeps).",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        chooser: "compact",
+      },
+    },
+    "machine-chooser-on-cloud": {
+      note: "The chosen list on a Cloud chat: the machine card (size, Awake) heads it, Cloud is checked, Local brings it back.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "cloud",
+        noKeep: true,
+        cloudRaw: true,
+        chooser: "list",
       },
     },
     "machine-menu-auto": {
