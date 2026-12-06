@@ -493,10 +493,12 @@ function Columns({
     flipSlots.current = slots;
   });
   // A commit of the models window alone (a scroll, rows measured) draws or moves rows: the next keystroke
-  // glides them from where they are now (their own slots, without a glide's transform).
+  // glides them from where they draw now, read as the glide above reads them.
   const recordFlipSlots = useCallback((list: HTMLElement) => {
+    const top = list.getBoundingClientRect().top - list.scrollTop;
     const slots = new Map<string, number>();
-    list.querySelectorAll<HTMLElement>("[data-flip]").forEach((row) => slots.set(row.dataset.flip ?? "", row.offsetTop));
+    for (const row of list.querySelectorAll<HTMLElement>("[data-flip]"))
+      slots.set(row.dataset.flip ?? "", row.getBoundingClientRect().top - top);
     flipSlots.current = slots;
   }, []);
   // The list as state too: the popup draws it after `open` turns true, so an effect keyed on `open` ran
