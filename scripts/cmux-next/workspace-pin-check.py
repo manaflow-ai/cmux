@@ -9,12 +9,20 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import shlex
+import subprocess
+import uuid
 from pathlib import Path
 
 
 def check(app):
+    daemon = app.rpc("debug.daemon")
+    command = shlex.split(subprocess.check_output(["ps", "-p", str(int(daemon["pid"])), "-o", "command="], text=True))
+    route = next(([flag, command[command.index(flag) + 1]] for flag in ("--socket", "--session") if flag in command), None)
+    assert route is not None, "the tagged app's daemon must name its socket or session"
+
     def cli(*args):
-        result = app.cli("--json", *args)
+        result = app.cli(*route, "--json", *args)
         assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)
 
@@ -26,9 +34,10 @@ def check(app):
                 return rows(value[key])
         raise AssertionError(f"workspace list has no rows: {value}")
 
-    cli("workspace", "new", "--name", "CMUX-2546 pin readback", "--no-focus")
+    name = "CMUX-2546 " + uuid.uuid4().hex[:8]
+    cli("workspace", "new", "--name", name, "--no-focus")
     listed = rows(cli("workspace", "list"))
-    workspace = next(row["id"] for row in listed if row["name"] == "CMUX-2546 pin readback")
+    workspace = next(row["id"] for row in listed if row["name"] == name)
     cli("action", "run", "palette.toggleWorkspacePin", "--target", workspace,
         "--arg", "pinned=true", "--wait")
     pinned = next(row for row in rows(cli("workspace", "list")) if row["id"] == workspace)
