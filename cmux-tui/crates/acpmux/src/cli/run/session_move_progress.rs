@@ -37,12 +37,17 @@ pub(super) fn suffix() -> String {
 /// The words for `done` of `total` bytes of `what`.
 fn text(what: &str, done: u64, total: u64) -> String {
     let percent = if total == 0 { 100 } else { done * 100 / total };
-    format!(", sending {what} {} of {} ({percent}%)", megabytes(done), megabytes(total))
+    format!(", sending {what} {} of {} ({percent}%)", tenths(done), megabytes(total))
 }
 
 /// `12.0 MB`: bytes in megabytes (1 MB = 10^6), one decimal.
 pub(super) fn megabytes(bytes: u64) -> String {
-    format!("{}.{} MB", bytes / 1_000_000, bytes % 1_000_000 / 100_000)
+    format!("{} MB", tenths(bytes))
+}
+
+/// `12.0`: bytes in megabytes, one decimal, no unit.
+fn tenths(bytes: u64) -> String {
+    format!("{}.{}", bytes / 1_000_000, bytes % 1_000_000 / 100_000)
 }
 
 #[cfg(all(test, acpmux_tests_cli))]
