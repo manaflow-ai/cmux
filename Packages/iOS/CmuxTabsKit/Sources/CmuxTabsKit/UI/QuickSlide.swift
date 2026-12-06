@@ -344,6 +344,11 @@ struct QuickSlideGeometry: Equatable {
     /// The dock's card is the page's band, as the grid's cards are (`OverviewLayout.wholePageCards`:
     /// iPhone Duo's inner display, an iPad); else the whole page.
     var bandCards = false
+    /// The page's leading points an opaque column covers (`OverviewLayout.coveredLeading`): the
+    /// landing grows the card into what is seen of the page (`seenRect`), as the zoom does.
+    var coveredLeading: CGFloat = 0
+    /// What is seen of the page: past `coveredLeading`, to its trailing edge.
+    var seenRect: CGRect { CGRect(x: coveredLeading, y: 0, width: max(0, size.width - coveredLeading), height: size.height) }
 
     /// The band between the side insets.
     var bandMinX: CGFloat { safeLeading }
@@ -518,7 +523,7 @@ struct QuickSlideLayer: View {
         }
         let variant = reduceMotion ? "fade" : context.landing.rawValue
         let from = state.landFrom ?? state.landRecorder.docked
-        state.landRecorder.start(variant, from: from, to: CGRect(origin: .zero, size: g.size))
+        state.landRecorder.start(variant, from: from, to: g.seenRect)
         state.frames.start()
         var instant = Transaction()
         instant.disablesAnimations = true
@@ -924,7 +929,7 @@ private struct DockStage: View {
                                             title: Self.title(entries, previewEntry), entry: previewEntry, count: entries.count,
                                             colors: colors),
                     top: g.dockCardTop, size: g.size, safeLeading: g.safeLeading, safeTrailing: g.safeTrailing,
-                    shownMinX: g.shownMinX, shownWidth: g.shownWidth,
+                    shownMinX: g.shownMinX, shownWidth: g.shownWidth, seenMinX: g.coveredLeading,
                     cardSize: g.dockCardSize, focus: state.dockFocus, open: state.dockOpen,
                     land: state.landProgress, landFrom: state.landFrom, reduceMotion: reduceMotion,
                     screenRadius: screenRadius, recorder: state.landRecorder))
@@ -1215,8 +1220,9 @@ enum DockPagePopCurve {
 /// last frame before the lift straight into the screen (`QuickSlideLanding`), its corners
 /// rounding toward the screen's, its label and hairline fading. Each frame it draws is reported to
 /// `recorder` (where a landing starts, and the landing's trace). The page in it spans the band
-/// docked (`shownMinX`, `shownWidth`: iPhone Duo's inner display) and the whole page landed, straight
-/// in between as the zoom's (`OverviewLayout.pageSpan`), so the band lands on its own place.
+/// docked (`shownMinX`, `shownWidth`: iPhone Duo's inner display) and what is seen of the page
+/// landed (from `seenMinX`: past the Workspaces list, square where it meets the list), straight in
+/// between as the zoom's (`OverviewLayout.pageSpan`), so the band lands on its own place.
 private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Animatable {
     var label: Label
     var top: CGFloat
@@ -1225,6 +1231,7 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
     var safeTrailing: CGFloat
     var shownMinX: CGFloat
     var shownWidth: CGFloat
+    var seenMinX: CGFloat
     var cardSize: CGSize
     var focus: CGFloat
     var open: CGFloat
@@ -1240,13 +1247,17 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
     }
 
     @MainActor func body(content: Content) -> some View {
-        let full = CGRect(origin: .zero, size: size)
+        let full = CGRect(x: seenMinX, y: 0, width: max(0, size.width - seenMinX), height: size.height)
         // Reduce Motion: the card stays where it is and fades into the page (`QuickSlideLayer.land`).
         let p = landFrom != nil && !reduceMotion ? min(max(land, 0), 1) : 0
         let r: CGRect, radius: CGFloat, toPage: CGFloat
+        // Its leading corners round toward the screen's, or square where the page meets the list.
+        let screenLeading = seenMinX > 0 ? 0 : screenRadius
+        let leadingRadius: CGFloat
         if let landFrom {
             r = QuickSlideLanding.rect(from: landFrom, to: full, progress: p)
             radius = QuickSlideLanding.radius(from: QuickSlideLanding.cardRadius, to: screenRadius, progress: p)
+            leadingRadius = QuickSlideLanding.radius(from: QuickSlideLanding.cardRadius, to: screenLeading, progress: p)
             toPage = p
             recorder.landingFrame(progress: p, rect: r, radius: radius, opacity: open)
         } else {
@@ -1257,15 +1268,16 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
             let back = reduceMotion ? 0 : min(max(land, 0), 1)
             r = back > 0 ? QuickSlideLanding.rect(from: docked, to: full, progress: back) : docked
             radius = QuickSlideLanding.radius(from: QuickSlideLanding.cardRadius, to: screenRadius, progress: back)
+            leadingRadius = QuickSlideLanding.radius(from: QuickSlideLanding.cardRadius, to: screenLeading, progress: back)
             toPage = back
             recorder.dockedFrame(docked)
         }
         // The page is laid out across the span's width at the rect's scale and slid left by the
         // span's start; the clip below keeps the span (the whole page off iPhone Duo's inner display).
-        let span = OverviewLayout.pageSpan(shownMinX: shownMinX, shownWidth: shownWidth, pageWidth: size.width,
-                                           cardward: 1 - toPage)
+        let span = OverviewLayout.pageSpan(seenMinX: seenMinX, shownMinX: shownMinX, shownWidth: shownWidth,
+                                           pageWidth: size.width, cardward: 1 - toPage)
         let k = span.width > 0 ? r.width / span.width : 1
-        return content
+        let card = content
             .frame(width: max(1, size.width * k), height: max(1, r.height))
             .offset(x: -span.minX * k)
             .frame(width: max(1, r.width), height: max(1, r.height), alignment: .topLeading)
@@ -1275,15 +1287,22 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
                     .padding(.bottom, DockPreviewLabel.inset)
                     .opacity(Double(1 - QuickSlideLanding.smoothstep(0, 0.25, p)))
             }
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            // A hairline instead of a blurred shadow: the card moves every frame, and a shadow
-            // that moves is re-blurred every frame.
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.18 * Double(1 - p)), lineWidth: 1)
+        // A hairline instead of a blurred shadow: the card moves every frame, and a shadow that
+        // moves is re-blurred every frame.
+        let hairline = Color.white.opacity(0.18 * Double(1 - p))
+        return Group {
+            if seenMinX > 0 {
+                let corners = RectangleCornerRadii(topLeading: leadingRadius, bottomLeading: leadingRadius,
+                                                   bottomTrailing: radius, topTrailing: radius)
+                card.clipShape(UnevenRoundedRectangle(cornerRadii: corners, style: .continuous))
+                    .overlay { UnevenRoundedRectangle(cornerRadii: corners, style: .continuous).strokeBorder(hairline, lineWidth: 1) }
+            } else {
+                card.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(hairline, lineWidth: 1) }
             }
-            .opacity(Double(open))
-            .position(x: r.midX, y: r.midY)
+        }
+        .opacity(Double(open))
+        .position(x: r.midX, y: r.midY)
     }
 }
 #endif

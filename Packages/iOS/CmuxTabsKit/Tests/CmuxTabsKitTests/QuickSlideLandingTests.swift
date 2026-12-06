@@ -154,6 +154,15 @@ struct QuickSlideLandingTests {
         #expect(docked.minX == 320 && docked.width == 547 && landed.minX == 0 && landed.width == 951)
         let half = OverviewLayout.pageSpan(shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0.5)
         #expect(half.minX == 160 && half.width == 749)
+        // The list's opaque ground over the leading inset: the landing grows the card into what is
+        // seen of the page, past the list, the band's leading edge staying on the card's.
+        g.coveredLeading = 320
+        #expect(g.seenRect == CGRect(x: 320, y: 0, width: 631, height: 669))
+        let seen = OverviewLayout.pageSpan(seenMinX: 320, shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0)
+        #expect(seen.minX == 320 && seen.width == 631)
+        let seenHalf = OverviewLayout.pageSpan(seenMinX: 320, shownMinX: 320, shownWidth: 547, pageWidth: 951, cardward: 0.5)
+        #expect(seenHalf.minX == 320 && seenHalf.width == 589)
+        g.coveredLeading = 0
 
         // iPhone (no band cards), even with side insets in landscape: the screen's card, the still
         // the card's own size, as before.
