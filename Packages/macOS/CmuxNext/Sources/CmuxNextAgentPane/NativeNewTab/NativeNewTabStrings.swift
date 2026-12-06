@@ -25,6 +25,7 @@ nonisolated struct NativeNewTabStrings {
     }
     var startHint: String { String(localized: "agentPane.nativeNewTab.startHint", defaultValue: "Start", bundle: .localizedModule) }
     var openChat: String { String(localized: "agentPane.nativeNewTab.openChat", defaultValue: "Open chat", bundle: .localizedModule) }
+    var newCloudChat: String { String(localized: "agentPane.nativeNewTab.newCloudChat", defaultValue: "New Cloud Chat", bundle: .localizedModule) }
     var command: String { String(localized: "agentPane.nativeNewTab.command", defaultValue: "Command", bundle: .localizedModule) }
 
     func title(_ kind: AgentPaneTabKind) -> String {
