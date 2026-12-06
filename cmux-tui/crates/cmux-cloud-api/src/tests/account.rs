@@ -93,6 +93,23 @@ fn a_refusal_is_an_answer_its_status_and_body_as_sent() {
     }
 }
 
+/// A refusal that echoes the call's credential comes back with it replaced: the answer goes on to
+/// the caller (and from there to the app's log) like any other, and the token must not.
+#[test]
+fn a_refusal_that_echoes_the_token_comes_back_redacted() {
+    for status in [401, 403, 500] {
+        let echo = r#"{"error":"token tok-echo-1 is expired","token":"tok-echo-1"}"#;
+        let (origin, seen) = fake(move |_| Some((status, echo.into())));
+        let args = json!({ "method": "GET", "path": "v1/account/usage" });
+        let mut call = request(&origin, Auth::Owner, "owner.account", args);
+        call.credential = "tok-echo-1".into();
+        let redacted = r#"{"error":"token [redacted] is expired","token":"[redacted]"}"#;
+        assert_eq!(go(&call).unwrap(), json!({ "status": status, "body": redacted }));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].header("x-cmux-account-token").as_deref(), Some("tok-echo-1"));
+    }
+}
+
 #[test]
 fn an_empty_2xx_a_conflict_a_rate_limit_and_a_redirect_are_answers_as_sent() {
     for (status, text) in [
@@ -257,6 +274,42 @@ fn the_whole_call_has_one_deadline() {
             "{timeout_ms:?}: {waited:?}"
         );
     }
+}
+
+/// The deadline holds the answer's body too: a control plane whose headers come well inside it and
+/// whose body then stalls ends the call at the deadline as `timed_out`, not at a bound of the
+/// body's own that starts with the headers (which would end it 1.2 s later).
+#[test]
+fn the_deadline_holds_a_body_that_stalls_after_its_headers() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let started = std::time::Instant::now();
+    let (sent, headers_at) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let mut head = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+            head.push(byte[0]);
+        }
+        std::thread::sleep(Duration::from_millis(1_200));
+        let part = concat!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 64\r\n\r\n",
+            r#"{"state":"#
+        );
+        let _ = stream.write_all(part.as_bytes());
+        let _ = sent.send(started.elapsed());
+        // The rest of the body never comes; the connection stays open until the client drops it.
+        let _ = stream.read_to_end(&mut Vec::new());
+    });
+    let args = json!({ "method": "GET", "path": "v1/model-route/inference", "timeout_ms": 2_000 });
+    let failure = account(&origin, args).unwrap_err();
+    let waited = started.elapsed();
+    assert_eq!(failure, Failure::TimedOut("/v1/model-route/inference".into()));
+    let deadline = Duration::from_secs(2);
+    let headers_at = headers_at.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(headers_at < deadline, "the headers came before the deadline: {headers_at:?}");
+    assert!(waited >= deadline && waited < deadline + Duration::from_millis(800), "{waited:?}");
 }
 
 /// The four routes' answers as the control plane gives them (`account_routes.json`: its handlers'
