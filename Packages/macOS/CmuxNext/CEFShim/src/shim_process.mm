@@ -381,6 +381,10 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(download_get_insecure_status, "cmux_download_get_insecure_status");
   CMUX_BIND(download_validate_dangerous, "cmux_download_validate_dangerous");
   CMUX_BIND(download_validate_insecure, "cmux_download_validate_insecure");
+  CMUX_BIND(set_unexportable_key_access_group, "cmux_set_unexportable_key_access_group");
+  CMUX_BIND(dbsc_is_supported, "cmux_dbsc_is_supported");
+  CMUX_BIND(set_partitioned_cookie, "cmux_set_partitioned_cookie");
+  CMUX_BIND(list_partitioned_cookies, "cmux_list_partitioned_cookies");
 #undef CMUX_BIND
 }
 
@@ -454,6 +458,21 @@ int cmux_shim_set_keychain_item(const char* service, const char* account) {
     return 0;
   }
   return fork_api().set_keychain_item(service, account) == 1 ? 1 : 0;
+}
+
+int cmux_shim_set_unexportable_key_access_group(const char* group) {
+  // API 44 (CMUX-2534): must be called before CefInitialize; empty/null rejected.
+  if (fork_api().version < 44 || !fork_api().set_unexportable_key_access_group || !group || !*group) {
+    return 0;
+  }
+  return fork_api().set_unexportable_key_access_group(group) == 1 ? 1 : 0;
+}
+
+int cmux_shim_dbsc_is_supported(void) {
+  if (fork_api().version < 44 || !fork_api().dbsc_is_supported) {
+    return -1;
+  }
+  return fork_api().dbsc_is_supported();
 }
 
 int cmux_shim_prepare_application(void) {
