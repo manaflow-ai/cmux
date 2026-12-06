@@ -833,21 +833,6 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
-        // The New Tab chip's button starts where the strip's tap gives a touch to it (`stripIndex`):
-        // in its leading `newTabCut` the chip sliding under the held New Tab chip still shows, and a
-        // tap there is that chip's. With the whole capsule, the New Tab button took that tap first
-        // when the chips' buttons act (the quick slide off, Release's default), and a tap on the
-        // neighbor opened New Tab ("tap 9 from 0", PagedTabStripUITests.testChipTapQuickSlideOff,
-        // 2026-12-05). A clear cover takes those touches from the button and leaves them to the
-        // strip's tap; the button's frame (VoiceOver's, and a UI test's) stays the whole chip.
-        .overlay(alignment: .leading) {
-            if entry.isNewTab {
-                Color.clear
-                    .frame(width: newTabCut)
-                    .contentShape(.rect)
-                    .accessibilityHidden(true)
-            }
-        }
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
         // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
@@ -864,6 +849,23 @@ struct PagedTabStrip: View {
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
                                  again: newTabMenuAgain, onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
+        // The New Tab chip's button starts where the strip's tap gives a touch to it (`stripIndex`):
+        // in its leading `newTabCut` the chip sliding under the held New Tab chip still shows, and a
+        // tap there is that chip's. With the whole capsule, the New Tab button took that tap first
+        // when the chips' buttons act (the quick slide off, Release's default), and a tap on the
+        // neighbor opened New Tab ("tap 9 from 0", PagedTabStripUITests.testChipTapQuickSlideOff,
+        // 2026-12-05). A clear cover takes those touches from the button and leaves them to the
+        // strip's tap; the button's frame (VoiceOver's, and a UI test's) stays the whole chip. It
+        // comes after the chip's accessibility, which would otherwise name the cover too (two
+        // `tabs.strip.new`).
+        .overlay(alignment: .leading) {
+            if entry.isNewTab {
+                Color.clear
+                    .frame(width: newTabCut)
+                    .contentShape(.rect)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func label(_ entry: StripEntry) -> String {
