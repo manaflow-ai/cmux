@@ -181,7 +181,7 @@ extension NewTabPage {
             pane.newTerminalTab(cwd: cwd, typingAhead: key, then: closePage)
         case .terminal:
             guard let command = command(request.text) else { return }
-            pane.newTerminalTab(cwd: cwd, typing: command, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: (machine: pane.daemon.machineID, key: key), then: closePage))
+            pane.newTerminalTab(cwd: cwd, typing: command, running: request.cloudProgram, named: request.cloudTerminal, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: (machine: pane.daemon.machineID, key: key), then: closePage))
         case .browser:
             let url = browserURL(request, services: services)
             let engine = BrowserEngineTag.engine(for: url)
@@ -213,10 +213,12 @@ extension NewTabPage {
                                    closesPage: Bool = true) {
         let services = pane.services, chat = (machine: pane.daemon.machineID, key: key) // chat: the Cloud v2 chat a machine terminal opens from
         let closePage = closesPage ? closingPage(key, in: pane) : {}
-        let make: LinkOpener.Make = { target, placed in
+        // `after`: a kept place's own follow-up (its New Tab page closing), once the tab is in the pane.
+        let makeTab: CloudFrontedChats.HeldMake = { target, placed, after in
             let landed: @MainActor (SurfaceID) -> Void = { surface in
                 placed?(surface)
                 closePage()
+                after?()
             }
             switch request.kind {
             case .terminal where !request.run:
@@ -226,7 +228,7 @@ extension NewTabPage {
                 return true
             case .terminal:
                 guard let command = command(request.text) else { return false }
-                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: chat, then: landed))
+                target.newTerminalTab(cwd: cwd, typing: command, running: request.cloudProgram, named: request.cloudTerminal, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: chat, then: landed))
                 return true
             case .browser:
                 let url = browserURL(request, services: services)
@@ -236,6 +238,8 @@ extension NewTabPage {
                 return false
             }
         }
+        let make: LinkOpener.Make = { makeTab($0, $1, nil) }
+        if request.cloudTerminal != nil, CloudFrontedChats.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 

@@ -120,11 +120,16 @@ final class PullToRefreshSlotUITests: XCTestCase {
         // before the pull, never back up under the wheel. The pull arms about 3 s before the finger
         // lifts (the slow drag goes on to the bottom of the screen), so the read's `fetch` seconds
         // end about `fetch - 3` s after the lift: 1.5 s of samples are all inside it.
+        // Only reads that came back within 1.9 s of the lift count: before the 2 s deadline can close the
+        // slot. On a loaded host one read of the row takes most of a second (aws-m4pro-8, 2026-12-06: two
+        // reads in 1.5 s, the second back after the close had begun).
         var during: [CGFloat] = []
         if fetch > 0 {
             while Date().timeIntervalSince(lifted) < 1.5 {
-                during.append(row.frame.minY - rest)
-                if during.count == 2 { attach(app, "\(name)-2-refreshing") }
+                let moved = row.frame.minY - rest
+                guard Date().timeIntervalSince(lifted) < 1.9 else { break }
+                during.append(moved)
+                if during.count == 1 { attach(app, "\(name)-2-refreshing") }
             }
         } else {
             attach(app, "\(name)-2-refreshing")
@@ -146,7 +151,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         add(record)
 
         if fetch > 0 {
-            XCTAssertGreaterThanOrEqual(during.count, 2, "\(name): no frame read while the refresh ran")
+            XCTAssertGreaterThanOrEqual(during.count, 1, "\(name): no frame read while the refresh ran")
             for (index, moved) in during.enumerated() {
                 XCTAssertGreaterThan(moved, 45, "\(name): sample \(index), the rows were \(moved) pt under where they rest, "
                     + "not a slot lower: they sprang back under the wheel (or the search field went); samples \(during); \(after)")
@@ -162,10 +167,18 @@ final class PullToRefreshSlotUITests: XCTestCase {
         XCTAssertEqual(after.overlapFrames, 0, "\(name): the wheel drew over the first row in \(after.overlapFrames) frames "
             + "(closest \(after.minClearance) pt); \(after)")
         XCTAssertGreaterThanOrEqual(after.minClearance, 0, "\(name): the wheel reached \(-after.minClearance) pt over the first row; \(after)")
-        // From the lift (the trace's last `L` before its `E`): Mail's 0.7 s hold at least, the 2 s deadline at most.
+        // From the lift (the trace's last `L` before its `E`): Mail's 0.7 s hold at least. A read longer than
+        // the deadline (every case but the instant read: its `fetch` seconds end about `fetch - 1.5` s after
+        // the lift) is ended by the deadline (the trace's `D`), not by the read. The bound allows the deadline
+        // 1.5 s late: the UI test's own reads of the app hold its main actor on a loaded host (2.93 s on
+        // aws-m4pro-8 on 2026-12-06; 2.0 to 2.1 s on an idle one); #75220's control ended a 6 s read 4.98 s
+        // after the lift, and never ended one that never answers.
         let liftToEnd = after.liftToEndMs
         XCTAssertGreaterThanOrEqual(liftToEnd, 650, "\(name): the refresh ended \(liftToEnd) ms after the lift, before Mail's hold; \(after)")
-        XCTAssertLessThanOrEqual(liftToEnd, 2_400, "\(name): the wheel turned \(liftToEnd) ms after the lift, past the 2 s deadline; \(after)")
+        XCTAssertLessThanOrEqual(liftToEnd, 3_500, "\(name): the wheel turned \(liftToEnd) ms after the lift, past the 2 s deadline; \(after)")
+        if fetch > 3 {
+            XCTAssertTrue(after.endedByDeadline, "\(name): a \(fetch) s read ended the refresh, not the 2 s deadline; \(after)")
+        }
         if fetch == 0 {
             // Mail's hold: the finger lifts at least 0.25 s after the arm, then 0.7 s at rest.
             XCTAssertGreaterThanOrEqual(after.lastTurnMs, 900, "\(name): an instant read flicked the wheel (\(after.lastTurnMs) ms); \(after)")
@@ -206,6 +219,12 @@ final class PullToRefreshSlotUITests: XCTestCase {
                 if head == "E", let lift { return t - lift }
             }
             return -1
+        }
+
+        /// The trace has the deadline's step (`D`): the refresh ended at ``ListPullToRefresh/longestHoldAfterLift``.
+        var endedByDeadline: Bool {
+            guard let trace = raw.components(separatedBy: " trace=").last?.components(separatedBy: " | ").first else { return false }
+            return trace.split(separator: ";").contains { $0.split(separator: ",").first == "D" }
         }
 
         init(_ raw: String) {
