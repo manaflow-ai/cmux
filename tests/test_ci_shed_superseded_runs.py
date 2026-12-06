@@ -268,7 +268,7 @@ class BaseStartedTests(unittest.TestCase):
                              "keep:coalesces-its-own-pushes", status)
             picks, _ = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
             self.assertEqual(picks, [], status)
-        lane = run(head_branch="lane/x", event="push", status="queued", name="backend", path=".github/workflows/backend.yml")
+        lane = run(head_branch="feature", event="push", status="queued", name="backend", path=".github/workflows/backend.yml")
         self.assertEqual(why(lane), "superseded")
 
     def test_a_base_push_run_with_a_finished_job_is_kept_behind_a_newer_push(self):
