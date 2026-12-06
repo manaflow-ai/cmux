@@ -117,7 +117,8 @@ extension PaneController {
     /// terminal opened from the docked agent chat) sends only an explicit
     /// `cwd` and lets the daemon's resolver pick the rest
     /// (NEW-TERMINAL-INHERITS-CWD).
-    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, typingAhead page: String? = nil, keep: Bool? = nil,
+    func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running program: [String]? = nil, named name: String? = nil,
+                        typingAhead page: String? = nil, keep: Bool? = nil,
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
@@ -164,9 +165,14 @@ extension PaneController {
             do {
                 var start = cwd
                 if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
-                let created = try await connection.newTab(in: try await daemon.store.daemonTarget(handle), options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)); BenchSpans.mark("daemon.newTab.returned")
+                let target = try await daemon.store.daemonTarget(handle)
+                // `program` (a Cloud v2 chat's machine terminal): the tab's own program, so `text` is never typed into a shell.
+                var ran: SurfaceCreated?
+                if let program, let workspace { ran = try await connection.newTab(running: program, name: name, in: target, workspace: workspace, cwd: start, size: size) }
+                let plain: SurfaceCreated? = ran == nil ? try await connection.newTab(in: target, options: SpawnOptions(cwd: start, size: size, workspace: workspace, keep: keep)) : nil
+                guard let created = ran ?? plain else { return nil }; BenchSpans.mark("daemon.newTab.returned")
                 whenMade?(created.surface) // before the text goes and the tab is selected: what its cell needs from its first frame
-                if let text { try await connection.send(created.surface, text: text) }
+                if let text, ran == nil { try await connection.send(created.surface, text: text) }
                 if let page {
                     try await services.newTabTypeAhead.drain(page) { try await connection.send(created.surface, text: $0) }
                 }
