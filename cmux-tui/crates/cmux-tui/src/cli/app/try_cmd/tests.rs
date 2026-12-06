@@ -2216,3 +2216,32 @@ fn a_set_from_before_pack_names_no_zstd_copy() {
     let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
     assert!(signed.iter().all(|wanted| wanted.zst_size.is_none()));
 }
+
+#[test]
+fn a_team_signed_app_holds_every_live_try_to_its_own_team() {
+    // 2026-12-06: `cmux app try SHA` by hand (not the channel) swapped the ad-hoc bin/cmux into
+    // a Team-signed NIGHTLY. The app's own Team ID decides, whoever runs the try.
+    use super::{LiveTeam, live_team};
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), false),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), true),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(live_team(None, true), LiveTeam::ThisBuild);
+    assert_eq!(live_team(None, false), LiveTeam::None);
+    assert!(LiveTeam::None.check(Path::new("/nonexistent")).is_ok());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ad_hoc_file_fails_the_apps_team_check() {
+    // The test binary is linker-signed ad hoc, as CI's published mac-live binaries are.
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(cmux_link::app_caller::team_of_path(&exe).unwrap(), None);
+    let error = super::LiveTeam::App("7WLXT3NR37".to_owned()).check(&exe).unwrap_err();
+    assert!(error.contains("not signed by the app's team 7WLXT3NR37"), "{error}");
+    assert!(super::LiveTeam::App("not a team".to_owned()).check(&exe).is_err());
+}

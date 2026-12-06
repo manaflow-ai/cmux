@@ -1,0 +1,293 @@
+import UIKit
+import XCTest
+
+/// Aziz, 2026-12-05, iPhone 17 Pro Max, dark: "the border is still drawn around the composer bar
+/// edges when the text is long enough." The terminal composer's field, grown past about three
+/// lines, drew a lighter fill and a bright rim on every side, and Chief's field did the same.
+/// Both fields' glass sat inside the view that carries the transcript's bottom
+/// `UIScrollEdgeElementContainerInteraction`. Glass in such a container takes the scroll edge's
+/// own glass style, and on iOS 26 that style turns a glass shape taller than about 70 pt into a
+/// lighter material with a brighter rim (iOS 26.5, 17 Pro Max, over black: a 40 pt field 25 fill
+/// and 54 rim, 84 pt 46 and 82-89, 326 pt 33 and 77). Out of the container the field keeps the
+/// regular glass, as the agent chat's card does (17 fill and 55 rim at 200 pt).
+///
+/// Grows each composer from one line to its tallest, scrolls inside it and puts the keyboard down
+/// (in light, dark and at the largest text size), and reads the field's fill and its rim at the left, right, top and bottom edges (and the circle
+/// beside it) in every frame. Each state's fill and rim stay within a few levels of the
+/// one-line field's. Frames, numbers and the edge probe's report (`-cmux-scroll-edge-probe`: the
+/// bottom edge's containers and UIKit's edge views) are attachments for the PR's crops. On iOS 27 the
+/// material does not change with size, so the test passes there with or without the fix.
+final class ComposerTallRimUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    /// How far a taller field's fill and rim may drift from the one-line field's (luma, 0-255).
+    /// The regular glass's own size adaptivity moves them by up to 9 and 14 (iOS 26.5, 17 Pro Max and
+    /// 16e); the bug moved them by 21 and 23 to 39.
+    static let fillDrift: Double = 13
+    static let rimDrift: Double = 17
+    static let circleDrift: Double = 14
+
+    @MainActor func testTerminalComposerDark() throws { try terminal(look: "dark", appearance: .dark) }
+    @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
+    @MainActor func testTerminalComposerLargeText() throws {
+        try terminal(look: "dark-ax3", appearance: .dark,
+                     extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+    @MainActor func testChiefComposerDark() throws { try chief(look: "dark", appearance: .dark) }
+    @MainActor func testChiefComposerLight() throws { try chief(look: "light", appearance: .light) }
+    /// Chief's field takes Dynamic Type (the terminal's keeps its own size): at AX3 one line is
+    /// already about 68 pt tall.
+    @MainActor func testChiefComposerLargeText() throws {
+        try chief(look: "dark-ax3", appearance: .dark,
+                  extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+
+    // MARK: Terminal
+
+    @MainActor
+    private func terminal(look: String, appearance: XCUIDevice.Appearance, extra: [String] = []) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .dark }
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-cmux-scroll-edge-probe"] + extra
+        app.launch()
+        defer { app.terminate() }
+
+        let field = app.textViews["terminal.composer.field"]
+        let send = app.buttons["terminal.composer.send"].firstMatch
+        let attach = app.buttons["terminal.composer.attach"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): the composer field\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 2)
+        // A draft kept from an earlier launch goes with a send.
+        if let value = field.value as? String, !value.isEmpty, field.frame.height > 45 {
+            send.tap()
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        var readings: [Reading] = []
+        func read(_ state: String) {
+            let glass = Self.terminalGlass(field: field.frame, send: send.frame)
+            readings.append(measure(app, surface: "terminal", look: look, state: state, glass: glass,
+                                    circle: attach.exists ? attach.frame : nil))
+        }
+        read("0-empty-kbd-down")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
+        field.typeText("line 1")
+        Thread.sleep(forTimeInterval: 1.2)
+        read("1-line")
+        for count in 2...16 {
+            field.typeText("\nline \(count)")
+            if [2, 3, 6, 10, 16].contains(count) {
+                Thread.sleep(forTimeInterval: 1.2)
+                read(count == 16 ? "16-lines-max" : "\(count)-lines")
+            }
+        }
+        // Scrolled inside the full field.
+        field.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 2)
+        read("17-max-scrolled")
+        for _ in 0..<3 where app.keyboards.firstMatch.exists {
+            app.descendants(matching: .any)["terminal.key.keyboard"].firstMatch.tap()
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        read("18-max-kbd-down")
+        judge(readings, surface: "terminal", look: look)
+        // Leave no draft for the next launch.
+        send.tap()
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    /// The field's glass: from 14 pt left of the text view to 6 pt right of the send circle
+    /// (`TerminalComposer.fieldContainer`), the text view's height.
+    private static func terminalGlass(field: CGRect, send: CGRect) -> CGRect {
+        CGRect(x: field.minX - 14, y: field.minY, width: send.maxX + 6 - (field.minX - 14), height: field.height)
+    }
+
+    // MARK: Chief
+
+    @MainActor
+    private func chief(look: String, appearance: XCUIDevice.Appearance, extra: [String] = []) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .dark }
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
+                                "-cmux-scroll-edge-probe"] + extra
+        app.launch()
+        defer { app.terminate() }
+
+        let field = app.textViews["conversation.composer.text"]
+        let plus = app.buttons["conversation.composer.plus"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief's composer\n\(app.debugDescription)")
+        Thread.sleep(forTimeInterval: 3)
+        var readings: [Reading] = []
+        func read(_ state: String) {
+            // The field's glass starts 16 pt left of the text view (ConversationComposerView's
+            // `fieldTextInset`) and has the text view's height; its right edge is read from the row.
+            let frame = field.frame
+            let glass = CGRect(x: frame.minX - 16, y: frame.minY, width: frame.width + 32, height: frame.height)
+            readings.append(measure(app, surface: "chief", look: look, state: state, glass: glass,
+                                    circle: plus.exists ? plus.frame : nil, readsRight: false))
+        }
+        read("0-empty")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(look): the keyboard comes up")
+        if let value = field.value as? String, !value.isEmpty, field.frame.height > 45 {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+        }
+        field.typeText("one")
+        Thread.sleep(forTimeInterval: 1.5)
+        read("1-line")
+        field.typeText("\ntwo\nthree")
+        Thread.sleep(forTimeInterval: 1.5)
+        read("3-lines")
+        field.typeText("\nfour\nfive\nsix")
+        Thread.sleep(forTimeInterval: 1.5)
+        read("6-lines")
+        field.typeText((7...16).map { "\nline \($0)" }.joined())
+        Thread.sleep(forTimeInterval: 1.5)
+        read("16-lines-max")
+        // Scrolled inside the full field: a short press, then a slow drag down within it (a swipe on
+        // the field puts the keyboard down, as in Messages).
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(forDuration: 0.05, thenDragTo: field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1.5)
+        read(app.keyboards.firstMatch.exists ? "17-max-scrolled" : "17-max-scrolled-kbd-down")
+        if app.keyboards.firstMatch.exists {
+            field.swipeDown(velocity: .slow)
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+            Thread.sleep(forTimeInterval: 1.5)
+            read("18-max-kbd-down")
+        }
+        judge(readings, surface: "chief", look: look)
+        // Leave no draft behind (the keyboard is down: focus the field first).
+        if let value = field.value as? String, !value.isEmpty {
+            field.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count + 2))
+            }
+        }
+    }
+
+    // MARK: Reading the glass
+
+    private struct Reading {
+        let state: String
+        let height: CGFloat
+        let fill: Double
+        let rims: [String: Double]
+        let circleFill: Double?
+        let circleRim: Double?
+    }
+
+    /// The tallest states against the one-line field: fill and every rim within their drift.
+    private func judge(_ readings: [Reading], surface: String, look: String) {
+        guard let one = readings.first(where: { $0.state == "1-line" }) else {
+            XCTFail("\(surface) \(look): no one-line reading")
+            return
+        }
+        for reading in readings where reading.height > one.height + 10 {
+            XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), Self.fillDrift,
+                                     "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt): the field's fill \(Int(reading.fill)) against \(Int(one.fill)) at one line")
+            // Against the one-line field's brightest rim, the glass's rim level: its top edge reads a
+            // few levels dimmer than its sides at one line (41 against 47 on Chief's field), so each
+            // edge against its own one-line value would flag the regular glass's own size adaptivity.
+            let base = one.rims.values.max() ?? 0
+            for (edge, rim) in reading.rims {
+                XCTAssertLessThanOrEqual(rim - base, Self.rimDrift,
+                                         "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt): the \(edge) rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+            if let rim = reading.circleRim, let base = one.circleRim {
+                XCTAssertLessThanOrEqual(rim - base, Self.circleDrift,
+                                         "\(surface) \(look) \(reading.state): the circle beside the field, rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+        }
+    }
+
+    @MainActor
+    private func measure(_ app: XCUIApplication, surface: String, look: String, state: String, glass: CGRect,
+                         circle: CGRect?, readsRight: Bool = true) -> Reading {
+        let screen = app.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
+        shot.name = "\(surface)-\(look)-\(state)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let window = app.windows.firstMatch.frame
+        guard let pixels = Pixels(screen.image), window.width > 0 else {
+            XCTFail("\(surface) \(look) \(state): no pixels")
+            return Reading(state: state, height: glass.height, fill: 0, rims: [:], circleFill: nil, circleRim: nil)
+        }
+        let scale = Double(pixels.width) / window.width
+        func luma(_ x: CGFloat, _ y: CGFloat) -> Double { pixels.luma(Int(Double(x) * scale), Int(Double(y) * scale)) }
+        // The rim: the brightest point from 2 pt outside the edge to 3 pt inside it, a pixel at a time.
+        func rim(from x: CGFloat, _ y: CGFloat, dx: CGFloat, dy: CGFloat) -> Double {
+            let step = 1 / CGFloat(scale)
+            return stride(from: CGFloat(-2), through: 3, by: step).map { luma(x + dx * $0, y + dy * $0) }.max() ?? 0
+        }
+        let midY = glass.midY
+        // Right of the short draft lines and left of the send circle.
+        let topX = glass.minX + glass.width * 0.62
+        let fill = luma(glass.minX + 8, midY)
+        var rims = ["left": rim(from: glass.minX, midY, dx: 1, dy: 0),
+                    "top": rim(from: topX, glass.minY, dx: 0, dy: 1),
+                    "bottom": rim(from: topX, glass.maxY, dx: 0, dy: -1)]
+        if readsRight { rims["right"] = rim(from: glass.maxX, midY, dx: -1, dy: 0) }
+        var circleFill: Double?
+        var circleRim: Double?
+        if let circle, circle.width > 0 {
+            circleFill = luma(circle.minX + 6, circle.midY)
+            circleRim = rim(from: circle.minX, circle.midY, dx: 1, dy: 0)
+        }
+        let note = XCTAttachment(string: String(
+            format: "%@ %@ %@ glass=%@ height=%.0f fill=%.0f rims=%@ circle=%@ fill=%@ rim=%@",
+            surface, look, state, "\(glass)", glass.height, fill,
+            rims.sorted { $0.key < $1.key }.map { "\($0.key):\(Int($0.value))" }.joined(separator: ","),
+            "\(circle ?? .zero)", circleFill.map { "\(Int($0))" } ?? "-", circleRim.map { "\(Int($0))" } ?? "-"))
+        note.name = "\(surface)-\(look)-\(state)-numbers"
+        note.lifetime = .keepAlways
+        add(note)
+        let probe = app.descendants(matching: .any)["scroll.edge.probe"]
+        if probe.exists, let report = probe.value as? String {
+            let edges = XCTAttachment(string: report)
+            edges.name = "\(surface)-\(look)-\(state)-edges"
+            edges.lifetime = .keepAlways
+            add(edges)
+        }
+        return Reading(state: state, height: glass.height, fill: fill, rims: rims, circleFill: circleFill, circleRim: circleRim)
+    }
+}
+
+/// A screenshot's RGBA bytes, for Rec. 709 lumas (0-255).
+private struct Pixels {
+    let width: Int
+    let height: Int
+    private let data: [UInt8]
+
+    init?(_ image: UIImage) {
+        guard let cg = image.cgImage else { return nil }
+        width = cg.width
+        height = cg.height
+        var bytes = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
+                                          bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            return true
+        }
+        guard drawn else { return nil }
+        data = bytes
+    }
+
+    func luma(_ x: Int, _ y: Int) -> Double {
+        let x = min(max(x, 0), width - 1), y = min(max(y, 0), height - 1)
+        let i = (y * width + x) * 4
+        return 0.2126 * Double(data[i]) + 0.7152 * Double(data[i + 1]) + 0.0722 * Double(data[i + 2])
+    }
+}
