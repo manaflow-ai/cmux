@@ -1,0 +1,1003 @@
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { totalmem, userInfo } from "node:os";
+import { join } from "node:path";
+import type { FolderProjection, FolderTransport, MachineFolderProjectRequest, MachineFolderRestoreResponse, ProjectedEntry, ProjectionChanges, ProjectionFetch, ProjectionListing, ProjectionWalk } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES, PROJECTION_FETCH_MS, PROJECTION_FORGOT_PATHS, PROJECTION_READ_BYTES } from "@cloud-ts/protocol/ext/folder";
+import { watchResume } from "../boot.ts";
+import { controlIdentity } from "../identity.ts";
+import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
+import { serveNfs4 } from "./projection-nfs4.ts";
+import type { MachineApi } from "./types.ts";
+
+// The machine's half of a projected folder (protocol/src/ext/folder.ts): a folder of the
+// person's computer too big to copy, shown here as it is there.
+//
+//   ~/chats/folders/<session>/<name>           the chat's cwd: a kernel overlay of
+//     lower  ~/.cloud-ts/projection/<id>/lower   the folder, read-only: a 9p or NFSv4 mount of the server below
+//     upper  ~/.cloud-ts/projection/<id>/upper   everything the agent writes (never sent anywhere)
+//
+// Which of the two mounts is the kernel's to say (`projectionTransport`): NFSv4 where it has it (the
+// standard machine image has nothing else: no 9p, no FUSE, no modules to load), else 9p; where it has
+// neither, the start is refused in words. The file server (projection-9p.ts, projection-nfs4.ts)
+// answers from `ProjectedTree`: a directory is asked of the
+// person's computer the first time it is opened (the answer brings the directories below it
+// too, so a walk costs a few questions), a file's bytes the first time they are read, in
+// blocks kept in a sparse file on this machine's disk. The kernel keeps names, stats and pages
+// it has seen, so most calls never reach this process a second time. While the
+// computer is away, what was fetched still reads and the rest fails with EIO after
+// `PROJECTION_FETCH_MS`, never a hang.
+//
+// The folder stays the person's: what they change on their computer after the start shows here. The
+// computer says when something changed (Ext `changed`), and the tree asks what (`changes`); it also asks by
+// itself while the kernel is asking (at most every `FRESH_MS`), after a pause, and now and then. A
+// directory named in the answer is marked, its count of changes goes up, and it is read again the next
+// time anything in it is asked about. Over NFS the kernel asks about a directory again every second
+// (`acdirmin`), sees the count moved, and looks its names up again: a new file, an edit, a rename and a
+// delete show within a few seconds. Two things the kernel keeps that no file server can reach are let go
+// of by hand (`release`): the overlay remembers for good that a name was not there, and 9p's client
+// (`cache=loose`) never asks about anything twice.
+
+/**
+ * The biggest message the kernel and the file server exchange. The kernel sets aside one unbroken piece of
+ * memory this big for every call: at 1 MiB, a machine whose memory was full of the names of a big walk had
+ * none left in one piece, and reading a directory failed with "Cannot allocate memory".
+ */
+const P9_MSIZE = 128 * 1024;
+
+/** The kernel's memory for names it can give back, in bytes (0 where it cannot be read). */
+function reclaimableNames(): number {
+  try {
+    const m = /^SReclaimable:\s+(\d+) kB/m.exec(readFileSync("/proc/meminfo", "utf8"));
+    return m ? Number(m[1]) * 1024 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Bytes of a file fetched and kept as one piece. */
+const BLOCK = 256 * 1024;
+/** Blocks in one question at most (`PROJECTION_READ_BYTES`). */
+const RUN = Math.floor(PROJECTION_READ_BYTES / BLOCK);
+/** Questions to the person's computer in flight at once. */
+const PARALLEL = 12;
+/** Listings kept for a parent that has not arrived; past this they are dropped and asked for again when opened. */
+const EARLY_MAX = 20_000;
+/** Read-ahead of a directory's other files: none bigger than this, and no more than this in all per directory. */
+const AHEAD_FILE_BYTES = 256 * 1024;
+const AHEAD_DIR_BYTES = 8 * 1024 * 1024;
+/** The person's computer is asked what changed at most this often, and only while the folder is being used. */
+export const FRESH_MS = 1000;
+/**
+ * A call waits for that answer only when the last one is older than this (the folder was not in use for a while: what
+ * the person changed meanwhile must show in the very next answer). While the folder is in steady use the question is
+ * asked beside the calls, which never wait: a walk or a build is not slowed by it.
+ */
+const FRESH_BLOCK_MS = 3000;
+/** A call waits this long at most for that answer; a slow one is applied when it comes. */
+const FRESH_WAIT_MS = 1500;
+/** After the computer did not answer, it is not asked again for this long (it is away), and no call waits for it. */
+const AWAY_MS = 10_000;
+/** A control plane or a computer that does not know the question is asked this seldom. */
+const UNKNOWN_MS = 5 * 60_000;
+/**
+ * How long after a change is known the kernel is made to let go of what it holds: past the second its NFS client
+ * keeps a directory's attributes (`acdirmax=1`), so a name asked for again is asked of the file server.
+ */
+const RELEASE_MS = 1200;
+/** Without a word from the computer it is asked anyway: this often while the folder is in use, this seldom while it is not. */
+const BACKGROUND_MS = 10_000;
+const IDLE_MS = 60_000;
+/** A directory that could not be read again is tried again after this long; until then it reads as it was. */
+const STALE_RETRY_MS = 5000;
+
+/**
+ * Entries of the folder held in memory at most (`CLOUD_TS_PROJECTION_NODES`; otherwise by the machine's
+ * memory, about a twelfth of it), plus what the newest answer brought. A walk of a folder of millions of files (`find`, `du`) passes
+ * every one of them through here: past this, the directories read longest ago are forgotten,
+ * deepest first, and asked of the computer again if something comes back to them.
+ */
+export const nodeCap = (env: Record<string, string | undefined> = process.env, mem = totalmem()) =>
+  Math.max(1000, Number(env.CLOUD_TS_PROJECTION_NODES) || Math.min(4_000_000, Math.max(200_000, Math.floor(mem / 12 / 400))));
+
+/** `blocks`: the pieces of the file this machine holds (in the cache file named by its ino). */
+/**
+ * `marks`: how often the computer said something changed in the directory; `seen`: the count its entries were last read at
+ * (they are old while the two differ). `gen`: counts a file's versions (bytes fetched of an older one are dropped).
+ */
+type Node = P9Node & { parent: Node | null; marks?: number; seen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
+export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
+
+/**
+ * An answer the computer packed (gzip) comes unpacked by `fetch`. Behind the hosted control plane it came
+ * packed still: the edge packs once more a body that says it is gzip, and `fetch` undoes only that. So what
+ * is still gzip is unpacked here; an answer that came right is left as it is.
+ */
+export function unpacked(d: Uint8Array): Uint8Array {
+  for (let i = 0; i < 2 && d.length > 18 && d[0] === 0x1f && d[1] === 0x8b && d[2] === 8; i++) {
+    try {
+      d = Bun.gunzipSync(d as Uint8Array<ArrayBuffer>);
+    } catch {
+      break; // bytes that only begin like gzip
+    }
+  }
+  return d;
+}
+
+const errnoOf = (code: unknown) => (typeof code === "string" && code in ERRNO ? ERRNO[code as keyof typeof ERRNO] : ERRNO.EIO);
+
+export class ProjectedTree implements P9Tree {
+  readonly root: Node;
+  private nextIno = 2;
+  private listing = new Map<Node, Promise<Map<string, Node>>>();
+  private fetching = new Map<string, Promise<void>>();
+  private running = 0;
+  private waiters: (() => void)[] = [];
+  readonly stats = { lists: 0, listMs: 0, reads: 0, bytes: 0, failed: 0, ahead: 0, nodes: 0, forgotten: 0, polls: 0, changed: 0, relists: 0 };
+  /** Why the last question that failed did, in the control plane's words (for a start that fails, and the log). */
+  lastFailure = "";
+  /** Directories whose entries are held, the one used longest ago first. */
+  private readonly held = new Map<Node, true>();
+  private readonly folds: boolean;
+
+  constructor(
+    p: FolderProjection,
+    private readonly fetcher: Fetcher,
+    /** Where fetched bytes are kept. */
+    private readonly cacheDir: string,
+    readonly cap = nodeCap(),
+  ) {
+    this.root = this.node(p.root, null);
+    this.folds = p.fold === true;
+    mkdirSync(cacheDir, { recursive: true });
+  }
+
+  private node(e: ProjectedEntry, parent: Node | null): Node {
+    const ms = Number(e.mt) || 0;
+    return {
+      ino: parent ? this.nextIno++ : 1,
+      t: e.t === "d" || e.t === "l" ? e.t : "f",
+      mode: Number(e.m) & 0o7777,
+      size: Math.max(0, Number(e.s) || 0),
+      mtime: Math.floor(ms / 1000),
+      mtimeNs: Math.floor(ms % 1000) * 1e6,
+      ...(e.t === "l" ? { link: String(e.l ?? "") } : {}),
+      name: e.n,
+      parent,
+    };
+  }
+
+  private pathOf(n: Node): string {
+    const parts: string[] = [];
+    for (let at: Node | null = n; at?.parent; at = at.parent) parts.push(at.name);
+    return parts.reverse().join("/");
+  }
+
+  /** One question at a time per slot; the answer, or the errno the read ends with. */
+  private async ask(a: ProjectionFetch): Promise<Response> {
+    while (this.running >= PARALLEL) await new Promise<void>((r) => this.waiters.push(r));
+    this.running++;
+    try {
+      let r: Response;
+      try {
+        r = await this.fetcher(a);
+      } catch (e) {
+        this.lastFailure = `no answer from the control plane (${(e as Error).message})`;
+        throw new P9Error(ERRNO.EIO); // the link is down, or the answer never came
+      }
+      if (!r.ok) {
+        const j = (await r.json().catch(() => null)) as { code?: string; error?: string } | null;
+        this.lastFailure = `${r.status}${j?.error ? `: ${j.error}` : ""}`;
+        throw new P9Error(errnoOf(j?.code));
+      }
+      return r;
+    } catch (e) {
+      this.stats.failed++;
+      throw e;
+    } finally {
+      this.running--;
+      this.waiters.shift()?.();
+    }
+  }
+
+  private adopt(dir: Node, entries: ProjectedEntry[]): Map<string, Node> {
+    const kids = new Map<string, Node>();
+    const kept = dir.keptDirs;
+    dir.keptDirs = undefined;
+    for (const e of entries) {
+      if (!e || typeof e.n !== "string" || !e.n || e.n === "." || e.n === ".." || e.n.includes("/") || e.n.includes("\0")) continue;
+      // A directory the kernel knows from before this one was forgotten is the same one again: the kernel
+      // goes on asking by the old one, and must find under it what an answer brings for its path.
+      const old = e.t === "d" ? kept?.get(e.n) : undefined;
+      if (old) {
+        const ms = Number(e.mt) || 0;
+        old.mode = Number(e.m) & 0o7777;
+        old.mtime = Math.floor(ms / 1000);
+        old.mtimeNs = Math.floor(ms % 1000) * 1e6;
+        kids.set(e.n, old);
+      } else kids.set(e.n, this.node(e, dir));
+    }
+    dir.kids = kids;
+    dir.lower = undefined;
+    dir.seen = dir.marks;
+    dir.staleTried = undefined;
+    this.stats.nodes += kids.size;
+    dir.batch = this.batch;
+    this.held.set(dir, true);
+    if (dir.parent) dir.parent.listedKids = (dir.parent.listedKids ?? 0) + 1;
+    // Listings that came before this one, for directories in it: they have their place now.
+    if (this.early.size) {
+      const base = this.pathOf(dir);
+      for (const [n, k] of kids) {
+        if (k.t !== "d" || !this.early.size) continue;
+        const rel = base ? `${base}/${n}` : n;
+        const held = this.early.get(rel);
+        if (!held) continue;
+        this.early.delete(rel);
+        if (!k.kids && !this.listing.has(k)) this.adopt(k, held);
+      }
+    }
+    return kids;
+  }
+
+  /**
+   * Past the cap: forget directories' entries until a fifth of the cap is free. Only a directory with nothing held below it goes (so nothing held is ever out of reach
+   * of the folder's top), which empties a subtree from its leaves up over a few passes. What
+   * the kernel still holds of a forgotten directory keeps working: its files read from the
+   * blocks kept on disk, and opening it asks the computer again.
+   */
+  private forget(keep: Node) {
+    if (this.stats.nodes <= Math.max(this.cap, this.full)) return;
+    const target = this.cap * 0.8;
+    // Listings waiting for a parent that has not come are not counted: at the cap they go first.
+    if (this.early.size > 500) this.early.clear();
+    const drop = (d: Node) => {
+      for (const k of d.kids!.values()) if (k.t === "d" && k.known) (d.keptDirs ??= new Map()).set(k.name, k);
+      this.stats.nodes -= d.kids!.size;
+      this.stats.forgotten++;
+      d.kids = undefined;
+      d.lower = undefined;
+      d.dirs = undefined;
+      d.swept = false;
+      d.readHere = 0;
+      d.seen = d.marks;
+      // Never opened: the computer thinks it is here. The next question says it is not.
+      if (!d.opened) this.forgotAhead.push(this.pathOf(d));
+      d.opened = false;
+      this.held.delete(d);
+      if (d.parent?.listedKids) d.parent.listedKids--;
+    };
+    // Where a walk is now, and every directory above that: the kernel is still reading names out of them
+    // (it lists a directory, then goes into its directories one by one), though all below them may be gone.
+    const inUse = new Set<Node>();
+    for (const from of [keep, this.lastOpened]) for (let at: Node | null = from; at && !inUse.has(at); at = at.parent) inUse.add(at);
+    const free = (d: Node) => !inUse.has(d) && d !== this.root && !d.listedKids && !this.listing.has(d) && d.kids !== undefined;
+    // First what was opened, longest ago first: a walk is done with it. A directory goes only after
+    // the ones in it, so another look takes what the last one freed.
+    for (let pass = 0; pass < 8 && this.stats.nodes > target; pass++) {
+      const before = this.stats.nodes;
+      for (const d of this.held.keys()) {
+        if (this.stats.nodes <= target) break;
+        if (d.opened && free(d)) drop(d);
+      }
+      if (this.stats.nodes === before) break;
+    }
+    // Then what came unasked and was never opened, the longest held first: the top of some other part of
+    // the folder, or what came ahead of another walk. Never what the answer just taken in brought: that is
+    // what the walk that asked reads next, and dropping it would make it ask for each directory by itself.
+    if (this.stats.nodes > target) {
+      for (const d of this.held.keys()) {
+        if (this.stats.nodes <= target) break;
+        if (d.batch !== this.batch && free(d)) drop(d);
+      }
+    }
+    this.full = this.stats.nodes > this.cap ? this.stats.nodes + Math.ceil(this.cap / 20) : 0;
+  }
+
+  private lastOpened: Node | null = null;
+  /** Above zero: directories are opened and then the ones in them. Below: the ones in them are left alone. */
+  private depthLean = 0;
+
+  known(node: P9Node) {
+    (node as Node).known = true;
+  }
+
+  /** The file server's word that `dir` is being read from its start: how the folder is being walked shows in the order. */
+  opened(dir: P9Node) {
+    const d = dir as Node;
+    const last = this.lastOpened;
+    if (last === d) return;
+    this.lastOpened = d;
+    // The directories above the one being read are in use too: with several walks at once (a search's
+    // threads), each keeps its own way down from being forgotten.
+    for (let at: Node | null = d; at; at = at.parent) this.touch(at);
+    if (!last) return;
+    if (d.parent === last) this.depthLean = Math.min(6, this.depthLean + 1);
+    else if (last.kids && this.hasDirs(last) && !this.below(d, last)) this.depthLean = Math.max(-6, this.depthLean - 1);
+  }
+
+  private hasDirs(d: Node): boolean {
+    if (d.dirs === undefined) {
+      d.dirs = false;
+      for (const k of d.kids!.values()) if (k.t === "d") { d.dirs = true; break; } // prettier-ignore
+    }
+    return d.dirs;
+  }
+
+  private below(d: Node, top: Node): boolean {
+    for (let at: Node | null = d.parent; at; at = at.parent) if (at === top) return true;
+    return false;
+  }
+
+  /** How the folder is being walked, once the order of opens says so. */
+  walk(): ProjectionWalk | undefined {
+    return this.depthLean >= 2 ? "deep" : this.depthLean <= -2 ? "wide" : undefined;
+  }
+
+  /** Directories dropped before they were opened, to tell the computer with the next question. */
+  private forgotAhead: string[] = [];
+
+  /** Counts the answers taken in: a directory knows which one brought it. */
+  private batch = 0;
+
+  /** Nothing could be forgotten at this many entries (all of it is above something held): not tried again until there are more. */
+  private full = 0;
+
+  /** `dir` was just used: it is the last to be forgotten. */
+  private touch(dir: Node) {
+    dir.opened = true;
+    if (this.held.delete(dir)) this.held.set(dir, true);
+  }
+
+  /**
+   * Listings of directories whose parent is not known here yet. Questions are asked several at
+   * a time, and the computer does not send a directory twice: an answer can carry a directory
+   * whose parent is in another answer still on its way. It is kept until that one lands.
+   */
+  private readonly early = new Map<string, ProjectedEntry[]>();
+
+  /** A name spelled in another case, when the computer's disk would find it (`FolderProjection.fold`). */
+  fold(dir: P9Node, name: string): P9Node | undefined {
+    if (!this.folds) return undefined;
+    const d = dir as Node;
+    if (!d.kids) return undefined;
+    if (!d.lower) {
+      d.lower = new Map();
+      for (const [n, k] of d.kids) if (!d.lower.has(n.toLowerCase())) d.lower.set(n.toLowerCase(), k);
+    }
+    return d.lower.get(name.toLowerCase());
+  }
+
+  children(dir: P9Node): Promise<Map<string, P9Node>> {
+    const d = dir as Node;
+    if (d.kids) {
+      this.touch(d);
+      if (this.old(d)) return this.relist(d);
+      return Promise.resolve(d.kids);
+    }
+    let p = this.listing.get(d);
+    if (!p) {
+      const path = this.pathOf(d);
+      p = (async () => {
+        this.stats.lists++;
+        const dropped = this.forgotAhead;
+        this.forgotAhead = [];
+        // More than one question may name: the rest are asked for one by one when a walk reaches them.
+        const forgot = dropped.slice(0, PROJECTION_FORGOT_PATHS);
+        const walk = this.walk();
+        const t0 = performance.now();
+        const answer = await this.ask({ op: "list", path, ...(forgot.length ? { forgot } : {}), ...(walk ? { walk } : {}) });
+        let r: ProjectionListing;
+        try {
+          r = JSON.parse(Buffer.from(unpacked(new Uint8Array(await answer.arrayBuffer()))).toString("utf8")) as ProjectionListing;
+        } catch (e) {
+          // An answer that is not a listing is an I/O error with its reason kept, not an exception with none.
+          this.lastFailure = `the listing could not be read (${(e as Error).message})`;
+          this.stats.failed++;
+          throw new P9Error(ERRNO.EIO);
+        }
+        this.stats.listMs += Math.round(performance.now() - t0);
+        this.batch++;
+        const own = r?.dirs?.[path];
+        if (!Array.isArray(own)) throw new P9Error(ERRNO.EIO);
+        const kids = this.adopt(d, own);
+        d.opened = true;
+        // Directories near it came along (below it, beside it, further up), each after its parent.
+        for (const [rel, entries] of Object.entries(r.dirs)) {
+          if (rel === path || !rel || !Array.isArray(entries)) continue;
+          let at: Node | undefined = this.root;
+          for (const name of rel.split("/")) at = at?.kids?.get(name);
+          if (at && at.t === "d" && !at.kids && !this.listing.has(at)) this.adopt(at, entries);
+          // Held already, and in this answer again: it is ahead of the walk that asked, as what the answer brought new is.
+          else if (at?.kids) at.batch = this.batch;
+          else if (!at && this.early.size < EARLY_MAX) this.early.set(rel, entries);
+        }
+        this.forget(d);
+        return kids;
+      })();
+      this.listing.set(d, p);
+      p.finally(() => this.listing.delete(d)).catch(() => {});
+    }
+    return p;
+  }
+
+  // ---- what changed on the person's computer ----
+
+  private polledAt = Number.NEGATIVE_INFINITY;
+  private quietUntil = 0;
+  private polling: Promise<void> | null = null;
+  private since = "";
+  private away = false;
+  private readonly relisting = new Map<Node, Promise<Map<string, Node>>>();
+  /** Called when a question found something changed (the mount whose kernel never asks again lets go of what it holds). */
+  onChanged?: () => void;
+
+  /**
+   * Before a call is answered: ask the computer what changed, unless it was asked within `FRESH_MS`. After a
+   * pause in the folder's use the call waits for the answer (briefly: a slow one is applied when it comes), so
+   * what is answered next is about the folder as it is now. A computer that is away is asked seldom, and nothing
+   * waits for it.
+   */
+  fresh(): Promise<void> | undefined {
+    const now = performance.now();
+    if (now - this.polledAt < FRESH_MS || now < this.quietUntil) return undefined;
+    const p = this.polling ?? this.startPoll();
+    if (this.away || now - this.polledAt < FRESH_BLOCK_MS) return undefined;
+    return Promise.race([p, new Promise<void>((r) => setTimeout(r, FRESH_WAIT_MS))]);
+  }
+
+  private askAgain = false;
+  private startPoll(): Promise<void> {
+    const p: Promise<void> = this.poll().finally(() => {
+      if (this.polling !== p) return;
+      this.polling = null;
+      // Told of a change while this one was on its way: its answer may be from before it.
+      if (this.askAgain) {
+        this.askAgain = false;
+        void this.startPoll();
+      }
+    });
+    this.polling = p;
+    return p;
+  }
+
+  /**
+   * The computer said something changed: ask what now, whatever was asked lately. `anew` (the machine just woke): a
+   * question still on its way is from before the machine slept and will not be answered; it is not waited for.
+   */
+  askNow(anew = false): Promise<void> {
+    this.quietUntil = 0;
+    if (anew) this.polling = null;
+    if (!this.polling) return this.startPoll();
+    this.askAgain = true;
+    return this.polling;
+  }
+
+  private async poll(): Promise<void> {
+    const t0 = performance.now();
+    try {
+      const r = await this.fetcher({ op: "changes", since: this.since });
+      if (!r.ok) {
+        // 400: a control plane that does not know the question. Anything else: the computer is away, or does not know it.
+        this.quietUntil = performance.now() + (r.status === 400 ? UNKNOWN_MS : AWAY_MS);
+        this.away = true;
+        await r.arrayBuffer().catch(() => {});
+        return;
+      }
+      const c = JSON.parse(Buffer.from(unpacked(new Uint8Array(await r.arrayBuffer()))).toString("utf8")) as ProjectionChanges;
+      if (!c || typeof c.at !== "string") throw new Error("not an answer");
+      this.away = false;
+      this.since = c.at;
+      // From when it was asked: what changed while the answer was on its way is in the next one.
+      this.polledAt = t0;
+      this.stats.polls++;
+      let marked = 0;
+      if (c.all) for (const d of this.held.keys()) marked += this.mark(d);
+      else
+        for (const rel of Array.isArray(c.dirs) ? c.dirs : []) {
+          let at: Node | undefined = this.root;
+          if (rel) for (const name of String(rel).split("/")) at = at?.kids?.get(name);
+          if (at?.kids) marked += this.mark(at);
+        }
+      if (marked) {
+        this.stats.changed += marked;
+        this.onChanged?.();
+      }
+    } catch {
+      this.quietUntil = performance.now() + AWAY_MS;
+      this.away = true;
+    }
+  }
+
+  /** Something changed in `d` on the computer: the kernel sees its count moved, and the next call about it reads it again. */
+  private mark(d: Node): number {
+    const was = (d.marks ?? 0) !== (d.seen ?? 0);
+    d.rev = (d.rev ?? 0) + 1;
+    d.marks = (d.marks ?? 0) + 1;
+    d.staleTried = undefined;
+    return was ? 0 : 1;
+  }
+
+  /** Whether `d`'s entries are to be read again now: something changed in it, and the last try did not just fail. */
+  private old(d: Node): boolean {
+    return (d.marks ?? 0) !== (d.seen ?? 0) && !(d.staleTried !== undefined && performance.now() - d.staleTried < STALE_RETRY_MS);
+  }
+
+  /**
+   * `d`'s entries read again from the computer, laid over what is held: a name that is still there keeps its
+   * node (the kernel's handle to it stays good) and takes its size and time now; a file that changed drops
+   * the bytes kept of it; a name that went is gone, with all below it; a new name is a new node. A computer
+   * that does not answer leaves `d` as it was, to be tried again later.
+   */
+  private relist(d: Node): Promise<Map<string, Node>> {
+    let p = this.relisting.get(d);
+    if (p) return p;
+    p = (async () => {
+      const path = this.pathOf(d);
+      // What is marked while the answer is on its way is read again after it: the answer may be from before.
+      const at = d.marks ?? 0;
+      let own: ProjectedEntry[] | undefined;
+      let missing = false;
+      try {
+        const answer = await this.ask({ op: "list", path, only: true });
+        const r = JSON.parse(Buffer.from(unpacked(new Uint8Array(await answer.arrayBuffer()))).toString("utf8")) as ProjectionListing;
+        own = r?.dirs?.[path];
+      } catch (e) {
+        // The directory itself went (or is one no more): it has no names now, and the one above it says the rest.
+        missing = e instanceof P9Error && (e.errno === ERRNO.ENOENT || e.errno === ERRNO.ENOTDIR);
+      }
+      if (d.gone || !d.kids) return d.kids ?? new Map<string, Node>();
+      if (missing) own = [];
+      if (!Array.isArray(own)) {
+        d.staleTried = performance.now();
+        return d.kids;
+      }
+      this.stats.relists++;
+      const old = d.kids;
+      const kids = new Map<string, Node>();
+      for (const e of own) {
+        if (!e || typeof e.n !== "string" || !e.n || e.n === "." || e.n === ".." || e.n.includes("/") || e.n.includes("\0")) continue;
+        const was = old.get(e.n);
+        const t = e.t === "d" || e.t === "l" ? e.t : "f";
+        if (!was || was.t !== t) {
+          kids.set(e.n, this.node(e, d));
+          continue;
+        }
+        const ms = Number(e.mt) || 0;
+        const mtime = Math.floor(ms / 1000);
+        const mtimeNs = Math.floor(ms % 1000) * 1e6;
+        const size = Math.max(0, Number(e.s) || 0);
+        const link = t === "l" ? String(e.l ?? "") : undefined;
+        const differs = was.mtime !== mtime || was.mtimeNs !== mtimeNs || (t !== "d" && was.size !== size) || was.link !== link;
+        was.mode = Number(e.m) & 0o7777;
+        if (differs) {
+          was.mtime = mtime;
+          was.mtimeNs = mtimeNs;
+          if (t !== "d") was.size = size;
+          if (link !== undefined) was.link = link;
+          was.rev = (was.rev ?? 0) + 1;
+          if (t === "f") this.dropBytes(was);
+        }
+        kids.set(e.n, was);
+      }
+      for (const [name, was] of old) if (kids.get(name) !== was) this.discard(was);
+      this.stats.nodes += kids.size - old.size;
+      d.kids = kids;
+      d.lower = undefined;
+      d.dirs = undefined;
+      d.swept = false;
+      d.readHere = 0;
+      d.seen = at;
+      d.staleTried = undefined;
+      return kids;
+    })();
+    this.relisting.set(d, p);
+    p.finally(() => this.relisting.delete(d)).catch(() => {});
+    return p;
+  }
+
+  /** The bytes kept of a file are of a version it no longer has. */
+  private dropBytes(n: Node) {
+    n.gen = (n.gen ?? 0) + 1;
+    n.blocks = undefined;
+    n.next = undefined;
+    n.ahead = 0;
+    try {
+      rmSync(join(this.cacheDir, String(n.ino)), { force: true });
+    } catch {}
+  }
+
+  /** `n` is no longer in the folder, nor anything below it. */
+  private discard(n: Node) {
+    n.gone = true;
+    if (n.t === "f") return void this.dropBytes(n);
+    if (n.t !== "d") return;
+    if (n.kids) {
+      for (const k of n.kids.values()) this.discard(k);
+      this.stats.nodes -= n.kids.size;
+      this.held.delete(n);
+      if (n.parent?.listedKids) n.parent.listedKids--;
+      n.kids = undefined;
+    }
+    if (n.keptDirs) for (const k of n.keptDirs.values()) this.discard(k);
+    n.keptDirs = undefined;
+  }
+
+  /**
+   * Before `node` is answered about: every directory above it that something changed in is read again, from
+   * the top down. False when `node` turns out to be gone.
+   */
+  current(node: P9Node): Promise<boolean> | boolean {
+    const n = node as Node;
+    if (n.gone) return false;
+    let chain: Node[] | undefined;
+    for (let at = n.parent; at; at = at.parent) {
+      if (at.gone) return false;
+      if (at.kids && this.old(at)) (chain ??= []).push(at);
+    }
+    if (!chain) return true;
+    return (async () => {
+      for (const d of chain.reverse()) {
+        if (d.gone) return false;
+        if (d.kids && this.old(d)) await this.relist(d).catch(() => {});
+      }
+      return !n.gone;
+    })();
+  }
+
+  /** The file's cache, opened for one call: a walk over many files must not hold a descriptor for each. */
+  private withCache<T>(n: Node, f: (fd: number) => T): T {
+    const fd = openSync(join(this.cacheDir, String(n.ino)), n.blocks ? "r+" : "w+");
+    n.blocks ??= new Set();
+    try {
+      return f(fd);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** A block's key while it is on its way: of this version of the file. */
+  private key(n: Node, i: number): string {
+    return `${n.ino}:${n.gen ?? 0}:${i}`;
+  }
+
+  private block(n: Node, i: number): Promise<void> {
+    return n.blocks?.has(i) ? Promise.resolve() : (this.fetching.get(this.key(n, i)) ?? this.run(n, i, 1));
+  }
+
+  /** Blocks `i`..`i + count - 1` in one question to the computer. */
+  private run(n: Node, i: number, count: number): Promise<void> {
+    const off = i * BLOCK;
+    const len = Math.min(count * BLOCK, n.size - off);
+    const gen = n.gen ?? 0;
+    const p = (async () => {
+      const got = new Uint8Array(await (await this.ask({ op: "read", path: this.pathOf(n), off, len })).arrayBuffer());
+      // The file changed on the computer while these were on their way: they may be of either version, and are not kept.
+      if ((n.gen ?? 0) !== gen) return;
+      // Only an answer that is not the bytes asked for is looked at: a file that is itself gzip comes whole, at its own length.
+      const data = got.length === len ? got : unpacked(got);
+      // A file that got shorter on the computer since it was listed reads as zeros past its new end.
+      this.withCache(n, (fd) => data.length && writeSync(fd, data, 0, Math.min(data.length, len), off));
+      for (let k = 0; k < count; k++) n.blocks!.add(i + k);
+      this.stats.reads++;
+      this.stats.bytes += data.length;
+    })();
+    for (let k = 0; k < count; k++) {
+      const key = this.key(n, i + k);
+      this.fetching.set(key, p);
+      p.finally(() => this.fetching.get(key) === p && this.fetching.delete(key)).catch(() => {});
+    }
+    return p;
+  }
+
+  /** Blocks `from`..`to` that are neither here nor on their way, asked for in as few questions as `RUN` allows. */
+  private want(n: Node, from: number, to: number): void {
+    for (let i = from; i <= to; ) {
+      if (n.blocks?.has(i) || this.fetching.has(this.key(n, i))) {
+        i++;
+        continue;
+      }
+      let count = 1;
+      while (count < RUN && i + count <= to && !n.blocks?.has(i + count) && !this.fetching.has(this.key(n, i + count))) count++;
+      this.run(n, i, count).catch(() => {});
+      i += count;
+    }
+  }
+
+  /**
+   * The second file read in a directory is usually not the last (a search, a build, an editor
+   * opening a package): the directory's other small files are fetched too, in the background,
+   * so each later read is already here instead of one more question to the computer.
+   */
+  private sweep(n: Node) {
+    const dir = n.parent;
+    if (!dir?.kids || dir.swept || n.blocks) return;
+    dir.readHere = (dir.readHere ?? 0) + 1;
+    if (dir.readHere < 2) return;
+    dir.swept = true;
+    let budget = AHEAD_DIR_BYTES;
+    for (const k of dir.kids.values()) {
+      if (k === n || k.t !== "f" || k.blocks || !k.size || k.size > AHEAD_FILE_BYTES || (budget -= k.size) < 0) continue;
+      this.stats.ahead++;
+      this.block(k, 0).catch(() => {});
+    }
+  }
+
+  async read(file: P9Node, off: number, len: number): Promise<Uint8Array> {
+    const n = file as Node;
+    // A file that changes on the computer while it is read is read again from its new version, a few times at most.
+    for (let tries = 0; ; tries++) {
+      const gen = n.gen ?? 0;
+      const out = await this.readNow(n, off, len);
+      if ((n.gen ?? 0) === gen || tries >= 3) return out;
+    }
+  }
+
+  private async readNow(n: Node, off: number, len: number): Promise<Uint8Array> {
+    const end = Math.min(n.size, off + len);
+    if (off >= end) return new Uint8Array(0);
+    this.sweep(n);
+    const first = Math.floor(off / BLOCK);
+    const last = Math.floor((end - 1) / BLOCK);
+    this.want(n, first, last);
+    // A read that goes on where the last one ended is a file read through: more comes ahead of it,
+    // twice as much each time. A read anywhere else (a pack's index, a database) brings only its own blocks.
+    n.ahead = off === (n.next ?? 0) ? Math.min(Math.max(1, (n.ahead ?? 0) * 2), RUN) : 0;
+    n.next = end;
+    const blocks = Math.ceil(n.size / BLOCK);
+    if (n.ahead && last + 1 < blocks) this.want(n, last + 1, Math.min(blocks - 1, last + n.ahead));
+    const need: Promise<void>[] = [];
+    for (let i = first; i <= last; i++) need.push(this.block(n, i));
+    await Promise.all(need);
+    const out = new Uint8Array(end - off);
+    this.withCache(n, (fd) => {
+      for (let got = 0; got < out.length; ) {
+        const r = readSync(fd, out, got, out.length - got, off + got);
+        if (r <= 0) break; // past what the sparse file holds: zeros
+        got += r;
+      }
+    });
+    return out;
+  }
+
+}
+
+/** A mount or a setting never runs longer than this: a kernel that does not answer fails the start in words. */
+const RUN_MS = 90_000;
+function run(cmd: string[]): Promise<{ code: number; out: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(cmd[0]!, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const late = setTimeout(() => {
+      out += `\nno answer in ${RUN_MS / 1000} s`;
+      p.kill("SIGKILL");
+    }, RUN_MS);
+    const end = (code: number) => {
+      clearTimeout(late);
+      resolve({ code, out });
+    };
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("error", (e) => {
+      out = e.message;
+      end(127);
+    });
+    p.on("close", (code) => end(code ?? 1));
+  });
+}
+
+/** As root: the machine user may `sudo` without a password; a machine agent that is root needs none. */
+const root = (cmd: string[]) => run(process.getuid?.() === 0 ? cmd : ["sudo", "-n", ...cmd]);
+
+const safe = (s: string) => s.replace(/[^A-Za-z0-9._ -]/g, "-").replace(/^[.\s]+/, "") || "folder";
+
+/** Asks the control plane this machine is linked to, with its link token. */
+export function controlFetcher(id: string): Fetcher {
+  return (ask) => {
+    const me = controlIdentity();
+    const u = new URL(me.controlUrl);
+    const url = `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}/v1/folders/machine/${encodeURIComponent(id)}/fetch?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
+    return fetch(url, { method: "POST", body: JSON.stringify(ask), signal: AbortSignal.timeout(PROJECTION_FETCH_MS + 5000) });
+  };
+}
+
+/**
+ * How this machine's kernel can mount a folder this process serves, by what `/proc/filesystems` says it
+ * mounts: NFSv4 where it has it (the standard image's kernel has the NFSv4 client, and neither 9p nor FUSE),
+ * else 9p. `CLOUD_TS_PROJECTION_TRANSPORT` names one outright. Null: neither, and no folder is
+ * projected here.
+ */
+export function projectionTransport(filesystems: string, env: Record<string, string | undefined> = process.env): FolderTransport | null {
+  const asked = env.CLOUD_TS_PROJECTION_TRANSPORT;
+  if (asked === "9p" || asked === "nfs4") return asked;
+  const has = new Set(filesystems.split("\n").map((l) => l.trim().split(/\s+/).pop()));
+  // NFSv4 first: its kernel client asks about a directory again every second, so what changes on the person's
+  // computer shows by itself. 9p's (`cache=loose`) never asks again; it is for a kernel that has nothing else.
+  if (has.has("nfs4")) return "nfs4";
+  if (has.has("9p")) return "9p";
+  return null;
+}
+
+/** The mount of the read-only folder. NFS: by its options alone (`-i`), without the mount.nfs helper the image does not have. */
+export function lowerMount(t: FolderTransport, at: { sock: string; port: number }, lower: string): string[] {
+  if (t === "9p") return ["mount", "-t", "9p", "-o", `trans=unix,version=9p2000.L,cache=loose,ro,access=any,msize=${P9_MSIZE}`, at.sock, lower];
+  const opts = [
+    "ro",
+    "vers=4.0",
+    "proto=tcp",
+    `port=${at.port}`,
+    "addr=127.0.0.1",
+    "clientaddr=127.0.0.1",
+    "sec=sys",
+    // A file server that is gone (this process ended) fails a read within a minute or two; it never hangs one.
+    "soft",
+    "timeo=300",
+    "retrans=1",
+    // The kernel asks about a directory again after a second: one whose count of changes moved (`Nfs4.change`) has
+    // its names looked up again, and each brings its file's size and time now, so a file's own stat is kept longer
+    // (a path is how a file is nearly always reached; one held open is asked about after `acregmin`).
+    "acdirmin=1",
+    "acdirmax=1",
+    "acregmin=10",
+    "acregmax=300",
+    "lookupcache=all",
+    "rsize=1048576",
+    // Two folders are two servers on one address: each mount keeps its own.
+    "nosharecache",
+  ];
+  return ["mount", "-i", "-t", "nfs4", "-o", opts.join(","), "127.0.0.1:/", lower];
+}
+
+/** A kernel may have NFSv4 or 9p as a module it has not loaded: the list shows it only once it is. */
+async function kernelFilesystems(): Promise<string> {
+  const read = () => {
+    try {
+      return readFileSync("/proc/filesystems", "utf8");
+    } catch {
+      return "";
+    }
+  };
+  if (/\bnfs4\b/.test(read())) return read();
+  await root(["modprobe", "-q", "nfs4"]);
+  if (!/\b(nfs4|9p)\b/.test(read())) await root(["modprobe", "-q", "9p"]);
+  return read();
+}
+
+type Server = { count: { ops: number; faults: number; fids: number }; stop(): void };
+type Mounted = { server: Server; tree: ProjectedTree; dest: string; lower: string; transport: FolderTransport };
+const mounted = new Map<string, Mounted>();
+const stops = new Map<string, () => void>();
+
+/** The person's computer said something changed in the projected folder `id`: ask what. */
+export function projectionChanged(id: unknown): void {
+  if (typeof id === "string") void mounted.get(id)?.tree.askNow();
+}
+
+/** Show the projected folder `b.id` as the session's folder; the path is the session's cwd. */
+export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id)): Promise<MachineFolderRestoreResponse> {
+  const t0 = performance.now();
+  if (process.platform !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
+  const id = safe(b.id);
+  const base = join(api.home, ".cloud-ts", "projection", id);
+  const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
+  const dest = join(api.chatsDir, "folders", safe(b.sessionId), safe(b.projection.name));
+  for (const d of [lower, upper, work, cache, dest]) mkdirSync(d, { recursive: true });
+  const transport = projectionTransport(await kernelFilesystems());
+  // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
+  if (!transport)
+    throw new Error(
+      `this machine cannot show a folder from the person's computer as it is read (its kernel mounts neither 9p nor NFSv4), and ${b.projection.name} is over what is copied to a machine (${FOLDER_MAX_BYTES / (1024 * 1024)} MB, ${FOLDER_MAX_FILES} files). Start the chat in a smaller folder, or on a repository cloned on the machine.`,
+    );
+  const me = userInfo();
+  const tree = new ProjectedTree(b.projection, fetcher, cache);
+  const sock = join(base, "9p.sock");
+  const ids = { uid: me.uid, gid: me.gid };
+  const nfs = transport === "nfs4" ? serveNfs4(tree, ids) : null;
+  const server: Server = nfs ?? serveP9(tree, sock, ids);
+  const fail = async (what: string, out: string): Promise<never> => {
+    await root(["umount", "-l", lower]);
+    server.stop();
+    throw new Error(`${what} failed: ${out.trim().split("\n").slice(-2).join(" ") || "no output"}`);
+  };
+  // The folder itself is listed before anything is mounted: a computer that is not answering fails the start in words.
+  await tree.children(tree.root).catch(() => fail("reading the folder from the person's computer", `the computer did not answer${tree.lastFailure ? ` (${tree.lastFailure})` : ""}`));
+  const low = await root(lowerMount(transport, { sock, port: nfs?.port ?? 0 }, lower));
+  if (low.code !== 0) await fail(`mounting the projected folder (${transport})`, low.out);
+  const ov = await root(["mount", "-t", "overlay", "overlay", "-o", `lowerdir=${lower},upperdir=${upper},workdir=${work}`, dest]);
+  if (ov.code !== 0) await fail("mounting the chat's folder", ov.out);
+  // A repository in the folder has an index written on the person's computer: its inode, device, owner and
+  // change-time fields can never match here, and git would read every file's bytes to compare. With these two
+  // settings it compares what does carry over (size and modified time), so `git status` reads no file.
+  await root(["git", "config", "--system", "core.checkStat", "minimal"]);
+  await root(["git", "config", "--system", "core.trustctime", "false"]);
+  // A commit must not set off a repack: that reads every pack, gigabytes of them, through the person's computer.
+  await root(["git", "config", "--system", "gc.auto", "0"]);
+  await root(["git", "config", "--system", "maintenance.auto", "false"]);
+  mounted.set(b.id, { server, tree, dest, lower, transport });
+  // What the kernel holds that the file server cannot reach is let go of once a change is known, a moment after
+  // (`RELEASE_MS`): by then the kernel's NFS client asks about the changed directory again, so a name looked up in
+  // between is not remembered as missing a second time.
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  let again = false;
+  const release = () => {
+    pending = null;
+    // The overlay's own memory of names (one that was missing stays missing there for good): a remount with nothing
+    // changed has the kernel drop the names of this mount that nothing is using. 9p: every name and page, of every mount.
+    void root(transport === "9p" ? ["sysctl", "-q", "-w", "vm.drop_caches=3"] : ["mount", "-o", "remount", dest]).then(() => {
+      if (!again || pending) return;
+      again = false;
+      pending = setTimeout(release, RELEASE_MS);
+    });
+  };
+  tree.onChanged = () => {
+    if (pending) again = true;
+    else pending = setTimeout(release, RELEASE_MS);
+  };
+  // Asked without being told to: after the machine slept (what the computer said meanwhile never came), and now and
+  // then while the folder is in use (a word that was lost on the way).
+  let ops = -1;
+  let asked = performance.now();
+  const stopResume = watchResume(
+    () => 5000,
+    () => void tree.askNow(true),
+  );
+  const ask = setInterval(() => {
+    const now = performance.now();
+    const used = server.count.ops !== ops;
+    if (transport !== "9p" && now - asked < (used ? BACKGROUND_MS : IDLE_MS)) return;
+    ops = server.count.ops;
+    asked = now;
+    void tree.fresh();
+  }, transport === "9p" ? FRESH_MS : BACKGROUND_MS);
+  (ask as { unref?: () => void }).unref?.();
+  stops.set(b.id, () => {
+    clearInterval(ask);
+    stopResume();
+    if (pending) clearTimeout(pending);
+  });
+  // What the projection did, where a person looking into a slow folder can read it (`stats.json` beside the mounts).
+  let last = "";
+  let tick = performance.now();
+  let stall = 0;
+  const watch = setInterval(() => {
+    const now = performance.now();
+    stall = Math.max(stall, Math.round(now - tick - 250));
+    tick = now;
+  }, 250);
+  let shrunk = 0;
+  let shrinks = 0;
+  const report = setInterval(() => {
+    // The kernel holds on to every name it was told (a `du` or an `ls -l` of everything: every file), and this
+    // process to what the kernel holds. Past the cap, or once those names fill a fifth of the machine's memory,
+    // the kernel is asked to let go of the ones nothing is using.
+    if ((server.count.fids > tree.cap || reclaimableNames() > totalmem() / 5) && performance.now() - shrunk > 60_000) {
+      shrunk = performance.now();
+      shrinks++;
+      void root(["sysctl", "-q", "-w", "vm.drop_caches=2"]);
+    }
+    const line = JSON.stringify({ transport, ops: server.count.ops, faults: server.count.faults, fids: server.count.fids, shrinks, ...tree.stats, walk: tree.walk() ?? null, lastFailure: tree.lastFailure || null, cap: tree.cap, stallMs: stall, rssMb: Math.round(process.memoryUsage.rss() / 1e6) });
+    if (line === last) return;
+    last = line;
+    try {
+      writeFileSync(join(base, "stats.json"), `${line}\n`);
+    } catch {}
+  }, 5000);
+  for (const t of [watch, report]) (t as { unref?: () => void }).unref?.();
+  return { cwd: dest, ms: Math.round(performance.now() - t0), transport };
+}
+
+export async function unprojectAll() {
+  for (const [id, m] of mounted) {
+    await root(["umount", "-l", m.dest]);
+    await root(["umount", "-l", m.lower]);
+    m.server.stop();
+    stops.get(id)?.();
+    stops.delete(id);
+    mounted.delete(id);
+  }
+}
+
+/** What the projections did so far (for the machine's log and tests). */
+export function projectionStats() {
+  return [...mounted].map(([id, m]) => ({ id, transport: m.transport, ops: m.server.count.ops, ...m.tree.stats }));
+}

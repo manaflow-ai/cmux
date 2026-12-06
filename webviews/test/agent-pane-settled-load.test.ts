@@ -905,7 +905,7 @@ await requireBrowserLane("agent-pane-settled-load.test.ts", async () => {
     },
   );
 
-  // Leo, 2026-11-11 (a recording of his chat right after an app restart): "this is so wack idk wtf
+  // Leo, 2026-11-11 (a recording of his chat right after an app restart): "this is so wack idk
   // happened after restarting the loading is so wack". The first page reads the chat and leaves
   // what the app host keeps of it (its tail, its reading place), as the app does on quit; a second
   // page then opens it cold, as after the restart, from that and the daemon. From its first frame
