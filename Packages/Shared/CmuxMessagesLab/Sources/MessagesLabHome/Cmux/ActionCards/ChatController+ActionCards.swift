@@ -11,4 +11,25 @@ extension ChatController {
         actionCardAction?(hit.row.ref)
         return true
     }
+
+    /// Gives every action card of the conversation its live state from `states` (by card id), as one
+    /// `setCustomPart` per card that changed. Returns the cards' ids, newest first.
+    @discardableResult
+    func applyActionCardStates(_ states: [String: HomeActionCardState]) -> [String] {
+        guard let store else { return [] }
+        var newest: [String] = []
+        for message in store.state.conversation.messages.reversed() {
+            for (index, part) in message.parts.enumerated() {
+                guard case .custom(let custom) = part, custom.kind == HomeActionCardRowProvider.kind,
+                      var card = HomeActionCardRowProvider.payload(custom) else { continue }
+                if !newest.contains(card.id) { newest.append(card.id) }
+                let state = states[card.id] ?? card.state
+                guard state != card.state else { continue }
+                card.state = state
+                guard let next = HomeActionCardRowProvider.custom(card) else { continue }
+                dispatch(.setCustomPart(message.id, index, next))
+            }
+        }
+        return newest
+    }
 }

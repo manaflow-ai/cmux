@@ -27,22 +27,10 @@ extension HomeProjection {
         }
     }
 
-    /// Reapplies each card's live state and the chosen look; watches the newest cards' builds.
+    /// Reapplies each card's live state; watches the newest cards' builds.
     func refreshActionCards() {
-        guard !stopped, let store = controller.store, HomeActionCardRowProvider.installed else { return }
-        var newest: [String] = []
-        for message in store.state.conversation.messages.reversed() {
-            for (index, part) in message.parts.enumerated() {
-                guard case .custom(let custom) = part, custom.kind == HomeActionCardRowProvider.kind,
-                      var card = HomeActionCardRowProvider.payload(custom) else { continue }
-                if !newest.contains(card.id) { newest.append(card.id) }
-                let state = devBuilds.states[card.id] ?? card.state
-                guard state != card.state else { continue }
-                card.state = state
-                guard let next = HomeActionCardRowProvider.custom(card) else { continue }
-                controller.dispatch(.setCustomPart(message.id, index, next))
-            }
-        }
-        devBuilds.watch(Array(newest.prefix(HomeDevBuildClient.maxWatches)))
+        guard !stopped, HomeActionCardRowProvider.installed else { return }
+        let tags = controller.applyActionCardStates(devBuilds.states)
+        devBuilds.watch(Array(tags.prefix(HomeDevBuildClient.maxWatches)))
     }
 }
