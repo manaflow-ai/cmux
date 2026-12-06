@@ -286,7 +286,7 @@ final class ShellModel {
         // `-cmux-mobile-refuse-next-create`: the next workspace the phone makes is refused in the
         // live Mac's words for a chat folder it has no workspace in (New Workspace's error capture).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
-            mock.failNext = "Couldn't find that folder on the Mac. Pick it with Browse Folders…, then start the chat."
+            mock.failNext = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
             mock.failNextForPerson = true
         }
         // Mock mode: each Mac says what it says about its folders in `version` (Settings > Folders on

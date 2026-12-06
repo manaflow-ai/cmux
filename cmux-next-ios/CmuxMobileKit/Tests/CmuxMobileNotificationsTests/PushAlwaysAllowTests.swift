@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileNotifications
 
-/// Notifications offer what the Feed offers (`ACPPermissionRequest.phoneOptions`): every option
-/// the agent sent, lasting grants included. A paired phone answers as the Mac's pane does
-/// (pairing is its only gate, 2026-12-05).
+/// Notifications offer what the Feed offers: every answer the agent sent, Always allow too
+/// (T45, Aziz: "Everything should be allowed by default."). The Mac decides; an older Mac that
+/// still refuses a lasting grant from a phone says so in its own words.
 @Suite struct PushAlwaysAllowTests {
     func permission(_ options: [(String, String)]) -> PushPayload? {
         PushPayload(userInfo: ["cmuxMobile": [
@@ -17,6 +17,7 @@ import Testing
         let both = try #require(permission([("yes", "allow_once"), ("always", "allow_always"), ("no", "reject_once")]))
         #expect(PushActions().plan(for: both).map(\.action) == [.allowOnce, .allowAlways, .deny])
         #expect(try #require(PushReply(payload: both, button: .allowAlways)).action == .allow(optionID: "always"))
+        #expect(try #require(PushReply(payload: both, button: .allowOnce)).action == .allow(optionID: "yes"))
         #expect(PushForm(payload: both).rows.map(\.id) == ["yes", "always", "no"])
     }
 
@@ -28,13 +29,14 @@ import Testing
         var form = PushForm(payload: alwaysOnly)
         #expect(form.rows.map(\.style) == [.allow, .deny])
         #expect(form.tap(form.rows[0]) == .allow(optionID: "always"))
-        // Same options as the Feed would show for this request.
-        #expect(alwaysOnly.phoneOptions.map(\.id) == ["always", "no"])
+        // Same options as the Feed shows for this request.
+        #expect(alwaysOnly.options.map(\.id) == ["always", "no"])
     }
 
-    @Test func theLastingRejectIsOfferedToo() throws {
+    @Test func theLastingRejectIsOfferedTooAndDenyPicksTheSingleUseOne() throws {
         let p = try #require(permission([("yes", "allow_once"), ("never", "reject_always"), ("no", "reject_once")]))
-        #expect(p.phoneOptions.map(\.id) == ["yes", "never", "no"])
+        #expect(p.options.map(\.id) == ["yes", "never", "no"])
         #expect(PushForm(payload: p).rows.map(\.id) == ["yes", "never", "no"])
+        #expect(try #require(PushReply(payload: p, button: .deny)).action == .deny(optionID: "no"))
     }
 }

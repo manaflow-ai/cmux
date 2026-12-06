@@ -59,7 +59,7 @@ import Testing
                            PushOption(id: "x", label: "Weird", kind: nil),
                            PushOption(id: "r1", label: "Deny", kind: .rejectOnce)]
         var form = PushForm(payload: payload)
-        // Every option the agent offers, Always allow included (pairing is the phone's only gate).
+        // Every answer the Mac offers, Always allow too (T45: the phone hides none).
         #expect(form.rows.map(\.style) == [.allow, .allow, .deny])
         #expect(form.tap(form.rows[0]) == .allow(optionID: "a1"))
         #expect(form.tap(form.rows[1]) == .allow(optionID: "a2"))

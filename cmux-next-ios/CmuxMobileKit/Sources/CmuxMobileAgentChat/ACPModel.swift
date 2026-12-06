@@ -552,10 +552,6 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
         default: return option.phoneLabel
         }
     }
-
-    /// What a phone may answer: every option the agent sent, lasting grants included. A paired
-    /// phone answers as the Mac's own pane does (pairing is its only gate, 2026-12-05).
-    public var phoneOptions: [ACPPermissionOption] { options }
 }
 
 public struct ACPAvailableCommand: Hashable, Sendable, Codable, Identifiable {
@@ -626,17 +622,6 @@ public struct ACPMode: Hashable, Sendable, Codable, Identifiable {
 }
 
 extension ACPMode {
-    /// Modes that ask before each change (Claude Code's `default` and `plan`, the Codex bridge's
-    /// `ask`). A paired phone may pick any mode; these are only the asking ones.
-    public static let phoneModeIDs: Set<String> = ["default", "plan", "ask"]
-
-    /// `modes` a phone may pick: every mode the agent offers, Full access included, as the Mac's
-    /// pane offers them (a paired phone is the Mac's own pane to acpmux; pairing is its only gate,
-    /// 2026-12-05). `current` and `fullAccess` are kept for callers; neither hides a mode now.
-    public static func phoneChoices(_ modes: [ACPMode], current: String?, fullAccess: Bool = false) -> [ACPMode] {
-        modes
-    }
-
     /// The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux (`hub/start_mode.rs`)
     /// and the Mac (`AgentPaneModeConfirmation`) apply.
     static let fullAccessMarkers = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions"]

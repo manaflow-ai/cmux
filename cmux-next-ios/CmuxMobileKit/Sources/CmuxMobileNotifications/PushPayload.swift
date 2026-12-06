@@ -101,10 +101,8 @@ public struct PushPayload: Codable, Sendable, Equatable {
     public var notificationId: String?
     public var title: String?
     public var body: String?
+    /// Every answer the agent offers, lasting grants too: the phone answers as the Mac does (T45).
     public var options: [PushOption]
-    /// What a phone may answer, the same rule as the Feed (`ACPPermissionRequest.phoneOptions`):
-    /// every option the agent sent, lasting grants included (pairing is the phone's only gate).
-    public var phoneOptions: [PushOption] { options }
     public var questions: [PushQuestion]
     public var tail: [String]
     public var state: State?

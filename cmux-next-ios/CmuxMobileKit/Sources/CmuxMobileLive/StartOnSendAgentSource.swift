@@ -18,7 +18,8 @@ private let startLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-sta
 ///   chat on the session's source once the Mac's tree lists the binding.
 /// - The home folder itself asks the Mac's own "Start in your home folder?" in the chat (the
 ///   permission bar); Use Home Folder starts again with it confirmed.
-/// - A folder no agent was trusted in yet: the messages come back, to trust it on the Mac.
+/// - A folder no agent was trusted in yet: the Mac's "Trust this folder?" in the chat; a folder
+///   the person marked Don't Trust: the messages come back saying so, with no question.
 /// - The Mac offline: the messages wait ("Waiting for <Mac>…") and go once it is back. A start
 ///   that fails, Don't Start, Stop, or a Mac too old to start it: every waiting message comes
 ///   back to the composer with the chat's one-line why. None is ever dropped.
@@ -42,25 +43,25 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         public var waitForMac: @MainActor () async -> Bool
         /// The Mac's choices for the tab's new chat (``NewChatPicker/Read``). nil: no picker.
         public var choices: NewChatPicker.Read?
-        /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`), so
-        /// the picker offers the harness's Full access mode as a bound chat's does.
-        public var fullAccess: @MainActor () -> Bool
-        /// Trusts `cwd` for agents on the Mac (`agent-session-trust {surface, cwd, level: trusted}`),
-        /// the person's answer to "Trust <folder>?". nil: the phone can't, and the message comes back.
+        /// Records the person's Trust Folder for `cwd` on the Mac (acpmux `acp.trust.set`), as the
+        /// Mac's pane does for its own trust question. nil: the folder's start comes back untrusted.
         public var trust: (@MainActor (_ cwd: String) async throws -> Void)?
+        /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`): the start then
+        /// comes back saying so, with no trust question. nil, or a read that fails: asked.
+        public var markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)?
 
         public init(startWith: @escaping @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
                     waitForMac: @escaping @MainActor () async -> Bool,
                     choices: NewChatPicker.Read? = nil,
-                    fullAccess: @escaping @MainActor () -> Bool = { false },
-                    trust: (@MainActor (_ cwd: String) async throws -> Void)? = nil) {
+                    trust: (@MainActor (_ cwd: String) async throws -> Void)? = nil,
+                    markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)? = nil) {
             self.startWith = startWith
             self.sessionSource = sessionSource
             self.waitForMac = waitForMac
             self.choices = choices
-            self.fullAccess = fullAccess
             self.trust = trust
+            self.markedUntrusted = markedUntrusted
         }
 
         /// A start that takes no picks (a source with no picker).
@@ -109,6 +110,9 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     private var asks = 0
     /// The person said yes to "Start in your home folder?"; every later start says so.
     private var homeConfirmed = false
+    /// Folders whose trust question the person answered here: a start the Mac still finds
+    /// untrusted after that comes back instead of asking again.
+    private var trustAnswered: Set<String> = []
     /// The bound session's source, kept until the rebuilt chat holds it.
     private var handedTo: (any AgentSessionSource)?
     /// The composer's picker before the first message, with the Mac's choices; nil without
@@ -122,7 +126,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         self.macName = macName ?? summary.macName
         self.isSupported = supported
         self.hooks = hooks
-        picker = hooks.choices.map { NewChatPicker(read: $0, fullAccess: hooks.fullAccess) }
+        picker = hooks.choices.map { NewChatPicker(read: $0) }
         picker?.onChange = { [weak self] events in
             guard let self else { return }
             if case .bound = self.phase { return }
@@ -273,11 +277,20 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 handOver(to: session)
                 return
             case .untrusted(let cwd):
-                guard hooks.trust != nil, !cwd.isEmpty else {
+                // The Mac's own trust question, answered here (T45, Aziz: "Everything
+                // should be allowed by default"): no trip to the Mac to trust a folder.
+                guard hooks.trust != nil, !trustAnswered.contains(cwd) else {
                     giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
                     return
                 }
-                // The Mac's own question, here: Trust starts again once the folder is trusted.
+                // The Mac refuses an unknown folder and one the person marked Don't Trust alike;
+                // only the unknown one is asked. Don't Trust is the person's answer: kept.
+                let marked = await hooks.markedUntrusted?(cwd) == true
+                if Task.isCancelled { return }
+                if marked {
+                    giveBack(AgentStartCopy.markedUntrusted(Self.folderName(cwd)))
+                    return
+                }
                 asks += 1
                 let askID = "folder-trust-\(asks)"
                 setPhase(.askingTrust(cwd: cwd, askID: askID))
@@ -341,6 +354,33 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         kick()
     }
 
+    /// The person answered the folder trust question: Trust Folder records it on the Mac, then
+    /// the start runs again; Not Now (or a refused answer) brings the messages back.
+    private func answerTrust(cwd: String, askID: String, trust: Bool) {
+        emit(.permissionDecision(permissionId: askID, optionId: trust ? Self.trustOptionID : Self.notNowOptionID))
+        trustAnswered.insert(cwd)
+        guard trust, let record = hooks.trust else {
+            giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+            return
+        }
+        setPhase(.starting)
+        running = Task {
+            do {
+                try await record(cwd)
+            } catch {
+                self.running = nil
+                startLog.error("trust refused: \(UserFacingError.message(error), privacy: .public)")
+                // The Mac's own refusal, as it comes.
+                self.giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
+                return
+            }
+            self.running = nil
+            // Stopped while the answer went: the messages came back already.
+            if Task.isCancelled { return }
+            self.kick()
+        }
+    }
+
     /// The question open in the chat now, if any.
     private var openAsk: ACPPermissionRequest? {
         switch phase {
@@ -378,10 +418,29 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         for continuation in continuations { continuation.yield(event) }
     }
 
-    // MARK: The home folder ask
+    // MARK: The home folder and folder trust asks
 
     static let useHomeOptionID = "use-home"
     static let dontStartOptionID = "dont-start"
+    static let trustOptionID = "trust"
+    static let notNowOptionID = "not-now"
+
+    /// The folder's own name, as the messages name it.
+    static func folderName(_ cwd: String) -> String {
+        let folder = (cwd as NSString).lastPathComponent
+        return folder.isEmpty ? cwd : folder
+    }
+
+    /// "Trust this folder?", the Mac pane's question before an agent starts in a folder nobody
+    /// answered for: Trust Folder (allow once) or Not Now (reject once), as the Mac's card.
+    func trustAsk(cwd: String, id: String) -> ACPPermissionRequest {
+        let call = ACPToolCall(id: id, title: AgentStartCopy.trustBody, kind: .other, status: .pending,
+                               content: [.content(.text(AgentStartCopy.trustBody))], locations: [.init(path: cwd)])
+        return ACPPermissionRequest(id: id, toolCall: call, options: [
+            ACPPermissionOption(id: Self.trustOptionID, name: AgentStartCopy.trustFolder, kind: .allowOnce),
+            ACPPermissionOption(id: Self.notNowOptionID, name: AgentStartCopy.notNow, kind: .rejectOnce),
+        ], cwd: cwd, heading: AgentStartCopy.trustTitle)
+    }
 
     /// "Start in your home folder?", the Mac's own question before a chat starts there.
     func homeAsk(cwd: String, id: String) -> ACPPermissionRequest {
@@ -391,44 +450,5 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             ACPPermissionOption(id: Self.useHomeOptionID, name: AgentStartCopy.useHome, kind: .allowOnce),
             ACPPermissionOption(id: Self.dontStartOptionID, name: AgentStartCopy.dontStart, kind: .rejectOnce),
         ], cwd: cwd, heading: AgentStartCopy.homeTitle)
-    }
-
-    // MARK: The folder trust ask
-
-    static let trustOptionID = "trust-folder"
-
-    static func folderName(_ cwd: String) -> String {
-        let folder = (cwd as NSString).lastPathComponent
-        return folder.isEmpty ? cwd : folder
-    }
-
-    /// "Trust <folder>?", the Mac's pane's question for a folder no agent was trusted in yet.
-    func trustAsk(cwd: String, id: String) -> ACPPermissionRequest {
-        let call = ACPToolCall(id: id, title: AgentStartCopy.trustBody, kind: .other, status: .pending,
-                               content: [.content(.text(AgentStartCopy.trustBody))], locations: [.init(path: cwd)])
-        return ACPPermissionRequest(id: id, toolCall: call, options: [
-            ACPPermissionOption(id: Self.trustOptionID, name: AgentStartCopy.trust, kind: .allowOnce),
-            ACPPermissionOption(id: Self.dontStartOptionID, name: AgentStartCopy.dontStart, kind: .rejectOnce),
-        ], cwd: cwd, heading: AgentStartCopy.trustTitle(Self.folderName(cwd)))
-    }
-
-    /// The person's answer to "Trust <folder>?": Trust trusts it on the Mac and starts again;
-    /// Don't Start, or a trust the Mac refused, gives the messages back.
-    private func answerTrust(cwd: String, askID: String, trust: Bool) {
-        emit(.permissionDecision(permissionId: askID, optionId: trust ? Self.trustOptionID : Self.dontStartOptionID))
-        guard trust, let set = hooks.trust else {
-            giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
-            return
-        }
-        setPhase(.starting)
-        Task { [weak self] in
-            do {
-                try await set(cwd)
-            } catch {
-                self?.giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
-                return
-            }
-            self?.kick()
-        }
     }
 }

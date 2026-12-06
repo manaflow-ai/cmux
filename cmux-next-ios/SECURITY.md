@@ -31,9 +31,8 @@ where a section below says otherwise, this section wins.
   "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
   setting the Mac's pane can set. The phone's prompt through the local relay
   (`via: cloud-mobile`) is held to the same rules as the Mac's own.
-- **The phone app** offers what the Mac offers: every folder for New Agent Chat and New Task,
-  every mode and harness, every permission option, a Trust button for an untrusted folder
-  (daemon `agent-session-trust`), and Browse Folders… with no second question.
+- **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
+  refuses nothing on its own").
 - **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
   spawn env and routes in `session/new`, token rotation, peer add and remove, the GitHub broker)
   stays unix-socket only, for the phone as for the app. The person's per-chat phone visibility

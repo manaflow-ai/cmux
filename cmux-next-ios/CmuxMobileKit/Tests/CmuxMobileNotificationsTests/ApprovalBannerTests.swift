@@ -52,10 +52,9 @@ import UserNotifications
             == PushBanner(title: "Claude Code wants to act on Mac mini", subtitle: nil, body: "rm -rf build"))
     }
 
-    /// The Feed's options decide the answers (`phoneOptions`); the card only lays them out.
+    /// The Feed's options decide the answers (every one the agent sent); the card only lays them out.
     @Test func answersFollowTheFeedsOptions() throws {
-        // A lasting grant next to a single-use Allow: the single-use one is prominent, the lasting
-        // one is offered compact under it (a paired phone answers as the Mac pane does).
+        // T45: a lasting grant next to a single-use Allow is offered too, compact under the two.
         let once = try #require(ApprovalBanner(payload: Self.permission([("yes", "allow_once"), ("always", "allow_always"), ("no", "reject_once")])))
         #expect(once.allow?.id == "yes" && once.deny?.id == "no" && once.more.map(\.id) == ["always"])
         // Only a lasting Allow offered: it is the prominent answer, as the Feed offers it.

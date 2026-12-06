@@ -97,11 +97,10 @@ public struct PushReply: Codable, Sendable, Equatable, Identifiable {
             guard let option = payload.options.first(where: { $0.kind == .allowOnce }) else { return nil }
             action = .allow(optionID: option.id)
         case .allowAlways:
-            // Whenever the agent offers it, as the Feed (`PushPayload.phoneOptions`).
-            guard let option = payload.phoneOptions.first(where: { $0.kind == .allowAlways }) else { return nil }
+            guard let option = payload.options.first(where: { $0.kind == .allowAlways }) else { return nil }
             action = .allow(optionID: option.id)
         case .deny:
-            action = .deny(optionID: payload.phoneOptions.first(where: { $0.kind == .rejectOnce })?.id ?? payload.phoneOptions.first(where: \.isReject)?.id)
+            action = .deny(optionID: payload.options.first(where: { $0.kind == .rejectOnce })?.id ?? payload.options.first(where: \.isReject)?.id)
         case .reply, .terminalReply:
             // A terminal takes text only when its poster asked for a reply.
             if button == .terminalReply, payload.kind != .terminal || !payload.replyable || payload.notificationId == nil { return nil }

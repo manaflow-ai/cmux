@@ -181,15 +181,12 @@ public struct PushActions: Sendable {
             // A terminal agent's approval is answered in its terminal: "Answer…" opens the tab.
             // None listed (a v1 push, or a sealed one the Mac trimmed to fit): the app opens on it.
             guard !payload.options.isEmpty else { return [(.answer, title(.answer))] }
-            // As the Feed (`PushPayload.phoneOptions`): every Allow the agent offers.
-            let options = payload.phoneOptions
+            // Every allow the agent offers, Always allow too, as the Feed and the Mac (T45, Aziz:
+            //  "Everything should be allowed by default"); the long look lists the rest.
+            let options = payload.options
             var out: [(action: PushAction, title: String)] = []
-            if options.contains(where: { $0.kind == .allowOnce }) {
-                out.append((.allowOnce, title(.allowOnce)))
-            }
-            if options.contains(where: { $0.kind == .allowAlways }) {
-                out.append((.allowAlways, title(.allowAlways)))
-            }
+            if options.contains(where: { $0.kind == .allowOnce }) { out.append((.allowOnce, title(.allowOnce))) }
+            if options.contains(where: { $0.kind == .allowAlways }) { out.append((.allowAlways, title(.allowAlways))) }
             if options.contains(where: \.isReject) { out.append((.deny, title(.deny))) }
             return out
         case .completed, .failed, .chief:

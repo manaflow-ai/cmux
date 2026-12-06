@@ -81,7 +81,7 @@ import UserNotifications
         ])
         #expect(PushActions().plan(for: p).map(\.action) == [.allowOnce, .deny])
         p.options.append(PushOption(id: "aa", label: "Always", kind: .allowAlways))
-        // Always allow too, whenever the agent offers it (pairing is the phone's only gate).
+        // Always allow too, when the Mac offers it (T45: the phone hides no answer).
         #expect(PushActions().plan(for: p).map(\.action) == [.allowOnce, .allowAlways, .deny])
         // None listed (a v1 push, or a sealed one the Mac trimmed to fit): "Answer…" opens the app.
         #expect(PushActions().plan(for: PushPayload(mac: "m", kind: .permission)).map(\.action) == [.answer])

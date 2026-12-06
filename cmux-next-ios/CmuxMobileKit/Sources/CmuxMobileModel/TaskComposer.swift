@@ -235,7 +235,7 @@ public struct TaskDraft: Hashable, Sendable {
         case keptLast
         /// ``agentLimit`` agents are chosen already.
         case atLimit
-        /// A phone can't start this agent.
+        /// The Mac can't run this agent now (its launcher's `unavailable`).
         case unavailable
     }
 
@@ -309,7 +309,7 @@ public enum TaskStartBlocker: Hashable, Sendable {
         case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
-        case .noFolder: "Choose a folder on the Mac to start the task in."
+        case .noFolder: "Choose a folder for the task: open a workspace in it first (New Workspace › Browse Folders…)."
         case .tooManyAgents: "Choose at most \(TaskDraft.agentLimit) agents."
         }
     }
@@ -331,18 +331,19 @@ extension WorkspaceCreator {
         return macs.first { $0.id == draft.macID } ?? macs.first { $0.id == targetMac?.id } ?? macs.first
     }
 
-    /// The folders New Task offers on `macID`: the Mac's workspace folders, then its home (`~`). A
-    /// paired phone may start a task in any folder of the Mac (pairing is its only gate).
+    /// The folders a task may start in on `macID`: the Mac's workspace folders, the home folder
+    /// too (T45: the phone refuses no folder; the Mac decides).
     public func taskFolders(on macID: String) -> [String] {
-        let recents = recentDirectories(on: macID).filter { !$0.isEmpty }
-        return recents.contains("~") ? recents : recents + ["~"]
+        recentDirectories(on: macID).filter { !$0.isEmpty }
     }
 
-    /// The folder a draft starts in on `macID`: its own (any folder, a Browse Folders pick
-    /// included), else the most recent, else the Mac's home.
+    /// The folder a draft starts in on `macID`: its own when listed, else the most recent one that
+    /// is not the home folder or above it (a default only, as a plain tap's: the person may pick
+    /// the home folder itself), else the home folder.
     public func taskFolder(for draft: TaskDraft, on macID: String) -> String? {
-        if let own = draft.directory?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty { return own }
-        return taskFolders(on: macID).first
+        let folders = taskFolders(on: macID)
+        return draft.directory.flatMap { folders.contains($0) ? $0 : nil }
+            ?? folders.first(where: Self.isProjectFolder) ?? folders.first
     }
 
     /// The Mac's agents and models for New Task.
@@ -595,9 +596,11 @@ extension WorkspaceCreator {
         if pick.effort.map({ id in !efforts.contains { $0.id == id } }) ?? true {
             pick.effort = last?.effort.flatMap { id in efforts.contains { $0.id == id } ? id : nil } ?? harness.defaultEffort(model: pick.model)
         }
-        let modes = harness.modes.map(\.id)
-        if pick.mode.map({ !modes.contains($0) }) ?? true {
-            pick.mode = last?.mode.flatMap { modes.contains($0) ? $0 : nil } ?? modes.first
+        // Any mode the agent reports, a remembered Bypass permissions too (T45); none picked is the
+        // Mac's own start mode, as its New Agent Chat starts.
+        let modes = harness.modes
+        if pick.mode.map({ id in !modes.contains { $0.id == id } }) ?? true {
+            pick.mode = last?.mode.flatMap { id in modes.contains { $0.id == id } ? id : nil }
         }
         var options: [String: String] = [:]
         for option in harness.configOptions {
