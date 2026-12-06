@@ -957,7 +957,7 @@ jobs:
           TS: ${{ needs.slack-start.outputs.ts }}
           CHANNEL_ID: ${{ needs.slack-start.outputs.channel }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/stable_next_slack.py lane --lane "$LANE" --result "$RESULT"
+        run: python3 -I scripts/ci/stable_next_slack.py lane --lane "$LANE" --result "$RESULT" --job "${JOB:-$LANE}"
 
   slack-perf-budgets:
     needs: [slack-start, perf-budgets-fleet]
@@ -971,6 +971,7 @@ jobs:
       checks: read
     env:
       LANE: perf-budgets
+      JOB: perf-budgets-fleet
       RESULT: ${{ needs.perf-budgets-fleet.result }}
     steps: *slack-lane-steps
 
