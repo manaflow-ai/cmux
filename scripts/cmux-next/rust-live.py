@@ -930,7 +930,7 @@ class Swapper:
     def installed_app(target: Path) -> bool:
         """True when `target` is in an app a person installed (/Applications, ~/Applications). Swapping a file
         in its bundle breaks the app's code seal, the app then refuses its own daemon (untrustedExecutable)
-        and shows \"background service stopped\" (cosmic-gray, 08:50Z 2026-12-06). A `cmux app try` copy or a
+        and shows \"background service stopped\". A `cmux app try` copy or a
         side instance is the place to swap."""
         roots = ("/Applications/", str(Path.home() / "Applications") + "/")
         return str(target).startswith(roots)
