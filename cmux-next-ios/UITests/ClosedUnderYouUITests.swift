@@ -54,8 +54,10 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(mode): the terminal page opened\n\(app.debugDescription)")
             XCTAssertEqual(selectedTab(app), "t-strip-solo", "\(mode): it opened on “server”, the first tab of its pane")
             attach(app, "next-\(mode)-1-before")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 12), "\(mode): the close is said at once")
-            XCTAssertTrue(text(app, "“server” was closed on Mac Studio").exists, "\(mode): what closed\n\(app.debugDescription)")
+            // One query for the notice's words: a notice with no unsent text goes after 6 s, and on a
+            // loaded simulator host a second query can come after it went.
+            XCTAssertTrue(text(app, "“server” was closed on Mac Studio").waitForExistence(timeout: 12),
+                          "\(mode): the close is said at once, what closed\n\(app.debugDescription)")
             XCTAssertTrue(waitFor(5) { self.selectedTab(app) == "t-strip-tests" }, "\(mode): the next tab of the pane, not \(self.selectedTab(app) ?? "none")")
             XCTAssertTrue(waitFor(5) { field.exists && field.isHittable }, "\(mode): the landed page draws its composer\n\(app.debugDescription)")
             XCTAssertTrue(app.buttons["terminal.key.keyboard"].exists, "\(mode): and its key row")
@@ -76,8 +78,8 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the cmux workspace opened\n\(app.debugDescription)")
             XCTAssertTrue(waitFor(10) { self.selectedTab(app) == "t-claude" }, "\(mode): it opened on the Claude chat")
             attach(app, "chat-\(mode)-1-approval")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 10), "\(mode): the close is said at once")
-            XCTAssertTrue(text(app, "“Claude” was closed on Mac Studio").exists, "\(mode): what closed\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "“Claude” was closed on Mac Studio").waitForExistence(timeout: 10),
+                          "\(mode): the close is said at once, what closed\n\(app.debugDescription)")
             XCTAssertNotEqual(selectedTab(app), "t-claude", "\(mode): the page left the closed chat")
             XCTAssertFalse(chipExists(app, "t-claude"), "\(mode): the closed chat left the strip")
             XCTAssertFalse(app.staticTexts["Tab closed"].exists, "\(mode): no closed card")
@@ -97,9 +99,8 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the strip workspace opened\n\(app.debugDescription)")
             attach(app, "workspace-\(mode)-1-open")
             // The list's notice shows only once the page has gone back (`WorkspacesScreen`).
-            let notice = closeNotice(app)
-            XCTAssertTrue(notice.waitForExistence(timeout: 15), "\(mode): back to Workspaces, which says what closed\n\(app.debugDescription)")
-            XCTAssertTrue(text(app, "“strip” was closed on Mac Studio").exists, "\(mode): in its words")
+            XCTAssertTrue(text(app, "“strip” was closed on Mac Studio").waitForExistence(timeout: 15),
+                          "\(mode): back to Workspaces, which says what closed, in its words\n\(app.debugDescription)")
             XCTAssertTrue(waitGone(page, 5), "\(mode): the closed workspace's page went back")
             attach(app, "workspace-\(mode)-2-back")
             XCTAssertTrue(waitGone(app.buttons["workspace.row.ws-strip"], 5), "\(mode): its row left the list")
@@ -117,8 +118,8 @@ final class ClosedUnderYouUITests: XCTestCase {
             let page = app.descendants(matching: .any)["workspace.ws-design"].firstMatch
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the design workspace opened\n\(app.debugDescription)")
             attach(app, "last-tab-\(mode)-1-open")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 15), "\(mode): back to Workspaces, which says what closed\n\(app.debugDescription)")
-            XCTAssertTrue(text(app, "“design system” was closed on Mac Studio").exists, "\(mode): the workspace, by name\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "“design system” was closed on Mac Studio").waitForExistence(timeout: 15),
+                          "\(mode): back to Workspaces, which names the workspace\n\(app.debugDescription)")
             XCTAssertTrue(waitGone(page, 5), "\(mode): the page went back")
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Opening a")).firstMatch.exists,
                            "\(mode): no new tab was opened to fill it")

@@ -2769,6 +2769,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
 
+      - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_pair_mac_dd.py
+
       - name: Validate opaque App Store screenshots
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_png_opaque.py
