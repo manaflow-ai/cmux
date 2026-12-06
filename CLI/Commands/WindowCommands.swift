@@ -64,6 +64,18 @@ struct LastWindowCommand: SharedLegacyFacadeCommand {
     static let configuration = CommandConfiguration(commandName: "last-window", helpNames: [])
 }
 
+struct FocusBackCommand: SharedLegacyFacadeCommand {
+    @Option(name: .customLong("window"), completion: windowCompletion) var target: String?
+    @Argument(parsing: .allUnrecognized) var arguments: [String] = []
+    static let configuration = CommandConfiguration(commandName: "focus-back", helpNames: [])
+}
+
+struct FocusForwardCommand: SharedLegacyFacadeCommand {
+    @Option(name: .customLong("window"), completion: windowCompletion) var target: String?
+    @Argument(parsing: .allUnrecognized) var arguments: [String] = []
+    static let configuration = CommandConfiguration(commandName: "focus-forward", helpNames: [])
+}
+
 struct RenameWindowCommand: SharedLegacyFacadeCommand {
     @Option(name: .customLong("workspace"), completion: .custom(CompletionCandidates.workspaces)) var workspace: String?
     @Option(name: .customLong("window"), completion: windowCompletion) var target: String?
