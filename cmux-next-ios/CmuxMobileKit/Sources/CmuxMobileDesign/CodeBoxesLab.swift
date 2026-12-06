@@ -41,7 +41,8 @@ public struct CodeBoxesLabRoot: View {
                         .foregroundStyle(theme.colors.label2)
                         .padding(.top, 6)
                     CodeBoxes(text: $code, groups: groups, characters: .alphanumeric,
-                              boxSize: isPairing ? CGSize(width: 42, height: 52) : theme.metrics.codeBoxSize)
+                              // Smaller than 5.6's 42 x 52, so 4 + 4 boxes fit a 402 pt phone inside the side margins.
+                              boxSize: isPairing ? CGSize(width: 34, height: 46) : theme.metrics.codeBoxSize)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
                     CodePasteButton(text: $code, groups: groups, characters: .alphanumeric)

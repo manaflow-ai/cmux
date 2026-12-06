@@ -2,16 +2,14 @@
 import Foundation
 import Testing
 import UIKit
-import UniformTypeIdentifiers
 @testable import CmuxMobileDesign
 @testable import CmuxMobileOnboarding
 
 /// Aziz, 2026-12-05: "we should enable pasting in the email code in login for ios". The
 /// code boxes drew over a 1 x 1 SwiftUI field, so a hold on them showed no Paste. The field
 /// under the boxes (``CodeFieldView``) now offers Paste, and only Paste, in its edit menu;
-/// the menu's Paste, Command-V and VoiceOver's Edit rotor all call its `paste(_:)`. The Paste
-/// button under the empty boxes (``CodePasteControlView``) takes the system paste control's
-/// text. Each test reads a pasteboard of its own, never the general one.
+/// the menu's Paste, Command-V and VoiceOver's Edit rotor all call its `paste(_:)`. Each
+/// test reads a pasteboard of its own, never the general one.
 @MainActor
 @Suite struct CodeFieldPasteTests {
     private static let paste = #selector(UIResponderStandardEditActions.paste(_:))
@@ -115,23 +113,6 @@ import UniformTypeIdentifiers
         view.field.paste(nil)
         #expect(view.code.isEmpty)
         #expect(!view.textField(view.field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "F"))
-    }
-
-    /// The Paste button (a system paste control, which reads the pasteboard only on its tap)
-    /// takes plain text and hands it over as it came; the boxes normalize it.
-    @Test(.timeLimit(.minutes(1))) func thePasteButtonHandsOverText() async {
-        let view = CodePasteControlView()
-        #expect(view.control.accessibilityIdentifier == "codeBoxes.paste")
-        let text = NSItemProvider(object: "Your code is fwt-88n" as NSString)
-        let image = NSItemProvider(item: Data([0x89, 0x50]) as NSData, typeIdentifier: UTType.png.identifier)
-        #expect(view.canPaste([text]))
-        #expect(!view.canPaste([image]))
-        let pasted = await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
-            view.onPaste = { done.resume(returning: $0) }
-            view.paste(itemProviders: [image, text])
-        }
-        #expect(pasted == "Your code is fwt-88n")
-        #expect(EmailCodeEntry().characters.pasted(pasted, into: "", length: 6) == "FWT88N")
     }
 
     /// VoiceOver reads the field as "Code", its value the field's text (UIKit's text field

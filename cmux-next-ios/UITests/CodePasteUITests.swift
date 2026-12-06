@@ -78,6 +78,7 @@ final class CodePasteUITests: XCTestCase {
         let field = try codeField(app)
         let button = pasteButton(app)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty pairing boxes show a Paste button\n\(app.debugDescription)")
+        assertDrawn(button, app)
         shoot(app, "pairing-dark-01-empty")
         button.tap()
         XCTAssertTrue(waitForValue(field, "ABCDEFGH"), "the Paste button fills the pairing boxes; value \(String(describing: field.value))")
@@ -115,7 +116,7 @@ final class CodePasteUITests: XCTestCase {
         let button = pasteButton(app)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty boxes show a Paste button\n\(app.debugDescription)")
         if !button.isHittable { app.swipeUp() }
-        XCTAssertTrue(button.isHittable, "the Paste button can be reached\n\(app.debugDescription)")
+        assertDrawn(button, app)
         try assertNoPastePrompt(app)
         shoot(app, "button-\(name)-01-empty")
 
@@ -166,6 +167,14 @@ final class CodePasteUITests: XCTestCase {
     private func pasteButton(_ app: XCUIApplication) -> XCUIElement {
         let byID = app.buttons["codeBoxes.paste"]
         return byID.exists ? byID : app.buttons.matching(NSPredicate(format: "label == 'Paste'")).firstMatch
+    }
+
+    /// The paste control draws nothing, and pastes nothing, below its smallest size (41 x 34 pt).
+    @MainActor
+    private func assertDrawn(_ button: XCUIElement, _ app: XCUIApplication) {
+        XCTAssertTrue(button.isHittable, "the Paste button can be reached\n\(app.debugDescription)")
+        XCTAssertGreaterThanOrEqual(button.frame.width, 41, "the Paste button is at least its smallest width; \(button.frame)")
+        XCTAssertGreaterThanOrEqual(button.frame.height, 34, "the Paste button is at least its smallest height; \(button.frame)")
     }
 
     /// A fresh simulator covers its first letter keyboard with the "slide to type" tip.
