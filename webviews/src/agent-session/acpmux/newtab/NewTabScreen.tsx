@@ -144,7 +144,6 @@ import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
-import { SplitSurfaceDock, type SplitSurfaceId } from "./SplitSurfaceDock";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
@@ -282,10 +281,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
   savedEnvironments?: SavedEnvironmentHost;
   /// New terminal / New browser tab (cx-ag5.7): the host replaces this tab with a blank one.
   onCreate?(kind: "terminal" | "browser"): void;
-  /// Open a split surface (File Viewer, Diff Viewer, History, Bookmarks, Tasks) in place.
-  onOpenSurface?(surface: SplitSurfaceId): void;
-  /// True when opened in a split pane (`NewTabPage.split`), which shows surface pills under the composer.
-  isSplit?: boolean;
   /// Now Playing player controls (`nowPlaying.command`); without it no player.
   onNowPlaying?(command: NowPlayingCommand): void;
   /// With `environments`, Run as (Persistent or Sandboxed, hq#3367); in Sandboxed, Enter hands the
@@ -3326,9 +3321,6 @@ export function NewTabScreen(props: Props) {
           </div>
           {props.above !== undefined && <div className="nt-above-room">{props.above}</div>}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
           {props.notice}
           {environmentPanel}
         </>
@@ -3343,9 +3335,6 @@ export function NewTabScreen(props: Props) {
             minimal && <div className="nt-composer-room" />
           )}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
           {props.notice}
           {environmentPanel}
           {widgetGrid}

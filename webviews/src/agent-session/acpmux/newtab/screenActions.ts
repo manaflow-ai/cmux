@@ -252,15 +252,6 @@ export function newTabScreenActions(deps: {
             : { kind, text: "", inPlace: true, pick: true },
         ),
       ),
-    onOpenSurface: (surface) =>
-      ignore(
-        callNative("tab.open", {
-          kind: "browser",
-          surface,
-          text: "",
-          inPlace: true,
-        }),
-      ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
   };
 }
