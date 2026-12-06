@@ -9,6 +9,8 @@ import CmuxNextDesign
 /// from the model (a few dozen views).
 final class ChiefWidgetsPlaygroundView: NSView {
     private let model: ChiefWidgetsPlaygroundModel
+    /// The playground that owns the window, kept alive while the window is open.
+    var owner: AnyObject?
     private let reloadWindow: @MainActor () -> Void
 
     init(model: ChiefWidgetsPlaygroundModel, reload: @escaping @MainActor () -> Void) {

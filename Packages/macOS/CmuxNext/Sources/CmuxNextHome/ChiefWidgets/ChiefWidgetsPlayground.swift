@@ -13,7 +13,6 @@ import CmuxNextDesign
 @MainActor
 public final class ChiefWidgetsPlayground: NSObject, NSWindowDelegate {
     static let identifier = NSUserInterfaceItemIdentifier("cmux.home.chiefWidgetsPlayground")
-    private static var shown: ChiefWidgetsPlayground?
 
     private let model = ChiefWidgetsPlaygroundModel()
     private let window: NSWindow
@@ -22,8 +21,10 @@ public final class ChiefWidgetsPlayground: NSObject, NSWindowDelegate {
     /// look (`dark` true: dark only, false: light only); nil keeps what it shows. With no arguments at
     /// all it shows both looks.
     public static func show(widget: Int?, variant: Int?, dark: Bool?) {
-        let playground = shown ?? ChiefWidgetsPlayground()
-        shown = playground
+        // The open window's view owns its playground: no static state.
+        let shown = NSApp.windows.first { $0.identifier == identifier }
+        let playground = (shown?.contentView as? ChiefWidgetsPlaygroundView)?.owner as? ChiefWidgetsPlayground
+            ?? ChiefWidgetsPlayground()
         if widget == nil, variant == nil, dark == nil { playground.model.look = .both }
         playground.model.select(rank: widget, variant: variant, dark: dark)
         playground.reload()
@@ -38,7 +39,9 @@ public final class ChiefWidgetsPlayground: NSObject, NSWindowDelegate {
         window.title = "Chief Widgets Gallery"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = ChiefWidgetsPlaygroundView(model: model, reload: { [weak self] in self?.reload() })
+        let view = ChiefWidgetsPlaygroundView(model: model, reload: { [weak self] in self?.reload() })
+        view.owner = self
+        window.contentView = view
         window.center()
     }
 
@@ -50,7 +53,9 @@ public final class ChiefWidgetsPlayground: NSObject, NSWindowDelegate {
         }
     }
 
-    public func windowWillClose(_ notification: Notification) { Self.shown = nil }
+    public func windowWillClose(_ notification: Notification) {
+        (window.contentView as? ChiefWidgetsPlaygroundView)?.owner = nil
+    }
 }
 
 /// DEBUG ONLY: what the gallery shows.
