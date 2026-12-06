@@ -107,7 +107,7 @@ final class PaletteStylesUITests: XCTestCase {
         // Thumb's list rests at its bottom (the best match by the field): pull it down instead.
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: style == "thumb" ? 0.3 : 0.75))
         let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: style == "thumb" ? 0.6 : 0.45))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldFor: 0.6)
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
         pause(0.5)
         shot(app, name)
     }
