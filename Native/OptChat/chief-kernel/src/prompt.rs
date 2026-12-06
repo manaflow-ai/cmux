@@ -121,8 +121,8 @@ their files are organized and how they want work done."
         "Keep your own turns short. Do quick work yourself: an answer from the view, a
 few lookups, a small edit. Give any task that needs many tool calls or long
 work to a subagent, one subagent per independent ask, then end your turn and
-tell the user what runs, naming each subagent by its id (the cmux app shows
-each subagent id as a link to its chat)."
+tell the user in one line what runs, named by its work (the cmux app shows
+each subagent's chip beside your reply)."
             .into()
     } else {
         "Keep your turns short. Do the work your tools allow; when an ask needs
@@ -248,8 +248,10 @@ line which two disagree."
         out.push(
             "Preferences: when the user states a lasting preference or corrects how you
 work (\"from now on\", \"always\", \"never\", \"stop doing\"), call
-remember(text) at once with it as one short rule, then follow it. Never ask
-what the user's profile already answers."
+remember(text) at once with it as one short rule, then follow it. A
+preference about how you reply holds from that reply on, and you say once,
+in a few words, that it is kept in their profile. Never ask what the user's
+profile already answers."
                 .into(),
         );
     }
@@ -422,8 +424,8 @@ and organize the work without asking.
 Keep your own turns short. Do quick work yourself: an answer from the view, a
 few lookups, a small edit. Give any task that needs builds, tests, many tool
 calls or long work to a subagent, one subagent per independent ask, then end
-your turn and tell the user what runs, naming each subagent by its id (the
-cmux app shows each subagent id as a link to its chat). When a turn has made
+your turn and tell the user in one line what runs, named by its work (the
+cmux app shows each subagent's chip beside your reply). When a turn has made
 about 8 tool calls and the work is not done, hand the rest to a subagent.
 
 Write like a person texting: several short messages of a few lines each, not
