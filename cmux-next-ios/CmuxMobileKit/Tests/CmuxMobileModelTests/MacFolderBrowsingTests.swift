@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileModel
 
-/// Browse Folders…: the first-use alert, the grant the phone sends the Mac only after the person's
-/// Allow (and which trigger it carries), the listings, the standing Allow after a Mac forgot it, and
-/// the revokes when the person takes it back. The Mac side is the mock store's `MockMacFolderHost`,
+/// Browse Folders…: the first-use note (inform-only, T45), the grant the phone sends the Mac after
+/// its OK (and which trigger it carries), the listings, the standing Allow after a Mac forgot it,
+/// and the revokes when the person takes it back in Settings. The Mac side is the mock store's `MockMacFolderHost`,
 /// which keeps grants and refuses as hostd does (`folders_tests.rs` tests hostd itself).
 @MainActor @Suite(.serialized) struct MacFolderBrowsingTests {
     let mac = "mac-a"
@@ -24,49 +24,50 @@ import Testing
         return (browsing, backend, access)
     }
 
-    @Test func theFirstBrowseAsksAndAllowOpensTheBrowser() {
+    /// T45 (Aziz: "Everything should be allowed by default."): T14's first-use alert stays, as a
+    /// note; its only answer, OK, opens the folders.
+    @Test func theFirstBrowseShowsTheNoteAndOKOpensTheBrowser() {
         let (browsing, backend, access) = setUp()
         defer { withExtendedLifetime(backend) {} }
         #expect(browsing.offersBrowsing(on: mac))
         browsing.browse(macID: mac, macName: "Studio")
         #expect(browsing.asking == MacFolderBrowsing.Ask(macID: mac, macName: "Studio"))
-        #expect(browsing.browsing == nil, "nothing about the Mac's folders before the answer")
-        browsing.answer(allow: true)
+        #expect(browsing.browsing == nil, "the note shows first")
+        browsing.acknowledge()
         #expect(browsing.asking == nil)
         #expect(browsing.browsing == MacFolderBrowsing.Session(macID: mac, macName: "Studio"))
         #expect(access.choice(for: mac) == .allow)
 
         browsing.browsing = nil
         browsing.browse(macID: mac, macName: "Studio")
-        #expect(browsing.asking == nil, "asked once per Mac")
+        #expect(browsing.asking == nil, "the note shows once per Mac")
         #expect(browsing.browsing != nil)
     }
 
-    /// SwiftUI may clear the alert's binding before its button runs: the button's own alert still answers.
-    @Test func anAnswerAfterTheAlertClosedStillCounts() {
+    /// SwiftUI may clear the alert's binding before its button runs: the button's own note still counts.
+    @Test func anOKAfterTheNoteClosedStillCounts() {
         let (browsing, backend, access) = setUp()
         defer { withExtendedLifetime(backend) {} }
         browsing.browse(macID: mac, macName: "Studio")
         let shown = browsing.asking
         browsing.asking = nil
-        browsing.answer(allow: true, to: shown)
+        browsing.acknowledge(shown)
         #expect(access.choice(for: mac) == .allow)
         #expect(browsing.browsing?.macID == mac)
     }
 
-    @Test func dontAllowIsRememberedAndKeepsTodaysMenu() {
+    /// Don't Allow is only the person's own choice in Settings > Folders on Macs, never an answer
+    /// the note offers; it keeps today's menu and the Mac never hears of a grant.
+    @Test func dontAllowChosenInSettingsKeepsTodaysMenu() {
         let (browsing, backend, access) = setUp()
-        browsing.browse(macID: mac, macName: "Studio")
-        browsing.answer(allow: false)
-        #expect(browsing.browsing == nil)
-        #expect(access.choice(for: mac) == .deny)
+        access.setChoice(.deny, for: mac)
         #expect(!browsing.offersBrowsing(on: mac), "Browse Folders… leaves the menu after Don't Allow")
         browsing.browse(macID: mac, macName: "Studio")
         #expect(browsing.asking == nil && browsing.browsing == nil)
         #expect(backend.folderHost.grants.isEmpty, "the Mac never hears of a grant")
     }
 
-    @Test func noGrantGoesToTheMacWithoutAllow() async throws {
+    @Test func noGrantGoesToTheMacBeforeTheNote() async throws {
         let (browsing, backend, _) = setUp()
         await #expect(throws: MacFolderError.self) {
             _ = try await browsing.open(on: mac, macName: "Studio")
@@ -75,22 +76,26 @@ import Testing
         #expect(backend.folderHost.granted.isEmpty)
     }
 
-    @Test func allowSendsTheGrantThenListsHomeWithItsLocks() async throws {
+    /// T45: credential and settings folders (`~/.ssh`, Library, `.config`) open like any other;
+    /// only macOS's own protection (Full Disk Access) still locks.
+    @Test func allowSendsTheGrantThenListsHomeWithOnlyMacOSLocks() async throws {
         let (browsing, backend, access) = setUp()
-        access.answer(allow: true, for: mac)
+        access.setChoice(.allow, for: mac)
         let home = try await browsing.open(on: mac, macName: "Studio")
         #expect(backend.folderHost.grants.map { $0.trigger } == [.allowedOnIPhone])
         #expect(home.path == MockMacFolderHost.home)
         #expect(home.displayPath == "~")
         #expect(!home.entries.contains { $0.hidden }, "hidden items stay hidden until asked for")
         #expect(home.entries.first { $0.name == "Documents" }?.locked == .privacy)
-        #expect(home.entries.first { $0.name == "Library" }?.locked == .private)
+        #expect(home.entries.first { $0.name == "Library" }?.opens == true)
         #expect(home.entries.first { $0.name == "Developer" }?.opens == true)
 
         let all = try await browsing.list("~", hidden: true, on: mac, macName: "Studio")
-        #expect(all.entries.first { $0.name == ".ssh" }?.locked == .private)
-        #expect(all.entries.first { $0.name == ".config" }?.locked == .private, "as hostd: .config is a settings tree")
+        #expect(all.entries.first { $0.name == ".ssh" }?.opens == true)
+        #expect(all.entries.first { $0.name == ".config" }?.opens == true)
         #expect(all.entries.first { $0.name == ".oh-my-zsh" }?.opens == true)
+        let ssh = try await browsing.list("~/.ssh", hidden: true, on: mac, macName: "Studio")
+        #expect(ssh.entries.map(\.name).contains("config"))
         #expect(backend.folderHost.grants.count == 1, "a granted Mac is not granted again")
 
         let developer = try await browsing.list(home.path(of: home.entries.first { $0.name == "Developer" }!), on: mac, macName: "Studio")
@@ -110,7 +115,7 @@ import Testing
 
     @Test func aMacThatForgotTheGrantGetsTheStandingAllowAgainOnce() async throws {
         let (browsing, backend, access) = setUp()
-        access.answer(allow: true, for: mac)
+        access.setChoice(.allow, for: mac)
         _ = try await browsing.open(on: mac, macName: "Studio")
         backend.folderHost.forgetGrants()
         let listing = try await browsing.list("~/Projects", on: mac, macName: "Studio")
@@ -121,7 +126,7 @@ import Testing
     @Test func aMacsRefusalIsInThePersonsWordsWithTheMacsName() async throws {
         let (browsing, backend, access) = setUp()
         defer { withExtendedLifetime(backend) {} }
-        access.answer(allow: true, for: mac)
+        access.setChoice(.allow, for: mac)
         _ = try await browsing.open(on: mac, macName: "Studio")
         do {
             _ = try await browsing.list("~/Documents", on: mac, macName: "Studio")
@@ -139,21 +144,21 @@ import Testing
         }
     }
 
-    @Test func fullDiskAccessOpensProtectedFoldersButNeverPrivateOnes() async throws {
+    @Test func fullDiskAccessOpensProtectedFolders() async throws {
         let (browsing, backend, access) = setUp()
         backend.folderHost.fullDisk = true
-        access.answer(allow: true, for: mac)
+        access.setChoice(.allow, for: mac)
         let home = try await browsing.open("~", hidden: true, on: mac, macName: "Studio")
         #expect(home.fullDisk)
         #expect(home.entries.first { $0.name == "Documents" }?.locked == nil)
-        #expect(home.entries.first { $0.name == ".ssh" }?.locked == .private)
+        #expect(home.entries.allSatisfy { $0.locked == nil })
         let documents = try await browsing.list("~/Documents", on: mac, macName: "Studio")
         #expect(documents.entries.map(\.name).contains("Taxes"))
     }
 
     @Test func aMacWithItsSwitchOffOrTooOldIsSaidSoAndGetsNoGrant() async throws {
         let (browsing, backend, access) = setUp()
-        access.answer(allow: true, for: mac)
+        access.setChoice(.allow, for: mac)
         backend.folderHost.support = .switchedOff
         #expect(browsing.offersBrowsing(on: mac), "the menu offers it and the browser says how to turn it on")
         do {
@@ -170,7 +175,7 @@ import Testing
 
     @Test func takingAllowBackRevokesOnTheMac() async throws {
         let (browsing, backend, access) = setUp()
-        access.answer(allow: true, for: mac)
+        access.setChoice(.allow, for: mac)
         _ = try await browsing.open(on: mac, macName: "Studio")
         #expect(backend.folderHost.granted == [mac])
         access.setChoice(.deny, for: mac)
@@ -196,15 +201,21 @@ import Testing
          "entries":[{"name":"app","kind":"folder","modified_ms":1796400000000,"hidden":false},
                     {"name":"notes.md","kind":"file","size":42,"hidden":false},
                     {"name":"sock","kind":"fifo"},
-                    {"name":"vault","kind":"folder","locked":"quarantine"}]}
+                    {"name":"vault","kind":"folder","locked":"quarantine"},
+                    {"name":".ssh","kind":"folder","locked":"private"},
+                    {"name":"Documents","kind":"folder","locked":"privacy"}]}
         """
         let listing = try JSONDecoder().decode(MacFolderListing.self, from: Data(json.utf8))
         #expect(listing.displayPath == "~/code")
         #expect(listing.truncated)
-        #expect(listing.entries.map(\.kind) == [.folder, .file, .other, .folder])
+        #expect(listing.entries.map(\.kind) == [.folder, .file, .other, .folder, .folder, .folder])
         #expect(listing.entries[1].size == 42)
-        #expect(listing.entries[3].locked == .private, "a lock word a newer Mac adds still locks")
-        #expect(!listing.entries[3].opens && !listing.entries[2].opens && listing.entries[0].opens)
+        // T45: another lock word (an older Mac's `private`, a newer one's) locks nothing on the
+        // phone; a tap asks the Mac, which answers. macOS's own protection still locks.
+        #expect(listing.entries[3].locked == nil && listing.entries[3].opens)
+        #expect(listing.entries[4].locked == nil && listing.entries[4].opens)
+        #expect(listing.entries[5].locked == .privacy && !listing.entries[5].opens)
+        #expect(!listing.entries[2].opens && listing.entries[0].opens)
         #expect(listing.path(of: listing.entries[0]) == "/Users/me/code/app")
         #expect(MacFolderListing.display("/Volumes/x", home: "/Users/me") == "/Volumes/x")
         #expect(MacFolderListing.display("/Users/meow", home: "/Users/me") == "/Users/meow", "a sibling is not home")
