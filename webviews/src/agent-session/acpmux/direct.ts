@@ -5618,6 +5618,28 @@ export class AcpmuxDirectClient {
     return () => void this.raceListeners.delete(listener);
   }
 
+  /// The next older page of a `recent` read: the `recent` that ended last of those that ended
+  /// before `endedBefore` (the last reply's), with that page's `omitted` and `endedBefore` (none once
+  /// nothing older is left; acpmux `list_older_processes`). Never falls back to a whole read: an
+  /// acpmux or host that refuses it rejects, and the list stays as it is.
+  async listOlderProcesses(
+    sessionId: string,
+    recent: number,
+    endedBefore: number,
+  ): Promise<{ processes: unknown[]; omitted?: number; endedBefore?: number; recent: number }> {
+    const reply = (await this.request("_acpmux/process/list", { sessionId, recent, endedBefore })) as
+      | { processes?: unknown; recent?: unknown; omitted?: unknown; endedBefore?: unknown }
+      | undefined;
+    if (!Array.isArray(reply?.processes) || reply.recent !== recent) throw new Error("no older page");
+    const { omitted, endedBefore: next } = reply;
+    return {
+      processes: reply.processes,
+      recent,
+      ...(typeof omitted === "number" && omitted > 0 ? { omitted } : {}),
+      ...(typeof next === "number" ? { endedBefore: next } : {}),
+    };
+  }
+
   /// Chat `sessionId`'s background processes (docs/background-processes.md), all: paged by
   /// `limit`/`nextCursor` like `acpmux process list` (cli/process.rs), as one unpaged reply holds
   /// only the newest (`omitted` counts the rest). No cursor: one read. No `processes`: no list, so
@@ -5631,7 +5653,8 @@ export class AcpmuxDirectClient {
     sessionId: string,
     recent?: number,
     endedWithin?: number,
-  ): Promise<{ processes?: unknown[]; omitted?: number; endedBefore?: number; recent?: number }> {
+    windowOnly = false,
+  ): Promise<{ processes?: unknown[]; omitted?: number; endedBefore?: number; recent?: number; windowless?: true }> {
     if (recent !== undefined) {
       const reply = await this.request("_acpmux/process/list", {
         sessionId,
@@ -5652,6 +5675,8 @@ export class AcpmuxDirectClient {
           ...(typeof endedBefore === "number" ? { endedBefore } : {}),
         };
       }
+      // A read made ahead of need stays a window: never the whole list (processes.ts `warm`).
+      if (windowOnly) return { windowless: true };
     }
     const processes: unknown[] = [];
     const at = new Map<string, number>();
