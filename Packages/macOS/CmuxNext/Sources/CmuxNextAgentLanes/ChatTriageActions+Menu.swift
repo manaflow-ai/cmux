@@ -149,12 +149,10 @@ extension ChatTriageActions {
         symbol: String?,
         token: String
     ) -> NSMenuItem? {
-        guard let item = registry.makeMenuItem(for: actionID) else { return nil }
-        item.title = title
-        item.keyEquivalent = ""
-        item.keyEquivalentModifierMask = []
-        item.representedObject = ActionMenuPayload(id: registry.canonicalID(for: actionID), target: target,
-                                                   arguments: [triageArgument: .string(token)])
+        guard let item = registry.makeContextMenuItem(
+            for: actionID, in: .priorityRow, target: target,
+            arguments: [triageArgument: .string(token)], title: title
+        ) else { return nil }
         if let symbol { item.image = NSImage.menuSymbol(symbol) }
         return item
     }

@@ -246,10 +246,10 @@ struct SidebarSnoozeSettleTests {
         let subItems = try #require(snoozeRoot.submenu?.items.filter { !$0.isSeparatorItem })
         #expect(!subItems.isEmpty)
         for item in subItems {
-            let payload = try #require(item.representedObject as? ActionMenuPayload)
-            #expect(payload.id == SidebarPriorityRowActions.snooze)
-            #expect(payload.target == target)
-            #expect(payload.arguments[ChatTriageActions.triageArgument]?.stringValue != nil)
+            let run = try #require(ActionRegistry.menuRun(of: item))
+            #expect(run.id == SidebarPriorityRowActions.snooze)
+            #expect(run.target == target)
+            #expect(run.arguments[ChatTriageActions.triageArgument]?.stringValue != nil)
         }
         // Dispatching the "settle" token via runSnoozeInvocation routes through ChatTriageActions.
         let settleInv = ActionInvocation(target: target, arguments: [ChatTriageActions.triageArgument: .string("settle")], origin: .user)
