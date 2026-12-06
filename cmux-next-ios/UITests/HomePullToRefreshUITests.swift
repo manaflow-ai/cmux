@@ -51,26 +51,30 @@ final class HomePullToRefreshUITests: XCTestCase {
             // A full pull, top of the list to the bottom of the screen: UIKit's rubber band turns
             // it into the 186 pt that starts a refresh (420 pt of drag gives only about 180 pt).
             fullPull(app)
-            // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
+            // Read the rows and the wheel before any screenshot: on a busy simulator a screenshot
+            // takes seconds, and the wheel turns at most 2 s after the lift
+            // (`ListPullToRefresh.longestHoldAfterLift`; Aziz, 2026-12-05: "it also gets stuck on
+            // spinning every time").
             let refreshingAt = first.frame.minY
+            let during = readout(app)
+            XCTAssertTrue(during.contains("began=1"), "the full pull did not refresh; \(during)")
+            XCTAssertTrue(during.contains("refreshing=true"), "the wheel stopped as the finger lifted; \(during)")
+            // The rows rest in the slot under the wheel, never back up under it
+            // (Aziz, 2026-12-05: "our pull to refresh spinner overlays over the first list row").
+            XCTAssertGreaterThan(refreshingAt - rest, 45,
+                                 "the rows sprang back under the wheel (\(refreshingAt), rest \(rest)); \(during)")
             // The pull's wheel is the one thing that says Home is reaching the Mac (Aziz, 2026-12-04:
             // "when pull to refresh is specifcially used we must let it be the mechanism for
             // indicsting connectinv rather then showing a new toast"). The rig's refresh is Home's
-            // own retry with a slow read (8 s), so a toast it brings shows within the first 3 s;
-            // read before any screenshot, while the wheel still turns.
+            // own retry with a slow read (8 s), so a toast it brings shows within the first 3 s.
             let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch
             let toastShowed = toast.waitForExistence(timeout: 3)
-            let during = readout(app)
             attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertTrue(during.contains("began=1"), "the full pull did not refresh; \(during)")
-            XCTAssertTrue(during.contains("refreshing=true"), "the wheel stopped before the toast was looked for; \(during)")
             XCTAssertFalse(toastShowed, "a pull to refresh showed a Reconnecting toast beside its own wheel")
-            // The refresh runs (8 s) with the rows in the slot under the wheel, never back up under it
-            // (Aziz, 2026-12-05: "our pull to refresh spinner overlays over the first list row").
-            XCTAssertGreaterThan(refreshingAt - rest, 45,
-                                 "the rows sprang back under the wheel (\(refreshingAt), rest \(rest)); \(readout(app))")
-            XCTAssertLessThan(abs(first.frame.minY - rest - ListSlot.height), 2,
-                              "the rows did not rest a slot lower (\(first.frame.minY), rest \(rest)); \(readout(app))")
+            // The read is still out (8 s), but the wheel is gone and the slot closed by now.
+            // (The ledger's `lastTurnMs` is the wheel's own end; the readout's `refreshing` is the read's.)
+            let after = readout(app)
+            XCTAssertFalse(after.contains("lastTurnMs=-1"), "the wheel still turned 3 s after the lift; \(after)")
             sleep(10)
             // Done: the slot closed, the rows back under the search field, or at the list's top.
             XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2,

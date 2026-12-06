@@ -104,7 +104,7 @@ extension AgentPaneRequest {
              "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
              "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
              "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
-             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
+             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched", "newTab.viewShown",
              "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
              "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
              "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
@@ -224,7 +224,10 @@ extension AgentPaneRequest {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
                     open.machine = machine
                 }
-                if kind == .terminal { open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params) }
+                if kind == .terminal {
+                    open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
+                    open.cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
+                }
                 self = .openTab(open)
             } else {
                 self = .unsupported(method)
