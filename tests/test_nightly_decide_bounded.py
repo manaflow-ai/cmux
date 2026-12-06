@@ -32,8 +32,7 @@ class NightlyDecideBounded(unittest.TestCase):
     def setUp(self) -> None:
         self.text = NIGHTLY.read_text()
         self.jobs = jobs(self.text)
-        # A run whose decide-main decided keys decide on its run id first (tests/test_ci_nightly_decide_main.py);
-        # the tick condition is the clause after that.
+        # The tick condition is the group's first clause (tests/test_ci_nightly_decide_main.py).
         group = re.search(r"^      group: \$\{\{ (?:needs\.decide-main\.outputs\.should_build != '' && "
                           r"format\('nightly-decide-\{0\}', github\.run_id\) \|\| )?(.+) && 'nightly-main-tick-decide' \|\|",
                           self.jobs["decide"], re.M)
