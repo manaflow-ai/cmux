@@ -113,9 +113,15 @@ import Testing
         #expect(item.title == "Picture in Picture")
         tab.evaluationResult = .string("entered")
         let run = try #require(ActionRegistry.menuRun(of: item))
+        var refusals: [String] = []
+        let shownRefusal = services.registry.refusalObserver
+        services.registry.refusalObserver = { reason, quiet in refusals.append(reason); shownRefusal?(reason, quiet) }
         #expect(services.registry.perform(run.id, invocation: ActionInvocation(target: run.target, arguments: run.arguments)))
         try await PasswordManagerRouteTests.until({ tab.commands.contains(.evaluate(BrowserMediaCommand.pictureInPictureScript)) },
-                                                  within: .seconds(5)) { "the card's row never reached the tab the card shows" }
+                                                  within: .seconds(5)) {
+            "the card's row never reached the tab the card shows: refused \(refusals), run \(run.target.map { "\($0)" } ?? "no target") "
+                + "\(run.arguments), card's tab \(tabs.shownTab.map { "\($0)" } ?? "none") (the tab is \(tab.id)), commands \(tab.commands)"
+        }
         tab.simulate(.mediaChanged(BrowserMediaState(title: "Clip", isPlaying: true, isVideo: true, isPictureInPicture: true)))
         #expect(row()?.title == PictureInPictureStrings.exit, "the card's row of a floating video does not read as Exit")
     }

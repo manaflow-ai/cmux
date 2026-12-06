@@ -190,9 +190,11 @@ struct VisibleRowsContractTests {
         defer { fixture.close() }
         var opened: [String] = []
         fixture.list.open = { opened.append($0.id) }
-        _ = try await fixture.scrollOneRow()
+        let scrolled = try await fixture.scrollOneRow()
         let view = try #require(fixture.list.mountedViews.first)
-        #expect(view.row.id != fixture.rows[0].id, "the list did not scroll")
+        let clip = fixture.list.enclosingScrollView?.contentView
+        #expect(view.row.id != fixture.rows[0].id, "the list did not scroll: scrolled \(scrolled), clip \(clip.map { "\($0.bounds)" } ?? "none"), "
+                + "list \(fixture.list.frame), mounted \(fixture.list.mountedViews.map(\.row.id).prefix(3))…\(fixture.list.mountedViews.count)")
         _ = view.accessibilityPerformPress()
         #expect(opened == [view.row.id])
     }

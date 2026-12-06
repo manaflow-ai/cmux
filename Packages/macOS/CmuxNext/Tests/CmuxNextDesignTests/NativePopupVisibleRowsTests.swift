@@ -49,8 +49,32 @@ struct NativePopupVisibleRowsTests {
         let view = try #require(content.mounted[last]?.view as? PopupRowView, "the selected row is drawn")
         #expect(view.isHighlighted)
         #expect(content.visibleRect.intersects(view.frame))
-        #expect(content.mounted["row-0"] == nil, "the first row left with the band")
-        #expect(content.rowViewsAlive <= fixture.viewportRows * 3 + 2)
+        let clip = content.enclosingScrollView?.contentView
+        let geometry = "visible \(content.visibleRect), clip \(clip.map { "\($0.bounds)" } ?? "none") a \(clip.map { "\(type(of: $0))" } ?? "-")"
+        #expect(content.mounted["row-0"] == nil, "the first row left with the band: \(geometry)")
+        #expect(content.rowViewsAlive <= fixture.viewportRows * 3 + 2, "\(content.rowViewsAlive) rows drawn: \(geometry)")
+    }
+
+    /// Each way a popup's list scrolls tells the list what it shows now (``PopupClipView``): a programmatic scroll, a
+    /// `scrollToVisible` (the highlight's), and the clip's own `scroll(to:)` that a wheel and a scroller drag end in.
+    @Test func everyScrollTellsTheList() {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
+        let clip = PopupClipView(frame: .zero)
+        scroll.contentView = clip
+        let list = ScrollFollower(frame: NSRect(x: 0, y: 0, width: 200, height: 5_000))
+        scroll.documentView = list
+        let window = NSWindow(contentRect: scroll.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        window.orderFrontRegardless()
+        defer { window.close() }
+        list.told = 0
+        clip.scroll(to: NSPoint(x: 0, y: 400))
+        scroll.reflectScrolledClipView(clip)
+        #expect(list.told > 0 && list.shown.minY == 400, "a scroll(to:) told the list \(list.told) times, it shows \(list.shown)")
+        list.told = 0
+        list.scrollToVisible(NSRect(x: 0, y: 4_000, width: 10, height: 10))
+        #expect(list.told > 0 && list.shown.maxY >= 4_010, "a scrollToVisible told the list \(list.told) times, it shows \(list.shown)")
     }
 
     /// The walk the baseline names (`items walked`, manaflow-ai/cmuxterm-hq#13530): the page sends the whole model
@@ -239,4 +263,15 @@ struct NativePopupVisibleRowsTests {
     }
 
     func close() { window.close() }
+}
+
+/// A list that counts what its clip view tells it.
+@MainActor private final class ScrollFollower: NSView, PopupViewportFollowing {
+    var told = 0
+    private(set) var shown: NSRect = .zero
+    nonisolated override var isFlipped: Bool { true }
+    func viewportDidChange() {
+        told += 1
+        shown = visibleRect
+    }
 }

@@ -298,6 +298,17 @@ struct PinnedRowDoubleClickRenameTests {
         }
     }
 
+    /// What a list row's trailing controls and marks depend on, for a failure's message.
+    static func state(of row: WorkspaceRowView) -> String {
+        func view(_ view: NSView?) -> String {
+            guard let view else { return "not made" }
+            return "\(view.frame) hidden \(view.isHidden) alpha \(view.alphaValue) drawn \(row.drawnIconBox(view).map { "\($0)" } ?? "no")"
+        }
+        return "row \(row.frame) in window \(row.window != nil) hovered \(row.isHovered) closable \(row.isClosable) "
+            + "placeholder \(row.isShowingPlaceholder) needsLayout \(row.needsLayout); close \(view(row.closeSlot.made)); "
+            + "activity \(row.activityState) \(view(row.activity)) glyph \(row.activity.showsGlyph); badge \(view(row.badge))"
+    }
+
     /// A working row with unread news: while its name is edited, the spinner, the count and the dot clear, the editor
     /// runs to the trailing column, and nothing draws under it; they come back when the rename ends.
     @Test func aBusyRowClearsItsTrailingMarksWhileRenaming() throws {
@@ -328,7 +339,7 @@ struct PinnedRowDoubleClickRenameTests {
         var row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
         let marks: [NSView] = [row.activity, row.badge].filter { row.drawnIconBox($0) != nil }
-        #expect(!marks.isEmpty, "the busy list row draws no trailing mark")
+        #expect(!marks.isEmpty, "the busy list row draws no trailing mark: \(Self.state(of: row))")
         title = row.convert(row.title.frame, to: nil)
         point = NSPoint(x: title.minX + 6, y: title.midY)
         harness.hover(point)
@@ -363,7 +374,7 @@ struct PinnedRowDoubleClickRenameTests {
         harness.hover(point)
         row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
-        #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the hovered list row shows no close x")
+        #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the hovered list row shows no close x: \(Self.state(of: row))")
         let before = harness.frames
         let scale = harness.window.backingScaleFactor
         let pen = Self.titlePen(row, scale: scale)
