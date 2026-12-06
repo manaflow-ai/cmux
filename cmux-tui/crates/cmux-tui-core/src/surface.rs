@@ -15,7 +15,7 @@ mod directory;
 mod exit_state;
 mod frame_producer;
 mod geometry;
-pub(crate) mod history_window;
+pub mod history_window;
 use attach::window_replay_locked;
 use history_window::{HistoryWindow, WindowPlan};
 #[cfg(unix)]
@@ -26,7 +26,7 @@ mod input;
 mod local_output;
 mod metadata;
 mod mirror_park;
-pub(crate) use mirror_park::{MirrorGuard, ParkedLook, TerminalMirror};
+pub use mirror_park::{MirrorGuard, ParkedLook, TerminalMirror};
 mod mouse_input;
 mod options;
 mod pending_bells;
@@ -34,17 +34,17 @@ mod program_resume;
 mod pty_surface;
 mod render_tap;
 mod render_view;
-pub(crate) mod resume_ring;
+pub mod resume_ring;
 mod scrolling;
 mod shutdown;
-pub(crate) mod spawn;
+pub mod spawn;
 mod stream_progress;
 mod terminal_runtime;
 mod terminal_stream;
 pub use color_overrides::apply_terminal_color_overrides;
 #[cfg(unix)]
-pub(crate) use holder_spawn::{HolderAdoption, HolderSpawn};
-pub(crate) use host_launch::HostLaunch;
+pub use holder_spawn::{HolderAdoption, HolderSpawn};
+pub use host_launch::HostLaunch;
 pub use host_state::{TerminalHostConnectionState, TerminalHostFallback};
 // Hosted (unix) code and the unit tests are the only callers.
 use clear_history::LOCAL_PASTE_WRITE_TIMEOUT;
@@ -53,11 +53,11 @@ pub use clear_history::{
     CLEAR_HISTORY_PRESERVATION_ERROR, CLEAR_HISTORY_STREAM_TIMEOUT_ERROR, ClearHistoryDelivery,
     ClearHistoryFailure,
 };
-pub(crate) use clear_history::{
+pub use clear_history::{
     CLEAR_HISTORY_KEY_TEXT_MAX_BYTES, CLEAR_HISTORY_STREAM_WAIT_TIMEOUT, ClearHistoryTransition,
     apply_clear_history_transition, write_clear_history_fallback,
 };
-#[cfg(any(unix, windows, test))]
+#[cfg(any(unix, windows, test, feature = "test-support"))]
 use color_overrides::{
     terminal_color_override_delta, terminal_color_override_full_state,
     terminal_color_overrides_match_applied,
@@ -70,14 +70,14 @@ use scrolling::{
 mod hosted_stager;
 /// The terminal's own input port (R-DAEMON-STATE stage S1 step 6).
 #[cfg(any(unix, windows))]
-pub(crate) mod input_port;
+pub mod input_port;
 #[cfg(any(unix, windows))]
 use hosted_stager::{HostedFrameStager, HostedTransition};
-pub(crate) use input_port::{InputReply, input_may_be_written};
+pub use input_port::{InputReply, input_may_be_written};
 #[cfg(test)]
 use options::child_term_for;
 use options::configure_agent_browser_session;
-pub(crate) use options::replace_ghostty_cursor_defaults;
+pub use options::replace_ghostty_cursor_defaults;
 pub use options::{DefaultColors, SurfaceOptions, TerminalColors, default_child_term};
 use pending_bells::PendingBells;
 #[cfg(any(unix, windows))]
@@ -93,31 +93,36 @@ use reconnect_backoff::{
     TerminalHostReconnectBackoff, publish_host_link_state,
     wait_for_reconnect_after_geometry_failure,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use render_tap::FrameProducerTestHook;
 pub use render_tap::{
     RenderAttachFrame, RenderAttachFrameReceiver, RenderAttachStream, SurfaceRenderFrame,
 };
 use render_tap::{RenderHub, RenderTap};
 use spawn::{LocalLaunch, LocalSpawn};
-pub(crate) use stream_progress::{TerminalStreamProgress, TerminalStreamSubscription};
+pub use stream_progress::{TerminalStreamProgress, TerminalStreamSubscription};
 pub use terminal_runtime::PtyTerminalRuntime;
-pub(crate) use terminal_runtime::TerminalJournalGap;
+pub use terminal_runtime::TerminalJournalGap;
 use terminal_runtime::{PtyChildStartupGuard, PtyRuntime, ReaderCompletion, ReaderCompletionGuard};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[path = "surface/test_pty_tests.rs"]
 mod test_pty;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[path = "surface/test_spawn_tests.rs"]
 mod test_spawn;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "surface/render_feed_tests.rs"]
+mod render_feed_fixtures;
 #[cfg(all(test, unix))]
 use test_pty::FdMasterPty;
 #[cfg(test)]
-use test_pty::{
-    StartupChild, StartupChildState, TestChildKiller, TestMasterPty, TestMasterPtyControl,
-};
+use test_pty::{StartupChild, StartupChildState};
+#[cfg(any(test, feature = "test-support"))]
+use test_pty::{TestChildKiller, TestMasterPty, TestMasterPtyControl};
 #[cfg(any(unix, windows))]
 mod clipboard_read;
-#[cfg(all(unix, test))]
-pub(crate) use clipboard_read::test_fixture::hosted_surface_for_clipboard_test;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use clipboard_read::test_fixture::hosted_surface_for_clipboard_test;
 #[cfg(any(unix, windows))]
 mod host_frames;
 #[cfg(any(unix, windows))]
@@ -144,13 +149,13 @@ use directory::PublishedDirectory;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::io::Read;
 use std::io::Write;
 use std::mem::size_of;
 use std::ops::Deref;
 use std::path::PathBuf;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 #[cfg(test)]
@@ -219,7 +224,7 @@ pub enum GuardedMouseEncode {
 /// authoritative PTY owner. `Indeterminate` means bytes may have crossed a
 /// local writer or terminal-host socket before the failure became visible.
 #[derive(Debug)]
-pub(crate) enum ConfirmedInputFailure {
+pub enum ConfirmedInputFailure {
     Known(std::io::Error),
     Indeterminate(std::io::Error),
 }
@@ -228,21 +233,21 @@ pub(crate) enum ConfirmedInputFailure {
 /// boundary. The stream writers advance their revision while holding the
 /// terminal lock, so a reader cannot pair text from one boundary with a
 /// revision from another.
-pub(crate) struct TerminalScreenSnapshot {
-    pub(crate) text: String,
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-    pub(crate) cursor_col: u16,
-    pub(crate) cursor_row: u16,
-    pub(crate) cursor_visible: bool,
-    pub(crate) revision: u64,
-    pub(crate) osc_progress: String,
+pub struct TerminalScreenSnapshot {
+    pub text: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub cursor_col: u16,
+    pub cursor_row: u16,
+    pub cursor_visible: bool,
+    pub revision: u64,
+    pub osc_progress: String,
 }
 
 /// Which text a [`TerminalScreenSnapshot`] carries (`terminal.screen.read`
 /// fields `unwrap` and `lines`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ScreenText {
+pub enum ScreenText {
     /// The live screen, one line per row (the default).
     #[default]
     Rows,
@@ -283,7 +288,7 @@ pub enum PointerSnapshotProbe {
 /// A hosted terminal that was asked to exit and has not yet been observed
 /// exiting.
 #[cfg(any(unix, windows))]
-pub(crate) struct HostTermination {
+pub struct HostTermination {
     identity: crate::terminal_host_runtime::TerminalHostIdentity,
     path: PathBuf,
     observed: u64,
@@ -315,15 +320,15 @@ pub struct AttachStream {
     /// the first byte `stream` delivers (`attach-frames-v1` OUTPUT frames).
     pub stream_offset: u64,
     pub stream: AttachFrameReceiver,
-    pub(crate) lifecycle: AttachLifecycle,
+    pub lifecycle: AttachLifecycle,
     /// Where the output stream stood at the replay (`terminal-resume-v1`).
-    pub(crate) stamp: resume_ring::StreamStamp,
+    pub stamp: resume_ring::StreamStamp,
 }
 
 /// A `terminal-resume-v1` reattach the daemon could answer exactly: the bytes
 /// after the viewer's offset, and an attach stream with no replay, whose live
 /// tap follows them.
-pub(crate) struct ResumeAttach {
+pub struct ResumeAttach {
     pub missing: Vec<u8>,
     pub attach: AttachStream,
 }
@@ -369,13 +374,13 @@ const ATTACH_STREAM_MAX_BYTES: usize = 16 * 1024 * 1024;
 // Preserve every valid upload prefix plus enough recent text while fitting
 // both the raw attach queue and its 32 MiB base64-encoded transport.
 const VT_REPLAY_TEXT_HEADROOM_BYTES: usize = 2 * 1024 * 1024;
-pub(crate) const VT_REPLAY_MAX_BYTES: usize =
+pub const VT_REPLAY_MAX_BYTES: usize =
     ghostty_vt::KITTY_INFLIGHT_REPLAY_MAX_BYTES + VT_REPLAY_TEXT_HEADROOM_BYTES;
 /// The most replay bytes a respawned terminal is seeded with: the replay
 /// budget less room for the respawn's mode reset and marker line. Every
 /// replay on the restore path (snapshot, tail rebuild, full-mode rebuild,
 /// exit snapshot) is bounded by it, so none is too large to seed.
-pub(crate) const SEED_REPLAY_MAX_BYTES: usize = VT_REPLAY_MAX_BYTES - 64 * 1024;
+pub const SEED_REPLAY_MAX_BYTES: usize = VT_REPLAY_MAX_BYTES - 64 * 1024;
 const VT_REPLAY_FRAME_METADATA_HEADROOM_BYTES: usize = 64 * 1024;
 const VT_REPLAY_ENCODED_TRANSPORT_MAX_BYTES: usize = 32 * 1024 * 1024;
 const _: () = assert!(
@@ -387,10 +392,10 @@ mod attach_tap;
 #[cfg(test)]
 use attach_tap::AttachFrameMerge;
 pub use attach_tap::AttachFrameReceiver;
-pub(crate) use attach_tap::AttachLifecycle;
+pub use attach_tap::AttachLifecycle;
 use attach_tap::AttachTap;
-pub(crate) use attach_tap::ViewerEvent;
-pub(crate) mod snapshot_attach;
+pub use attach_tap::ViewerEvent;
+pub mod snapshot_attach;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceKind {
@@ -411,10 +416,10 @@ pub struct SurfaceMeta {
     pub id: SurfaceId,
     /// Public tab/content identities. Auxiliary surfaces, including sidebar
     /// runtimes, deliberately carry no tab identity.
-    pub(crate) resource_identity: Option<TabResourceIdentity>,
+    pub resource_identity: Option<TabResourceIdentity>,
     /// User-assigned tab name (rename tab); shared by every surface kind.
-    pub(crate) name: Mutex<Option<String>>,
-    pub(crate) selection: Mutex<Option<String>>,
+    pub name: Mutex<Option<String>>,
+    pub selection: Mutex<Option<String>>,
 }
 
 /// A pane tab runtime.
@@ -443,7 +448,7 @@ impl Deref for Surface {
 /// while feeding bytes, renderers hold it only while snapshotting into a
 /// [`RenderState`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PtyGeometry {
+pub struct PtyGeometry {
     cols: u16,
     rows: u16,
     cell_width: u16,
@@ -461,14 +466,14 @@ impl PtyGeometry {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type PtyGeometryTestHook = Arc<dyn Fn(PtyGeometryTestStep) + Send + Sync>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type DeferredCellPixelAckTestHook = Arc<dyn Fn() + Send + Sync>;
 
 pub struct PtySurface {
-    pub(crate) meta: SurfaceMeta,
+    pub meta: SurfaceMeta,
     terminal: Arc<PtyTerminalRuntime>,
     viewport: Mutex<TerminalViewportState>,
 }
@@ -503,12 +508,12 @@ impl Deref for PtySurface {
     }
 }
 
-pub(crate) struct TerminalJournalUpdateGuard<'a> {
+pub struct TerminalJournalUpdateGuard<'a> {
     owner: &'a PtyTerminalRuntime,
 }
 
 impl TerminalJournalUpdateGuard<'_> {
-    pub(crate) fn activate(&mut self) -> bool {
+    pub fn activate(&mut self) -> bool {
         let _gate = self.owner.journal_capture_gate.lock().unwrap();
         if !self.owner.journal_capture_open.load(Ordering::Acquire) {
             return false;
@@ -534,7 +539,7 @@ impl Drop for TerminalJournalUpdateGuard<'_> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PtyLifetime {
+pub enum PtyLifetime {
     SessionOwned,
     DaemonOwned,
 }
@@ -552,7 +557,7 @@ enum KittyQuota {
 /// A launched terminal host whose surface is not built yet
 /// ([`Surface::prelaunch_hosted`]).
 #[cfg(any(unix, windows))]
-pub(crate) struct PrelaunchedHost {
+pub struct PrelaunchedHost {
     id: SurfaceId,
     terminal_id: crate::terminal_host::TerminalId,
     opts: SurfaceOptions,
@@ -564,19 +569,19 @@ pub(crate) struct PrelaunchedHost {
 
 #[cfg(any(unix, windows))]
 impl PrelaunchedHost {
-    pub(crate) fn terminal_id(&self) -> crate::terminal_host::TerminalId {
+    pub fn terminal_id(&self) -> crate::terminal_host::TerminalId {
         self.terminal_id
     }
 
     /// Its terminal's public id.
-    pub(crate) fn terminal_public_id(&self) -> Option<&TerminalPublicId> {
+    pub fn terminal_public_id(&self) -> Option<&TerminalPublicId> {
         self.terminal_public_id.as_ref()
     }
 
     /// Write the workspace key into the host's recovery record now, so the
     /// creation transaction finds it current and skips the synced write
     /// (`Surface::persist_host_workspace`).
-    pub(crate) fn persist_workspace(&mut self, workspace_key: &str) -> anyhow::Result<()> {
+    pub fn persist_workspace(&mut self, workspace_key: &str) -> anyhow::Result<()> {
         self.attachment.persist_workspace(workspace_key)
     }
 }
@@ -640,7 +645,7 @@ impl Surface {
     /// The hex terminal id key-press flow marks name this terminal by (`cmux_flow_trace`): the host's
     /// terminal id, which the terminal host and the holder also know. Empty for a browser surface or a
     /// local PTY with no host identity.
-    pub(crate) fn flow_terminal_id(&self) -> &str {
+    pub fn flow_terminal_id(&self) -> &str {
         match self {
             Self::Pty(surface) => surface.flow_terminal_id(),
             Self::Browser(_) => "",
@@ -649,7 +654,7 @@ impl Surface {
 
     /// Create another view placement for this terminal without creating a
     /// second process or terminal emulator.
-    pub(crate) fn project_terminal(
+    pub fn project_terminal(
         &self,
         id: SurfaceId,
         resource_identity: TabResourceIdentity,
@@ -679,7 +684,7 @@ impl Surface {
 
     /// Where this terminal's sizing publishes the view a key may skip its sizing note for (R-DAEMON-STATE stage S1);
     /// every view of the terminal shares it. `None` for a browser surface.
-    pub(crate) fn sizing_fast_path_slot(
+    pub fn sizing_fast_path_slot(
         &self,
     ) -> Option<crate::mux::sizing_fast_path::SizingFastPathSlot> {
         self.as_pty().map(|pty| pty.terminal.sizing_fast_path.clone())
@@ -687,7 +692,7 @@ impl Surface {
 
     /// Whether a key from `client` into this view may skip its sizing note: the terminal's sizing published this
     /// view as its settled newest. One atomic load, no lock.
-    pub(crate) fn skips_sizing_note(&self, client: u64) -> bool {
+    pub fn skips_sizing_note(&self, client: u64) -> bool {
         self.as_pty().is_some_and(|pty| {
             pty.terminal
                 .sizing_fast_path
@@ -697,7 +702,7 @@ impl Surface {
         })
     }
 
-    pub(crate) fn shares_terminal_runtime(&self, other: &Surface) -> bool {
+    pub fn shares_terminal_runtime(&self, other: &Surface) -> bool {
         match (self, other) {
             (Surface::Pty(left), Surface::Pty(right)) => {
                 Arc::ptr_eq(&left.terminal, &right.terminal)
@@ -707,15 +712,15 @@ impl Surface {
     }
 
     /// The terminal runtime's tail pin (`terminal-tail-pin-v1`).
-    pub(crate) fn tail_pin(&self) -> Option<&crate::terminal_tail::TailPinSlot> {
+    pub fn tail_pin(&self) -> Option<&crate::terminal_tail::TailPinSlot> {
         self.as_pty().map(|pty| &pty.tail_pin)
     }
 
-    pub(crate) fn port_mark(&self) -> Option<&crate::mux::PortMark> {
+    pub fn port_mark(&self) -> Option<&crate::mux::PortMark> {
         self.as_pty().map(|pty| &pty.port_mark)
     }
 
-    pub(crate) fn terminal_runtime_id(&self) -> Option<SurfaceId> {
+    pub fn terminal_runtime_id(&self) -> Option<SurfaceId> {
         match self {
             Surface::Pty(surface) => Some(surface.event_surface_id),
             Surface::Browser(_) => None,
@@ -845,7 +850,7 @@ impl Surface {
         });
         let render_state = RenderState::new()?;
         let frame_requests = frame_producer::FrameRequests::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let frame_producer_before_upgrade = Arc::new(Mutex::new(None));
         // The attachment's other frames go after the keys the port took (S1.6b).
         let port = input_port::InputPort::default();
@@ -944,13 +949,13 @@ impl Surface {
                     "pty.kitty_limits_request",
                     (),
                 ),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 geometry_test_hook: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 deferred_cell_pixel_ack_test_hook: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_master_control: None,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 vt_replay_builds: AtomicUsize::new(0),
                 mux: mux.clone(),
                 taps: RankedMutex::new(LockRank::AttachTaps, "pty.taps", Vec::new()),
@@ -977,7 +982,7 @@ impl Surface {
                 )),
                 render_generation: AtomicU64::new(1),
                 frame_requests,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 frame_producer_before_upgrade,
             }),
             viewport: Mutex::new(TerminalViewportState::default()),
@@ -1089,8 +1094,8 @@ impl Surface {
     }
 
     /// The terminal runs on the holder (its PTY master lives in the holder process). The holder is unix-only.
-    #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
-    pub(crate) fn runs_on_holder(&self) -> bool {
+    #[cfg(all(any(test, feature = "test-support"), target_os = "linux", target_env = "gnu"))]
+    pub fn runs_on_holder(&self) -> bool {
         self.as_pty().is_some_and(|pty| {
             let runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             #[cfg(unix)]
@@ -1102,7 +1107,7 @@ impl Surface {
         })
     }
 
-    pub(crate) fn as_browser(&self) -> Option<&BrowserSurface> {
+    pub fn as_browser(&self) -> Option<&BrowserSurface> {
         match self {
             Surface::Pty(_) => None,
             Surface::Browser(surface) => Some(surface),
@@ -1117,8 +1122,9 @@ impl Surface {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 enum PtyGeometryTestStep {
     LocalReaderReady,
     LocalDrainSnapshot,

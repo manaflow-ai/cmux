@@ -38,7 +38,7 @@ mod identities;
 pub(super) use identities::validate_screen_splits;
 
 /// The repairs every registry open runs before it validates the store.
-pub(crate) fn repair_resources_at_open(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn repair_resources_at_open(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     repair_dangling_terminal_resources(transaction)?;
     identities::repair_side_split_identities(transaction)
 }

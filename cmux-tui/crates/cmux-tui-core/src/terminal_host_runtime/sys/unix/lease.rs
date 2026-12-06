@@ -13,9 +13,9 @@ use super::super::super::TERMINAL_HOST_PUBLICATION_LOCK_FILE;
 use super::barrier_sync::{open_lock_file, sync_new_lock_file};
 use super::prepare_private_dir;
 
-pub(crate) struct HostLivenessLease {
-    pub(crate) file: File,
-    pub(crate) path: PathBuf,
+pub struct HostLivenessLease {
+    pub file: File,
+    pub path: PathBuf,
 }
 
 impl HostLivenessLease {
@@ -24,7 +24,7 @@ impl HostLivenessLease {
     /// duplicate, which a new host syncs after its Ready, off its terminal's
     /// first output (new-terminal-100x). Liveness probes read the flock,
     /// which holds at once; the sync only orders the file's creation.
-    pub(crate) fn acquire_deferring_sync(path: PathBuf) -> anyhow::Result<(Self, Option<File>)> {
+    pub fn acquire_deferring_sync(path: PathBuf) -> anyhow::Result<(Self, Option<File>)> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -56,15 +56,15 @@ impl Drop for HostLivenessLease {
     }
 }
 
-pub(crate) struct TerminalHostResetLock {
+pub struct TerminalHostResetLock {
     file: File,
 }
 
-pub(crate) struct TerminalHostPublicationLock {
+pub struct TerminalHostPublicationLock {
     file: File,
 }
 
-pub(crate) fn prepare_terminal_host_publication_lock(root: &Path) -> anyhow::Result<()> {
+pub fn prepare_terminal_host_publication_lock(root: &Path) -> anyhow::Result<()> {
     prepare_private_dir(root)?;
     let path = terminal_host_publication_lock_path(root);
     let (file, existed) = open_lock_file(&path)
@@ -75,14 +75,14 @@ pub(crate) fn prepare_terminal_host_publication_lock(root: &Path) -> anyhow::Res
     Ok(())
 }
 
-pub(crate) fn reserve_terminal_host_publication(
+pub fn reserve_terminal_host_publication(
     root: &Path,
 ) -> anyhow::Result<TerminalHostPublicationLock> {
     prepare_terminal_host_publication_lock(root)?;
     acquire_terminal_host_publication_lock(root)
 }
 
-pub(crate) fn acquire_terminal_host_reset_lock(
+pub fn acquire_terminal_host_reset_lock(
     root: &Path,
 ) -> anyhow::Result<Option<TerminalHostResetLock>> {
     prepare_terminal_host_publication_lock(root)?;
@@ -102,7 +102,7 @@ pub(crate) fn acquire_terminal_host_reset_lock(
     Ok(Some(TerminalHostResetLock { file }))
 }
 
-pub(crate) fn acquire_terminal_host_publication_lock(
+pub fn acquire_terminal_host_publication_lock(
     root: &Path,
 ) -> anyhow::Result<TerminalHostPublicationLock> {
     let path = terminal_host_publication_lock_path(root);
@@ -119,11 +119,11 @@ pub(crate) fn acquire_terminal_host_publication_lock(
     Ok(TerminalHostPublicationLock { file })
 }
 
-pub(crate) fn terminal_host_publication_lock_path(root: &Path) -> PathBuf {
+pub fn terminal_host_publication_lock_path(root: &Path) -> PathBuf {
     crate::platform::normalize_filesystem_path(root.join(TERMINAL_HOST_PUBLICATION_LOCK_FILE))
 }
 
-pub(crate) fn validate_terminal_host_publication_lock(
+pub fn validate_terminal_host_publication_lock(
     root: &Path,
     path: &Path,
     file: &File,
@@ -146,7 +146,7 @@ pub(crate) fn validate_terminal_host_publication_lock(
     Ok(())
 }
 
-pub(crate) fn lock_terminal_host_publication_file(
+pub fn lock_terminal_host_publication_file(
     file: &File,
     operation: libc::c_int,
 ) -> anyhow::Result<()> {
@@ -167,7 +167,7 @@ pub(crate) fn lock_terminal_host_publication_file(
 /// Try the exclusive lease on `file` once without waiting. True when it was
 /// free (the lease is then released at once); false when it is held or the
 /// try failed.
-pub(crate) fn lease_was_free(file: &File) -> bool {
+pub fn lease_was_free(file: &File) -> bool {
     // SAFETY: flock only probes the advisory lock of this owned fd.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
         // SAFETY: same descriptor; release the probe lock at once.
@@ -181,7 +181,7 @@ pub(crate) fn lease_was_free(file: &File) -> bool {
 /// host has exited. The lease is let go before this returns (unlocked, not
 /// only closed later), so a child the server forked meanwhile keeps no lease
 /// and the next liveness probe reads the host as dead.
-pub(crate) fn wait_lease_exclusive(file: &File) -> std::io::Result<()> {
+pub fn wait_lease_exclusive(file: &File) -> std::io::Result<()> {
     use cmux_file_lock::{FileLock, Kind};
     loop {
         // The same blocking exclusive flock, on the same open file description.

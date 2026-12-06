@@ -11,7 +11,7 @@ use crate::workspace_registry::{
 
 impl Mux {
     /// Commit a prepared effect intent and finish it under `registry`.
-    pub(crate) fn commit_effect_intent(
+    pub fn commit_effect_intent(
         &self,
         registry: &mut WorkspaceRegistry,
         intent: EffectCommitIntent,
@@ -24,7 +24,7 @@ impl Mux {
     /// Commit prepared effect intents in one transaction (all of them or
     /// none), then finish each in order
     /// under `registry`.
-    pub(crate) fn commit_effect_intents(
+    pub fn commit_effect_intents(
         &self,
         registry: &mut WorkspaceRegistry,
         intents: Vec<EffectCommitIntent>,

@@ -18,9 +18,9 @@ use super::{Mux, MuxEvent};
 pub const KEYBINDINGS_CAPABILITY: &str = "keybindings-v1";
 
 #[derive(Default)]
-pub(crate) struct KeybindingsSlot(OnceLock<KeybindingsOwner>);
+pub struct KeybindingsSlot(OnceLock<KeybindingsOwner>);
 
-pub(crate) struct KeybindingsOwner {
+pub struct KeybindingsOwner {
     store: Arc<Mutex<KeybindingsStore>>,
     _watcher: Option<Watcher>,
 }
@@ -43,7 +43,7 @@ impl Mux {
 
     /// Runs `op` and emits every change it produced, including a hand edit
     /// the write-time refresh found when the op was refused.
-    pub(crate) fn keybindings_apply(
+    pub fn keybindings_apply(
         self: &Arc<Self>,
         op: KeybindingsOp,
         origin: Origin,
@@ -57,7 +57,7 @@ impl Mux {
     }
 
     /// Reads the owner's state.
-    pub(crate) fn with_keybindings<T>(
+    pub fn with_keybindings<T>(
         self: &Arc<Self>,
         read: impl FnOnce(&KeybindingsStore) -> T,
     ) -> T {

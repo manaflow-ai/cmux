@@ -23,13 +23,13 @@ mod stdio;
 #[cfg_attr(not(unix), allow(unused_imports))]
 pub use stdio::{serve_terminal_host_process, serve_terminal_host_stdio};
 
-pub(crate) struct LaunchOwnerConnection {
-    pub(crate) host: Arc<HostShared>,
-    pub(crate) claimed: bool,
+pub struct LaunchOwnerConnection {
+    pub host: Arc<HostShared>,
+    pub claimed: bool,
 }
 
 impl LaunchOwnerConnection {
-    pub(crate) fn claim(host: Arc<HostShared>, granted_rights: CapabilityRights) -> Self {
+    pub fn claim(host: Arc<HostShared>, granted_rights: CapabilityRights) -> Self {
         let claimed = granted_rights.contains(CapabilityRights::ADMIN)
             && host
                 .launch_owner_claimed
@@ -38,7 +38,7 @@ impl LaunchOwnerConnection {
         Self { host, claimed }
     }
 
-    pub(crate) fn stream_ready(&self) {
+    pub fn stream_ready(&self) {
         if !self.claimed {
             return;
         }
@@ -59,12 +59,12 @@ impl Drop for LaunchOwnerConnection {
     }
 }
 
-pub(crate) struct ActiveClientStream {
-    pub(crate) host: Arc<HostShared>,
+pub struct ActiveClientStream {
+    pub host: Arc<HostShared>,
 }
 
 impl ActiveClientStream {
-    pub(crate) fn register(host: Arc<HostShared>) -> Self {
+    pub fn register(host: Arc<HostShared>) -> Self {
         // The first stream ends an orphan clock: wake the accept loop so it
         // stops counting (cx-3ryj), as the last stream's drop wakes it.
         if host.active_client_streams.fetch_add(1, Ordering::AcqRel) == 0 {
@@ -84,18 +84,18 @@ impl Drop for ActiveClientStream {
     }
 }
 
-pub(crate) struct ClientSetupRollback {
-    pub(crate) host: Arc<HostShared>,
-    pub(crate) client: u64,
-    pub(crate) armed: bool,
+pub struct ClientSetupRollback {
+    pub host: Arc<HostShared>,
+    pub client: u64,
+    pub armed: bool,
 }
 
 impl ClientSetupRollback {
-    pub(crate) fn new(host: Arc<HostShared>, client: u64) -> Self {
+    pub fn new(host: Arc<HostShared>, client: u64) -> Self {
         Self { host, client, armed: true }
     }
 
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -108,7 +108,7 @@ impl Drop for ClientSetupRollback {
     }
 }
 
-pub(crate) fn authenticate_client(
+pub fn authenticate_client(
     host: &HostShared,
     hello: &ClientHello,
 ) -> anyhow::Result<HostHello> {
@@ -142,7 +142,7 @@ pub(crate) fn authenticate_client(
     )?)
 }
 
-pub(crate) fn mint_renderer_capability(
+pub fn mint_renderer_capability(
     host: &HostShared,
     payload: &[u8],
 ) -> anyhow::Result<CapabilityToken> {
@@ -166,7 +166,7 @@ pub(crate) fn mint_renderer_capability(
     Ok(host.capabilities.mint(host.terminal_id, rights, ttl)?)
 }
 
-pub(crate) fn send_snapshot_resync(
+pub fn send_snapshot_resync(
     host: &HostShared,
     stream: &mut HostStream,
     smart_renderer: bool,
@@ -182,11 +182,11 @@ pub(crate) fn send_snapshot_resync(
     let _ = write_frame(stream, &resync);
 }
 
-pub(crate) fn serve_client(host: Arc<HostShared>, stream: HostStream) -> anyhow::Result<()> {
+pub fn serve_client(host: Arc<HostShared>, stream: HostStream) -> anyhow::Result<()> {
     serve_client_with_snapshot_timeout(host, stream, HOST_SNAPSHOT_BOUNDARY_TIMEOUT)
 }
 
-pub(crate) fn serve_client_with_snapshot_timeout(
+pub fn serve_client_with_snapshot_timeout(
     host: Arc<HostShared>,
     mut stream: HostStream,
     snapshot_timeout: Duration,
@@ -722,7 +722,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
 /// released after the write that carried it, as before.
 // perf-hot: 1us terminal-host-output (one writev per writer wake, per client)
 #[cfg(test)]
-pub(crate) fn write_queued_frames(
+pub fn write_queued_frames(
     stream: &mut HostStream,
     receiver: &std::sync::mpsc::Receiver<Arc<Frame>>,
     tap: &HostTap,
@@ -732,7 +732,7 @@ pub(crate) fn write_queued_frames(
 
 /// [`write_queued_frames`] with each header at the client's negotiated `version` (the queued
 /// frames are shared by every client, so the version is set at write time).
-pub(crate) fn write_queued_frames_at_version(
+pub fn write_queued_frames_at_version(
     stream: &mut HostStream,
     receiver: &std::sync::mpsc::Receiver<Arc<Frame>>,
     tap: &HostTap,

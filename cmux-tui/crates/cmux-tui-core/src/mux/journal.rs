@@ -4,7 +4,7 @@ use super::*;
 
 impl Mux {
     #[track_caller]
-    pub(crate) fn publish_resource_event(&self) {
+    pub fn publish_resource_event(&self) {
         // It publishes pending directories, which take the workspace registry: every caller holds
         // no registry, connection or state lock here, whether or not a directory waits (#32408).
         crate::lock_rank::HeldRank::check(
@@ -25,7 +25,7 @@ impl Mux {
         self.publish_pending_terminal_directories();
     }
 
-    pub(crate) fn publish_journal_event(&self) {
+    pub fn publish_journal_event(&self) {
         self.journal_kernel.notify_commit();
         self.journal_maintenance_control.note_change();
         let mut epoch = self.journal_event_epoch.lock().unwrap();
@@ -34,8 +34,8 @@ impl Mux {
     }
 
     /// Test-only: output goes to the output store, never the journal.
-    #[cfg(test)]
-    pub(crate) fn journal_terminal_output(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn journal_terminal_output(
         &self,
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -52,8 +52,8 @@ impl Mux {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn try_journal_terminal_output(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn try_journal_terminal_output(
         &self,
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -91,11 +91,11 @@ impl Mux {
         }
     }
 
-    pub(crate) fn flush_terminal_journal(&self) -> anyhow::Result<()> {
+    pub fn flush_terminal_journal(&self) -> anyhow::Result<()> {
         self.journal_ingress.flush_terminal()
     }
 
-    pub(crate) fn spawn_journal_writer(
+    pub fn spawn_journal_writer(
         &self,
         name: &str,
         task: impl FnOnce() + Send + 'static,
@@ -104,18 +104,18 @@ impl Mux {
     }
 
     /// Sets this session's journal deadline (deadline tests: `JOURNAL_DEADLINE_TEST_WAIT`).
-    #[cfg(test)]
-    pub(crate) fn set_journal_durable_wait_for_test(&self, wait: Duration) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_journal_durable_wait_for_test(&self, wait: Duration) {
         self.journal_ingress.set_durable_wait_for_test(wait);
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_journal_failure_notifier_for_test(&self, notifier: SyncSender<String>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_journal_failure_notifier_for_test(&self, notifier: SyncSender<String>) {
         self.journal_ingress.install_failure_notifier_for_test(notifier);
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_journal_nonretryable_failure_hook_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_journal_nonretryable_failure_hook_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -123,7 +123,7 @@ impl Mux {
         self.journal_ingress.install_nonretryable_failure_hook_for_test(entered, release);
     }
 
-    pub(crate) fn terminal_journal_enabled(&self) -> bool {
+    pub fn terminal_journal_enabled(&self) -> bool {
         self.journal_ingress.enabled()
     }
 
@@ -136,11 +136,11 @@ impl Mux {
         self.journal_frontend_event(principal_id, event)
     }
 
-    pub(crate) fn session_public_id(&self) -> SessionPublicId {
+    pub fn session_public_id(&self) -> SessionPublicId {
         self.session_public_id.clone()
     }
 
-    pub(crate) fn journal_frontend_event(
+    pub fn journal_frontend_event(
         &self,
         principal_id: String,
         event: crate::FrontendJournalEvent,
@@ -155,7 +155,7 @@ impl Mux {
     /// A `terminal.output.gap` marker (surface/journal_reconnect.rs): small
     /// and structural, it carries no output. Offered to the terminal lane
     /// without a wait, as a geometry change is.
-    pub(crate) fn journal_terminal_output_gap(
+    pub fn journal_terminal_output_gap(
         self: &Arc<Self>,
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -177,7 +177,7 @@ impl Mux {
     /// drain must not stop the terminal. A full terminal lane leaves a
     /// `journal_queue_full` gap marker in place of the change
     /// (journal_ingress/terminal_offer.rs).
-    pub(crate) fn journal_terminal_resize(
+    pub fn journal_terminal_resize(
         self: &Arc<Self>,
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -215,7 +215,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn commit_session_journal_events<F>(
+    pub fn commit_session_journal_events<F>(
         &self,
         events: &[&crate::journal_ingress::JournalIngressEvent],
         deadline: Instant,
@@ -315,7 +315,7 @@ impl Mux {
     /// Flush the registry commits made so far to disk, soon, off the
     /// caller's thread: after a reply went out, or after a background batch
     /// (`workspace_registry::wal_durability`).
-    pub(crate) fn request_registry_flush(&self) {
+    pub fn request_registry_flush(&self) {
         self.registry_connection.request_flush();
     }
 
@@ -329,7 +329,7 @@ impl Mux {
         snapshot
     }
 
-    pub(crate) fn connection_stats(&self) -> &Arc<crate::diagnostics::ConnectionStats> {
+    pub fn connection_stats(&self) -> &Arc<crate::diagnostics::ConnectionStats> {
         &self.connection_stats
     }
 
@@ -337,8 +337,8 @@ impl Mux {
         self.started_at.elapsed()
     }
 
-    #[cfg(test)]
-    pub(crate) fn hold_workspace_registry_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_workspace_registry_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -350,8 +350,8 @@ impl Mux {
 
     /// Holds the registry connection lock (the journal writer's only lock)
     /// until `release` fires.
-    #[cfg(test)]
-    pub(crate) fn hold_registry_connection_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_registry_connection_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -363,8 +363,8 @@ impl Mux {
 
     /// Caps the registry database at `pages` (its current size for None),
     /// so a commit that needs a page fails with SQLITE_FULL as on a full disk.
-    #[cfg(test)]
-    pub(crate) fn set_registry_max_page_count_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_registry_max_page_count_for_test(
         &self,
         pages: Option<i64>,
     ) -> rusqlite::Result<()> {
@@ -379,13 +379,13 @@ impl Mux {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn journal_disk_full_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn journal_disk_full_for_test(&self) -> bool {
         self.journal_ingress.disk_full_for_test()
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_journal_before_commit_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_journal_before_commit_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -393,18 +393,18 @@ impl Mux {
         self.registry_connection.set_journal_before_commit_for_test(entered, release);
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_journal_failing_statement_after_hold_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_journal_failing_statement_after_hold_for_test(&self) {
         self.registry_connection.set_journal_failing_statement_after_hold_for_test();
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_journal_statement_until_deadline_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_journal_statement_until_deadline_for_test(&self) {
         self.registry_connection.set_journal_statement_until_deadline_for_test();
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_journal_after_commit_admission_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_journal_after_commit_admission_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -412,12 +412,12 @@ impl Mux {
         self.registry_connection.set_journal_after_commit_admission_for_test(entered, release);
     }
 
-    pub(crate) fn journal_event_epoch(&self) -> u64 {
+    pub fn journal_event_epoch(&self) -> u64 {
         *self.journal_event_epoch.lock().unwrap()
     }
 
-    #[cfg(test)]
-    pub(crate) fn wait_for_journal_event(&self, epoch: u64, timeout: Duration) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_journal_event(&self, epoch: u64, timeout: Duration) -> u64 {
         let current = self.journal_event_epoch.lock().unwrap();
         if *current != epoch {
             return *current;
@@ -428,7 +428,7 @@ impl Mux {
 
     /// Like `wait_for_journal_event`, with no timeout: returns the new
     /// epoch, or `epoch` once `interrupt` has fired.
-    pub(crate) fn wait_for_journal_event_until_interrupted(
+    pub fn wait_for_journal_event_until_interrupted(
         &self,
         epoch: u64,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
@@ -441,7 +441,7 @@ impl Mux {
     }
 
     /// Like `wait_for_shared_journal`, with no timeout.
-    pub(crate) fn wait_for_shared_journal_until_interrupted(
+    pub fn wait_for_shared_journal_until_interrupted(
         &self,
         epoch: u64,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
@@ -451,7 +451,7 @@ impl Mux {
 
     /// Wakes this mux's journal waiters when `interrupt` fires, so a
     /// session stream blocks until an event or its own close.
-    pub(crate) fn wake_journal_waiters_on(
+    pub fn wake_journal_waiters_on(
         self: &Arc<Self>,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
     ) {
@@ -468,11 +468,11 @@ impl Mux {
         });
     }
 
-    pub(crate) fn resource_event_epoch(&self) -> u64 {
+    pub fn resource_event_epoch(&self) -> u64 {
         self.journal_event_epoch()
     }
 
-    pub(crate) fn resource_events_after(
+    pub fn resource_events_after(
         &self,
         revision: u64,
     ) -> anyhow::Result<crate::workspace_registry::ResourceEventPage> {
@@ -483,7 +483,7 @@ impl Mux {
     /// the registry generation its pages carry, or `None` for an in-memory
     /// registry (then the stream reads through `resource_events_after`).
     /// Takes the registry lock once, briefly, with no SQLite work.
-    pub(crate) fn resource_event_reader(
+    pub fn resource_event_reader(
         &self,
     ) -> anyhow::Result<Option<(crate::workspace_registry::SessionJournalReader, String)>> {
         let (database_path, generation) = {
@@ -498,11 +498,11 @@ impl Mux {
     }
 
     /// The journal head without decoding any record or sealed segment.
-    pub(crate) fn session_journal_head(&self) -> anyhow::Result<u64> {
+    pub fn session_journal_head(&self) -> anyhow::Result<u64> {
         self.workspace_registry.lock().unwrap().session_journal_head()
     }
 
-    pub(crate) fn session_journal_after(
+    pub fn session_journal_after(
         &self,
         sequence: u64,
         limit: usize,
@@ -513,7 +513,7 @@ impl Mux {
     /// Records in `(sequence, through]` of the kinds `kinds` accepts, and
     /// the sequence the read covered through (see
     /// `WorkspaceRegistry::session_journal_kinds_after`).
-    pub(crate) fn session_journal_kinds_after(
+    pub fn session_journal_kinds_after(
         &self,
         sequence: u64,
         through: u64,
@@ -526,7 +526,7 @@ impl Mux {
             .session_journal_kinds_after(sequence, through, kinds, limit)
     }
 
-    pub(crate) fn session_journal_reader(
+    pub fn session_journal_reader(
         &self,
     ) -> anyhow::Result<Option<crate::workspace_registry::SessionJournalReader>> {
         let database_path = self.workspace_registry.lock().unwrap().session_journal_database_path();
@@ -536,24 +536,24 @@ impl Mux {
             .transpose()
     }
 
-    pub(crate) fn shared_journal_enabled(&self) -> bool {
+    pub fn shared_journal_enabled(&self) -> bool {
         self.journal_kernel.enabled()
     }
 
-    pub(crate) fn shared_journal_epoch(&self) -> u64 {
+    pub fn shared_journal_epoch(&self) -> u64 {
         self.journal_kernel.epoch()
     }
 
-    pub(crate) fn shared_journal_handle(&self) -> Arc<crate::journal_kernel::JournalKernel> {
+    pub fn shared_journal_handle(&self) -> Arc<crate::journal_kernel::JournalKernel> {
         self.journal_kernel.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn wait_for_shared_journal(&self, epoch: u64, timeout: Duration) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_shared_journal(&self, epoch: u64, timeout: Duration) -> u64 {
         self.journal_kernel.wait(epoch, timeout)
     }
 
-    pub(crate) fn shared_journal_after(
+    pub fn shared_journal_after(
         &self,
         sequence: u64,
         limit: usize,
@@ -561,19 +561,19 @@ impl Mux {
         self.journal_kernel.read_after(sequence, limit)
     }
 
-    pub(crate) fn journal_producer_manifests(
+    pub fn journal_producer_manifests(
         &self,
     ) -> anyhow::Result<Vec<crate::JournalProducerManifest>> {
         self.workspace_registry.lock().unwrap().journal_producer_manifests()
     }
 
-    pub(crate) fn userland_journal_producer_manifests(
+    pub fn userland_journal_producer_manifests(
         &self,
     ) -> anyhow::Result<Vec<crate::JournalProducerManifest>> {
         self.workspace_registry.lock().unwrap().userland_journal_producer_manifests()
     }
 
-    pub(crate) fn put_journal_producer(
+    pub fn put_journal_producer(
         &self,
         manifest: &crate::JournalProducerManifest,
         origin: &str,
@@ -594,7 +594,7 @@ impl Mux {
         Ok(commit)
     }
 
-    pub(crate) fn append_journal_ingress(
+    pub fn append_journal_ingress(
         &self,
         ingress: &crate::JournalIngress,
         origin: &str,

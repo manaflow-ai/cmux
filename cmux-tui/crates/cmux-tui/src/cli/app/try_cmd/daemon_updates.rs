@@ -529,7 +529,7 @@ fn activity(session: &str, socket: Option<&Path>) -> Option<Value> {
     use std::io::{BufRead as _, BufReader, Write as _};
     let socket = match socket {
         Some(socket) => socket.to_path_buf(),
-        None => cmux_tui_core::server::try_default_socket_path(session).ok()?,
+        None => cmux_tui_core_server::try_default_socket_path(session).ok()?,
     };
     let mut stream = std::os::unix::net::UnixStream::connect(&socket).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;

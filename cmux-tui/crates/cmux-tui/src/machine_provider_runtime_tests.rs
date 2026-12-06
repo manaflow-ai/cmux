@@ -2291,7 +2291,7 @@ fn local_overlay_switches_to_a_real_client_local_mux() {
             let data = if expected_command == "identify" {
                 json!({
                     "app": "cmux-tui",
-                    "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
+                    "protocol": cmux_tui_core_server::PROTOCOL_VERSION,
                     "capabilities": ["browser-pointer-frame-guard-v1"],
                 })
             } else {

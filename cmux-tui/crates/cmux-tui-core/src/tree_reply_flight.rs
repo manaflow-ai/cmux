@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Default)]
-pub(crate) struct TreeReplyFlight {
+pub struct TreeReplyFlight {
     state: Mutex<FlightState>,
     finished: Condvar,
 }
@@ -158,7 +158,7 @@ impl Drop for BuildGuard<'_> {
 impl TreeReplyFlight {
     /// `build`'s value from a build that started after this call, shared
     /// with every concurrent caller that this build serves.
-    pub(crate) fn read(
+    pub fn read(
         &self,
         build: impl FnOnce() -> anyhow::Result<Value>,
     ) -> anyhow::Result<Value> {
@@ -175,7 +175,7 @@ impl TreeReplyFlight {
     /// [`Self::read`]'s tree as its text under `projection`, written by
     /// `write` one time for all the callers of that projection that its
     /// build serves.
-    pub(crate) fn read_text(
+    pub fn read_text(
         &self,
         build: impl FnOnce() -> anyhow::Result<Value>,
         projection: TabProjection,
@@ -250,10 +250,10 @@ impl TreeReplyFlight {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl TreeReplyFlight {
     /// Test seam: the readers that wait for a build.
-    pub(crate) fn waiting_readers(&self) -> usize {
+    pub fn waiting_readers(&self) -> usize {
         self.state.lock().recover_poison().waiting.values().sum()
     }
 }

@@ -17,7 +17,7 @@ use std::os::fd::RawFd;
 /// One host connection's room check. Made with the connection's input route and used only under the connection's
 /// writer guard: that writer is the socket's only writer, so the room cannot shrink between the check and the send.
 #[derive(Default)]
-pub(crate) struct RoomCheck {
+pub struct RoomCheck {
     /// The connection's kernel event queue, made at its first key; `None` when `kqueue()` failed (poll() instead).
     #[cfg(target_vendor = "apple")]
     queue: std::sync::OnceLock<Option<WriteQueue>>,
@@ -27,7 +27,7 @@ impl RoomCheck {
     /// Whether the socket `fd` takes `len` more bytes now, whole, without waiting. The socket is the same for every
     /// call: the route that owns this check also holds the connection's writer, so the descriptor stays open.
     #[cfg(target_vendor = "apple")]
-    pub(crate) fn has_room(&self, fd: RawFd, len: usize) -> bool {
+    pub fn has_room(&self, fd: RawFd, len: usize) -> bool {
         match self.queue.get_or_init(|| WriteQueue::register(fd).ok()) {
             Some(queue) => queue.has_room(len),
             None => poll_has_room(fd),
@@ -36,7 +36,7 @@ impl RoomCheck {
 
     /// Linux: always. The send's MSG_DONTWAIT refuses a frame that the socket cannot take whole now.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub(crate) fn has_room(&self, _fd: RawFd, _len: usize) -> bool {
+    pub fn has_room(&self, _fd: RawFd, _len: usize) -> bool {
         true
     }
 
@@ -44,7 +44,7 @@ impl RoomCheck {
         unix,
         not(any(target_vendor = "apple", target_os = "linux", target_os = "android"))
     ))]
-    pub(crate) fn has_room(&self, fd: RawFd, _len: usize) -> bool {
+    pub fn has_room(&self, fd: RawFd, _len: usize) -> bool {
         poll_has_room(fd)
     }
 }
@@ -145,19 +145,19 @@ fn poll_has_room(fd: RawFd) -> bool {
 /// Tests: the kernel event queues that this thread's room checks opened. An inline key runs its room check on its
 /// request's own thread, so a test that sends keys counts its own keys' queues.
 #[cfg(all(test, target_vendor = "apple"))]
-pub(crate) mod room_check_queues {
+pub mod room_check_queues {
     use std::cell::Cell;
 
     thread_local! {
         static OPENED: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub(crate) fn opened() {
+    pub fn opened() {
         OPENED.with(|opened| opened.set(opened.get().saturating_add(1)));
     }
 
     /// The queues this thread's room checks opened so far.
-    pub(crate) fn count() -> usize {
+    pub fn count() -> usize {
         OPENED.with(Cell::get)
     }
 }

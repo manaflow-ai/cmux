@@ -5,7 +5,7 @@ use super::*;
 pub(super) type ClientSurfaceSizes = HashMap<SurfaceId, HashMap<u64, (u16, u16)>>;
 
 /// Size-report update payload: (changed, name, kind, previous size).
-pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+pub type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
 
 pub(super) type SurfaceResizeAcceptance = (bool, Option<u64>);
 
@@ -43,14 +43,14 @@ pub(super) struct ClientSizingRollbackToken {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct ClientSizeRollback {
-    pub(crate) previous_size: Option<(u16, u16)>,
-    pub(crate) previous_report_order: Option<u64>,
-    pub(crate) previous_geometry: Option<(u16, u16)>,
-    pub(crate) applied_report_order: u64,
+pub struct ClientSizeRollback {
+    pub previous_size: Option<(u16, u16)>,
+    pub previous_report_order: Option<u64>,
+    pub previous_geometry: Option<(u16, u16)>,
+    pub applied_report_order: u64,
 }
 
-pub(crate) struct ControlClientResize {
+pub struct ControlClientResize {
     pub accepted: bool,
     pub reservation_id: Option<u64>,
     pub effective_size: Option<(u16, u16)>,
@@ -111,15 +111,15 @@ pub(super) struct SizingMember {
 
 /// Identity of one control connection for the sizing engine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ClientSizingIdentity {
-    pub(crate) user_id: Option<String>,
-    pub(crate) display_name: Option<String>,
-    pub(crate) device_kind: TerminalDeviceKind,
-    pub(crate) device_name: Option<String>,
-    pub(crate) device_id: Option<String>,
+pub struct ClientSizingIdentity {
+    pub user_id: Option<String>,
+    pub display_name: Option<String>,
+    pub device_kind: TerminalDeviceKind,
+    pub device_name: Option<String>,
+    pub device_id: Option<String>,
     /// A phone's spliced lane (cmux-mobile-host sets it): never one of this
     /// host's own views for the host sizing policy. Never published.
-    pub(crate) remote: bool,
+    pub remote: bool,
 }
 
 /// Where a size-state publication goes after the sizing lock is released.
@@ -164,7 +164,7 @@ pub(super) struct ClientSizingState {
 
 /// Host participant id of one client's view of one terminal placement. The
 /// runtime's own placement keeps the short `c<client>` form.
-pub(crate) fn view_participant_id(runtime: SurfaceId, placement: SurfaceId, client: u64) -> String {
+pub fn view_participant_id(runtime: SurfaceId, placement: SurfaceId, client: u64) -> String {
     if placement == runtime { format!("c{client}") } else { format!("c{client}@{placement}") }
 }
 
@@ -180,7 +180,7 @@ pub(super) fn entry_owns(
 }
 
 /// Host participant id of one relay sub-view.
-pub(crate) fn sub_view_participant_id(client: u64, view: &str) -> String {
+pub fn sub_view_participant_id(client: u64, view: &str) -> String {
     format!("c{client}/{view}")
 }
 

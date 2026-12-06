@@ -34,7 +34,7 @@ pub struct RendererGrantFailure {
 impl RendererGrantFailure {
     // Built only by the Unix host attachment.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) fn new(unavailable: RendererGrantUnavailable, cause: &anyhow::Error) -> Self {
+    pub fn new(unavailable: RendererGrantUnavailable, cause: &anyhow::Error) -> Self {
         Self {
             unavailable,
             message: format!("terminal host did not mint renderer grant: {cause:#}"),

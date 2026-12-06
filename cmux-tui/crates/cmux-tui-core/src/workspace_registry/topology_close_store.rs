@@ -15,10 +15,10 @@ use super::*;
 
 /// A write a batch close makes in its own transaction before the patch
 /// applies (a space delete: the space's rows and its closed group).
-pub(crate) type BeforePatch<'a> = &'a dyn Fn(&Transaction<'_>) -> anyhow::Result<()>;
+pub type BeforePatch<'a> = &'a dyn Fn(&Transaction<'_>) -> anyhow::Result<()>;
 
 #[derive(Debug, Clone)]
-pub(crate) struct TopologyCloseCommit {
+pub struct TopologyCloseCommit {
     pub resource: ResourcePatchCommit,
     /// The legacy workspace revision, when the close removed a workspace.
     pub workspace_revision: Option<u64>,
@@ -30,7 +30,7 @@ impl WorkspaceRegistry {
     /// and writes nothing. Terminal identities and incarnations are checked
     /// before anything is written, and any failure rolls back the whole set.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_topology_close(
+    pub fn commit_topology_close(
         &mut self,
         mutation: &WorkspaceMutation,
         operation: &str,

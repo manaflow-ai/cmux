@@ -13,7 +13,7 @@ use crate::terminal_host_runtime::{TerminalHostLiveness, terminal_host_record_li
 impl Surface {
     /// End the unreachable host of this terminal if its link failed. True
     /// when a recover started (the tab turns `running` again, or ends).
-    pub(crate) fn recover_failed_host_link(&self) -> bool {
+    pub fn recover_failed_host_link(&self) -> bool {
         let Some(pty) = self.as_pty() else { return false };
         if self.terminal_host_connection_state() != Some(TerminalHostConnectionState::Failed) {
             return false;

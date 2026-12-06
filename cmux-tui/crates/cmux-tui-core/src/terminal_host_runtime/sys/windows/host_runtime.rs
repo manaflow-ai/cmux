@@ -59,7 +59,7 @@ impl MasterPty for ClosableMaster {
 }
 
 /// The host's ConPTY child. Windows hosts never adopt a session.
-pub(crate) struct HostChild {
+pub struct HostChild {
     child: Box<dyn cmux_pty::Child + Send + Sync>,
     master: MasterSlot,
 }
@@ -71,21 +71,21 @@ impl HostChild {
         drop(master);
     }
 
-    pub(crate) fn process_id(&self) -> Option<u32> {
+    pub fn process_id(&self) -> Option<u32> {
         self.child.process_id()
     }
 
-    pub(crate) fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+    pub fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
         self.child.clone_killer()
     }
 
-    pub(crate) fn adopted_session(&self) -> Option<super::super::SessionId> {
+    pub fn adopted_session(&self) -> Option<super::super::SessionId> {
         None
     }
 
     /// Block until the child ended (its process handle stays valid: Windows
     /// has no reaping), then close the pseudoconsole.
-    pub(crate) fn wait_exit_observed(&self) -> bool {
+    pub fn wait_exit_observed(&self) -> bool {
         let Some(handle) = self.child.as_raw_handle() else { return false };
         // SAFETY: the child's process handle, owned by `self.child`.
         let ended = unsafe { WaitForSingleObject(handle as HANDLE, INFINITE) } == WAIT_OBJECT_0;
@@ -95,7 +95,7 @@ impl HostChild {
         ended
     }
 
-    pub(crate) fn wait_and_disarm(&mut self) -> TerminalExit {
+    pub fn wait_and_disarm(&mut self) -> TerminalExit {
         let (exit, _) = wait_for_native_child_status_with_reap_result(self.child.as_mut());
         self.close_pseudoconsole();
         exit
@@ -105,25 +105,25 @@ impl HostChild {
 /// The reader reads the ConPTY output pipe with blocking reads; there is no
 /// handle to poll.
 #[derive(Clone, Copy)]
-pub(crate) struct PtyPollHandle;
+pub struct PtyPollHandle;
 
-pub(crate) fn pty_poll_handle(_master: &dyn MasterPty) -> anyhow::Result<PtyPollHandle> {
+pub fn pty_poll_handle(_master: &dyn MasterPty) -> anyhow::Result<PtyPollHandle> {
     Ok(PtyPollHandle)
 }
 
 /// A ConPTY pipe read blocks and already returns up to the whole buffer, so
 /// the reader never needs a second read for one frame.
-pub(crate) fn pty_reads_without_waiting(_pty: PtyPollHandle) -> bool {
+pub fn pty_reads_without_waiting(_pty: PtyPollHandle) -> bool {
     false
 }
 
 /// See `pty_reads_without_waiting`: never a second read.
-pub(crate) fn pty_readable_now(_pty: PtyPollHandle) -> bool {
+pub fn pty_readable_now(_pty: PtyPollHandle) -> bool {
     false
 }
 
 /// The ConPTY input pipe stays blocking; its writer is kept as it is.
-pub(crate) fn nonblocking_pty_writer(
+pub fn nonblocking_pty_writer(
     _pty: PtyPollHandle,
     writer: Box<dyn io::Write + Send>,
 ) -> anyhow::Result<Box<dyn io::Write + Send>> {
@@ -132,7 +132,7 @@ pub(crate) fn nonblocking_pty_writer(
 
 /// Ok(true): read the PTY (the read blocks until bytes or end-of-file).
 /// Ok(false) once a forced drain's window has passed.
-pub(crate) fn wait_for_pty_readable_or_forced_drain(
+pub fn wait_for_pty_readable_or_forced_drain(
     _pty: PtyPollHandle,
     _drain_waiter: &mut HostStream,
     force_drain: &AtomicBool,
@@ -148,7 +148,7 @@ pub(crate) fn wait_for_pty_readable_or_forced_drain(
 }
 
 /// Launch over the private bootstrap pipes. Windows v1 has no adoption.
-pub(crate) mod adopt_launch {
+pub mod adopt_launch {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
@@ -164,16 +164,16 @@ pub(crate) mod adopt_launch {
     use crate::terminal_host_runtime::sys::prepare_private_dir;
 
     #[derive(Clone, Copy)]
-    pub(crate) enum AdoptFd {}
-    pub(crate) enum AdoptSpec {}
+    pub enum AdoptFd {}
+    pub enum AdoptSpec {}
 
     /// No PTY ownership lock: without custody no second host can serve an
     /// incarnation's PTY.
-    pub(crate) struct PtyOwnershipLock;
+    pub struct PtyOwnershipLock;
 
     /// `--bootstrap-stdio <bootstrap pipe name>` (the name is opened before
     /// this runs): a new terminal, never an adoption.
-    pub(crate) fn adopt_pty_fd(args: &[String]) -> anyhow::Result<Option<AdoptFd>> {
+    pub fn adopt_pty_fd(args: &[String]) -> anyhow::Result<Option<AdoptFd>> {
         match args {
             [mode, ..] if mode == "--bootstrap-stdio" => Ok(None),
             _ => anyhow::bail!("hidden mode requires --bootstrap-stdio"),
@@ -181,13 +181,13 @@ pub(crate) mod adopt_launch {
     }
 
     /// `Launch` may carry a respawn seed blob on top of the launch budget.
-    pub(crate) fn max_payload(_adopt_fd: Option<AdoptFd>) -> usize {
+    pub fn max_payload(_adopt_fd: Option<AdoptFd>) -> usize {
         crate::terminal_host_runtime::MAX_LAUNCH_PAYLOAD
             + size_of::<u32>()
             + crate::terminal_host_runtime::MAX_BLOB
     }
 
-    pub(crate) fn decode(
+    pub fn decode(
         frame: &Frame,
         _adopt_fd: Option<AdoptFd>,
         _bootstrapped: &mut BootstrappedHost,
@@ -199,7 +199,7 @@ pub(crate) mod adopt_launch {
     }
 
     /// Spawn the ConPTY child and start the shared host runtime on it.
-    pub(crate) fn start(
+    pub fn start(
         launch: &HostLaunch,
         _adopt: Option<AdoptSpec>,
         bootstrapped: &BootstrappedHost,

@@ -35,21 +35,21 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 /// How long a ticket waits for the app to redeem it.
-pub(crate) const TICKET_TTL: Duration = Duration::from_secs(60);
+pub const TICKET_TTL: Duration = Duration::from_secs(60);
 /// Tickets held at once; the oldest goes first.
 const MAX_TICKETS: usize = 32;
 /// Notices kept for `remote-host-status` (the newest last).
 const MAX_NOTICES: usize = 8;
 /// The app action a notice's Turn Off runs.
-pub(crate) const TURN_OFF_ACTION: &str = "macScreen.stopSharingThisMac";
+pub const TURN_OFF_ACTION: &str = "macScreen.stopSharingThisMac";
 /// The longest agent session id or name kept.
 const MAX_LABEL: usize = 200;
 
 /// A refusal with a stable code (`agents.*`, `origin.forbidden`, `bad_request`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Refused {
-    pub(crate) code: &'static str,
-    pub(crate) message: String,
+pub struct Refused {
+    pub code: &'static str,
+    pub message: String,
 }
 
 fn refused(code: &'static str, message: impl Into<String>) -> Refused {
@@ -58,7 +58,7 @@ fn refused(code: &'static str, message: impl Into<String>) -> Refused {
 
 /// Who called, as `remote_host_command::caller` classified the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Caller {
+pub enum Caller {
     /// The verified cmux app (`HelloRole::Main` with a proof).
     App,
     /// Any other local Unix connection of this OS user: an agent, a terminal.
@@ -69,10 +69,10 @@ pub(crate) enum Caller {
 /// claims (`ACPMUX_SESSION_ID` or `CMUX_AGENT_SESSION`, `ACPMUX_SESSION_NAME`) and the process
 /// id of its connection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Actor {
-    pub(crate) session: Option<String>,
-    pub(crate) name: Option<String>,
-    pub(crate) pid: Option<u32>,
+pub struct Actor {
+    pub session: Option<String>,
+    pub name: Option<String>,
+    pub pid: Option<u32>,
 }
 
 impl Actor {
@@ -90,12 +90,12 @@ impl Actor {
         Self { session: text("session"), name: text("name"), pid }
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({"session": self.session, "name": self.name, "pid": self.pid})
     }
 
     /// How a notice and the hub's audit row name it: its name, else its session id.
-    pub(crate) fn label(&self) -> String {
+    pub fn label(&self) -> String {
         self.name.clone().or_else(|| self.session.clone()).unwrap_or_else(|| "an agent".into())
     }
 }
@@ -152,7 +152,7 @@ enum Pending {
 }
 
 /// The daemon's agent-sharing state: open tickets, the auto-off timer and the decision log.
-pub(crate) struct AgentShare {
+pub struct AgentShare {
     tickets: Mutex<HashMap<String, Ticket>>,
     /// Granted tickets whose change the app has not reported made yet, by ticket id.
     pending: Mutex<HashMap<String, (Pending, Instant)>>,
@@ -176,7 +176,7 @@ impl Default for AgentShare {
 
 impl AgentShare {
     /// `audit` takes each decision's row; `idle` is how long a share may go with no viewer.
-    pub(crate) fn new(
+    pub fn new(
         audit: Box<dyn Fn(Value) + Send + Sync>,
         idle: Box<dyn Fn() -> Duration + Send + Sync>,
         ttl: Duration,
@@ -216,12 +216,12 @@ impl AgentShare {
     }
 
     /// The call the timer makes to turn this Mac's sharing off (set once, by the daemon).
-    pub(crate) fn set_turn_off(&self, turn_off: Box<dyn Fn() -> Result<(), String> + Send + Sync>) {
+    pub fn set_turn_off(&self, turn_off: Box<dyn Fn() -> Result<(), String> + Send + Sync>) {
         let _ = self.sink.turn_off.set(turn_off);
     }
 
     /// `agent.ticket`: a single-use ticket for one change an agent asks the app to make.
-    pub(crate) fn ticket(&self, caller: Caller, params: &Value) -> Result<Value, Refused> {
+    pub fn ticket(&self, caller: Caller, params: &Value) -> Result<Value, Refused> {
         let Caller::LocalAgent { pid } = caller else {
             return Err(refused(
                 "bad_request",
@@ -283,7 +283,7 @@ impl AgentShare {
     ///
     /// `{dialog: false, action, on, agent, device, target?, idle_minutes, notice}`: the app makes
     /// it with no dialog. `{dialog: true, reason}`: the app asks the person, as with no ticket.
-    pub(crate) fn redeem(&self, caller: Caller, params: &Value) -> Result<Value, Refused> {
+    pub fn redeem(&self, caller: Caller, params: &Value) -> Result<Value, Refused> {
         if caller != Caller::App {
             return Err(refused(
                 "origin.forbidden",
@@ -416,7 +416,7 @@ impl AgentShare {
     /// `agent.applied {ticket, ok}` from the verified app: the hub write for a granted ticket
     /// finished. Only a made change touches the timer: on arms it (unless the person's share was
     /// already on), off cancels it; a failed write leaves the timer as it was.
-    pub(crate) fn applied(&self, caller: Caller, params: &Value) -> Result<Value, Refused> {
+    pub fn applied(&self, caller: Caller, params: &Value) -> Result<Value, Refused> {
         if caller != Caller::App {
             return Err(refused(
                 "origin.forbidden",
@@ -445,13 +445,13 @@ impl AgentShare {
 
     /// Sharing went off through the daemon (`screen.share {on: false}`): the timer has nothing
     /// left to turn off.
-    pub(crate) fn sharing_off(&self) {
+    pub fn sharing_off(&self) {
         self.auto_off.cancel();
     }
 
     /// `agent.person {on}` from the verified app: the person turned sharing on or off
     /// themselves, so an agent's share no longer turns itself off.
-    pub(crate) fn person(&self, caller: Caller) -> Result<Value, Refused> {
+    pub fn person(&self, caller: Caller) -> Result<Value, Refused> {
         if caller != Caller::App {
             return Err(refused(
                 "origin.forbidden",
@@ -463,12 +463,12 @@ impl AgentShare {
     }
 
     /// The host's status said whether a viewer is connected (its `busy`).
-    pub(crate) fn viewer(&self, connected: bool) {
+    pub fn viewer(&self, connected: bool) {
         self.auto_off.viewer(connected);
     }
 
     /// Writes a refusal's row; returns the refusal.
-    pub(crate) fn refuse(&self, actor: &Actor, action: &str, refusal: Refused) -> Refused {
+    pub fn refuse(&self, actor: &Actor, action: &str, refusal: Refused) -> Refused {
         (self.sink.audit)(json!({
             "event": "remote_host.agent_share_refused",
             "agent": actor.json(),
@@ -481,7 +481,7 @@ impl AgentShare {
     }
 
     /// A refused caller before it reached this module (a page, another transport).
-    pub(crate) fn refuse_caller(
+    pub fn refuse_caller(
         &self,
         method: &str,
         params: &Value,
@@ -513,7 +513,7 @@ impl AgentShare {
 
     /// `agent_share` in `remote-host-status`: whether an agent's share is armed, until when,
     /// and the latest notices (the app's only).
-    pub(crate) fn status(&self) -> Value {
+    pub fn status(&self) -> Value {
         let (armed, viewer) = self.auto_off.snapshot();
         let notices = lock(&self.sink.notices).1.clone();
         json!({
@@ -529,11 +529,11 @@ impl AgentShare {
 /// One armed auto-off: whose share, on which device, how long with no viewer, and when (none
 /// while a viewer is connected).
 #[derive(Debug, Clone)]
-pub(crate) struct Armed {
-    pub(crate) actor: Actor,
-    pub(crate) device: Value,
-    pub(crate) idle: Duration,
-    pub(crate) deadline: Option<Instant>,
+pub struct Armed {
+    pub actor: Actor,
+    pub device: Value,
+    pub idle: Duration,
+    pub deadline: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -546,20 +546,20 @@ struct OffState {
 /// The auto-off timer: one thread while armed, waiting on a condition variable until the
 /// deadline or a change (no polling). It stops when disarmed (fired, cancelled, re-armed into
 /// a new deadline it picks up on its next wake).
-pub(crate) struct AutoOff {
+pub struct AutoOff {
     state: Mutex<OffState>,
     changed: Condvar,
     fire: Box<dyn Fn(Armed) + Send + Sync>,
 }
 
 impl AutoOff {
-    pub(crate) fn new(fire: Box<dyn Fn(Armed) + Send + Sync>) -> Arc<Self> {
+    pub fn new(fire: Box<dyn Fn(Armed) + Send + Sync>) -> Arc<Self> {
         Arc::new(Self { state: Mutex::new(OffState::default()), changed: Condvar::new(), fire })
     }
 
     /// Arms (or re-arms) the timer for an agent's share: the countdown runs while no viewer
     /// is connected.
-    pub(crate) fn arm(self: &Arc<Self>, mut armed: Armed) {
+    pub fn arm(self: &Arc<Self>, mut armed: Armed) {
         let mut state = lock(&self.state);
         armed.deadline = (!state.viewer).then(|| Instant::now() + armed.idle);
         state.armed = Some(armed);
@@ -567,7 +567,7 @@ impl AutoOff {
     }
 
     /// Disarms; whether it was armed.
-    pub(crate) fn cancel(self: &Arc<Self>) -> bool {
+    pub fn cancel(self: &Arc<Self>) -> bool {
         let mut state = lock(&self.state);
         let was = state.armed.take().is_some();
         self.changed.notify_all();
@@ -576,7 +576,7 @@ impl AutoOff {
     }
 
     /// A viewer connected (the countdown holds) or the last one left (it starts again).
-    pub(crate) fn viewer(self: &Arc<Self>, connected: bool) {
+    pub fn viewer(self: &Arc<Self>, connected: bool) {
         let mut state = lock(&self.state);
         if state.viewer == connected {
             return;
@@ -677,7 +677,7 @@ fn append_host_audit(entry: Value) {
     }
 }
 
-pub(crate) fn append_in(dir: &std::path::Path, mut entry: Value) -> std::io::Result<()> {
+pub fn append_in(dir: &std::path::Path, mut entry: Value) -> std::io::Result<()> {
     use std::io::Write as _;
     std::fs::create_dir_all(dir)?;
     crate::platform::restrict_directory(dir)?;

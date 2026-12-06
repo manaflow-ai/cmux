@@ -31,28 +31,28 @@ use serde_json::{Value, json};
 
 /// Records kept per terminal. The specification asks for at most 256 and at
 /// least 64.
-pub(crate) const MAX_RECORDS: usize = 256;
+pub const MAX_RECORDS: usize = 256;
 /// Shown text bounds, the same as terminal notifications.
-pub(crate) const MAX_TITLE_CHARS: usize = 256;
-pub(crate) const MAX_MESSAGE_CHARS: usize = 1024;
+pub const MAX_TITLE_CHARS: usize = 256;
+pub const MAX_MESSAGE_CHARS: usize = 1024;
 
 /// One kept record. `state` is never `Clear`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProgramStatusRecord {
-    pub(crate) state: ProgramStatusState,
-    pub(crate) kind: Option<ProgramStatusKind>,
-    pub(crate) progress: Option<u8>,
-    pub(crate) app: Option<String>,
-    pub(crate) title: Option<String>,
-    pub(crate) message: Option<String>,
-    pub(crate) updated_seq: u64,
-    pub(crate) updated_at_ms: u64,
+pub struct ProgramStatusRecord {
+    pub state: ProgramStatusState,
+    pub kind: Option<ProgramStatusKind>,
+    pub progress: Option<u8>,
+    pub app: Option<String>,
+    pub title: Option<String>,
+    pub message: Option<String>,
+    pub updated_seq: u64,
+    pub updated_at_ms: u64,
     /// When the record entered its current state and kind (Unix ms): a
     /// report that keeps both (a progress or message update) keeps it, so a
     /// client can say how long a program has worked or waited. Not in the
     /// terminal-host snapshot codec: a restored record starts at its
     /// `updated_at_ms`.
-    pub(crate) since_ms: u64,
+    pub since_ms: u64,
 }
 
 impl ProgramStatusRecord {
@@ -89,19 +89,19 @@ const MAX_PENDING_ALERTS: usize = 8;
 /// record's message. Both are shown text (no control or invisible
 /// formatting characters).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProgramStatusAlert {
+pub struct ProgramStatusAlert {
     /// The record that raised it; removing the record before the alert is
     /// taken withdraws it.
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) body: String,
+    pub id: String,
+    pub title: String,
+    pub body: String,
     /// `Blocked`, `Error` or `Done`.
-    pub(crate) state: ProgramStatusState,
+    pub state: ProgramStatusState,
 }
 
 /// The records of one terminal, keyed by record id (`""` is the root).
 #[derive(Debug, Default)]
-pub(crate) struct ProgramStatusRecords {
+pub struct ProgramStatusRecords {
     records: BTreeMap<String, ProgramStatusRecord>,
     /// Raised by `apply`, taken by the terminal's reader.
     alerts: Vec<ProgramStatusAlert>,
@@ -122,20 +122,20 @@ pub(crate) struct ProgramStatusRecords {
 
 /// What a terminal publication takes from the records (`take_change`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ProgramStatusChange {
+pub struct ProgramStatusChange {
     /// A report changed something a client reads.
-    pub(crate) any: bool,
+    pub any: bool,
     /// A record appeared, went away or changed its state or kind: a durable
     /// edge, one commit (as a new shown state is, `take_shown_change`). A
     /// report that keeps them (a repeated equal state, a new message or
     /// time) is a live fact: the open streams get it and the registry does
     /// not.
-    pub(crate) edge: bool,
+    pub edge: bool,
 }
 
 impl ProgramStatusRecords {
     /// Applies one event from the terminal's parser at `now_ms`.
-    pub(crate) fn apply(&mut self, event: ProgramStatusEvent, now_ms: u64) {
+    pub fn apply(&mut self, event: ProgramStatusEvent, now_ms: u64) {
         match event {
             ProgramStatusEvent::PromptStart => self.end_transient(),
             ProgramStatusEvent::Report(report) => self.apply_report(report, now_ms),
@@ -232,7 +232,7 @@ impl ProgramStatusRecords {
     }
 
     /// The alerts raised since the last take, oldest first.
-    pub(crate) fn take_alerts(&mut self) -> Vec<ProgramStatusAlert> {
+    pub fn take_alerts(&mut self) -> Vec<ProgramStatusAlert> {
         std::mem::take(&mut self.alerts)
     }
 
@@ -254,7 +254,7 @@ impl ProgramStatusRecords {
 
     /// A primary prompt started: the program that reported `working`,
     /// `blocked` or `idle` is no longer in the foreground.
-    pub(crate) fn end_transient(&mut self) {
+    pub fn end_transient(&mut self) {
         let before = self.records.len();
         self.records.retain(|_, record| !record.is_transient());
         if self.records.len() != before {
@@ -271,19 +271,19 @@ impl ProgramStatusRecords {
     }
 
     #[cfg(test)]
-    pub(crate) fn get(&self, id: &str) -> Option<&ProgramStatusRecord> {
+    pub fn get(&self, id: &str) -> Option<&ProgramStatusRecord> {
         self.records.get(id)
     }
 
     #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.records.len()
     }
 
     /// The public value (`extra.program_status`): records sorted by id.
     /// `running` false hides transient records, as at process exit. `None`
     /// when nothing is shown.
-    pub(crate) fn to_json(&self, running: bool) -> Option<Value> {
+    pub fn to_json(&self, running: bool) -> Option<Value> {
         let records = self
             .records
             .iter()
@@ -297,7 +297,7 @@ impl ProgramStatusRecords {
     /// idle, picked as the app's `ProgramStatusRecord.strongest` does
     /// (blocked, error, working, done; the newest of equals). `running`
     /// false hides the records that end with the process.
-    pub(crate) fn shown(&self, running: bool) -> Option<ShownProgramStatus> {
+    pub fn shown(&self, running: bool) -> Option<ShownProgramStatus> {
         self.records
             .values()
             .filter(|record| record.state != ProgramStatusState::Idle)
@@ -307,13 +307,13 @@ impl ProgramStatusRecords {
     }
 
     /// The state of the `shown` value last handed to frontends.
-    pub(crate) fn shown_published_state(&self) -> Option<ProgramStatusState> {
+    pub fn shown_published_state(&self) -> Option<ProgramStatusState> {
         self.shown_published.map(|shown| shown.state)
     }
 
     /// The new `shown` value when it differs from the one last handed to
     /// frontends, marking it handed.
-    pub(crate) fn take_shown_change(
+    pub fn take_shown_change(
         &mut self,
         running: bool,
     ) -> Option<Option<ShownProgramStatus>> {
@@ -349,7 +349,7 @@ impl ProgramStatusRecords {
     /// daemon that adopts a host whose records wait hands that wait again
     /// (restoring keeps this mark), so the roster learns of a wait that
     /// began while no daemon was attached.
-    pub(crate) fn take_blocker_change(&mut self, running: bool) -> Option<ProgramStatusState> {
+    pub fn take_blocker_change(&mut self, running: bool) -> Option<ProgramStatusState> {
         let status = self.agent_status(running);
         let blocked = status == Some(ProgramStatusState::Blocked);
         if blocked == self.blocker_published {
@@ -360,7 +360,7 @@ impl ProgramStatusRecords {
     }
 
     /// The visible change since the last call, marking it published.
-    pub(crate) fn take_change(&mut self) -> ProgramStatusChange {
+    pub fn take_change(&mut self) -> ProgramStatusChange {
         if self.revision == self.published {
             return ProgramStatusChange { any: false, edge: false };
         }
@@ -385,12 +385,12 @@ impl ProgramStatusRecords {
     /// change (`take_change`) or a new shown value (`take_shown_change`).
     /// Marks nothing. Alerts are not counted: the output reader takes them
     /// itself (`Surface::queue_pending_publications`).
-    pub(crate) fn has_publication_change(&self, running: bool) -> bool {
+    pub fn has_publication_change(&self, running: bool) -> bool {
         self.revision != self.published || self.shown(running) != self.shown_published
     }
 
     /// The records a terminal host hands to the daemon that attaches.
-    pub(crate) fn snapshot(&self) -> ProgramStatusSnapshot {
+    pub fn snapshot(&self) -> ProgramStatusSnapshot {
         ProgramStatusSnapshot {
             records: self.records.iter().map(|(id, record)| (id.clone(), record.clone())).collect(),
             next_seq: self.next_seq,
@@ -402,7 +402,7 @@ impl ProgramStatusRecords {
     /// attached shows it on its tab, but posts no notification. The host's
     /// bytes are untrusted, so `apply_report`'s rules and bounds apply again,
     /// and `next_seq` never goes back.
-    pub(crate) fn restore(&mut self, snapshot: ProgramStatusSnapshot) {
+    pub fn restore(&mut self, snapshot: ProgramStatusSnapshot) {
         let mut records = BTreeMap::new();
         for (id, record) in snapshot.records {
             if record.state == ProgramStatusState::Clear {
@@ -494,17 +494,17 @@ fn strength(state: ProgramStatusState) -> u8 {
 /// (`FLAG_PROGRAM_STATUS`), so they outlive the daemon that showed them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProgramStatusSnapshot {
-    pub(crate) records: Vec<(String, ProgramStatusRecord)>,
-    pub(crate) next_seq: u64,
+    pub records: Vec<(String, ProgramStatusRecord)>,
+    pub next_seq: u64,
 }
 
 /// The records shared by a terminal's parser callback (inside `vt_write`)
 /// and the publisher. The callback never takes the terminal lock, so the
 /// order is always terminal lock, then this lock.
-pub(crate) type SharedProgramStatus = Arc<Mutex<ProgramStatusRecords>>;
+pub type SharedProgramStatus = Arc<Mutex<ProgramStatusRecords>>;
 
 /// The parser callback that feeds `records`.
-pub(crate) fn sink(records: SharedProgramStatus) -> ghostty_vt::ProgramStatusFn {
+pub fn sink(records: SharedProgramStatus) -> ghostty_vt::ProgramStatusFn {
     Box::new(move |event| {
         records
             .lock()
@@ -519,7 +519,7 @@ fn non_empty(text: String) -> Option<String> {
 
 /// Untrusted text as shown outside the terminal: no control characters, no
 /// invisible formatting characters, at most `limit` characters.
-pub(crate) fn shown_text(text: &str, limit: usize) -> String {
+pub fn shown_text(text: &str, limit: usize) -> String {
     text.chars()
         .filter(|character| !character.is_control() && !is_invisible_format(*character))
         .take(limit)
@@ -529,7 +529,7 @@ pub(crate) fn shown_text(text: &str, limit: usize) -> String {
 /// Bidi controls, zero-width characters, word joiners, invisible operators,
 /// the BOM and interlinear annotation marks (Unicode Cf characters that can
 /// hide or reorder shown text).
-pub(crate) fn is_invisible_format(character: char) -> bool {
+pub fn is_invisible_format(character: char) -> bool {
     matches!(
         character,
         '\u{00AD}'

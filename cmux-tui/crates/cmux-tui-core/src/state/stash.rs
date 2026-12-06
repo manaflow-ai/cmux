@@ -43,13 +43,13 @@ use crate::state::store::{StateChanges, StateCommit};
 
 /// Where `stash.restore` puts the pages.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RestoreTarget {
+pub enum RestoreTarget {
     Here,
     NewWorkspace,
 }
 
 impl RestoreTarget {
-    pub(crate) fn parse(value: Option<&str>) -> Self {
+    pub fn parse(value: Option<&str>) -> Self {
         if value == Some("new_workspace") { Self::NewWorkspace } else { Self::Here }
     }
 
@@ -62,7 +62,7 @@ impl RestoreTarget {
 }
 
 /// What `stash.create` names.
-pub(crate) enum StashSource {
+pub enum StashSource {
     Tabs(Vec<String>),
     Workspace(String),
     /// Whole workspaces (`stash-workspaces-v1`), and the stash's name.
@@ -73,11 +73,11 @@ pub(crate) enum StashSource {
 }
 
 /// One OneTab group of `stash.import`.
-pub(crate) struct ImportGroup {
-    pub(crate) name: Option<String>,
-    pub(crate) created_ms: Option<u64>,
+pub struct ImportGroup {
+    pub name: Option<String>,
+    pub created_ms: Option<u64>,
     /// (url, title)
-    pub(crate) tabs: Vec<(String, Option<String>)>,
+    pub tabs: Vec<(String, Option<String>)>,
 }
 
 fn refusal(tab: &str, why: &Refusal) -> anyhow::Error {
@@ -92,7 +92,7 @@ fn refusal(tab: &str, why: &Refusal) -> anyhow::Error {
 }
 
 impl Mux {
-    pub(crate) fn state_stash_create(
+    pub fn state_stash_create(
         self: &Arc<Self>,
         mutation: &WorkspaceMutation,
         source: &StashSource,
@@ -236,7 +236,7 @@ impl Mux {
         })
     }
 
-    pub(crate) fn state_stash_restore(
+    pub fn state_stash_restore(
         self: &Arc<Self>,
         mutation: &WorkspaceMutation,
         stash_id: &str,
@@ -505,7 +505,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(crate) fn state_stash_delete(
+    pub fn state_stash_delete(
         &self,
         mutation: &WorkspaceMutation,
         stash_id: &str,
@@ -552,7 +552,7 @@ impl Mux {
         Ok(commit)
     }
 
-    pub(crate) fn state_stash_import(
+    pub fn state_stash_import(
         &self,
         mutation: &WorkspaceMutation,
         source: &str,

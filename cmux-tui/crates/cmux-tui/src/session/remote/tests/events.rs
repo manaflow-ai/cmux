@@ -14,7 +14,7 @@ fn recording_acknowledging_session() -> (Arc<RemoteSession>, Receiver<Value>) {
         .capabilities
         .lock()
         .unwrap()
-        .insert(cmux_tui_core::server::SURFACE_SUBSCRIBE_FILTER_CAPABILITY.to_string());
+        .insert(cmux_tui_core_server::SURFACE_SUBSCRIBE_FILTER_CAPABILITY.to_string());
     (session, received_requests)
 }
 

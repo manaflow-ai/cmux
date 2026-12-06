@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cmux_json::JsonSet as _;
-use cmux_tui_core::server::agent_transfer::AGENT_TRANSFER_PREFLIGHT_CAPABILITY;
+use cmux_tui_core_server::agent_transfer::AGENT_TRANSFER_PREFLIGHT_CAPABILITY;
 use serde_json::{Value, json};
 
 use super::daemon::{CallError, Daemon};

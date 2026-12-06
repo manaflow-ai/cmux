@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::daemon::{CALL_TIMEOUT, CallError, Daemon};
 use super::{Args, Failed, copy_file};
-use cmux_tui_core::server::agent_transfer::AGENT_TRANSFER_HISTORY_LATER_CAPABILITY;
+use cmux_tui_core_server::agent_transfer::AGENT_TRANSFER_HISTORY_LATER_CAPABILITY;
 
 /// An export packs the whole history and an install indexes it (the daemon
 /// gives acpmux 120 s).

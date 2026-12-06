@@ -49,13 +49,13 @@ use super::*;
 
 /// What an agent notification said, for the Feed (memory only, `Mux::agent_feed_texts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FeedTexts {
+pub struct FeedTexts {
     /// The reply of a finished turn, a failure's error text, an approval's command or a plan.
-    pub(crate) message: Option<Arc<str>>,
+    pub message: Option<Arc<str>>,
     /// The prompt of the turn it ends.
-    pub(crate) prompt: Option<Arc<str>>,
+    pub prompt: Option<Arc<str>>,
     /// The Feed body: `message`, or the question with its options.
-    pub(crate) detail: Arc<str>,
+    pub detail: Arc<str>,
 }
 
 /// Keys of kept `FeedTexts` at most (ledger ids and feed item ids; the ledger holds 256).
@@ -63,8 +63,8 @@ const FEED_TEXT_KEYS: usize = 1024;
 
 /// The agent texts a terminal keeps in memory only.
 #[derive(Default)]
-pub(crate) struct AgentTexts {
-    pub(crate) prompts: HashMap<TerminalPublicId, Arc<str>>,
+pub struct AgentTexts {
+    pub prompts: HashMap<TerminalPublicId, Arc<str>>,
     replies: HashMap<TerminalPublicId, (std::thread::ThreadId, Arc<str>)>,
     /// Each terminal's last finished turns' messages, kept after their banners took them, and
     /// when each was kept (Unix milliseconds), oldest first. The last one is the terminal's
@@ -96,7 +96,7 @@ impl AgentTexts {
     /// The texts a daemon starts with: each terminal's last harness session id and harness
     /// from the journal's roster (`AgentRoster::hook_sessions`), less the local generation
     /// tokens of session-less adapters (`published_agent_session_id`).
-    pub(crate) fn with_sessions(sessions: Vec<(String, String, Option<String>)>) -> Self {
+    pub fn with_sessions(sessions: Vec<(String, String, Option<String>)>) -> Self {
         let last_sessions = sessions
             .into_iter()
             .filter_map(|(terminal, session, harness)| {
@@ -108,7 +108,7 @@ impl AgentTexts {
         Self { last_sessions, ..Self::default() }
     }
 
-    pub(crate) fn forget(&mut self, terminal: &TerminalPublicId) {
+    pub fn forget(&mut self, terminal: &TerminalPublicId) {
         self.prompts.remove(terminal);
         self.replies.remove(terminal);
         self.last_replies.remove(terminal);
@@ -149,7 +149,7 @@ impl Mux {
     }
 
     /// The Feed texts of the notification or local feed item `key`, while this daemon keeps them.
-    pub(crate) fn agent_feed_texts(&self, key: &str) -> Option<Arc<FeedTexts>> {
+    pub fn agent_feed_texts(&self, key: &str) -> Option<Arc<FeedTexts>> {
         self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner).feed.get(key).cloned()
     }
 
@@ -157,7 +157,7 @@ impl Mux {
     /// terminal is live. Returns the prompt it replaced (`Some(None)` for none), so a failed or
     /// replayed append can put it back (`restore_agent_prompt`); `None` when nothing was kept.
     #[must_use]
-    pub(crate) fn note_agent_prompt(
+    pub fn note_agent_prompt(
         &self,
         terminal: &TerminalPublicId,
         prompt: &str,
@@ -168,7 +168,7 @@ impl Mux {
     }
 
     /// Puts back what `note_agent_prompt` replaced.
-    pub(crate) fn restore_agent_prompt(
+    pub fn restore_agent_prompt(
         &self,
         terminal: &TerminalPublicId,
         previous: Option<Arc<str>>,
@@ -182,14 +182,14 @@ impl Mux {
 
     /// `terminal`'s last prompt for the hover card (folded, cut to `LIVE_PROMPT_CHARS`), if its
     /// agent sent one since it started.
-    pub(crate) fn agent_prompt(&self, terminal: &TerminalPublicId) -> Option<Arc<str>> {
+    pub fn agent_prompt(&self, terminal: &TerminalPublicId) -> Option<Arc<str>> {
         let whole = self.agent_feed_prompt(terminal)?;
         crate::agent_hooks::live_prompt_text(&whole).map(Arc::from)
     }
 
     /// `terminal`'s last prompt whole (markdown, up to `LIVE_MESSAGE_CHARS`), for the phone
     /// Feed's quote of the turn a notification ends.
-    pub(crate) fn agent_feed_prompt(&self, terminal: &TerminalPublicId) -> Option<Arc<str>> {
+    pub fn agent_feed_prompt(&self, terminal: &TerminalPublicId) -> Option<Arc<str>> {
         self.agent_prompts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -208,7 +208,7 @@ impl Mux {
     /// (`forget_agent_reply`) and a failed or replayed append drops it as the last reply
     /// (`restore_agent_reply`); `None` when nothing was kept.
     #[must_use]
-    pub(crate) fn note_agent_reply(
+    pub fn note_agent_reply(
         &self,
         terminal: &TerminalPublicId,
         reply: &str,
@@ -229,7 +229,7 @@ impl Mux {
     /// Drops the reply `noted` kept, after its append failed or replayed (a hook's retry of an
     /// older turn): the terminal's last reply is then the newest other kept one, whichever
     /// appends of the terminal end first.
-    pub(crate) fn restore_agent_reply(&self, terminal: &TerminalPublicId, noted: NotedReply) {
+    pub fn restore_agent_reply(&self, terminal: &TerminalPublicId, noted: NotedReply) {
         let mut texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(kept) = texts.last_replies.get_mut(terminal) else { return };
         kept.retain(|(reply, _)| !Arc::ptr_eq(reply, &noted.kept));
@@ -241,7 +241,7 @@ impl Mux {
     /// Every terminal's last reply, folded and cut to `LIVE_PROMPT_CHARS`, keyed by terminal
     /// id, for `extra.last_reply`. Read before a registry projection lock is taken: this lock
     /// is never held across another `Mux` lock.
-    pub(crate) fn agent_last_replies(&self) -> HashMap<String, String> {
+    pub fn agent_last_replies(&self) -> HashMap<String, String> {
         let texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         texts
             .last_replies
@@ -256,7 +256,7 @@ impl Mux {
     /// `terminal`'s last reply whole (markdown, up to `LIVE_MESSAGE_CHARS`) and when it was
     /// kept, for a one-terminal `agent.list` ([`with_last_reply_text`]). Read before a
     /// registry projection lock is taken, as [`Mux::agent_last_replies`] is.
-    pub(crate) fn agent_last_reply_text(&self, terminal: &TerminalPublicId) -> Option<LastReply> {
+    pub fn agent_last_reply_text(&self, terminal: &TerminalPublicId) -> Option<LastReply> {
         let texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         texts
             .last_replies
@@ -267,7 +267,7 @@ impl Mux {
 
     /// The kept replies an `agent.list` adds ([`with_agent_list_replies`]): every terminal's
     /// folded reply and, for a one-terminal list (`terminal`), that terminal's reply whole.
-    pub(crate) fn agent_list_replies(
+    pub fn agent_list_replies(
         &self,
         terminal: Option<&TerminalPublicId>,
     ) -> AgentListReplies {
@@ -293,7 +293,7 @@ impl Mux {
     /// Every terminal's last harness session id and harness, keyed by terminal id, for the
     /// terminal value's `extra`. Read before a registry projection lock is taken, as
     /// [`Mux::agent_last_replies`] is.
-    pub(crate) fn agent_last_sessions(&self) -> HashMap<String, (String, Option<String>)> {
+    pub fn agent_last_sessions(&self) -> HashMap<String, (String, Option<String>)> {
         let texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         texts
             .last_sessions
@@ -310,7 +310,7 @@ impl Mux {
     }
 
     /// Drops a reply no notification took (the append failed, replayed or posted nothing).
-    pub(crate) fn forget_agent_reply(&self, terminal: &TerminalPublicId) {
+    pub fn forget_agent_reply(&self, terminal: &TerminalPublicId) {
         self.remove_own_reply(terminal);
     }
 
@@ -325,7 +325,7 @@ impl Mux {
 
     /// Keeps a question hook's question (`live_question`, checked by `kept_question`) for
     /// `terminal`'s next agent notification. Returns whether it kept one.
-    pub(crate) fn note_agent_question(&self, terminal: &TerminalPublicId, text: &str) -> bool {
+    pub fn note_agent_question(&self, terminal: &TerminalPublicId, text: &str) -> bool {
         let Some(question) = crate::agent_hook_question::kept_question(text) else { return false };
         if self.resource_surface_for_terminal(terminal).is_none() {
             return false;
@@ -361,7 +361,7 @@ impl Mux {
     }
 
     /// Drops a question no notification took (the append failed, replayed or posted nothing).
-    pub(crate) fn forget_noted_agent_question(&self, terminal: &TerminalPublicId) {
+    pub fn forget_noted_agent_question(&self, terminal: &TerminalPublicId) {
         let mut texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = std::thread::current().id();
         if texts.noted_questions.get(terminal).is_some_and(|(kept_by, _)| *kept_by == owner) {
@@ -379,7 +379,7 @@ impl Mux {
 
     /// Keeps an approval hook's approval (`live_approval`, checked by `kept_approval`) for
     /// `terminal`'s next agent notification. Returns whether it kept one.
-    pub(crate) fn note_agent_approval(&self, terminal: &TerminalPublicId, text: &str) -> bool {
+    pub fn note_agent_approval(&self, terminal: &TerminalPublicId, text: &str) -> bool {
         let Some(approval) = crate::agent_hooks::kept_approval(text) else { return false };
         if self.resource_surface_for_terminal(terminal).is_none() {
             return false;
@@ -404,7 +404,7 @@ impl Mux {
     }
 
     /// Drops an approval no notification took (the append failed, replayed or posted nothing).
-    pub(crate) fn forget_noted_agent_approval(&self, terminal: &TerminalPublicId) {
+    pub fn forget_noted_agent_approval(&self, terminal: &TerminalPublicId) {
         let mut texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = std::thread::current().id();
         if texts.noted_approvals.get(terminal).is_some_and(|(kept_by, _)| *kept_by == owner) {
@@ -414,7 +414,7 @@ impl Mux {
 
     /// The approval the notification `ledger_id` of `terminal` asked for, while its agent still
     /// waits on it.
-    pub(crate) fn pending_agent_approval(
+    pub fn pending_agent_approval(
         &self,
         terminal: &TerminalPublicId,
         ledger_id: &str,
@@ -429,7 +429,7 @@ impl Mux {
 
     /// The question the notification `ledger_id` of `terminal` asked, while its agent still
     /// waits on it.
-    pub(crate) fn pending_agent_question(
+    pub fn pending_agent_question(
         &self,
         terminal: &TerminalPublicId,
         ledger_id: &str,
@@ -446,7 +446,7 @@ impl Mux {
 /// Adds `extra.last_reply` to a public agent value (`agent.list`, `session.snapshot`) whose
 /// terminal has a kept reply in `replies` ([`Mux::agent_last_replies`]). Values without one
 /// stay as they are, so older readers see no change.
-pub(crate) fn with_last_reply(mut agent: Value, replies: &HashMap<String, String>) -> Value {
+pub fn with_last_reply(mut agent: Value, replies: &HashMap<String, String>) -> Value {
     let reply = agent.get("terminal_id").and_then(Value::as_str).and_then(|id| replies.get(id));
     if let (Some(reply), Some(extra)) =
         (reply, agent.get_mut("extra").and_then(Value::as_object_mut))
@@ -459,7 +459,7 @@ pub(crate) fn with_last_reply(mut agent: Value, replies: &HashMap<String, String
 /// A reply [`Mux::note_agent_reply`] kept as a terminal's last reply, for
 /// [`Mux::restore_agent_reply`] (it is found by pointer, so an equal text of another turn is
 /// not taken for it).
-pub(crate) struct NotedReply {
+pub struct NotedReply {
     kept: Arc<str>,
 }
 
@@ -470,16 +470,16 @@ const KEPT_REPLIES: usize = 4;
 
 /// A terminal's last reply whole and when the daemon kept it ([`Mux::agent_last_reply_text`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LastReply {
-    pub(crate) text: String,
+pub struct LastReply {
+    pub text: String,
     /// Unix milliseconds.
-    pub(crate) at_ms: u64,
+    pub at_ms: u64,
 }
 
 /// Adds `extra.last_reply_text` (the reply whole) and `extra.last_reply_at_ms` (a decimal
 /// string, like `updated_at_ms`) to a public agent value of `reply`'s terminal. A one-terminal
 /// `agent.list` shows them; session-wide lists keep the folded `extra.last_reply` only.
-pub(crate) fn with_last_reply_text(mut agent: Value, reply: Option<&LastReply>) -> Value {
+pub fn with_last_reply_text(mut agent: Value, reply: Option<&LastReply>) -> Value {
     let Some(reply) = reply else { return agent };
     let Some(object) = agent.as_object_mut() else { return agent };
     let extra = object.entry("extra").or_insert_with(|| Value::Object(Map::new()));
@@ -491,7 +491,7 @@ pub(crate) fn with_last_reply_text(mut agent: Value, reply: Option<&LastReply>) 
 }
 
 /// The kept replies of one `agent.list` request ([`Mux::agent_list_replies`]).
-pub(crate) struct AgentListReplies {
+pub struct AgentListReplies {
     folded: HashMap<String, String>,
     whole: Option<LastReply>,
 }
@@ -499,7 +499,7 @@ pub(crate) struct AgentListReplies {
 /// Adds the kept replies to a public agent value of `agent.list`: `extra.last_reply`
 /// ([`with_last_reply`]) and, for a one-terminal list, the reply whole
 /// ([`with_last_reply_text`]).
-pub(crate) fn with_agent_list_replies(agent: Value, replies: &AgentListReplies) -> Value {
+pub fn with_agent_list_replies(agent: Value, replies: &AgentListReplies) -> Value {
     with_last_reply_text(with_last_reply(agent, &replies.folded), replies.whole.as_ref())
 }
 
@@ -507,7 +507,7 @@ pub(crate) fn with_agent_list_replies(agent: Value, replies: &AgentListReplies) 
 /// value (`agent.list`, `session.snapshot`) that names none: a screen-detection report after a
 /// daemon restart replaces the hook's record without it (W5-R, bench round 4 A6). A value with
 /// its own id keeps it.
-pub(crate) fn with_kept_session(
+pub fn with_kept_session(
     mut agent: Value,
     sessions: &HashMap<String, (String, Option<String>)>,
 ) -> Value {
@@ -523,7 +523,7 @@ pub(crate) fn with_kept_session(
 
 /// Adds `extra.agent_session_id` (and `extra.agent`, the harness) to a public terminal value
 /// whose terminal has a kept harness session in `sessions` ([`Mux::agent_last_sessions`]).
-pub(crate) fn with_agent_session(
+pub fn with_agent_session(
     mut terminal: Value,
     sessions: &HashMap<String, (String, Option<String>)>,
 ) -> Value {

@@ -48,7 +48,7 @@
 #[cfg(target_os = "linux")]
 mod quiet_watch;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::git_head_probe;
 use super::{GitHead, decoration_walks::surface_directories_in_state, read_git_head_at};
 use crate::SurfaceId;
@@ -362,7 +362,7 @@ impl Drop for RefreshEnd {
         if std::thread::panicking() {
             self.0.give_up_refresh();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         git_head_probe::refresh_ended();
     }
 }
@@ -551,7 +551,7 @@ impl Mux {
     /// HEAD is read on the thread of the reply, and nothing is walked until the first value is
     /// due. A watched change went to the refresh when its event came; this sweep is for a
     /// directory the watch does not hold, and the safety lifetime of one it holds.
-    pub(crate) fn revalidate_git_heads(&self) {
+    pub fn revalidate_git_heads(&self) {
         self.git_heads.inner.lock().recover_poison().queue_due(Instant::now());
         self.start_git_head_refresh();
     }
@@ -588,7 +588,7 @@ impl Mux {
             }
             inner.worker_running = true;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         git_head_probe::refresh_started();
         let cache = Arc::clone(&self.git_heads);
         // An owner that is not bound yet (construction) has no worker: its values stay as they
@@ -608,7 +608,7 @@ impl Mux {
         });
         if !started {
             self.git_heads.give_up_refresh();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             git_head_probe::refresh_ended();
         }
     }
@@ -633,8 +633,8 @@ impl Mux {
     /// Test seam: makes each cached git HEAD 3 seconds older (past [`GIT_HEAD_TTL`], the
     /// lifetime of a value the watch does not hold). Whether it could (a host that started less
     /// than that time ago has no older instant).
-    #[cfg(test)]
-    pub(crate) fn age_git_heads_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn age_git_heads_for_test(&self) -> bool {
         let age = GIT_HEAD_TTL.saturating_add(Duration::from_secs(1));
         let mut inner = self.git_heads.inner.lock().recover_poison();
         let mut aged = true;
@@ -651,8 +651,8 @@ impl Mux {
     /// Test seam: the refresh puts no watch on the directories it reads, so each value keeps
     /// [`GIT_HEAD_TTL`] and a write of a HEAD file reaches no client before it is past it (a
     /// test that counts reads with no event). Call before the first walk.
-    #[cfg(test)]
-    pub(crate) fn stop_git_head_watch_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_git_head_watch_for_test(&self) {
         self.git_heads.watching.store(false, Ordering::Relaxed);
     }
 }

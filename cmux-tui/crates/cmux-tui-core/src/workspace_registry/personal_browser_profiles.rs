@@ -148,7 +148,7 @@ fn order(connection: &Connection) -> anyhow::Result<Vec<String>> {
     Ok(read_browser_profiles(connection)?.into_iter().map(|profile| profile.id).collect())
 }
 
-pub(crate) fn resolve_browser_profile_id_in(
+pub fn resolve_browser_profile_id_in(
     connection: &Connection,
     value: &str,
 ) -> anyhow::Result<String> {

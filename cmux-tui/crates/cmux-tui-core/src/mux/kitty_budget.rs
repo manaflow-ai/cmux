@@ -3,7 +3,7 @@
 use super::*;
 
 impl Mux {
-    pub(crate) fn claim_render_attachment(&self) -> Option<RenderAttachmentPermit> {
+    pub fn claim_render_attachment(&self) -> Option<RenderAttachmentPermit> {
         self.active_render_attachments
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
                 (active < RENDER_ATTACHMENT_LIMIT).then_some(active + 1)
@@ -18,7 +18,7 @@ impl Mux {
     /// reservations do, so owning quota before the commit would make every
     /// concurrent launch wait on it. The committed surface is promoted to a
     /// quota owner and the budget worker applies its limits then.
-    pub(crate) fn reserve_kitty_image_surface_without_quota(
+    pub fn reserve_kitty_image_surface_without_quota(
         self: &Arc<Self>,
         surface: SurfaceId,
     ) -> anyhow::Result<KittyImageBudgetReservation> {
@@ -81,7 +81,7 @@ impl Mux {
         self.start_kitty_image_budget_worker();
     }
 
-    pub(crate) fn unregister_kitty_image_surface(
+    pub fn unregister_kitty_image_surface(
         self: &Arc<Self>,
         surface: &Surface,
     ) -> anyhow::Result<()> {
@@ -96,7 +96,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(crate) fn resource_terminal_host_identity(
+    pub fn resource_terminal_host_identity(
         &self,
         surface: &Surface,
     ) -> Option<TerminalHostIdentity> {
@@ -106,7 +106,7 @@ impl Mux {
         })
     }
 
-    pub(crate) fn kitty_image_limits_for_reconnect(
+    pub fn kitty_image_limits_for_reconnect(
         &self,
         surface: &Arc<Surface>,
     ) -> anyhow::Result<KittyGraphicsLimits> {

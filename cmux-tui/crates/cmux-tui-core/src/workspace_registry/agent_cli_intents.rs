@@ -14,7 +14,7 @@ use super::{
 };
 use cmux_json::JsonSet as _;
 
-pub(crate) fn create_schema(tx: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_schema(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS agent_cli_intents (
         actor TEXT NOT NULL, intent_key TEXT NOT NULL, intent_json TEXT NOT NULL,
@@ -40,7 +40,7 @@ const MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentCLIIntent {
+pub struct AgentCLIIntent {
     pub key: String,
     pub root_key: String,
     pub machine: String,
@@ -50,7 +50,7 @@ pub(crate) struct AgentCLIIntent {
 }
 
 impl WorkspaceRegistry {
-    pub(crate) fn record_agent_cli_intents(
+    pub fn record_agent_cli_intents(
         &mut self,
         actor: &Actor,
         intents: &[AgentCLIIntent],
@@ -58,7 +58,7 @@ impl WorkspaceRegistry {
         self.record_agent_cli_intents_at(actor, intents, i64::try_from(super::unix_epoch_ms()?)?)
     }
 
-    pub(crate) fn record_agent_cli_intents_at(
+    pub fn record_agent_cli_intents_at(
         &mut self,
         actor: &Actor,
         intents: &[AgentCLIIntent],
@@ -117,7 +117,7 @@ impl WorkspaceRegistry {
     }
 
     /// Forgets settled intents. A key already gone is not an error: settling is idempotent.
-    pub(crate) fn settle_agent_cli_intents(
+    pub fn settle_agent_cli_intents(
         &mut self,
         actor: &Actor,
         keys: &[String],
@@ -148,13 +148,13 @@ impl WorkspaceRegistry {
         Ok((read_rows(&db, &actor, i64::try_from(super::unix_epoch_ms()?)?)?, changed))
     }
 
-    pub(crate) fn list_agent_cli_intents(&self, actor: &Actor) -> anyhow::Result<Vec<Value>> {
+    pub fn list_agent_cli_intents(&self, actor: &Actor) -> anyhow::Result<Vec<Value>> {
         self.list_agent_cli_intents_at(actor, i64::try_from(super::unix_epoch_ms()?)?)
     }
 
     /// A blocked family never records, so the read applies the age bound too:
     /// a row no session settled (a closed tab, a reinstalled server) stops blocking.
-    pub(crate) fn list_agent_cli_intents_at(
+    pub fn list_agent_cli_intents_at(
         &self,
         actor: &Actor,
         now_ms: i64,
@@ -162,7 +162,7 @@ impl WorkspaceRegistry {
         read_rows(&self.connection.get(), &frontend(actor)?, now_ms)
     }
 
-    pub(crate) fn attach_agent_cli_intent_receipt(
+    pub fn attach_agent_cli_intent_receipt(
         &mut self,
         actor: &Actor,
         key: &str,

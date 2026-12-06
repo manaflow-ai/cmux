@@ -1,7 +1,7 @@
 #[cfg(unix)]
 #[test]
 fn loopback_forward_denies_every_daemon_listener_port() {
-    let mut policy = cmux_tui_core::server::LoopbackForwardPolicy::default();
+    let mut policy = cmux_tui_core_server::LoopbackForwardPolicy::default();
     let addresses = [
         Some("127.0.0.1:1337".parse().unwrap()),
         None,
@@ -471,7 +471,7 @@ fn remote_host_colors_stay_client_local_across_concurrent_attaches() {
     );
     mux.set_default_colors(dark);
     let authoritative = mux.new_workspace(None, Some((12, 4))).unwrap();
-    let socket = cmux_tui_core::server::serve(mux.clone(), None).unwrap();
+    let socket = cmux_tui_core_server::serve(mux.clone(), None).unwrap();
 
     let existing = Session::Remote(RemoteSession::connect(&socket).unwrap());
     let session::SurfaceAttach::Attached(existing_surface) =

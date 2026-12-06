@@ -324,7 +324,7 @@ impl App {
         lock.recover_stream_locked()?;
         self.ensure_graphics_writer_healthy()?;
         let mut stdout = std::io::stdout();
-        stdout.write_all(&cmux_tui_core::server::window_title_osc(title))?;
+        stdout.write_all(&cmux_tui_core_server::window_title_osc(title))?;
         stdout.flush()?;
         Ok(())
     }

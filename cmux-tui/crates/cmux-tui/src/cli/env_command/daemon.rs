@@ -139,7 +139,7 @@ impl Daemon for Live {
         let unreachable = |error: std::io::Error| {
             Failure::new("socket.unreachable", format!("cannot reach the cmux session: {error}"), 3)
         };
-        let stream = cmux_tui_core::server::connect_session_socket(&self.socket, self.derived)
+        let stream = cmux_tui_core_server::connect_session_socket(&self.socket, self.derived)
             .map_err(unreachable)?;
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));

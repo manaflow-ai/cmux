@@ -84,6 +84,7 @@ png.workspace = true
 # cmux-conversation, no new crate.
 pulldown-cmark = { version = "0.13", default-features = false }
 cmux-tui-core.workspace = true
+cmux-tui-core-server.workspace = true
 cmux-palette-ranker.workspace = true
 cmux-daemon-launch-core = { path = "../cmux-daemon-launch-core" }
 # The held remote tree (session/remote/held_tree.rs).
@@ -340,8 +341,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 # The library's tests serve `identify` in process, with no cmux-tui binary to install it
-# (cmux-tui-core server/identify_reply.rs).
-cmux-tui-core = { workspace = true, features = ["bundled-identify"] }
+# (cmux-tui-core-server server/identify_reply.rs).
+cmux-tui-core-server = { workspace = true, features = ["bundled-identify"] }
 # tests/it/main.rs: the list of test files (tests/it/modules/build.rs).
 cmux-tui-test-modules = { path = "tests/it/modules" }
 cmux-build-space = { workspace = true, features = ["testing"] }

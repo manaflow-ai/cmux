@@ -16,7 +16,7 @@ fn explicit_session_precedes_ambient_socket_fallbacks() {
 
     assert_eq!(
         socket.0,
-        cmux_tui_core::server::try_default_socket_path("session-alpha")
+        cmux_tui_core_server::try_default_socket_path("session-alpha")
             .expect("session socket path should resolve")
     );
 }

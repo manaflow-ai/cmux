@@ -1,9 +1,9 @@
 //! Immutable recovery cuts shared by independent and retrying readers.
 use super::*;
 
-pub(crate) struct RecoveryCut {
-    pub(crate) text: String,
-    pub(crate) end: u64,
+pub struct RecoveryCut {
+    pub text: String,
+    pub end: u64,
     _reservation: RecoveryReservation,
 }
 
@@ -29,10 +29,10 @@ impl LogState {
     }
 }
 
-pub(crate) type RecoveryState = (Arc<str>, bool, Arc<Mutex<Option<Arc<RecoveryCut>>>>, u64);
+pub type RecoveryState = (Arc<str>, bool, Arc<Mutex<Option<Arc<RecoveryCut>>>>, u64);
 
 impl OutputStore {
-    pub(crate) fn make_recovery_cut(
+    pub fn make_recovery_cut(
         &self,
         text: String,
         end: u64,
@@ -53,7 +53,7 @@ impl OutputStore {
         }))
     }
 
-    pub(crate) fn recovery_state(&self, terminal_id: &TerminalPublicId) -> Option<RecoveryState> {
+    pub fn recovery_state(&self, terminal_id: &TerminalPublicId) -> Option<RecoveryState> {
         let log =
             self.logs.lock().unwrap_or_else(PoisonError::into_inner).get(terminal_id)?.clone();
         let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -65,7 +65,7 @@ impl OutputStore {
         ))
     }
 
-    pub(crate) fn check_recovery_epoch(
+    pub fn check_recovery_epoch(
         &self,
         terminal_id: &TerminalPublicId,
         epoch: &str,
@@ -84,7 +84,7 @@ impl OutputStore {
 /// It passes on a later try, so the read retries it itself (bounded) and the
 /// text never asks the caller to retry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RecoveryRace(pub(crate) &'static str);
+pub struct RecoveryRace(pub &'static str);
 
 impl std::fmt::Display for RecoveryRace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

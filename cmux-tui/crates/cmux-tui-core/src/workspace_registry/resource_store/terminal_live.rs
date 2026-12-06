@@ -6,18 +6,18 @@ use super::*;
 
 /// The durable rows of one terminal and the resource revision they were
 /// read at.
-pub(crate) struct LiveTerminalRows {
-    pub(crate) revision: u64,
+pub struct LiveTerminalRows {
+    pub revision: u64,
     /// `None` when the terminal has no live resource row or no host row.
-    pub(crate) durable: Option<RegistryTerminal>,
+    pub durable: Option<RegistryTerminal>,
     /// The terminal's own tab rows, not the session topology.
-    pub(crate) tabs: Vec<RegistryTab>,
+    pub tabs: Vec<RegistryTab>,
 }
 
 impl WorkspaceRegistry {
     /// `query_live_terminal` on the registry's connection, under the
     /// registry lock.
-    pub(crate) fn live_terminal(
+    pub fn live_terminal(
         &self,
         terminal: &TerminalPublicId,
     ) -> anyhow::Result<LiveTerminalRows> {
@@ -28,7 +28,7 @@ impl WorkspaceRegistry {
 /// The durable rows of `terminal`, read on `connection`. The caller makes
 /// the reads one cut: the registry lock, or a read transaction on a
 /// `SessionJournalReader`'s connection.
-pub(crate) fn query_live_terminal(
+pub fn query_live_terminal(
     connection: &Connection,
     terminal: &TerminalPublicId,
 ) -> anyhow::Result<LiveTerminalRows> {

@@ -29,13 +29,13 @@ impl Surface {
 
     /// The newest finished shell command this terminal's tracker kept
     /// (`shell_history::Recording`), if any.
-    pub(crate) fn last_finished_command(&self) -> Option<crate::shell_history::FinishedCommand> {
+    pub fn last_finished_command(&self) -> Option<crate::shell_history::FinishedCommand> {
         self.as_pty().and_then(|pty| pty.last_finished_command())
     }
 
     /// The command a park keeps for the freed shell: the one that runs now
     /// (it ends with the shell), else the newest finished one.
-    pub(crate) fn kept_command(&self) -> Option<crate::shell_history::FinishedCommand> {
+    pub fn kept_command(&self) -> Option<crate::shell_history::FinishedCommand> {
         self.as_pty().and_then(|pty| pty.kept_command())
     }
 
@@ -85,7 +85,7 @@ impl Surface {
     /// Sets the title the terminal shows, as its reader does when the program sets one. A surface with no terminal
     /// has no title to set; the caller checks the title it reads back.
     #[cfg(test)]
-    pub(crate) fn set_test_title(&self, title: &str) {
+    pub fn set_test_title(&self, title: &str) {
         if let Some(pty) = self.as_pty() {
             *pty.title.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 title.to_string();
@@ -93,7 +93,7 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_test_pwd(&self, pwd: Option<String>) {
+    pub fn set_test_pwd(&self, pwd: Option<String>) {
         let pty = self.as_pty().expect("test PTY surface");
         pty.record_directory(pwd);
         pty.directory_pending.store(true, Ordering::Release);
@@ -124,7 +124,7 @@ impl Surface {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn release_pending_terminal_host_binding(&self) {
+    pub fn release_pending_terminal_host_binding(&self) {
         if let Some(pty) = self.as_pty() {
             pty.pending_host_binding.lock().unwrap().take();
         }

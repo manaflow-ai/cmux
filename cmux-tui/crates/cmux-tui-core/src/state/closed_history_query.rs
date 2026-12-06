@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 
 /// Groups a session snapshot carries (`extra.state.closed`) and a list
 /// returns without `limit`.
-pub(crate) const DEFAULT_LIST_LIMIT: usize = 100;
+pub const DEFAULT_LIST_LIMIT: usize = 100;
 /// The largest `limit` a list accepts.
-pub(crate) const MAX_LIST_LIMIT: usize = 1000;
+pub const MAX_LIST_LIMIT: usize = 1000;
 
 /// The SQL condition "this group is visible from the window `?1`", or
 /// every group when the caller names no window. A live window is one with
@@ -134,7 +134,7 @@ fn public_member(member: &Value, evicted: &HashSet<String>) -> Value {
 
 /// The public `ClosedItemSnapshot` of a stored group. The top-level fields
 /// of a v1 item mirror the first member, so older clients keep working.
-pub(crate) fn public_item(record: &Value) -> Value {
+pub fn public_item(record: &Value) -> Value {
     public_item_in(record, &HashSet::new())
 }
 
@@ -190,7 +190,7 @@ fn public_item_in(record: &Value, evicted: &HashSet<String>) -> Value {
 
 /// Every tab a public item (`closed.list` shape) would recreate: every member's, else the top
 /// level's (a v1 item), as the Swift `ClosedItem.tabs`.
-pub(crate) fn closed_tabs(item: &Value) -> Vec<&Value> {
+pub fn closed_tabs(item: &Value) -> Vec<&Value> {
     fn tabs_of(screens: Option<&Value>) -> Vec<&Value> {
         screens
             .and_then(Value::as_array)
@@ -212,7 +212,7 @@ pub(crate) fn closed_tabs(item: &Value) -> Vec<&Value> {
 /// `DaemonClosedHistory.pageKey` keys a page the same way (Leo 2026-10-14). A terminal, chat,
 /// page tab, screen, workspace, window, group or close of several tabs is no page: nothing tells
 /// one close of it from another (two shells in one folder), so each close stays its own.
-pub(crate) fn closed_page(item: &Value) -> Option<&str> {
+pub fn closed_page(item: &Value) -> Option<&str> {
     if item.get("kind").and_then(Value::as_str) != Some("tab")
         || !item.get("group").is_none_or(Value::is_null)
     {
@@ -236,7 +236,7 @@ pub(crate) fn closed_page(item: &Value) -> Option<&str> {
 /// a second time. Answers the public changes. Best effort: a group it cannot read stays (and
 /// so does every group, when the list cannot be read), so the reopen whose tabs already exist
 /// still commits.
-pub(crate) fn remove_other_closes(
+pub fn remove_other_closes(
     transaction: &Transaction<'_>,
     page: &str,
 ) -> anyhow::Result<Vec<Value>> {
@@ -261,12 +261,12 @@ pub(crate) fn remove_other_closes(
 }
 
 /// The newest [`DEFAULT_LIST_LIMIT`] groups of every window.
-pub(crate) fn closed_items(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn closed_items(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     closed_items_in(connection, None, DEFAULT_LIST_LIMIT)
 }
 
 /// The newest `limit` groups visible from `window` (None: every group).
-pub(crate) fn closed_items_in(
+pub fn closed_items_in(
     connection: &Connection,
     window: Option<&str>,
     limit: usize,
@@ -290,7 +290,7 @@ pub(crate) fn closed_items_in(
 /// group of `window`, else the newest group no live window owns. Without a
 /// window: the newest group that is not a closed window (only an app can
 /// show a window again, and it names its window).
-pub(crate) fn newest_for_window(
+pub fn newest_for_window(
     connection: &Connection,
     window: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
@@ -327,7 +327,7 @@ pub(crate) fn newest_for_window(
 /// The public upserts of `closed_ids` (groups whose archive lost its
 /// screen), so a client that follows the change stream shows the note. A
 /// group already gone is skipped.
-pub(crate) fn closed_upserts(
+pub fn closed_upserts(
     connection: &Connection,
     closed_ids: &[String],
 ) -> anyhow::Result<Vec<Value>> {
@@ -343,7 +343,7 @@ pub(crate) fn closed_upserts(
 }
 
 /// The full stored group (including the terminal ids reopen uses).
-pub(crate) fn closed_record(
+pub fn closed_record(
     connection: &Connection,
     closed_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -360,7 +360,7 @@ pub(crate) fn closed_record(
 /// Remove a fully reopened or deleted group. Returns whether it existed.
 /// A group copied from `closed-history-v1` also leaves the v1 table and the
 /// copy ledger, so a downgraded daemon cannot reopen the item again.
-pub(crate) fn remove_closed(
+pub fn remove_closed(
     transaction: &Transaction<'_>,
     closed_id: &str,
 ) -> anyhow::Result<bool> {
@@ -380,7 +380,7 @@ pub(crate) fn remove_closed(
 
 /// Keep only `members` of a partly reopened group; returns its new public
 /// item. The group keeps its id, place in the order and window.
-pub(crate) fn keep_members(
+pub fn keep_members(
     transaction: &Transaction<'_>,
     closed_id: &str,
     mut record: Value,
@@ -402,7 +402,7 @@ pub(crate) fn keep_members(
 /// `workspace` (a `ws_` id), and that member's index. None when no group
 /// holds it (live, closed before its id was recorded, or deleted from the
 /// history). For `closed.reopen {workspace}` (durable-links-DESIGN.md).
-pub(crate) fn group_member_holding_workspace(
+pub fn group_member_holding_workspace(
     connection: &Connection,
     workspace: &str,
 ) -> anyhow::Result<Option<(String, usize)>> {
@@ -439,7 +439,7 @@ pub(crate) fn group_member_holding_workspace(
 /// member that recreates it: a tab member, or the screen or workspace member
 /// whose screens hold it. None when no group holds it (live, or deleted from
 /// the history). For `closed.reopen {tab}` (durable-links-DESIGN.md).
-pub(crate) fn group_member_holding_tab(
+pub fn group_member_holding_tab(
     connection: &Connection,
     tab: &str,
 ) -> anyhow::Result<Option<(String, usize)>> {

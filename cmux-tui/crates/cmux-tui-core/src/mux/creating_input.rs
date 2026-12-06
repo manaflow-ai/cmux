@@ -44,7 +44,7 @@
 use super::*;
 
 /// The most bytes queued for one creating terminal; more is refused (`input.overflow`).
-pub(crate) const CREATING_INPUT_LIMIT: usize = 64 * 1024;
+pub const CREATING_INPUT_LIMIT: usize = 64 * 1024;
 /// How long other input waits for a queue being written, and how long a cancelled creation that
 /// committed refuses input by its id. No queue is given back at this time (see
 /// [`INPUT_QUEUE_BACKSTOP`]).
@@ -62,7 +62,7 @@ const EXPIRY_OVERRIDE_ENV: &str = "CMUX_TUI_TEST_CREATING_INPUT_EXPIRY_MS";
 const FLUSH_DELAY_ENV: &str = "CMUX_TUI_TEST_CREATING_INPUT_FLUSH_DELAY_MS";
 
 /// Gives one connection its queued bytes back: `(terminal_id, bytes, reason)`.
-pub(crate) type UnclaimedNotice = Arc<dyn Fn(&str, &[u8], &str) + Send + Sync>;
+pub type UnclaimedNotice = Arc<dyn Fn(&str, &[u8], &str) + Send + Sync>;
 
 struct QueuedInput {
     client: u64,
@@ -117,7 +117,7 @@ impl CreatingTerminal {
 /// The creating terminals of one daemon, keyed by host terminal id (32 hex).
 /// The time of the queues' backstop. The daemon uses the system's; a test injects one it moves by
 /// hand ([`Mux::set_input_queue_clock_for_test`]), so a backstop test waits for no real time.
-pub(crate) trait InputQueueClock: Send + Sync {
+pub trait InputQueueClock: Send + Sync {
     fn now(&self) -> Instant;
 }
 
@@ -129,7 +129,7 @@ impl InputQueueClock for SystemInputQueueClock {
     }
 }
 
-pub(crate) struct CreatingInputs {
+pub struct CreatingInputs {
     terminals: Mutex<HashMap<String, CreatingTerminal>>,
     /// How many terminals have a queue that can still be written (every entry of the map but a cancelled creation
     /// with no flush running), stored under its lock after each change. A key reads it with no lock and takes the
@@ -218,7 +218,7 @@ impl CreatingInputs {
 
 /// Where `write_terminal_input` put the bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalInputTarget {
+pub enum TerminalInputTarget {
     /// Kept for a creating terminal (or one whose queue is being written).
     Queued,
     /// Written to the live terminal.
@@ -228,7 +228,7 @@ pub(crate) enum TerminalInputTarget {
 /// `write_terminal_input` refused bytes that would take a creating terminal's queue over
 /// [`CREATING_INPUT_LIMIT`]; nothing of the request was queued.
 #[derive(Debug)]
-pub(crate) struct InputOverflow {
+pub struct InputOverflow {
     queued: usize,
 }
 
@@ -247,7 +247,7 @@ impl std::error::Error for InputOverflow {}
 /// `write_terminal_input` refused bytes for a terminal whose creator cancelled the creation's
 /// input (`cancel-creating-input`); nothing was queued or written.
 #[derive(Debug)]
-pub(crate) struct InputCancelled;
+pub struct InputCancelled;
 
 impl fmt::Display for InputCancelled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -258,7 +258,7 @@ impl fmt::Display for InputCancelled {
 impl std::error::Error for InputCancelled {}
 
 /// The `error_code` of a refused input (`input.overflow`, `input.cancelled`).
-pub(crate) fn error_code(error: &anyhow::Error) -> Option<String> {
+pub fn error_code(error: &anyhow::Error) -> Option<String> {
     if error.downcast_ref::<InputOverflow>().is_some() {
         return Some("input.overflow".to_string());
     }
@@ -283,7 +283,7 @@ impl Mux {
     /// must end, or `None` when it does not own the id's queue: a live terminal already has the
     /// id (a refused or replayed create: input goes to it), or an earlier creation of the id is
     /// still in flight (or was cancelled a moment ago) and owns it.
-    pub(crate) fn begin_creating_input(&self, terminal_id: &str, owner: u64) -> Option<u64> {
+    pub fn begin_creating_input(&self, terminal_id: &str, owner: u64) -> Option<u64> {
         let inputs = &self.creating_inputs;
         // The live check and the insert are one step under the creating lock. The check reads the
         // session state (lane off, or a poisoned state; lock order: creating, then state) or, on the
@@ -315,7 +315,7 @@ impl Mux {
     /// committed. A flush that runs loses the rest of its queue; the write it is in is not
     /// recalled. False, and nothing changes, for another connection, an adoption's queue, an
     /// unknown id, and a creation whose queue was already written or given back.
-    pub(crate) fn cancel_creating_input(&self, terminal_id: &str, client: u64) -> bool {
+    pub fn cancel_creating_input(&self, terminal_id: &str, client: u64) -> bool {
         let inputs = &self.creating_inputs;
         let mut terminals = inputs.terminals.lock().unwrap_or_else(PoisonError::into_inner);
         inputs.forget_cancelled(&mut terminals, Instant::now());
@@ -340,7 +340,7 @@ impl Mux {
 
     /// Write input to the terminal with host id `terminal_id`: queued while it is being created
     /// or its queue is being written, written at once when it is live.
-    pub(crate) fn write_terminal_input(
+    pub fn write_terminal_input(
         self: &Arc<Self>,
         terminal_id: &str,
         client: u64,
@@ -455,7 +455,7 @@ impl Mux {
     }
 
     /// Whether `terminal_id` names a live, creating or adopting terminal.
-    pub(crate) fn knows_terminal_input_target(&self, terminal_id: &str) -> bool {
+    pub fn knows_terminal_input_target(&self, terminal_id: &str) -> bool {
         let terminals =
             self.creating_inputs.terminals.lock().unwrap_or_else(PoisonError::into_inner);
         terminals.contains_key(terminal_id)
@@ -470,7 +470,7 @@ impl Mux {
     /// committed. A queue being written is waited for, bounded by the expiry. Returns at once
     /// when no terminal is creating, and for a creation whose input was cancelled (it writes
     /// nothing more). The caller holds no mux lock.
-    pub(crate) fn wait_for_creating_input_flush(&self, surface: &Surface) {
+    pub fn wait_for_creating_input_flush(&self, surface: &Surface) {
         let inputs = &self.creating_inputs;
         // No terminal is creating, so no queue can be ahead of this input: the count says so with no lock
         // (R-DAEMON-STATE stage S1). A queue of this surface's terminal was added before the terminal went live,
@@ -509,7 +509,7 @@ impl Mux {
     /// terminal has the id). A stale generation, or a flush already running, does nothing. A
     /// creation whose input was cancelled writes nothing: its entry goes when it failed, and
     /// stays for the expiry time when it committed, so input sent by the id late is refused.
-    pub(crate) fn finish_creating_input(
+    pub fn finish_creating_input(
         &self,
         terminal_id: &str,
         generation: u64,
@@ -688,36 +688,36 @@ impl Mux {
     }
 
     /// Puts `clock` in place of the system's for the backstops of queues started from now on.
-    #[cfg(test)]
-    pub(crate) fn set_input_queue_clock_for_test(&self, clock: Arc<dyn InputQueueClock>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_input_queue_clock_for_test(&self, clock: Arc<dyn InputQueueClock>) {
         *self.creating_inputs.clock.write().unwrap_or_else(PoisonError::into_inner) = clock;
     }
 
     /// Wakes every backstop to read its clock again (a test moved its clock). Under the queues'
     /// lock, so a backstop between its check and its wait cannot miss it.
-    #[cfg(test)]
-    pub(crate) fn wake_input_queue_backstops_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wake_input_queue_backstops_for_test(&self) {
         let _terminals =
             self.creating_inputs.terminals.lock().unwrap_or_else(PoisonError::into_inner);
         self.creating_inputs.ended.notify_all();
     }
 
     /// Queues the backstop gave back since this mux started.
-    #[cfg(test)]
-    pub(crate) fn input_queue_backstop_give_backs_for_test(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn input_queue_backstop_give_backs_for_test(&self) -> u64 {
         self.creating_inputs.backstop_give_backs.load(Ordering::Relaxed)
     }
 
     /// Runs `hold` while this thread holds the creating-input lock (tests: a person's key must not wait for it).
-    #[cfg(test)]
-    pub(crate) fn hold_creating_inputs_for_test(&self, hold: &dyn Fn()) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_creating_inputs_for_test(&self, hold: &dyn Fn()) {
         let _held = self.creating_inputs.terminals.lock().unwrap_or_else(PoisonError::into_inner);
         hold();
     }
 
     /// Whether a thread holds the creating-input lock now (tests).
-    #[cfg(test)]
-    pub(crate) fn creating_inputs_held_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn creating_inputs_held_for_test(&self) -> bool {
         matches!(
             self.creating_inputs.terminals.try_lock(),
             Err(std::sync::TryLockError::WouldBlock)

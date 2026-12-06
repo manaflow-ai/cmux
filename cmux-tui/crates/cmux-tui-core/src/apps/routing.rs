@@ -17,7 +17,7 @@ use crate::mux::Mux;
 use crate::{Actor, MuxEvent, resource_router};
 
 use super::envelope::error;
-pub(crate) use super::envelope::{answer, is_daemon_op, request};
+pub use super::envelope::{answer, is_daemon_op, request};
 
 pub struct MuxRouter {
     mux: Weak<Mux>,
@@ -109,8 +109,8 @@ impl OpRouter for MuxRouter {
         });
     }
 
-    /// The person typed with an app listening: arm the mux's signal (`server/activity/input_signal.rs`).
-    fn input_demand(&self, publish: crate::server::activity::input_signal::Publish) {
+    /// The person typed with an app listening: arm the mux's signal (`activity_stream/input_signal.rs`).
+    fn input_demand(&self, publish: crate::activity_stream::input_signal::Publish) {
         if let Some(mux) = self.mux.upgrade() {
             mux.activity.input.arm(|| publish);
         }
@@ -189,7 +189,7 @@ impl OpRouter for MuxRouter {
             .ok_or_else(|| error("operation.failed", "the daemon is shutting down"))?;
         match op {
             "terminal.attach" => {
-                crate::server::resource_attach::app_terminal_attach::open_app_terminal_attach(
+                (crate::server_hooks::server_hooks().open_app_terminal_attach)(
                     &mux, app, params, sink,
                 )
             }

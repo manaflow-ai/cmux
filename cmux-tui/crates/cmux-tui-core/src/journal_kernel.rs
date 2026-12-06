@@ -29,8 +29,8 @@ const JOURNAL_READ_PAGE_SIZE: usize = 1024;
 /// Search documents and the public wire value are built once when the tailer
 /// observes the commit. Catch-up readers use the same representation, but
 /// their documents remain private to that one catch-up path.
-pub(crate) struct JournalDocument {
-    pub(crate) record: SessionJournalRecord,
+pub struct JournalDocument {
+    pub record: SessionJournalRecord,
     wire_value: OnceLock<Value>,
     subjects_bytes: OnceLock<Vec<u8>>,
     payload_bytes: OnceLock<Result<Vec<u8>, serde_json::Error>>,
@@ -39,7 +39,7 @@ pub(crate) struct JournalDocument {
 }
 
 impl JournalDocument {
-    pub(crate) fn new(record: SessionJournalRecord) -> Self {
+    pub fn new(record: SessionJournalRecord) -> Self {
         let resident_budget_bytes = journal_document_resident_budget(&record);
         Self {
             record,
@@ -51,11 +51,11 @@ impl JournalDocument {
         }
     }
 
-    pub(crate) fn wire_value(&self) -> &Value {
+    pub fn wire_value(&self) -> &Value {
         self.wire_value.get_or_init(|| journal_record_value(&self.record))
     }
 
-    pub(crate) fn subjects_bytes(&self) -> &[u8] {
+    pub fn subjects_bytes(&self) -> &[u8] {
         self.subjects_bytes
             .get_or_init(|| {
                 let mut subjects = Vec::new();
@@ -72,7 +72,7 @@ impl JournalDocument {
             .as_slice()
     }
 
-    pub(crate) fn payload_bytes(&self) -> Option<&[u8]> {
+    pub fn payload_bytes(&self) -> Option<&[u8]> {
         self.payload_bytes
             .get_or_init(|| serde_json::to_vec(&self.record.payload))
             .as_ref()
@@ -80,7 +80,7 @@ impl JournalDocument {
             .map(Vec::as_slice)
     }
 
-    pub(crate) fn record_bytes(&self) -> Option<&[u8]> {
+    pub fn record_bytes(&self) -> Option<&[u8]> {
         self.record_bytes
             .get_or_init(|| serde_json::to_vec(self.wire_value()))
             .as_ref()
@@ -88,7 +88,7 @@ impl JournalDocument {
             .map(Vec::as_slice)
     }
 
-    pub(crate) fn terminal_output_bytes(&self) -> Option<&[u8]> {
+    pub fn terminal_output_bytes(&self) -> Option<&[u8]> {
         self.record.terminal_output.as_deref()
     }
 
@@ -180,13 +180,13 @@ fn journal_record_value(record: &SessionJournalRecord) -> Value {
     })
 }
 
-pub(crate) struct SharedJournalPage {
-    pub(crate) head_sequence: u64,
-    pub(crate) scanned_through: u64,
-    pub(crate) records: Vec<Arc<JournalDocument>>,
+pub struct SharedJournalPage {
+    pub head_sequence: u64,
+    pub scanned_through: u64,
+    pub records: Vec<Arc<JournalDocument>>,
 }
 
-pub(crate) enum SharedJournalRead {
+pub enum SharedJournalRead {
     Page(SharedJournalPage),
     Gap { _oldest_sequence: u64, _head_sequence: u64 },
     Unavailable,
@@ -203,22 +203,22 @@ struct JournalFanoutState {
     records: VecDeque<Arc<JournalDocument>>,
     record_bytes: usize,
     available: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     database_reader_count: u64,
 }
 
 /// Tests: the tailer's gate, closed while the flag is true.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type TailerGate = Arc<(Mutex<bool>, Condvar)>;
 
 /// Tests: releases the tailer held by [`JournalKernel::hold_tailer_for_test`] on drop.
-#[cfg(test)]
-pub(crate) struct TailerHold {
+#[cfg(any(test, feature = "test-support"))]
+pub struct TailerHold {
     kernel: Arc<JournalKernel>,
     hold: TailerGate,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for TailerHold {
     fn drop(&mut self) {
         *self.kernel.tailer_hold.lock().recover_poison() = None;
@@ -230,13 +230,13 @@ impl Drop for TailerHold {
 
 /// Session-local journal runtime. It owns the only persistent live-tail
 /// SQLite reader and publishes a bounded ring of decoded records.
-pub(crate) struct JournalKernel {
+pub struct JournalKernel {
     state: Mutex<JournalFanoutState>,
     changed: Condvar,
     tailer: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// Tests: while set, the tailer waits here before each read pass, so the ring trails the
     /// writer's commits on purpose.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     tailer_hold: Mutex<Option<TailerGate>>,
     enabled: bool,
     producers: RwLock<HashMap<String, Arc<CompiledJournalProducer>>>,
@@ -258,20 +258,20 @@ struct CompiledJournalEvent {
     validator: jsonschema::Validator,
 }
 
-pub(crate) struct PreparedJournalProducer {
+pub struct PreparedJournalProducer {
     producer_id: String,
     compiled: Arc<CompiledJournalProducer>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ValidatedJournalIngress {
-    pub(crate) class: JournalClass,
-    pub(crate) replay: JournalReplayPolicy,
-    pub(crate) sensitivity: JournalSensitivity,
+pub struct ValidatedJournalIngress {
+    pub class: JournalClass,
+    pub replay: JournalReplayPolicy,
+    pub sensitivity: JournalSensitivity,
 }
 
 impl JournalKernel {
-    pub(crate) fn new(
+    pub fn new(
         database_path: Option<PathBuf>,
         manifests: &[JournalProducerManifest],
     ) -> anyhow::Result<Arc<Self>> {
@@ -287,12 +287,12 @@ impl JournalKernel {
                     records: VecDeque::new(),
                     record_bytes: 0,
                     available: false,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     database_reader_count: 0,
                 }),
                 changed: Condvar::new(),
                 tailer: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 tailer_hold: Mutex::new(None),
                 enabled: false,
                 producers: RwLock::new(producers),
@@ -312,12 +312,12 @@ impl JournalKernel {
                 records: VecDeque::new(),
                 record_bytes: 0,
                 available: true,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 database_reader_count: 1,
             }),
             changed: Condvar::new(),
             tailer: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             tailer_hold: Mutex::new(None),
             enabled: true,
             producers: RwLock::new(producers),
@@ -341,11 +341,11 @@ impl JournalKernel {
     }
 
     /// The registry file this kernel reads, `None` in memory.
-    pub(crate) fn database_path(&self) -> Option<&std::path::Path> {
+    pub fn database_path(&self) -> Option<&std::path::Path> {
         self.database_path.as_deref()
     }
 
-    pub(crate) const fn enabled(&self) -> bool {
+    pub const fn enabled(&self) -> bool {
         self.enabled
     }
 
@@ -353,13 +353,13 @@ impl JournalKernel {
     /// whose cursor fell behind the ring (a [`SharedJournalRead::Gap`]).
     /// It takes no registry lock, so a long catch-up never stalls writers.
     /// `None` for an in-memory registry.
-    pub(crate) fn open_reader(&self) -> anyhow::Result<Option<SessionJournalReader>> {
+    pub fn open_reader(&self) -> anyhow::Result<Option<SessionJournalReader>> {
         self.database_path.as_deref().map(SessionJournalReader::open).transpose()
     }
 
     /// Wakes the tailer after the writer commits. No SQLite work or record
     /// decoding occurs on the mutation path.
-    pub(crate) fn notify_commit(&self) {
+    pub fn notify_commit(&self) {
         if !self.enabled {
             return;
         }
@@ -372,26 +372,26 @@ impl JournalKernel {
     /// not yet read through the last [`Self::notify_commit`]. A reader that must see a
     /// commit its caller already saw acknowledged (`history.entries.list` after an agent
     /// hook) reads the database instead of the ring until then.
-    pub(crate) fn ring_is_current(&self) -> bool {
+    pub fn ring_is_current(&self) -> bool {
         let state = self.state.lock().recover_poison();
         state.published_epoch == state.requested_epoch
     }
 
     /// Tests: hold the tailer before its next read pass until the returned guard drops.
-    #[cfg(test)]
-    pub(crate) fn hold_tailer_for_test(self: &Arc<Self>) -> TailerHold {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_tailer_for_test(self: &Arc<Self>) -> TailerHold {
         let hold = Arc::new((Mutex::new(true), Condvar::new()));
         *self.tailer_hold.lock().recover_poison() = Some(hold.clone());
         TailerHold { kernel: self.clone(), hold }
     }
 
-    pub(crate) fn epoch(&self) -> u64 {
+    pub fn epoch(&self) -> u64 {
         self.state.lock().recover_poison().epoch
     }
 
     /// Like `wait`, but `None` waits with no timeout (a real deadline or
     /// nothing, never a poll period).
-    pub(crate) fn wait_until(&self, epoch: u64, deadline: Option<Instant>) -> u64 {
+    pub fn wait_until(&self, epoch: u64, deadline: Option<Instant>) -> u64 {
         let mut state = self.state.lock().recover_poison();
         while state.epoch == epoch {
             match deadline {
@@ -409,7 +409,7 @@ impl JournalKernel {
         state.epoch
     }
 
-    pub(crate) fn wait(&self, epoch: u64, timeout: Duration) -> u64 {
+    pub fn wait(&self, epoch: u64, timeout: Duration) -> u64 {
         let state = self.state.lock().recover_poison();
         if state.epoch != epoch {
             return state.epoch;
@@ -420,7 +420,7 @@ impl JournalKernel {
 
     /// Like `wait`, with no timeout: returns the new epoch, or `epoch`
     /// once `interrupt` has fired.
-    pub(crate) fn wait_until_interrupted(
+    pub fn wait_until_interrupted(
         &self,
         epoch: u64,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
@@ -433,12 +433,12 @@ impl JournalKernel {
     }
 
     /// Wakes every waiter without changing the epoch (an interrupt fired).
-    pub(crate) fn notify_waiters(&self) {
+    pub fn notify_waiters(&self) {
         let _state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         self.changed.notify_all();
     }
 
-    pub(crate) fn wake_waiters(&self) {
+    pub fn wake_waiters(&self) {
         let mut state = self.state.lock().recover_poison();
         // The generation is the wait predicate. Advancing it makes a wake
         // observable even when the signal arrives just before wait() locks.
@@ -446,7 +446,7 @@ impl JournalKernel {
         self.changed.notify_all();
     }
 
-    pub(crate) fn shutdown(&self) {
+    pub fn shutdown(&self) {
         {
             let mut state = self.state.lock().recover_poison();
             state.shutdown_requested = true;
@@ -460,7 +460,7 @@ impl JournalKernel {
         }
     }
 
-    pub(crate) fn read_after(&self, sequence: u64, limit: usize) -> SharedJournalRead {
+    pub fn read_after(&self, sequence: u64, limit: usize) -> SharedJournalRead {
         if !self.enabled || limit == 0 {
             return SharedJournalRead::Unavailable;
         }
@@ -504,7 +504,7 @@ impl JournalKernel {
         })
     }
 
-    pub(crate) fn prepare_producer(
+    pub fn prepare_producer(
         manifest: &JournalProducerManifest,
     ) -> anyhow::Result<PreparedJournalProducer> {
         Ok(PreparedJournalProducer {
@@ -513,7 +513,7 @@ impl JournalKernel {
         })
     }
 
-    pub(crate) fn install_prepared_producer(&self, producer: PreparedJournalProducer) {
+    pub fn install_prepared_producer(&self, producer: PreparedJournalProducer) {
         let mut producers = self.producers.write().recover_poison();
         if producers
             .get(&producer.producer_id)
@@ -524,7 +524,7 @@ impl JournalKernel {
         producers.insert(producer.producer_id, producer.compiled);
     }
 
-    pub(crate) fn validate_ingress(
+    pub fn validate_ingress(
         &self,
         ingress: &JournalIngress,
     ) -> anyhow::Result<ValidatedJournalIngress> {
@@ -558,8 +558,8 @@ impl JournalKernel {
         Ok(ValidatedJournalIngress { class: event.class, replay: event.replay, sensitivity })
     }
 
-    #[cfg(test)]
-    pub(crate) fn database_reader_count(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn database_reader_count(&self) -> u64 {
         self.state.lock().recover_poison().database_reader_count
     }
 }
@@ -645,10 +645,10 @@ fn run_tailer(weak: Weak<JournalKernel>, reader: SessionJournalReader, mut last_
                 state = kernel.changed.wait_timeout(state, remaining).recover_poison().0;
             }
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let hold = kernel.tailer_hold.lock().recover_poison().clone();
         drop(kernel);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hold) = hold {
             let (held, released) = &*hold;
             let mut held = held.lock().recover_poison();
@@ -748,8 +748,8 @@ fn push_bounded_journal_document(
 
 impl JournalKernel {
     /// Tests: the ring's records and their resident bytes.
-    #[cfg(test)]
-    pub(crate) fn ring_for_test(&self) -> (usize, usize) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ring_for_test(&self) -> (usize, usize) {
         let state = self.state.lock().recover_poison();
         (state.records.len(), state.record_bytes)
     }

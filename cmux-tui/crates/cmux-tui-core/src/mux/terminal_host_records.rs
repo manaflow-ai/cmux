@@ -196,7 +196,7 @@ fn host_read_before_the_answer(
 #[cfg(any(unix, windows))]
 #[derive(Default)]
 #[must_use = "the seat ends when this value is dropped"]
-pub(crate) struct KeptHostHold {
+pub struct KeptHostHold {
     seat: crate::diagnostics::KeptHostSeat,
     mux: Weak<Mux>,
 }
@@ -235,7 +235,7 @@ impl Mux {
     /// A second seat for one host makes the host name no terminal. The
     /// clients that had their class from the first seat get their class
     /// again here, as at an end of the seat ([`KeptHostHold`]).
-    pub(crate) fn kept_host(
+    pub fn kept_host(
         self: &Arc<Self>,
         record_path: &Path,
         record: &crate::terminal_host_runtime::TerminalHostRecord,

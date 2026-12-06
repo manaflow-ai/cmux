@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 /// Why a placement wait did not confirm the move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlacementMiss {
+pub enum PlacementMiss {
     /// No unified (v2) cgroup hierarchy at the root.
     NotCgroupV2,
     /// inotify could not be set up (limits, permissions).
@@ -32,7 +32,7 @@ pub(crate) enum PlacementMiss {
 }
 
 /// Watches set up before the move is requested.
-pub(crate) struct PlacementWatch {
+pub struct PlacementWatch {
     inotify: OwnedFd,
     root: PathBuf,
     slice: PathBuf,
@@ -51,7 +51,7 @@ fn add_watch(fd: &OwnedFd, path: &Path, mask: u32) -> bool {
 impl PlacementWatch {
     /// Watch for `scope` (a directory name) under `slice` below the cgroup
     /// `root`. Call before asking systemd to start the scope.
-    pub(crate) fn new(root: &Path, slice: &str, scope: &str) -> Result<Self, PlacementMiss> {
+    pub fn new(root: &Path, slice: &str, scope: &str) -> Result<Self, PlacementMiss> {
         if !root.join("cgroup.controllers").is_file() {
             return Err(PlacementMiss::NotCgroupV2);
         }
@@ -101,7 +101,7 @@ impl PlacementWatch {
     }
 
     /// Wait until the scope is populated, at most `timeout`.
-    pub(crate) fn wait(mut self, timeout: Duration) -> Result<(), PlacementMiss> {
+    pub fn wait(mut self, timeout: Duration) -> Result<(), PlacementMiss> {
         let deadline = Instant::now() + timeout;
         let mut buffer = [0u8; 4096];
         loop {

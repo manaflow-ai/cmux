@@ -9,7 +9,7 @@
 //! refused.
 #![cfg(unix)]
 
-use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
+use cmux_tui_core_server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
 
 use super::*;
 

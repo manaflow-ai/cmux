@@ -20,7 +20,7 @@ use super::super::personal_store::{
 /// The rooms that show workspace `key` of `session` (data-model.md 3.2, the
 /// rule of the app's `RoomMembership`): its pin, else every room that
 /// follows its session, else `default`.
-pub(crate) fn rooms_of(
+pub fn rooms_of(
     connection: &Connection,
     session: &str,
     key: &str,
@@ -43,7 +43,7 @@ pub(crate) fn rooms_of(
 
 /// The workspaces of `keys` (of `session`) that only `room` shows: the ones
 /// a delete of `room` closes. A workspace another room also shows stays.
-pub(crate) fn closing_keys(
+pub fn closing_keys(
     connection: &Connection,
     room: &str,
     session: &str,
@@ -128,7 +128,7 @@ pub(super) fn insert_rows(
 
 /// The record of `room` before its delete: its rows, its place in the room
 /// order and the place of each of its groups in the group order.
-pub(crate) fn snapshot_room(connection: &Connection, room: &str) -> anyhow::Result<Value> {
+pub fn snapshot_room(connection: &Connection, room: &str) -> anyhow::Result<Value> {
     let index = read_profiles(connection)?.iter().position(|profile| profile.id == room);
     let order = read_groups(connection)?.into_iter().map(|group| group.id).collect::<Vec<_>>();
     let groups =
@@ -176,7 +176,7 @@ pub(super) fn reinsert(mut order: Vec<String>, ids: &[(String, Option<u64>)]) ->
 /// Restore the room of `archive` when it is gone, then move the pins and
 /// group of each reopened workspace (`placements`: closed key, new key, of
 /// session `local`) to its new key. Returns whether personal rows changed.
-pub(crate) fn restore_room(
+pub fn restore_room(
     transaction: &Transaction<'_>,
     archive: &Value,
     local: &str,

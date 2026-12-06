@@ -351,7 +351,7 @@ pub(super) fn session_events(
     route: &Map<String, Value>,
     deadline: Instant,
 ) -> Option<Reader> {
-    let stream = cmux_tui_core::server::connect_session_socket(socket.path, socket.derived).ok()?;
+    let stream = cmux_tui_core_server::connect_session_socket(socket.path, socket.derived).ok()?;
     let mut events = BufReader::new(stream);
     let remaining = deadline.checked_duration_since(Instant::now())?;
     events.get_mut().set_read_timeout(Some(remaining)).ok()?;

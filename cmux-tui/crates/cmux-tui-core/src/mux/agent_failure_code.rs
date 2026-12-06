@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Chats failing with one code within this window are one notice.
-pub(crate) const FOLD_WINDOW: Duration = Duration::from_secs(60);
+pub const FOLD_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum FailureCode {
+pub enum FailureCode {
     RateLimit,
     AuthExpired,
     ContextFull,
@@ -24,7 +24,7 @@ pub(crate) enum FailureCode {
 
 impl FailureCode {
     /// The stable code. Never change a value.
-    pub(crate) fn code(self) -> &'static str {
+    pub fn code(self) -> &'static str {
         match self {
             Self::RateLimit => "rate_limit",
             Self::AuthExpired => "auth_expired",
@@ -37,7 +37,7 @@ impl FailureCode {
     }
 
     /// What the title says after a name: "Mango hit a rate limit".
-    pub(crate) fn headline(self) -> &'static str {
+    pub fn headline(self) -> &'static str {
         match self {
             Self::RateLimit => "hit a rate limit",
             Self::AuthExpired => "needs you to sign in again",
@@ -50,7 +50,7 @@ impl FailureCode {
     }
 
     /// What the title says after a count: "5 chats hit a rate limit".
-    pub(crate) fn plural_headline(self) -> &'static str {
+    pub fn plural_headline(self) -> &'static str {
         match self {
             Self::RateLimit => "hit a rate limit",
             Self::AuthExpired => "need you to sign in again",
@@ -63,7 +63,7 @@ impl FailureCode {
     }
 
     /// Whether failures of this code fold across chats. `Other` says nothing in common.
-    pub(crate) fn groups(self) -> bool {
+    pub fn groups(self) -> bool {
         self != Self::Other
     }
 }
@@ -78,7 +78,7 @@ fn has_status(text: &str, code: &str) -> bool {
 }
 
 /// The class of a failed turn's error text (Claude and Codex wording, and the network's).
-pub(crate) fn failure_code(error_text: &str) -> FailureCode {
+pub fn failure_code(error_text: &str) -> FailureCode {
     let text = error_text.to_ascii_lowercase();
     let any = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
     // Context first: "prompt is too long" can ride in an HTTP 400 or 413 body.
@@ -182,7 +182,7 @@ pub(crate) fn failure_code(error_text: &str) -> FailureCode {
 
 /// What one failed turn's notice does, given the failures of its code before it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Fold {
+pub enum Fold {
     /// Post the chat's own notice (the first of its code in the window, or an ungrouped code).
     Own,
     /// The second chat: post the group notice, "2 chats hit a rate limit".
@@ -193,7 +193,7 @@ pub(crate) enum Fold {
 
 /// The failures of the last window, by code. Memory only.
 #[derive(Default)]
-pub(crate) struct FailureFolds {
+pub struct FailureFolds {
     open: HashMap<FailureCode, Window>,
     windows: u64,
 }
@@ -204,7 +204,7 @@ struct Window {
 }
 
 impl FailureFolds {
-    pub(crate) fn admit(&mut self, code: FailureCode, now: Instant) -> Fold {
+    pub fn admit(&mut self, code: FailureCode, now: Instant) -> Fold {
         if !code.groups() {
             return Fold::Own;
         }

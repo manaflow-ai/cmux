@@ -49,7 +49,7 @@
 //! owner's loopback WebSocket token is minted into a file beside the socket,
 //! so that listener is found through the folder too. macOS and Linux only.
 
-use cmux_tui_core::server::orphan_shutdown::MuxOrphanShutdownExt;
+use cmux_tui_core_server::orphan_shutdown::MuxOrphanShutdownExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -225,7 +225,7 @@ fn run(
             // Refused while a client is connected or a client's handoff
             // runs: that client's departure wakes this thread again.
             if mux.user_client_count() == 0
-                && cmux_tui_core::server::stop_orphaned_owner(&mux, || true)
+                && cmux_tui_core_server::stop_orphaned_owner(&mux, || true)
             {
                 crate::client_log::stderr_log!(
                     "lifecycle",

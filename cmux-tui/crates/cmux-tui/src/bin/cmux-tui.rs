@@ -88,7 +88,7 @@ fn main() -> std::process::ExitCode {
         npm_bootstrap_version: option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION"),
     });
     acpmux::hub::install_build(acpmux_build_id::build());
-    cmux_tui_core::server::install_identify(identify::identify);
+    cmux_tui_core_server::install_identify(identify::identify);
     cmux_tui::main()
 }
 

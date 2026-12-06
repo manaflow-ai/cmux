@@ -78,7 +78,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(crate) fn validate_workspace_name(name: &str) -> anyhow::Result<()> {
+    pub fn validate_workspace_name(name: &str) -> anyhow::Result<()> {
         if name.len() > WORKSPACE_NAME_MAX_BYTES {
             anyhow::bail!("workspace name exceeds {WORKSPACE_NAME_MAX_BYTES} bytes");
         }
@@ -234,7 +234,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn surface_workspace(&self, surface: SurfaceId) -> Option<WorkspaceId> {
+    pub fn surface_workspace(&self, surface: SurfaceId) -> Option<WorkspaceId> {
         self.pending_workspace_surfaces.lock().unwrap().get(&surface).copied().or_else(|| {
             let state = self.state.lock().unwrap();
             Self::workspace_for_surface_in_state(&state, surface)
@@ -243,7 +243,7 @@ impl Mux {
 
     /// The key of the workspace `surface` is in, when it is a canonical
     /// workspace UUID; None otherwise (no workspace, or a key of another form).
-    pub(crate) fn surface_workspace_key(&self, surface: SurfaceId) -> Option<String> {
+    pub fn surface_workspace_key(&self, surface: SurfaceId) -> Option<String> {
         let workspace = self.surface_workspace(surface)?;
         self.with_state(|state| {
             let key = &state.workspace_by_id(workspace)?.key;

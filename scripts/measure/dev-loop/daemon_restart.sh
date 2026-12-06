@@ -19,7 +19,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 edited="$root/cmux-tui/crates/cmux-tui/src/bin/cmux-tui/identify.rs"
 bin_root="$root/cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"
-core_edited="$root/cmux-tui/crates/cmux-tui-core/src/server/cmd_server.rs"  # the core_edit_s round
+core_edited="$root/cmux-tui/crates/cmux-tui-core-server/src/server/cmd_server.rs"  # the core_edit_s round
 scratch="$(mktemp -d /tmp/dlc-dr-sh.XXXXXX)"
 cp -p "$edited" "$scratch/edited.rs"
 cp -p "$bin_root" "$scratch/bin.rs"

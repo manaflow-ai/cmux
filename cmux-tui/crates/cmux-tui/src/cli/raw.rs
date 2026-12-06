@@ -50,7 +50,7 @@ fn capability_line(request: &Value) -> Option<Vec<u8>> {
     let declare = json!({
         "id": DECLARE_ID,
         "cmd": "set-client-info",
-        "capabilities": [cmux_tui_core::server::TERMINAL_PUBLIC_IDS_CAPABILITY],
+        "capabilities": [cmux_tui_core_server::TERMINAL_PUBLIC_IDS_CAPABILITY],
     });
     serde_json::to_vec(&declare).ok()
 }
@@ -72,7 +72,7 @@ pub(super) fn run(global: GlobalArgs, plan: RawCommandPlan) -> i32 {
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
-    let stream = match cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived) {
+    let stream = match cmux_tui_core_server::connect_session_socket(&socket, socket_is_derived) {
         Ok(stream) => stream,
         Err(error) => return super::wire::report_connect_failure(&socket, &error, global.output),
     };

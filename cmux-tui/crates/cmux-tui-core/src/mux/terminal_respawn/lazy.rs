@@ -35,13 +35,13 @@ use crate::state::kept_tab_store::kept_title;
 use crate::workspace_registry::relaunch_store::RelaunchKind;
 
 /// The environment switch of the restore parking.
-pub(crate) const LAZY_START_ENV: &str = "CMUX_TUI_LAZY_START";
+pub const LAZY_START_ENV: &str = "CMUX_TUI_LAZY_START";
 
 /// The longest a request waits for a parked tab's shell to start.
 const WAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// Whether lazy start is on: unless `CMUX_TUI_LAZY_START` turns it off.
-pub(crate) fn lazy_start_from_env() -> bool {
+pub fn lazy_start_from_env() -> bool {
     lazy_start_setting(std::env::var(LAZY_START_ENV).ok().as_deref())
 }
 
@@ -56,7 +56,7 @@ fn lazy_start_setting(value: Option<&str>) -> bool {
 impl Mux {
     /// Whether the restore parking is on ([`LAZY_START_ENV`]).
     #[cfg(any(unix, windows))]
-    pub(crate) fn lazy_start(&self) -> bool {
+    pub fn lazy_start(&self) -> bool {
         self.terminal_respawns.lazy_start.load(Ordering::Acquire)
     }
 
@@ -146,7 +146,7 @@ impl Mux {
 
     /// Whether a client shows the workspace of the tab at `slot`: it is the
     /// active workspace, or a client is attached to one of its tabs.
-    pub(crate) fn slot_workspace_shown(&self, slot: SurfaceId) -> bool {
+    pub fn slot_workspace_shown(&self, slot: SurfaceId) -> bool {
         // The client registry first: never under the state lock.
         let attached = self.clients.attached_client_ids_by_surface();
         self.with_state(|state| {
@@ -171,7 +171,7 @@ impl Mux {
     /// dead tab that is not parked) or when the start failed or took longer
     /// than [`WAKE_WAIT`].
     #[cfg(unix)]
-    pub(crate) fn wake_lazy_tab(&self, surface: SurfaceId) -> bool {
+    pub fn wake_lazy_tab(&self, surface: SurfaceId) -> bool {
         if self.live_runtime_at(surface) {
             return false;
         }
@@ -226,12 +226,12 @@ impl Mux {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn wake_lazy_tab(&self, _surface: SurfaceId) -> bool {
+    pub fn wake_lazy_tab(&self, _surface: SurfaceId) -> bool {
         false
     }
 
     /// [`Self::wake_lazy_tab`] for the first tab of terminal `terminal`.
-    pub(crate) fn wake_lazy_terminal(&self, terminal: &TerminalPublicId) -> bool {
+    pub fn wake_lazy_terminal(&self, terminal: &TerminalPublicId) -> bool {
         let content = ContentPublicId::Terminal(terminal.clone());
         let slot = self.with_state(|state| {
             if state.terminal_catalog.get(terminal).is_some_and(|runtime| !runtime.is_dead()) {
@@ -246,7 +246,7 @@ impl Mux {
     /// as the app does when it shows a workspace. Runs on its own thread:
     /// the selection never waits for it.
     #[cfg(unix)]
-    pub(crate) fn wake_parked_tabs_of_active_workspace(self: &Arc<Self>) {
+    pub fn wake_parked_tabs_of_active_workspace(self: &Arc<Self>) {
         let tabs = self.with_state(|state| {
             let active = state.active_workspace;
             state
@@ -299,7 +299,7 @@ impl Mux {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn wake_parked_tabs_of_active_workspace(self: &Arc<Self>) {}
+    pub fn wake_parked_tabs_of_active_workspace(self: &Arc<Self>) {}
 }
 
 // Never-started tabs.
@@ -316,7 +316,7 @@ impl Mux {
 
 /// A never-started tab (`Mux::create_lazy_terminal`).
 #[derive(Debug, Clone)]
-pub(crate) struct LazyCreated {
+pub struct LazyCreated {
     /// The incarnation its placeholder was committed under.
     incarnation: String,
     /// The directory the request asked for.
@@ -350,13 +350,13 @@ fn lazy_trace(line: impl FnOnce() -> String) {
 /// is not showing it. When it ends, after the request placed its tabs, it
 /// parks every tab it left unstarted, so a creation path that places the
 /// tab after its last reap still reads parked (`relaunch.on_show`).
-pub(crate) struct LazyCreateScope {
+pub struct LazyCreateScope {
     previous: bool,
     pending_from: usize,
     mux: Arc<Mux>,
 }
 
-pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope {
+pub fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope {
     LazyCreateScope {
         previous: LAZY_CREATE.with(|cell| cell.replace(allow)),
         pending_from: LAZY_PENDING.with(|pending| pending.borrow().len()),
@@ -386,7 +386,7 @@ impl Drop for LazyCreateScope {
 }
 
 /// Whether `actor` is the app, which shows the tabs it creates.
-pub(crate) fn actor_shows_what_it_creates(actor: &Actor) -> bool {
+pub fn actor_shows_what_it_creates(actor: &Actor) -> bool {
     matches!(actor, Actor::Frontend { .. } | Actor::App { .. })
 }
 
@@ -396,7 +396,7 @@ impl Mux {
     /// lazy start is on and no client shows the pane's workspace. The
     /// create decides again ([`Self::lazy_create_allowed`]); a tab this
     /// skips that then starts at once only loses the head start.
-    pub(crate) fn lazy_tab_skips_prelaunch(&self, pane: Option<PaneId>) -> bool {
+    pub fn lazy_tab_skips_prelaunch(&self, pane: Option<PaneId>) -> bool {
         if !self.lazy_start() {
             return false;
         }
@@ -538,7 +538,7 @@ impl Mux {
     /// Park the never-started tab at `slot`, when it is one whose park is
     /// pending.
     #[cfg(unix)]
-    pub(crate) fn finish_lazy_created_at(&self, slot: SurfaceId) {
+    pub fn finish_lazy_created_at(&self, slot: SurfaceId) {
         if let Some(runtime) = self.surface(slot) {
             self.finish_lazy_created(&runtime);
         }
@@ -627,7 +627,7 @@ impl Mux {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn finish_lazy_created_at(&self, _slot: SurfaceId) {}
+    pub fn finish_lazy_created_at(&self, _slot: SurfaceId) {}
 }
 
 #[cfg(test)]

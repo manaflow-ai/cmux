@@ -9,11 +9,11 @@ impl Mux {
         self.launch_snapshot_path.lock().unwrap().clone()
     }
 
-    pub(crate) fn set_launch_snapshot_path(&self, path: Option<std::path::PathBuf>) {
+    pub fn set_launch_snapshot_path(&self, path: Option<std::path::PathBuf>) {
         *self.launch_snapshot_path.lock().unwrap() = path;
     }
 
-    pub(crate) fn set_launch_snapshot_flush(
+    pub fn set_launch_snapshot_flush(
         &self,
         flush: Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>,
     ) {
@@ -23,7 +23,7 @@ impl Mux {
     /// Writes the launch snapshot now (`flush-launch-snapshot`) and waits up
     /// to `wait` for it: true once the file holds the current state, false
     /// without a writer (no durable registry) or when it did not land in time.
-    pub(crate) fn flush_launch_snapshot(&self, wait: Duration) -> bool {
+    pub fn flush_launch_snapshot(&self, wait: Duration) -> bool {
         let flush =
             self.launch_snapshot_flush.lock().unwrap_or_else(PoisonError::into_inner).clone();
         flush.is_some_and(|flush| flush.flush(wait))
@@ -31,7 +31,7 @@ impl Mux {
 
     /// `client` wrote a native frontend projection: its close writes the
     /// launch snapshot at once (`LaunchSnapshotFlush::client_left`).
-    pub(crate) fn launch_snapshot_projection_writer(&self, client: u64) {
+    pub fn launch_snapshot_projection_writer(&self, client: u64) {
         let flush =
             self.launch_snapshot_flush.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(flush) = flush {
@@ -40,7 +40,7 @@ impl Mux {
     }
 
     /// A control connection closed (`disconnect_client`).
-    pub(crate) fn launch_snapshot_client_left(&self, client: u64) {
+    pub fn launch_snapshot_client_left(&self, client: u64) {
         let flush =
             self.launch_snapshot_flush.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(flush) = flush {
@@ -49,22 +49,22 @@ impl Mux {
     }
 
     /// Events that can change the launch snapshot.
-    pub(crate) fn subscribe_launch_snapshot(&self) -> MuxEventReceiver {
+    pub fn subscribe_launch_snapshot(&self) -> MuxEventReceiver {
         self.subscribers.subscribe_launch_snapshot()
     }
 
     /// Local conversation changes (the host replica's Chief stream).
-    pub(crate) fn subscribe_conversations(&self) -> MuxEventReceiver {
+    pub fn subscribe_conversations(&self) -> MuxEventReceiver {
         self.subscribers.subscribe_conversations()
     }
 
     /// A receiver of the events `accepts` takes (`MuxEventBroadcaster::subscribe_matching`).
-    pub(crate) fn subscribe_matching(&self, accepts: fn(&MuxEvent) -> bool) -> MuxEventReceiver {
+    pub fn subscribe_matching(&self, accepts: fn(&MuxEvent) -> bool) -> MuxEventReceiver {
         self.subscribers.subscribe_matching(accepts)
     }
 
     /// A receiver of the events a stateful `accepts` takes (`MuxEventBroadcaster::subscribe_where`).
-    pub(crate) fn subscribe_where(
+    pub fn subscribe_where(
         &self,
         accepts: impl Fn(&MuxEvent) -> bool + Send + 'static,
     ) -> MuxEventReceiver {

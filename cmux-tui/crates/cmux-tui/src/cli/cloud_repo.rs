@@ -188,7 +188,7 @@ fn exchange(
 ) -> Result<Value, Attempt<CallFailure>> {
     let fail = |kind, code, message| CallFailure::local(kind, code, message);
     let stream =
-        cmux_tui_core::server::connect_session_socket(socket, derived).map_err(|error| {
+        cmux_tui_core_server::connect_session_socket(socket, derived).map_err(|error| {
             // Nothing was sent: a daemon still starting is waited for.
             Attempt::Retry(fail(
                 FailureKind::NotRun,

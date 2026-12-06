@@ -87,7 +87,7 @@ fn a_state_root_with_a_closed_session(session: &str) -> (tempfile::TempDir, Path
     let folder = tempfile::tempdir_in("/tmp").unwrap();
     let runtime = the_runtime_folder(folder.path());
     let socket =
-        cmux_tui_core::server::try_default_socket_path_in_base_scoped(session, &runtime, None)
+        cmux_tui_core_server::try_default_socket_path_in_base_scoped(session, &runtime, None)
             .unwrap();
     assert!(
         socket.starts_with(&runtime),

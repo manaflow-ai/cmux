@@ -29,7 +29,7 @@ impl std::error::Error for ConversationSearchRejected {}
 
 /// conversation-search-v1 shipped an FTS5 index kept by triggers; the shared
 /// read model needs no index, so its tables and triggers go.
-pub(crate) fn drop_search_index(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn drop_search_index(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "DROP TRIGGER IF EXISTS message_search_insert;
          DROP TRIGGER IF EXISTS message_search_update;
@@ -40,7 +40,7 @@ pub(crate) fn drop_search_index(transaction: &Transaction<'_>) -> anyhow::Result
 }
 
 /// The hits of `actor`'s search over every stored conversation.
-pub(crate) fn search(
+pub fn search(
     connection: &mut Connection,
     actor: &str,
     input: &SearchInput,

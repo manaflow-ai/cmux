@@ -371,7 +371,7 @@ fn daemon_resolves(global: &super::GlobalArgs, target: &Target) -> Result<Option
     let Ok((socket, derived)) = super::wire::resolve_socket_with_origin(global) else {
         return Ok(None);
     };
-    let Ok(stream) = cmux_tui_core::server::connect_session_socket(&socket, derived) else {
+    let Ok(stream) = cmux_tui_core_server::connect_session_socket(&socket, derived) else {
         return Ok(None);
     };
     let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));

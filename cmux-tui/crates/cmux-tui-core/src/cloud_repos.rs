@@ -3,13 +3,14 @@
 
 mod engine;
 pub mod local;
-mod runtime;
+#[doc(hidden)]
+pub mod runtime;
 mod store;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use engine::{Backend, Catalog, Failure, Repo, add, list, normalize};
-pub(crate) use runtime::handle;
+pub use engine::{Backend, Catalog, Failure, Repo, add, list, normalize};
+pub use runtime::handle;
 
 pub const OPERATIONS: &[&str] = &[
     "cloud.repo.list",

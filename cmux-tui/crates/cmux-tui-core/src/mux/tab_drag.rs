@@ -100,7 +100,7 @@ impl TabDropEdge {
     }
 
     /// Split direction, and whether the new pane goes before the target.
-    pub(crate) fn split(self) -> (SplitDir, bool) {
+    pub fn split(self) -> (SplitDir, bool) {
         match self {
             Self::Left => (SplitDir::Right, true),
             Self::Right => (SplitDir::Right, false),
@@ -241,21 +241,21 @@ pub struct TabDragOutcome {
     pub undoable: bool,
 }
 
-pub(crate) struct TabDragIds {
-    pub(crate) pane: PaneId,
-    pub(crate) pane_public: PanePublicId,
-    pub(crate) split: SplitId,
-    pub(crate) base_column: SplitId,
+pub struct TabDragIds {
+    pub pane: PaneId,
+    pub pane_public: PanePublicId,
+    pub split: SplitId,
+    pub base_column: SplitId,
 }
 
 impl TabDragIds {
-    pub(crate) fn reserve(mux: &Mux) -> anyhow::Result<Self> {
+    pub fn reserve(mux: &Mux) -> anyhow::Result<Self> {
         Self::reserve_keyed(mux, None)
     }
 
     /// [`Self::reserve`] with the new pane's caller-minted public id
     /// (`tab-column-client-pane-v1`), checked unused when the drag commits.
-    pub(crate) fn reserve_keyed(
+    pub fn reserve_keyed(
         mux: &Mux,
         pane_public: Option<PanePublicId>,
     ) -> anyhow::Result<Self> {
@@ -553,7 +553,7 @@ impl Mux {
     /// between is in it. The presentation lock is held through the emit (state
     /// first, as commits take them), so a commit's reload waits until this
     /// delta is out and its `tree-changed` comes after it.
-    pub(crate) fn emit_tab_changed_for_transaction(
+    pub fn emit_tab_changed_for_transaction(
         &self,
         surface: SurfaceId,
         transaction: Option<Arc<str>>,
@@ -580,7 +580,7 @@ impl Mux {
 
 /// A terminal moved to another workspace: its durable host placement names
 /// the new workspace, as `move-tab` does.
-pub(crate) fn retarget_terminal_workspace(
+pub fn retarget_terminal_workspace(
     patch: &mut ResourcePatch,
     terminal: &TerminalPublicId,
     workspace_key: &str,
@@ -647,7 +647,7 @@ fn screen_location(state: &State, screen: ScreenId) -> Option<(usize, usize)> {
 }
 
 /// Apply one drag to `state` (a clone of the live state).
-pub(crate) fn apply_tab_drag(
+pub fn apply_tab_drag(
     mux: &Mux,
     state: &mut State,
     surface: SurfaceId,

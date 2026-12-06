@@ -40,40 +40,40 @@ use super::*;
 
 /// Free PTYs under which the owner starts parking idle shells. Also leaves
 /// room for ssh, tmux and other programs on the machine.
-pub(crate) const PTY_RESERVE: usize = 64;
+pub const PTY_RESERVE: usize = 64;
 /// Free PTYs a reclaim pass aims for once it runs (hysteresis, so one pass
 /// covers many launches).
-pub(crate) const PTY_REFILL: usize = 128;
+pub const PTY_REFILL: usize = 128;
 /// The shortest time a shell must sit at its prompt to be parked.
-pub(crate) const RECLAIM_MIN_IDLE: Duration = Duration::from_secs(30 * 60);
+pub const RECLAIM_MIN_IDLE: Duration = Duration::from_secs(30 * 60);
 /// Free PTYs under which the machine counts as at its limit (module docs).
-pub(crate) const PTY_FLOOR: usize = 16;
+pub const PTY_FLOOR: usize = 16;
 /// The shortest time at its prompt a shell needs to be parked at the limit, when too few have
 /// sat there for [`RECLAIM_MIN_IDLE`]: the alternative is a refused new terminal.
-pub(crate) const RECLAIM_MIN_IDLE_AT_LIMIT: Duration = Duration::from_secs(60);
+pub const RECLAIM_MIN_IDLE_AT_LIMIT: Duration = Duration::from_secs(60);
 /// The most often the headroom is read when nothing failed.
-pub(crate) const RECLAIM_CHECK_EVERY: Duration = Duration::from_secs(2);
+pub const RECLAIM_CHECK_EVERY: Duration = Duration::from_secs(2);
 
 /// One terminal as a reclaim pass, `park-tabs` and the freeing timer see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ReclaimCandidate {
+pub struct ReclaimCandidate {
     /// The tab surfaces that show it.
-    pub(crate) surfaces: Vec<SurfaceId>,
+    pub surfaces: Vec<SurfaceId>,
     /// Its stable host id.
-    pub(crate) host: String,
+    pub host: String,
     /// Its PTY child (the shell, or login(1) that started it).
-    pub(crate) pid: Option<u32>,
+    pub pid: Option<u32>,
     /// Newest attach epoch over its views (`ClientRegistry::attach_observation`).
-    pub(crate) attach_epoch: u64,
+    pub attach_epoch: u64,
     /// When it last printed anything (Unix ms); `None`: never.
-    pub(crate) last_output_ms: Option<u64>,
+    pub last_output_ms: Option<u64>,
     /// What the park rules judge; `children` stays unknown until [`read_children`].
-    pub(crate) facts: ParkFacts,
+    pub facts: ParkFacts,
 }
 
 /// Reads the shell's child processes of each candidate a client does not watch and nothing
 /// keeps (the others are refused before their children matter).
-pub(crate) fn read_children(candidates: &mut [ReclaimCandidate]) {
+pub fn read_children(candidates: &mut [ReclaimCandidate]) {
     for candidate in candidates.iter_mut() {
         if candidate.facts.attached
             || candidate.facts.kept
@@ -89,7 +89,7 @@ pub(crate) fn read_children(candidates: &mut [ReclaimCandidate]) {
 /// The tab surfaces to park so `want` PTYs come free: oldest prompt first,
 /// only terminals that pass every rule in the module docs. `at_limit`: shells
 /// idle for [`RECLAIM_MIN_IDLE_AT_LIMIT`] fill what the longer floor leaves.
-pub(crate) fn pick_reclaim(
+pub fn pick_reclaim(
     candidates: &[ReclaimCandidate],
     now_ms: u64,
     want: usize,
@@ -117,7 +117,7 @@ pub(crate) fn pick_reclaim(
 /// Of `surfaces`, what `park-tabs` may park under `rules`, and each surface whose terminal
 /// stays with the reason. A surface no candidate shows is passed on as given;
 /// `park_terminal_tabs` skips it when it shows no live terminal.
-pub(crate) fn split_parkable(
+pub fn split_parkable(
     candidates: &[ReclaimCandidate],
     surfaces: &[SurfaceId],
     rules: ParkRules,
@@ -140,7 +140,7 @@ pub(crate) fn split_parkable(
 
 /// How many PTYs to free given `used` of `max`: none while at least
 /// [`PTY_RESERVE`] are free, else enough to reach [`PTY_REFILL`] free.
-pub(crate) fn reclaim_need(used: usize, max: usize) -> usize {
+pub fn reclaim_need(used: usize, max: usize) -> usize {
     let free = max.saturating_sub(used);
     if free >= PTY_RESERVE { 0 } else { PTY_REFILL.min(max).saturating_sub(free) }
 }
@@ -154,7 +154,7 @@ thread_local! {
 
 /// Sets the PTY usage a reclaim pass on this thread reads; `None` reads the machine again.
 #[cfg(test)]
-pub(crate) fn set_pty_usage_for_test(usage: Option<(usize, usize)>) {
+pub fn set_pty_usage_for_test(usage: Option<(usize, usize)>) {
     PTY_USAGE_FOR_TEST.with(|cell| cell.set(usage));
 }
 
@@ -169,7 +169,7 @@ fn current_pty_usage() -> Option<(usize, usize)> {
 
 /// PTYs in use on this machine and its limit; `None` where it cannot be read.
 #[cfg(target_os = "macos")]
-pub(crate) fn pty_usage() -> Option<(usize, usize)> {
+pub fn pty_usage() -> Option<(usize, usize)> {
     let mut max: libc::c_int = 0;
     let mut size = size_of::<libc::c_int>();
     // SAFETY: the out buffer is a c_int and `size` is its size; the name is NUL-terminated.
@@ -197,7 +197,7 @@ pub(crate) fn pty_usage() -> Option<(usize, usize)> {
 
 /// PTYs in use on this machine and its limit; `None` where it cannot be read.
 #[cfg(target_os = "linux")]
-pub(crate) fn pty_usage() -> Option<(usize, usize)> {
+pub fn pty_usage() -> Option<(usize, usize)> {
     let read = |name: &str| -> Option<usize> {
         std::fs::read_to_string(format!("/proc/sys/kernel/pty/{name}")).ok()?.trim().parse().ok()
     };
@@ -206,7 +206,7 @@ pub(crate) fn pty_usage() -> Option<(usize, usize)> {
 
 /// PTYs in use on this machine and its limit; `None` where it cannot be read.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn pty_usage() -> Option<(usize, usize)> {
+pub fn pty_usage() -> Option<(usize, usize)> {
     None
 }
 
@@ -218,7 +218,7 @@ fn is_pty_node(name: &str) -> bool {
 }
 
 /// Whether `error` is a terminal launch that found no free PTY.
-pub(crate) fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
+pub fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
     use crate::terminal_host_protocol::{HostLaunchFailure, HostLaunchFailureKind};
     error.chain().any(|cause| {
         cause
@@ -233,13 +233,13 @@ pub(crate) fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
 /// When the reaper thread last read the headroom, and whether a launch
 /// failed for lack of PTYs since (then the next pass reads it at once).
 #[derive(Debug, Default)]
-pub(crate) struct ReclaimClock {
+pub struct ReclaimClock {
     last_check: Option<Instant>,
 }
 
 impl ReclaimClock {
     /// Whether a pass is due at `now`.
-    pub(crate) fn due(&mut self, now: Instant, forced: bool) -> bool {
+    pub fn due(&mut self, now: Instant, forced: bool) -> bool {
         let due = forced
             || self.last_check.is_none_or(|last| now.duration_since(last) >= RECLAIM_CHECK_EVERY);
         if due {
@@ -252,21 +252,21 @@ impl ReclaimClock {
 impl Mux {
     /// Notes a launch that failed for lack of PTYs: the next reaper pass
     /// reads the headroom at once.
-    pub(crate) fn note_pty_exhausted(&self) {
+    pub fn note_pty_exhausted(&self) {
         self.pty_reclaim_forced.store(true, Ordering::Release);
         self.wake_terminal_reaper();
     }
 
     /// One reclaim pass (module docs). Returns the tab surfaces parked.
     #[cfg(test)]
-    pub(crate) fn reclaim_ptys_if_low(&self, clock: &mut ReclaimClock) -> Vec<SurfaceId> {
+    pub fn reclaim_ptys_if_low(&self, clock: &mut ReclaimClock) -> Vec<SurfaceId> {
         self.reclaim_ptys_if_low_leaving(clock, &HashSet::new())
     }
 
     /// [`Self::reclaim_ptys_if_low`], never ending a closed tab's terminal in `held`: the
     /// terminals a new owner holds until the app attaches to them again (terminal_reap.rs,
     /// "Cold adoption"), which look detached until it does.
-    pub(crate) fn reclaim_ptys_if_low_leaving(
+    pub fn reclaim_ptys_if_low_leaving(
         &self,
         clock: &mut ReclaimClock,
         held: &HashSet<String>,
@@ -361,7 +361,7 @@ impl Mux {
     /// kept, or one that runs anything keeps running. Returns the surfaces parked and each
     /// surface whose terminal stays, with the reason.
     #[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
-    pub(crate) fn park_idle_terminal_tabs(
+    pub fn park_idle_terminal_tabs(
         &self,
         surfaces: &[SurfaceId],
         rules: ParkRules,
@@ -379,7 +379,7 @@ impl Mux {
     /// Every running terminal of this owner with the facts the park rules judge, its shell's
     /// children not yet read ([`read_children`]). `only`: just the terminals one of these tab
     /// surfaces shows.
-    pub(crate) fn reclaim_candidates(
+    pub fn reclaim_candidates(
         &self,
         only: Option<&HashSet<SurfaceId>>,
     ) -> Vec<ReclaimCandidate> {

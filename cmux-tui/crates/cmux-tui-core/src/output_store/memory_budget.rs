@@ -41,10 +41,10 @@ use crate::Mux;
 use crate::resource::TerminalPublicId;
 
 /// `cmux-next.json` key: total scrollback RAM across terminals in bytes.
-pub(crate) const MEMORY_TOTAL_SETTING: &str = "terminal.scrollback.maxTotalMemoryBytes";
+pub const MEMORY_TOTAL_SETTING: &str = "terminal.scrollback.maxTotalMemoryBytes";
 /// Process override of the budget (tests). Bytes.
 pub(super) const MEMORY_TOTAL_ENV: &str = "CMUX_TUI_TERMINAL_SCROLLBACK_MEMORY_BYTES";
-pub(crate) const DEFAULT_MEMORY_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_MEMORY_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MIN_MEMORY_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
 /// The least scrollback a shrunk terminal keeps.
 const MIN_TERMINAL_SCROLLBACK_BYTES: usize = 1024 * 1024;

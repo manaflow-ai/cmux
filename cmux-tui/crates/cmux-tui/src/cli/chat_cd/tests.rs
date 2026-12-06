@@ -193,15 +193,15 @@ fn the_machines_add_repository_reaches_its_own_daemon_not_session_main() {
     );
     let (socket, _) =
         crate::cli::wire::resolve_socket_with_env(&global, |_| None).expect("a socket");
-    assert_eq!(socket, cmux_tui_core::server::try_default_socket_path("cloud").expect("cloud"));
-    assert_ne!(socket, cmux_tui_core::server::try_default_socket_path("main").expect("main"));
+    assert_eq!(socket, cmux_tui_core_server::try_default_socket_path("cloud").expect("cloud"));
+    assert_ne!(socket, cmux_tui_core_server::try_default_socket_path("main").expect("main"));
 
     // An agent's own `CMUX_TUI_SOCKET` on the machine does not pull it elsewhere either.
     let (socket, _) = crate::cli::wire::resolve_socket_with_env(&global, |name| {
         (name == "CMUX_TUI_SOCKET").then(|| "/tmp/elsewhere.sock".into())
     })
     .expect("a socket");
-    assert_eq!(socket, cmux_tui_core::server::try_default_socket_path("cloud").expect("cloud"));
+    assert_eq!(socket, cmux_tui_core_server::try_default_socket_path("cloud").expect("cloud"));
     assert_eq!(guest_repo_add("s-1", "acme/api", None).len(), 9);
 }
 

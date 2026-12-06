@@ -340,7 +340,7 @@ pub(crate) fn app_daemon_socket(identity: &AppIdentity) -> Option<PathBuf> {
     let session = identity.daemon_session()?;
     let base = darwin_user_temp_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
     let scope = app_runtime_scope();
-    cmux_tui_core::server::try_default_socket_path_in_base_scoped(&session, &base, scope.as_deref())
+    cmux_tui_core_server::try_default_socket_path_in_base_scoped(&session, &base, scope.as_deref())
         .ok()
 }
 

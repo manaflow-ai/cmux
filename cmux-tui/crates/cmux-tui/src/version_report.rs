@@ -105,7 +105,7 @@ pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) ->
         "build_commit": facts.build_commit,
         "ghostty_commit": facts.ghostty_commit,
         "app_commit": app_commit,
-        "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
+        "protocol": cmux_tui_core_server::PROTOCOL_VERSION,
         "remote_protocol": facts.remote_protocol,
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,

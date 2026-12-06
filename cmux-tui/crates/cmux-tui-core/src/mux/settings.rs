@@ -32,7 +32,7 @@ pub const SETTINGS_EDIT_CAPABILITY: &str = "settings-edit-v2";
 pub const SETTINGS_HISTORY_CAPABILITY: &str = "settings-history-v1";
 
 #[derive(Default)]
-pub(crate) struct SettingsSlot {
+pub struct SettingsSlot {
     owner: OnceLock<SettingsOwner>,
     // Hook folds may already hold the lifecycle fence. Read this small snapshot
     // independently of the store, which takes daemon locks when applying edits.
@@ -42,7 +42,7 @@ pub(crate) struct SettingsSlot {
     agents_read_only: AtomicBool,
 }
 
-pub(crate) struct SettingsOwner {
+pub struct SettingsOwner {
     store: Arc<Mutex<ConfigStore>>,
     _watcher: Option<Watcher>,
 }
@@ -77,7 +77,7 @@ impl Mux {
 
     /// Whether `agents.appControl` is `read` (server/agent_app_control.rs).
     /// False until the settings owner has read the file.
-    pub(crate) fn agents_read_only(&self) -> bool {
+    pub fn agents_read_only(&self) -> bool {
         self.settings.agents_read_only.load(Ordering::Relaxed)
     }
 
@@ -136,7 +136,7 @@ impl Mux {
 
     /// Runs `op` on the owner and emits every change it produced, including
     /// a hand edit the write-time refresh found when the op was refused.
-    pub(crate) fn settings_apply(self: &Arc<Self>, op: Op) -> Result<Outcome, Refusal> {
+    pub fn settings_apply(self: &Arc<Self>, op: Op) -> Result<Outcome, Refusal> {
         let mut store = self.settings_store().lock().unwrap_or_else(|poison| poison.into_inner());
         let applied = store.apply(op);
         let host_policy = host_policy_after(&store, &applied.changes);
@@ -154,30 +154,30 @@ impl Mux {
     }
 
     /// The effective settings (every layer merged), as JSON.
-    pub(crate) fn settings_effective_root(self: &Arc<Self>) -> serde_json::Value {
+    pub fn settings_effective_root(self: &Arc<Self>) -> serde_json::Value {
         self.with_settings(|state| state.effective().root.clone())
     }
 
     /// Reads the owner's state.
-    pub(crate) fn with_settings<T>(self: &Arc<Self>, read: impl FnOnce(&State) -> T) -> T {
+    pub fn with_settings<T>(self: &Arc<Self>, read: impl FnOnce(&State) -> T) -> T {
         let store = self.settings_store().lock().unwrap_or_else(|poison| poison.into_inner());
         read(store.state())
     }
 
     /// The owner's settings file path when it is not `file` (`settings.edit`'s
     /// `file`, `ConfigStore::serves`), else None.
-    pub(crate) fn settings_file_mismatch(self: &Arc<Self>, file: &Path) -> Option<PathBuf> {
+    pub fn settings_file_mismatch(self: &Arc<Self>, file: &Path) -> Option<PathBuf> {
         let store = self.settings_store().lock().unwrap_or_else(|poison| poison.into_inner());
         (!store.serves(file)).then(|| store.config_path().to_path_buf())
     }
 
     /// The settings history (`settings.history`), newest first.
-    pub(crate) fn settings_history(self: &Arc<Self>) -> Vec<cmux_config::HistoryEntry> {
+    pub fn settings_history(self: &Arc<Self>) -> Vec<cmux_config::HistoryEntry> {
         self.settings_store().lock().unwrap_or_else(|poison| poison.into_inner()).history()
     }
 
     /// The `settings.snapshot` answer, with the owner's settings file path.
-    pub(crate) fn settings_snapshot(self: &Arc<Self>) -> serde_json::Value {
+    pub fn settings_snapshot(self: &Arc<Self>) -> serde_json::Value {
         self.settings_store().lock().unwrap_or_else(|poison| poison.into_inner()).snapshot_json()
     }
 }
@@ -238,7 +238,7 @@ fn freeing_settings(state: &State) -> super::idle_freeing::FreeingSettings {
 
 /// The app setting that lets agents in cmux change the app (`change`, the
 /// default) or only read it (`read`).
-pub(crate) const AGENTS_APP_CONTROL_SETTING: &str = "agents.appControl";
+pub const AGENTS_APP_CONTROL_SETTING: &str = "agents.appControl";
 
 fn agents_read_only(state: &State) -> bool {
     state

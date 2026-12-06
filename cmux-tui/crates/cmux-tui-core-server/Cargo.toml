@@ -1,0 +1,170 @@
+[package]
+name = "cmux-tui-core-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Control protocol server for cmux-tui-core: Unix JSON-lines, WebSocket, client registry, and command dispatch"
+
+[lints]
+workspace = true
+
+[features]
+# In-place hot-patching under `dx serve --hot-patch` (cmux-tui-core src/hotpatch.rs). Debug
+# builds only; no shipped build enables it.
+hotpatch = ["cmux-tui-core/hotpatch"]
+# Compile the `identify` reply (cmux-tui's src/bin/cmux-tui/identify.rs) into this crate,
+# for processes whose entry point is not the cmux-tui binary, which installs it:
+# tests, the Windows cmux_tui.dll, the hot-patch binary (server/identify_reply.rs).
+bundled-identify = []
+# Test seams synchronized with `cmux-tui-core/test-support`; never enabled in shipped builds.
+test-support = ["cmux-tui-core/test-support"]
+
+[dependencies]
+cmux-tui-core.workspace = true
+cmux-agent-cli-render = { path = "../cmux-agent-cli-render" }
+cmux-agent-customize.workspace = true
+cmux-agent-pane-policy.workspace = true
+cmux-api-compat.workspace = true
+cmux-app-host.workspace = true
+cmux-app-manifest.workspace = true
+cmux-bookmarks-core = { workspace = true, features = ["url"] }
+cmux-bookmarks-ops.workspace = true
+cmux-browser-grants.workspace = true
+cmux-browser-import.workspace = true
+cmux-build-space.workspace = true
+cmux-classic-import.workspace = true
+cmux-cloud-machine.workspace = true
+cmux-computer-use.workspace = true
+cmux-conductor-import.workspace = true
+cmux-config.workspace = true
+cmux-conversation.workspace = true
+cmux-device-kind.workspace = true
+cmux-egress.workspace = true
+cmux-feed-core.workspace = true
+cmux-file-lock.workspace = true
+cmux-flow-trace.workspace = true
+cmux-focus-core.workspace = true
+cmux-git.workspace = true
+cmux-history.workspace = true
+cmux-holder.workspace = true
+cmux-interactivity.workspace = true
+cmux-json.workspace = true
+cmux-kitty-media.workspace = true
+cmux-layout-reducer.workspace = true
+cmux-link.workspace = true
+cmux-local-auth.workspace = true
+cmux-local-url.workspace = true
+cmux-palette-ranker.workspace = true
+cmux-panic-log.workspace = true
+cmux-presence.workspace = true
+cmux-process.workspace = true
+cmux-pty.workspace = true
+cmux-remote-protocol.workspace = true
+cmux-scope.workspace = true
+cmux-signed-bundle.workspace = true
+cmux-signed-envelope.workspace = true
+cmux-supervise-core.workspace = true
+cmux-tag-cache.workspace = true
+cmux-tasks.workspace = true
+cmux-tasks-core.workspace = true
+cmux-terminal-find.workspace = true
+cmux-terminal-host-protocol.workspace = true
+cmux-terminal-iface.workspace = true
+cmux-terminal-sizing.workspace = true
+cmux-theme-tokens.workspace = true
+cmux-transport-rewrite.workspace = true
+cmux-tui-cdp.workspace = true
+cmux-tui-cloud-conversations.workspace = true
+cmux-tui-image-paste.workspace = true
+cmux-tui-platform.workspace = true
+cmux-tui-remote-access.workspace = true
+cmux-tui-util.workspace = true
+cmux-unix-socket.workspace = true
+cmux-url-input.workspace = true
+cmux-usage-patterns.workspace = true
+ghostty-vt.workspace = true
+
+anyhow.workspace = true
+arc-swap.workspace = true
+base64.workspace = true
+fancy-regex.workspace = true
+flate2.workspace = true
+fs4.workspace = true
+getrandom.workspace = true
+jsonschema.workspace = true
+libc.workspace = true
+memchr.workspace = true
+notify.workspace = true
+parking_lot = { workspace = true, features = ["arc_lock"] }
+quick-xml.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
+sha2.workspace = true
+toml.workspace = true
+tungstenite.workspace = true
+url.workspace = true
+uuid.workspace = true
+wait-timeout.workspace = true
+zeroize.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+cmux-tui-core = { workspace = true, features = ["test-support"] }
+cmux-tui-core-server = { path = ".", features = ["bundled-identify", "test-support"] }
+cmux-egress = { workspace = true, features = ["capture"] }
+cmux-output-paint.workspace = true
+cmux-tui-cloud-conversations = { workspace = true, features = ["test-support"] }
+cmux-tui-platform = { workspace = true, features = ["test-support"] }
+cmux-tui-remote-access = { workspace = true, features = ["test-support"] }
+cmux-tui-util = { workspace = true, features = ["test-support"] }
+cmux-unix-socket = { workspace = true, features = ["test-support"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+ring.workspace = true
+cmux-computer-use = { workspace = true, features = ["server"] }
+
+[target.'cfg(unix)'.dependencies]
+cmux-git-seed.workspace = true
+cmux-tui-fs-ops.workspace = true
+cmux-live-sync.workspace = true
+cmux-projection.workspace = true
+acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
+acpmux-list-types = { path = "../acpmux-list-types" }
+cmux-cloud-api.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+tokio.workspace = true
+cmux-forum-hosted = { path = "../cmux-forum-hosted", features = ["http"] }
+time.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+tar.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+cmux-sdk = { path = "../../bindings/rust", default-features = false }
+acpmux = { path = "../acpmux", default-features = false, features = ["test-support"] }
+crossbeam-channel.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+cmux-sdk = { path = "../../bindings/rust", default-features = false, features = ["local-socket"] }
+uds_windows.workspace = true
+windows-sys = { workspace = true, features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+] }

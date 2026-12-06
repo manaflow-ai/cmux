@@ -34,7 +34,7 @@ use crate::resource::{ContentPublicId, ResourceError};
 use crate::{State, SurfaceId};
 
 /// `reason_code` in the `operation.failed` details of a rejected operation.
-pub(crate) const LAYOUT_CONSERVATION_VIOLATION: &str = "layout-conservation-violation";
+pub const LAYOUT_CONSERVATION_VIOLATION: &str = "layout-conservation-violation";
 
 /// Resource operations that move tabs and must keep every tab (I1).
 /// Creation and close operations are absent (they change the tab set on
@@ -60,13 +60,13 @@ const TAB_CONSERVING_OPERATIONS: &[&str] = &[
 
 /// Whether `operation` must conserve tabs, so the daemon validates its
 /// result before it commits.
-pub(crate) fn conserves_tabs(operation: &str) -> bool {
+pub fn conserves_tabs(operation: &str) -> bool {
     TAB_CONSERVING_OPERATIONS.contains(&operation)
 }
 
 /// The layout model of `state`. A tab's content is the address of its
 /// runtime (stable while both compared states hold it) and its terminal.
-pub(crate) fn project(state: &State) -> LayoutState {
+pub fn project(state: &State) -> LayoutState {
     LayoutState {
         workspaces: state
             .workspaces
@@ -144,7 +144,7 @@ fn project_column(column: &crate::model::LayoutColumn) -> Column {
 
 /// Run the reducer for `kind` on the model of the live state `before`.
 /// A reducer rejection rejects the operation before the live state changes.
-pub(crate) fn model_result(
+pub fn model_result(
     operation: &str,
     before: &LayoutState,
     kind: &LayoutOpKind,
@@ -159,7 +159,7 @@ pub(crate) fn model_result(
 /// Every reason to reject the change from `before` (the model of the live
 /// state before it) to the live state `after`: introduced invariant
 /// violations, and, when the reducer ran, a placement it does not produce.
-pub(crate) fn transition_problems(
+pub fn transition_problems(
     before: &LayoutState,
     model: Option<&LayoutState>,
     after: &State,
@@ -181,7 +181,7 @@ pub(crate) fn transition_problems(
 
 /// Reject a tab-conserving `operation` whose live result `after` breaks a
 /// layout invariant or differs from the reducer's result `model`.
-pub(crate) fn validate_layout_transition(
+pub fn validate_layout_transition(
     operation: &str,
     before: &LayoutState,
     model: Option<&LayoutState>,
@@ -213,7 +213,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(crate) fn rejections_on_this_thread() -> usize {
+pub fn rejections_on_this_thread() -> usize {
     REJECTIONS.with(std::cell::Cell::get)
 }
 

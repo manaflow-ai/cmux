@@ -4,17 +4,17 @@
 //! runs it in the same tab after the pane's shell is lost
 //! (`mux::terminal_respawn::prefill`).
 
-pub(crate) mod report;
+pub mod report;
 
 use base64::Engine as _;
 
 /// The variable a pane's first process gets its token in.
-pub(crate) const TOKEN_ENV: &str = "OSC7577_TOKEN";
+pub const TOKEN_ENV: &str = "OSC7577_TOKEN";
 /// Bodies kept between two takes; more in one output chunk drop the oldest.
 const MAX_PENDING: usize = 8;
 /// An owner that exited this shortly before its terminal ended still counts
 /// as running (logout, shutdown).
-pub(crate) const EXIT_GRACE_MS: u64 = 2_000;
+pub const EXIT_GRACE_MS: u64 = 2_000;
 /// The longest parent walk from an owner up to the pane's first process.
 const MAX_ANCESTRY: usize = 64;
 
@@ -22,28 +22,28 @@ const MAX_ANCESTRY: usize = 64;
 /// started (OSC 133 `C`) and whether a prompt started (OSC 133 `A`: the
 /// shell has its terminal back).
 #[derive(Debug, Default)]
-pub(crate) struct PendingReports {
-    pub(crate) bodies: Vec<Vec<u8>>,
-    pub(crate) command_started: bool,
-    pub(crate) prompt_started: bool,
+pub struct PendingReports {
+    pub bodies: Vec<Vec<u8>>,
+    pub command_started: bool,
+    pub prompt_started: bool,
     /// A prompt started after a command started, both in this take: the
     /// command ended within it (a resume that ended at once).
-    pub(crate) prompt_after_command: bool,
+    pub prompt_after_command: bool,
     /// The program word of the newest command that started in this take,
     /// read only while the daemon offers agent hooks
     /// (mux/agent_resume_offer.rs); memory only.
-    pub(crate) started_program: Option<String>,
+    pub started_program: Option<String>,
 }
 
 impl PendingReports {
-    pub(crate) fn push(&mut self, body: &[u8]) {
+    pub fn push(&mut self, body: &[u8]) {
         if self.bodies.len() == MAX_PENDING {
             self.bodies.remove(0);
         }
         self.bodies.push(body.to_vec());
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.bodies.is_empty()
             && !self.command_started
             && !self.prompt_started
@@ -53,14 +53,14 @@ impl PendingReports {
 
 /// A new random token: 24 bytes from the system's secure source as 32
 /// characters of `[A-Za-z0-9_-]`. `None` when the source fails.
-pub(crate) fn mint_token() -> Option<String> {
+pub fn mint_token() -> Option<String> {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).ok()?;
     Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
 /// The daemon runs as root: it accepts no report and resumes nothing.
-pub(crate) fn elevated() -> bool {
+pub fn elevated() -> bool {
     #[cfg(unix)]
     {
         // SAFETY: geteuid has no preconditions.
@@ -73,7 +73,7 @@ pub(crate) fn elevated() -> bool {
 }
 
 /// The daemon's own user id.
-pub(crate) fn own_uid() -> Option<u32> {
+pub fn own_uid() -> Option<u32> {
     #[cfg(unix)]
     {
         // SAFETY: getuid has no preconditions.
@@ -86,7 +86,7 @@ pub(crate) fn own_uid() -> Option<u32> {
 }
 
 /// Whether `pid` is `first` or one of its descendants.
-pub(crate) fn descends_from(pid: u32, first: u32) -> bool {
+pub fn descends_from(pid: u32, first: u32) -> bool {
     let mut current = pid;
     for _ in 0..MAX_ANCESTRY {
         if current == first {
@@ -103,7 +103,7 @@ pub(crate) fn descends_from(pid: u32, first: u32) -> bool {
 /// The nearest ancestor of `pid` (its parent, its parent's parent, up to
 /// `first`) that is one of `owners`: the record owner a nested program runs
 /// under (Claude, then `zsh -c`, then `claude -p`).
-pub(crate) fn nearest_ancestor_among(pid: u32, first: u32, owners: &[u32]) -> Option<u32> {
+pub fn nearest_ancestor_among(pid: u32, first: u32, owners: &[u32]) -> Option<u32> {
     let mut current = pid;
     for _ in 0..MAX_ANCESTRY {
         if current == first {
@@ -123,7 +123,7 @@ pub(crate) fn nearest_ancestor_among(pid: u32, first: u32, owners: &[u32]) -> Op
 /// `argv` for a person to read: shell-quoted, with every control, bidi or
 /// zero-width character shown as `\u{XXXX}`, so the line cannot hide or
 /// reorder text.
-pub(crate) fn display_command(argv: &[String]) -> String {
+pub fn display_command(argv: &[String]) -> String {
     let escaped: Vec<String> = argv
         .iter()
         .map(|arg| {
@@ -156,7 +156,7 @@ fn is_invisible_format(c: char) -> bool {
 /// Write the one-time file `__resume-exec` reads for `record`: its argv,
 /// directory and whether the directory came from the report, as JSON, in a
 /// private (0700) directory, the file 0600 and new. Returns its path.
-pub(crate) fn write_exec_file(
+pub fn write_exec_file(
     dir: &std::path::Path,
     record: &crate::workspace_registry::program_resume_store::ProgramResumeRecord,
 ) -> std::io::Result<std::path::PathBuf> {

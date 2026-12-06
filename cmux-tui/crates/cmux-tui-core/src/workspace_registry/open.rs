@@ -1,7 +1,7 @@
 // Extracted from workspace_registry.rs; this module owns open and initialization.
 use super::*;
 
-pub(crate) fn open_registry_database_with_flags(
+pub fn open_registry_database_with_flags(
     path: &Path,
     flags: OpenFlags,
 ) -> anyhow::Result<Connection> {
@@ -14,7 +14,7 @@ pub(crate) fn open_registry_database_with_flags(
     Ok(connection)
 }
 
-pub(crate) fn open_registry_database(path: &Path) -> anyhow::Result<Connection> {
+pub fn open_registry_database(path: &Path) -> anyhow::Result<Connection> {
     open_registry_database_with_flags(path, OpenFlags::default()).map(registry_connection::hooked)
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn open_registry_database(path: &Path) -> anyhow::Result<Connection> 
 /// (passive) checkpoint copies pages back and leaves the old frames in the
 /// file. Never waits for another connection: false when one blocked it, and
 /// the caller tries again later. `busy_timeout` is restored to `restore`.
-pub(crate) fn truncate_wal_after_delete(
+pub fn truncate_wal_after_delete(
     connection: &Connection,
     restore: std::time::Duration,
 ) -> anyhow::Result<bool> {
@@ -44,7 +44,7 @@ pub(crate) fn truncate_wal_after_delete(
     }
 }
 
-pub(crate) fn open_registry_database_read_only(path: &Path) -> anyhow::Result<Connection> {
+pub fn open_registry_database_read_only(path: &Path) -> anyhow::Result<Connection> {
     open_registry_database_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
 
@@ -262,7 +262,7 @@ impl WorkspaceRegistry {
     /// the previous registry is put back under the session locks and `load`
     /// runs once more on it. A full start after a swap is recorded, so the
     /// next start removes the previous file.
-    pub(crate) fn open_with<T>(
+    pub fn open_with<T>(
         root: &Path,
         session_name: &str,
         mut load: impl FnMut(Self) -> anyhow::Result<T>,
@@ -727,9 +727,9 @@ impl WorkspaceRegistry {
             resource_effect_pepper,
             public_fold: None,
             resource_projection_stats: std::sync::Arc::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_patch_failures_remaining: Cell::new(0),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             topology_snapshot_failures_remaining: Cell::new(0),
             session_guard: session_guard.take(),
             lease: lease.take(),
@@ -738,16 +738,16 @@ impl WorkspaceRegistry {
         })
     }
 
-    pub(crate) fn session_journal_database_path(&self) -> Option<PathBuf> {
+    pub fn session_journal_database_path(&self) -> Option<PathBuf> {
         self.database_path.clone()
     }
 
     /// This registry's open steps, once (later calls get none).
-    pub(crate) fn take_open_timings(&mut self) -> crate::startup_timings::StartupTimings {
+    pub fn take_open_timings(&mut self) -> crate::startup_timings::StartupTimings {
         std::mem::take(&mut self.open_timings)
     }
 
-    pub(crate) fn resource_input_receipt_hmac(
+    pub fn resource_input_receipt_hmac(
         &self,
         idempotency_key: &str,
         operation: &str,

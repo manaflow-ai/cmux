@@ -36,7 +36,7 @@ fn daemon_reconnect_plan_follows_the_shutdown_notice() {
 #[test]
 fn daemon_reconnect_notice_reads_the_restart_field() {
     let event = |restart: Option<bool>| {
-        let mut event = serde_json::json!({"event": cmux_tui_core::server::DAEMON_SHUTDOWN_EVENT});
+        let mut event = serde_json::json!({"event": cmux_tui_core_server::DAEMON_SHUTDOWN_EVENT});
         if let Some(restart) = restart {
             event["restart"] = serde_json::json!(restart);
         }

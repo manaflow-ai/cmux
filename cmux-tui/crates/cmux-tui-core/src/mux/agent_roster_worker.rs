@@ -218,11 +218,11 @@ pub(in crate::mux) struct AgentRosterWorker {
     /// projector's lock: the append runs the projector.
     pub(in crate::mux) echo_appends: EchoAppends,
     /// Test seam (`agent_roster_restore::REPLAY_GATE_FOR_TEST`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::mux) replay_gate: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
     /// Test seam: runs once at the replay's reconcile, after its check that
     /// the roster folded every agent record and before its first write.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::mux) reconcile_seam: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The rebuild of a stale roster from the whole journal
     /// (`agent_roster_rebuild.rs`); only the owner takes it, a slice after
@@ -241,12 +241,12 @@ pub(in crate::mux) struct AgentRosterWorker {
     pub(in crate::mux) unmarked_from: std::sync::atomic::AtomicU32,
     /// Test seam: runs once in a direct agent report, after its projection
     /// commit and before its journal echo.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::mux) report_echo_seam: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Test seam: runs once in the owner's deferred reconcile
     /// (`settle_report_echoes`), after it read the roster and before it takes
     /// the hook projector's lock.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::mux) settle_seam: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -404,8 +404,8 @@ impl Mux {
     }
 
     /// The roster state of `terminal_id` now, with no wait for the owner.
-    #[cfg(test)]
-    pub(crate) fn agent_roster_state_now_for_test(&self, terminal_id: &str) -> Option<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn agent_roster_state_now_for_test(&self, terminal_id: &str) -> Option<String> {
         let host = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
         host.roster.entries.get(terminal_id).map(|entry| entry.state.clone())
     }
@@ -413,14 +413,14 @@ impl Mux {
     /// Whether the roster may still show states older than the journal: its start's replay
     /// runs in the background, or the projection reconcile that replay owes has not run yet, or it
     /// is stale (a reducer bump) and waits for its rebuild: a guarded send stays refused then.
-    pub(crate) fn agent_roster_settling(&self) -> bool {
+    pub fn agent_roster_settling(&self) -> bool {
         self.agent_roster_replaying()
             || self.agent_roster_worker.reconcile_pending.load(Ordering::Acquire)
             || self.agent_roster_stale()
     }
 
     /// Whether the start's roster replay is still running in the background.
-    pub(crate) fn agent_roster_replaying(&self) -> bool {
+    pub fn agent_roster_replaying(&self) -> bool {
         self.agent_roster_worker.replaying.load(Ordering::Acquire)
     }
 
@@ -468,15 +468,15 @@ impl Mux {
     /// Waits until the owner finished the roster work recorded before this
     /// call: true when it did, or when no owner runs any more (after a
     /// shutdown nothing is left to wait for).
-    #[cfg(test)]
-    pub(crate) fn settle_agent_roster_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle_agent_roster_for_test(&self) -> bool {
         let control = &self.agent_roster_worker.control;
         control.pass_and_wait(false, Some(Duration::from_secs(60))) || !control.lock().running
     }
 }
 
 // Test-only, in its own module: the crash ratchet counts the parent's
-// `#[cfg(test)]` methods as daemon code.
-#[cfg(test)]
+// `#[cfg(any(test, feature = "test-support"))]` methods as daemon code.
+#[cfg(any(test, feature = "test-support"))]
 #[path = "agent_roster_worker_replay_for_test_tests.rs"]
 mod replay_for_test;

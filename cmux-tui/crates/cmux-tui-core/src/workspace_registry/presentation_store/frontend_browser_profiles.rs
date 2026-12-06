@@ -9,7 +9,7 @@ use super::*;
 
 /// Clears `profile_id` from every frontend browser tab that names it, each
 /// with its `browser.frontend.updated` fact, and returns their browser ids.
-pub(crate) fn clear_frontend_browser_profile(
+pub fn clear_frontend_browser_profile(
     transaction: &Transaction<'_>,
     profile_id: &str,
 ) -> anyhow::Result<Vec<String>> {

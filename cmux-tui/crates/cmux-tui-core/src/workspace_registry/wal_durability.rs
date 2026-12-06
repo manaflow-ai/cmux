@@ -67,7 +67,7 @@ const WAL_FRAME_HEADER_BYTES: u64 = 24;
 
 /// The WAL file size SQLite cuts the file back to when the WAL restarts
 /// (`journal_size_limit`).
-pub(crate) const WAL_SIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+pub const WAL_SIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Commit counters shared with the syncer thread.
 #[derive(Default)]
@@ -92,10 +92,10 @@ struct SyncState {
     /// `write_path.registry_wal_file_high_water_bytes`).
     wal_file_high_water: u64,
     /// Checkpoints the syncer ran for announced commits.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     checkpoints: u64,
     /// Announced commits the syncer has finished with (checkpointed or left in the WAL).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     finished: u64,
 }
 
@@ -127,7 +127,7 @@ thread_local! {
 /// counts. The syncer itself lives as long as the connection: the commit
 /// hook owns it, so closing the connection flushes what is owed and ends the
 /// thread, with no field for the store to keep.
-pub(crate) struct WalDurability {
+pub struct WalDurability {
     shared: Arc<Shared>,
 }
 
@@ -154,7 +154,7 @@ impl Drop for SyncerOwner {
 /// [`WalDurability::attach`] for a store at `database_path`, with the
 /// `CMUX_TUI_DEBUG_SLOW_DURABLE_COMMIT_MS` seam. A later
 /// `PRAGMA wal_autocheckpoint` on the connection would replace its WAL hook.
-pub(crate) fn attach_store(connection: &Connection, database_path: &Path) -> WalDurability {
+pub fn attach_store(connection: &Connection, database_path: &Path) -> WalDurability {
     let delay = super::registry_connection::slow_durable_commit_delay();
     WalDurability::attach(connection, database_path, delay, true)
 }
@@ -168,7 +168,7 @@ impl WalDurability {
     /// share one flush and none of them waits behind a flush of an earlier
     /// one (an F_FULLFSYNC holds the file, so a WAL write that lands during
     /// it waits for it).
-    pub(crate) fn attach(
+    pub fn attach(
         connection: &Connection,
         database_path: &Path,
         slow_flush: Option<Duration>,
@@ -185,7 +185,7 @@ impl WalDurability {
 
     /// [`Self::attach`] whose commits each wait `commit_delay` inside
     /// `COMMIT` (the registry's `CMUX_TUI_TEST_REGISTRY_COMMIT_DELAY_MS` seam).
-    pub(crate) fn attach_with_commit_delay(
+    pub fn attach_with_commit_delay(
         connection: &Connection,
         database_path: &Path,
         slow_flush: Option<Duration>,
@@ -244,8 +244,8 @@ impl WalDurability {
     }
 
     /// Wait until every commit made before this call is on disk.
-    #[cfg(test)]
-    pub(crate) fn wait_durable(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_durable(&self) {
         let mut state = self.shared.state.lock().recover_poison();
         let target = state.committed;
         state.forced = state.forced.max(target);
@@ -258,8 +258,8 @@ impl WalDurability {
     /// Announce every commit made so far, as an answered request does, wait
     /// until the syncer has finished with them, and return the checkpoints
     /// it ran for announced commits since the database opened.
-    #[cfg(test)]
-    pub(crate) fn checkpoints_after_flush(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn checkpoints_after_flush(&self) -> u64 {
         request_flush(&self.shared);
         let mut state = self.shared.state.lock().recover_poison();
         while state.finished < state.requested && !state.stopping {
@@ -270,8 +270,8 @@ impl WalDurability {
 
     /// Commits made and no caller has asked to flush yet: an idle daemon
     /// leaves them in the WAL until a request flushes it.
-    #[cfg(test)]
-    pub(crate) fn unrequested_commits(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unrequested_commits(&self) -> u64 {
         let state = self.shared.state.lock().recover_poison();
         state.committed.saturating_sub(state.requested)
     }
@@ -279,12 +279,12 @@ impl WalDurability {
     /// Flush every commit made so far, soon, on the syncer thread. Callers
     /// ask once their request is answered (the server's reply funnel) or
     /// once a background batch committed (the journal writer).
-    pub(crate) fn request_flush(&self) {
+    pub fn request_flush(&self) {
         request_flush(&self.shared);
     }
 
     /// (committed, synced) commit counts, for `server-stats` `write_path`.
-    pub(crate) fn counts(&self) -> (u64, u64) {
+    pub fn counts(&self) -> (u64, u64) {
         let state = self.shared.state.lock().recover_poison();
         (state.committed, state.synced)
     }
@@ -293,14 +293,14 @@ impl WalDurability {
     /// `write_path.registry_wal_frame_bytes`: the bytes a write puts on the disk (the checkpoint later copies
     /// each page once more into the database). The first commit also counts the frames a previous run left in
     /// the WAL, so a reader takes the difference of two reads.
-    pub(crate) fn wal_frame_bytes(&self) -> u64 {
+    pub fn wal_frame_bytes(&self) -> u64 {
         self.shared.state.lock().recover_poison().wal_frame_bytes
     }
 
     /// (size now, largest size seen since the database opened) of the WAL
     /// file, for `server-stats` `write_path.registry_wal_file_bytes` and
     /// `registry_wal_file_high_water_bytes`. A missing WAL is 0 bytes.
-    pub(crate) fn wal_file_bytes(&self) -> (u64, u64) {
+    pub fn wal_file_bytes(&self) -> (u64, u64) {
         let size = wal_file_len(&self.shared);
         (size, self.shared.state.lock().recover_poison().wal_file_high_water)
     }
@@ -315,7 +315,7 @@ fn wal_file_len(shared: &Shared) -> u64 {
 }
 
 /// Debug seam (`CMUX_TUI_DEBUG_COMMIT_THREADS=1`, off by default): log each registry commit's thread.
-pub(crate) fn log_commit_threads() -> bool {
+pub fn log_commit_threads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var_os("CMUX_TUI_DEBUG_COMMIT_THREADS").is_some_and(|value| value == "1")
@@ -397,7 +397,7 @@ fn run(shared: &Shared) {
             checkpoint_if_large(shared, &mut checkpointer)
         };
         state = shared.state.lock().recover_poison();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             state.finished = state.finished.max(target);
             state.checkpoints += u64::from(synced && !force);
@@ -451,9 +451,9 @@ fn checkpoint_if_large(shared: &Shared, checkpointer: &mut Option<Connection>) -
 
 /// The checkpoint orders its writes with plain fsyncs, as the WAL flush does
 /// (no drive-cache flush while the daemon runs, see [`flush`]).
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const CHECKPOINTER_PRAGMAS: &str = "PRAGMA fullfsync=OFF; PRAGMA checkpoint_fullfsync=OFF;";
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const CHECKPOINTER_PRAGMAS: &str = "PRAGMA fullfsync=OFF;";
 
 /// Sync the WAL now (a caller waits for it: [`WalDurability::wait_durable`]).
@@ -484,7 +484,7 @@ fn sync_wal(shared: &Shared, full: bool) {
 /// fsync where the file system refuses it); fdatasync elsewhere. Unit tests
 /// use a plain fsync, as their registries do (`REGISTRY_FULLFSYNC_PRAGMA`).
 fn drive_sync(file: &File, full: bool) -> std::io::Result<()> {
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
     {
         use std::os::fd::AsRawFd;
         let command = if full { libc::F_FULLFSYNC } else { libc::F_BARRIERFSYNC };

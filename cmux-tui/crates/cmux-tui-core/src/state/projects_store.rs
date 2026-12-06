@@ -14,11 +14,11 @@ pub const CAPABILITY: &str = "project-list-v1";
 /// has neither.
 pub const SOURCES_CAPABILITY: &str = "project-sources-v1";
 /// The resource kind of a project on `session.events`.
-pub(crate) const RESOURCE: &str = "project";
+pub const RESOURCE: &str = "project";
 /// The most projects a list returns at once.
-pub(crate) const MAX_LIST: usize = 500;
+pub const MAX_LIST: usize = 500;
 
-pub(crate) fn create_projects_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_projects_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS projects (
            path TEXT PRIMARY KEY NOT NULL,
@@ -33,7 +33,7 @@ pub(crate) fn create_projects_schema(transaction: &Transaction<'_>) -> anyhow::R
 
 /// Every stored project. A row that no longer parses (a damaged row, or a
 /// newer build's shape this one cannot read) is skipped, not fatal.
-pub(crate) fn load(connection: &Connection) -> anyhow::Result<Projects> {
+pub fn load(connection: &Connection) -> anyhow::Result<Projects> {
     let mut statement = connection.prepare("SELECT path, project_json FROM projects")?;
     let rows =
         statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
@@ -57,7 +57,7 @@ pub(crate) fn load(connection: &Connection) -> anyhow::Result<Projects> {
 }
 
 /// The sources the user turned off, as they are now.
-pub(crate) fn write_disabled(
+pub fn write_disabled(
     transaction: &Transaction<'_>,
     projects: &Projects,
 ) -> anyhow::Result<()> {
@@ -70,7 +70,7 @@ pub(crate) fn write_disabled(
 
 /// Writes `paths` of `projects`: their current rows, or a delete for a path
 /// the reducer removed.
-pub(crate) fn write(
+pub fn write(
     transaction: &Transaction<'_>,
     projects: &Projects,
     paths: &[String],
@@ -94,7 +94,7 @@ pub(crate) fn write(
 
 /// A project as `project.list` and the `state_upsert` value carry it.
 /// Times are decimal strings, as every `*_ms` on the wire (spec `decimal`).
-pub(crate) fn project_value(project: &Project) -> Value {
+pub fn project_value(project: &Project) -> Value {
     let sources: serde_json::Map<String, Value> = project
         .sources
         .iter()
@@ -118,7 +118,7 @@ pub(crate) fn project_value(project: &Project) -> Value {
 
 /// `project.list`: pinned first, then the most recently used; `query`
 /// matches the name or the path, case-insensitively.
-pub(crate) fn list_value(
+pub fn list_value(
     connection: &Connection,
     include_hidden: bool,
     query: Option<&str>,
@@ -149,7 +149,7 @@ pub(crate) fn list_value(
 
 /// The refusals of this daemon: the user's home, and the agent homes no
 /// project lives in (cmux's agent-home, each harness's own config folder).
-pub(crate) fn refusals() -> Refusals {
+pub fn refusals() -> Refusals {
     let home = std::env::var("HOME").unwrap_or_default();
     // The home folder itself is not privacy-protected; resolving it reads nothing inside.
     let home = std::fs::canonicalize(&home)

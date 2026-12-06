@@ -78,7 +78,7 @@ fn window_close_changes(
 }
 
 /// One write of a window record.
-pub(crate) enum WindowRecordChange {
+pub enum WindowRecordChange {
     Put { record: Value },
     Delete,
 }
@@ -145,7 +145,7 @@ impl Mux {
     /// record's own revision (0 = the record must not exist); a mismatch is
     /// `revision.conflict` and writes nothing. A put answers the record's
     /// snapshot; one equal to the stored record writes nothing (module docs).
-    pub(crate) fn state_window_record(
+    pub fn state_window_record(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,

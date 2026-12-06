@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use super::agent_start::agent_home_base;
 
 /// The folder the app empties into the Trash.
-pub(crate) const TRASH_PENDING: &str = ".trash-pending";
+pub const TRASH_PENDING: &str = ".trash-pending";
 
 fn safe_key(key: &str) -> bool {
     (1..=128).contains(&key.len())
@@ -40,7 +40,7 @@ fn is_folder(path: &Path) -> bool {
 }
 
 /// Reopened workspaces: each `(closed key, reopened key)` folder follows.
-pub(crate) fn follow_reopen(placements: &[(String, String)]) {
+pub fn follow_reopen(placements: &[(String, String)]) {
     let Some(base) = base() else { return };
     for (closed, reopened) in placements {
         if !safe_key(closed) || !safe_key(reopened) || closed == reopened {
@@ -66,7 +66,7 @@ pub(crate) fn follow_reopen(placements: &[(String, String)]) {
 /// Deleted closed workspaces: each key's folder goes to `.trash-pending`
 /// for the app to trash. `live` keys (a workspace that uses the folder now)
 /// are kept.
-pub(crate) fn retire(keys: &[String], live: &dyn Fn(&str) -> bool) {
+pub fn retire(keys: &[String], live: &dyn Fn(&str) -> bool) {
     let Some(base) = base() else { return };
     for key in keys {
         if safe_key(key) && !live(key) {
@@ -99,7 +99,7 @@ fn retire_folder(base: &Path, key: &str) {
 }
 
 /// The workspace keys a closed group's `members` keep folders under.
-pub(crate) fn member_keys(members: &[serde_json::Value]) -> Vec<String> {
+pub fn member_keys(members: &[serde_json::Value]) -> Vec<String> {
     members
         .iter()
         .filter(|member| member["kind"] == "workspace")

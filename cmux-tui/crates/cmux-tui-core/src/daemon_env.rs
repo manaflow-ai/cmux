@@ -101,7 +101,7 @@ pub fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 /// daemon-owned key is dropped, so the daemon value (or its absence) stays.
 /// Every other caller key replaces the daemon's entry. Returns the names of
 /// the dropped keys, without their values.
-pub(crate) fn merge_caller_env(
+pub fn merge_caller_env(
     env: &mut Vec<(String, String)>,
     caller: &[(String, String)],
 ) -> Vec<String> {
@@ -120,7 +120,7 @@ pub(crate) fn merge_caller_env(
 
 /// Remove the integration-owned keys from `env` before the daemon integrates
 /// the default shell. Returns the names of the removed keys.
-pub(crate) fn strip_integration_owned(env: &mut Vec<(String, String)>) -> Vec<String> {
+pub fn strip_integration_owned(env: &mut Vec<(String, String)>) -> Vec<String> {
     let mut dropped = Vec::new();
     env.retain(|(key, _)| {
         let owned = INTEGRATION_OWNED_ENV_KEYS.iter().any(|owned| same_env_key(owned, key));
@@ -135,7 +135,7 @@ pub(crate) fn strip_integration_owned(env: &mut Vec<(String, String)>) -> Vec<St
 /// Put `shim_dir` first on the `PATH` in `env`, followed by the other
 /// entries in their order, with no second copy of `shim_dir`. Does nothing
 /// without a shim directory or a `PATH` entry.
-pub(crate) fn keep_shim_first_on_path(env: &mut Vec<(String, String)>, shim_dir: Option<&str>) {
+pub fn keep_shim_first_on_path(env: &mut Vec<(String, String)>, shim_dir: Option<&str>) {
     let Some(shim_dir) = shim_dir.filter(|dir| !dir.is_empty()) else { return };
     let Some(path) =
         env.iter().rev().find(|(key, _)| same_env_key(key, "PATH")).map(|(_, value)| value.clone())
@@ -159,7 +159,7 @@ fn path_with_dir_first(path: &str, dir: &str) -> String {
 /// `CMUX_BUNDLED_CLI_PATH`, over a caller's values. Run it after the caller
 /// env is merged and before [`keep_shim_first_on_path`], so the shim stays
 /// first. Does nothing without a bundled CLI or a `PATH` entry.
-pub(crate) fn keep_bundled_cli_first(env: &mut Vec<(String, String)>, bundled_cli: Option<&str>) {
+pub fn keep_bundled_cli_first(env: &mut Vec<(String, String)>, bundled_cli: Option<&str>) {
     let Some(cli) = bundled_cli.filter(|cli| !cli.is_empty()) else { return };
     let Some(dir) = std::path::Path::new(cli).parent().and_then(|dir| dir.to_str()) else {
         return;
@@ -200,12 +200,12 @@ const PATH_SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 
 /// The warning for a dropped caller key. It names the key only: a caller
 /// value can hold a secret and is never logged.
-pub(crate) fn dropped_key_warning(key: &str) -> String {
+pub fn dropped_key_warning(key: &str) -> String {
     format!("cmux-tui: warning: dropped caller env key {key}: the daemon owns this key")
 }
 
 /// Log a warning line for each dropped key.
-pub(crate) fn warn_dropped(keys: &[String]) {
+pub fn warn_dropped(keys: &[String]) {
     for key in keys {
         eprintln!("{}", dropped_key_warning(key));
     }

@@ -14,7 +14,7 @@ pub(super) use agent_report_echoes::{EchoAppends, ReportEcho, ReportEchoes};
 // A stale roster's background rebuild, on that owner.
 #[path = "agent_roster_rebuild.rs"]
 mod agent_roster_rebuild;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use agent_roster_rebuild::rebuild_faults;
 
 /// How far the roster's cursor may run ahead of its saved snapshot before a
@@ -42,18 +42,18 @@ pub(super) struct AgentRosterFold {
     /// opens, and always for an in-memory registry.
     reader: Option<crate::workspace_registry::SessionJournalReader>,
     /// Pauses the next fold after it reads one journal page (test seam).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     page_hook: Option<(SyncSender<()>, Receiver<()>)>,
     /// Pauses the next fold after it took the requests and read the journal
     /// head, before it reads the roster cursor (test seam).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     head_hook: Option<(SyncSender<()>, Receiver<()>)>,
     /// The thread of each journal read (head or page) and snapshot save of
     /// the roster, by name (test seam: only the roster's owner may do them).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     io_threads: Vec<Option<String>>,
     /// Snapshot saves of the owner's passes (test seam).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     snapshot_saves: usize,
 }
 
@@ -76,7 +76,7 @@ impl AgentRosterFold {
         self.reader.as_ref()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn pause_after_page_for_test(&mut self) {
         if let Some((entered, release)) = self.page_hook.take() {
             // A test that gave up waiting dropped its ends; the fold goes on.
@@ -85,7 +85,7 @@ impl AgentRosterFold {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn pause_after_head_for_test(&mut self) {
         if let Some((entered, release)) = self.head_hook.take() {
             let _ = entered.send(());
@@ -93,7 +93,7 @@ impl AgentRosterFold {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn note_io_for_test(&mut self) {
         self.io_threads.push(std::thread::current().name().map(str::to_owned));
     }
@@ -101,15 +101,15 @@ impl AgentRosterFold {
 
 impl Mux {
     /// Snapshot saves the roster owner's passes made so far.
-    #[cfg(test)]
-    pub(crate) fn agent_roster_snapshot_saves_for_test(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn agent_roster_snapshot_saves_for_test(&self) -> usize {
         self.agent_roster_worker.fold.lock().unwrap_or_else(PoisonError::into_inner).snapshot_saves
     }
 
     /// The next roster fold signals `entered` after it reads one page of
     /// the journal tail and waits for `release` before it goes on.
-    #[cfg(test)]
-    pub(crate) fn pause_agent_roster_fold_after_page_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pause_agent_roster_fold_after_page_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -120,8 +120,8 @@ impl Mux {
 
     /// The next roster fold signals `entered` after it took the requests and
     /// read the journal head, and waits for `release` before it goes on.
-    #[cfg(test)]
-    pub(crate) fn pause_agent_roster_fold_after_head_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pause_agent_roster_fold_after_head_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -132,8 +132,8 @@ impl Mux {
 
     /// The names of the threads that read the journal for the roster or
     /// saved its snapshot since the last call, in order.
-    #[cfg(test)]
-    pub(crate) fn take_agent_roster_io_threads_for_test(&self) -> Vec<Option<String>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_agent_roster_io_threads_for_test(&self) -> Vec<Option<String>> {
         std::mem::take(
             &mut self
                 .agent_roster_worker
@@ -441,7 +441,7 @@ impl Mux {
             let mut slot =
                 self.agent_roster_worker.replay.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(replay) = slot.as_mut() {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     let mut gate = self
                         .agent_roster_worker
@@ -457,14 +457,14 @@ impl Mux {
                         }
                     }
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 fold.note_io_for_test();
                 let reader = fold.reader(&self.journal_kernel);
                 let journal = BackgroundRosterJournal { mux: self, reader };
                 let slice = Instant::now() + agent_roster_restore::BACKGROUND_SLICE;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let injected = rebuild_faults::take_failing_replay_read(&self.session);
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let injected = false;
                 let progress = if injected {
                     Err(anyhow::anyhow!("an injected replay read failure"))
@@ -531,7 +531,7 @@ impl Mux {
         // or before it.
         let mut head = None;
         if pass.head || !pass.retire.is_empty() || reconcile {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fold.note_io_for_test();
             let read = match fold.reader(&self.journal_kernel) {
                 Some(reader) => reader.head(),
@@ -545,14 +545,14 @@ impl Mux {
                 Err(error) => eprintln!("cmux-tui: reading the journal head failed: {error}"),
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fold.pause_after_head_for_test();
         let start = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner).cursor;
         let mut cursor = start;
         let mut deltas = Vec::new();
         let mut changed = false;
         while cursor < target {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fold.note_io_for_test();
             // The read skips every kind the roster does not fold (terminal
             // output, session churn): the roster ignores them.
@@ -570,7 +570,7 @@ impl Mux {
                     break;
                 }
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fold.pause_after_page_for_test();
             let mut host = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
             for record in &records {
@@ -636,9 +636,9 @@ impl Mux {
         // roster, or their entries would come back.
         self.note_agent_roster_rebuild_retirements(retired_terminals);
         if let Some((cursor, snapshot)) = saved {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fold.note_io_for_test();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 fold.snapshot_saves += 1;
             }
@@ -657,7 +657,7 @@ impl Mux {
             }
         }
         let reconciled = reconcile.then(|| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fold.note_io_for_test();
             self.reconcile_after_replay(fold.reader(&self.journal_kernel))
         });
@@ -798,9 +798,9 @@ impl Mux {
         };
         let fences = self.agent_hook_fences.lock().unwrap_or_else(PoisonError::into_inner);
         let kinds = crate::journal_reducers::AgentRoster::folds_kind;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let injected = rebuild_faults::take_failing_reconcile_read(&self.session);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let injected = false;
         let newer = match reader {
             _ if injected => Err(anyhow::anyhow!("an injected reconcile read failure")),
@@ -821,7 +821,7 @@ impl Mux {
                 return ReplayReconcile::Failed;
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(seam) = self
             .agent_roster_worker
             .reconcile_seam
@@ -1137,7 +1137,7 @@ impl Mux {
             causation_id: None,
             correlation_id: None,
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if rebuild_faults::take_failing_report_echo(&self.session) {
             eprintln!("cmux-tui: journaling an agent report for {terminal_id} failed: injected");
             return None;

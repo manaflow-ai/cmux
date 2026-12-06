@@ -10,7 +10,7 @@ impl WorkspaceRegistry {
     /// (LAST-TAB-CLOSES-WORKSPACE). The mux installs the matching runtime projection
     /// only after this method returns successfully.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_terminal_with_resource_patch(
+    pub fn close_terminal_with_resource_patch(
         &mut self,
         mutation: &WorkspaceMutation,
         expected_generation: Option<&str>,

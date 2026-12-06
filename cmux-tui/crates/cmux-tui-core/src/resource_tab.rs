@@ -7,7 +7,7 @@ use crate::workspace_registry::RegistryTab;
 impl RegistryTab {
     /// Keep additions in the extension map accepted by released strict SDKs.
     /// Callers retain their existing topology and index validation boundaries.
-    pub(crate) fn public_value(&self, focused: bool) -> Value {
+    pub fn public_value(&self, focused: bool) -> Value {
         json!({
             "id":self.public_id,
             "pane_id":self.pane_id,

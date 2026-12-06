@@ -14,7 +14,7 @@ use crate::{Surface, SurfaceKind};
 /// Add `kind`, `conversation`, the `browser_*` fields, `url` and
 /// `terminal_host_fallback` (set only for a terminal that will end with the
 /// daemon or the daemon's job although hosts are on) to `tab`.
-pub(crate) fn merge_surface_fields(
+pub fn merge_surface_fields(
     tab: &mut Value,
     surface: Option<&Arc<Surface>>,
     frontend_browser: Option<&FrontendBrowserRecord>,

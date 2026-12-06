@@ -31,7 +31,7 @@ pub(super) use capture::{
 };
 
 /// Daemon-internal `pane.split` intent field carrying [`ReopenChainPlan`].
-pub(crate) const REOPEN_CHAIN_FIELD: &str = "reopen_pane_chain";
+pub const REOPEN_CHAIN_FIELD: &str = "reopen_pane_chain";
 
 /// Absorbs `f32` storage and the client flush tolerance (`0.002`) while
 /// staying far below a keyboard resize step (`0.05`).
@@ -41,19 +41,19 @@ const SUM_TOLERANCE: f64 = 0.05;
 const SHARE_MISMATCH_TOLERANCE: f64 = 0.01;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ChainCell {
-    pub(crate) panes: Vec<String>,
-    pub(crate) share: f64,
+pub struct ChainCell {
+    pub panes: Vec<String>,
+    pub share: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct PaneChain {
-    pub(crate) axis: String,
-    pub(crate) share: f64,
-    pub(crate) index: usize,
-    pub(crate) cells: Vec<ChainCell>,
+pub struct PaneChain {
+    pub axis: String,
+    pub share: f64,
+    pub index: usize,
+    pub cells: Vec<ChainCell>,
     /// Half-open `[start, end)` range in `cells` of the immediate sibling subtree.
-    pub(crate) sibling_range: [usize; 2],
+    pub sibling_range: [usize; 2],
 }
 
 #[derive(Default)]
@@ -62,14 +62,14 @@ pub(super) struct ReopenGestureState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ReopenChainPlan {
-    pub(crate) chain: PaneChain,
-    pub(crate) multi_pane_unmodified: Option<bool>,
+pub struct ReopenChainPlan {
+    pub chain: PaneChain,
+    pub multi_pane_unmodified: Option<bool>,
     #[serde(default)]
-    pub(crate) reopened_panes: HashMap<String, String>,
+    pub reopened_panes: HashMap<String, String>,
 }
 
-pub(crate) struct LiveChain {
+pub struct LiveChain {
     axis: SplitDir,
     cells: Vec<ChainCell>,
     /// True when `top` sits beneath a perpendicular split inside an outer
@@ -84,7 +84,7 @@ enum AfterCell {
 }
 
 impl PaneChain {
-    pub(crate) fn split_dir(&self) -> Option<SplitDir> {
+    pub fn split_dir(&self) -> Option<SplitDir> {
         match self.axis.as_str() {
             "right" => Some(SplitDir::Right),
             "down" => Some(SplitDir::Down),
@@ -92,7 +92,7 @@ impl PaneChain {
         }
     }
 
-    pub(crate) fn from_json(value: &Value) -> Option<Self> {
+    pub fn from_json(value: &Value) -> Option<Self> {
         serde_json::from_value::<Self>(value.clone()).ok()?.validate_and_normalize()
     }
 
@@ -217,14 +217,14 @@ impl ReopenGestureState {
 }
 
 impl ReopenChainPlan {
-    pub(crate) fn from_fields(fields: &serde_json::Map<String, Value>) -> Option<Self> {
+    pub fn from_fields(fields: &serde_json::Map<String, Value>) -> Option<Self> {
         let mut plan: Self =
             serde_json::from_value(fields.get(REOPEN_CHAIN_FIELD)?.clone()).ok()?;
         plan.chain = plan.chain.validate_and_normalize()?;
         Some(plan)
     }
 
-    pub(crate) fn insert_field(&self, fields: &mut serde_json::Map<String, Value>) {
+    pub fn insert_field(&self, fields: &mut serde_json::Map<String, Value>) {
         if let Ok(value) = serde_json::to_value(self) {
             fields.insert(REOPEN_CHAIN_FIELD.to_string(), value);
         }
@@ -418,7 +418,7 @@ impl ReopenChainPlan {
 /// equalization in the same commit, and syncs active viewport column
 /// projections.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_split_in_screen(
+pub fn apply_split_in_screen(
     screen: &mut Screen,
     target: PaneId,
     around: Option<SplitId>,

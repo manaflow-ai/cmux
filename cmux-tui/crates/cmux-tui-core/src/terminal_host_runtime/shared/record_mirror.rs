@@ -48,7 +48,7 @@ fn mirror() -> &'static Mirror {
 }
 
 /// Queue `record` to be written at `path` (replacing an older queued one).
-pub(crate) fn queue(path: &Path, record: TerminalHostRecord) {
+pub fn queue(path: &Path, record: TerminalHostRecord) {
     let mirror = mirror();
     mirror.pending.lock().recover_poison().insert(path.to_path_buf(), record);
     mirror.changed.notify_all();

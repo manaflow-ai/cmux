@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 
 /// A session that has not acted for this long is dropped (its agent went
 /// quiet without ending).
-pub(crate) const FORGET_AFTER_MS: i64 = 15 * 60 * 1000;
+pub const FORGET_AFTER_MS: i64 = 15 * 60 * 1000;
 /// The most sessions kept; the oldest action goes first.
-pub(crate) const LIMIT: usize = 32;
+pub const LIMIT: usize = 32;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
@@ -25,7 +25,7 @@ struct Row {
 
 /// The sessions by key.
 #[derive(Default)]
-pub(crate) struct ActivityTable {
+pub struct ActivityTable {
     rows: HashMap<String, Row>,
 }
 
@@ -48,12 +48,12 @@ fn app(value: Option<&Value>) -> Option<Value> {
 impl ActivityTable {
     /// Takes one `activity` line at `now_ms`; whether what the status shows changed.
     #[cfg(test)]
-    pub(crate) fn take(&mut self, line: &Value, now_ms: i64) -> bool {
+    pub fn take(&mut self, line: &Value, now_ms: i64) -> bool {
         self.take_with(line, now_ms, FORGET_AFTER_MS)
     }
 
     /// Takes one `activity` line at `now_ms`, dropping rows older than `forget_after_ms`.
-    pub(crate) fn take_with(&mut self, line: &Value, now_ms: i64, forget_after_ms: i64) -> bool {
+    pub fn take_with(&mut self, line: &Value, now_ms: i64, forget_after_ms: i64) -> bool {
         let Some(session) =
             line.get("session").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 256)
         else {
@@ -84,7 +84,7 @@ impl ActivityTable {
     }
 
     /// Drops rows that have not acted for `forget_after_ms` at `now_ms`; whether any went.
-    pub(crate) fn prune_with(&mut self, now_ms: i64, forget_after_ms: i64) -> bool {
+    pub fn prune_with(&mut self, now_ms: i64, forget_after_ms: i64) -> bool {
         let before = self.rows.len();
         let horizon = now_ms.saturating_sub(forget_after_ms);
         self.rows.retain(|_, row| row.last_action_ms >= horizon);
@@ -92,19 +92,19 @@ impl ActivityTable {
     }
 
     /// Milliseconds until the oldest row expires at `now_ms`, or `None` when empty.
-    pub(crate) fn next_expiry_ms(&self, now_ms: i64, forget_after_ms: i64) -> Option<u64> {
+    pub fn next_expiry_ms(&self, now_ms: i64, forget_after_ms: i64) -> Option<u64> {
         let oldest = self.rows.values().map(|row| row.last_action_ms).min()?;
         let expires_at = oldest.saturating_add(forget_after_ms);
         let remaining = expires_at.saturating_sub(now_ms).max(0);
         Some(u64::try_from(remaining).unwrap_or(0))
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
     /// Every session goes (the worker stopped); whether any was listed.
-    pub(crate) fn clear(&mut self) -> bool {
+    pub fn clear(&mut self) -> bool {
         let any = !self.rows.is_empty();
         self.rows.clear();
         any
@@ -112,7 +112,7 @@ impl ActivityTable {
 
     /// The status list, newest action first:
     /// `[{session, label, app?, last_action_ms, stopped?}]`.
-    pub(crate) fn rows(&self) -> Value {
+    pub fn rows(&self) -> Value {
         let mut rows: Vec<(&String, &Row)> = self.rows.iter().collect();
         rows.sort_by(|a, b| b.1.last_action_ms.cmp(&a.1.last_action_ms).then(a.0.cmp(b.0)));
         Value::Array(

@@ -16,10 +16,10 @@
 //! rows (`Mux::state_update_tab`), which patches the presentation cache with
 //! [`Mux::patch_tab_presentation`].
 
-pub(crate) mod place_list;
-pub(crate) mod reopen_identity;
-pub(crate) mod tab_place;
-pub(crate) mod tab_slot;
+pub mod place_list;
+pub mod reopen_identity;
+pub mod tab_place;
+pub mod tab_slot;
 
 use std::collections::BTreeSet;
 
@@ -37,16 +37,16 @@ use crate::workspace_registry::{
 };
 
 /// The durable identity of one strip change.
-pub(crate) struct StripRequest {
-    pub(crate) mutation: WorkspaceMutation,
-    pub(crate) operation: String,
-    pub(crate) fingerprint: Value,
-    pub(crate) expected_revision: Option<u64>,
+pub struct StripRequest {
+    pub mutation: WorkspaceMutation,
+    pub operation: String,
+    pub fingerprint: Value,
+    pub expected_revision: Option<u64>,
 }
 
 impl StripRequest {
     /// A raw command of `actor`: a fresh local mutation that never replays.
-    pub(crate) fn local(actor: &Actor, operation: &str) -> Self {
+    pub fn local(actor: &Actor, operation: &str) -> Self {
         Self {
             mutation: WorkspaceMutation::local("cmux-tui-tab-groups", actor.clone()),
             operation: operation.to_string(),
@@ -61,7 +61,7 @@ impl StripRequest {
 
 /// What a strip change returns as its v2 result.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) enum StripResult {
+pub enum StripResult {
     #[default]
     None,
     /// The `TabSnapshot` of a tab (public id).
@@ -77,17 +77,17 @@ pub(crate) enum StripResult {
 }
 
 /// State rows a strip change writes besides the topology.
-pub(crate) struct StripEdit {
-    pub(crate) groups: TabGroupState,
+pub struct StripEdit {
+    pub groups: TabGroupState,
     /// Public tab id to its new pinned flag, and the page a browser tab is pinned on.
-    pub(crate) pins: Vec<(String, bool, Option<String>)>,
-    pub(crate) tab_state: Vec<(String, TabStateUpdate)>,
-    pub(crate) saved: Option<SavedTabGroupRecord>,
+    pub pins: Vec<(String, bool, Option<String>)>,
+    pub tab_state: Vec<(String, TabStateUpdate)>,
+    pub saved: Option<SavedTabGroupRecord>,
     /// A group that leaves the strip with its tabs still open (Ungroup):
     /// recorded as one closed-history group that forms it again
     /// (RECOVERABLE-BY-DEFAULT).
-    pub(crate) ungrouped: Option<Value>,
-    pub(crate) result: StripResult,
+    pub ungrouped: Option<Value>,
+    pub result: StripResult,
 }
 
 #[cfg(test)]
@@ -99,7 +99,7 @@ impl Mux {
     /// Whole-session state clones that strip commits made on this thread
     /// (test hook).
     #[cfg(test)]
-    pub(crate) fn strip_state_clones_for_test() -> u64 {
+    pub fn strip_state_clones_for_test() -> u64 {
         SESSION_STATE_CLONES.with(std::cell::Cell::get)
     }
 
@@ -110,7 +110,7 @@ impl Mux {
     /// equals a whole reload without the read of every workspace's
     /// presentation. The caller holds the registry lock, as for
     /// [`Self::reload_presentation`], so no other commit can interleave.
-    pub(crate) fn patch_tab_presentation(
+    pub fn patch_tab_presentation(
         &self,
         tab: &str,
         attention: Option<Option<crate::state::tab_state_store::TabAttentionRecord>>,
@@ -141,7 +141,7 @@ impl Mux {
     /// Commit a tab strip change. Returns `mutate`'s output (`None` on a
     /// replay, which runs nothing) and the commit.
     #[track_caller]
-    pub(crate) fn commit_tab_strip_change<R>(
+    pub fn commit_tab_strip_change<R>(
         self: &Arc<Self>,
         request: StripRequest,
         workspace_group: Option<String>,
@@ -373,7 +373,7 @@ fn strip_state_write(
 /// The closed-history archive of group `id` (`record`) with its tabs
 /// `tabs` in order: what Ungroup and Close Group record, and what a reopen
 /// forms the group again from.
-pub(crate) fn group_archive(
+pub fn group_archive(
     state: &State,
     id: &str,
     record: &TabGroupRecord,

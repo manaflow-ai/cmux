@@ -10,11 +10,11 @@ const EXIT_PUBLISHER_START_ATTEMPTS: u32 = 5;
 const EXIT_PUBLISHER_START_RETRY: Duration = Duration::from_millis(10);
 
 impl HostShared {
-    pub(crate) fn child_exited(&self) -> bool {
+    pub fn child_exited(&self) -> bool {
         self.child_exit.0.lock().recover_poison().is_some()
     }
 
-    pub(crate) fn wait_for_child_exit(&self, timeout: Duration) -> bool {
+    pub fn wait_for_child_exit(&self, timeout: Duration) -> bool {
         let exited = self.child_exit.0.lock().recover_poison();
         if exited.is_some() {
             return true;
@@ -27,7 +27,7 @@ impl HostShared {
         exited.is_some()
     }
 
-    pub(crate) fn wait_for_child_waitable(&self, timeout: Duration) -> bool {
+    pub fn wait_for_child_waitable(&self, timeout: Duration) -> bool {
         if self.child_waitable.load(Ordering::Acquire) {
             return true;
         }
@@ -40,7 +40,7 @@ impl HostShared {
         self.child_waitable.load(Ordering::Acquire)
     }
 
-    pub(crate) fn wait_for_pty_drain(&self, timeout: Duration) -> bool {
+    pub fn wait_for_pty_drain(&self, timeout: Duration) -> bool {
         if self.pty_drained.load(Ordering::Acquire) {
             return true;
         }
@@ -56,7 +56,7 @@ impl HostShared {
         self.pty_drained.load(Ordering::Acquire)
     }
 
-    pub(crate) fn publish_child_wait_predicate(&self, predicate: &AtomicBool) {
+    pub fn publish_child_wait_predicate(&self, predicate: &AtomicBool) {
         // Every predicate consumed by child_exit.wait_* must change while
         // holding this mutex. Otherwise a notifier can run after a waiter
         // checks the atomic but before Condvar::wait arms, losing the only
@@ -66,22 +66,22 @@ impl HostShared {
         self.child_exit.1.notify_all();
     }
 
-    pub(crate) fn mark_child_waitable(&self) {
+    pub fn mark_child_waitable(&self) {
         self.publish_child_wait_predicate(&self.child_waitable);
     }
 
-    pub(crate) fn mark_pty_drained(&self) {
+    pub fn mark_pty_drained(&self) {
         self.publish_child_wait_predicate(&self.pty_drained);
     }
 
-    pub(crate) fn request_forced_pty_drain(&self) {
+    pub fn request_forced_pty_drain(&self) {
         self.force_pty_drain.store(true, Ordering::Release);
         // Wake the otherwise blocking poll in the sole PTY reader. The
         // byte has no protocol meaning; it only makes the wake fd ready.
         let _ = self.pty_drain_waker.lock().recover_poison().write_all(&[1]);
     }
 
-    pub(crate) fn request_termination(self: &Arc<Self>) {
+    pub fn request_termination(self: &Arc<Self>) {
         let already_started = {
             // Serialize the ownership transition with WNOWAIT's final
             // reap decision so an explicit Terminate cannot lose the
@@ -105,18 +105,18 @@ impl HostShared {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn finish_group_escalation(&self) {
+    pub fn finish_group_escalation(&self) {
         self.publish_child_wait_predicate(&self.group_escalation_complete);
     }
 
     /// Windows has no process groups to scan: the session ends with the
     /// direct child, and the Kill step ends the rest of its job.
     #[cfg(not(unix))]
-    pub(crate) fn wait_for_terminal_session_end(&self, grace: Duration) -> bool {
+    pub fn wait_for_terminal_session_end(&self, grace: Duration) -> bool {
         self.wait_for_child_waitable(grace)
     }
 
-    pub(crate) fn publish_exit_if_drained(&self) {
+    pub fn publish_exit_if_drained(&self) {
         // A running program has no exit to publish, and its host no
         // publisher thread: the child thread asks again once it has stored
         // the exit, and that request starts the thread.
@@ -147,7 +147,7 @@ impl HostShared {
     /// the first request that has an exit to publish
     /// ([`Self::publish_exit_if_drained`]): a host whose program runs keeps
     /// no thread parked for the one write of its life.
-    pub(crate) fn start_exit_publisher(
+    pub fn start_exit_publisher(
         host: &Arc<Self>,
         requests: Receiver<()>,
     ) -> std::io::Result<()> {
@@ -188,7 +188,7 @@ impl HostShared {
         *armed = slot.lock().recover_poison().take();
     }
 
-    pub(crate) fn run_exit_publisher(weak_host: Weak<Self>, requests: Receiver<()>) {
+    pub fn run_exit_publisher(weak_host: Weak<Self>, requests: Receiver<()>) {
         while requests.recv().is_ok() {
             let mut attempt = 0_u64;
             let mut retry_delay = HOST_EXIT_PERSIST_RETRY_MIN;
@@ -232,7 +232,7 @@ impl HostShared {
         }
     }
 
-    pub(crate) fn persist_and_publish_exit_if_drained(&self) -> anyhow::Result<()> {
+    pub fn persist_and_publish_exit_if_drained(&self) -> anyhow::Result<()> {
         // A command may exit before its launching daemon reaches the host
         // socket. Keep the final parser snapshot and canonical Exit
         // available until that first authenticated owner stream has been
@@ -287,7 +287,7 @@ impl HostShared {
         Ok(())
     }
 
-    pub(crate) fn terminate_and_wait(&self) {
+    pub fn terminate_and_wait(&self) {
         {
             let _signal = self.child_signal_lock.lock().recover_poison();
             self.termination_started.store(true, Ordering::Release);

@@ -51,7 +51,7 @@ use std::sync::{Mutex, OnceLock};
 /// Rust runtime's disposition), so a broken client socket fills no slot.
 /// `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`, `SIGTRAP` and `SIGSYS`
 /// stay fatal: they report a bug in the host and must leave a crash report.
-pub(crate) const SURVIVED_SIGNALS: [libc::c_int; 14] = [
+pub const SURVIVED_SIGNALS: [libc::c_int; 14] = [
     libc::SIGTERM,
     libc::SIGHUP,
     libc::SIGINT,
@@ -84,7 +84,7 @@ fn survived_signals() -> Vec<libc::c_int> {
 }
 
 /// Recorded signals per host process; later ones are only counted.
-pub(crate) const MAX_RECORDED_SIGNALS: usize = 32;
+pub const MAX_RECORDED_SIGNALS: usize = 32;
 
 struct Slot {
     signal: AtomicI32,
@@ -143,13 +143,13 @@ static BREADCRUMBS_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// A service-manager stop (`SIGTERM` from PID 1) ends the host; every other
 /// recorded signal is survived.
-pub(crate) fn honors(signal: libc::c_int, sender_pid: libc::pid_t) -> bool {
+pub fn honors(signal: libc::c_int, sender_pid: libc::pid_t) -> bool {
     signal == libc::SIGTERM && sender_pid == 1
 }
 
 /// What the signals thread runs when a descriptor it also waits on is
 /// readable. True ends that wait.
-pub(crate) type OnReadable = Box<dyn FnMut() -> bool + Send>;
+pub type OnReadable = Box<dyn FnMut() -> bool + Send>;
 
 /// One more descriptor the signals thread waits on, so a host's other
 /// fd-only wait (its record directory watch) needs no thread of its own:
@@ -163,7 +163,7 @@ static ALSO_WATCHED: Mutex<Option<(libc::c_int, OnReadable)>> = Mutex::new(None)
 /// host) or the one extra wait is taken; the caller then waits itself.
 /// `fd` must stay open until `on_readable` returns true or the process
 /// ends.
-pub(crate) fn also_wait_on(fd: libc::c_int, on_readable: OnReadable) -> Result<(), OnReadable> {
+pub fn also_wait_on(fd: libc::c_int, on_readable: OnReadable) -> Result<(), OnReadable> {
     if INSTALLED.get().is_none() {
         return Err(on_readable);
     }
@@ -241,14 +241,14 @@ fn run_signal_thread(reader: libc::c_int) {
 }
 
 /// Register how the host ends its terminal on a service-manager stop.
-pub(crate) fn on_service_manager_stop(terminate: Box<dyn Fn() + Send + Sync>) {
+pub fn on_service_manager_stop(terminate: Box<dyn Fn() + Send + Sync>) {
     let _ = TERMINATE.set(terminate);
     act_on_service_manager_stop();
 }
 
 /// Register how the host learns it is orphaned (no client stream). A
 /// `SIGTERM` then ends its terminal.
-pub(crate) fn on_orphan_check(orphaned: Box<dyn Fn() -> bool + Send + Sync>) {
+pub fn on_orphan_check(orphaned: Box<dyn Fn() -> bool + Send + Sync>) {
     let _ = ORPHANED.set(orphaned);
 }
 
@@ -384,7 +384,7 @@ fn cloexec_pipe() -> std::io::Result<(libc::c_int, libc::c_int)> {
 
 /// Install the host's signal guard. Call once, in the host process, after
 /// inherited descriptors are closed and before the PTY child starts.
-pub(crate) fn install() -> anyhow::Result<()> {
+pub fn install() -> anyhow::Result<()> {
     if INSTALLED.get().is_some() {
         return Ok(());
     }
@@ -418,7 +418,7 @@ pub(crate) fn install() -> anyhow::Result<()> {
 
 /// Name the breadcrumb file once the host knows its identity, and write any
 /// signal recorded before that.
-pub(crate) fn set_breadcrumb_path(path: PathBuf, terminal_id: String, incarnation: String) {
+pub fn set_breadcrumb_path(path: PathBuf, terminal_id: String, incarnation: String) {
     super::super::shared::host_crash::install(
         path.with_extension("crash"),
         &terminal_id,

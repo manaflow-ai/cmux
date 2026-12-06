@@ -95,7 +95,7 @@ fn receive(uri: &str) -> io::Result<()> {
 
 /// Run `f(args)` through the current jump table, so the newest patched
 /// version of `f` and of everything it calls runs.
-pub(crate) fn call<A, M, F>(f: F, args: A) -> anyhow::Result<F::Return>
+pub fn call<A, M, F>(f: F, args: A) -> anyhow::Result<F::Return>
 where
     F: subsecond::HotFunction<A, M>,
 {

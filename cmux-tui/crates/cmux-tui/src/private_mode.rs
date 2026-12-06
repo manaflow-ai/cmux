@@ -79,7 +79,7 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
 /// The offline capabilities mode, which write-daemon-capabilities.sh runs.
 pub(crate) const DAEMON_CAPABILITIES: &str = "__daemon-capabilities";
 
-/// `__daemon-capabilities [--json]`: [`cmux_tui_core::server::static_capabilities`],
+/// `__daemon-capabilities [--json]`: [`cmux_tui_core_server::static_capabilities`],
 /// one per line, or `{"capabilities": [...]}`.
 fn capabilities(args: &[String]) -> i32 {
     match args {
@@ -99,7 +99,7 @@ fn capabilities(args: &[String]) -> i32 {
 }
 
 fn render_capabilities(json: bool) -> String {
-    let capabilities = cmux_tui_core::server::static_capabilities();
+    let capabilities = cmux_tui_core_server::static_capabilities();
     if json {
         format!("{}\n", serde_json::json!({ "capabilities": capabilities }))
     } else {

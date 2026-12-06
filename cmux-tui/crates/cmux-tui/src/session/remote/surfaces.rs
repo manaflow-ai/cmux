@@ -286,7 +286,7 @@ impl RemoteSession {
         });
         let (cols, rows) = size.unwrap_or((80, 24));
         let initial_size = size.map(|(cols, rows)| (cols.max(1), rows.max(1))).filter(|_| {
-            self.supports_capability(cmux_tui_core::server::ATTACH_INITIAL_SIZE_CAPABILITY)
+            self.supports_capability(cmux_tui_core_server::ATTACH_INITIAL_SIZE_CAPABILITY)
         });
         let surface = {
             // Coordinate only the local mirror commit with cell-metric

@@ -50,7 +50,7 @@ pub const MAX_BASE64_BYTES: usize = MAX_RASTER_BYTES.div_ceil(3) * 4;
 /// Every stored field that can hold an icon value (or a JSON document with
 /// icon values). The sweep keeps each blob one of them names. A new entity
 /// that takes an icon adds its field here.
-pub(crate) const ICON_REFERENCE_FIELDS: &[(&str, &str)] = &[
+pub const ICON_REFERENCE_FIELDS: &[(&str, &str)] = &[
     ("workspace_presentation", "icon"),
     ("screen_presentation", "icon"),
     ("tab_state", "icon"),
@@ -72,7 +72,7 @@ pub(crate) const ICON_REFERENCE_FIELDS: &[(&str, &str)] = &[
     ("window_records", "record_json"),
 ];
 
-pub(crate) fn create_blob_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_blob_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS personal_blobs (
            digest TEXT PRIMARY KEY NOT NULL,
@@ -107,7 +107,7 @@ impl std::fmt::Display for IconAssetError {
 impl std::error::Error for IconAssetError {}
 
 /// `invalid_params`: the media type, data, size or SVG is refused.
-pub(crate) fn invalid_asset(message: impl std::fmt::Display) -> anyhow::Error {
+pub fn invalid_asset(message: impl std::fmt::Display) -> anyhow::Error {
     IconAssetError { code: "invalid_params", message: format!("bad request: {message}") }.into()
 }
 
@@ -239,7 +239,7 @@ pub fn prepare_blob(media_type: &str, data: &[u8]) -> anyhow::Result<StoredBlob>
 /// Store one prepared blob in the caller's transaction. An existing blob
 /// only refreshes its age (`changed` false). A new blob first sweeps, then
 /// must fit under `MAX_TOTAL_BYTES`.
-pub(crate) fn put_blob_in(
+pub fn put_blob_in(
     transaction: &Transaction<'_>,
     blob: &StoredBlob,
     now_ms: u64,
@@ -282,7 +282,7 @@ pub(crate) fn put_blob_in(
     Ok(true)
 }
 
-pub(crate) fn read_blob(
+pub fn read_blob(
     connection: &Connection,
     digest: &str,
 ) -> anyhow::Result<Option<StoredBlob>> {
@@ -304,7 +304,7 @@ pub(crate) fn read_blob(
 /// Refuse an icon value that names an asset the store does not hold with a
 /// matching media type. Symbols and emoji pass. Setters call this in the
 /// transaction that writes the icon, so no sweep can run in between.
-pub(crate) fn require_icon_asset(connection: &Connection, icon: &str) -> anyhow::Result<()> {
+pub fn require_icon_asset(connection: &Connection, icon: &str) -> anyhow::Result<()> {
     super::super::presentation_store::validate_icon_value(icon)?;
     let Some(asset) = parse_icon_asset(icon) else { return Ok(()) };
     let media_type = connection
@@ -326,7 +326,7 @@ pub(crate) fn require_icon_asset(connection: &Connection, icon: &str) -> anyhow:
 
 /// Every digest any registered icon field names. A JSON field counts every
 /// `sha256-<hex>` it contains, so the set may only over-keep.
-pub(crate) fn referenced_digests(connection: &Connection) -> anyhow::Result<HashSet<String>> {
+pub fn referenced_digests(connection: &Connection) -> anyhow::Result<HashSet<String>> {
     let mut digests = HashSet::new();
     for (table, column) in ICON_REFERENCE_FIELDS {
         let exists = connection
@@ -363,7 +363,7 @@ fn collect_digests(text: &str, digests: &mut HashSet<String>) {
 
 /// Delete every blob that no registered field names and that was last put
 /// more than `UNREFERENCED_GRACE_MS` before `now_ms`. Returns the count.
-pub(crate) fn sweep_blobs(connection: &Connection, now_ms: u64) -> anyhow::Result<usize> {
+pub fn sweep_blobs(connection: &Connection, now_ms: u64) -> anyhow::Result<usize> {
     sweep_blobs_with_grace(connection, now_ms, UNREFERENCED_GRACE_MS)
 }
 
@@ -392,7 +392,7 @@ fn sweep_blobs_with_grace(
 }
 
 /// Create the table and run the open-time sweep, in the open transaction.
-pub(crate) fn open_blob_store(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn open_blob_store(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     create_blob_schema(transaction)?;
     sweep_blobs(transaction, unix_epoch_ms()?)?;
     Ok(())
@@ -425,7 +425,7 @@ impl WorkspaceRegistry {
 
     /// Refuse an icon that names an asset this store does not hold (checks
     /// made before a multi-step command starts; see [`require_icon_asset`]).
-    pub(crate) fn require_icon_asset(&self, icon: &str) -> anyhow::Result<()> {
+    pub fn require_icon_asset(&self, icon: &str) -> anyhow::Result<()> {
         let db = self.connection.get();
         require_icon_asset(&db, icon)
     }

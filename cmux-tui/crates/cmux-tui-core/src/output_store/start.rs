@@ -36,7 +36,7 @@ impl OutputStore {
     /// list gave (`directory_entries`) and the terminals that the parked trim
     /// went over (`parked_terminals`). A slow start then says how much its
     /// slow part had to go over.
-    pub(crate) fn start(&self, mux: &Arc<Mux>, parts: &mut StartupTimings) -> anyhow::Result<()> {
+    pub fn start(&self, mux: &Arc<Mux>, parts: &mut StartupTimings) -> anyhow::Result<()> {
         let Some(directory) = self.directory.as_deref() else { return Ok(()) };
         let policy = PersistencePolicy::current(mux);
         eprintln!(

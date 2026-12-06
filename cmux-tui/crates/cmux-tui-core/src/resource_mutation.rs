@@ -17,7 +17,7 @@ use crate::{PaneId, State, SurfaceId};
 
 type StateApply = Box<dyn FnOnce(&mut State) + Send + 'static>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Whole state clones that [`ResourceMutationPlan::stage`] made on this
     /// thread for a closure step.
@@ -27,7 +27,7 @@ thread_local! {
 /// State rows written in the plan's transaction after its patch applies.
 /// It may finalize the result and add changes (state resources and fresh
 /// upserts of resources whose only change is a state field).
-pub(crate) type PlanStateWrite = Box<
+pub type PlanStateWrite = Box<
     dyn FnOnce(&rusqlite::Transaction<'_>, &mut Value, &mut Vec<Value>) -> anyhow::Result<()>
         + Send
         + 'static,
@@ -44,42 +44,42 @@ enum StateStep {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ResourceMutationMetrics {
-    pub(crate) touched_resources: usize,
-    pub(crate) order_entries: usize,
-    pub(crate) terminal_queries: usize,
-    pub(crate) changed_rows: usize,
+pub struct ResourceMutationMetrics {
+    pub touched_resources: usize,
+    pub order_entries: usize,
+    pub terminal_queries: usize,
+    pub changed_rows: usize,
 }
 
-pub(crate) struct ResourceMutationPlan {
-    pub(crate) patch: ResourcePatch,
-    pub(crate) result: Value,
-    pub(crate) deltas: Value,
-    pub(crate) metrics: ResourceMutationMetrics,
-    pub(crate) workspace_ledger: Option<ResourceWorkspaceLedger>,
+pub struct ResourceMutationPlan {
+    pub patch: ResourcePatch,
+    pub result: Value,
+    pub deltas: Value,
+    pub metrics: ResourceMutationMetrics,
+    pub workspace_ledger: Option<ResourceWorkspaceLedger>,
     /// State rows written in the same transaction as the patch.
-    pub(crate) state_write: Option<PlanStateWrite>,
+    pub state_write: Option<PlanStateWrite>,
     /// The reducer op this plan performs, which the daemon checks the
     /// plan's result against before the commit.
-    pub(crate) layout_op: Option<cmux_layout_reducer::LayoutOpKind>,
+    pub layout_op: Option<cmux_layout_reducer::LayoutOpKind>,
     /// The state step changes no column, dock flag, column membership or
     /// pane tab list (see [`Self::keeping_dock_columns`]).
     keeps_dock_columns: bool,
     /// The deltas restate every live topology resource (a full projection):
     /// the commit may seed the registry's public fold with them.
-    pub(crate) restates_all: bool,
+    pub restates_all: bool,
     /// The deltas are a topology projection's: the commit drops the upserts
     /// the journal already states (the registry's public fold).
-    pub(crate) prunes_stated: bool,
+    pub prunes_stated: bool,
     /// The workspaces of which the deltas state each live value again
     /// (`ResourceEffectProjection::restated`): the commit marks them whole in
     /// the registry's public fold.
-    pub(crate) restated: Vec<crate::resource::WorkspacePublicId>,
+    pub restated: Vec<crate::resource::WorkspacePublicId>,
     state_step: StateStep,
 }
 
 impl ResourceMutationPlan {
-    pub(crate) fn new(
+    pub fn new(
         patch: ResourcePatch,
         result: Value,
         deltas: Value,
@@ -103,7 +103,7 @@ impl ResourceMutationPlan {
 
     /// A plan whose post-commit step replaces the live state with
     /// `projected`, a clone the plan builder already mutated.
-    pub(crate) fn replacing(
+    pub fn replacing(
         patch: ResourcePatch,
         result: Value,
         deltas: Value,
@@ -119,10 +119,10 @@ impl ResourceMutationPlan {
     /// is rejected or the commit fails. A closure step costs one clone of the
     /// state; a projected state is swapped in without one. [`Self::apply`]
     /// then changes nothing but the revisions.
-    pub(crate) fn stage(&mut self, state: &mut State) -> State {
+    pub fn stage(&mut self, state: &mut State) -> State {
         match std::mem::replace(&mut self.state_step, StateStep::Staged) {
             StateStep::Apply(apply) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 STAGED_STATE_CLONES.with(|clones| clones.set(clones.get() + 1));
                 let before = state.clone();
                 apply(state);
@@ -138,8 +138,8 @@ impl ResourceMutationPlan {
 
     /// Whole state clones that [`Self::stage`] made on this thread for a
     /// closure step (test hook).
-    #[cfg(test)]
-    pub(crate) fn staged_state_clones_for_test() -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn staged_state_clones_for_test() -> u64 {
         STAGED_STATE_CLONES.with(std::cell::Cell::get)
     }
 
@@ -151,19 +151,19 @@ impl ResourceMutationPlan {
     /// [`Self::stage_checked`] skips scanning every workspace's columns and
     /// cloning the state (a cost that grew with the session,
     /// ask-bdd706af47).
-    pub(crate) fn keeping_dock_columns(mut self) -> Self {
+    pub fn keeping_dock_columns(mut self) -> Self {
         self.keeps_dock_columns = true;
         self
     }
 
     /// Declare the reducer op this plan performs.
-    pub(crate) fn with_layout_op(mut self, op: cmux_layout_reducer::LayoutOpKind) -> Self {
+    pub fn with_layout_op(mut self, op: cmux_layout_reducer::LayoutOpKind) -> Self {
         self.layout_op = Some(op);
         self
     }
 
     /// Declare that this plan moves `tab` to `index` of `pane`.
-    pub(crate) fn moving_tab(self, tab: SurfaceId, pane: PaneId, index: usize) -> Self {
+    pub fn moving_tab(self, tab: SurfaceId, pane: PaneId, index: usize) -> Self {
         self.with_layout_op(cmux_layout_reducer::LayoutOpKind::MoveTab { tab, pane, index })
     }
 
@@ -172,7 +172,7 @@ impl ResourceMutationPlan {
     /// changes, and the live result must keep I1-I3 and match the reducer's
     /// placement, or the previous state is restored and the error returned.
     /// Returns the replaced state only for a checked operation.
-    pub(crate) fn stage_checked(
+    pub fn stage_checked(
         &mut self,
         state: &mut State,
         operation: &str,
@@ -229,7 +229,7 @@ impl ResourceMutationPlan {
     /// a projection declares it: one that did not journaled an upsert of
     /// every live resource on each commit (2.5 MB for one `tab.update` in a
     /// session of 826 workspaces).
-    pub(crate) fn projected(mut self, restates_all: bool) -> Self {
+    pub fn projected(mut self, restates_all: bool) -> Self {
         self.restates_all = restates_all;
         self.prunes_stated = true;
         self
@@ -238,18 +238,18 @@ impl ResourceMutationPlan {
     /// Declare the workspaces that the projection's deltas state again, each
     /// live value of them (`ResourceEffectProjection::restated`): the commit
     /// marks them whole in the registry's public fold.
-    pub(crate) fn restating(mut self, workspaces: Vec<crate::resource::WorkspacePublicId>) -> Self {
+    pub fn restating(mut self, workspaces: Vec<crate::resource::WorkspacePublicId>) -> Self {
         self.restated = workspaces;
         self
     }
 
     /// Write state rows in the patch's transaction.
-    pub(crate) fn with_state_write(mut self, write: PlanStateWrite) -> Self {
+    pub fn with_state_write(mut self, write: PlanStateWrite) -> Self {
         self.state_write = Some(write);
         self
     }
 
-    pub(crate) fn with_metrics(mut self, metrics: ResourceMutationMetrics) -> Self {
+    pub fn with_metrics(mut self, metrics: ResourceMutationMetrics) -> Self {
         self.metrics = metrics;
         self
     }
@@ -259,14 +259,14 @@ impl ResourceMutationPlan {
     /// in-memory `state.workspace_revision` is then set to the committed
     /// ledger revision (never bumped independently), keeping the revision the
     /// daemon reports equal to the one the legacy CAS checks.
-    pub(crate) fn with_workspace_ledger(mut self, ledger: ResourceWorkspaceLedger) -> Self {
+    pub fn with_workspace_ledger(mut self, ledger: ResourceWorkspaceLedger) -> Self {
         self.workspace_ledger = Some(ledger);
         self
     }
 
     /// This call occurs only after the matching durable transaction commits.
     /// Plan builders reserve all needed capacities before returning.
-    pub(crate) fn apply(
+    pub fn apply(
         self,
         state: &mut State,
         commit: &ResourcePatchCommit,

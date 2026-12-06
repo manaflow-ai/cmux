@@ -34,7 +34,7 @@ const MAX_COMMANDS_PER_WRITE: usize = 64;
 /// Wait before retrying a failed pass or a checkpoint a reader blocked.
 const RETRY_MS: u64 = 60_000;
 
-pub(crate) enum CommandHistoryMessage {
+pub enum CommandHistoryMessage {
     Append(TerminalPublicId, FinishedCommand),
     /// The retention changed: expire and compute the deadline again.
     Wake,
@@ -46,13 +46,13 @@ impl Mux {
     /// Whether this daemon records finished shell commands (in memory, off
     /// at start; a global switch that any trusted local client sets: a gap
     /// recorded in plans/cmux-next/COORDINATION.md).
-    pub(crate) fn terminal_command_history_enabled(&self) -> bool {
+    pub fn terminal_command_history_enabled(&self) -> bool {
         self.terminal_command_history.load(Ordering::Acquire)
     }
 
     /// What the terminals' command trackers do: the history store when it
     /// records, else the last command alone while freeing is on, else nothing.
-    pub(crate) fn shell_recording(&self) -> crate::shell_history::Recording {
+    pub fn shell_recording(&self) -> crate::shell_history::Recording {
         use crate::shell_history::Recording;
         if self.terminal_command_history_enabled() {
             Recording::History
@@ -68,7 +68,7 @@ impl Mux {
     /// terminal `terminal_id` (the stable host id) finished, for Run Last
     /// Command Again. None for an incognito terminal, a terminal with no
     /// live runtime, and while recording is off.
-    pub(crate) fn terminal_last_command(
+    pub fn terminal_last_command(
         &self,
         terminal_id: &str,
     ) -> Option<crate::state::kept_tab_store::LastCommand> {
@@ -98,7 +98,7 @@ impl Mux {
     /// `set-terminal-command-history`: the switch, and the retention when
     /// given (stored at once; lists hide what it expires, and the worker
     /// deletes those rows).
-    pub(crate) fn set_terminal_command_history(
+    pub fn set_terminal_command_history(
         self: &Arc<Self>,
         enabled: bool,
         retention_days: Option<u32>,
@@ -120,7 +120,7 @@ impl Mux {
     }
 
     /// `list-terminal-commands`.
-    pub(crate) fn list_terminal_commands(
+    pub fn list_terminal_commands(
         &self,
         after_id: Option<u64>,
         limit: usize,
@@ -136,7 +136,7 @@ impl Mux {
 
     /// `delete-terminal-commands`, run by the worker after every command
     /// queued before it.
-    pub(crate) fn delete_terminal_commands(
+    pub fn delete_terminal_commands(
         self: &Arc<Self>,
         deletion: CommandDeletion,
     ) -> anyhow::Result<Value> {
@@ -157,7 +157,7 @@ impl Mux {
     /// Queues finished shell commands of `terminal` for the worker. The
     /// caller (a PTY reader) never waits for the registry. The queue is
     /// bounded: when it is full, records drop and a diagnostic counts it.
-    pub(crate) fn append_shell_commands(
+    pub fn append_shell_commands(
         self: &Arc<Self>,
         terminal: TerminalPublicId,
         commands: Vec<FinishedCommand>,

@@ -65,7 +65,7 @@ pub(super) fn run_update_need(args: &[String]) -> anyhow::Result<()> {
         commit: Some(crate::build_identity::identity().to_owned()),
         time: crate::build_identity::time(),
         capabilities: Some(
-            cmux_tui_core::server::build_capabilities().into_iter().map(str::to_owned).collect(),
+            cmux_tui_core_server::build_capabilities().into_iter().map(str::to_owned).collect(),
         ),
     };
     let (need, reason) = update_need(&local, &remote);
@@ -113,7 +113,7 @@ pub(super) fn run_probe(args: &[String]) -> anyhow::Result<()> {
     if args.iter().any(|argument| argument == "--build-facts") {
         value.set(
             "daemon_capabilities",
-            serde_json::json!(cmux_tui_core::server::build_capabilities()),
+            serde_json::json!(cmux_tui_core_server::build_capabilities()),
         );
     }
     if args.iter().any(|argument| argument == "--json") {

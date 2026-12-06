@@ -288,11 +288,11 @@ pub(super) fn ensure_daemon(
     let mux_socket_is_derived = explicit_mux_socket.is_none();
     let attach_only = mux_socket_override.is_some();
     let mux_socket = explicit_mux_socket
-        .map_or_else(|| cmux_tui_core::server::try_default_socket_path(session), Ok)?;
+        .map_or_else(|| cmux_tui_core_server::try_default_socket_path(session), Ok)?;
     if mux_socket_is_derived {
         // A derived path may fall back to a shared /tmp name. Claim or check
         // its directory the same way the mux owner will before probing it.
-        cmux_tui_core::server::prepare_socket_parent(&mux_socket, true)?;
+        cmux_tui_core_server::prepare_socket_parent(&mux_socket, true)?;
     }
     if connect_same_user_socket(&mux_socket).is_err() {
         if attach_only {

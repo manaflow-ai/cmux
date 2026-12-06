@@ -20,4 +20,4 @@ pub const FRONTEND_BROWSER_TABS_CAPABILITY: &str = "frontend-browser-tabs-v1";
 pub const LAUNCH_SNAPSHOT_FILE: &str = "launch-snapshot.json";
 /// A snapshot larger than this drops its projections, then is not written.
 /// The app reads the file before it connects (`LaunchSnapshot.maximumBytes`).
-pub(crate) const MAX_LAUNCH_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_LAUNCH_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;

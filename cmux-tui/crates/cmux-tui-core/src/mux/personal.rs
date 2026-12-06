@@ -21,7 +21,7 @@ impl Mux {
     #[track_caller]
     /// The key of the workspace `surface` is placed in now (the tree, not a
     /// spawn still pending), when it is a canonical workspace UUID.
-    pub(crate) fn placed_workspace_key(&self, surface: SurfaceId) -> Option<String> {
+    pub fn placed_workspace_key(&self, surface: SurfaceId) -> Option<String> {
         self.with_state(|state| {
             let workspace = Self::workspace_for_surface_in_state(state, surface)?;
             let key = &state.workspace_by_id(workspace)?.key;
@@ -30,7 +30,7 @@ impl Mux {
     }
 
     /// The canonical key of workspace `id`, if any.
-    pub(crate) fn workspace_key_by_id(&self, id: WorkspaceId) -> Option<String> {
+    pub fn workspace_key_by_id(&self, id: WorkspaceId) -> Option<String> {
         self.with_state(|state| {
             let key = &state.workspace_by_id(id)?.key;
             crate::workspace_registry::is_canonical_workspace_key(key).then(|| key.clone())
@@ -40,7 +40,7 @@ impl Mux {
     /// Gives the workspace `to_key` of this daemon the room pin of
     /// `from_key` (`WorkspaceRegistry::inherit_workspace_pin`). Best effort:
     /// a move already done never fails on it.
-    pub(crate) fn inherit_room_pin(&self, from_key: Option<String>, to_key: Option<String>) {
+    pub fn inherit_room_pin(&self, from_key: Option<String>, to_key: Option<String>) {
         let (Some(from_key), Some(to_key)) = (from_key, to_key) else { return };
         if from_key == to_key {
             return;
@@ -55,7 +55,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn personal_mutation<T>(
+    pub fn personal_mutation<T>(
         &self,
         mutation: impl FnOnce(&mut WorkspaceRegistry) -> anyhow::Result<(T, bool)>,
     ) -> anyhow::Result<(T, bool)> {

@@ -45,25 +45,26 @@ use crate::mux::*;
 use crate::resource::WorkspacePublicId;
 
 /// The journal operation of one part.
-pub(crate) const RESTATE_PART: &str = "session.restate-part";
+pub const RESTATE_PART: &str = "session.restate-part";
 /// The most workspaces that one part states.
-pub(crate) const RESTATE_PART_WORKSPACES: usize = 8;
+pub const RESTATE_PART_WORKSPACES: usize = 8;
 /// The most times in a row that one part stands back for a locker that waits.
-pub(crate) const RESTATE_MAX_DEFERS: usize = 4;
+pub const RESTATE_MAX_DEFERS: usize = 4;
 /// The most workspaces that an error keeps out before the restatement stops with that error.
-pub(crate) const RESTATE_MAX_FAILURES: usize = 8;
+pub const RESTATE_MAX_FAILURES: usize = 8;
 /// How long the worker stands back for a locker that waits.
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 const RESTATE_DEFER: Duration = Duration::from_millis(5);
 
 /// The work that the restatement has left.
 #[derive(Debug, Default)]
-pub(crate) struct RestateParts {
+pub struct RestateParts {
     queue: PartQueue,
     /// How many times in a row the next part stood back.
     deferred: usize,
     /// Whether the step for the terminals with no view ran.
     terminals_done: bool,
-    pub(crate) tally: RestateTally,
+    pub tally: RestateTally,
 }
 
 /// The workspaces that wait for a part.
@@ -80,48 +81,48 @@ struct PartQueue {
 
 /// What the restatement did, for the laps of the start line and for tests.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct RestateTally {
+pub struct RestateTally {
     /// Each committed part in order: its workspaces, the values its walk stated (before the
     /// commit dropped the ones that the journal states already) and how long it held the locks.
-    pub(crate) parts: Vec<RestatedPart>,
+    pub parts: Vec<RestatedPart>,
     /// From ready to the first part.
-    pub(crate) wait: Duration,
+    pub wait: Duration,
     /// The time the worker stayed away from the locks between parts.
-    pub(crate) pause: Duration,
+    pub pause: Duration,
     /// How many times a part stood back for a locker that waited.
-    pub(crate) defers: usize,
+    pub defers: usize,
     /// Workspaces that no part stated: the walk of the part of one met a resource that crossed
     /// its scope.
-    pub(crate) skipped: usize,
+    pub skipped: usize,
     /// Workspaces (and the last step) that no part stated: the registry refused the commit of
     /// the part of one.
-    pub(crate) failed: usize,
+    pub failed: usize,
     /// The compare of one full projection with the journal after the last step, in a build
     /// that runs the cross-check (see the module text). `None` in any other build, in this
     /// crate's unit tests that run the steps with no worker, and after a restatement that
     /// stopped with an error.
-    pub(crate) check: Option<resource_content::JournalCheck>,
+    pub check: Option<resource_content::JournalCheck>,
 }
 
 /// One committed part.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct RestatedPart {
-    pub(crate) workspaces: usize,
-    pub(crate) values: usize,
-    pub(crate) hold: Duration,
+pub struct RestatedPart {
+    pub workspaces: usize,
+    pub values: usize,
+    pub hold: Duration,
 }
 
 impl RestateTally {
     /// The workspaces that the parts stated.
     #[cfg(test)]
-    pub(crate) fn workspaces(&self) -> usize {
+    pub fn workspaces(&self) -> usize {
         self.parts.iter().map(|part| part.workspaces).sum()
     }
 
     /// The laps for the start line (`startup_timings.rs`, `after_ready`): the wait, each part,
     /// the pauses in one lap, `session.restate` = the sum of the parts, and the compare with
     /// the journal when it ran.
-    pub(crate) fn laps(&self) -> Value {
+    pub fn laps(&self) -> Value {
         let ms = |took: Duration| (took.as_secs_f64() * 10_000.0).round() / 10.0;
         let mut laps = vec![serde_json::json!({"step":"session.restate.wait","ms":ms(self.wait)})];
         laps.extend(self.parts.iter().map(|part| {
@@ -160,7 +161,7 @@ impl RestateTally {
 
 /// What one call of [`Mux::restate_step`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PartStep {
+pub enum PartStep {
     /// A part was committed; it held the locks this long.
     Stated(Duration),
     /// A locker waited for the registry, or the daemon shuts down, hands off its hosts or ends
@@ -193,7 +194,7 @@ impl fmt::Display for NoPart {
 
 impl std::error::Error for NoPart {}
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PARTS_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -201,8 +202,9 @@ thread_local! {
 /// Run `body` with the restatement of each mux that starts on this thread held back: no part
 /// runs until the test runs them (`Mux::restate_session_in_parts`), as a daemon that a person
 /// uses in the first moments after ready.
-#[cfg(test)]
-pub(crate) fn holding_the_parts<R>(body: impl FnOnce() -> R) -> R {
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+pub fn holding_the_parts<R>(body: impl FnOnce() -> R) -> R {
     PARTS_HELD.with(|held| held.set(true));
     let result = body();
     PARTS_HELD.with(|held| held.set(false));
@@ -219,18 +221,19 @@ impl Mux {
         if self.with_state(|state| state.workspaces.is_empty()) {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if !PARTS_HELD.with(std::cell::Cell::get)
             && let Err(error) = self.restate_session_in_parts()
         {
             eprintln!("cmux-tui: session restate: not done: {error:#}");
         }
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         self.spawn_session_restate();
     }
 
     /// The worker of the restatement, on its own thread. It takes its turn after the adoptions
     /// that the start scheduled (`startup_adoption_gate.rs`): they commit under the same locks.
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     pub(in crate::mux) fn spawn_session_restate(
         self: &Arc<Self>,
     ) -> Option<std::thread::JoinHandle<()>> {
@@ -240,6 +243,7 @@ impl Mux {
     /// [`Self::spawn_session_restate`] with the worker's sleep given: `sleep` runs for each
     /// time that the worker stays away (its wait for ready, a stand-back, the pause after a
     /// part). A test gives a function that looks at the locks in place of the sleep.
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     pub(in crate::mux) fn spawn_session_restate_with(
         self: &Arc<Self>,
         sleep: impl Fn(Duration) + Send + 'static,
@@ -255,7 +259,7 @@ impl Mux {
 
     /// The workspaces of the session for the restatement: the one that the person sees first,
     /// then the list order. One read of the state.
-    pub(crate) fn session_restate_parts(&self) -> RestateParts {
+    pub fn session_restate_parts(&self) -> RestateParts {
         let pending = self.with_state(|state| {
             let active = state.workspaces.get(state.active_workspace);
             let rest = state
@@ -279,7 +283,7 @@ impl Mux {
     /// the fold does not hold whole, at most [`RESTATE_PART_WORKSPACES`] (one, for a workspace
     /// of a part that was not committed); after the last workspace, one commit for the
     /// terminals that have no view.
-    pub(crate) fn restate_step(
+    pub fn restate_step(
         &self,
         parts: &mut RestateParts,
         waiters: usize,
@@ -427,8 +431,8 @@ impl Mux {
     /// Each step of the restatement at once, with no locker that waits and no pause: what the
     /// worker does, for this crate's unit tests. It ends early on a daemon that shuts down,
     /// hands off its hosts or ends terminals (the worker waits there).
-    #[cfg(test)]
-    pub(crate) fn restate_session_in_parts(&self) -> anyhow::Result<RestateTally> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restate_session_in_parts(&self) -> anyhow::Result<RestateTally> {
         let mut parts = self.session_restate_parts();
         while !matches!(self.restate_step(&mut parts, 0)?, PartStep::Done | PartStep::Deferred) {}
         self.record_session_restate(&parts.tally);
@@ -441,6 +445,7 @@ impl Mux {
 /// time. It holds the mux for a step and for its wait at the adoption gate (as each adoption of
 /// a start does), not while it sleeps, so a mux that its owner dropped ends it. Each sleep goes
 /// through `sleep`, with no lock guard and no mux of the worker alive at the call.
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 fn run_session_restate(
     mux: &Weak<Mux>,
     ticket: startup_adoption_gate::Ticket,

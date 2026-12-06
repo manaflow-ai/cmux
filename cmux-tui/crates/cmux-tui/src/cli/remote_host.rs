@@ -251,7 +251,7 @@ pub(super) fn daemon_value(global: &GlobalArgs, request: &Value) -> Result<Value
     let (socket, derived) = super::wire::resolve_socket_with_origin(global)
         .map_err(|error| super::wire::resolve_failure(&error))?;
     let stream =
-        cmux_tui_core::server::connect_session_socket(&socket, derived).map_err(|error| {
+        cmux_tui_core_server::connect_session_socket(&socket, derived).map_err(|error| {
             failure(
                 "transport.unavailable",
                 format!("cannot connect to {}: {error}", socket.display()),

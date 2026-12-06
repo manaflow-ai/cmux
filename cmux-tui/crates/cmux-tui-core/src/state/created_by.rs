@@ -26,7 +26,7 @@ thread_local! {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CreatorKind {
+pub enum CreatorKind {
     Person,
     Agent,
     Script,
@@ -52,26 +52,26 @@ impl CreatorKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CreatedBy {
-    pub(crate) kind: CreatorKind,
+pub struct CreatedBy {
+    pub kind: CreatorKind,
     /// The creator workspace as the request named it: a public id or a key.
-    pub(crate) workspace: Option<String>,
-    pub(crate) session: Option<String>,
+    pub workspace: Option<String>,
+    pub session: Option<String>,
     /// The agent session's name (`ACPMUX_SESSION_NAME`), its host and what it made this for.
-    pub(crate) session_name: Option<String>,
-    pub(crate) host: Option<String>,
-    pub(crate) purpose: Option<String>,
+    pub session_name: Option<String>,
+    pub host: Option<String>,
+    pub purpose: Option<String>,
 }
 
 impl CreatedBy {
     /// The request's `created_by` object (its shape is checked by the
     /// catalog); None when absent or not an object.
-    pub(crate) fn from_fields(fields: &Map<String, Value>) -> Option<Self> {
+    pub fn from_fields(fields: &Map<String, Value>) -> Option<Self> {
         Self::from_value(fields.get("created_by")?)
     }
 
     /// A `created_by` object; None when it is not one or names no known kind.
-    pub(crate) fn from_value(value: &Value) -> Option<Self> {
+    pub fn from_value(value: &Value) -> Option<Self> {
         let value = value.as_object()?;
         let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_string);
         Some(Self {
@@ -85,25 +85,25 @@ impl CreatedBy {
     }
 
     /// Run `body` with this creator for the workspaces it creates.
-    pub(crate) fn scoped<T>(self, body: impl FnOnce() -> T) -> T {
+    pub fn scoped<T>(self, body: impl FnOnce() -> T) -> T {
         let previous = SCOPED.with(|cell| cell.replace(Some(self)));
         let _restore = Restore(previous);
         body()
     }
 
     /// The creator of the create running on this thread.
-    pub(crate) fn current() -> Option<Self> {
+    pub fn current() -> Option<Self> {
         SCOPED.with(|cell| cell.borrow().clone())
     }
 
     /// An agent or script create: placed by its creator, not the selection.
-    pub(crate) fn places_by_creator(&self) -> bool {
+    pub fn places_by_creator(&self) -> bool {
         self.kind != CreatorKind::Person
     }
 }
 
 /// Runs `body` with the creator of `fields`, if it names one.
-pub(crate) fn scoped_by_fields<T>(fields: &Map<String, Value>, body: impl FnOnce() -> T) -> T {
+pub fn scoped_by_fields<T>(fields: &Map<String, Value>, body: impl FnOnce() -> T) -> T {
     match CreatedBy::from_fields(fields) {
         Some(created_by) => created_by.scoped(body),
         None => body(),
@@ -122,7 +122,7 @@ impl Drop for Restore {
 /// The detail columns `created-by-detail-v1` adds to `workspace_created_by`.
 const DETAIL_COLUMNS: [&str; 3] = ["session_name", "host", "purpose"];
 
-pub(crate) fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_created_by (
            workspace_key TEXT PRIMARY KEY NOT NULL,
@@ -159,7 +159,7 @@ pub(crate) fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()>
 
 /// The key of the live workspace `named`: a public id, or a key as stored
 /// or in the UUID form a terminal's `CMUX_WORKSPACE_ID` holds.
-pub(crate) fn live_workspace_key(
+pub fn live_workspace_key(
     connection: &Connection,
     named: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -187,7 +187,7 @@ fn uuid_form(named: &str) -> String {
 
 /// Store `created_by` for the new workspaces `keys`, with its creator
 /// workspace resolved to a live key (None when it names none).
-pub(crate) fn record(
+pub fn record(
     transaction: &Transaction<'_>,
     keys: &[String],
     created_by: &CreatedBy,
@@ -218,7 +218,7 @@ pub(crate) fn record(
 
 /// A space (`room`) or a tab that a `created_by` made: stored by its public id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Made {
+pub enum Made {
     Room,
     Tab,
 }
@@ -233,7 +233,7 @@ impl Made {
 }
 
 /// Store `created_by` for the new space or tab `id`.
-pub(crate) fn record_made(
+pub fn record_made(
     connection: &Connection,
     made: Made,
     id: &str,
@@ -273,7 +273,7 @@ fn made_value(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Value> 
 }
 
 /// The `created_by` of the space or tab `id`; None when nothing recorded one.
-pub(crate) fn made_by(
+pub fn made_by(
     connection: &Connection,
     made: Made,
     id: &str,
@@ -289,7 +289,7 @@ pub(crate) fn made_by(
 
 /// The recorded `created_by` of every live tab, by id: one statement for a whole list, whatever
 /// the number of tabs; a closed tab's row is not read.
-pub(crate) fn live_tabs_made_by(connection: &Connection) -> anyhow::Result<HashMap<String, Value>> {
+pub fn live_tabs_made_by(connection: &Connection) -> anyhow::Result<HashMap<String, Value>> {
     let mut statement = connection.prepare_cached(
         "SELECT c.id, c.kind, c.session, c.session_name, c.host, c.purpose
          FROM resource_created_by AS c
@@ -323,7 +323,7 @@ fn prune_gone_tabs(transaction: &Transaction<'_>) -> anyhow::Result<()> {
 }
 
 /// Forget what made the space or tab `id`, once it is deleted.
-pub(crate) fn forget_made(connection: &Connection, made: Made, id: &str) -> anyhow::Result<()> {
+pub fn forget_made(connection: &Connection, made: Made, id: &str) -> anyhow::Result<()> {
     connection.execute(
         "DELETE FROM resource_created_by WHERE resource = ?1 AND id = ?2",
         [made.wire(), id],
@@ -343,7 +343,7 @@ fn creator_key_of(connection: &Connection, key: &str) -> anyhow::Result<Option<S
 }
 
 /// Whether `ancestor` made `key`, directly or through its children.
-pub(crate) fn descends_from(
+pub fn descends_from(
     connection: &Connection,
     key: &str,
     ancestor: &str,
@@ -361,16 +361,16 @@ pub(crate) fn descends_from(
 
 /// The `created-by-detail-v1` fields of a stored row.
 #[derive(Default)]
-pub(crate) struct Detail {
-    pub(crate) session_name: Option<String>,
-    pub(crate) host: Option<String>,
-    pub(crate) purpose: Option<String>,
+pub struct Detail {
+    pub session_name: Option<String>,
+    pub host: Option<String>,
+    pub purpose: Option<String>,
 }
 
 /// `extra.created_by` of a workspace: its kind, its creator's public id while that workspace
 /// lives (`creator`), its agent session, and that session's name, host and purpose.
 /// `state/workspace_extras.rs` reads the rows.
-pub(crate) fn snapshot_value(
+pub fn snapshot_value(
     kind: String,
     creator: Option<String>,
     session: Option<String>,

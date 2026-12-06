@@ -22,15 +22,15 @@ use crate::sizing_policy::TerminalSizingMode;
 /// The daemon serves `get-host-size-policy` and `set-host-size-policy`.
 pub const HOST_SIZE_POLICY_CAPABILITY: &str = "host-size-policy-v1";
 /// Settings key of the mode.
-pub(crate) const MODE_SETTING: &str = "mobile.terminalSizing";
+pub const MODE_SETTING: &str = "mobile.terminalSizing";
 /// Settings key of the priority order.
-pub(crate) const ORDER_SETTING: &str = "mobile.terminalSizingOrder";
+pub const ORDER_SETTING: &str = "mobile.terminalSizingOrder";
 /// Token of this host's own views.
-pub(crate) const MAC_TOKEN: &str = "mac";
+pub const MAC_TOKEN: &str = "mac";
 /// Prefix of a device token.
 const DEVICE_PREFIX: &str = "device:";
 /// Most tokens an order keeps.
-pub(crate) const MAX_ORDER: usize = 32;
+pub const MAX_ORDER: usize = 32;
 
 /// How a shared terminal is sized when several devices show it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +48,7 @@ pub enum HostSizeMode {
 }
 
 impl HostSizeMode {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "smallest" => Some(Self::Smallest),
             "mac" => Some(Self::Mac),
@@ -69,7 +69,7 @@ pub struct HostSizePolicy {
 
 /// Whether `token` is `mac` or `device:<id>` with a 1 to 128 character id of
 /// `[A-Za-z0-9_.:-]`.
-pub(crate) fn valid_token(token: &str) -> bool {
+pub fn valid_token(token: &str) -> bool {
     if token == MAC_TOKEN {
         return true;
     }
@@ -85,7 +85,7 @@ impl HostSizePolicy {
     /// The policy the settings values give: an unknown mode reads as the
     /// default, invalid and repeated tokens are dropped, at most
     /// [`MAX_ORDER`] are kept.
-    pub(crate) fn from_settings(mode: Option<&Value>, order: Option<&Value>) -> Self {
+    pub fn from_settings(mode: Option<&Value>, order: Option<&Value>) -> Self {
         let mode = mode.and_then(Value::as_str).and_then(HostSizeMode::parse).unwrap_or_default();
         let mut tokens: Vec<String> = Vec::new();
         for token in order.and_then(Value::as_array).into_iter().flatten() {
@@ -102,7 +102,7 @@ impl HostSizePolicy {
 
     /// The engine policy for a terminal whose participants are
     /// `(priority_key, is_this_mac, device_id)`, in attach order.
-    pub(crate) fn expand(
+    pub fn expand(
         &self,
         participants: &[(String, bool, Option<String>)],
     ) -> TerminalSizingPolicy {
@@ -301,7 +301,7 @@ impl Mux {
     /// a policy from an older revision than the adopted one is dropped, so
     /// two changes adopted out of order (each adopts after the store lock is
     /// released) still leave the newest in effect.
-    pub(crate) fn adopt_host_size_policy(&self, policy: HostSizePolicy, revision: u64) {
+    pub fn adopt_host_size_policy(&self, policy: HostSizePolicy, revision: u64) {
         let mut sizing = self.client_sizing.lock().recover_poison();
         if sizing.host_policy_revision.is_some_and(|adopted| revision < adopted) {
             return;
@@ -369,7 +369,7 @@ impl Mux {
 }
 
 /// Reads the host policy from a settings state.
-pub(crate) fn host_policy_from_state(state: &cmux_config::State) -> HostSizePolicy {
+pub fn host_policy_from_state(state: &cmux_config::State) -> HostSizePolicy {
     let value = |key: &str| {
         let view = state.get(&cmux_config::Target::Key(key.to_string()));
         view.row.and_then(|row| row.value).or(view.value)
@@ -378,7 +378,7 @@ pub(crate) fn host_policy_from_state(state: &cmux_config::State) -> HostSizePoli
 }
 
 /// Whether a settings change touches the host policy.
-pub(crate) fn touches_host_policy(keys: &[String]) -> bool {
+pub fn touches_host_policy(keys: &[String]) -> bool {
     keys.iter().any(|key| key == MODE_SETTING || key == ORDER_SETTING)
 }
 

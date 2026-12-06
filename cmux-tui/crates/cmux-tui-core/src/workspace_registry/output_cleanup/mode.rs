@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension as _};
 /// file keeps the mode it was created with (`output_cleanup_state` key
 /// `mode`), so the build and the swap at a later start apply the same one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CleanupMode {
+pub enum CleanupMode {
     /// Drops stored terminal output and superseded session puts (the
     /// `output_cleanup` module docs).
     Output,

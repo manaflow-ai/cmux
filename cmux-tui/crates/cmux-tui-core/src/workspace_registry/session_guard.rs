@@ -64,7 +64,7 @@ fn acquire_session_guard_from_private_dir(
 /// guard every owner holds from its registry open to its exit
 /// (`mux/unowned_hosts.rs`). `component` is the guard's file stem
 /// ([`session_storage_component`]).
-pub(crate) enum SessionOwnerProbe {
+pub enum SessionOwnerProbe {
     /// No daemon holds the guard: the lease is held here until dropped, so
     /// none can start the session meanwhile.
     Unowned(SessionLease),
@@ -84,7 +84,7 @@ pub(crate) enum SessionOwnerProbe {
 /// it changed while opening, its lock is taken) is
 /// [`SessionOwnerProbe::Owned`]. Whoever holds the lease checks
 /// [`SessionLease::still_guards`] before each step that ends a host.
-pub(crate) fn probe_session_owner(root: &Path, component: &str) -> SessionOwnerProbe {
+pub fn probe_session_owner(root: &Path, component: &str) -> SessionOwnerProbe {
     match lock_free_session_guard(root, component) {
         // The coordinator goes as this returns; the lease stays.
         Ok((lease, _coordinator)) => SessionOwnerProbe::Unowned(lease),
@@ -94,7 +94,7 @@ pub(crate) fn probe_session_owner(root: &Path, component: &str) -> SessionOwnerP
 
 /// What [`peek_session_owner`] saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SessionOwnerPeek {
+pub enum SessionOwnerPeek {
     /// No daemon held the guard.
     Unowned,
     /// A daemon holds the guard, or the peek could not tell.
@@ -108,7 +108,7 @@ pub(crate) enum SessionOwnerPeek {
 /// held. A daemon starts a session by taking the coordinator first, so one
 /// starting meanwhile waits on the coordinator for that instant instead of
 /// failing on a guard held here.
-pub(crate) fn peek_session_owner(root: &Path, component: &str) -> SessionOwnerPeek {
+pub fn peek_session_owner(root: &Path, component: &str) -> SessionOwnerPeek {
     match lock_free_session_guard(root, component) {
         Ok((lease, coordinator)) => {
             drop(lease);
@@ -190,7 +190,7 @@ fn owner_written_files(root: &Path, component: &str) -> Vec<fs::Metadata> {
 /// every adoption commits there, so a change means an owner ran in between;
 /// nothing else writes them while its guard is free, and reading the
 /// registry leaves the mark as it was.
-pub(crate) fn session_owner_mark(root: &Path, component: &str) -> String {
+pub fn session_owner_mark(root: &Path, component: &str) -> String {
     let (mut newest, mut size, mut files) = (0_u128, 0_u64, 0_usize);
     for metadata in owner_written_files(root, component) {
         files += 1;
@@ -209,7 +209,7 @@ pub(crate) fn session_owner_mark(root: &Path, component: &str) -> String {
 /// its session directory (the newest modification time of the files only an
 /// owner writes, as [`session_owner_mark`] reads them); `None` when the
 /// directory has no such file or its times cannot be read.
-pub(crate) fn session_owner_last_active(
+pub fn session_owner_last_active(
     root: &Path,
     component: &str,
 ) -> Option<std::time::SystemTime> {
@@ -223,7 +223,7 @@ pub(crate) fn session_owner_last_active(
 /// `root` still references (every row not tombstoned): what its next start
 /// restores. `Ok(None)`: the session keeps no registry. Read-only, without
 /// the session's locks.
-pub(crate) fn stored_terminal_references(
+pub fn stored_terminal_references(
     root: &Path,
     component: &str,
 ) -> anyhow::Result<Option<std::collections::HashSet<String>>> {
@@ -250,7 +250,7 @@ pub(crate) fn stored_terminal_references(
 
 /// The guard file stems in `root` (`session-locks/<stem>.lock`), sorted.
 #[cfg(unix)]
-pub(crate) fn session_guard_components(root: &Path) -> Vec<String> {
+pub fn session_guard_components(root: &Path) -> Vec<String> {
     let lock_dir = platform::normalize_filesystem_path(root.join(SESSION_GUARD_DIR));
     let mut components = fs::read_dir(lock_dir)
         .into_iter()
@@ -268,7 +268,7 @@ pub(crate) fn session_guard_components(root: &Path) -> Vec<String> {
 
 /// The guard file stem of `session` ([`session_storage_component`]).
 #[cfg(any(windows, test))]
-pub(crate) fn session_guard_component(session: &str) -> String {
+pub fn session_guard_component(session: &str) -> String {
     session_storage_component(session)
 }
 
@@ -279,7 +279,7 @@ fn session_guard_lock_component_path(lock_dir: &Path, component: &str) -> PathBu
 /// A daemon's start of `session` in `root` as a session reset takes it: the
 /// coordinator with its short bound, then the guard.
 #[cfg(test)]
-pub(crate) fn start_session_guard_for_test(
+pub fn start_session_guard_for_test(
     root: &Path,
     session_name: &str,
 ) -> anyhow::Result<SessionLease> {
@@ -323,7 +323,7 @@ pub(super) fn session_guard_coordinator_path(lock_dir: &Path) -> PathBuf {
     platform::normalize_filesystem_path(lock_dir.join(SESSION_GUARD_COORDINATOR_FILE))
 }
 
-pub(crate) struct SessionLease {
+pub struct SessionLease {
     pub(super) lock: FileLock,
     pub(super) path: PathBuf,
     coordinator_waiter_dir: Option<PathBuf>,
@@ -337,7 +337,7 @@ impl SessionLease {
     /// Whether the guard path still names the file this lease locked: a
     /// guard deleted (and maybe made again) since is no longer held here,
     /// and a daemon may own the session through the new file.
-    pub(crate) fn still_guards(&self) -> bool {
+    pub fn still_guards(&self) -> bool {
         validate_session_lock_file(&self.path, self.file()).is_ok()
     }
 
@@ -349,7 +349,7 @@ impl SessionLease {
     /// session in between. `None`: the coordinator is busy past its short
     /// bound, or the guard no longer names this lease's file. Keep `act`
     /// short: a daemon start waits on the coordinator meanwhile.
-    pub(crate) fn while_guarding<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
+    pub fn while_guarding<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
         let lock_dir = self.path.parent()?;
         let _coordinator =
             SessionLease::acquire_coordinator(&session_guard_coordinator_path(lock_dir)).ok()?;

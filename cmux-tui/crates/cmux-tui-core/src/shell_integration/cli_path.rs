@@ -21,11 +21,11 @@ use crate::daemon_env::set_env;
 /// The app's bundled CLI, `<Resources>/bin/cmux`.
 const BUNDLED_CLI_ENV: &str = "CMUX_BUNDLED_CLI_PATH";
 /// zsh: the `ZDOTDIR` (Ghostty's) that the layer's `.zshenv` restores.
-pub(crate) const ZSH_NEXT_ZDOTDIR_ENV: &str = "CMUX_CLI_ZSH_ZDOTDIR";
+pub const ZSH_NEXT_ZDOTDIR_ENV: &str = "CMUX_CLI_ZSH_ZDOTDIR";
 /// bash: Ghostty's `ENV` script, which the layer sources.
-pub(crate) const BASH_NEXT_ENV_ENV: &str = "CMUX_CLI_BASH_ENV";
+pub const BASH_NEXT_ENV_ENV: &str = "CMUX_CLI_BASH_ENV";
 /// fish: the `XDG_DATA_DIRS` entry the layer removes again.
-pub(crate) const FISH_DATA_DIR_ENV: &str = "CMUX_CLI_FISH_XDG_DIR";
+pub const FISH_DATA_DIR_ENV: &str = "CMUX_CLI_FISH_XDG_DIR";
 
 const ZSH_LAYER: &str = "zsh/.zshenv";
 const BASH_LAYER: &str = "bash/cmux-cli-path.bash";

@@ -19,7 +19,7 @@ use crate::workspace_registry::TopologyCloseCommit;
 use cmux_json::JsonSet as _;
 
 /// What one batch close removes.
-pub(crate) enum BatchCloseTarget {
+pub enum BatchCloseTarget {
     /// These tab placements, in any panes and workspaces.
     Tabs(Vec<SurfaceId>),
     Pane(PaneId),
@@ -30,7 +30,7 @@ pub(crate) enum BatchCloseTarget {
     TabGroup(String),
 }
 
-pub(crate) struct BatchCloseRequest<'a> {
+pub struct BatchCloseRequest<'a> {
     pub target: BatchCloseTarget,
     pub end_terminals: bool,
     pub operation: &'a str,
@@ -71,7 +71,7 @@ pub(crate) struct BatchCloseRequest<'a> {
 /// WORKSPACES): `before_patch` deletes the space and announces the closed
 /// group in the close's transaction; `result` is the request's result.
 /// `bare` are the space's workspaces with no tab: they close in the same plan.
-pub(crate) struct RoomClose<'a> {
+pub struct RoomClose<'a> {
     pub before_patch: &'a dyn Fn(&rusqlite::Transaction<'_>) -> anyhow::Result<()>,
     pub result: Value,
     pub bare: Vec<WorkspaceId>,
@@ -81,13 +81,13 @@ pub(crate) struct RoomClose<'a> {
 /// An unknown value fails the request's deserialization (`bad request`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum CloseReason {
+pub enum CloseReason {
     /// A browser session ended and closes the tabs it opened for itself.
     SessionEnd,
 }
 
 impl CloseReason {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::SessionEnd => "session_end",
         }
@@ -96,13 +96,13 @@ impl CloseReason {
 
 /// A terminal the batch close ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EndedTerminal {
+pub struct EndedTerminal {
     pub terminal_id: String,
     pub terminal_incarnation: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct BatchCloseOutcome {
+pub struct BatchCloseOutcome {
     /// The committed (or replayed) result: `closed` surfaces and `terminals`.
     pub result: Value,
     pub resource_revision: u64,
@@ -111,11 +111,11 @@ pub(crate) struct BatchCloseOutcome {
 }
 
 impl BatchCloseOutcome {
-    pub(crate) fn closed(&self) -> Vec<SurfaceId> {
+    pub fn closed(&self) -> Vec<SurfaceId> {
         self.result["closed"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect()
     }
 
-    pub(crate) fn terminals(&self) -> Vec<EndedTerminal> {
+    pub fn terminals(&self) -> Vec<EndedTerminal> {
         self.result["terminals"]
             .as_array()
             .into_iter()
@@ -136,7 +136,7 @@ impl Mux {
     /// Plan, commit, and apply one batch close. Nothing changes unless the
     /// whole set commits; an unknown target changes nothing.
     #[track_caller]
-    pub(crate) fn commit_batch_close(
+    pub fn commit_batch_close(
         &self,
         request: BatchCloseRequest<'_>,
     ) -> anyhow::Result<BatchCloseOutcome> {
@@ -528,7 +528,7 @@ impl Mux {
 impl Mux {
     /// `close-tabs`: close these tab placements in one commit.
     #[cfg(test)]
-    pub(crate) fn close_tabs(
+    pub fn close_tabs(
         &self,
         surfaces: Vec<SurfaceId>,
         end_terminals: bool,
@@ -540,7 +540,7 @@ impl Mux {
     /// `close-tabs` with an optional `reason` (`close-reason-v1`): a
     /// `session_end` close commits the same way but is not recorded in the
     /// closed history. The reason is part of the request a key names.
-    pub(crate) fn close_tabs_for(
+    pub fn close_tabs_for(
         &self,
         surfaces: Vec<SurfaceId>,
         end_terminals: bool,
@@ -551,7 +551,7 @@ impl Mux {
     }
 
     /// [`Self::close_tabs_for`] with an optional atomic [`CloseSizingPolicy`].
-    pub(crate) fn close_tabs_for_with_sizing(
+    pub fn close_tabs_for_with_sizing(
         &self,
         surfaces: Vec<SurfaceId>,
         end_terminals: bool,
@@ -596,7 +596,7 @@ impl Mux {
     /// workspaces with no tab) in the same transaction. `rule` is the single
     /// close it keeps: `WorkspaceClose` when whole workspaces close,
     /// `TabClose` for a tab stash.
-    pub(crate) fn close_tabs_for_room_delete(
+    pub fn close_tabs_for_room_delete(
         &self,
         surfaces: Vec<SurfaceId>,
         operation: &str,
@@ -632,7 +632,7 @@ impl Mux {
     /// the single close of the request's level.
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_tabs_for_bulk(
+    pub fn close_tabs_for_bulk(
         &self,
         surfaces: Vec<SurfaceId>,
         end_terminals: bool,
@@ -660,7 +660,7 @@ impl Mux {
     /// they close in the same plan and join the group (`layout-bulk-bare-v1`).
     /// A chosen tab that left before the commit is skipped (`skip_gone`).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_tabs_and_bare_for_bulk(
+    pub fn close_tabs_and_bare_for_bulk(
         &self,
         surfaces: Vec<SurfaceId>,
         bare: Vec<WorkspaceId>,
@@ -694,7 +694,7 @@ impl Mux {
 
     /// `close-pane`, `close-screen`, or `close-tab-group` with
     /// `end_terminals`: the container and the terminals it ends, one commit.
-    pub(crate) fn close_container_ending_terminals_as(
+    pub fn close_container_ending_terminals_as(
         &self,
         actor: &Actor,
         target: BatchCloseTarget,
@@ -704,7 +704,7 @@ impl Mux {
 
     /// [`Self::close_container_ending_terminals_as`] with an optional atomic
     /// [`CloseSizingPolicy`].
-    pub(crate) fn close_container_ending_terminals_with_sizing_as(
+    pub fn close_container_ending_terminals_with_sizing_as(
         &self,
         actor: &Actor,
         target: BatchCloseTarget,
@@ -756,7 +756,7 @@ impl Mux {
     /// `close-workspace` with `end_terminals`. Same selectors, guards, and
     /// replay as `close-workspace`, plus the ended terminals in the commit.
     #[cfg(test)]
-    pub(crate) fn close_workspace_ending_terminals(
+    pub fn close_workspace_ending_terminals(
         &self,
         target: Option<WorkspaceId>,
         requested_key: Option<&str>,
@@ -779,7 +779,7 @@ impl Mux {
     /// same way but is not recorded in the closed history. The reason is part of the request a
     /// key names.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_workspace_ending_terminals_for(
+    pub fn close_workspace_ending_terminals_for(
         &self,
         target: Option<WorkspaceId>,
         requested_key: Option<&str>,

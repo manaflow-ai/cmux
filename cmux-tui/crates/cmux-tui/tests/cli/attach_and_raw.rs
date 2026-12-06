@@ -349,7 +349,7 @@ fn noun_first_cli_covers_resources_output_errors_and_private_raw_escape() {
     assert_success(&identify);
     assert!(
         String::from_utf8_lossy(&identify.stdout)
-            .contains(&format!("\"protocol\":{}", cmux_tui_core::server::PROTOCOL_VERSION))
+            .contains(&format!("\"protocol\":{}", cmux_tui_core_server::PROTOCOL_VERSION))
     );
 
     let identify_json =

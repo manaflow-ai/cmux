@@ -29,13 +29,13 @@ use crate::resource::BrowserPublicId;
 use crate::state::prelude::*;
 use crate::workspace_registry::FrontendBrowserRecord;
 
-pub(crate) const FRONTEND_BROWSER_TAB_KEYS_CAPABILITY: &str = "frontend-browser-tab-keys-v1";
+pub const FRONTEND_BROWSER_TAB_KEYS_CAPABILITY: &str = "frontend-browser-tab-keys-v1";
 
 /// Serializes keyed creations (process-wide; held for the whole creation and
 /// taken before every other lock).
-pub(crate) static KEYED_CREATION: Mutex<()> = Mutex::new(());
+pub static KEYED_CREATION: Mutex<()> = Mutex::new(());
 
-pub(crate) fn create_frontend_browser_keys_schema(tx: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_frontend_browser_keys_schema(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS frontend_browser_tab_keys (
            idempotency_key TEXT PRIMARY KEY NOT NULL,
@@ -62,7 +62,7 @@ fn browser_for_key(connection: &Connection, key: &str) -> anyhow::Result<Option<
 
 /// Whether a tab ever committed browser content `browser_id` (live or
 /// closed: closed identities keep their row as a tombstone).
-pub(crate) fn browser_committed(connection: &Connection, browser_id: &str) -> anyhow::Result<bool> {
+pub fn browser_committed(connection: &Connection, browser_id: &str) -> anyhow::Result<bool> {
     Ok(connection
         .query_row(
             "SELECT 1 FROM resource_identities WHERE public_id = ?1
@@ -77,7 +77,7 @@ pub(crate) fn browser_committed(connection: &Connection, browser_id: &str) -> an
 /// A refused reuse of a frontend browser id. One browser id belongs to at
 /// most one tab, ever: a closed tab keeps its id as a tombstone.
 #[derive(Debug)]
-pub(crate) enum FrontendBrowserReuse {
+pub enum FrontendBrowserReuse {
     /// A tab already committed this browser id (live or closed).
     Bound(String),
     /// The idempotency key's tab was closed: a new tab needs a new key.
@@ -85,8 +85,8 @@ pub(crate) enum FrontendBrowserReuse {
 }
 
 impl FrontendBrowserReuse {
-    pub(crate) const BOUND_CODE: &'static str = "frontend_browser_bound";
-    pub(crate) const KEY_CLOSED_CODE: &'static str = "frontend_browser_key_closed";
+    pub const BOUND_CODE: &'static str = "frontend_browser_bound";
+    pub const KEY_CLOSED_CODE: &'static str = "frontend_browser_key_closed";
 
     fn code(&self) -> &'static str {
         match self {
@@ -112,7 +112,7 @@ impl std::fmt::Display for FrontendBrowserReuse {
 impl std::error::Error for FrontendBrowserReuse {}
 
 /// The raw `error_code` of a refused frontend browser id reuse.
-pub(crate) fn error_code(error: &anyhow::Error) -> Option<String> {
+pub fn error_code(error: &anyhow::Error) -> Option<String> {
     error.downcast_ref::<FrontendBrowserReuse>().map(|error| error.code().to_string())
 }
 
@@ -121,7 +121,7 @@ impl Mux {
     /// parsed. Refused (`frontend_browser_bound`) before any receipt when a
     /// tab ever committed it, so no retry or caller binds one browser id to
     /// two tabs.
-    pub(crate) fn unbound_frontend_browser_id(
+    pub fn unbound_frontend_browser_id(
         connection: &Connection,
         browser_id: &str,
     ) -> anyhow::Result<BrowserPublicId> {
@@ -134,21 +134,21 @@ impl Mux {
 }
 
 /// A created or replayed frontend browser tab.
-pub(crate) struct FrontendBrowserTabOutcome {
-    pub(crate) surface: Arc<Surface>,
-    pub(crate) replayed: bool,
+pub struct FrontendBrowserTabOutcome {
+    pub surface: Arc<Surface>,
+    pub replayed: bool,
 }
 
 /// A keyed frontend browser creation: the tab `key` placed before, or what
 /// `create` made under the browser id registered for `key`.
-pub(crate) enum KeyedFrontendBrowser<T> {
+pub enum KeyedFrontendBrowser<T> {
     Placed(Arc<Surface>),
     Created(T),
 }
 
 impl Mux {
     /// `new-frontend-browser-tab {idempotency_key}`.
-    pub(crate) fn new_frontend_browser_tab_keyed_as(
+    pub fn new_frontend_browser_tab_keyed_as(
         self: &Arc<Self>,
         actor: &Actor,
         pane: Option<PaneId>,
@@ -175,7 +175,7 @@ impl Mux {
     /// (`frontend-browser-tab-workspace-v1`): the keyed creation of a tab in
     /// a workspace (its first tab when it is empty). The fingerprint names
     /// the workspace by its public id, which survives a restart.
-    pub(crate) fn new_frontend_browser_tab_in_workspace_keyed_as(
+    pub fn new_frontend_browser_tab_in_workspace_keyed_as(
         self: &Arc<Self>,
         actor: &Actor,
         workspace: WorkspaceId,
@@ -204,7 +204,7 @@ impl Mux {
     /// new pane split from `split.pane`. The fingerprint names the split
     /// (side and caller-minted ids), so the same key with another split, or
     /// without one, is `idempotency.conflict`.
-    pub(crate) fn new_frontend_browser_tab_split_keyed_as(
+    pub fn new_frontend_browser_tab_split_keyed_as(
         self: &Arc<Self>,
         actor: &Actor,
         split: TabSplit,
@@ -290,7 +290,7 @@ impl Mux {
     /// carrying that id (`frontend_browser_id`). A retry with the same key
     /// answers the tab placed before, or resumes a failed creation under the
     /// same id; another request under the key is `idempotency.conflict`.
-    pub(crate) fn keyed_frontend_browser<T>(
+    pub fn keyed_frontend_browser<T>(
         self: &Arc<Self>,
         key: &str,
         record: FrontendBrowserRecord,
@@ -337,12 +337,12 @@ impl Mux {
 
 impl Mux {
     /// Whether a keyed frontend browser creation already recorded `key`.
-    pub(crate) fn has_frontend_browser_key(&self, key: &str) -> anyhow::Result<bool> {
+    pub fn has_frontend_browser_key(&self, key: &str) -> anyhow::Result<bool> {
         Ok(self.read_registry_state(|c| browser_for_key(c, key))?.is_some())
     }
 
     /// The placed tab a keyed `new-frontend-browser-tab` made under `key`.
-    pub(crate) fn keyed_frontend_browser_tab(
+    pub fn keyed_frontend_browser_tab(
         &self,
         key: &str,
     ) -> anyhow::Result<Option<Arc<Surface>>> {
@@ -359,7 +359,7 @@ impl Mux {
 
 /// Records the browser id and request fingerprint of `key` (in the frontend
 /// browser record's commit).
-pub(crate) fn insert_key(
+pub fn insert_key(
     tx: &Transaction<'_>,
     key: &str,
     browser_id: &str,
@@ -377,7 +377,7 @@ pub(crate) fn insert_key(
 #[cfg(test)]
 #[allow(dead_code, reason = "test convenience")]
 impl Mux {
-    pub(crate) fn new_frontend_browser_tab_keyed(
+    pub fn new_frontend_browser_tab_keyed(
         self: &Arc<Self>,
         pane: Option<PaneId>,
         record: FrontendBrowserRecord,

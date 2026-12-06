@@ -19,15 +19,15 @@ const MAX_REPLY: u64 = 4 * 1024 * 1024;
 static ADDS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
 
 /// How long a socket still coming up (the agent or the daemon restarting) is waited for.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const CONNECT_PATIENCE: Duration = Duration::from_millis(300);
 /// How long one page of GitHub's repository list waits out a transient refusal (the agent busy
 /// or not bound yet, cmux Cloud out of reach, a short rate limit). The agent waits too.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const REPOS_PATIENCE: Duration = Duration::from_secs(15);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const REPOS_PATIENCE: Duration = Duration::from_millis(600);
 
 fn transport_error() -> Failure {
@@ -61,14 +61,15 @@ fn socket_request(path: &Path, request: &Value) -> Result<Value, Failure> {
     }
     serde_json::from_str(&line).map_err(|_| transport_error())
 }
-struct Runtime<'a> {
+#[doc(hidden)]
+pub struct Runtime<'a> {
     mux: &'a Mux,
     home: PathBuf,
-    seed_socket: PathBuf,
+    pub seed_socket: PathBuf,
     agent_socket: PathBuf,
 }
 impl<'a> Runtime<'a> {
-    fn new(mux: &'a Mux, home: PathBuf) -> Self {
+    pub fn new(mux: &'a Mux, home: PathBuf) -> Self {
         Self {
             mux,
             home,
@@ -480,7 +481,7 @@ fn stale_result(completed: &Value, repo: &str, folder: &Path) -> bool {
         || completed.get("head").and_then(Value::as_str).is_none_or(|head| head.is_empty())
 }
 
-pub(crate) fn handle(mux: &Mux, cmd: &str, args: &Value) -> Value {
+pub fn handle(mux: &Mux, cmd: &str, args: &Value) -> Value {
     let result = (|| {
         if cmd == "cloud.repo.local" {
             let mut result = super::local::local_catalog(mux).map_err(|_| {

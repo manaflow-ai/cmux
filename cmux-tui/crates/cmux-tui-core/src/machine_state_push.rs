@@ -61,13 +61,13 @@ pub trait Host: Send + Sync + 'static {
 
 /// The waits; tests shorten them.
 #[derive(Clone, Debug)]
-pub(crate) struct Timing {
+pub struct Timing {
     /// An open socket sends the protocol's ping this often.
-    pub(crate) keepalive: Duration,
+    pub keepalive: Duration,
     /// One socket upgrade or write.
-    pub(crate) handshake: Duration,
+    pub handshake: Duration,
     /// The reconnect waits (`push::backoff`) are divided by this.
-    pub(crate) speedup: u32,
+    pub speedup: u32,
 }
 
 impl Default for Timing {
@@ -166,7 +166,7 @@ impl Drop for MachineStatePush {
 }
 
 /// `scheme://host[:port]` of `raw`: https, or http on a loopback host; no path, query or user.
-pub(crate) fn platform_origin(raw: &str) -> Option<String> {
+pub fn platform_origin(raw: &str) -> Option<String> {
     let url = url::Url::parse(raw.trim()).ok()?;
     if !url.username().is_empty()
         || url.password().is_some()
@@ -190,7 +190,7 @@ pub(crate) fn platform_origin(raw: &str) -> Option<String> {
 }
 
 impl MachineStatePush {
-    pub(crate) fn with_timing(timing: Timing) -> Self {
+    pub fn with_timing(timing: Timing) -> Self {
         Self {
             runtime: OnceLock::new(),
             shared: Arc::new(Shared {
@@ -293,13 +293,13 @@ impl MachineStatePush {
 
     /// How many machines `client` holds a watch for.
     #[cfg(test)]
-    pub(crate) fn watching(&self, client: u64) -> usize {
+    pub fn watching(&self, client: u64) -> usize {
         self.shared.lock().clients.get(&client).map_or(0, |c| c.machines.len())
     }
 }
 
 /// The daemon behind the sockets: the lease the app gave it, and the Cloud app server.
-pub(crate) struct MuxHost(pub(crate) Weak<Mux>);
+pub struct MuxHost(pub Weak<Mux>);
 
 impl Host for MuxHost {
     fn bearer(&self) -> Result<(Zeroizing<String>, u64), ()> {

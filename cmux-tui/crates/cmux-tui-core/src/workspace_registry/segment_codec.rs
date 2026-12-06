@@ -15,27 +15,27 @@ use std::io::Read as _;
 use anyhow::Context as _;
 use flate2::read::GzDecoder;
 
-pub(crate) const GZIP_JSON_V1: &str = "gzip-json-v1";
-pub(crate) const ZSTD_JSON_V1: &str = "zstd-json-v1";
+pub const GZIP_JSON_V1: &str = "gzip-json-v1";
+pub const ZSTD_JSON_V1: &str = "zstd-json-v1";
 /// The codec new segments are written with.
-pub(crate) const SEAL_CODEC: &str = ZSTD_JSON_V1;
+pub const SEAL_CODEC: &str = ZSTD_JSON_V1;
 /// zstd level 3 compresses at hundreds of MB/s on one core, so a 16 MiB
 /// segment costs tens of milliseconds on the maintenance thread; the higher
 /// levels doubled the ratio of an already 500x stream for 30x the CPU.
 const ZSTD_LEVEL: i32 = 3;
 
-pub(crate) fn is_known(codec: &str) -> bool {
+pub fn is_known(codec: &str) -> bool {
     codec == GZIP_JSON_V1 || codec == ZSTD_JSON_V1
 }
 
 /// `json` as a segment's stored content in [`SEAL_CODEC`].
-pub(crate) fn encode(json: &[u8]) -> anyhow::Result<Vec<u8>> {
+pub fn encode(json: &[u8]) -> anyhow::Result<Vec<u8>> {
     zstd::bulk::compress(json, ZSTD_LEVEL).context("compress journal segment")
 }
 
 /// The JSON of a stored segment, at most `limit` bytes: a longer stream is
 /// returned cut at `limit + 1` bytes, so the caller's length check fails.
-pub(crate) fn decode(codec: &str, compressed: &[u8], limit: usize) -> anyhow::Result<Vec<u8>> {
+pub fn decode(codec: &str, compressed: &[u8], limit: usize) -> anyhow::Result<Vec<u8>> {
     let mut json = Vec::with_capacity(limit);
     match codec {
         GZIP_JSON_V1 => {

@@ -31,14 +31,15 @@ iroh-transport = ["cmux-remote/iroh-transport"]
 # The DLL is the whole daemon, so it carries the `identify` reply itself (cmux-tui-core
 # server/identify_reply.rs); the thin executable installs nothing.
 # The DLL has no cmux-tui binary to install the build identity, so it compiles it in.
-windows-thin-exe = ["cmux-tui-core/bundled-identify", "dep:cmux-build-identity", "dep:acpmux-build-id"]
+windows-thin-exe = ["cmux-tui-core-server/bundled-identify", "dep:cmux-build-identity", "dep:acpmux-build-id"]
 # Debug only: patch the running daemon in place under `dx serve --hot-patch`
 # (cmux-tui-core/src/hotpatch.rs). No shipped build enables it.
 # It also builds cmux-terminal-client: dx 0.7.10 replays every workspace crate that
 # depends on an edited one, and fails on one its first build never compiled.
 hotpatch = [
     "cmux-tui-core/hotpatch",
-    "cmux-tui-core/bundled-identify",
+    "cmux-tui-core-server/hotpatch",
+    "cmux-tui-core-server/bundled-identify",
     "dep:cmux-terminal-client",
     "dep:cmux-build-identity",
     "dep:acpmux-build-id",
@@ -97,6 +98,7 @@ png.workspace = true
 # cmux-conversation, no new crate.
 pulldown-cmark = { version = "0.13", default-features = false }
 cmux-tui-core.workspace = true
+cmux-tui-core-server.workspace = true
 cmux-palette-ranker.workspace = true
 cmux-daemon-launch-core = { path = "../cmux-daemon-launch-core" }
 # The held remote tree (session/remote/held_tree.rs).
@@ -323,8 +325,8 @@ serde_json.workspace = true
 cmux-build-identity.workspace = true
 acpmux-build-id = { path = "../acpmux-build-id" }
 # The library's tests serve `identify` in process, with no cmux-tui binary to install it
-# (cmux-tui-core server/identify_reply.rs).
-cmux-tui-core = { workspace = true, features = ["bundled-identify"] }
+# (cmux-tui-core-server server/identify_reply.rs).
+cmux-tui-core-server = { workspace = true, features = ["bundled-identify"] }
 cmux-build-space = { workspace = true, features = ["testing"] }
 # The TUI's list views are held to flat per-frame work in N (cmux-view-rows src/frame_work.rs).
 cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }

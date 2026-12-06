@@ -17,23 +17,23 @@ use crate::{Mux, panic_free::RecoverPoison};
 
 // Output coalescing only ever held terminal output, which shipped builds no
 // longer journal (output_store.rs); the ingress tests still exercise it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod coalesce;
 mod completion;
-pub(crate) mod contention;
+pub mod contention;
 mod disk_full;
 mod terminal_offer;
-pub(crate) use completion::JournalBatchReceipt;
+pub use completion::JournalBatchReceipt;
 use completion::{complete_batch_error, complete_batch_success};
-pub(crate) use terminal_offer::TerminalOffer;
+pub use terminal_offer::TerminalOffer;
 
 const JOURNAL_TERMINAL_QUEUE_CAPACITY: usize = 1024;
 const JOURNAL_DURABLE_QUEUE_CAPACITY: usize = 256;
 const JOURNAL_TERMINAL_BATCH_CHUNKS: usize = 64;
 const JOURNAL_DURABLE_BATCH_BYTES: usize = 8 * 1024 * 1024;
-#[cfg(test)]
-pub(crate) const TERMINAL_OUTPUT_INGRESS_BYTES: usize = 64 * 1024;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+pub const TERMINAL_OUTPUT_INGRESS_BYTES: usize = 64 * 1024;
+#[cfg(any(test, feature = "test-support"))]
 const TERMINAL_OUTPUT_BATCH_BYTES: usize = 256 * 1024;
 const JOURNAL_TERMINAL_FAILURE_RETRY_ATTEMPTS: usize = 6;
 /// A guest can be descheduled for several seconds while its state disk is
@@ -47,13 +47,13 @@ const JOURNAL_TERMINAL_FAILURE_RETRY_ATTEMPTS: usize = 6;
 const JOURNAL_DURABLE_WAIT: Duration = Duration::from_secs(30);
 /// The short deadline a deadline test sets on its own ingress
 /// (`Mux::set_journal_durable_wait_for_test`).
-#[cfg(test)]
-pub(crate) const JOURNAL_DEADLINE_TEST_WAIT: Duration = Duration::from_secs(2);
-#[cfg(not(test))]
+#[cfg(any(test, feature = "test-support"))]
+pub const JOURNAL_DEADLINE_TEST_WAIT: Duration = Duration::from_secs(2);
+#[cfg(not(any(test, feature = "test-support")))]
 const JOURNAL_DURABLE_WAIT_ENV: &str = "CMUX_TUI_JOURNAL_DURABLE_WAIT_MS";
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const JOURNAL_DURABLE_WAIT_MIN: Duration = Duration::from_secs(5);
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const JOURNAL_DURABLE_WAIT_MAX: Duration = crate::diagnostics::JOURNAL_APPEND_LONGEST_WAIT;
 const JOURNAL_COMMIT_RESULT_WAIT: Duration = Duration::from_secs(1);
 const JOURNAL_WRITER_SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
@@ -79,7 +79,7 @@ fn writer_stall() -> Option<Duration> {
     })
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn journal_durable_wait() -> Duration {
     static WAIT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *WAIT.get_or_init(|| {
@@ -95,12 +95,12 @@ fn journal_durable_wait() -> Duration {
 }
 
 #[derive(Debug)]
-pub(crate) struct JournalCommitIndeterminate {
+pub struct JournalCommitIndeterminate {
     waited: Duration,
 }
 
 impl JournalCommitIndeterminate {
-    pub(crate) const fn after(waited: Duration) -> Self {
+    pub const fn after(waited: Duration) -> Self {
         Self { waited }
     }
 }
@@ -163,7 +163,7 @@ pub enum FrontendJournalEvent {
 }
 
 impl FrontendJournalEvent {
-    pub(crate) fn generation(&self) -> &str {
+    pub fn generation(&self) -> &str {
         match self {
             Self::Focus { generation, .. }
             | Self::Resize { generation, .. }
@@ -171,7 +171,7 @@ impl FrontendJournalEvent {
         }
     }
 
-    pub(crate) fn event_id(&self) -> &str {
+    pub fn event_id(&self) -> &str {
         match self {
             Self::Focus { event_id, .. }
             | Self::Resize { event_id, .. }
@@ -179,7 +179,7 @@ impl FrontendJournalEvent {
         }
     }
 
-    pub(crate) fn frontend_projection_id(&self) -> &FrontendProjectionPublicId {
+    pub fn frontend_projection_id(&self) -> &FrontendProjectionPublicId {
         match self {
             Self::Focus { frontend_projection_id, .. }
             | Self::Resize { frontend_projection_id, .. }
@@ -189,7 +189,7 @@ impl FrontendJournalEvent {
 }
 
 #[derive(Debug)]
-pub(crate) enum JournalIngressEvent {
+pub enum JournalIngressEvent {
     /// Terminal-lane ordering fence. It appends no record, but its durable
     /// completion proves every earlier terminal output or resize committed
     /// before an exit transaction can remove that terminal's topology.
@@ -197,7 +197,7 @@ pub(crate) enum JournalIngressEvent {
     /// Test-only: shipped builds cannot construct terminal output for the
     /// journal (output_store.rs owns output). Kept for the ingress tests and
     /// for writer code that still reads older registries' records.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     TerminalOutput {
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -247,18 +247,18 @@ pub(crate) enum JournalIngressEvent {
 /// barriers never wait behind producers, and producers never wait behind a
 /// large output burst.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum JournalLane {
+pub enum JournalLane {
     Terminal,
     Durable,
 }
 
 impl JournalIngressEvent {
-    pub(crate) fn lane(&self) -> JournalLane {
+    pub fn lane(&self) -> JournalLane {
         match self {
             Self::TerminalBarrier
             | Self::TerminalResize { .. }
             | Self::TerminalOutputGap { .. } => JournalLane::Terminal,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::TerminalOutput { .. } => JournalLane::Terminal,
             Self::Frontend { .. } | Self::Producer { .. } | Self::AgentHookCleared { .. } => {
                 JournalLane::Durable
@@ -269,7 +269,7 @@ impl JournalIngressEvent {
     fn estimated_bytes(&self) -> usize {
         match self {
             Self::TerminalBarrier => 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::TerminalOutput { bytes, .. } => bytes.len(),
             Self::TerminalResize { .. } => 64,
             Self::TerminalOutputGap { .. } => 128,
@@ -303,7 +303,7 @@ impl JournalIngressEvent {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn merge_output(&mut self, next: Self) -> Option<Self> {
         match self {
             Self::TerminalOutput { terminal_id, generation, bytes, .. } => match next {
@@ -379,7 +379,7 @@ impl JournalIngressCompletion {
     }
 }
 
-pub(crate) struct QueuedJournalEvent {
+pub struct QueuedJournalEvent {
     event: JournalIngressEvent,
     completion: Option<JournalIngressCompletion>,
 }
@@ -389,7 +389,7 @@ impl QueuedJournalEvent {
         self.completion.as_ref().map(JournalIngressCompletion::deadline)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn merge_output(&mut self, next: Self) -> Option<Self> {
         if self.completion.is_some() || next.completion.is_some() {
             return Some(next);
@@ -398,7 +398,7 @@ impl QueuedJournalEvent {
     }
 }
 
-pub(crate) struct JournalIngressSender {
+pub struct JournalIngressSender {
     terminal_sender: Option<SyncSender<QueuedJournalEvent>>,
     durable_sender: Option<SyncSender<QueuedJournalEvent>>,
     wake_sender: Option<SyncSender<()>>,
@@ -502,15 +502,15 @@ impl JournalWriter {
     }
 }
 
-pub(crate) struct JournalIngressReceivers {
+pub struct JournalIngressReceivers {
     terminal: Receiver<QueuedJournalEvent>,
     durable: Receiver<QueuedJournalEvent>,
     wake: Receiver<()>,
     state: Arc<JournalIngressState>,
 }
 
-#[cfg(test)]
-pub(crate) enum JournalIngressTrySendError {
+#[cfg(any(test, feature = "test-support"))]
+pub enum JournalIngressTrySendError {
     Full { event: Box<JournalIngressEvent>, space_epoch: u64 },
     Failed { event: Box<JournalIngressEvent>, error: String },
 }
@@ -527,26 +527,26 @@ struct JournalIngressState {
     disk_full: disk_full::DiskFullState,
     /// Markers for records the full terminal lane refused (terminal_offer.rs).
     owed_terminal_gaps: Mutex<terminal_offer::OwedTerminalGaps>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     failure_notifier: Mutex<Option<SyncSender<String>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     nonretryable_failure_hook: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     enqueue_full_notifier: Mutex<Option<SyncSender<()>>>,
     /// This ingress's durable wait in milliseconds; 0 is [`JOURNAL_DURABLE_WAIT`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     durable_wait_ms: std::sync::atomic::AtomicU64,
 }
 
 impl JournalIngressState {
     /// How long a commit may take before its waiters get a timeout. Shipped builds: one value per
     /// process (`journal_durable_wait`). Test builds: this ingress's own value.
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn durable_wait(&self) -> Duration {
         journal_durable_wait()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn durable_wait(&self) -> Duration {
         match self.durable_wait_ms.load(Ordering::Acquire) {
             0 => JOURNAL_DURABLE_WAIT,
@@ -580,14 +580,14 @@ impl JournalIngressState {
         self.publish_queue_space();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn notify_failure_for_test(&self, failure: &str) {
         if let Some(notifier) = self.failure_notifier.lock().recover_poison().take() {
             let _ = notifier.send(failure.to_string());
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn pause_nonretryable_failure_for_test(&self) -> bool {
         let hook = self.nonretryable_failure_hook.lock().recover_poison().take();
         let Some((entered, release)) = hook else { return false };
@@ -632,7 +632,7 @@ impl JournalIngressState {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn wait_for_queue_space_change(&self, observed: u64) -> Result<(), String> {
         let mut epoch = self.queue_space_epoch.lock().recover_poison();
         while *epoch == observed {
@@ -644,7 +644,7 @@ impl JournalIngressState {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn notify_enqueue_full_for_test(&self) {
         if let Some(notifier) = self.enqueue_full_notifier.lock().recover_poison().take() {
             let _ = notifier.send(());
@@ -653,7 +653,7 @@ impl JournalIngressState {
 }
 
 impl JournalIngressSender {
-    pub(crate) fn new(enabled: bool) -> (Self, Option<JournalIngressReceivers>) {
+    pub fn new(enabled: bool) -> (Self, Option<JournalIngressReceivers>) {
         let state = Arc::new(JournalIngressState::default());
         if !enabled {
             return (
@@ -685,12 +685,12 @@ impl JournalIngressSender {
     /// Test-only: waits for room in the terminal lane with no time limit.
     /// Shipped code offers its terminal-lane records (terminal_offer.rs): its
     /// callers hold terminal locks.
-    #[cfg(test)]
-    pub(crate) fn send(&self, event: JournalIngressEvent) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn send(&self, event: JournalIngressEvent) {
         debug_assert!(event.lane() == JournalLane::Terminal);
         let Some(sender) = &self.terminal_sender else { return };
         match event {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             JournalIngressEvent::TerminalOutput {
                 terminal_id,
                 generation,
@@ -716,8 +716,8 @@ impl JournalIngressSender {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn try_send(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn try_send(
         &self,
         event: JournalIngressEvent,
     ) -> Result<(), JournalIngressTrySendError> {
@@ -753,15 +753,15 @@ impl JournalIngressSender {
         }
     }
 
-    pub(crate) fn send_durable(&self, event: JournalIngressEvent) -> anyhow::Result<()> {
+    pub fn send_durable(&self, event: JournalIngressEvent) -> anyhow::Result<()> {
         self.send_durable_until(event, self.durable_deadline())
     }
 
-    pub(crate) fn durable_deadline(&self) -> Instant {
+    pub fn durable_deadline(&self) -> Instant {
         Instant::now() + self.state.durable_wait()
     }
 
-    pub(crate) fn send_durable_until(
+    pub fn send_durable_until(
         &self,
         event: JournalIngressEvent,
         deadline: Instant,
@@ -801,11 +801,11 @@ impl JournalIngressSender {
         outcome
     }
 
-    pub(crate) fn flush_terminal(&self) -> anyhow::Result<()> {
+    pub fn flush_terminal(&self) -> anyhow::Result<()> {
         self.send_durable(JournalIngressEvent::TerminalBarrier)
     }
 
-    pub(crate) fn send_producer(
+    pub fn send_producer(
         &self,
         ingress: crate::JournalIngress,
         validated: crate::journal_kernel::ValidatedJournalIngress,
@@ -850,14 +850,14 @@ impl JournalIngressSender {
         outcome
     }
 
-    pub(crate) const fn enabled(&self) -> bool {
+    pub const fn enabled(&self) -> bool {
         self.terminal_sender.is_some()
     }
 
     /// True when [`Self::send_durable`] would queue for a running writer:
     /// the durable lane exists, the writer runs, and the caller is not the
     /// writer thread (which would wait on itself).
-    pub(crate) fn accepts_durable(&self) -> bool {
+    pub fn accepts_durable(&self) -> bool {
         self.durable_sender.is_some()
             && self.state.admission_error().is_none()
             && self.writer.lock().is_ok_and(|owner| {
@@ -869,7 +869,7 @@ impl JournalIngressSender {
             })
     }
 
-    pub(crate) fn is_current_writer_thread(&self) -> bool {
+    pub fn is_current_writer_thread(&self) -> bool {
         self.writer.lock().is_ok_and(|owner| {
             matches!(
                 &*owner,
@@ -879,11 +879,11 @@ impl JournalIngressSender {
         })
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.state.closed.load(Ordering::Acquire)
     }
 
-    pub(crate) fn close_and_join(&self) -> anyhow::Result<()> {
+    pub fn close_and_join(&self) -> anyhow::Result<()> {
         self.close_and_join_until(Instant::now() + JOURNAL_WRITER_SHUTDOWN_WAIT)
     }
 
@@ -923,7 +923,7 @@ impl JournalIngressSender {
         }
     }
 
-    pub(crate) fn spawn_writer(
+    pub fn spawn_writer(
         &self,
         name: &str,
         task: impl FnOnce() + Send + 'static,
@@ -947,19 +947,19 @@ impl JournalIngressSender {
     }
 
     /// A test about the deadline sets this ingress's durable wait (others keep the 30 s default).
-    #[cfg(test)]
-    pub(crate) fn set_durable_wait_for_test(&self, wait: Duration) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_durable_wait_for_test(&self, wait: Duration) {
         let milliseconds = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1);
         self.state.durable_wait_ms.store(milliseconds, Ordering::Release);
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_failure_notifier_for_test(&self, notifier: SyncSender<String>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_failure_notifier_for_test(&self, notifier: SyncSender<String>) {
         *self.state.failure_notifier.lock().recover_poison() = Some(notifier);
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_nonretryable_failure_hook_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_nonretryable_failure_hook_for_test(
         &self,
         entered: SyncSender<()>,
         release: Receiver<()>,
@@ -967,16 +967,17 @@ impl JournalIngressSender {
         *self.state.nonretryable_failure_hook.lock().recover_poison() = Some((entered, release));
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     fn install_enqueue_full_notifier_for_test(&self, notifier: SyncSender<()>) {
         *self.state.enqueue_full_notifier.lock().recover_poison() = Some(notifier);
     }
 
-    pub(crate) fn stats(&self) -> &crate::diagnostics::JournalWriterStats {
+    pub fn stats(&self) -> &crate::diagnostics::JournalWriterStats {
         &self.state.stats
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn enqueue(
         &self,
         sender: &SyncSender<QueuedJournalEvent>,
@@ -1018,7 +1019,7 @@ impl JournalIngressSender {
                     return Err(self.writer_error());
                 }
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.state.notify_enqueue_full_for_test();
             self.state.wait_for_queue_space_change(space_epoch)?;
         }
@@ -1160,7 +1161,7 @@ impl JournalIngressSender {
     }
 }
 
-pub(crate) fn start(
+pub fn start(
     mux: &Arc<Mux>,
     receivers: Option<JournalIngressReceivers>,
 ) -> anyhow::Result<()> {
@@ -1300,7 +1301,7 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                                 < JOURNAL_TERMINAL_FAILURE_RETRY_ATTEMPTS
                         {
                             uncompleted_nonretryable_failures += 1;
-                            #[cfg(test)]
+                            #[cfg(any(test, feature = "test-support"))]
                             if receivers.state.pause_nonretryable_failure_for_test() {
                                 continue;
                             }
@@ -1404,7 +1405,7 @@ fn stop_writer_after_retry_deadline(
     // Journal persistence is a recoverability aid, not a reason to tear down
     // every live terminal host. The failed state rejects later journal writes
     // while the daemon remains available for the user to recover the session.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     receivers.state.notify_failure_for_test(&failure);
     complete_batch_error(batch, failure.clone());
     for pending_batch in pending {
@@ -1458,7 +1459,7 @@ fn receive_batch(receivers: &JournalIngressReceivers) -> Option<Vec<QueuedJourna
         }
         // Test builds: plain terminal output waits a bounded window for more
         // output (coalesce.rs). Shipped builds journal no output.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         coalesce::hold_terminal_output(receivers, &mut batch, &mut durable, terminal_drained);
         batch.append(&mut durable);
         if !batch.is_empty() {
@@ -1488,9 +1489,9 @@ fn drain_lane(
         };
         drained += 1;
         drained_bytes = drained_bytes.saturating_add(next.event.estimated_bytes());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         coalesce::push_coalesced(batch, next);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         batch.push(next);
     }
     drained

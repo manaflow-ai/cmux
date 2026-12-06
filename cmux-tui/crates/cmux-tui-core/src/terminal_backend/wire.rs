@@ -20,22 +20,22 @@ use super::{
 };
 
 /// The `t` of every frame line.
-pub(crate) const FRAME_TYPES: [&str; 3] = ["data", "credit", "end"];
+pub const FRAME_TYPES: [&str; 3] = ["data", "credit", "end"];
 
 /// The host op that opens a connector link.
-pub(crate) const CONNECTOR_OPEN: &str = "cmux.terminal.connector.open";
+pub const CONNECTOR_OPEN: &str = "cmux.terminal.connector.open";
 /// The host op that opens a byte-backend terminal.
-pub(crate) const BACKEND_OPEN: &str = "cmux.terminal.backend.open";
+pub const BACKEND_OPEN: &str = "cmux.terminal.backend.open";
 /// The host op that resumes one.
-pub(crate) const BACKEND_RESUME: &str = "cmux.terminal.backend.resume";
+pub const BACKEND_RESUME: &str = "cmux.terminal.backend.resume";
 /// The host op that opens a host-owned SSH channel for a terminal.
-pub(crate) const CHANNEL_OPEN: &str = "cmux.terminal.channel.open";
+pub const CHANNEL_OPEN: &str = "cmux.terminal.channel.open";
 /// Host events to a backend: the session host's grid changed, or it closed
 /// the terminal.
-pub(crate) const BACKEND_RESIZE: &str = "cmux.terminal.backend.resize";
-pub(crate) const BACKEND_CLOSE: &str = "cmux.terminal.backend.close";
+pub const BACKEND_RESIZE: &str = "cmux.terminal.backend.resize";
+pub const BACKEND_CLOSE: &str = "cmux.terminal.backend.close";
 /// The host event that asks an app to close a link.
-pub(crate) const CONNECTOR_CLOSE: &str = "cmux.terminal.connector.close";
+pub const CONNECTOR_CLOSE: &str = "cmux.terminal.connector.close";
 
 fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, BackendError> {
     value.get(key).ok_or_else(|| BackendError::invalid(format!("{key} is missing")))
@@ -55,7 +55,7 @@ fn number(value: &Value, key: &str) -> Result<u64, BackendError> {
 }
 
 /// A frame line from a server.
-pub(crate) fn frame_from_json(value: &Value) -> Result<Frame, BackendError> {
+pub fn frame_from_json(value: &Value) -> Result<Frame, BackendError> {
     let channel = text(value, "channel")?;
     let body = match value["t"].as_str() {
         Some("data") => {
@@ -106,7 +106,7 @@ fn end_from_json(value: &Value) -> Result<End, BackendError> {
 }
 
 /// A frame line for a server.
-pub(crate) fn frame_to_json(frame: &Frame) -> Value {
+pub fn frame_to_json(frame: &Frame) -> Value {
     let channel = &frame.channel;
     match &frame.body {
         FrameBody::Data { offset, bytes } => json!({
@@ -132,13 +132,13 @@ pub(crate) fn frame_to_json(frame: &Frame) -> Value {
 /// The params of `cmux.terminal.connector.open`. Missing fields read as
 /// empty so the call still reaches the token check (every attempt burns the
 /// token); the registry then refuses the empty kind or target.
-pub(crate) fn link_open_from_params(params: &Value) -> LinkOpen {
+pub fn link_open_from_params(params: &Value) -> LinkOpen {
     let get = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
     LinkOpen { kind: get("kind"), target: get("target"), open_token: OpenToken(get("open_token")) }
 }
 
 /// The params of `cmux.terminal.backend.open` (lenient, like links).
-pub(crate) fn terminal_open_from_params(params: &Value) -> super::terminals::TerminalOpen {
+pub fn terminal_open_from_params(params: &Value) -> super::terminals::TerminalOpen {
     let get = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
     super::terminals::TerminalOpen {
         kind: get("kind"),
@@ -148,17 +148,17 @@ pub(crate) fn terminal_open_from_params(params: &Value) -> super::terminals::Ter
 }
 
 /// A `host.result` with `value`.
-pub(crate) fn result_reply(id: &Value, value: Value) -> Value {
+pub fn result_reply(id: &Value, value: Value) -> Value {
     json!({ "t": "host.result", "id": id, "value": value })
 }
 
 /// The `host.result` value of `cmux.terminal.connector.open`.
-pub(crate) fn link_answer_value(answer: &LinkAnswer) -> Value {
+pub fn link_answer_value(answer: &LinkAnswer) -> Value {
     json!({ "channel": answer.channel, "window_bytes": answer.window_bytes })
 }
 
 /// A `host.error` for an interface error.
-pub(crate) fn error_reply(id: &Value, error: &BackendError) -> Value {
+pub fn error_reply(id: &Value, error: &BackendError) -> Value {
     let mut reply = json!({
         "t": "host.error", "id": id, "code": error.code(),
         "message": error.to_string(), "retryable": error.retryable(),
@@ -175,6 +175,6 @@ pub(crate) fn error_reply(id: &Value, error: &BackendError) -> Value {
 }
 
 /// The host event that asks the app to close `channel`.
-pub(crate) fn close_event(channel: &str) -> Value {
+pub fn close_event(channel: &str) -> Value {
     json!({ "t": "host.event", "op": CONNECTOR_CLOSE, "data": { "channel": channel } })
 }

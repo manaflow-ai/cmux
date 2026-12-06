@@ -146,7 +146,7 @@ fn an_old_server_refusal_names_the_servers_own_update_command() {
 
 #[test]
 fn an_overlapping_api_revision_range_is_accepted() {
-    let (current, minimum) = cmux_tui_core::server::api_revision_range();
+    let (current, minimum) = cmux_tui_core_server::api_revision_range();
     validate_remote_identity(&json!({
         "app": "cmux-tui",
         "protocol": SUPPORTED_PROTOCOL_VERSION,
@@ -211,8 +211,8 @@ fn this_daemons_identify_is_accepted_by_this_client() {
     // The two ends of one build agree: the daemon's `min_protocol` is in reach.
     validate_remote_identity(&json!({
         "app": "cmux-tui",
-        "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
-        "min_protocol": cmux_tui_core::server::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION,
+        "protocol": cmux_tui_core_server::PROTOCOL_VERSION,
+        "min_protocol": cmux_tui_core_server::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION,
     }))
     .unwrap();
 }

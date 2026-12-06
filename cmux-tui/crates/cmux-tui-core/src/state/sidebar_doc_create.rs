@@ -38,13 +38,13 @@ use crate::user_settings::NewWorkspacePlacement;
 use crate::workspace_registry::personal_store::{DEFAULT_PROFILE_ID, read_pins};
 
 /// The workspaces a new one can be placed after, by workspace key.
-pub(crate) struct Anchors<'a> {
+pub struct Anchors<'a> {
     /// The session's active workspace before the create.
-    pub(crate) current: Option<&'a str>,
+    pub current: Option<&'a str>,
     /// The live workspace that made it, when the create places by creator.
-    pub(crate) creator: Option<&'a str>,
+    pub creator: Option<&'a str>,
     /// An agent or script create: `afterCurrent` means after `creator`.
-    pub(crate) by_creator: bool,
+    pub by_creator: bool,
 }
 
 /// Adopt the new workspaces `placed` (keys, in creation order; each has its
@@ -52,7 +52,7 @@ pub(crate) struct Anchors<'a> {
 /// and move their personal rows to match. Returns whether the document took
 /// them; when it refuses, the rows stay dirty and the old-order sync that
 /// follows places them.
-pub(crate) fn place(
+pub fn place(
     transaction: &Transaction<'_>,
     local: &str,
     placed: &[String],
@@ -99,7 +99,7 @@ pub(crate) fn place(
 /// of its own) to the top of its machine section in the document, as a new
 /// workspace under `top`; its old slot follows the document. Nothing without
 /// the document, or when the group is not at a machine section's top level.
-pub(crate) fn place_group_at_top(transaction: &Transaction<'_>, group: &str) -> anyhow::Result<()> {
+pub fn place_group_at_top(transaction: &Transaction<'_>, group: &str) -> anyhow::Result<()> {
     if !store::is_migrated(transaction)? {
         return Ok(());
     }

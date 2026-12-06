@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// the session's connections and its routing tables, never through a shared lock.
 /// On by default (S1.7); `CMUX_TUI_RDS_INPUT=0` (or `false`, `off`, `no`) keeps the old path, the fallback for one
 /// nightly before S1.8 deletes it with this switch.
-pub(crate) struct InputLaneSwitch(AtomicBool);
+pub struct InputLaneSwitch(AtomicBool);
 
 impl InputLaneSwitch {
     /// The switch as the daemon's environment sets it. The first one a process reads is logged, so a daemon's log
     /// says which path its keys take.
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         let value = std::env::var("CMUX_TUI_RDS_INPUT").ok();
         let switch = Self::from_value(value.as_deref());
         static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -41,13 +41,13 @@ impl InputLaneSwitch {
     }
 
     /// Whether stage S1 is on for this mux.
-    pub(crate) fn on(&self) -> bool {
+    pub fn on(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 
     /// Turns stage S1 on or off for this mux (tests).
-    #[cfg(test)]
-    pub(crate) fn set_for_test(&self, on: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_for_test(&self, on: bool) {
         self.0.store(on, Ordering::Relaxed);
     }
 }

@@ -12,7 +12,7 @@ use crate::Actor;
 
 /// Daemon-internal `pane.split` field: the new pane holds a browser at this
 /// URL instead of a terminal.
-pub(crate) const PANE_BROWSER_URL_FIELD: &str = "pane_browser_url";
+pub const PANE_BROWSER_URL_FIELD: &str = "pane_browser_url";
 
 /// A new pane on the `direction` side of `pane` (`right`, `down`, `left` or
 /// `up`) that holds only one new tab: one `pane.split` commit and one
@@ -22,20 +22,20 @@ pub(crate) const PANE_BROWSER_URL_FIELD: &str = "pane_browser_url";
 /// and so does a Reopen Closed tab whose pane is gone, split off its neighbor
 /// again at its old share (`ratio`).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TabSplit {
-    pub(crate) pane: PaneId,
-    pub(crate) direction: &'static str,
-    pub(crate) pane_id: Option<String>,
-    pub(crate) split_id: Option<String>,
+pub struct TabSplit {
+    pub pane: PaneId,
+    pub direction: &'static str,
+    pub pane_id: Option<String>,
+    pub split_id: Option<String>,
     /// The new pane's share of the split (default one half).
-    pub(crate) ratio: Option<f32>,
+    pub ratio: Option<f32>,
     /// `split-around-v1`: the split whose whole subtree the new split wraps;
     /// `pane` must be its last leaf.
-    pub(crate) around: Option<SplitId>,
+    pub around: Option<SplitId>,
     /// Daemon-internal reopen chain plan applied atomically with the split.
-    pub(crate) reopen_chain: Option<Box<crate::state::closed_pane_chain::ReopenChainPlan>>,
+    pub reopen_chain: Option<Box<crate::state::closed_pane_chain::ReopenChainPlan>>,
     /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
-    pub(crate) sizing: Option<crate::SplitSizingPolicy>,
+    pub sizing: Option<crate::SplitSizingPolicy>,
 }
 
 /// Fields that only a terminal pane can use.
@@ -100,7 +100,7 @@ impl SpawnedPaneSurface<'_> {
 impl Mux {
     /// Raw `split` (and `new-pane-right` with `viewport_width`) whose new
     /// pane holds a browser at `url`. Same commit path as a terminal split.
-    pub(crate) fn split_browser_pane_as(
+    pub fn split_browser_pane_as(
         self: &Arc<Self>,
         actor: &Actor,
         target: PaneId,
@@ -130,7 +130,7 @@ impl Mux {
     /// (`conversation-tab-split-v1`) adds its reserved `frontend_browser_id`,
     /// the client transaction its one `pane-added` carries and the
     /// caller-minted pane id.
-    pub(crate) fn split_browser_pane_with_fields_as(
+    pub fn split_browser_pane_with_fields_as(
         self: &Arc<Self>,
         actor: &Actor,
         target: PaneId,
@@ -182,7 +182,7 @@ impl Mux {
     /// `pinned-dock-alone-v1`: a split right of Home's dock alone is a new
     /// column beside it, as wide as a link Home opens there
     /// (`workspace.open_url`).
-    pub(crate) fn split_tab_pane_with_fields_as(
+    pub fn split_tab_pane_with_fields_as(
         self: &Arc<Self>,
         actor: &Actor,
         split: TabSplit,

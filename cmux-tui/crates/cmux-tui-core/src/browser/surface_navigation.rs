@@ -20,11 +20,11 @@ impl BrowserSurface {
         self.navigate_history_blocking(1)
     }
 
-    pub(crate) fn back_confirmed(&self) -> anyhow::Result<()> {
+    pub fn back_confirmed(&self) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::Back)
     }
 
-    pub(crate) fn forward_confirmed(&self) -> anyhow::Result<()> {
+    pub fn forward_confirmed(&self) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::Forward)
     }
 
@@ -68,7 +68,7 @@ impl BrowserSurface {
         Ok(())
     }
 
-    pub(crate) fn reload_confirmed(&self) -> anyhow::Result<()> {
+    pub fn reload_confirmed(&self) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::Reload)
     }
 
@@ -81,7 +81,7 @@ impl BrowserSurface {
         session.runtime.client.activate_target(&session.target_id, &session.session_id)
     }
 
-    pub(crate) fn activate_confirmed(&self) -> anyhow::Result<()> {
+    pub fn activate_confirmed(&self) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::Activate)
     }
 
@@ -104,7 +104,7 @@ impl BrowserSurface {
         Ok(())
     }
 
-    pub(crate) fn close_confirmed(&self) -> anyhow::Result<()> {
+    pub fn close_confirmed(&self) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::Close)
     }
 

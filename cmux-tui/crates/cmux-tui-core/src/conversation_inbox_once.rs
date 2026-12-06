@@ -15,24 +15,24 @@ use serde_json::Value;
 pub const CAPABILITY: &str = "conversation-inbox-op-once-v1";
 
 /// The recent ids kept, across every participant.
-pub(crate) const INBOX_OP_ONCE_MOST: usize = 1024;
+pub const INBOX_OP_ONCE_MOST: usize = 1024;
 
 /// The longest `op_id` read.
-pub(crate) const OP_ID_MOST: usize = 128;
+pub const OP_ID_MOST: usize = 128;
 
 /// The recent ops: each id's op (its conversation and `op`) and first result.
 #[derive(Default)]
-pub(crate) struct InboxOpsOnce {
+pub struct InboxOpsOnce {
     slots: HashMap<String, (u64, String, Value)>,
     /// Touches oldest first; one that is not its id's latest is stale and skipped.
     order: VecDeque<(u64, String)>,
     touch: u64,
-    #[cfg(test)]
-    pub(crate) repeats: u64,
+    #[cfg(any(test, feature = "test-support"))]
+    pub repeats: u64,
 }
 
 /// What [`InboxOpsOnce::seen`] found for an id.
-pub(crate) enum Seen {
+pub enum Seen {
     New,
     Repeat(Value),
     Reused,
@@ -40,7 +40,7 @@ pub(crate) enum Seen {
 
 impl InboxOpsOnce {
     /// The id's first result, if `op` is the op it ran.
-    pub(crate) fn seen(&mut self, key: &str, op: &str) -> Seen {
+    pub fn seen(&mut self, key: &str, op: &str) -> Seen {
         self.touch += 1;
         let touch = self.touch;
         let Some((at, first, result)) = self.slots.get_mut(key) else { return Seen::New };
@@ -51,7 +51,7 @@ impl InboxOpsOnce {
         let result = result.clone();
         self.order.push_back((touch, key.to_owned()));
         self.compact();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.repeats += 1;
         }
@@ -59,7 +59,7 @@ impl InboxOpsOnce {
     }
 
     /// Keep `result` as the id's first.
-    pub(crate) fn keep(&mut self, key: String, op: String, result: Value) {
+    pub fn keep(&mut self, key: String, op: String, result: Value) {
         self.touch += 1;
         let touch = self.touch;
         self.slots.insert(key.clone(), (touch, op, result));
@@ -80,8 +80,8 @@ impl InboxOpsOnce {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> (usize, usize) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn len(&self) -> (usize, usize) {
         (self.slots.len(), self.order.len())
     }
 }

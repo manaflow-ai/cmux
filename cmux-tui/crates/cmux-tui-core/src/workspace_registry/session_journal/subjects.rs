@@ -146,7 +146,7 @@ pub(super) fn collect_subjects(value: &Value, subjects: &mut BTreeSet<JournalSub
     }
 }
 
-pub(crate) fn expand_topology_subjects(
+pub fn expand_topology_subjects(
     transaction: &Transaction<'_>,
     subjects: &mut BTreeSet<JournalSubject>,
 ) -> anyhow::Result<()> {
@@ -197,7 +197,7 @@ pub(crate) fn expand_topology_subjects(
     Ok(())
 }
 
-pub(crate) fn terminal_topology_subjects_batch(
+pub fn terminal_topology_subjects_batch(
     transaction: &Transaction<'_>,
     terminal_ids: impl IntoIterator<Item = String>,
 ) -> anyhow::Result<HashMap<String, Vec<JournalSubject>>> {

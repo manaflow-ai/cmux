@@ -63,8 +63,8 @@ impl Mux {
     /// lock has made the removal authoritative for this daemon generation.
     /// Tests only: production closes name their mutation (and actor) with
     /// [`Self::close_terminal_with_mutation`] (P8 landing 3b).
-    #[cfg(test)]
-    pub(crate) fn close_terminal(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn close_terminal(
         &self,
         terminal_id: &str,
         terminal_incarnation: &str,
@@ -99,7 +99,7 @@ impl Mux {
     /// Close a hosted terminal after checking `guard` under the registry
     /// lock, which serializes every placement commit. A failed guard returns
     /// [`TerminalCloseGuardFailed`] and changes nothing.
-    pub(crate) fn close_terminal_guarded(
+    pub fn close_terminal_guarded(
         &self,
         terminal_id: &str,
         terminal_incarnation: Option<&str>,
@@ -284,7 +284,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(crate) fn terminate_discovered_terminal_host(
+    pub fn terminate_discovered_terminal_host(
         &self,
         terminal_id: &str,
         incarnation: Option<&str>,

@@ -37,7 +37,7 @@ impl NameSource {
     /// the automatic namer may replace it. A rename by a person or agent
     /// (`NameUpdate::user`) pins a name, and so does a name the caller asked
     /// for explicitly ([`Self::for_created_workspace`]).
-    pub(crate) fn for_requested_workspace_name(_name: Option<&str>) -> Self {
+    pub fn for_requested_workspace_name(_name: Option<&str>) -> Self {
         Self::Auto
     }
 
@@ -48,7 +48,7 @@ impl NameSource {
     /// pins it: user-owned at revision 1, which no automatic namer or agent
     /// chat title replaces (#56422). Any other name given at creation is a
     /// starting name ([`Self::for_requested_workspace_name`]).
-    pub(crate) fn for_created_workspace(name: Option<&str>, explicit: bool) -> (Self, u64) {
+    pub fn for_created_workspace(name: Option<&str>, explicit: bool) -> (Self, u64) {
         match name {
             Some(name) if explicit && !name.trim().is_empty() => (Self::User, 1),
             _ => (Self::for_requested_workspace_name(name), 0),
@@ -57,14 +57,14 @@ impl NameSource {
 }
 
 /// `workspace-N`, the daemon's default workspace name (`default_workspace_name`).
-pub(crate) fn is_default_workspace_name(name: &str) -> bool {
+pub fn is_default_workspace_name(name: &str) -> bool {
     name.strip_prefix("workspace-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Automatic callbacks carry the name revision captured before their work began.
 /// Unrelated graph changes can advance the session revision without invalidating it.
-pub(crate) struct NameUpdate {
+pub struct NameUpdate {
     source: NameSource,
     generation: Option<String>,
     name_revision: Option<u64>,
@@ -73,8 +73,8 @@ pub(crate) struct NameUpdate {
     release: bool,
 }
 
-pub(crate) type TabNameUpdate = NameUpdate;
-pub(crate) type WorkspaceNameUpdate = NameUpdate;
+pub type TabNameUpdate = NameUpdate;
+pub type WorkspaceNameUpdate = NameUpdate;
 
 /// The name a rename is checked against.
 struct CurrentName {
@@ -88,12 +88,12 @@ struct CurrentName {
 impl NameUpdate {
     /// A person's rename with no preconditions: the request shape before
     /// name provenance.
-    pub(crate) fn user() -> Self {
+    pub fn user() -> Self {
         Self { source: NameSource::User, generation: None, name_revision: None, release: false }
     }
 
     #[cfg(test)]
-    pub(crate) fn new(
+    pub fn new(
         source: Option<NameSource>,
         generation: Option<String>,
         name_revision: Option<u64>,
@@ -134,7 +134,7 @@ impl NameUpdate {
     /// mutation's registry guard. Only an automatic rename also fences its
     /// name with it; a user rename keeps the fingerprint and errors it had
     /// before name provenance.
-    pub(crate) fn from_request(
+    pub fn from_request(
         source: Option<NameSource>,
         mutation_generation: Option<String>,
         name_revision: Option<u64>,
@@ -144,7 +144,7 @@ impl NameUpdate {
         Self::with_release(source, generation, name_revision, release)
     }
 
-    pub(crate) fn parse(fields: &Map<String, Value>) -> anyhow::Result<Self> {
+    pub fn parse(fields: &Map<String, Value>) -> anyhow::Result<Self> {
         let source = fields.get("source").cloned().map(serde_json::from_value).transpose()?;
         let generation =
             fields.get("expected_generation").and_then(Value::as_str).map(str::to_owned);
@@ -163,18 +163,18 @@ impl NameUpdate {
     }
 
     /// A release keeps the current text, so a request may omit the name.
-    pub(crate) fn releases(&self) -> bool {
+    pub fn releases(&self) -> bool {
         self.release
     }
 
     #[cfg(test)]
-    pub(crate) fn source(&self) -> NameSource {
+    pub fn source(&self) -> NameSource {
         self.source
     }
 
     /// The idempotency fingerprint part of a rename. `None` for a plain user
     /// rename, so mutations recorded before name provenance still replay.
-    pub(crate) fn fingerprint(&self) -> Option<Value> {
+    pub fn fingerprint(&self) -> Option<Value> {
         (self.source != NameSource::User
             || self.generation.is_some()
             || self.name_revision.is_some())
@@ -227,7 +227,7 @@ impl NameUpdate {
         revision.checked_add(1).context("name revision overflow")
     }
 
-    pub(crate) fn apply(
+    pub fn apply(
         &self,
         tab: &mut RegistryTab,
         name: Option<String>,
@@ -261,7 +261,7 @@ impl NameUpdate {
 
     /// A workspace's name revision counts that workspace's own renames, so
     /// only a rename of the same workspace fences a pending callback.
-    pub(crate) fn apply_workspace(
+    pub fn apply_workspace(
         &self,
         workspace: &mut RegistryWorkspace,
         name: String,
@@ -299,18 +299,18 @@ impl NameUpdate {
 /// `workspace-name-source-v1`: the `extra` of a workspace's public value.
 /// The journal decorates stored workspaces with the same fields
 /// (state/values.rs), so a projected value equals the stated one.
-pub(crate) fn workspace_name_extra(source: NameSource, revision: u64) -> Value {
+pub fn workspace_name_extra(source: NameSource, revision: u64) -> Value {
     json!({"name_source": source, "name_revision": revision.to_string()})
 }
 
 /// `reason_code` of an automatic rename over an explicit user name.
-pub(crate) const NAME_PINNED: &str = "name_pinned";
+pub const NAME_PINNED: &str = "name_pinned";
 /// `reason_code` of an automatic rename to an empty name.
-pub(crate) const NAME_EMPTY: &str = "name_empty";
+pub const NAME_EMPTY: &str = "name_empty";
 
 /// The typed refusal of an automatic rename: `operation.failed` whose extra
 /// names the resource and the `reason_code`.
-pub(crate) fn name_refusal(
+pub fn name_refusal(
     operation: &str,
     mut resource: Value,
     reason_code: &str,
@@ -325,7 +325,7 @@ pub(crate) fn name_refusal(
 }
 
 /// A decimal `expected_name_revision`, as the wire carries it.
-pub(crate) fn parse_name_revision(value: &str) -> anyhow::Result<u64> {
+pub fn parse_name_revision(value: &str) -> anyhow::Result<u64> {
     Ok(value.parse()?)
 }
 

@@ -4,7 +4,7 @@ use super::{render_capabilities, run};
 /// the app bundle's daemon-capabilities.json records.
 #[test]
 fn capabilities_prints_the_static_identify_list() {
-    let listed = cmux_tui_core::server::static_capabilities();
+    let listed = cmux_tui_core_server::static_capabilities();
     assert!(listed.contains(&"ws-conversations-v1"), "{listed:?}");
     let printed: serde_json::Value = serde_json::from_str(&render_capabilities(true)).unwrap();
     assert_eq!(printed, serde_json::json!({ "capabilities": listed }));

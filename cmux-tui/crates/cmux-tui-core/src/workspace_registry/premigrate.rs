@@ -63,7 +63,7 @@ impl<'a> PremigrateControl<'a> {
 
     /// Test seam: `page` records per read, stopping after `pages` reads.
     #[cfg(test)]
-    pub(crate) fn pages(mut self, page: usize, pages: Option<usize>) -> Self {
+    pub fn pages(mut self, page: usize, pages: Option<usize>) -> Self {
         self.page = page;
         self.stop_after_pages = pages;
         self
@@ -148,7 +148,7 @@ pub fn premigrate_registry(
 
 /// The registry file of `session_name` under the state root `root`.
 #[cfg(test)]
-pub(crate) fn registry_file(root: &Path, session_name: &str) -> PathBuf {
+pub fn registry_file(root: &Path, session_name: &str) -> PathBuf {
     platform::normalize_filesystem_path(
         persistent_session_state_dir(
             &platform::normalize_filesystem_path(root.to_path_buf()),
@@ -461,7 +461,7 @@ fn print_progress(cursor: u64, head: u64) {
 ///
 /// A registry whose roster is current and not marked stale has no use for
 /// the file, and it is removed. A failed write keeps it for the next start.
-pub(crate) fn adopt(registry: &WorkspaceRegistry) {
+pub fn adopt(registry: &WorkspaceRegistry) {
     let Some(db_path) = registry.database_path.as_deref() else { return };
     let side_file = roster_side_file(db_path);
     if !side_file.exists() {
@@ -509,7 +509,7 @@ pub(crate) fn adopt(registry: &WorkspaceRegistry) {
 /// roster folded from the first record through its cursor, so the rebuild
 /// folds only the journal after it. `None` (the rebuild folds from the first
 /// record) without a usable side file; an unusable one is removed.
-pub(crate) fn rebuild_seed(registry: &WorkspaceRegistry) -> Option<(AgentRoster, u64)> {
+pub fn rebuild_seed(registry: &WorkspaceRegistry) -> Option<(AgentRoster, u64)> {
     let side_file = roster_side_file(registry.database_path.as_deref()?);
     if !side_file.exists() {
         return None;

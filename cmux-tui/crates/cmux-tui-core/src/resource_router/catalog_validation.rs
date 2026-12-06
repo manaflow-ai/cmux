@@ -173,7 +173,7 @@ pub(super) fn validate_operation_result(
         .map_err(|violation| contract_failure(&operation_name, "result", &violation))
 }
 
-pub(crate) fn validate_operation_error(
+pub fn validate_operation_error(
     operation: ResourceOperation,
     error: ResourceError,
 ) -> ResourceError {
@@ -221,7 +221,7 @@ pub(crate) fn validate_operation_error(
     }
 }
 
-pub(crate) fn validate_operation_outcome(
+pub fn validate_operation_outcome(
     operation: ResourceOperation,
     outcome: Result<Value, ResourceError>,
 ) -> Result<Value, ResourceError> {

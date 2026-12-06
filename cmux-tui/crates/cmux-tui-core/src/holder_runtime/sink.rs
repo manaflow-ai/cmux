@@ -73,7 +73,7 @@ struct SinkState {
 }
 
 /// What a parked reader runs to read again (it starts its own thread).
-pub(crate) type Resume = Box<dyn FnOnce() + Send>;
+pub type Resume = Box<dyn FnOnce() + Send>;
 
 /// The possible losses of one adoption sent to a holder that answers it
 /// with ADOPTED ([`HolderSink::expect_adoption`]).
@@ -101,7 +101,7 @@ pub(super) struct AdoptionCuts {
 /// holder sends at most `CREDIT_WINDOW` past the last acknowledgement, so a
 /// terminal that prints faster than the daemon parses waits in its PTY
 /// instead of growing this queue.
-pub(crate) struct HolderSink {
+pub struct HolderSink {
     state: Mutex<SinkState>,
     changed: Condvar,
     /// Sends an acknowledgement to the current holder (set once the
@@ -111,21 +111,21 @@ pub(crate) struct HolderSink {
 
 /// Acknowledges to the holder that the parser read every byte before an
 /// offset.
-pub(crate) type Acker = Box<dyn Fn(u64) + Send + Sync>;
+pub type Acker = Box<dyn Fn(u64) + Send + Sync>;
 
 /// What the parser has not finished parsing, at one instant: the bytes a
 /// new holder's prologue must carry (`crate::holder_runtime` re-adoption).
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Pending {
+pub struct Pending {
     /// [`HolderSink`]'s confirmed offset: the screen is the output up to it.
-    pub(crate) confirmed: u64,
+    pub confirmed: u64,
     /// The offset after the newest byte received.
-    pub(crate) received: u64,
+    pub received: u64,
     /// The unnumbered bytes before the first holder byte not parsed yet (a
     /// seed the parser has not finished).
-    pub(crate) head: Vec<u8>,
+    pub head: Vec<u8>,
     /// Every byte not parsed yet, in order.
-    pub(crate) all: Vec<u8>,
+    pub all: Vec<u8>,
 }
 
 impl SinkState {
@@ -239,7 +239,7 @@ impl SinkState {
 
 impl HolderSink {
     /// A sink whose next byte has offset `base`.
-    pub(crate) fn new(base: u64) -> Arc<Self> {
+    pub fn new(base: u64) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(SinkState {
                 received: base,
@@ -267,7 +267,7 @@ impl HolderSink {
 
     /// Acknowledge through `acker` from now on, starting with what the
     /// parser already parsed: the holder may be waiting for it.
-    pub(crate) fn set_acker(&self, acker: Acker) {
+    pub fn set_acker(&self, acker: Acker) {
         if self.acker.set(acker).is_err() {
             return;
         }
@@ -282,18 +282,18 @@ impl HolderSink {
     }
 
     /// Offset after the newest byte received.
-    pub(crate) fn received(&self) -> u64 {
+    pub fn received(&self) -> u64 {
         self.state.lock().recover_poison().received
     }
 
     /// Offset after the last holder byte the parser finished parsing.
-    pub(crate) fn confirmed(&self) -> u64 {
+    pub fn confirmed(&self) -> u64 {
         self.state.lock().recover_poison().confirmed
     }
 
     /// The terminal ended or no holder streams it any more (set before
     /// [`Self::wait_end`] returns).
-    pub(crate) fn has_ended(&self) -> bool {
+    pub fn has_ended(&self) -> bool {
         let state = self.state.lock().recover_poison();
         state.exit.is_some() || state.lost
     }
@@ -302,7 +302,7 @@ impl HolderSink {
     /// calls it right after it wrote them to the terminal, under the
     /// terminal lock, so whoever holds that lock sees a screen and a
     /// [`Self::pending`] that match exactly.
-    pub(crate) fn confirm_parsed(&self) {
+    pub fn confirm_parsed(&self) {
         self.state.lock().recover_poison().confirm();
     }
 
@@ -310,13 +310,13 @@ impl HolderSink {
     /// under the terminal lock (see [`Self::confirm_parsed`]): the screen is
     /// then the output up to [`Pending::confirmed`], and parsing
     /// [`Pending::all`] after it gives the screen at [`Pending::received`].
-    pub(crate) fn pending(&self) -> Pending {
+    pub fn pending(&self) -> Pending {
         self.state.lock().recover_poison().pending()
     }
 
     /// Bytes the parser reads before the holder's (an archived terminal's
     /// replay); they take no holder offset.
-    pub(crate) fn prepend(&self, seed: &[u8]) {
+    pub fn prepend(&self, seed: &[u8]) {
         if seed.is_empty() {
             return;
         }
@@ -378,7 +378,7 @@ impl HolderSink {
     /// UTF-8 character the loss cut, and the loss is logged. Never a silent
     /// splice. An offset before what the sink received is ignored: no holder
     /// can have sent a byte past a read it never published.
-    pub(crate) fn cut_at(&self, at: u64) {
+    pub fn cut_at(&self, at: u64) {
         let mut state = self.state.lock().recover_poison();
         state.cut(at);
         self.wake(state);
@@ -420,7 +420,7 @@ impl HolderSink {
     }
 
     /// The holder is gone for good: the reader drains and the wait ends lost.
-    pub(crate) fn lose(&self) {
+    pub fn lose(&self) {
         let mut state = self.state.lock().recover_poison();
         state.lost = true;
         self.wake(state);
@@ -428,7 +428,7 @@ impl HolderSink {
 
     /// End it as lost with its shell: the shell died with the holder that
     /// ran it, before a new holder could adopt it.
-    pub(crate) fn lose_shell_gone(&self) {
+    pub fn lose_shell_gone(&self) {
         let mut state = self.state.lock().recover_poison();
         state.lost = true;
         state.shell_gone = true;
@@ -437,13 +437,13 @@ impl HolderSink {
 
     /// End the reader and the wait without an end of the terminal: the
     /// daemon exits and the holder keeps the shell.
-    pub(crate) fn detach(&self) {
+    pub fn detach(&self) {
         let mut state = self.state.lock().recover_poison();
         state.detached = true;
         self.wake(state);
     }
 
-    pub(crate) fn is_detached(&self) -> bool {
+    pub fn is_detached(&self) -> bool {
         self.state.lock().recover_poison().detached
     }
 
@@ -528,7 +528,7 @@ impl HolderSink {
     /// thread that brought it, so it must only start a thread. `Err(work)`
     /// when there is something already: the caller reads on. A quiet
     /// terminal holds no reader thread (CMUX-571 infinite items).
-    pub(crate) fn park<T: Send + 'static>(&self, work: T, resume: fn(T)) -> Result<(), T> {
+    pub fn park<T: Send + 'static>(&self, work: T, resume: fn(T)) -> Result<(), T> {
         let mut state = self.state.lock().recover_poison();
         if state.readable() {
             return Err(work);
@@ -539,7 +539,7 @@ impl HolderSink {
     }
 
     /// Block until the terminal ended, was lost or the daemon detached.
-    pub(crate) fn wait_end(&self) -> SinkEnd {
+    pub fn wait_end(&self) -> SinkEnd {
         let mut state = self.state.lock().recover_poison();
         while state.exit.is_none() && !state.detached && !state.lost {
             state = self.changed.wait(state).recover_poison();
@@ -662,7 +662,7 @@ impl TerminalSink for HolderSink {
 
 /// How a holder terminal's stream ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SinkEnd {
+pub enum SinkEnd {
     /// The shell ended; the holder reported its status.
     Exited(ExitStatus),
     /// No holder could stream it any more.

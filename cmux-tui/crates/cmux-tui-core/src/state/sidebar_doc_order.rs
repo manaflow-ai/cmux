@@ -24,14 +24,14 @@ use crate::user_settings::NewWorkspacePlacement;
 /// come before this machine's section (the slot of a `Top` placement) and
 /// before the archived tail of that section's top level, where the reducer
 /// puts a new workspace (plans/cmux-next/archiving-DESIGN.md).
-pub(crate) struct DocumentOrder {
+pub struct DocumentOrder {
     ids: Vec<String>,
     machine_start: usize,
     archived_start: Option<usize>,
 }
 
 /// The document order, or `None` when the store has no document.
-pub(crate) fn document_order(connection: &Connection) -> anyhow::Result<Option<DocumentOrder>> {
+pub fn document_order(connection: &Connection) -> anyhow::Result<Option<DocumentOrder>> {
     if !store::is_migrated(connection)? {
         return Ok(None);
     }
@@ -40,7 +40,7 @@ pub(crate) fn document_order(connection: &Connection) -> anyhow::Result<Option<D
 }
 
 /// The order of `local`'s workspaces in `doc` ([`document_order`]).
-pub(crate) fn order_in(doc: &Doc, local: &str) -> DocumentOrder {
+pub fn order_in(doc: &Doc, local: &str) -> DocumentOrder {
     let mut ids = Vec::new();
     let mut seen = HashSet::new();
     let mut machine_start = None;
@@ -90,7 +90,7 @@ pub(crate) fn order_in(doc: &Doc, local: &str) -> DocumentOrder {
 
 impl DocumentOrder {
     /// This machine's workspace ids in display order.
-    pub(crate) fn ids(&self) -> &[String] {
+    pub fn ids(&self) -> &[String] {
         &self.ids
     }
 }
@@ -100,7 +100,7 @@ impl DocumentOrder {
 /// to the `placement` slot: `Top` at the start of this machine's section,
 /// `Bottom` last, `AfterCurrent` right after the active (`active` or
 /// `focused`) workspace, else as `Top`.
-pub(crate) fn sort_workspaces(
+pub fn sort_workspaces(
     workspaces: &mut Vec<Value>,
     id_field: &str,
     order: &DocumentOrder,

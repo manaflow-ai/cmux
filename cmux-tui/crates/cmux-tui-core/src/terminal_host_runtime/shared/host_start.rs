@@ -32,7 +32,7 @@ use super::host_state::*;
 
 /// The host's authoritative terminal for `launch`, configured to answer
 /// terminal queries as Ghostty does for the TERM its child runs with.
-pub(crate) fn new_host_terminal(
+pub fn new_host_terminal(
     launch: &HostLaunch,
     callbacks: ghostty_vt::Callbacks,
 ) -> anyhow::Result<Terminal> {
@@ -47,7 +47,7 @@ pub(crate) fn new_host_terminal(
 /// an adopted session's screen, applied to the parser before any PTY byte;
 /// it is empty for a spawned child. `program_status` is the OSC 7501
 /// records its owner kept, likewise in place before any PTY byte.
-pub(crate) fn start_host_runtime(
+pub fn start_host_runtime(
     launch: &HostLaunch,
     bootstrapped: &crate::terminal_host::BootstrappedHost,
     master: Box<dyn MasterPty + Send>,
@@ -237,7 +237,7 @@ pub(crate) fn start_host_runtime(
 
 /// The work class of this host's parser and PTY reader threads right now: the focused pane's while the person is
 /// typing into it or resizing it (this host process noted that itself), a visible pane's otherwise.
-pub(crate) fn host_work_class() -> cmux_interactivity::WorkClass {
+pub fn host_work_class() -> cmux_interactivity::WorkClass {
     if cmux_interactivity::is_interacting() {
         cmux_interactivity::WorkClass::FocusedPane
     } else {
@@ -248,7 +248,7 @@ pub(crate) fn host_work_class() -> cmux_interactivity::WorkClass {
 /// The PTY reader (thread `terminal-host-pty`): reads the program's output
 /// until end of stream or the end of a forced drain, publishes each read,
 /// then queues the parser's drain behind the last byte.
-pub(crate) fn read_pty_output(
+pub fn read_pty_output(
     reader_host: &HostShared,
     mut pty_reader: Box<dyn Read + Send>,
     pty_poll_fd: sys::PtyPollHandle,
@@ -316,7 +316,7 @@ pub(crate) fn read_pty_output(
 /// polled before each read. A lone key echo finds nothing more, so it goes
 /// out at once.
 // perf-hot: 1us terminal-host-output (every PTY read)
-pub(crate) fn fill_waiting_pty_bytes(
+pub fn fill_waiting_pty_bytes(
     pty_reader: &mut dyn Read,
     pty_poll_fd: sys::PtyPollHandle,
     buffer: &mut [u8],
@@ -353,7 +353,7 @@ const PTY_READ_BUFFER_BYTES: usize = PTY_READ_BYTES;
 /// Publishes PTY output to viewers and the parser in frames of at most one
 /// read; a rewritten Kitty image can be larger than the read it came from.
 /// False when the parser is gone.
-pub(crate) fn publish_pty_output(host: &HostShared, bytes: &[u8]) -> bool {
+pub fn publish_pty_output(host: &HostShared, bytes: &[u8]) -> bool {
     bytes.chunks(PTY_READ_BYTES).all(|piece| publish_pty_frame(host, piece))
 }
 

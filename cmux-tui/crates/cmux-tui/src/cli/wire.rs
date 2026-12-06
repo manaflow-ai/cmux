@@ -21,8 +21,8 @@ const SUPPORTED_SERVER_APP: &str = "cmux-tui";
 /// The session-journal wire shape is compatible from its introduction through
 /// the current protocol. Future protocol versions need an explicit review.
 const SESSION_JOURNAL_PROTOCOL_MINIMUM: u64 =
-    cmux_tui_core::server::SESSION_JOURNAL_PROTOCOL_VERSION as u64;
-const SESSION_JOURNAL_PROTOCOL_MAXIMUM: u64 = cmux_tui_core::server::PROTOCOL_VERSION as u64;
+    cmux_tui_core_server::SESSION_JOURNAL_PROTOCOL_VERSION as u64;
+const SESSION_JOURNAL_PROTOCOL_MAXIMUM: u64 = cmux_tui_core_server::PROTOCOL_VERSION as u64;
 
 /// Runs one request, healing a dropped connection: a request whose
 /// connection failed is sent again on a new connection, with the same
@@ -97,7 +97,7 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
-    let stream = match cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived) {
+    let stream = match cmux_tui_core_server::connect_session_socket(&socket, socket_is_derived) {
         Ok(stream) => stream,
         Err(error) => {
             // An earlier try sent the request: its outcome is still unknown.
@@ -367,7 +367,7 @@ fn required_server_capability(plan: &RequestPlan) -> Option<&'static str> {
                 | cmux_tui_core::resource::ResourceOperation::SessionJournalSegmentSeal
         )
     )
-    .then_some(cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY)
+    .then_some(cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY)
 }
 
 fn require_server_capability(

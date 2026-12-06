@@ -15,10 +15,10 @@ pub const AGENT_CHAT_COLUMN_CODE: &str = "dock-column-agent-chat";
 
 /// An agent chat column before a change: its key (workspace and column),
 /// its pane count, its top pane (the chat's) and that pane's tabs.
-pub(crate) type AgentChatColumn = ((WorkspaceId, SplitId), usize, Option<PaneId>, Vec<SurfaceId>);
+pub type AgentChatColumn = ((WorkspaceId, SplitId), usize, Option<PaneId>, Vec<SurfaceId>);
 
 /// Every agent chat column of `state` ([`AgentChatColumn`]).
-pub(crate) fn agent_chat_columns(state: &State) -> Vec<AgentChatColumn> {
+pub fn agent_chat_columns(state: &State) -> Vec<AgentChatColumn> {
     state
         .workspaces
         .iter()
@@ -53,7 +53,7 @@ pub(crate) fn agent_chat_columns(state: &State) -> Vec<AgentChatColumn> {
 /// clearing the role, which keeps the top pane. Split Down
 /// attaches its pane outside the staged plan
 /// ([`ensure_pane_column_not_agent_chat`]), so it never reaches this check.
-pub(crate) fn ensure_agent_chat_columns_unsplit(
+pub fn ensure_agent_chat_columns_unsplit(
     operation: &str,
     before: &[AgentChatColumn],
     after: &State,
@@ -99,7 +99,7 @@ fn chat_displaced(
 /// creation spawns its terminal outside the staged plan, so it checks here
 /// before the spawn and again when it attaches. A new viewport column beside
 /// the dock is allowed.
-pub(crate) fn ensure_pane_column_not_agent_chat(
+pub fn ensure_pane_column_not_agent_chat(
     operation: &str,
     state: &State,
     target: PaneId,
@@ -121,7 +121,7 @@ pub(crate) fn ensure_pane_column_not_agent_chat(
 }
 
 /// Whether `pane` is the top pane of an agent chat column anywhere in `state`.
-pub(crate) fn pane_is_agent_chat_top(state: &State, pane: PaneId) -> bool {
+pub fn pane_is_agent_chat_top(state: &State, pane: PaneId) -> bool {
     state
         .workspaces
         .iter()
@@ -131,7 +131,7 @@ pub(crate) fn pane_is_agent_chat_top(state: &State, pane: PaneId) -> bool {
 }
 
 /// Whether `pane` is the top pane of an agent chat column: the chat itself.
-pub(crate) fn is_agent_chat_top(column: &LayoutColumn, pane: PaneId) -> bool {
+pub fn is_agent_chat_top(column: &LayoutColumn, pane: PaneId) -> bool {
     column.dock.is_some_and(|flag| flag.role == Some(DockRole::AgentChat))
         && column.root.pane_ids_vec().first() == Some(&pane)
 }
@@ -140,7 +140,7 @@ pub(crate) fn is_agent_chat_top(column: &LayoutColumn, pane: PaneId) -> bool {
 /// Down panes stay below it (#29848), the column is no longer the chat: it
 /// drops the `agent_chat` role and stays docked on its edge as a plain dock,
 /// so a terminal is never taken for the chat.
-pub(crate) fn release_agent_chat_role(column: &mut LayoutColumn) {
+pub fn release_agent_chat_role(column: &mut LayoutColumn) {
     if let Some(flag) = column.dock.as_mut() {
         flag.role = None;
     }

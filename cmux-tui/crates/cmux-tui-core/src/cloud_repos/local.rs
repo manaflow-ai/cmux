@@ -24,7 +24,7 @@ const MAX_REMOTE_BYTES: usize = 64 * 1024;
 /// callers keep the last complete catalog and ask to retry instead of
 /// replacing it with a partial list that could silently resolve a name to
 /// the wrong repository. A missing or non-git project is a normal skip.
-pub(crate) fn local_catalog(mux: &Mux) -> anyhow::Result<Value> {
+pub fn local_catalog(mux: &Mux) -> anyhow::Result<Value> {
     let projects = mux.read_registry_state(|connection| {
         crate::state::projects_store::list_value(connection, false, None, None)
     })?;

@@ -22,7 +22,7 @@ use super::{
 
 /// One message to import, as the store it comes from had it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ImportedMessage {
+pub struct ImportedMessage {
     /// Kept when given and not yet used anywhere; else the owner makes one.
     #[serde(default)]
     pub id: Option<String>,
@@ -36,7 +36,7 @@ pub(crate) struct ImportedMessage {
 
 /// What an import did.
 #[derive(Debug, Clone)]
-pub(crate) struct ImportOutcome {
+pub struct ImportOutcome {
     pub summary: Summary,
     /// The seqs the imported messages got, in order.
     pub imported: Vec<u64>,
@@ -61,7 +61,7 @@ fn valid_time(text: &str) -> bool {
 impl ConversationStore {
     /// Appends `messages` to `conversation` in one transaction with their own
     /// authors and times. One rev for the whole import.
-    pub(crate) fn import(
+    pub fn import(
         &mut self,
         conversation: &str,
         messages: &[ImportedMessage],

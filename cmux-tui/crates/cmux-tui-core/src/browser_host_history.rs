@@ -29,7 +29,7 @@ use crate::request_origin::RequestOrigin;
 use crate::resource::{ResourceError, ResourceOperation, ResponseEnvelope};
 
 /// The only operations the link admits.
-pub(crate) const LINK_OPERATIONS: [ResourceOperation; 6] = [
+pub const LINK_OPERATIONS: [ResourceOperation; 6] = [
     ResourceOperation::HistoryEntriesList,
     ResourceOperation::HistoryEntriesRemove,
     ResourceOperation::HistorySiteRemove,
@@ -39,11 +39,11 @@ pub(crate) const LINK_OPERATIONS: [ResourceOperation; 6] = [
 ];
 
 /// The longest `on_behalf_of` kept, in characters.
-pub(crate) const ON_BEHALF_OF_MAX: usize = 128;
+pub const ON_BEHALF_OF_MAX: usize = 128;
 
 /// Who sent a line on the link, as the daemon stamps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LinkCaller {
+pub struct LinkCaller {
     pub origin: RequestOrigin,
     pub principal: String,
     /// Attribution only (never authorization).
@@ -75,7 +75,7 @@ fn label(value: Option<&Value>) -> Option<String> {
 
 /// Answers one line from the host `host_pid`: the stamped caller (`None`
 /// for a line that is not a link request) and the protocol response.
-pub(crate) fn handle_line(
+pub fn handle_line(
     mux: &Arc<Mux>,
     host_pid: u32,
     line: &str,
@@ -172,7 +172,7 @@ fn log(caller: &LinkCaller, operation: ResourceOperation, ok: bool) {
 /// response line per request line. A line over [`MAX_LINE`] bytes ends the
 /// link.
 #[cfg(unix)]
-pub(crate) fn serve(
+pub fn serve(
     mux: std::sync::Weak<Mux>,
     stream: std::os::unix::net::UnixStream,
     host_pid: u32,
@@ -197,4 +197,4 @@ pub(crate) fn serve(
 }
 
 /// The longest request line the link reads (1 MiB).
-pub(crate) const MAX_LINE: usize = 1 << 20;
+pub const MAX_LINE: usize = 1 << 20;

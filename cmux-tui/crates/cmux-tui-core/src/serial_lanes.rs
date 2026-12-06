@@ -40,7 +40,7 @@ const IDLE_WORKER_EXIT: Duration = Duration::from_secs(10);
 const MAX_WORKERS: usize = 512;
 
 /// What a lane's run function wants next.
-pub(crate) enum LaneNext {
+pub enum LaneNext {
     /// Run again only when kicked.
     Idle,
     /// Run again at this instant (or sooner, when kicked).
@@ -85,12 +85,12 @@ impl LaneShared {
 /// Dropping the last handle while the lane is idle frees it; a queued or
 /// waiting lane is freed after its next run.
 #[derive(Clone)]
-pub(crate) struct Lane(Arc<LaneShared>);
+pub struct Lane(Arc<LaneShared>);
 
 impl Lane {
     /// A new idle lane; it first runs at the first [`Lane::kick`]. `name`
     /// labels a panic in its run function.
-    pub(crate) fn new(name: &'static str, run: impl FnMut() -> LaneNext + Send + 'static) -> Self {
+    pub fn new(name: &'static str, run: impl FnMut() -> LaneNext + Send + 'static) -> Self {
         Lane(Arc::new(LaneShared {
             status: AtomicU8::new(IDLE),
             armed_at: Mutex::new(None),
@@ -101,7 +101,7 @@ impl Lane {
 
     /// Run the lane's function soon: at once when idle or waiting for a
     /// deadline, again after the current run when running.
-    pub(crate) fn kick(&self) {
+    pub fn kick(&self) {
         let status = &self.0.status;
         let mut current = status.load(Ordering::Acquire);
         loop {

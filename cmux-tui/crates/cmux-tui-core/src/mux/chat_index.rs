@@ -42,15 +42,15 @@ use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 /// The acpmux session tag that pins a chat (`chat.pin`). acpmux keeps tags, so a
 /// pin reaches every window and device, as the notifications mute does.
-pub(crate) const PIN_TAG: &str = "pinned";
+pub const PIN_TAG: &str = "pinned";
 /// The value `chat.pin` sets; any non-empty value reads as pinned.
-pub(crate) const PINNED: &str = "true";
+pub const PINNED: &str = "true";
 /// acpmux's archive tag (`_acpmux/archive`): an archived chat is off the list.
 const ARCHIVED_TAG: &str = "archived";
 
 /// The index, behind one lock; see the module docs.
 #[derive(Default)]
-pub(crate) struct ChatIndex(Mutex<Chats>);
+pub struct ChatIndex(Mutex<Chats>);
 
 impl ChatIndex {
     fn lock(&self) -> MutexGuard<'_, Chats> {
@@ -59,7 +59,7 @@ impl ChatIndex {
 }
 
 /// The states a listed chat is in (the catalog's `ChatState`); `Order::by_state` has one set each.
-pub(crate) const STATES: [&str; 5] = ["working", "input", "idle", "failed", "lost"];
+pub const STATES: [&str; 5] = ["working", "input", "idle", "failed", "lost"];
 
 /// A row's place in the newest-first order: its recency ([`recency`]), its id, its peer ("" here).
 type Place = (Reverse<u64>, String, String);
@@ -110,19 +110,19 @@ impl Order {
 /// those in `state`, after the cursor `before` (the last row of the page before). Every read is
 /// newest first.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct ChatQuery {
-    pub(crate) limit: Option<usize>,
-    pub(crate) state: Option<usize>,
+pub struct ChatQuery {
+    pub limit: Option<usize>,
+    pub state: Option<usize>,
     before: Option<Place>,
 }
 
 /// The most rows one `chat.list` read with a `limit` returns.
-pub(crate) const MAX_LIMIT: u64 = 1000;
+pub const MAX_LIMIT: u64 = 1000;
 
 impl ChatQuery {
     /// The query `chat.list`'s (and `agent_chat.list`'s) fields name; `Err((field, reason))` for a
     /// field the catalog refuses, or one this read does not know.
-    pub(crate) fn from_fields(fields: &Map<String, Value>) -> Result<Self, (&'static str, String)> {
+    pub fn from_fields(fields: &Map<String, Value>) -> Result<Self, (&'static str, String)> {
         let mut query = Self::default();
         for name in fields.keys() {
             if !["limit", "state", "before_ms", "before_id", "before_machine"]
@@ -186,7 +186,7 @@ impl ChatQuery {
 }
 
 #[derive(Default)]
-pub(crate) struct Chats {
+pub struct Chats {
     /// Rows by key ([`key`]): the peer and the chat's id.
     rows: BTreeMap<String, Value>,
     /// Every row's place in the newest-first order (the module docs).
@@ -217,7 +217,7 @@ fn summary_key(summary: &Value, peer: &Value) -> Option<String> {
 
 /// One acpmux session summary as a `ChatSummary` row (spec/resource-operations-v2.json),
 /// without `workspace` (added at read time); `None` for a chat off the list.
-pub(crate) fn row(summary: &Value) -> Option<Value> {
+pub fn row(summary: &Value) -> Option<Value> {
     let id = summary.get("sessionId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
     let lane = summary.get("lane").and_then(Value::as_object)?;
     let status = summary.get("status").and_then(Value::as_str).unwrap_or_default();
@@ -343,7 +343,7 @@ impl Chats {
     }
 
     /// A page of the watch's list (`sessions`, each with its `peer`).
-    pub(crate) fn page(&mut self, sessions: &[Value]) -> bool {
+    pub fn page(&mut self, sessions: &[Value]) -> bool {
         let mut changed = false;
         for summary in sessions {
             let Some(key) = summary_key(summary, summary.get("peer").unwrap_or(&Value::Null))
@@ -362,7 +362,7 @@ impl Chats {
     }
 
     /// One `_acpmux/session_changed` push: `{sessionId, peer, kind, session}`.
-    pub(crate) fn push(&mut self, params: &Value) -> bool {
+    pub fn push(&mut self, params: &Value) -> bool {
         let peer = params.get("peer").unwrap_or(&Value::Null);
         let Some(key) = summary_key(params, peer) else { return false };
         if let Some(listing) = &mut self.listing {
@@ -378,18 +378,18 @@ impl Chats {
     }
 
     /// A new connection to acpmux: no push reached a row on it yet, and no list is out.
-    pub(crate) fn connect(&mut self) {
+    pub fn connect(&mut self) {
         self.listing = None;
         self.pushed.clear();
     }
 
     /// The connection starts a whole list (a first list, or a follow acpmux reset).
-    pub(crate) fn begin(&mut self) {
+    pub fn begin(&mut self) {
         self.listing = Some(Listing::default());
     }
 
     /// The connection's list came whole: a row it did not name, and no push reached, is gone.
-    pub(crate) fn end(&mut self) -> bool {
+    pub fn end(&mut self) -> bool {
         let Some(listing) = self.listing.take() else { return false };
         let gone = self
             .rows
@@ -405,7 +405,7 @@ impl Chats {
 
     /// A follow's `gone` entries (`{sessionId, peer}`): those chats left acpmux, unless a push
     /// on this connection reached them since.
-    pub(crate) fn gone(&mut self, gone: &[Value]) -> bool {
+    pub fn gone(&mut self, gone: &[Value]) -> bool {
         let mut changed = false;
         for entry in gone {
             let Some(key) = summary_key(entry, entry.get("peer").unwrap_or(&Value::Null)) else {
@@ -441,7 +441,7 @@ impl Mux {
     }
 
     /// Runs `change` on the index and emits one `ChatsChanged` when it changed something.
-    pub(crate) fn change_chats(&self, change: impl FnOnce(&mut Chats) -> bool) {
+    pub fn change_chats(&self, change: impl FnOnce(&mut Chats) -> bool) {
         let revision = {
             let mut chats = self.chats();
             if !change(&mut chats) {
@@ -454,7 +454,7 @@ impl Mux {
 
     /// `chat.list`: the rows `query` names, newest first, each with the workspace of a tab that
     /// shows the chat. Costs the rows it returns, not the chats there are.
-    pub(crate) fn chat_rows_matching(&self, query: &ChatQuery) -> Vec<Value> {
+    pub fn chat_rows_matching(&self, query: &ChatQuery) -> Vec<Value> {
         let mut rows = self.chats().newest(query);
         if rows.is_empty() {
             return rows;
@@ -474,14 +474,14 @@ impl Mux {
     }
 
     /// Whether `chat.list` lists `chat`.
-    pub(crate) fn chat_listed(&self, chat: &str) -> bool {
+    pub fn chat_listed(&self, chat: &str) -> bool {
         self.chats().find(chat).is_some()
     }
 
     /// Applies a change acpmux accepted (`chat.mark_read`, `chat.pin`) to `chat`'s row
     /// before acpmux's push confirms it, so the answer and an app's next read agree; the
     /// row after it, with its workspace, or `None` when the list no longer has it.
-    pub(crate) fn update_chat(
+    pub fn update_chat(
         &self,
         chat: &str,
         change: impl FnOnce(&mut Map<String, Value>),

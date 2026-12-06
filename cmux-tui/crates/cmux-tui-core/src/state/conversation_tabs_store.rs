@@ -36,37 +36,37 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
-pub(crate) const CONVERSATION_TABS_CAPABILITY: &str = "conversation-tabs-v1";
+pub const CONVERSATION_TABS_CAPABILITY: &str = "conversation-tabs-v1";
 /// Canonical conversation kinds in closed history, independent of live-tab support.
-pub(crate) const CLOSED_CONVERSATION_TABS_CAPABILITY: &str = "closed-conversation-tabs-v1";
+pub const CLOSED_CONVERSATION_TABS_CAPABILITY: &str = "closed-conversation-tabs-v1";
 /// The agent session source of a conversation tab and its session bind.
-pub(crate) const AGENT_SESSION_TABS_CAPABILITY: &str = "agent-session-tabs-v1";
+pub const AGENT_SESSION_TABS_CAPABILITY: &str = "agent-session-tabs-v1";
 /// The page source of a conversation tab (one of the app's own pages).
-pub(crate) const PAGE_TABS_CAPABILITY: &str = "page-tabs-v1";
+pub const PAGE_TABS_CAPABILITY: &str = "page-tabs-v1";
 /// The `route` of a page tab (what the page shows), kept with the tab and in
 /// its closed-history record.
-pub(crate) const PAGE_TAB_ROUTE_CAPABILITY: &str = "page-tab-route-v1";
+pub const PAGE_TAB_ROUTE_CAPABILITY: &str = "page-tab-route-v1";
 /// The longest page route, in bytes.
-pub(crate) const MAX_PAGE_ROUTE_BYTES: usize = 4096;
+pub const MAX_PAGE_ROUTE_BYTES: usize = 4096;
 /// The canonical `content_kind` (v2) and raw tab `kind` of a conversation tab.
-pub(crate) const CONVERSATION_KIND: &str = "conversation";
+pub const CONVERSATION_KIND: &str = "conversation";
 /// The frontend record of a conversation tab: no page is loaded.
-pub(crate) const CONVERSATION_TAB_URL: &str = "about:blank";
-pub(crate) const CONVERSATION_TAB_ENGINE: &str = "webkit";
+pub const CONVERSATION_TAB_URL: &str = "about:blank";
+pub const CONVERSATION_TAB_ENGINE: &str = "webkit";
 
 /// Set once any conversation tab exists in this process, so the outbound
 /// downgrade scans messages only when there can be something to downgrade.
 static CONVERSATION_TABS_PRESENT: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn conversation_tabs_present() -> bool {
+pub fn conversation_tabs_present() -> bool {
     CONVERSATION_TABS_PRESENT.load(Ordering::Acquire)
 }
 
-pub(crate) fn mark_conversation_tabs_present() {
+pub fn mark_conversation_tabs_present() {
     CONVERSATION_TABS_PRESENT.store(true, Ordering::Release);
 }
 
-pub(crate) fn create_conversation_tabs_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_conversation_tabs_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS conversation_tabs (
            browser_id TEXT PRIMARY KEY NOT NULL,
@@ -166,7 +166,7 @@ fn token(value: &str, max: usize, extra: &[u8]) -> bool {
 }
 
 /// An agent kind (`claude`, `codex`): 1 to 64 letters, digits or `_ . -`.
-pub(crate) fn validate_harness(harness: &str) -> anyhow::Result<()> {
+pub fn validate_harness(harness: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         token(harness, 64, b"_.-"),
         "bad request: harness must be 1 to 64 letters, digits or '_', '.', '-'"
@@ -174,7 +174,7 @@ pub(crate) fn validate_harness(harness: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_session(session: &str) -> anyhow::Result<()> {
+pub fn validate_session(session: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         token(session, 128, b"_.:-"),
         "bad request: session must be 1 to 128 letters, digits or '_', '.', ':', '-'"
@@ -183,7 +183,7 @@ pub(crate) fn validate_session(session: &str) -> anyhow::Result<()> {
 }
 
 impl ConversationTabRecord {
-    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         match self {
             Self::Conversation { conversation, owner } => {
                 anyhow::ensure!(
@@ -243,7 +243,7 @@ impl ConversationTabRecord {
         Ok(())
     }
 
-    pub(crate) fn wire(&self) -> Value {
+    pub fn wire(&self) -> Value {
         match self {
             Self::Conversation { conversation, owner } => {
                 json!({"conversation": conversation, "owner": owner})
@@ -257,7 +257,7 @@ impl ConversationTabRecord {
     }
 
     /// The record of a wire value (a closed-history record or a stored key).
-    pub(crate) fn from_wire(value: &Value) -> Option<Self> {
+    pub fn from_wire(value: &Value) -> Option<Self> {
         let text = |value: &Value| value.as_str().map(str::to_string);
         let record = match (value.get("agent_session"), value.get("page")) {
             (Some(agent), _) => Self::AgentSession {
@@ -281,13 +281,13 @@ impl ConversationTabRecord {
 /// An idempotency key of a conversation tab creation and the request's
 /// target (`{"pane": …}` or `{"workspace": …}` public ids).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ConversationTabKey<'a> {
-    pub(crate) origin: &'a str,
-    pub(crate) mutation_id: &'a str,
-    pub(crate) target: &'a Value,
+pub struct ConversationTabKey<'a> {
+    pub origin: &'a str,
+    pub mutation_id: &'a str,
+    pub target: &'a Value,
 }
 
-pub(crate) fn write_conversation_tab(
+pub fn write_conversation_tab(
     transaction: &Transaction<'_>,
     browser_id: &str,
     record: &ConversationTabRecord,
@@ -338,7 +338,7 @@ pub(crate) fn write_conversation_tab(
 /// is refused. The in-memory presentation snapshot may keep the deleted
 /// records until its next reload; they are keyed by a tombstoned browser id
 /// that no live surface resolves to.
-pub(crate) fn delete_closed_browser_rows(
+pub fn delete_closed_browser_rows(
     transaction: &Transaction<'_>,
     browser_id: &str,
 ) -> anyhow::Result<()> {
@@ -393,7 +393,7 @@ fn agent_session_of(
 
 /// The outcome of a session compare-and-swap that changed nothing.
 #[derive(Debug)]
-pub(crate) struct AgentSessionUnchanged;
+pub struct AgentSessionUnchanged;
 
 impl std::fmt::Display for AgentSessionUnchanged {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -412,7 +412,7 @@ impl std::error::Error for AgentSessionUnchanged {}
 /// nothing; a tab that already has `session` with another harness takes the
 /// harness alone, whatever `expected` says. Another current session is
 /// `conversation_tab.session_conflict`.
-pub(crate) fn swap_agent_session(
+pub fn swap_agent_session(
     transaction: &Transaction<'_>,
     browser_id: &str,
     session: &str,
@@ -450,14 +450,14 @@ pub(crate) fn swap_agent_session(
 
 /// What a creation with an idempotency key recorded: the browser id, the
 /// record and the target (absent for a key copied from an older row).
-pub(crate) struct RecordedConversationTab {
-    pub(crate) browser_id: String,
-    pub(crate) record: Option<ConversationTabRecord>,
-    pub(crate) target: Option<Value>,
+pub struct RecordedConversationTab {
+    pub browser_id: String,
+    pub record: Option<ConversationTabRecord>,
+    pub target: Option<Value>,
 }
 
 /// What a creation with this idempotency key recorded.
-pub(crate) fn browser_for_mutation(
+pub fn browser_for_mutation(
     connection: &Connection,
     origin: &str,
     mutation_id: &str,
@@ -487,7 +487,7 @@ pub(crate) fn browser_for_mutation(
 
 /// Every conversation tab record of either source, keyed by browser id (the
 /// presentation snapshot the raw tree reads).
-pub(crate) fn read_conversation_tabs(
+pub fn read_conversation_tabs(
     connection: &Connection,
 ) -> anyhow::Result<HashMap<String, ConversationTabRecord>> {
     let mut rows = HashMap::new();
@@ -536,7 +536,7 @@ pub(crate) fn read_conversation_tabs(
 
 /// The wire record of tab `tab_id`'s content, if it is a conversation tab
 /// (v2 `extra.conversation` and the closed-history record).
-pub(crate) fn tab_conversation_wire(
+pub fn tab_conversation_wire(
     connection: &Connection,
     tab_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -592,7 +592,7 @@ pub(crate) fn tab_conversation_wire(
 /// for a list of the session's tabs: each of the three tables is read one
 /// time, not one time for each tab. A conversation goes before an agent
 /// session, and an agent session before a page, as for one tab.
-pub(crate) fn tab_conversation_wires(
+pub fn tab_conversation_wires(
     connection: &Connection,
 ) -> anyhow::Result<HashMap<String, Value>> {
     let mut wires = HashMap::new();
@@ -648,7 +648,7 @@ pub(crate) fn tab_conversation_wires(
 
 /// What a connection reads of conversation tabs it did not negotiate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConversationTabDowngrade {
+pub enum ConversationTabDowngrade {
     /// No `conversation-tabs-v1`: every conversation tab reads as `browser`.
     All,
     /// `conversation-tabs-v1` without `agent-session-tabs-v1`: agent
@@ -694,7 +694,7 @@ fn strips_record(record: Option<&Value>) -> bool {
 /// `browser`: the v2 `content_kind` and the raw tree `kind` (a raw tab has
 /// `browser_renderer`). An agent session or page tab also loses its record,
 /// which an older reader cannot decode. Returns whether anything changed.
-pub(crate) fn downgrade_conversation_tabs(
+pub fn downgrade_conversation_tabs(
     value: &mut Value,
     downgrade: ConversationTabDowngrade,
 ) -> bool {

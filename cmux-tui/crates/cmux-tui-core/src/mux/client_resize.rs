@@ -79,7 +79,7 @@ impl Mux {
         Ok(result.0)
     }
 
-    pub(crate) fn resize_surface_for_control_client_with_reservation(
+    pub fn resize_surface_for_control_client_with_reservation(
         &self,
         id: SurfaceId,
         client: u64,
@@ -89,7 +89,7 @@ impl Mux {
         self.resize_surface_for_control_client_with_completion(id, client, cols, rows, None)
     }
 
-    pub(crate) fn resize_surface_for_control_client_with_completion(
+    pub fn resize_surface_for_control_client_with_completion(
         &self,
         id: SurfaceId,
         client: u64,
@@ -132,7 +132,7 @@ impl Mux {
         result
     }
 
-    pub(crate) fn resize_surface_for_prepared_control_client_with_completion(
+    pub fn resize_surface_for_prepared_control_client_with_completion(
         &self,
         id: SurfaceId,
         client: u64,
@@ -322,9 +322,9 @@ impl Mux {
                 },
             ));
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let before_apply = self.client_resize_before_apply.lock().unwrap().clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = before_apply {
             hook();
         }
@@ -360,7 +360,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn rollback_surface_size_client(
+    pub fn rollback_surface_size_client(
         &self,
         id: SurfaceId,
         client: u64,
@@ -460,7 +460,7 @@ impl Mux {
         drop(sizing);
         drop(lifecycle);
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.client_rollback_before_wait.lock().unwrap().clone() {
             hook();
         }
@@ -616,9 +616,9 @@ impl Mux {
         if !removed && fallback_before == fallback_after {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let before_apply = self.client_resize_before_apply.lock().unwrap().clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = before_apply {
             hook();
         }
@@ -626,12 +626,12 @@ impl Mux {
         drop(sizing);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn remove_size_client(&self, client: u64) {
         self.remove_size_client_from_attached_surfaces(client, []);
     }
 
-    pub(crate) fn remove_size_client_from_attached_surfaces(
+    pub fn remove_size_client_from_attached_surfaces(
         &self,
         client: u64,
         attached_surfaces: impl IntoIterator<Item = SurfaceId>,

@@ -35,7 +35,7 @@ fn group_value(group: &PersonalGroup) -> Value {
     })
 }
 
-pub(crate) fn workspace_group_snapshots(
+pub fn workspace_group_snapshots(
     connection: &Connection,
     room: Option<&str>,
 ) -> anyhow::Result<Vec<Value>> {
@@ -48,7 +48,7 @@ pub(crate) fn workspace_group_snapshots(
 
 /// The id of room `room`'s (default: the default room's) first group, in group order, named `name`
 /// once outer spaces are trimmed on both sides; case counts, as the app compares an exact name first.
-pub(crate) fn group_named(
+pub fn group_named(
     connection: &Connection,
     room: Option<&str>,
     name: &str,
@@ -60,7 +60,7 @@ pub(crate) fn group_named(
         .map(|group| group.id))
 }
 
-pub(crate) fn workspace_group_snapshot(
+pub fn workspace_group_snapshot(
     connection: &Connection,
     id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -99,7 +99,7 @@ fn room_value(
     Ok(value)
 }
 
-pub(crate) fn room_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn room_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     let local = local_registry_id(connection)?;
     read_profiles(connection)?
         .iter()
@@ -107,7 +107,7 @@ pub(crate) fn room_snapshots(connection: &Connection) -> anyhow::Result<Vec<Valu
         .collect()
 }
 
-pub(crate) fn room_snapshot(connection: &Connection, id: &str) -> anyhow::Result<Option<Value>> {
+pub fn room_snapshot(connection: &Connection, id: &str) -> anyhow::Result<Option<Value>> {
     let local = local_registry_id(connection)?;
     read_profile(connection, id)?
         .map(|profile| room_value(connection, &local, &profile))
@@ -133,20 +133,20 @@ fn placement_value(
 }
 
 /// The id a placement change carries on `session.events`.
-pub(crate) fn placement_id(session_id: &str, workspace_key: &str) -> String {
+pub fn placement_id(session_id: &str, workspace_key: &str) -> String {
     format!("{session_id}/{workspace_key}")
 }
 
 /// Every placement in personal order. This session's live workspaces that
 /// have no personal row yet follow, in registry order, ungrouped.
-pub(crate) fn placement_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn placement_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     placements_in(connection, 0..=usize::MAX)
 }
 
 /// The placements whose `index` is in `range` (the rows a move or an
 /// insert shifted), built from one read of the rows, the pins and the live
 /// public ids.
-pub(crate) fn placements_in(
+pub fn placements_in(
     connection: &Connection,
     range: std::ops::RangeInclusive<usize>,
 ) -> anyhow::Result<Vec<Value>> {
@@ -221,7 +221,7 @@ pub(crate) fn placements_in(
 
 /// The placement of one qualified workspace. A workspace without a personal
 /// row reports index 0 and no group.
-pub(crate) fn placement_snapshot(
+pub fn placement_snapshot(
     connection: &Connection,
     session_id: &str,
     workspace_key: &str,
@@ -248,7 +248,7 @@ pub(crate) fn placement_snapshot(
 
 // MARK: Transaction-level writes (the raw command bodies)
 
-pub(crate) fn create_group(
+pub fn create_group(
     tx: &Transaction<'_>,
     room: Option<&str>,
     name: &str,
@@ -260,7 +260,7 @@ pub(crate) fn create_group(
         .map(|(group, _)| group)
 }
 
-pub(crate) fn update_group(
+pub fn update_group(
     tx: &Transaction<'_>,
     id: &str,
     name: Option<&str>,
@@ -272,14 +272,14 @@ pub(crate) fn update_group(
         .map(|(group, _)| group)
 }
 
-pub(crate) fn delete_group(
+pub fn delete_group(
     tx: &Transaction<'_>,
     id: &str,
 ) -> anyhow::Result<Vec<(String, String)>> {
     WorkspaceRegistry::delete_personal_group_in(tx, id)
 }
 
-pub(crate) fn move_group(
+pub fn move_group(
     tx: &Transaction<'_>,
     id: &str,
     index: usize,
@@ -287,7 +287,7 @@ pub(crate) fn move_group(
     WorkspaceRegistry::move_personal_group_in(tx, id, index).map(|(group, _)| group)
 }
 
-pub(crate) fn set_group_top(
+pub fn set_group_top(
     tx: &Transaction<'_>,
     id: &str,
     top_index: Option<usize>,
@@ -295,7 +295,7 @@ pub(crate) fn set_group_top(
     WorkspaceRegistry::set_personal_group_top_in(tx, id, top_index).map(|(group, _)| group)
 }
 
-pub(crate) fn set_group_icon(
+pub fn set_group_icon(
     tx: &Transaction<'_>,
     id: &str,
     icon: Option<&str>,
@@ -303,7 +303,7 @@ pub(crate) fn set_group_icon(
     WorkspaceRegistry::set_personal_group_icon_in(tx, id, icon).map(|(group, _)| group)
 }
 
-pub(crate) fn set_group_pinned(
+pub fn set_group_pinned(
     tx: &Transaction<'_>,
     id: &str,
     pinned: bool,
@@ -311,7 +311,7 @@ pub(crate) fn set_group_pinned(
     WorkspaceRegistry::set_personal_group_pinned_in(tx, id, pinned).map(|(group, _)| group)
 }
 
-pub(crate) fn place_workspace(
+pub fn place_workspace(
     tx: &Transaction<'_>,
     session: &str,
     key: &str,
@@ -320,14 +320,14 @@ pub(crate) fn place_workspace(
     WorkspaceRegistry::set_personal_workspace_in(tx, session, key, update).map(|(row, _)| row)
 }
 
-pub(crate) fn create_room(
+pub fn create_room(
     tx: &Transaction<'_>,
     input: ProfileInput,
 ) -> anyhow::Result<PersonalProfile> {
     WorkspaceRegistry::create_profile_in(tx, input).map(|(room, _)| room)
 }
 
-pub(crate) fn update_room(
+pub fn update_room(
     tx: &Transaction<'_>,
     id: &str,
     update: ProfileUpdate,
@@ -335,7 +335,7 @@ pub(crate) fn update_room(
     WorkspaceRegistry::update_profile_in(tx, id, update).map(|(room, _)| room)
 }
 
-pub(crate) fn move_room(
+pub fn move_room(
     tx: &Transaction<'_>,
     id: &str,
     index: usize,
@@ -343,7 +343,7 @@ pub(crate) fn move_room(
     WorkspaceRegistry::move_profile_in(tx, id, index).map(|(room, _)| room)
 }
 
-pub(crate) fn delete_room(
+pub fn delete_room(
     tx: &Transaction<'_>,
     id: &str,
     move_to: Option<&str>,
@@ -351,7 +351,7 @@ pub(crate) fn delete_room(
     WorkspaceRegistry::delete_profile_in(tx, id, move_to)
 }
 
-pub(crate) fn follow_sessions(
+pub fn follow_sessions(
     tx: &Transaction<'_>,
     id: &str,
     sessions: &[String],
@@ -359,7 +359,7 @@ pub(crate) fn follow_sessions(
     WorkspaceRegistry::set_profile_follows_in(tx, id, sessions).map(|(room, _)| room)
 }
 
-pub(crate) fn pin_workspace(
+pub fn pin_workspace(
     tx: &Transaction<'_>,
     session: &str,
     key: &str,
@@ -368,7 +368,7 @@ pub(crate) fn pin_workspace(
     WorkspaceRegistry::pin_workspace_in(tx, session, key, room).map(|_| ())
 }
 
-pub(crate) fn unpin_workspace(
+pub fn unpin_workspace(
     tx: &Transaction<'_>,
     session: &str,
     key: &str,

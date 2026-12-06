@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::time::{Duration, Instant};
 
 #[derive(Debug)]
-pub(crate) struct BoundedWriteFailure {
+pub struct BoundedWriteFailure {
     pub error: io::Error,
     pub delivered: usize,
 }
@@ -13,7 +13,7 @@ pub(crate) struct BoundedWriteFailure {
 /// Writes directly to a PTY descriptor and restores its original status flags.
 /// The caller must keep the descriptor alive and serialize writes for its lifetime.
 /// No buffered writer flush is needed: every byte is written through the descriptor.
-pub(crate) fn write_bounded(
+pub fn write_bounded(
     fd: RawFd,
     bytes: &[u8],
     timeout: Duration,
@@ -111,10 +111,10 @@ impl Drop for NonblockingFdGuard {
 /// KiB on macOS) cannot take returns `WouldBlock`. This writer then waits
 /// for room, as a write on a blocking master does: a paste or a burst of
 /// mouse reports is never cut.
-pub(crate) struct WaitingWriter {
-    pub(crate) inner: Box<dyn Write + Send>,
+pub struct WaitingWriter {
+    pub inner: Box<dyn Write + Send>,
     /// A dup of the master to wait on.
-    pub(crate) master: OwnedFd,
+    pub master: OwnedFd,
 }
 
 impl Write for WaitingWriter {

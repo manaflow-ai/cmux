@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
+use cmux_tui_core_server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
 use serde_json::{Value, json};
 
 /// The install key an owner daemon gets on `server ensure`, so one

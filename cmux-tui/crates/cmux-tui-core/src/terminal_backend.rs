@@ -18,15 +18,15 @@
 //!
 //! The app supervisor wires these to its servers (`apps/terminal_ops.rs`).
 
-pub(crate) mod channel;
+pub mod channel;
 mod declaration;
 mod links;
-pub(crate) mod pty;
-pub(crate) mod relay;
-pub(crate) mod terminals;
-pub(crate) mod wire;
+pub mod pty;
+pub mod relay;
+pub mod terminals;
+pub mod wire;
 
-pub(crate) use cmux_terminal_iface::*;
-pub(crate) use declaration::Declaration;
-pub(crate) use links::{LinkAnswer, LinkEvent, LinkOpen, LinkRegistry, OpenTokenGate, TokenUse};
-pub(crate) use relay::RelaySet;
+pub use cmux_terminal_iface::*;
+pub use declaration::Declaration;
+pub use links::{LinkAnswer, LinkEvent, LinkOpen, LinkRegistry, OpenTokenGate, TokenUse};
+pub use relay::RelaySet;

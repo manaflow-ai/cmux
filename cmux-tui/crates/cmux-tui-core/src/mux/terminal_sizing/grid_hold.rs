@@ -117,7 +117,7 @@ impl Mux {
 
     /// The terminals (placements) `client` has a view of, for
     /// `release_terminal_grid_holds` after it is disconnected.
-    pub(crate) fn terminal_placements_of_client(&self, client: u64) -> Vec<SurfaceId> {
+    pub fn terminal_placements_of_client(&self, client: u64) -> Vec<SurfaceId> {
         let sizing = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
         sizing
             .surfaces
@@ -130,7 +130,7 @@ impl Mux {
     /// End the grid holds of the terminals shown at `placements` now: a
     /// participant disconnected a view of them on purpose, so their grids
     /// follow the remaining views at once. Other terminals keep theirs.
-    pub(crate) fn release_terminal_grid_holds(&self, placements: &[SurfaceId]) {
+    pub fn release_terminal_grid_holds(&self, placements: &[SurfaceId]) {
         if placements.is_empty() {
             return;
         }
@@ -163,7 +163,7 @@ impl Mux {
     /// ends no later than `left_at` plus the grace. A later departure's hold
     /// (a phone that reattached and dropped again) runs on. The size lease
     /// calls this when a departed view's lease ends.
-    pub(crate) fn end_terminal_grid_hold_of_departure(
+    pub fn end_terminal_grid_hold_of_departure(
         &self,
         placement: SurfaceId,
         left_at: Instant,

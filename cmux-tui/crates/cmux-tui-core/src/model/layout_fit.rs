@@ -35,7 +35,7 @@ impl Screen {
     /// Whether the screen's scrolling columns fit in the window now: a split
     /// tree (no columns yet) fills it exactly; columns fit while their widths
     /// sum to at most 1.
-    pub(crate) fn strip_fits_window(&self) -> bool {
+    pub fn strip_fits_window(&self) -> bool {
         let sum: f32 =
             self.layout_columns.iter().filter(|column| is_strip(column)).map(|c| c.width).sum();
         sum <= 1.0 + FIT_EPSILON
@@ -47,7 +47,7 @@ impl Screen {
     /// proportions (equal shares when a scaled one would fall under the
     /// minimum width). Leaves the widths alone when `n` columns cannot fit at
     /// the minimum width; the strip scrolls then. Returns whether it resized.
-    pub(crate) fn fit_strip_after_insert(&mut self, added: SplitId) -> bool {
+    pub fn fit_strip_after_insert(&mut self, added: SplitId) -> bool {
         let count = self.layout_columns.iter().filter(|column| is_strip(column)).count();
         if count == 0 || !self.layout_columns.iter().any(|c| c.id == added && is_strip(c)) {
             return false;

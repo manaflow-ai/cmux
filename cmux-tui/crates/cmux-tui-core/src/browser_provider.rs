@@ -5,20 +5,20 @@ use std::time::{Duration, Instant};
 use crate::resource::TabPublicId;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum BrowserProviderAuthentication {
+pub enum BrowserProviderAuthentication {
     None,
     Bearer(String),
 }
 
 impl BrowserProviderAuthentication {
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Bearer(_) => "bearer",
         }
     }
 
-    pub(crate) fn bearer_token(&self) -> Option<&str> {
+    pub fn bearer_token(&self) -> Option<&str> {
         match self {
             Self::None => None,
             Self::Bearer(token) => Some(token),
@@ -35,54 +35,54 @@ impl BrowserProviderAuthentication {
 /// metrics, never brings a target to the front, and screencasts a target only
 /// while a frame viewer (an attached TUI or remote client) is attached.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum BrowserProviderHosting {
+pub enum BrowserProviderHosting {
     #[default]
     Daemon,
     Native,
 }
 
 impl BrowserProviderHosting {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Daemon => "daemon",
             Self::Native => "native",
         }
     }
 
-    pub(crate) fn is_native(self) -> bool {
+    pub fn is_native(self) -> bool {
         self == Self::Native
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BrowserProviderRegistration {
-    pub(crate) provider_id: String,
-    pub(crate) endpoint: String,
-    pub(crate) authentication: BrowserProviderAuthentication,
-    pub(crate) hosting: BrowserProviderHosting,
-    pub(crate) targets: BTreeMap<TabPublicId, String>,
+pub struct BrowserProviderRegistration {
+    pub provider_id: String,
+    pub endpoint: String,
+    pub authentication: BrowserProviderAuthentication,
+    pub hosting: BrowserProviderHosting,
+    pub targets: BTreeMap<TabPublicId, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BrowserProviderTargetLease {
-    pub(crate) provider_id: String,
-    pub(crate) endpoint: String,
-    pub(crate) authentication: BrowserProviderAuthentication,
-    pub(crate) hosting: BrowserProviderHosting,
-    pub(crate) tab_id: TabPublicId,
-    pub(crate) target_id: String,
-    pub(crate) revision: u64,
+pub struct BrowserProviderTargetLease {
+    pub provider_id: String,
+    pub endpoint: String,
+    pub authentication: BrowserProviderAuthentication,
+    pub hosting: BrowserProviderHosting,
+    pub tab_id: TabPublicId,
+    pub target_id: String,
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BrowserProviderSnapshot {
-    pub(crate) provider_id: String,
-    pub(crate) endpoint: String,
-    pub(crate) authentication: BrowserProviderAuthentication,
-    pub(crate) hosting: BrowserProviderHosting,
-    pub(crate) targets: BTreeMap<TabPublicId, String>,
-    pub(crate) revision: u64,
-    pub(crate) clients: usize,
+pub struct BrowserProviderSnapshot {
+    pub provider_id: String,
+    pub endpoint: String,
+    pub authentication: BrowserProviderAuthentication,
+    pub hosting: BrowserProviderHosting,
+    pub targets: BTreeMap<TabPublicId, String>,
+    pub revision: u64,
+    pub clients: usize,
 }
 
 #[derive(Default)]
@@ -97,13 +97,13 @@ struct BrowserProviderState {
 /// id are capabilities for one live browser process; persisting either would
 /// let a restarted daemon attach a journal tab to an unrelated future target.
 #[derive(Default)]
-pub(crate) struct BrowserProviderRegistry {
+pub struct BrowserProviderRegistry {
     state: Mutex<BrowserProviderState>,
     changed: Condvar,
 }
 
 impl BrowserProviderRegistry {
-    pub(crate) fn register(
+    pub fn register(
         &self,
         client: u64,
         registration: BrowserProviderRegistration,
@@ -133,7 +133,7 @@ impl BrowserProviderRegistry {
         Self::snapshot_locked(&state).ok_or_else(|| anyhow::anyhow!("browser provider vanished"))
     }
 
-    pub(crate) fn unregister(&self, client: u64) -> bool {
+    pub fn unregister(&self, client: u64) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.registrations.remove(&client).is_none() {
             return false;
@@ -143,15 +143,15 @@ impl BrowserProviderRegistry {
         true
     }
 
-    pub(crate) fn snapshot(&self) -> Option<BrowserProviderSnapshot> {
+    pub fn snapshot(&self) -> Option<BrowserProviderSnapshot> {
         Self::snapshot_locked(&self.state.lock().unwrap())
     }
 
-    pub(crate) fn target(&self, tab_id: &TabPublicId) -> Option<BrowserProviderTargetLease> {
+    pub fn target(&self, tab_id: &TabPublicId) -> Option<BrowserProviderTargetLease> {
         Self::target_locked(&self.state.lock().unwrap(), tab_id)
     }
 
-    pub(crate) fn wait_for_target(
+    pub fn wait_for_target(
         &self,
         tab_id: &TabPublicId,
         canceled: impl Fn() -> bool,
@@ -169,7 +169,7 @@ impl BrowserProviderRegistry {
         }
     }
 
-    pub(crate) fn wait_for_revision_change(
+    pub fn wait_for_revision_change(
         &self,
         revision: u64,
         canceled: impl Fn() -> bool,

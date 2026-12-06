@@ -18,7 +18,7 @@ fn hold_adoption_after_kitty_reservation_for_test() {
 
 impl Surface {
     #[cfg(any(unix, windows))]
-    pub(crate) fn adopt_hosted(
+    pub fn adopt_hosted(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -36,7 +36,7 @@ impl Surface {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn adopt_hosted_with_resource_identity(
+    pub fn adopt_hosted_with_resource_identity(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -78,7 +78,7 @@ impl Surface {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn adopt_hosted_with_terminal_public_id(
+    pub fn adopt_hosted_with_terminal_public_id(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -117,8 +117,8 @@ impl Surface {
 
     /// Construct a dead hosted surface for lifecycle tests without inventing
     /// a live host connection. Production keeps exit receipts in the registry.
-    #[cfg(all(unix, test))]
-    pub(crate) fn exited_terminal_placeholder(
+    #[cfg(all(unix, any(test, feature = "test-support")))]
+    pub fn exited_terminal_placeholder(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -133,8 +133,8 @@ impl Surface {
         )
     }
 
-    #[cfg(all(unix, test))]
-    pub(crate) fn exited_terminal_placeholder_with_resource_identity(
+    #[cfg(all(unix, any(test, feature = "test-support")))]
+    pub fn exited_terminal_placeholder_with_resource_identity(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -155,8 +155,8 @@ impl Surface {
         )
     }
 
-    #[cfg(all(unix, test))]
-    pub(crate) fn exited_terminal_placeholder_with_terminal_public_id(
+    #[cfg(all(unix, any(test, feature = "test-support")))]
+    pub fn exited_terminal_placeholder_with_terminal_public_id(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -175,7 +175,7 @@ impl Surface {
 
     /// Also the runtime of a never-started lazy tab (`mux/terminal_respawn/lazy.rs`).
     #[cfg(unix)]
-    pub(crate) fn exited_terminal_placeholder_with_identities(
+    pub fn exited_terminal_placeholder_with_identities(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -205,7 +205,7 @@ impl Surface {
         mouse_encoders.sync_from_terminal(&term);
         let render_state = RenderState::new()?;
         let frame_requests = frame_producer::FrameRequests::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let frame_producer_before_upgrade = Arc::new(Mutex::new(None));
         let command = opts
             .command
@@ -304,13 +304,13 @@ impl Surface {
                     "pty.kitty_limits_request",
                     (),
                 ),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 geometry_test_hook: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 deferred_cell_pixel_ack_test_hook: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_master_control: None,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 vt_replay_builds: AtomicUsize::new(0),
                 mux,
                 taps: RankedMutex::new(LockRank::AttachTaps, "pty.taps", Vec::new()),
@@ -337,7 +337,7 @@ impl Surface {
                 )),
                 render_generation: AtomicU64::new(1),
                 frame_requests,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 frame_producer_before_upgrade,
             }),
             viewport: Mutex::new(TerminalViewportState::default()),

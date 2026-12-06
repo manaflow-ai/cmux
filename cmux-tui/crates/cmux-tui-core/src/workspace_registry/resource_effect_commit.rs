@@ -9,7 +9,7 @@ impl WorkspaceRegistry {
     /// This stage deliberately leaves the public revision and event stream
     /// untouched so one logical creation produces one public batch.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_for_resource_effect(
+    pub fn commit_for_resource_effect(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -40,7 +40,7 @@ impl WorkspaceRegistry {
     /// resource projection that later publishes the workspace already sees
     /// them.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_for_resource_effect_with(
+    pub fn commit_for_resource_effect_with(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -74,7 +74,7 @@ impl WorkspaceRegistry {
     /// the receipt and the extra rows land under one SAVEPOINT of a writer
     /// batch, or in one request-side transaction when the writer is not
     /// running.
-    pub(crate) fn prepare_effect_outcome_intent_with(
+    pub fn prepare_effect_outcome_intent_with(
         &self,
         idempotency_key: &str,
         operation: &str,

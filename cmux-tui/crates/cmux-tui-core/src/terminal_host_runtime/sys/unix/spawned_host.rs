@@ -6,14 +6,14 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) struct SpawnedHostProcess {
-    pub(crate) child: Option<std::process::Child>,
+pub struct SpawnedHostProcess {
+    pub child: Option<std::process::Child>,
 }
 
 impl SpawnedHostProcess {
     /// Wrap a just-spawned host, taking its bootstrap pipes first. Missing
     /// pipes are an error after the wrap, so the host is killed and waited.
-    pub(crate) fn with_pipes(
+    pub fn with_pipes(
         mut child: std::process::Child,
     ) -> (Self, Option<std::process::ChildStdin>, Option<std::process::ChildStdout>) {
         let stdin = child.stdin.take();
@@ -22,7 +22,7 @@ impl SpawnedHostProcess {
     }
 
     /// False once the process has exited (killed, or crashed before use).
-    pub(crate) fn is_alive(&mut self) -> bool {
+    pub fn is_alive(&mut self) -> bool {
         self.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
@@ -31,17 +31,17 @@ impl SpawnedHostProcess {
     /// (`host_reaper.rs`), not a thread per host. A failure there cannot
     /// turn a committed live Surface into an error; dropping Child leaves
     /// the independent host running.
-    pub(crate) fn commit(mut self) {
+    pub fn commit(mut self) {
         let Some(child) = self.child.take() else { return };
         super::host_reaper::reap_when_exited(child);
     }
 
     /// Unix hosts leave the daemon's session and scope, never its job.
-    pub(crate) fn ends_with_daemon_job(&self) -> bool {
+    pub fn ends_with_daemon_job(&self) -> bool {
         false
     }
 
-    pub(crate) fn wait_timeout(&mut self, timeout: Duration) -> bool {
+    pub fn wait_timeout(&mut self, timeout: Duration) -> bool {
         let deadline = Instant::now().checked_add(timeout);
         loop {
             let Some(child) = self.child.as_mut() else { return true };

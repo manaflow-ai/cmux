@@ -35,7 +35,7 @@ impl Mux {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn register_pending_terminal_host(
+    pub fn register_pending_terminal_host(
         self: &Arc<Self>,
         surface_id: SurfaceId,
         identity: TerminalHostIdentity,
@@ -106,7 +106,7 @@ impl Mux {
     /// A broken admin stream is not evidence that the per-terminal process
     /// died. The surface keeps its tab and reconnects the same incarnation;
     /// this callback only exposes the transient lifecycle to frontends.
-    pub(crate) fn terminal_host_connection_lost(
+    pub fn terminal_host_connection_lost(
         &self,
         surface_id: SurfaceId,
         identity: &TerminalHostIdentity,
@@ -172,7 +172,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn terminal_host_reconnected(
+    pub fn terminal_host_reconnected(
         self: &Arc<Self>,
         surface_id: SurfaceId,
         identity: &TerminalHostIdentity,
@@ -266,7 +266,7 @@ impl Mux {
     /// `terminal_state` only from tree pushes, and without one a terminal
     /// whose link failed still looked running: its last screen, keys
     /// dropped, no label.
-    pub(crate) fn emit_terminal_host_link_changed(&self, surface: SurfaceId) {
+    pub fn emit_terminal_host_link_changed(&self, surface: SurfaceId) {
         let terminal = self.with_state(|state| {
             state.terminal_catalog_by_runtime.get(&surface).cloned().or_else(|| {
                 match state.resource_indexes.content_ids.get(&surface) {
@@ -281,12 +281,12 @@ impl Mux {
         }
     }
 
-    pub(crate) fn lock_client_sizing_lifecycle(&self) -> MutexGuard<'_, ()> {
+    pub fn lock_client_sizing_lifecycle(&self) -> MutexGuard<'_, ()> {
         self.client_sizing_lifecycle.lock().unwrap()
     }
 
     #[cfg(debug_assertions)]
-    pub(crate) fn take_test_terminal_host_disconnect_after_spawn(&self) -> Option<Duration> {
+    pub fn take_test_terminal_host_disconnect_after_spawn(&self) -> Option<Duration> {
         let delay_ms = self.terminal_host_test_disconnect_after_spawn_ms.swap(0, Ordering::AcqRel);
         (delay_ms > 0).then(|| Duration::from_millis(delay_ms))
     }

@@ -4,15 +4,15 @@
 /// `Default` is a fresh terminal: a new id, no seed, no workspace yet, a new
 /// host process.
 #[derive(Default)]
-pub(crate) struct HostLaunch<'a> {
+pub struct HostLaunch<'a> {
     /// The registry-reserved terminal id; `None` mints one.
-    pub(crate) terminal_id: Option<crate::terminal_host::TerminalId>,
+    pub terminal_id: Option<crate::terminal_host::TerminalId>,
     /// VT replay the host applies before the child's first byte (empty: none).
-    pub(crate) seed: &'a [u8],
+    pub seed: &'a [u8],
     /// The workspace the host's first record names (its recovery mirror), so
     /// the spawn needs no second synced record write (empty: none yet).
-    pub(crate) workspace_key: &'a str,
+    pub workspace_key: &'a str,
     /// A host process started ahead (R81, the pool's spare); `None` starts one.
     #[cfg(any(unix, windows))]
-    pub(crate) standby: Option<crate::terminal_host_runtime::StandbyTerminalHost>,
+    pub standby: Option<crate::terminal_host_runtime::StandbyTerminalHost>,
 }

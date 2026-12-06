@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 /// `minted` token (a configured one is the person's own), removed with the
 /// returned value. A write failure is logged; the listener still serves.
 pub(crate) fn attach(
-    server: cmux_tui_core::server::WebSocketServer,
+    server: cmux_tui_core_server::WebSocketServer,
     socket: &Path,
     minted: bool,
     token: &Option<String>,
-) -> (cmux_tui_core::server::WebSocketServer, Option<CredentialFile>) {
+) -> (cmux_tui_core_server::WebSocketServer, Option<CredentialFile>) {
     let file = token.as_deref().filter(|_| minted).and_then(|token| {
         write(socket, server.local_addr(), token)
             .map_err(|error| {

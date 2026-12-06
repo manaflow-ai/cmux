@@ -42,7 +42,7 @@ fn wait_for_local_output(fd: RawFd, wake: &mut UnixStream) -> std::io::Result<bo
 }
 
 /// A local runtime's output: a reader the reader thread parses from.
-pub(crate) trait LocalReader: Read + Send {
+pub trait LocalReader: Read + Send {
     /// Blocks until a read takes bytes (or the end) without blocking, for a
     /// source whose read blocks with no descriptor to poll (the holder's
     /// stream). The reader thread waits here before it takes its 64 KiB
@@ -70,7 +70,7 @@ const HOLDER_READER_PARK_AFTER: Duration = Duration::from_secs(10);
 impl LocalReader for Box<dyn Read + Send> {}
 
 /// What the local runtime of one terminal runs on.
-pub(crate) struct LocalLaunch {
+pub struct LocalLaunch {
     pub master: Box<dyn MasterPty + Send>,
     pub reader: Box<dyn LocalReader>,
     pub writer: Box<dyn Write + Send>,
@@ -88,7 +88,7 @@ pub(crate) struct LocalLaunch {
 }
 
 /// The surface-side inputs of [`Surface::spawn_local`].
-pub(crate) struct LocalSpawn {
+pub struct LocalSpawn {
     pub id: SurfaceId,
     pub opts: SurfaceOptions,
     pub mux: Weak<Mux>,
@@ -106,7 +106,7 @@ pub(crate) struct LocalSpawn {
 impl Surface {
     /// Builds a local-runtime terminal surface on `launch` and starts its
     /// reader and reaper threads.
-    pub(crate) fn spawn_local(
+    pub fn spawn_local(
         spawn: LocalSpawn,
         launch: LocalLaunch,
     ) -> anyhow::Result<Arc<Surface>> {
@@ -206,7 +206,7 @@ impl Surface {
         mouse_encoders.sync_from_terminal(&term);
         let render_state = RenderState::new()?;
         let frame_requests = frame_producer::FrameRequests::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let frame_producer_before_upgrade = Arc::new(Mutex::new(None));
         let output = Arc::new(Mutex::new(local_output::LocalOutput::new(
             title_changed,
@@ -317,13 +317,13 @@ impl Surface {
                     "pty.kitty_limits_request",
                     (),
                 ),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 geometry_test_hook: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 deferred_cell_pixel_ack_test_hook: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_master_control: None,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 vt_replay_builds: AtomicUsize::new(0),
                 mux,
                 taps: RankedMutex::new(LockRank::AttachTaps, "pty.taps", Vec::new()),
@@ -350,7 +350,7 @@ impl Surface {
                 )),
                 render_generation: AtomicU64::new(1),
                 frame_requests,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 frame_producer_before_upgrade,
             }),
             viewport: Mutex::new(TerminalViewportState::default()),
@@ -634,7 +634,7 @@ impl Surface {
     /// journal, snapshots and attach are the same as for a PTY child.
     /// Unix only, like `terminal_backend`.
     #[cfg(unix)]
-    pub(crate) fn spawn_backend(
+    pub fn spawn_backend(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,

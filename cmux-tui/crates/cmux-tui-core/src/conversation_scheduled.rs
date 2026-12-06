@@ -43,9 +43,9 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS scheduled_message (
        ON scheduled_message(author, send_at_ms, id);";
 
 /// The latest time a message may be scheduled for, from now.
-pub(crate) const MAX_HORIZON_MS: u64 = 366 * 24 * 3_600_000;
+pub const MAX_HORIZON_MS: u64 = 366 * 24 * 3_600_000;
 /// Waiting and failed messages one participant may hold at once.
-pub(crate) const MAX_PER_AUTHOR: i64 = 500;
+pub const MAX_PER_AUTHOR: i64 = 500;
 
 /// A Send Later refusal that is not a reducer reason (`schedule_rejected`):
 /// `unknown_scheduled` (no such message of the caller's), `too_late` (past
@@ -72,7 +72,7 @@ fn refused(reason: &'static str) -> anyhow::Error {
 /// One waiting (or failed) message, as `conversation-scheduled-list` and the
 /// `conversation-scheduled-changed` event show it to its author.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct ScheduledMessage {
+pub struct ScheduledMessage {
     pub id: String,
     pub conversation: String,
     pub author: String,
@@ -88,7 +88,7 @@ pub(crate) struct ScheduledMessage {
 
 /// What became of a due (or Send Now) message.
 #[derive(Debug)]
-pub(crate) enum Delivery {
+pub enum Delivery {
     /// Committed and removed from the queue.
     Sent { scheduled: ScheduledMessage, outcome: OpOutcome },
     /// The owner refused the send; the row stays, marked failed.
@@ -101,7 +101,7 @@ pub(crate) enum Delivery {
 
 /// A change of a waiting message: its new time and/or its new parts.
 #[derive(Debug, Default)]
-pub(crate) struct ScheduledEdit {
+pub struct ScheduledEdit {
     pub send_at_ms: Option<u64>,
     pub parts: Option<Vec<Part>>,
 }
@@ -114,7 +114,7 @@ impl ConversationStore {
     /// its delay again from a later now is the same message, not a second
     /// one), another op under that id is `idempotency_conflict`. A time
     /// already past sends at once.
-    pub(crate) fn schedule_send(
+    pub fn schedule_send(
         &mut self,
         conversation: &str,
         actor: &str,
@@ -189,7 +189,7 @@ impl ConversationStore {
 
     /// `actor`'s waiting and failed messages, earliest first; of one
     /// conversation when `conversation` is set.
-    pub(crate) fn scheduled_messages(
+    pub fn scheduled_messages(
         &mut self,
         actor: &str,
         conversation: Option<&str>,
@@ -213,7 +213,7 @@ impl ConversationStore {
 
     /// Moves `actor`'s message `id` to a new time and/or replaces its parts.
     /// A failed message waits again.
-    pub(crate) fn edit_scheduled(
+    pub fn edit_scheduled(
         &mut self,
         actor: &str,
         id: &str,
@@ -249,7 +249,7 @@ impl ConversationStore {
     }
 
     /// Removes `actor`'s message `id` unsent and returns it.
-    pub(crate) fn cancel_scheduled(
+    pub fn cancel_scheduled(
         &mut self,
         actor: &str,
         id: &str,
@@ -263,7 +263,7 @@ impl ConversationStore {
     }
 
     /// The author of message `id`, if one waits under it.
-    pub(crate) fn scheduled_author(&mut self, id: &str) -> anyhow::Result<Option<String>> {
+    pub fn scheduled_author(&mut self, id: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .connection
             .query_row("SELECT author FROM scheduled_message WHERE id = ?1", params![id], |row| {
@@ -273,7 +273,7 @@ impl ConversationStore {
     }
 
     /// The earliest time a waiting message is due (failed ones never are).
-    pub(crate) fn next_scheduled_due(&mut self) -> anyhow::Result<Option<u64>> {
+    pub fn next_scheduled_due(&mut self) -> anyhow::Result<Option<u64>> {
         let due: Option<i64> = self.connection.query_row(
             "SELECT MIN(send_at_ms) FROM scheduled_message WHERE failure IS NULL",
             [],
@@ -283,7 +283,7 @@ impl ConversationStore {
     }
 
     /// The waiting messages due at `now_ms`, earliest first.
-    pub(crate) fn due_scheduled(&mut self, now_ms: u64) -> anyhow::Result<Vec<String>> {
+    pub fn due_scheduled(&mut self, now_ms: u64) -> anyhow::Result<Vec<String>> {
         let mut statement = self.connection.prepare(
             "SELECT id FROM scheduled_message WHERE failure IS NULL AND send_at_ms <= ?1
              ORDER BY send_at_ms, id",
@@ -301,7 +301,7 @@ impl ConversationStore {
     /// due list is not sent (`Gone`). A refusal by the owner marks the row
     /// failed with its reason; a row this daemon cannot read is marked
     /// failed `unreadable` without decoding it, so it stops coming due.
-    pub(crate) fn deliver_scheduled(
+    pub fn deliver_scheduled(
         &mut self,
         id: &str,
         due_at: Option<u64>,
@@ -536,7 +536,7 @@ fn load_by_client_id(
 /// sender waits for a new generation or its next due time. Nothing scheduled:
 /// it waits with no timeout (no polling, idle-wakeups.md).
 #[derive(Debug, Default)]
-pub(crate) struct SenderWake {
+pub struct SenderWake {
     state: Mutex<WakeState>,
     changed: Condvar,
 }
@@ -549,25 +549,25 @@ struct WakeState {
 
 impl SenderWake {
     /// The queue changed: the sender looks again.
-    pub(crate) fn notify(&self) {
+    pub fn notify(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.generation += 1;
         self.changed.notify_all();
     }
 
     /// True for the first caller only: it starts the sender.
-    pub(crate) fn claim_start(&self) -> bool {
+    pub fn claim_start(&self) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         !std::mem::replace(&mut state.started, true)
     }
 
-    pub(crate) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).generation
     }
 
     /// Waits until the generation moves past `seen` or `timeout` passes;
     /// returns the generation then.
-    pub(crate) fn wait(&self, seen: u64, timeout: Option<Duration>) -> u64 {
+    pub fn wait(&self, seen: u64, timeout: Option<Duration>) -> u64 {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let state = match timeout {
             Some(timeout) => {

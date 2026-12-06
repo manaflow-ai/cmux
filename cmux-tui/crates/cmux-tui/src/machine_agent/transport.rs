@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cmux_process::{Command, OwnedChild, Stdio};
 use cmux_tui_core::platform::transport;
-use cmux_tui_core::server::PROTOCOL_VERSION;
+use cmux_tui_core_server::PROTOCOL_VERSION;
 use serde_json::Value;
 
 const LOCAL_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -166,7 +166,7 @@ impl SocketSessionConnector {
     }
 
     fn connect(&self) -> io::Result<Box<dyn transport::Stream>> {
-        cmux_tui_core::server::connect_session_socket(&self.socket, self.socket_is_derived)
+        cmux_tui_core_server::connect_session_socket(&self.socket, self.socket_is_derived)
     }
 }
 

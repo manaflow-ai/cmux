@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::resource::{ClientPublicId, ResourceError, SessionPublicId};
 
-pub(crate) fn public_client_id(
+pub fn public_client_id(
     session_id: &SessionPublicId,
     client: u64,
 ) -> Result<ClientPublicId, ResourceError> {

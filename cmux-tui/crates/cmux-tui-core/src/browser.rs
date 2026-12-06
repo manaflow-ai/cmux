@@ -41,7 +41,7 @@ use event_lanes::SurfaceRoute;
 #[cfg(test)]
 use runtime::runtime_endpoint;
 use runtime::{browser_geometry_locked, capture_scale_for, scaled_pixels};
-pub(crate) use runtime::{new_surface, new_surface_with_resource_identity};
+pub use runtime::{new_surface, new_surface_with_resource_identity};
 use worker::{BrowserCommandTx, is_cdp_timeout_error, start_browser_worker, start_surface_thread};
 #[cfg(test)]
 use worker::{
@@ -131,11 +131,11 @@ impl Drop for FrameViewer {
     }
 }
 
-pub(crate) type BrowserResizeOutcome = Result<(), Arc<str>>;
-pub(crate) type BrowserResizeWaiter = SyncSender<BrowserResizeOutcome>;
+pub type BrowserResizeOutcome = Result<(), Arc<str>>;
+pub type BrowserResizeWaiter = SyncSender<BrowserResizeOutcome>;
 type BrowserCommandOutcome = Result<(), Arc<str>>;
 
-pub(crate) struct PendingBrowserResize {
+pub struct PendingBrowserResize {
     pub reservation: u64,
     pub completion: Receiver<BrowserResizeOutcome>,
 }
@@ -512,7 +512,7 @@ impl BrowserCommandOrder {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum BrowserPointerOwner {
+pub enum BrowserPointerOwner {
     Local,
     Legacy,
     Client(u64),
@@ -524,14 +524,14 @@ struct BrowserPointerAdmission {
     frame_seq: Option<u64>,
 }
 
-pub(crate) struct BrowserMouseDispatch<'a> {
-    pub(crate) input_owner: BrowserPointerOwner,
-    pub(crate) event_type: &'a str,
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) button: Option<&'a str>,
-    pub(crate) click_count: Option<u32>,
-    pub(crate) frame_seq: Option<u64>,
+pub struct BrowserMouseDispatch<'a> {
+    pub input_owner: BrowserPointerOwner,
+    pub event_type: &'a str,
+    pub x: f64,
+    pub y: f64,
+    pub button: Option<&'a str>,
+    pub click_count: Option<u32>,
+    pub frame_seq: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -673,7 +673,7 @@ struct Routes {
 }
 
 pub struct BrowserSurface {
-    pub(crate) meta: SurfaceMeta,
+    pub meta: SurfaceMeta,
     session: Mutex<Option<BrowserSession>>,
     // Navigation and pointer lifecycle state grows independently of the
     // Surface enum. Keep that payload out of line.
@@ -727,9 +727,9 @@ const BROWSER_UPDATED_PAGE_VERIFICATION_FAILED_PREFIX: &str =
 // discards the page's in-memory state, so the person chooses it.
 const BROWSER_VERIFICATION_FAILED_SUFFIX: &str = "; reload to retry";
 const AUTHORITY_CAPTURE_ATTEMPTS: usize = 3;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const AUTHORITY_CAPTURE_ATTEMPT_BUDGET: Duration = Duration::from_secs(2);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 // A healthy capture performs seven serialized CDP round trips. The client's
 // 20 ms read poll means 150 ms leaves essentially no scheduler margin.
 const AUTHORITY_CAPTURE_ATTEMPT_BUDGET: Duration = Duration::from_millis(300);
@@ -737,12 +737,12 @@ const NAVIGATION_AUTHORITY_TIMEOUT: Duration = Duration::from_secs(15);
 const POINTER_RELEASE_RETRY_DELAY: Duration = Duration::from_millis(250);
 const BROWSER_RECONFIGURE_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(250), Duration::from_millis(500)];
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const NAVIGATION_COMMIT_WAIT: Duration = Duration::from_millis(250);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const NAVIGATION_COMMIT_WAIT: Duration = Duration::from_millis(100);
 
-pub(crate) enum BrowserBootstrap {
+pub enum BrowserBootstrap {
     ExistingTarget { target_id: String, url: String },
     Provider { tab_id: crate::resource::TabPublicId, url: String },
 }

@@ -17,7 +17,7 @@ use super::router::DaemonRouter;
 use crate::mux::Mux;
 
 /// A REPL session's id on the wire (`scr_<n>`).
-pub(crate) type SessionId = String;
+pub type SessionId = String;
 
 /// Sessions (REPL and one-shot, starting ones count) this daemon runs at once.
 /// Measured: each is a `cmux-app-host --profile script` process, 8.7 MiB RSS
@@ -28,7 +28,7 @@ pub(crate) type SessionId = String;
 const MAX_SESSIONS: usize = 32;
 /// Console lines one cell may send to its connection; the rest are counted
 /// and dropped, so a chatty script never fills the connection's queue.
-pub(crate) const MAX_LOG_LINES: usize = 200;
+pub const MAX_LOG_LINES: usize = 200;
 
 /// Error codes after which a session is gone.
 const SESSION_ENDED: [&str; 5] =
@@ -36,14 +36,14 @@ const SESSION_ENDED: [&str; 5] =
 
 /// The console line budget of one cell.
 #[derive(Default)]
-pub(crate) struct LogBudget {
+pub struct LogBudget {
     sent: AtomicUsize,
     dropped: AtomicUsize,
 }
 
 impl LogBudget {
     /// True when one more line may go out.
-    pub(crate) fn admit(&self) -> bool {
+    pub fn admit(&self) -> bool {
         if self.sent.fetch_add(1, Ordering::AcqRel) < MAX_LOG_LINES {
             return true;
         }
@@ -64,7 +64,7 @@ impl LogBudget {
 
 /// A cell's answer: its value and the console lines it dropped.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Answer {
+pub struct Answer {
     pub value: Value,
     pub dropped_log_lines: usize,
 }
@@ -111,7 +111,7 @@ impl Inner {
 }
 
 #[derive(Default)]
-pub(crate) struct ScriptsSlot {
+pub struct ScriptsSlot {
     inner: Mutex<Inner>,
     /// Random per daemon, so script idempotency keys never repeat across
     /// daemon restarts (session ids do).
@@ -144,7 +144,7 @@ impl ScriptsSlot {
     }
 
     /// True when this build has a script host here.
-    pub(crate) fn available() -> bool {
+    pub fn available() -> bool {
         crate::apps::host_binary().is_some()
     }
 
@@ -232,7 +232,7 @@ impl ScriptsSlot {
     /// Runs `code` as one cell in a fresh session that ends with it.
     /// Blocking: call it off the connection thread.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn run(
+    pub fn run(
         &self,
         mux: &Arc<Mux>,
         client: u64,
@@ -257,7 +257,7 @@ impl ScriptsSlot {
 
     /// Opens a REPL session owned by `client`; `log` gets every cell's
     /// console output within `budget`.
-    pub(crate) fn open(
+    pub fn open(
         &self,
         mux: &Arc<Mux>,
         client: u64,
@@ -277,7 +277,7 @@ impl ScriptsSlot {
 
     /// Runs one cell in `client`'s REPL session `id`. A session that ended
     /// (timeout, limit, cancel) is removed when it answers.
-    pub(crate) fn eval(
+    pub fn eval(
         &self,
         client: u64,
         request: String,
@@ -323,7 +323,7 @@ impl ScriptsSlot {
     }
 
     /// Ends `client`'s REPL session `id`; false when it has none.
-    pub(crate) fn close(&self, client: u64, id: &str) -> bool {
+    pub fn close(&self, client: u64, id: &str) -> bool {
         let mut inner = self.lock();
         let owned = inner.sessions.get(id).is_some_and(|e| e.client == client);
         let removed = owned.then(|| inner.sessions.remove(id)).flatten();
@@ -337,7 +337,7 @@ impl ScriptsSlot {
 
     /// `cancel-request`: ends the cell `client` started with request id
     /// `target` (and its session), also while its host is starting.
-    pub(crate) fn cancel_request(&self, client: u64, target: &Value) {
+    pub fn cancel_request(&self, client: u64, target: &Value) {
         let mut inner = self.lock();
         let live = match inner.running.get_mut(&(client, target.to_string())) {
             Some(Running::Starting { cancelled }) => {
@@ -355,7 +355,7 @@ impl ScriptsSlot {
 
     /// The connection closed: end its cells and sessions, and every start
     /// still in progress (it ends its session when it finishes).
-    pub(crate) fn disconnect(&self, client: u64) {
+    pub fn disconnect(&self, client: u64) {
         let mut ended: Vec<Arc<Session>> = Vec::new();
         {
             let mut inner = self.lock();
@@ -383,14 +383,14 @@ impl ScriptsSlot {
     }
 
     /// Open REPL sessions (tests and diagnostics).
-    #[cfg(test)]
-    pub(crate) fn open_sessions(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_sessions(&self) -> usize {
         self.lock().sessions.len()
     }
 
     /// Registers a start in progress for `request`, as a real start does (tests).
-    #[cfg(test)]
-    pub(crate) fn begin_start_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn begin_start_for_test(
         &self,
         client: u64,
         request: &str,
@@ -401,8 +401,8 @@ impl ScriptsSlot {
     }
 
     /// Whether the start of `request` would still go live (tests).
-    #[cfg(test)]
-    pub(crate) fn start_wanted(&self, client: u64, request: &str) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start_wanted(&self, client: u64, request: &str) -> bool {
         matches!(
             self.lock().running.get(&(client, request.to_string())),
             Some(Running::Starting { cancelled: false })
@@ -411,7 +411,7 @@ impl ScriptsSlot {
 }
 
 /// A cell's wall time from the wire, clamped to the session limits.
-pub(crate) fn timeout_from(ms: Option<u64>) -> Duration {
+pub fn timeout_from(ms: Option<u64>) -> Duration {
     ms.map_or(cmux_app_host::script::DEFAULT_TIMEOUT, Duration::from_millis)
         .clamp(Duration::from_millis(1), cmux_app_host::script::MAX_TIMEOUT)
 }

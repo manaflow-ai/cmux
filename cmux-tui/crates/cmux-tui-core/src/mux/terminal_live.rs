@@ -95,7 +95,7 @@ fn hook_kinds_match_live_fact(kinds: &[String]) -> bool {
 /// One live journal stream whose kind filter can match the rows of live
 /// facts (`Mux::follow_terminal_progress_rows`). The stream holds it for its
 /// life; its drop ends the count.
-pub(crate) struct TerminalProgressFollower {
+pub struct TerminalProgressFollower {
     followers: Arc<AtomicUsize>,
 }
 
@@ -155,7 +155,7 @@ impl Mux {
     /// before live facts left the journal. A follower that connects reads
     /// every terminal after its subscribe is answered, so a live fact before
     /// the count needs no row.
-    pub(crate) fn follow_terminal_progress_rows(
+    pub fn follow_terminal_progress_rows(
         &self,
         matches_kind: impl Fn(&str) -> bool,
     ) -> Option<TerminalProgressFollower> {
@@ -170,7 +170,7 @@ impl Mux {
     /// Whether the rows of live facts have a reader now: a live journal
     /// stream that follows them (one atomic read), or an enabled journal
     /// hook whose kinds match them.
-    pub(crate) fn terminal_progress_rows_followed(&self) -> bool {
+    pub fn terminal_progress_rows_followed(&self) -> bool {
         self.terminal_live.journal_followers.load(Ordering::Acquire) > 0
             || self.journal_hook_reads_terminal_progress_rows()
     }
@@ -198,7 +198,7 @@ impl Mux {
 
     /// `source`'s live facts changed: wake the `session.events` streams, in
     /// memory only. No registry lock, no journal row, no revision.
-    pub(crate) fn publish_terminal_live(&self, source: &Surface) {
+    pub fn publish_terminal_live(&self, source: &Surface) {
         let Some(terminal) = source.terminal_public_id() else { return };
         self.terminal_live.mark(terminal);
         // The streams wait on the journal event condition. The epoch does
@@ -210,14 +210,14 @@ impl Mux {
 
     /// The live sequence now. A stream takes it before it builds its
     /// snapshot, so a change after the snapshot reaches the stream.
-    pub(crate) fn terminal_live_sequence(&self) -> u64 {
+    pub fn terminal_live_sequence(&self) -> u64 {
         self.terminal_live.sequence()
     }
 
     /// The newest live sequence and the terminals whose live facts changed
     /// after `sequence`, each with the sequence of its newest change, oldest
     /// change first.
-    pub(crate) fn terminal_live_changes_after(
+    pub fn terminal_live_changes_after(
         &self,
         sequence: u64,
     ) -> (u64, Vec<(u64, TerminalPublicId)>) {
@@ -227,7 +227,7 @@ impl Mux {
     /// The live position `sequence` as a stream cursor carries it
     /// (`server/session_event_stream.rs`, `session-live-cursor-v1`): this
     /// process's live epoch and the sequence.
-    pub(crate) fn terminal_live_position(&self, sequence: u64) -> String {
+    pub fn terminal_live_position(&self, sequence: u64) -> String {
         format!("{}.{sequence}", self.terminal_live.epoch)
     }
 
@@ -236,7 +236,7 @@ impl Mux {
     /// ahead of the log. `None` for a position of another daemon process
     /// (a restart) or a text this process never gave; the stream then sends
     /// every terminal with a live change.
-    pub(crate) fn terminal_live_sequence_of(&self, position: &str) -> Option<u64> {
+    pub fn terminal_live_sequence_of(&self, position: &str) -> Option<u64> {
         let (epoch, sequence) = position.rsplit_once('.')?;
         let sequence = sequence.parse::<u64>().ok()?;
         (epoch == self.terminal_live.epoch && sequence <= self.terminal_live.sequence())
@@ -246,7 +246,7 @@ impl Mux {
     /// Like `wait_for_journal_event_until_interrupted`, and it returns too
     /// when the live sequence is not `live`. Returns the epoch and the live
     /// sequence it saw.
-    pub(crate) fn wait_for_session_event_until_interrupted(
+    pub fn wait_for_session_event_until_interrupted(
         &self,
         epoch: u64,
         live: u64,
@@ -271,7 +271,7 @@ impl Mux {
     /// transaction on the stream's own read-only connection and takes no
     /// registry lock. Without one (an in-memory registry, or a reader that
     /// failed) it reads under the registry lock.
-    pub(crate) fn live_terminal_upsert(
+    pub fn live_terminal_upsert(
         &self,
         reader: Option<&SessionJournalReader>,
         terminal: &TerminalPublicId,

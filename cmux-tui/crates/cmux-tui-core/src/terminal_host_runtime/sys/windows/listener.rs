@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForMulti
 use super::super::HostStream;
 use super::seams::AcceptWaker;
 
-pub(crate) struct HostListener {
+pub struct HostListener {
     inner: cmux::local_socket::Listener,
     /// Auto-reset: set when a connection is waiting (FD_ACCEPT), reset by
     /// the wait that observes it.
@@ -37,7 +37,7 @@ fn wsa_error() -> io::Error {
 impl HostListener {
     /// Bind `endpoint` (its directory is ours and owner-only), and make
     /// accepts nonblocking (`WSAEventSelect` does that).
-    pub(crate) fn bind(endpoint: &Path) -> anyhow::Result<Self> {
+    pub fn bind(endpoint: &Path) -> anyhow::Result<Self> {
         let inner = cmux::local_socket::listen(endpoint)?;
         // SAFETY: an unnamed auto-reset event, initially unset.
         let event = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
@@ -58,7 +58,7 @@ impl HostListener {
     /// The next waiting client (`WouldBlock` when none). The accepted socket
     /// inherits the listener's event selection and nonblocking mode; both
     /// are cleared, so the stream blocks as on Unix.
-    pub(crate) fn accept(&self) -> io::Result<HostStream> {
+    pub fn accept(&self) -> io::Result<HostStream> {
         let stream = self.inner.accept()?;
         let socket = stream.as_raw_socket() as SOCKET;
         // SAFETY: the accepted socket, live; a null event cancels the
@@ -72,7 +72,7 @@ impl HostListener {
 
     /// Block until a client is waiting, the waker fires, or `timeout`
     /// passes (`None`: no timeout). Ok(true) when the waker fired.
-    pub(crate) fn wait(&self, waker: &AcceptWaker, timeout: Option<Duration>) -> io::Result<bool> {
+    pub fn wait(&self, waker: &AcceptWaker, timeout: Option<Duration>) -> io::Result<bool> {
         let millis = match timeout {
             None => INFINITE,
             Some(remaining) => {

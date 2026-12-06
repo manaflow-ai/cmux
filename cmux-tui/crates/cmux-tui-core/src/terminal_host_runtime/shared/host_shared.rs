@@ -26,81 +26,81 @@ use super::records::*;
 mod lifecycle;
 mod resize;
 
-pub(crate) struct HostShared {
-    pub(crate) terminal_id: TerminalId,
-    pub(crate) incarnation: HostIncarnation,
-    pub(crate) owner_token: CapabilityToken,
-    pub(crate) capabilities: CapabilityStore,
-    pub(crate) term: Mutex<Terminal>,
+pub struct HostShared {
+    pub terminal_id: TerminalId,
+    pub incarnation: HostIncarnation,
+    pub owner_token: CapabilityToken,
+    pub capabilities: CapabilityStore,
+    pub term: Mutex<Terminal>,
     /// Generic metadata parsed from the same ordered PTY bytes as the
     /// authoritative terminal. Snapshot code takes this after `term`,
     /// preserving one metadata boundary for reconnecting mirrors.
-    pub(crate) terminal_metadata: Mutex<crate::terminal_metadata::TerminalMetadata>,
-    pub(crate) default_colors: Mutex<DefaultColors>,
-    pub(crate) stream_progress: TerminalStreamProgress,
-    pub(crate) writer: Mutex<Box<dyn Write + Send>>,
-    pub(crate) master: Mutex<Box<dyn MasterPty + Send>>,
+    pub terminal_metadata: Mutex<crate::terminal_metadata::TerminalMetadata>,
+    pub default_colors: Mutex<DefaultColors>,
+    pub stream_progress: TerminalStreamProgress,
+    pub writer: Mutex<Box<dyn Write + Send>>,
+    pub master: Mutex<Box<dyn MasterPty + Send>>,
     /// Input after a paste waits until the program read it (`paste_pacing`). Taken before `writer`, never after.
-    pub(crate) paste_pacer: Mutex<crate::paste_pacing::PastePacer>,
-    pub(crate) killer: Mutex<Box<dyn ChildKiller + Send>>,
-    pub(crate) pid: Option<u32>,
-    pub(crate) command: Vec<String>,
-    pub(crate) cwd: Option<String>,
-    pub(crate) size: Mutex<(u16, u16)>,
-    pub(crate) cell_pixels: Mutex<(u16, u16)>,
-    pub(crate) viewer_sizes: Mutex<ViewerSizes>,
-    pub(crate) taps: Mutex<HashMap<u64, HostTap>>,
-    pub(crate) broadcast_lock: Mutex<()>,
-    pub(crate) sequence: AtomicU64,
-    pub(crate) smart: SmartStreamState,
+    pub paste_pacer: Mutex<crate::paste_pacing::PastePacer>,
+    pub killer: Mutex<Box<dyn ChildKiller + Send>>,
+    pub pid: Option<u32>,
+    pub command: Vec<String>,
+    pub cwd: Option<String>,
+    pub size: Mutex<(u16, u16)>,
+    pub cell_pixels: Mutex<(u16, u16)>,
+    pub viewer_sizes: Mutex<ViewerSizes>,
+    pub taps: Mutex<HashMap<u64, HostTap>>,
+    pub broadcast_lock: Mutex<()>,
+    pub sequence: AtomicU64,
+    pub smart: SmartStreamState,
     /// Orders source-cursor allocation and parser-command enqueueing. A
     /// resize keeps this lock until all prior parser commands drain, which
     /// gives both the host and smart clients the same output/resize order.
-    pub(crate) source_order_lock: Mutex<()>,
-    pub(crate) parser_commands: SyncSender<ParserCommand>,
-    pub(crate) parser_budget: ParserBudget,
-    pub(crate) clipboard: ClipboardReads,
+    pub source_order_lock: Mutex<()>,
+    pub parser_commands: SyncSender<ParserCommand>,
+    pub parser_budget: ParserBudget,
+    pub clipboard: ClipboardReads,
     /// Generation advanced after each parser write. Snapshot admission
     /// waits here when a PTY read ends inside UTF-8 or a control sequence,
     /// without blocking the reader from enqueueing the completing bytes.
-    pub(crate) parser_progress: (Mutex<u64>, Condvar),
-    pub(crate) next_client: AtomicU64,
-    pub(crate) dead: AtomicBool,
-    pub(crate) launch_owner_claimed: AtomicBool,
-    pub(crate) launch_owner_stream_ready: AtomicBool,
-    pub(crate) launch_owner_stream_gate: (Mutex<()>, Condvar),
-    pub(crate) active_client_streams: AtomicUsize,
+    pub parser_progress: (Mutex<u64>, Condvar),
+    pub next_client: AtomicU64,
+    pub dead: AtomicBool,
+    pub launch_owner_claimed: AtomicBool,
+    pub launch_owner_stream_ready: AtomicBool,
+    pub launch_owner_stream_gate: (Mutex<()>, Condvar),
+    pub active_client_streams: AtomicUsize,
     /// Wakes the host's accept loop when `dead` or
     /// `active_client_streams` change, so the loop blocks instead of
     /// polling them.
-    pub(crate) accept_waker: sys::AcceptWaker,
-    pub(crate) child_exit: (Mutex<Option<TerminalExit>>, Condvar),
-    pub(crate) child_waitable: AtomicBool,
-    pub(crate) pty_drained: AtomicBool,
-    pub(crate) exit_published: AtomicBool,
-    pub(crate) exit_record_path: PathBuf,
-    pub(crate) exit_publish_requests: Sender<()>,
+    pub accept_waker: sys::AcceptWaker,
+    pub child_exit: (Mutex<Option<TerminalExit>>, Condvar),
+    pub child_waitable: AtomicBool,
+    pub pty_drained: AtomicBool,
+    pub exit_published: AtomicBool,
+    pub exit_record_path: PathBuf,
+    pub exit_publish_requests: Sender<()>,
     /// The exit publisher before its thread starts: the host and the
     /// requests' receiver, taken by the first request with an exit to
     /// publish (`lifecycle.rs`).
-    pub(crate) exit_publisher: Mutex<Option<(Weak<HostShared>, Receiver<()>)>>,
-    pub(crate) force_pty_drain: AtomicBool,
-    pub(crate) pty_drain_waker: Mutex<HostStream>,
-    pub(crate) termination_started: AtomicBool,
-    pub(crate) child_signal_lock: Mutex<()>,
-    pub(crate) child_reaped: AtomicBool,
-    pub(crate) group_escalation_complete: AtomicBool,
-    pub(crate) group_escalation_failed: AtomicBool,
+    pub exit_publisher: Mutex<Option<(Weak<HostShared>, Receiver<()>)>>,
+    pub force_pty_drain: AtomicBool,
+    pub pty_drain_waker: Mutex<HostStream>,
+    pub termination_started: AtomicBool,
+    pub child_signal_lock: Mutex<()>,
+    pub child_reaped: AtomicBool,
+    pub group_escalation_complete: AtomicBool,
+    pub group_escalation_failed: AtomicBool,
     #[cfg(unix)]
-    pub(crate) session_cleanup: unix::session_cleanup::SessionCleanup,
+    pub session_cleanup: unix::session_cleanup::SessionCleanup,
     /// Session of an adopted, non-child process (`adopted_child.rs`).
-    pub(crate) adopted_session: Option<sys::SessionId>,
+    pub adopted_session: Option<sys::SessionId>,
     #[cfg(test)]
-    pub(crate) fail_next_resize_publication: AtomicBool,
+    pub fail_next_resize_publication: AtomicBool,
 }
 
 impl HostShared {
-    pub(crate) fn mark_launch_owner_stream_ready(&self) {
+    pub fn mark_launch_owner_stream_ready(&self) {
         let _gate = self.launch_owner_stream_gate.0.lock().recover_poison();
         if !self.launch_owner_stream_ready.swap(true, Ordering::AcqRel) {
             self.launch_owner_stream_gate.1.notify_all();
@@ -108,7 +108,7 @@ impl HostShared {
         self.publish_exit_if_drained();
     }
 
-    pub(crate) fn wait_for_launch_owner_stream_ready(&self) {
+    pub fn wait_for_launch_owner_stream_ready(&self) {
         if self.launch_owner_stream_ready.load(Ordering::Acquire) {
             return;
         }
@@ -118,13 +118,13 @@ impl HostShared {
         }
     }
 
-    pub(crate) fn note_parser_progress(&self) {
+    pub fn note_parser_progress(&self) {
         let mut generation = self.parser_progress.0.lock().recover_poison();
         *generation = generation.wrapping_add(1);
         self.parser_progress.1.notify_all();
     }
 
-    pub(crate) fn terminal_at_snapshot_boundary(
+    pub fn terminal_at_snapshot_boundary(
         &self,
         timeout: Duration,
     ) -> anyhow::Result<std::sync::MutexGuard<'_, Terminal>> {
@@ -164,15 +164,15 @@ impl HostShared {
         }
     }
 
-    pub(crate) fn broadcast(&self, kind: MessageKind, payload: Vec<u8>) {
+    pub fn broadcast(&self, kind: MessageKind, payload: Vec<u8>) {
         self.broadcast_frames([Frame::new(kind, payload)]);
     }
 
-    pub(crate) fn broadcast_frames(&self, frames: impl IntoIterator<Item = Frame>) {
+    pub fn broadcast_frames(&self, frames: impl IntoIterator<Item = Frame>) {
         publish_host_frames(&self.broadcast_lock, &self.sequence, &self.taps, frames);
     }
 
-    pub(crate) fn broadcast_with_colors(
+    pub fn broadcast_with_colors(
         &self,
         kind: MessageKind,
         payload: Vec<u8>,
@@ -184,7 +184,7 @@ impl HostShared {
         self.broadcast_frames([first, Frame::new(MessageKind::Colors, colors)]);
     }
 
-    pub(crate) fn set_default_colors(&self, colors: DefaultColors) {
+    pub fn set_default_colors(&self, colors: DefaultColors) {
         // Default changes have no raw VT representation. Order an
         // explicit resync marker with PTY bytes, then apply the defaults
         // on the FIFO parser worker before advancing its snapshot
@@ -210,7 +210,7 @@ impl HostShared {
         }
     }
 
-    pub(crate) fn apply_parser_defaults(
+    pub fn apply_parser_defaults(
         &self,
         colors: DefaultColors,
         source_cursor: u64,
@@ -237,7 +237,7 @@ impl HostShared {
         resolved
     }
 
-    pub(crate) fn clear_history_or_encode_key(
+    pub fn clear_history_or_encode_key(
         &self,
         fallback_key: Option<&KeyInput>,
         smart_ack: Option<(u64, &HostTap)>,
@@ -336,7 +336,7 @@ impl HostShared {
         }
     }
 
-    pub(crate) fn apply_parser_clear_history(
+    pub fn apply_parser_clear_history(
         &self,
         fallback_key: Option<&KeyInput>,
     ) -> anyhow::Result<ParserClearHistoryResult> {
@@ -358,7 +358,7 @@ impl HostShared {
         })
     }
 
-    pub(crate) fn remove_client(&self, client: u64) {
+    pub fn remove_client(&self, client: u64) {
         self.release_clipboard_owner(client);
         self.taps.lock().recover_poison().remove(&client);
         self.smart.remove(client);
@@ -391,7 +391,7 @@ impl HostShared {
 
     /// A paste frame: written once input before it settled, bracketed when the program asked, and marked so the
     /// input after it waits until the program read it.
-    pub(crate) fn write_paste_frame(&self, payload: &[u8]) {
+    pub fn write_paste_frame(&self, payload: &[u8]) {
         let mut pacer = self.paste_pacer.lock().recover_poison();
         pacer.settle(&mut || self.unread_input(), &mut crate::paste_pacing::SystemClock);
         let bracketed = self.term.lock().recover_poison().mode(2004, false);
@@ -409,7 +409,7 @@ impl HostShared {
         pacer.paste_written(&crate::paste_pacing::SystemClock);
     }
 
-    pub(crate) fn write_input(&self, payload: &[u8], request_id: u64, target: &HostTap) -> bool {
+    pub fn write_input(&self, payload: &[u8], request_id: u64, target: &HostTap) -> bool {
         cmux_interactivity::note(cmux_interactivity::InteractionKind::Typing);
         let (delivered, wrote) = {
             // Receipted input certifies delivery, so none of it is dropped. The master is
@@ -441,7 +441,7 @@ impl HostShared {
         target.try_send(response)
     }
 
-    pub(crate) fn fence_client_detach(
+    pub fn fence_client_detach(
         &self,
         client: u64,
         request_id: u64,

@@ -40,15 +40,15 @@ use super::resource_store::RESOURCE_MUTATION_REPLAY_CAPACITY;
 use super::{WorkspaceRegistry, open_registry_database_read_only};
 
 /// One ledger's retention bound.
-pub(crate) struct MutationLedger {
-    pub(crate) table: &'static str,
+pub struct MutationLedger {
+    pub table: &'static str,
     /// Rows kept, newest first.
-    pub(crate) capacity: usize,
+    pub capacity: usize,
     /// Rows deleted per prune call, so one call stays short.
-    pub(crate) batch: usize,
+    pub batch: usize,
 }
 
-pub(crate) const MUTATION_LEDGERS: [MutationLedger; 3] = [
+pub const MUTATION_LEDGERS: [MutationLedger; 3] = [
     MutationLedger { table: "mutations", capacity: RESOURCE_MUTATION_REPLAY_CAPACITY, batch: 512 },
     MutationLedger {
         table: "terminal_mutations",
@@ -67,7 +67,7 @@ pub(crate) const MUTATION_LEDGERS: [MutationLedger; 3] = [
 const QUARANTINE_INFIX: &str = "_quarantined_";
 
 /// Whether `table` is a ledger a scan moved aside. The open check skips it.
-pub(crate) fn is_quarantined_ledger(table: &str) -> bool {
+pub fn is_quarantined_ledger(table: &str) -> bool {
     MUTATION_LEDGERS.iter().any(|ledger| {
         table.strip_prefix(ledger.table).is_some_and(|rest| rest.starts_with(QUARANTINE_INFIX))
     })
@@ -75,19 +75,19 @@ pub(crate) fn is_quarantined_ledger(table: &str) -> bool {
 
 /// What one [`WorkspaceRegistry::prune_mutation_ledgers`] call did.
 #[derive(Debug, Default)]
-pub(crate) struct LedgerPrune {
+pub struct LedgerPrune {
     /// Rows deleted across the ledgers. Zero, with nothing corrupt, means
     /// every ledger is within its bound.
-    pub(crate) deleted: usize,
+    pub deleted: usize,
     /// Ledgers whose prune hit a corrupt page.
-    pub(crate) corrupt: Vec<&'static str>,
+    pub corrupt: Vec<&'static str>,
 }
 
 impl WorkspaceRegistry {
     /// Deletes up to one batch of each ledger's rows past its capacity,
     /// oldest first. A corrupt page in one ledger is reported and does not
     /// stop the others.
-    pub(crate) fn prune_mutation_ledgers(&mut self) -> anyhow::Result<LedgerPrune> {
+    pub fn prune_mutation_ledgers(&mut self) -> anyhow::Result<LedgerPrune> {
         let connection = self.connection.get();
         let mut prune = LedgerPrune::default();
         for ledger in &MUTATION_LEDGERS {
@@ -105,7 +105,7 @@ impl WorkspaceRegistry {
     /// Renames a corrupt ledger aside and recreates it empty from its own
     /// schema, in one transaction. Neither step reads the table's pages.
     /// Returns the name the damaged table now has.
-    pub(crate) fn quarantine_mutation_ledger(&mut self, table: &str) -> anyhow::Result<String> {
+    pub fn quarantine_mutation_ledger(&mut self, table: &str) -> anyhow::Result<String> {
         anyhow::ensure!(
             MUTATION_LEDGERS.iter().any(|ledger| ledger.table == table),
             "not a mutation ledger: {table}"
@@ -148,7 +148,7 @@ fn prune_ledger(connection: &Connection, ledger: &MutationLedger) -> rusqlite::R
 /// The ledgers whose `quick_check` fails, each with SQLite's report. It
 /// reads on a connection of its own, so the scan never holds the registry
 /// lock while it walks a large ledger.
-pub(crate) fn scan_mutation_ledgers(
+pub fn scan_mutation_ledgers(
     database: &Path,
 ) -> anyhow::Result<Vec<(&'static str, String)>> {
     let connection = open_registry_database_read_only(database)?;

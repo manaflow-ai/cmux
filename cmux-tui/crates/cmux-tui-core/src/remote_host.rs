@@ -27,10 +27,10 @@
 //! person (the command's origin rule).
 
 /// Advertised by `identify` once `remote-host-status` and `remote-host-call` exist.
-pub(crate) const REMOTE_HOST_CAPABILITY: &str = "remote-host-v1";
+pub const REMOTE_HOST_CAPABILITY: &str = "remote-host-v1";
 
 /// Agents may turn sharing on or off under the account's standing permission (`agent.*`).
-pub(crate) mod agent_share;
+pub mod agent_share;
 /// The daemon names the host folder for the agent-share audit rows once at start.
 pub use agent_share::set_host_dir as set_agent_share_audit_dir;
 
@@ -40,16 +40,16 @@ pub use agent_share::set_host_dir as set_agent_share_audit_dir;
 /// grants that matter there. Kept in memory only, never in `config.json`: the
 /// app reports them again at each connect and when it becomes active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct AppPermissions {
+pub struct AppPermissions {
     #[serde(default)]
-    pub(crate) screen_recording: Option<bool>,
+    pub screen_recording: Option<bool>,
     #[serde(default)]
-    pub(crate) accessibility: Option<bool>,
+    pub accessibility: Option<bool>,
 }
 
 impl AppPermissions {
     /// `remote-host-status`'s `app.permissions`.
-    pub(crate) fn status(&self) -> serde_json::Value {
+    pub fn status(&self) -> serde_json::Value {
         serde_json::json!({
             "screen_recording": self.screen_recording,
             "accessibility": self.accessibility,
@@ -61,7 +61,7 @@ impl AppPermissions {
 #[path = "remote_host/unix.rs"]
 mod imp;
 #[cfg(unix)]
-pub(crate) use imp::*;
+pub use imp::*;
 
 #[cfg(not(unix))]
 mod imp {
@@ -69,16 +69,16 @@ mod imp {
 
     /// cmux Remote runs on macOS; elsewhere the commands answer that.
     #[derive(Default)]
-    pub(crate) struct RemoteHostSupervisor;
+    pub struct RemoteHostSupervisor;
 
     impl RemoteHostSupervisor {
-        pub(crate) fn status(&self) -> Value {
+        pub fn status(&self) -> Value {
             json!({"state": "off", "reason": "cmux Remote runs on macOS only"})
         }
-        pub(crate) fn screen_device_id(&self) -> Option<String> {
+        pub fn screen_device_id(&self) -> Option<String> {
             None
         }
-        pub(crate) fn capture(
+        pub fn capture(
             &self,
             _method: &str,
             _params: Value,
@@ -87,17 +87,17 @@ mod imp {
         ) -> Result<Value, String> {
             Err("cmux Remote capture runs on macOS only".into())
         }
-        pub(crate) fn call(&self, _method: &str, _params: Value) -> Result<Value, String> {
+        pub fn call(&self, _method: &str, _params: Value) -> Result<Value, String> {
             Err("cmux Remote runs on macOS only".into())
         }
-        pub(crate) fn set_config(&self, _update: &Value) -> Result<Value, String> {
+        pub fn set_config(&self, _update: &Value) -> Result<Value, String> {
             Err("cmux Remote runs on macOS only".into())
         }
-        pub(crate) fn observe_viewer(&self, _observer: Box<dyn Fn(bool) + Send + Sync>) {}
-        pub(crate) fn set_app_permissions(&self, _permissions: super::AppPermissions) -> Value {
+        pub fn observe_viewer(&self, _observer: Box<dyn Fn(bool) + Send + Sync>) {}
+        pub fn set_app_permissions(&self, _permissions: super::AppPermissions) -> Value {
             self.status()
         }
-        pub(crate) fn preview_place(&self, _params: &Value) -> Result<Option<Value>, String> {
+        pub fn preview_place(&self, _params: &Value) -> Result<Option<Value>, String> {
             Err("Computer Use's live preview runs on macOS only".into())
         }
     }
@@ -113,4 +113,4 @@ mod imp {
     }
 }
 #[cfg(not(unix))]
-pub(crate) use imp::*;
+pub use imp::*;

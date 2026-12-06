@@ -10,13 +10,13 @@ use super::palette_usage::{self, Document, decayed, decayed_pick};
 /// `palette_usage.get|record|import|hide|forget`.
 pub const CAPABILITY: &str = "palette-usage-v1";
 /// The resource kind of the history on `session.events`.
-pub(crate) const RESOURCE: &str = "palette_usage";
+pub const RESOURCE: &str = "palette_usage";
 /// The id of the one history (per user, so per home session).
-pub(crate) const ID: &str = "user";
+pub const ID: &str = "user";
 /// The largest stored document; the reducer's bounds keep it far below.
-pub(crate) const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 
-pub(crate) fn create_palette_usage_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_palette_usage_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS palette_usage (
            id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -28,7 +28,7 @@ pub(crate) fn create_palette_usage_schema(transaction: &Transaction<'_>) -> anyh
 
 /// The stored history, or an empty one when it was never written or the row
 /// no longer parses (the next record replaces a damaged row).
-pub(crate) fn document(connection: &Connection) -> anyhow::Result<Document> {
+pub fn document(connection: &Connection) -> anyhow::Result<Document> {
     let stored: Option<String> = connection
         .query_row("SELECT document_json FROM palette_usage WHERE id = 1", [], |row| row.get(0))
         .optional()?;
@@ -42,7 +42,7 @@ pub(crate) fn document(connection: &Connection) -> anyhow::Result<Document> {
     })
 }
 
-pub(crate) fn write_document(
+pub fn write_document(
     transaction: &Transaction<'_>,
     document: &Document,
 ) -> anyhow::Result<()> {
@@ -73,7 +73,7 @@ fn pick(prefix: &str, key: &str, entry: &palette_usage::Entry, last: bool) -> Va
 /// `PaletteUsageSnapshot`: rows and learned picks as arrays (most used
 /// first), scores as stored (as of `last_used_ms`), the half-lives, and the
 /// revision as a decimal string. `now_ms` only orders the arrays.
-pub(crate) fn snapshot_value(document: &Document, now_ms: u64) -> Value {
+pub fn snapshot_value(document: &Document, now_ms: u64) -> Value {
     let mut entries: Vec<_> = document.entries.iter().collect();
     entries.sort_by(|left, right| {
         decayed(right.1, now_ms).total_cmp(&decayed(left.1, now_ms)).then(left.0.cmp(right.0))
@@ -101,6 +101,6 @@ pub(crate) fn snapshot_value(document: &Document, now_ms: u64) -> Value {
     })
 }
 
-pub(crate) fn snapshot(connection: &Connection) -> anyhow::Result<Value> {
+pub fn snapshot(connection: &Connection) -> anyhow::Result<Value> {
     Ok(snapshot_value(&document(connection)?, super::palette_usage_ops::now_ms()))
 }

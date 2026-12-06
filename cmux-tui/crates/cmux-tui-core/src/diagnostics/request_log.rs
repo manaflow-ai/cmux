@@ -66,25 +66,25 @@ mod repeats;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fields::Label;
+pub use fields::Label;
 use fields::{Allowed, ID_KEYS, allowed_fields};
 use repeats::{Key, Offered, Repeats};
 
 /// The log's wall clock: the milliseconds since the Unix epoch. The daemon passes
 /// [`crate::startup_timings::unix_now_ms`]; a test passes its own, so no test of a window
 /// depends on how long its run takes.
-pub(crate) type Clock = fn() -> u64;
+pub type Clock = fn() -> u64;
 
 /// A request slower than this, arrival to reply written, gets a record.
-pub(crate) const SLOW_REQUEST_THRESHOLD: Duration = Duration::from_millis(100);
+pub const SLOW_REQUEST_THRESHOLD: Duration = Duration::from_millis(100);
 /// The newest records; the file before it is `<name>.1`.
-pub(crate) const FILE_NAME: &str = "slow-requests.jsonl";
+pub const FILE_NAME: &str = "slow-requests.jsonl";
 /// The most bytes of one of the two files.
-pub(crate) const FILE_BYTES: u64 = 1 << 20;
+pub const FILE_BYTES: u64 = 1 << 20;
 /// Most flow hops a `lock` record carries in `recent`.
-pub(crate) const LOCK_RECENT_HOPS: usize = 32;
+pub const LOCK_RECENT_HOPS: usize = 32;
 /// How far before a long hold began its record's `recent` hops reach.
-pub(crate) const LOCK_RECENT_BEFORE: Duration = Duration::from_secs(2);
+pub const LOCK_RECENT_BEFORE: Duration = Duration::from_secs(2);
 /// Records that wait for the writer; more are dropped and counted.
 const QUEUE_RECORDS: usize = 256;
 
@@ -132,7 +132,7 @@ struct Data {
 
 /// A request in progress. It ends once: when its reply is written, when its
 /// handler returns with no reply, or when it is dropped.
-pub(crate) struct Scope {
+pub struct Scope {
     log: Arc<RequestLog>,
     data: Option<Box<Data>>,
 }
@@ -203,7 +203,7 @@ fn with_current(change: impl FnOnce(&mut Data)) {
 }
 
 /// The request this thread handles, until it drops: then a request with no reply ends.
-pub(crate) struct ScopeGuard {
+pub struct ScopeGuard {
     owns: bool,
 }
 
@@ -242,15 +242,15 @@ fn install(scope: Option<Scope>) -> ScopeGuard {
 }
 
 /// A request that waits in a connection's queue, between its reader and its dispatcher.
-pub(crate) struct Parked(Scope);
+pub struct Parked(Scope);
 
 /// Takes this thread's request off the thread, to travel with the queued request.
-pub(crate) fn park() -> Option<Parked> {
+pub fn park() -> Option<Parked> {
     take_current().map(Parked)
 }
 
 /// Continues a parked request on this thread; its wait in the queue ends now.
-pub(crate) fn resume(parked: Option<Parked>) -> ScopeGuard {
+pub fn resume(parked: Option<Parked>) -> ScopeGuard {
     install(parked.map(|Parked(mut scope)| {
         if let Some(data) = scope.data.as_deref_mut() {
             data.started = Instant::now();
@@ -260,13 +260,13 @@ pub(crate) fn resume(parked: Option<Parked>) -> ScopeGuard {
 }
 
 /// A lock wait of this thread's request (`LockStats::acquired`).
-pub(crate) fn add_lock_wait(waited: Duration) {
+pub fn add_lock_wait(waited: Duration) {
     with_current(|data| data.lock_wait += waited);
 }
 
 /// The next control message this thread's request sends to its connection is its reply:
 /// `ok`, or an error with `code` (never its message).
-pub(crate) fn reply_follows(ok: bool, code: Option<&str>) {
+pub fn reply_follows(ok: bool, code: Option<&str>) {
     let error =
         if ok { None } else { code.and_then(Label::token).or_else(|| Label::token("error")) };
     with_current(|data| {
@@ -277,28 +277,28 @@ pub(crate) fn reply_follows(ok: bool, code: Option<&str>) {
 
 /// The daemon decoded the line of this thread's request as a known command: its `cmd` is that
 /// command's name.
-pub(crate) fn decoded_command() {
+pub fn decoded_command() {
     with_current(|data| data.name = data.fields.cmd);
 }
 
 /// The daemon decoded the line of this thread's request as the operation with this wire name.
-pub(crate) fn decoded_operation(wire_name: &'static str) {
+pub fn decoded_operation(wire_name: &'static str) {
     with_current(|data| data.name = Label::token(wire_name));
 }
 
 /// Moves the arrival of this thread's request `by` into the past.
-#[cfg(test)]
-pub(crate) fn backdate(by: Duration) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn backdate(by: Duration) {
     with_current(|data| data.arrived = data.arrived.checked_sub(by).unwrap_or(data.arrived));
 }
 
 /// A wait for the registry's journal writer on this thread, until it drops.
-pub(crate) struct RegistryWait {
+pub struct RegistryWait {
     started: Instant,
     deadline: Instant,
 }
 
-pub(crate) fn registry_wait(deadline: Instant) -> RegistryWait {
+pub fn registry_wait(deadline: Instant) -> RegistryWait {
     RegistryWait { started: Instant::now(), deadline }
 }
 
@@ -313,7 +313,7 @@ impl Drop for RegistryWait {
 }
 
 /// Travels with a queued reply to the thread that writes the socket.
-pub(crate) struct ReplyMark(Mutex<Option<Scope>>);
+pub struct ReplyMark(Mutex<Option<Scope>>);
 
 impl ReplyMark {
     fn end(&self, end: End) {
@@ -324,12 +324,12 @@ impl ReplyMark {
     }
 
     /// The reply's bytes went to the socket.
-    pub(crate) fn written(&self) {
+    pub fn written(&self) {
         self.end(End::Written);
     }
 
     /// The socket write of the reply failed.
-    pub(crate) fn lost(&self) {
+    pub fn lost(&self) {
         self.end(End::WriteFailed);
     }
 }
@@ -337,7 +337,7 @@ impl ReplyMark {
 /// The mark for a control message of `reply_bytes` queued on `connection`: some for the
 /// reply of this thread's request (the message after `reply_follows`, on its own connection).
 /// An event the handler sends before its reply is not the reply.
-pub(crate) fn reply_mark(connection: &Arc<AtomicBool>, reply_bytes: usize) -> Option<ReplyMark> {
+pub fn reply_mark(connection: &Arc<AtomicBool>, reply_bytes: usize) -> Option<ReplyMark> {
     let mut scope = CURRENT
         .try_with(|current| {
             let mut current = current.try_borrow_mut().ok()?;
@@ -356,13 +356,13 @@ pub(crate) fn reply_mark(connection: &Arc<AtomicBool>, reply_bytes: usize) -> Op
 }
 
 /// What the start line says of the session.
-pub(crate) struct StartInfo {
-    pub(crate) session_hash: Option<Label>,
-    pub(crate) workspaces: usize,
-    pub(crate) surfaces: usize,
-    pub(crate) clients: usize,
-    pub(crate) registry_bytes: u64,
-    pub(crate) registry_wal_bytes: u64,
+pub struct StartInfo {
+    pub session_hash: Option<Label>,
+    pub workspaces: usize,
+    pub surfaces: usize,
+    pub clients: usize,
+    pub registry_bytes: u64,
+    pub registry_wal_bytes: u64,
 }
 
 enum Entry {
@@ -385,41 +385,41 @@ enum Entry {
         failures: u32,
         delay: Duration,
     },
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Flush(SyncSender<()>),
 }
 
 /// The session's slow request log (see the module documentation).
-pub(crate) struct RequestLog {
+pub struct RequestLog {
     sender: SyncSender<Entry>,
     clock: Clock,
     /// Records dropped at a full queue and not yet reported in the file.
     dropped: Arc<AtomicU64>,
     dropped_total: AtomicU64,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     written: Arc<AtomicU64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     gate: Arc<Mutex<()>>,
 }
 
 impl RequestLog {
     /// The log of the session whose folder is `directory`, with `clock` as its wall clock;
     /// none when its writer cannot start.
-    pub(crate) fn open(directory: &Path, clock: Clock) -> Option<Arc<Self>> {
+    pub fn open(directory: &Path, clock: Clock) -> Option<Arc<Self>> {
         let (sender, receiver) = sync_channel(QUEUE_RECORDS);
         let dropped = Arc::new(AtomicU64::new(0));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let written = Arc::new(AtomicU64::new(0));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let gate = Arc::new(Mutex::new(()));
         let writer = Writer {
             ring: Ring::new(directory),
             dropped: dropped.clone(),
             repeats: Repeats::default(),
             clock,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             written: written.clone(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             gate: gate.clone(),
         };
         std::thread::Builder::new()
@@ -431,9 +431,9 @@ impl RequestLog {
             clock,
             dropped,
             dropped_total: AtomicU64::new(0),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             written,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             gate,
         }))
     }
@@ -447,14 +447,14 @@ impl RequestLog {
     }
 
     /// Records dropped at a full queue since the start.
-    #[cfg(test)]
-    pub(crate) fn dropped_total(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn dropped_total(&self) -> u64 {
         self.dropped_total.load(Ordering::Relaxed)
     }
 
     /// Waits until the writer handled every record handed to it before this call.
-    #[cfg(test)]
-    pub(crate) fn settle(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle(&self) {
         let (done, wait) = sync_channel(1);
         if self.sender.send(Entry::Flush(done)).is_ok() {
             let _ = wait.recv();
@@ -462,20 +462,20 @@ impl RequestLog {
     }
 
     /// Stops the writer before its next record, until the guard drops.
-    #[cfg(test)]
-    pub(crate) fn block_writer(&self) -> std::sync::MutexGuard<'_, ()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn block_writer(&self) -> std::sync::MutexGuard<'_, ()> {
         self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Bytes written to the file since the start.
-    #[cfg(test)]
-    pub(crate) fn bytes_written(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bytes_written(&self) -> u64 {
         self.written.load(Ordering::Relaxed)
     }
 
     /// Starts the record of the request in `line`, which `client` sent on `connection`
     /// (`MessageWriter::open`), on this thread.
-    pub(crate) fn begin(
+    pub fn begin(
         self: &Arc<Self>,
         client: u64,
         labels: (Option<Label>, Option<Label>),
@@ -511,7 +511,7 @@ impl RequestLog {
     }
 
     /// A hold of `lock` longer than the stall threshold, released now at `site`.
-    pub(crate) fn long_hold(
+    pub fn long_hold(
         &self,
         lock: &'static str,
         site: &'static Location<'static>,
@@ -544,14 +544,14 @@ impl RequestLog {
     }
 
     /// The line of the daemon's start.
-    pub(crate) fn started(&self, info: StartInfo) {
+    pub fn started(&self, info: StartInfo) {
         self.submit(Entry::Start((self.clock)(), info));
     }
 
     /// The line of a restart of the session's journal plugin that its supervisor scheduled:
     /// the `restarts` since the daemon's start, the `failures` in a row and the `delay` before
     /// the next launch. Numbers only.
-    pub(crate) fn plugin_restart(&self, restarts: u64, failures: u32, delay: Duration) {
+    pub fn plugin_restart(&self, restarts: u64, failures: u32, delay: Duration) {
         let at_ms = (self.clock)();
         self.submit(Entry::PluginRestart { at_ms, restarts, failures, delay });
     }
@@ -621,9 +621,9 @@ struct Writer {
     repeats: Repeats<Box<Data>>,
     /// Read only for the `dropped` line and while a count of repeats waits.
     clock: Clock,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     written: Arc<AtomicU64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     gate: Arc<Mutex<()>>,
 }
 
@@ -631,9 +631,9 @@ impl Writer {
     fn run(mut self, receiver: &Receiver<Entry>) {
         let mut line = String::with_capacity(512);
         while let Some(entry) = self.next_entry(receiver, &mut line) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let gate = self.gate.clone();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let _gate = gate.lock().unwrap_or_else(PoisonError::into_inner);
             self.take(entry, &mut line);
         }
@@ -741,7 +741,7 @@ impl Writer {
                     delay.as_millis(),
                 );
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Entry::Flush(done) => {
                 let _ = done.send(());
                 return;
@@ -752,7 +752,7 @@ impl Writer {
 
     fn write(&mut self, line: &str) {
         let _bytes = self.ring.append(line);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.written.fetch_add(_bytes, Ordering::Relaxed);
     }
 }

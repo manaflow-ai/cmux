@@ -43,7 +43,7 @@ impl Surface {
         self.as_browser().is_some_and(|browser| browser.acknowledge_pointer_frame(frame_seq))
     }
 
-    pub(crate) fn browser_acknowledge_pointer_frame_from(
+    pub fn browser_acknowledge_pointer_frame_from(
         &self,
         owner: BrowserPointerOwner,
         frame_seq: u64,
@@ -52,7 +52,7 @@ impl Surface {
             .is_some_and(|browser| browser.acknowledge_pointer_frame_from(owner, frame_seq))
     }
 
-    pub(crate) fn forget_browser_pointer_owner(&self, owner: BrowserPointerOwner) {
+    pub fn forget_browser_pointer_owner(&self, owner: BrowserPointerOwner) {
         if let Some(browser) = self.as_browser() {
             browser.forget_pointer_owner(owner);
         }
@@ -75,7 +75,7 @@ impl Surface {
     }
 
     /// See `BrowserSurface::mark_frontend_rendered`.
-    pub(crate) fn mark_browser_frontend_rendered(&self) {
+    pub fn mark_browser_frontend_rendered(&self) {
         if let Some(browser) = self.as_browser() {
             browser.mark_frontend_rendered();
         }
@@ -159,7 +159,7 @@ impl Surface {
         browser.mouse_event_for_frame(event_type, x, y, button, click_count, frame_seq)
     }
 
-    pub(crate) fn browser_mouse_event_for_frame_from(
+    pub fn browser_mouse_event_for_frame_from(
         &self,
         dispatch: BrowserMouseDispatch<'_>,
     ) -> anyhow::Result<()> {
@@ -169,7 +169,7 @@ impl Surface {
         browser.mouse_event_for_frame_from(dispatch)
     }
 
-    pub(crate) fn wake_browser_pointer_cleanup(&self) {
+    pub fn wake_browser_pointer_cleanup(&self) {
         if let Some(browser) = self.as_browser() {
             browser.wake_pointer_cleanup();
         }
@@ -207,7 +207,7 @@ impl Surface {
         browser.wheel_for_frame(x, y, delta_y, frame_seq)
     }
 
-    pub(crate) fn browser_wheel_for_frame_from(
+    pub fn browser_wheel_for_frame_from(
         &self,
         owner: BrowserPointerOwner,
         x: f64,
@@ -256,14 +256,14 @@ impl Surface {
         browser.activate()
     }
 
-    pub(crate) fn browser_insert_text_confirmed(&self, text: &str) -> anyhow::Result<()> {
+    pub fn browser_insert_text_confirmed(&self, text: &str) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };
         browser.insert_text_confirmed(text)
     }
 
-    pub(crate) fn browser_key_event_confirmed(
+    pub fn browser_key_event_confirmed(
         &self,
         event_type: &str,
         key: &str,
@@ -285,7 +285,7 @@ impl Surface {
         )
     }
 
-    pub(crate) fn browser_mouse_event_confirmed(
+    pub fn browser_mouse_event_confirmed(
         &self,
         event_type: &str,
         x: f64,
@@ -300,7 +300,7 @@ impl Surface {
         browser.mouse_event_confirmed(event_type, x, y, button, click_count, frame_seq)
     }
 
-    pub(crate) fn browser_wheel_confirmed(
+    pub fn browser_wheel_confirmed(
         &self,
         x: f64,
         y: f64,
@@ -314,42 +314,42 @@ impl Surface {
         browser.wheel_confirmed(x, y, delta_x, delta_y, frame_seq)
     }
 
-    pub(crate) fn browser_navigate_confirmed(&self, url: &str) -> anyhow::Result<()> {
+    pub fn browser_navigate_confirmed(&self, url: &str) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };
         browser.navigate_confirmed(url)
     }
 
-    pub(crate) fn browser_back_confirmed(&self) -> anyhow::Result<()> {
+    pub fn browser_back_confirmed(&self) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };
         browser.back_confirmed()
     }
 
-    pub(crate) fn browser_forward_confirmed(&self) -> anyhow::Result<()> {
+    pub fn browser_forward_confirmed(&self) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };
         browser.forward_confirmed()
     }
 
-    pub(crate) fn browser_reload_confirmed(&self) -> anyhow::Result<()> {
+    pub fn browser_reload_confirmed(&self) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };
         browser.reload_confirmed()
     }
 
-    pub(crate) fn browser_activate_confirmed(&self) -> anyhow::Result<()> {
+    pub fn browser_activate_confirmed(&self) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };
         browser.activate_confirmed()
     }
 
-    pub(crate) fn browser_close_confirmed(&self) -> anyhow::Result<()> {
+    pub fn browser_close_confirmed(&self) -> anyhow::Result<()> {
         let Some(browser) = self.as_browser() else {
             anyhow::bail!("PTY surface is not a browser surface");
         };

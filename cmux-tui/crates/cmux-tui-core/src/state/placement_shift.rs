@@ -32,14 +32,14 @@ pub const CAPABILITY: &str = "placement-shift-v1";
 
 /// The journal payload key, and the key of a queued marker in
 /// `state_pending_changes`.
-pub(crate) const PAYLOAD_KEY: &str = "placement_shift";
+pub const PAYLOAD_KEY: &str = "placement_shift";
 
 /// The placements whose ordinal moved: `from_index` through `to_index`
 /// (absent: through the last placement).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PlacementShift {
-    pub(crate) from: usize,
-    pub(crate) to: Option<usize>,
+pub struct PlacementShift {
+    pub from: usize,
+    pub to: Option<usize>,
 }
 
 impl PlacementShift {
@@ -51,11 +51,11 @@ impl PlacementShift {
         Self { from: self.from.min(other.from), to }
     }
 
-    pub(crate) fn to_value(self) -> Value {
+    pub fn to_value(self) -> Value {
         json!({"from_index": self.from, "to_index": self.to})
     }
 
-    pub(crate) fn from_value(value: &Value) -> Option<Self> {
+    pub fn from_value(value: &Value) -> Option<Self> {
         let from = usize::try_from(value.get("from_index")?.as_u64()?).ok()?;
         let to = match value.get("to_index") {
             None | Some(Value::Null) => None,
@@ -68,7 +68,7 @@ impl PlacementShift {
 /// Record, in the current journaled commit, that the placements from
 /// `from` through `to` (None: the end) moved by ordinal only. The changed
 /// rows themselves are queued as changes by the caller.
-pub(crate) fn queue(
+pub fn queue(
     transaction: &Transaction<'_>,
     from: usize,
     to: Option<usize>,
@@ -81,7 +81,7 @@ pub(crate) fn queue(
 
 /// The shift a queued `state_pending_changes` value carries, if it is a
 /// marker (a change always has a `kind`).
-pub(crate) fn marker(value: &Value) -> Option<PlacementShift> {
+pub fn marker(value: &Value) -> Option<PlacementShift> {
     if value.get("kind").is_some() {
         return None;
     }
@@ -89,7 +89,7 @@ pub(crate) fn marker(value: &Value) -> Option<PlacementShift> {
 }
 
 /// Fold one more marker into the commit's shift.
-pub(crate) fn merge(shift: &mut Option<PlacementShift>, more: PlacementShift) {
+pub fn merge(shift: &mut Option<PlacementShift>, more: PlacementShift) {
     *shift = Some(shift.map_or(more, |shift| shift.union(more)));
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn merge(shift: &mut Option<PlacementShift>, more: PlacementShift) {
 /// personal revision and the connection's write count (so a write that
 /// advances neither revision still reads fresh placements). Equal keys
 /// read equal placements.
-pub(crate) fn state_key(connection: &Connection) -> anyhow::Result<(u64, u64, u64)> {
+pub fn state_key(connection: &Connection) -> anyhow::Result<(u64, u64, u64)> {
     let resource = connection.query_row(
         "SELECT value FROM meta WHERE key = 'resource_revision'",
         [],
@@ -108,7 +108,7 @@ pub(crate) fn state_key(connection: &Connection) -> anyhow::Result<(u64, u64, u6
 }
 
 /// Every current placement as its `workspace_placement` upsert, in order.
-pub(crate) fn all_changes(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn all_changes(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     Ok(super::personal_state_store::placement_snapshots(connection)?
         .into_iter()
         .map(super::personal::placement_change)
@@ -116,7 +116,7 @@ pub(crate) fn all_changes(connection: &Connection) -> anyhow::Result<Vec<Value>>
 }
 
 /// The upserts of `all` (from [`all_changes`]) that `shift` restates.
-pub(crate) fn restatement(all: &[Value], shift: PlacementShift) -> Vec<Value> {
+pub fn restatement(all: &[Value], shift: PlacementShift) -> Vec<Value> {
     let to = shift.to.unwrap_or(usize::MAX);
     all.iter()
         .filter(|change| {

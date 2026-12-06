@@ -25,24 +25,24 @@ use super::codec::encode_hex;
 /// enough for an editor to write its swap file or an agent to flush its
 /// transcript, short enough that a closed tab's processes do not linger.
 const HOST_HANGUP_GRACE_MS: u64 = 2_000;
-pub(crate) const HOST_HANGUP_GRACE: Duration = Duration::from_millis(HOST_HANGUP_GRACE_MS);
+pub const HOST_HANGUP_GRACE: Duration = Duration::from_millis(HOST_HANGUP_GRACE_MS);
 /// How long programs that outlived SIGHUP get after SIGTERM before SIGKILL.
 const HOST_SIGTERM_GRACE_MS: u64 = 1_000;
-pub(crate) const HOST_SIGTERM_GRACE: Duration = Duration::from_millis(HOST_SIGTERM_GRACE_MS);
+pub const HOST_SIGTERM_GRACE: Duration = Duration::from_millis(HOST_SIGTERM_GRACE_MS);
 // Match the remote PTY bridge's bounded outstanding-write precedent.
 // This protects the local control-response waiter table from an unbounded
 // burst of durable API input without serializing every receipt.
-pub(crate) const MAX_PENDING_INPUT_ACKS: usize = 256;
+pub const MAX_PENDING_INPUT_ACKS: usize = 256;
 // Keep the total outstanding receipted payload bounded too. Using the
 // existing frame-payload ceiling preserves admission for one maximum-sized
 // legal Input while preventing 256 such frames from accumulating.
-pub(crate) const MAX_PENDING_INPUT_ACK_BYTES: usize = MAX_FRAME_PAYLOAD;
+pub const MAX_PENDING_INPUT_ACK_BYTES: usize = MAX_FRAME_PAYLOAD;
 const HOST_KILL_WAIT_MS: u64 = 2_000;
-pub(crate) const HOST_KILL_WAIT: Duration = Duration::from_millis(HOST_KILL_WAIT_MS);
+pub const HOST_KILL_WAIT: Duration = Duration::from_millis(HOST_KILL_WAIT_MS);
 const HOST_PTY_DRAIN_GRACE_MS: u64 = 250;
-pub(crate) const HOST_PTY_DRAIN_GRACE: Duration = Duration::from_millis(HOST_PTY_DRAIN_GRACE_MS);
+pub const HOST_PTY_DRAIN_GRACE: Duration = Duration::from_millis(HOST_PTY_DRAIN_GRACE_MS);
 const HOST_FORCED_DRAIN_WINDOW_MS: u64 = 100;
-pub(crate) const HOST_FORCED_DRAIN_WINDOW: Duration =
+pub const HOST_FORCED_DRAIN_WINDOW: Duration =
     Duration::from_millis(HOST_FORCED_DRAIN_WINDOW_MS);
 /// The longest a host's Terminate sequence can take (`terminate_and_wait`):
 /// the SIGHUP and SIGTERM graces, the session and child waits after SIGKILL,
@@ -54,10 +54,10 @@ const HOST_TERMINATE_BOUND_MS: u64 = HOST_HANGUP_GRACE_MS
     + 2 * HOST_FORCED_DRAIN_WINDOW_MS;
 /// How long an owner waits for a host it asked to end: the host's whole
 /// Terminate sequence plus slack for its exit receipt.
-pub(crate) const HOST_TERMINATE_WAIT: Duration =
+pub const HOST_TERMINATE_WAIT: Duration =
     Duration::from_millis(HOST_TERMINATE_BOUND_MS + 2_000);
-pub(crate) const HOST_LAUNCH_ROLLBACK_WAIT: Duration = HOST_TERMINATE_WAIT;
-pub(crate) const HOST_LAUNCH_OWNER_TIMEOUT: Duration = Duration::from_secs(5);
+pub const HOST_LAUNCH_ROLLBACK_WAIT: Duration = HOST_TERMINATE_WAIT;
+pub const HOST_LAUNCH_OWNER_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a host serves no client before it ends its terminal, in the
 /// builds that have an orphan grace at all (cx-hostorphan, cx-t2sqm D1).
 ///
@@ -68,12 +68,12 @@ pub(crate) const HOST_LAUNCH_OWNER_TIMEOUT: Duration = Duration::from_secs(5);
 /// this grace, so throwaway builds do not leave PTYs allocated for days. The
 /// daemon decides ([`set_dev_host_orphan_grace`]) and passes the grace to
 /// the hosts it spawns in [`HOST_ORPHAN_GRACE_ENV`]; a host reads only that.
-pub(crate) const DEV_HOST_ORPHAN_GRACE: Duration = Duration::from_secs(10 * 60);
+pub const DEV_HOST_ORPHAN_GRACE: Duration = Duration::from_secs(10 * 60);
 /// The orphan grace of a host in whole seconds (at least 1). Unset: no
 /// orphan grace. An explicit value in the daemon's environment wins over the
 /// daemon's build policy and reaches every host it spawns; tests use a short
 /// grace.
-pub(crate) const HOST_ORPHAN_GRACE_ENV: &str = "CMUX_TUI_HOST_ORPHAN_GRACE_SECS";
+pub const HOST_ORPHAN_GRACE_ENV: &str = "CMUX_TUI_HOST_ORPHAN_GRACE_SECS";
 
 /// The longest accepted override (30 days), so the deadline math cannot
 /// overflow `Instant`.
@@ -93,7 +93,7 @@ pub fn set_dev_host_orphan_grace(enabled: bool) {
 /// The variable a spawned host gets, if any: none when the daemon's own
 /// environment already sets it (the host inherits that value) or when the
 /// daemon's build has no orphan grace.
-pub(crate) fn host_orphan_env() -> Option<(&'static str, String)> {
+pub fn host_orphan_env() -> Option<(&'static str, String)> {
     if std::env::var_os(HOST_ORPHAN_GRACE_ENV).is_some()
         || !DEV_ORPHAN_GRACE.load(Ordering::Acquire)
     {
@@ -108,7 +108,7 @@ pub(crate) fn host_orphan_env() -> Option<(&'static str, String)> {
 /// it too (`cmux_holder::ORPHAN_GRACE_ENV`), so holder terminals end after
 /// the same grace as hosted ones.
 #[cfg(unix)]
-pub(crate) fn spawned_orphan_grace() -> Option<Duration> {
+pub fn spawned_orphan_grace() -> Option<Duration> {
     if std::env::var_os(HOST_ORPHAN_GRACE_ENV).is_some() {
         return read_host_orphan_grace();
     }
@@ -117,13 +117,13 @@ pub(crate) fn spawned_orphan_grace() -> Option<Duration> {
 
 /// A `SIGTERM` ends a host only after this long with no client stream, so a
 /// daemon's reconnect gap (resync, lost connection) is not an orphan.
-pub(crate) const HOST_SIGTERM_ORPHAN_MIN: Duration = Duration::from_secs(2);
+pub const HOST_SIGTERM_ORPHAN_MIN: Duration = Duration::from_secs(2);
 
 /// The orphan grace of this host process; `None`: the host never ends its
 /// terminal for lack of a client. Read once: a Unix host reads it as its
 /// first step and removes the variable, so its shell (and any daemon started
 /// in that shell) never inherits a DEV build's grace.
-pub(crate) fn host_orphan_grace() -> Option<Duration> {
+pub fn host_orphan_grace() -> Option<Duration> {
     static GRACE: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
     *GRACE.get_or_init(read_host_orphan_grace)
 }
@@ -143,12 +143,12 @@ static ORPHAN_SINCE: Mutex<Option<OrphanSince>> = Mutex::new(None);
 /// says [`crate::terminal_end::EXIT_OWNER_GONE`].
 static OWNER_GONE: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn set_orphan_since(since: Option<OrphanSince>) {
+pub fn set_orphan_since(since: Option<OrphanSince>) {
     *ORPHAN_SINCE.lock().recover_poison() = since;
 }
 
 /// No client stream for at least `min`.
-pub(crate) fn orphaned_for(min: Duration) -> bool {
+pub fn orphaned_for(min: Duration) -> bool {
     ORPHAN_SINCE.lock().recover_poison().is_some_and(|since| since.elapsed() >= min)
 }
 
@@ -159,22 +159,22 @@ pub(crate) fn orphaned_for(min: Duration) -> bool {
 /// (cmuxterm-hq#8377, 2026-11-21). The wall clock counts sleep; a wall clock
 /// set back counts nothing, and the awake time still does.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct OrphanSince {
+pub struct OrphanSince {
     awake: Instant,
     wall: std::time::SystemTime,
 }
 
 impl OrphanSince {
-    pub(crate) fn now() -> Self {
+    pub fn now() -> Self {
         Self { awake: Instant::now(), wall: std::time::SystemTime::now() }
     }
 
     /// The longer of the awake and the wall time since the wait began.
-    pub(crate) fn elapsed(&self) -> Duration {
+    pub fn elapsed(&self) -> Duration {
         self.elapsed_at(Instant::now(), std::time::SystemTime::now())
     }
 
-    pub(crate) fn elapsed_at(&self, awake: Instant, wall: std::time::SystemTime) -> Duration {
+    pub fn elapsed_at(&self, awake: Instant, wall: std::time::SystemTime) -> Duration {
         let awake = awake.saturating_duration_since(self.awake);
         awake.max(wall.duration_since(self.wall).unwrap_or_default())
     }
@@ -182,10 +182,10 @@ impl OrphanSince {
 
 /// The longest one orphan wait blocks: a sleep the awake clock never counts
 /// is seen by the wall clock within this long of waking.
-pub(crate) const ORPHAN_RECHECK: Duration = Duration::from_secs(60 * 60);
+pub const ORPHAN_RECHECK: Duration = Duration::from_secs(60 * 60);
 
 /// Record that the terminal is ended because the owner is gone.
-pub(crate) fn mark_owner_gone() {
+pub fn mark_owner_gone() {
     OWNER_GONE.store(true, Ordering::Release);
 }
 
@@ -197,13 +197,13 @@ static RECORD_ROOT_REMOVED: AtomicBool = AtomicBool::new(false);
 /// How long a host whose record directory is gone waits with no client
 /// before it ends its terminal: a live daemon's reconnect gap, not a timer
 /// on a terminal anyone can still reach.
-pub(crate) const RECORD_ROOT_REMOVED_ORPHAN_GRACE: Duration = Duration::from_secs(5);
+pub const RECORD_ROOT_REMOVED_ORPHAN_GRACE: Duration = Duration::from_secs(5);
 
-pub(crate) fn mark_record_root_removed() {
+pub fn mark_record_root_removed() {
     RECORD_ROOT_REMOVED.store(true, Ordering::Release);
 }
 
-pub(crate) fn record_root_removed() -> bool {
+pub fn record_root_removed() -> bool {
     RECORD_ROOT_REMOVED.load(Ordering::Acquire)
 }
 
@@ -215,20 +215,20 @@ pub(crate) fn record_root_removed() -> bool {
 /// the holder builds only on Unix, so this host-side copy stands on its own.
 /// Leo, 2026-11-09, on 35 terminal processes, some weeks old: "well those
 /// need to get auto cleaned up...".
-pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Whether a stray `SIGTERM` may end an orphaned host: only in a build with
 /// an orphan grace of its own, or once its record directory is gone. A
 /// normal install's host survives it (cx-t2sqm.17), whatever its
 /// [`ABANDONED_HOST_GRACE`].
-pub(crate) fn sigterm_ends_orphan() -> bool {
+pub fn sigterm_ends_orphan() -> bool {
     host_orphan_grace().is_some() || record_root_removed()
 }
 
 /// The orphan grace in force now: the build's grace, else
 /// [`ABANDONED_HOST_GRACE`], shortened to
 /// [`RECORD_ROOT_REMOVED_ORPHAN_GRACE`] once the record directory is gone.
-pub(crate) fn effective_orphan_grace() -> Duration {
+pub fn effective_orphan_grace() -> Duration {
     orphan_grace_in_force(host_orphan_grace(), record_root_removed())
 }
 
@@ -238,28 +238,28 @@ fn orphan_grace_in_force(build_grace: Option<Duration>, root_removed: bool) -> D
 }
 
 /// The exit to persist and publish: an owner-gone end is a host loss.
-pub(crate) fn owner_gone_exit(exit: TerminalExit) -> TerminalExit {
+pub fn owner_gone_exit(exit: TerminalExit) -> TerminalExit {
     if OWNER_GONE.load(Ordering::Acquire) {
         TerminalExit::unknown(crate::terminal_end::EXIT_OWNER_GONE)
     } else {
         exit
     }
 }
-pub(crate) const HOST_CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-pub(crate) const HOST_HANDSHAKE_TRANSIENT_RETRIES: usize = 1;
-pub(crate) const HOST_EXIT_PERSIST_RETRY_MIN: Duration = Duration::from_millis(100);
-pub(crate) const HOST_EXIT_PERSIST_RETRY_MAX: Duration = Duration::from_secs(5);
-pub(crate) const HOST_EXIT_PERSIST_REPORT_INTERVAL: Duration = Duration::from_secs(60);
+pub const HOST_CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+pub const HOST_HANDSHAKE_TRANSIENT_RETRIES: usize = 1;
+pub const HOST_EXIT_PERSIST_RETRY_MIN: Duration = Duration::from_millis(100);
+pub const HOST_EXIT_PERSIST_RETRY_MAX: Duration = Duration::from_secs(5);
+pub const HOST_EXIT_PERSIST_REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The winsize for a grid. The pixel fields saturate at `u16::MAX` so a
 /// grid the size clamp accepts never fails on `ws_xpixel`/`ws_ypixel`.
-pub(crate) fn pty_size(cols: u16, rows: u16, cell_pixels: (u16, u16)) -> PtySize {
+pub fn pty_size(cols: u16, rows: u16, cell_pixels: (u16, u16)) -> PtySize {
     let pixel_width = cols.saturating_mul(cell_pixels.0);
     let pixel_height = rows.saturating_mul(cell_pixels.1);
     PtySize { rows, cols, pixel_width, pixel_height }
 }
 
-pub(crate) fn kitty_graphics_limits_within(
+pub fn kitty_graphics_limits_within(
     candidate: KittyGraphicsLimits,
     ceiling: KittyGraphicsLimits,
 ) -> bool {
@@ -269,11 +269,11 @@ pub(crate) fn kitty_graphics_limits_within(
         && candidate.placements <= ceiling.placements
 }
 
-pub(crate) fn input_request_is_supported(selected_version: u16, request_id: u64) -> bool {
+pub fn input_request_is_supported(selected_version: u16, request_id: u64) -> bool {
     request_id == 0 || selected_version >= INPUT_ACK_PROTOCOL_VERSION
 }
 
-pub(crate) fn persist_and_claim_host_exit_after_drain(
+pub fn persist_and_claim_host_exit_after_drain(
     child_exited: &Mutex<Option<TerminalExit>>,
     pty_drained: &AtomicBool,
     exit_published: &AtomicBool,
@@ -298,15 +298,15 @@ pub(crate) fn persist_and_claim_host_exit_after_drain(
 /// Viewer geometry reservations and the clients that negotiated
 /// `FLAG_VIEWER_SIZE_PRIORITY` for the lifetime of their connection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ViewerSizes {
-    pub(crate) sizes: HashMap<u64, (u16, u16)>,
-    pub(crate) preferred: HashSet<u64>,
+pub struct ViewerSizes {
+    pub sizes: HashMap<u64, (u16, u16)>,
+    pub preferred: HashSet<u64>,
 }
 
 impl ViewerSizes {
     /// Per-dimension minimum over preferred sizes, or over every size when
     /// no preferred client currently reports one.
-    pub(crate) fn desired(&self) -> Option<(u16, u16)> {
+    pub fn desired(&self) -> Option<(u16, u16)> {
         let minimum =
             |left: (u16, u16), right: (u16, u16)| (left.0.min(right.0), left.1.min(right.1));
         self.sizes
@@ -317,11 +317,11 @@ impl ViewerSizes {
     }
 
     /// ReleaseViewer drops the size but keeps priority for the connection.
-    pub(crate) fn release(&mut self, client: u64) {
+    pub fn release(&mut self, client: u64) {
         self.sizes.remove(&client);
     }
 
-    pub(crate) fn remove_client(&mut self, client: u64) {
+    pub fn remove_client(&mut self, client: u64) {
         self.sizes.remove(&client);
         self.preferred.remove(&client);
     }
@@ -331,7 +331,7 @@ impl ViewerSizes {
 /// in one critical section. If the guard were released after reduction,
 /// an older large resize could run after a newer small resize and leave
 /// the host at a size that no longer matches its viewer set.
-pub(crate) fn mutate_viewer_sizes(
+pub fn mutate_viewer_sizes(
     viewer_sizes: &Mutex<ViewerSizes>,
     mutation: impl FnOnce(&mut ViewerSizes),
     apply: impl FnOnce(Option<(u16, u16)>) -> anyhow::Result<()>,
@@ -349,37 +349,37 @@ pub(crate) fn mutate_viewer_sizes(
 /// One client's queue of frames to write. A frame is shared (`Arc`): every
 /// tap, the smart retention and the parser hold the one copy of a PTY chunk.
 #[derive(Clone)]
-pub(crate) struct HostTap {
-    pub(crate) sender: Sender<Arc<Frame>>,
-    pub(crate) queued_bytes: Arc<AtomicUsize>,
-    pub(crate) queued_output_bytes: Arc<AtomicUsize>,
-    pub(crate) shutdown: Arc<HostStream>,
-    pub(crate) max_queued_bytes: usize,
+pub struct HostTap {
+    pub sender: Sender<Arc<Frame>>,
+    pub queued_bytes: Arc<AtomicUsize>,
+    pub queued_output_bytes: Arc<AtomicUsize>,
+    pub shutdown: Arc<HostStream>,
+    pub max_queued_bytes: usize,
     /// Set for the daemon's own mirror (the owner's smart admin
     /// connection): the PTY reader waits for room in this tap's output queue
     /// ([`SmartStreamState::wait_for_owner_room`]) instead of cutting it off
     /// 8 MiB behind. `None` for every other client, which keeps the cutoff.
-    pub(crate) room: Option<Arc<TapRoom>>,
+    pub room: Option<Arc<TapRoom>>,
 }
 
 /// Wakes a PTY reader that waits for room in a backpressured tap: its
 /// writer notifies after every write it releases.
 #[derive(Default)]
-pub(crate) struct TapRoom {
-    pub(crate) lock: Mutex<()>,
-    pub(crate) freed: Condvar,
+pub struct TapRoom {
+    pub lock: Mutex<()>,
+    pub freed: Condvar,
 }
 
 /// The longest the PTY reader waits for the daemon's mirror to make room in
 /// its 8 MiB output queue. A mirror that drains (about 100-140 MB/s under a
 /// flood, 8 MiB in under 100 ms) never comes near it; one that stops for
 /// longer is cut off and resyncs from a snapshot, as every client was before.
-pub(crate) const OWNER_BACKPRESSURE_MAX_WAIT: Duration = Duration::from_secs(1);
+pub const OWNER_BACKPRESSURE_MAX_WAIT: Duration = Duration::from_secs(1);
 /// One slice of that wait: a tap that left the map stops the wait within it.
 const OWNER_BACKPRESSURE_SLICE: Duration = Duration::from_millis(5);
 
 impl HostTap {
-    pub(crate) fn new(
+    pub fn new(
         sender: Sender<Arc<Frame>>,
         shutdown: Arc<HostStream>,
         max_queued_bytes: usize,
@@ -395,7 +395,7 @@ impl HostTap {
     }
 
     /// This tap backpressures the PTY reader instead of being cut off.
-    pub(crate) fn with_backpressure(mut self) -> Self {
+    pub fn with_backpressure(mut self) -> Self {
         self.room = Some(Arc::new(TapRoom::default()));
         self
     }
@@ -406,7 +406,7 @@ impl HostTap {
             > MAX_HOST_CLIENT_OUTPUT_QUEUED_BYTES
     }
 
-    pub(crate) fn try_reserve(counter: &AtomicUsize, retained: usize, limit: usize) -> bool {
+    pub fn try_reserve(counter: &AtomicUsize, retained: usize, limit: usize) -> bool {
         let mut queued = counter.load(Ordering::Acquire);
         loop {
             let Some(next) = queued.checked_add(retained) else {
@@ -422,7 +422,7 @@ impl HostTap {
         }
     }
 
-    pub(crate) fn try_send(&self, frame: impl Into<Arc<Frame>>) -> bool {
+    pub fn try_send(&self, frame: impl Into<Arc<Frame>>) -> bool {
         let frame = frame.into();
         let retained =
             crate::terminal_host_protocol::HEADER_LEN.saturating_add(frame.payload.len());
@@ -459,7 +459,7 @@ impl HostTap {
         }
     }
 
-    pub(crate) fn release(&self, frame: &Frame) {
+    pub fn release(&self, frame: &Frame) {
         let retained =
             crate::terminal_host_protocol::HEADER_LEN.saturating_add(frame.payload.len());
         self.queued_bytes.fetch_sub(retained, Ordering::AcqRel);
@@ -474,11 +474,11 @@ impl HostTap {
         }
     }
 
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         let _ = self.shutdown.shutdown(std::net::Shutdown::Both);
     }
 
-    pub(crate) fn close_and_wake_writer(&self) {
+    pub fn close_and_wake_writer(&self) {
         self.close();
         // The receiver cannot observe channel disconnection while the
         // writer's local HostTap still owns a sender. Enqueue one private
@@ -492,7 +492,7 @@ impl HostTap {
         }
     }
 
-    pub(crate) fn wake_writer(&self) {
+    pub fn wake_writer(&self) {
         // The source-ordered DetachAck is already queued. This private
         // sentinel closes the writer loop after it writes that receipt,
         // without shutting the socket before the receipt is drained.
@@ -510,16 +510,16 @@ impl HostTap {
 /// parser-ordered CMTH stream: publishing raw PTY bytes must not wait for
 /// the authoritative Ghostty parser, while legacy renderers keep their
 /// normalized Output + coupled Colors contract unchanged.
-pub(crate) struct SmartStreamState {
-    pub(crate) broadcast_lock: Mutex<()>,
-    pub(crate) taps: Mutex<HashMap<u64, HostTap>>,
-    pub(crate) source_cursor: AtomicU64,
-    pub(crate) applied_cursor: AtomicU64,
-    pub(crate) retained: Mutex<SmartRetention>,
+pub struct SmartStreamState {
+    pub broadcast_lock: Mutex<()>,
+    pub taps: Mutex<HashMap<u64, HostTap>>,
+    pub source_cursor: AtomicU64,
+    pub applied_cursor: AtomicU64,
+    pub retained: Mutex<SmartRetention>,
 }
 
 impl SmartStreamState {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             broadcast_lock: Mutex::new(()),
             taps: Mutex::new(HashMap::new()),
@@ -532,13 +532,13 @@ impl SmartStreamState {
     /// Publish before parsing. The returned source cursor is marked
     /// applied only after the authoritative parser has consumed the same
     /// transition.
-    pub(crate) fn publish(&self, frame: Frame) -> u64 {
+    pub fn publish(&self, frame: Frame) -> u64 {
         self.publish_shared(frame).0
     }
 
     /// [`Self::publish`], also returning the published frame: the retention,
     /// every tap and the caller share its one payload.
-    pub(crate) fn publish_shared(&self, mut frame: Frame) -> (u64, Arc<Frame>) {
+    pub fn publish_shared(&self, mut frame: Frame) -> (u64, Arc<Frame>) {
         let _broadcast = self.broadcast_lock.lock().recover_poison();
         let cursor = self.source_cursor.fetch_add(1, Ordering::AcqRel) + 1;
         frame.sequence = cursor;
@@ -557,11 +557,11 @@ impl SmartStreamState {
     /// ends after [`OWNER_BACKPRESSURE_MAX_WAIT`]; the publish that follows
     /// then cuts the tap off as it does every other client. Only the PTY
     /// reader publishes Output, so the room it waited for is still there.
-    pub(crate) fn wait_for_owner_room(&self, retained: usize) {
+    pub fn wait_for_owner_room(&self, retained: usize) {
         self.wait_for_owner_room_until(retained, Instant::now() + OWNER_BACKPRESSURE_MAX_WAIT);
     }
 
-    pub(crate) fn wait_for_owner_room_until(&self, retained: usize, deadline: Instant) {
+    pub fn wait_for_owner_room_until(&self, retained: usize, deadline: Instant) {
         loop {
             let full = self.taps.lock().recover_poison().values().find_map(|tap| {
                 tap.room
@@ -582,7 +582,7 @@ impl SmartStreamState {
         }
     }
 
-    pub(crate) fn publish_after_targeted(
+    pub fn publish_after_targeted(
         &self,
         targeted: &HostTap,
         targeted_frame: Frame,
@@ -598,7 +598,7 @@ impl SmartStreamState {
         (cursor, targeted_queued)
     }
 
-    pub(crate) fn mark_applied(&self, cursor: u64) {
+    pub fn mark_applied(&self, cursor: u64) {
         let prior = self.applied_cursor.fetch_max(cursor, Ordering::AcqRel);
         debug_assert!(prior <= cursor, "smart parser cursor moved backwards");
         // A subscriber replays only frames after the applied boundary (it
@@ -608,7 +608,7 @@ impl SmartStreamState {
         self.retained.lock().recover_poison().drop_through(cursor.max(prior));
     }
 
-    pub(crate) fn close_failed_transition(&self, source_cursor: Option<u64>) {
+    pub fn close_failed_transition(&self, source_cursor: Option<u64>) {
         if source_cursor.is_none() {
             return;
         }
@@ -623,7 +623,7 @@ impl SmartStreamState {
     /// frames before inserting the tap, all under the source publication
     /// lock, so the caller may release its parser lock and perform socket
     /// writes without opening an attach race.
-    pub(crate) fn subscribe(&self, client: u64, tap: HostTap) -> Result<u64, SmartReplayGap> {
+    pub fn subscribe(&self, client: u64, tap: HostTap) -> Result<u64, SmartReplayGap> {
         let _broadcast = self.broadcast_lock.lock().recover_poison();
         let boundary = self.applied_cursor.load(Ordering::Acquire);
         let backlog = self.retained.lock().recover_poison().after(boundary)?;
@@ -636,25 +636,25 @@ impl SmartStreamState {
         Ok(boundary)
     }
 
-    pub(crate) fn remove(&self, client: u64) {
+    pub fn remove(&self, client: u64) {
         self.taps.lock().recover_poison().remove(&client);
     }
 
     #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.taps.lock().recover_poison().is_empty()
     }
 }
 
 #[derive(Default)]
-pub(crate) struct SmartRetention {
-    pub(crate) frames: VecDeque<Arc<Frame>>,
-    pub(crate) bytes: usize,
-    pub(crate) dropped_through: u64,
+pub struct SmartRetention {
+    pub frames: VecDeque<Arc<Frame>>,
+    pub bytes: usize,
+    pub dropped_through: u64,
 }
 
 impl SmartRetention {
-    pub(crate) fn push(&mut self, frame: Arc<Frame>) {
+    pub fn push(&mut self, frame: Arc<Frame>) {
         let retained = retained_frame_bytes(&frame);
         self.bytes = self.bytes.saturating_add(retained);
         self.frames.push_back(frame);
@@ -670,7 +670,7 @@ impl SmartRetention {
     /// asked for from before it reports a retention gap, as for frames the
     /// bounds dropped, so a racing subscriber resnapshots instead of
     /// silently missing frames.
-    pub(crate) fn drop_through(&mut self, cursor: u64) {
+    pub fn drop_through(&mut self, cursor: u64) {
         while self.frames.front().is_some_and(|frame| frame.sequence <= cursor) {
             let Some(frame) = self.frames.pop_front() else { break };
             self.bytes = self.bytes.saturating_sub(retained_frame_bytes(&frame));
@@ -681,7 +681,7 @@ impl SmartRetention {
         }
     }
 
-    pub(crate) fn after(&self, cursor: u64) -> Result<Vec<Arc<Frame>>, SmartReplayGap> {
+    pub fn after(&self, cursor: u64) -> Result<Vec<Arc<Frame>>, SmartReplayGap> {
         if cursor < self.dropped_through {
             return Err(SmartReplayGap::Retention {
                 requested_after: cursor,
@@ -693,13 +693,13 @@ impl SmartRetention {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SmartReplayGap {
+pub enum SmartReplayGap {
     Retention { requested_after: u64, retained_after: u64 },
     SubscriberQueueOverflow { boundary: u64 },
 }
 
 impl SmartReplayGap {
-    pub(crate) fn encode(self) -> Vec<u8> {
+    pub fn encode(self) -> Vec<u8> {
         let (requested_after, retained_after, reason) = match self {
             Self::Retention { requested_after, retained_after } => {
                 (requested_after, retained_after, 0)
@@ -714,11 +714,11 @@ impl SmartReplayGap {
     }
 }
 
-pub(crate) fn retained_frame_bytes(frame: &Frame) -> usize {
+pub fn retained_frame_bytes(frame: &Frame) -> usize {
     crate::terminal_host_protocol::HEADER_LEN.saturating_add(frame.payload.len())
 }
 
-pub(crate) enum ParserCommand {
+pub enum ParserCommand {
     Output {
         /// The published Output frame; the parser reads its payload.
         frame: Arc<Frame>,
@@ -745,56 +745,56 @@ pub(crate) enum ParserCommand {
     Drain,
 }
 
-pub(crate) struct ParserResize {
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-    pub(crate) cell_pixels: (u16, u16),
-    pub(crate) source_cursor: Option<u64>,
-    pub(crate) acknowledge_with_replay: bool,
-    pub(crate) targeted_ack: Option<(u64, HostTap)>,
+pub struct ParserResize {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_pixels: (u16, u16),
+    pub source_cursor: Option<u64>,
+    pub acknowledge_with_replay: bool,
+    pub targeted_ack: Option<(u64, HostTap)>,
     /// The PTY already holds the new size (the program got SIGWINCH when the
     /// command was queued); restore this size if the grid cannot follow.
-    pub(crate) pty_previous: Option<PtySize>,
-    pub(crate) response: SyncSender<ParserResizeResult>,
+    pub pty_previous: Option<PtySize>,
+    pub response: SyncSender<ParserResizeResult>,
 }
 
-pub(crate) struct ParserClearHistory {
-    pub(crate) fallback_key: Option<KeyInput>,
-    pub(crate) response: SyncSender<Result<ParserClearHistoryResult, String>>,
+pub struct ParserClearHistory {
+    pub fallback_key: Option<KeyInput>,
+    pub response: SyncSender<Result<ParserClearHistoryResult, String>>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ParserResizeResult {
-    pub(crate) acknowledgement_queued: Result<bool, String>,
-    pub(crate) changed: bool,
-    pub(crate) applied: (u16, u16),
+pub struct ParserResizeResult {
+    pub acknowledgement_queued: Result<bool, String>,
+    pub changed: bool,
+    pub applied: (u16, u16),
 }
 
-pub(crate) enum ParserClearHistoryResult {
+pub enum ParserClearHistoryResult {
     Cleared(Vec<u8>),
     Blocked,
     EncodedFallback(Vec<u8>),
     Noop,
 }
 
-pub(crate) enum ClearHistoryAckDisposition {
+pub enum ClearHistoryAckDisposition {
     Pending,
     Queued,
     ConnectionClosed,
 }
 
-pub(crate) struct ParserBudget {
-    pub(crate) queued_bytes: Mutex<usize>,
-    pub(crate) available: Condvar,
-    pub(crate) max_bytes: usize,
+pub struct ParserBudget {
+    pub queued_bytes: Mutex<usize>,
+    pub available: Condvar,
+    pub max_bytes: usize,
 }
 
 impl ParserBudget {
-    pub(crate) fn new(max_bytes: usize) -> Self {
+    pub fn new(max_bytes: usize) -> Self {
         Self { queued_bytes: Mutex::new(0), available: Condvar::new(), max_bytes }
     }
 
-    pub(crate) fn reserve(&self, bytes: usize) {
+    pub fn reserve(&self, bytes: usize) {
         debug_assert!(bytes <= self.max_bytes);
         let queued = self.queued_bytes.lock().recover_poison();
         let mut queued = self
@@ -804,7 +804,7 @@ impl ParserBudget {
         *queued += bytes;
     }
 
-    pub(crate) fn release(&self, bytes: usize) {
+    pub fn release(&self, bytes: usize) {
         let mut queued = self.queued_bytes.lock().recover_poison();
         *queued = queued.checked_sub(bytes).unwrap_or_else(|| {
             eprintln!("cmux: terminal-host parser budget released more bytes than reserved");
@@ -814,7 +814,7 @@ impl ParserBudget {
     }
 }
 
-pub(crate) fn enqueue_parser_output(
+pub fn enqueue_parser_output(
     parser_commands: &SyncSender<ParserCommand>,
     parser_budget: &ParserBudget,
     smart: &SmartStreamState,
@@ -832,7 +832,7 @@ pub(crate) fn enqueue_parser_output(
     false
 }
 
-pub(crate) fn publish_host_frames(
+pub fn publish_host_frames(
     broadcast_lock: &Mutex<()>,
     sequence: &AtomicU64,
     taps: &Mutex<HashMap<u64, HostTap>>,
@@ -841,7 +841,7 @@ pub(crate) fn publish_host_frames(
     let _ = publish_host_frames_and_targeted(broadcast_lock, sequence, taps, frames, None);
 }
 
-pub(crate) fn publish_host_frames_and_targeted(
+pub fn publish_host_frames_and_targeted(
     broadcast_lock: &Mutex<()>,
     sequence: &AtomicU64,
     taps: &Mutex<HashMap<u64, HostTap>>,
@@ -864,7 +864,7 @@ pub(crate) fn publish_host_frames_and_targeted(
     targeted.is_none_or(|(tap, frame)| tap.try_send(frame))
 }
 
-pub(crate) fn changed_pwd_frame(
+pub fn changed_pwd_frame(
     last_pwd: &mut Option<String>,
     current_pwd: Option<String>,
 ) -> Option<Frame> {
@@ -878,7 +878,7 @@ pub(crate) fn changed_pwd_frame(
     Some(Frame::new(MessageKind::Pwd, payload))
 }
 
-pub(crate) fn output_transition_frames(
+pub fn output_transition_frames(
     output: Vec<u8>,
     colors: Option<Vec<u8>>,
     pwd: Option<Frame>,
@@ -899,7 +899,7 @@ pub(crate) fn output_transition_frames(
 /// Persist a local spawn path with host-authenticated provenance. A host
 /// can outlive its daemon, so a raw OSC 7 URL here would become the next
 /// surface's inherited spawn directory after reattachment.
-pub(crate) fn snapshot_cwd(
+pub fn snapshot_cwd(
     term: &Terminal,
     spawn_cwd: Option<&str>,
     owner_token: &CapabilityToken,

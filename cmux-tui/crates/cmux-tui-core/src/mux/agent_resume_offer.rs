@@ -35,7 +35,7 @@ pub struct AgentResumeMatcher {
 static MATCHER: OnceLock<AgentResumeMatcher> = OnceLock::new();
 
 /// Whether a matcher is installed: without one the reader reads no word.
-pub(crate) fn offers_enabled() -> bool {
+pub fn offers_enabled() -> bool {
     MATCHER.get().is_some()
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn offers_enabled() -> bool {
 /// and an alias-bypass backslash (`\agy`) removed. `None` for an empty line.
 /// Only the line's first command counts (`cd x && agy` starts `cd`); `sudo`
 /// is a program, so an agent run as another user is never offered.
-pub(crate) fn program_word(line: &str) -> Option<String> {
+pub fn program_word(line: &str) -> Option<String> {
     const PREFIXES: &[&str] = &["exec", "command", "nohup", "env", "time", "noglob", "builtin"];
     let mut after_prefix = false;
     line.split_whitespace()
@@ -77,7 +77,7 @@ impl Mux {
     /// A command started on `surface` with program word `program`: emit the
     /// offer when it names an agent the person was not asked not to offer and
     /// whose hooks are not on. On the mux's terminal publisher.
-    pub(crate) fn offer_agent_resume(&self, surface: &Surface, program: &str) {
+    pub fn offer_agent_resume(&self, surface: &Surface, program: &str) {
         let Some(matcher) = MATCHER.get() else { return };
         let Some((agent, name)) = (matcher.agent)(program) else { return };
         if !crate::user_settings::agent_resume_ask(agent) || !(matcher.needed)(agent) {

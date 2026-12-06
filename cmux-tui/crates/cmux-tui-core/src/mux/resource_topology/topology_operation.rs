@@ -4,7 +4,7 @@ use super::*;
 use cmux_json::JsonSet as _;
 
 impl Mux {
-    pub(crate) fn resource_creation_resolution(
+    pub fn resource_creation_resolution(
         self: &Arc<Self>,
         correlation_key: &str,
     ) -> anyhow::Result<Value> {
@@ -61,7 +61,7 @@ impl Mux {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn resource_create_empty_workspace_selected(
+    pub fn resource_create_empty_workspace_selected(
         self: &Arc<Self>,
         selectors: ResourceSelectors,
         name: Option<String>,
@@ -319,7 +319,7 @@ impl Mux {
         Ok(commit)
     }
 
-    pub(crate) fn resource_pane_neighbor_selected(
+    pub fn resource_pane_neighbor_selected(
         &self,
         selectors: &ResourceSelectors,
         direction: &str,
@@ -349,7 +349,7 @@ impl Mux {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn resource_topology_operation(
+    pub fn resource_topology_operation(
         self: &Arc<Self>,
         operation: ResourceOperation,
         selectors: ResourceSelectors,
@@ -625,7 +625,7 @@ impl Mux {
         Ok(commit)
     }
 
-    pub(crate) fn emit_resource_topology_legacy_events(
+    pub fn emit_resource_topology_legacy_events(
         &self,
         operation: ResourceOperation,
         commit: &ResourcePatchCommit,

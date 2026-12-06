@@ -15,7 +15,7 @@ use super::agent_message_policy::{HOLD_MS, refused_by};
 use super::agent_message_store::{not_found, snapshot};
 
 /// Decline every held delivery whose wait ended at or before `now_ms`.
-pub(crate) fn expire_held(transaction: &Transaction<'_>, now_ms: i64) -> anyhow::Result<()> {
+pub fn expire_held(transaction: &Transaction<'_>, now_ms: i64) -> anyhow::Result<()> {
     transaction.execute(
         "UPDATE agent_message_deliveries
          SET state = 'declined', reason = 'expired', updated_at_ms = ?1
@@ -26,13 +26,13 @@ pub(crate) fn expire_held(transaction: &Transaction<'_>, now_ms: i64) -> anyhow:
 }
 
 /// When a delivery held at `now_ms` expires.
-pub(crate) fn hold_deadline(now_ms: i64) -> i64 {
+pub fn hold_deadline(now_ms: i64) -> i64 {
     now_ms.saturating_add(HOLD_MS)
 }
 
 /// Apply `decision` (`approve` or `decline`) to `recipient`'s held delivery
 /// of `message_id` and return the message's snapshot.
-pub(crate) fn release(
+pub fn release(
     transaction: &Transaction<'_>,
     session_id: &str,
     message_id: &str,

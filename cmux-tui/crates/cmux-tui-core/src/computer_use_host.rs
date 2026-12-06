@@ -51,20 +51,20 @@ use serde_json::{Value, json};
 
 use crate::backoff::Backoff;
 
-pub(crate) mod activity;
-pub(crate) mod config;
+pub mod activity;
+pub mod config;
 #[cfg(target_os = "linux")]
 #[path = "computer_use_host/linux.rs"]
 mod platform;
 #[cfg(windows)]
 #[path = "computer_use_host/windows.rs"]
-pub(crate) mod platform;
+pub mod platform;
 #[cfg(target_os = "macos")]
 #[path = "computer_use_host/macos.rs"]
-pub(crate) mod platform;
+pub mod platform;
 
 /// Advertised by `identify` once the `computer-use-*` commands exist.
-pub(crate) const COMPUTER_USE_CAPABILITY: &str = "computer-use-v1";
+pub const COMPUTER_USE_CAPABILITY: &str = "computer-use-v1";
 /// The worker's hidden mode (cmux-tui `computer_use_worker.rs`).
 pub const WORKER_MODE: &str = "__computer-use-worker";
 /// `1` in the worker's environment: the worker takes away its own right to
@@ -74,7 +74,7 @@ pub const WORKER_MODE: &str = "__computer-use-worker";
 /// Computer Use, `computer_use_host/linux.rs`).
 pub const NO_NEW_PRIVS_ENV: &str = "CMUX_CU_NO_NEW_PRIVS";
 /// How long `computer-use-endpoint` waits for a starting worker.
-pub(crate) const ENDPOINT_WAIT: Duration = Duration::from_secs(10);
+pub const ENDPOINT_WAIT: Duration = Duration::from_secs(10);
 /// A worker that ran at least this long restarts at the first backoff delay.
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
 /// How long a question stays answerable (the worker's own limit).
@@ -83,52 +83,52 @@ const ASK_LIFETIME: Duration = Duration::from_secs(120);
 const CONTROL_WAIT: Duration = Duration::from_secs(5);
 /// How long a restart waits for the old worker to exit after its stdin
 /// closes, before it kills it.
-pub(crate) const RESTART_EXIT_WAIT: Duration = Duration::from_secs(5);
+pub const RESTART_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// A started worker process, as a launcher hands it over.
-pub(crate) struct WorkerProcess {
+pub struct WorkerProcess {
     /// The worker's control input (its stdin).
-    pub(crate) input: Box<dyn Write + Send>,
+    pub input: Box<dyn Write + Send>,
     /// The worker's control output (its stdout).
-    pub(crate) output: Box<dyn Read + Send>,
+    pub output: Box<dyn Read + Send>,
     /// Called once the output ended: reaps the process.
-    pub(crate) reap: Box<dyn FnOnce() + Send>,
+    pub reap: Box<dyn FnOnce() + Send>,
 }
 
 /// Starts worker processes (the platform's, or an in-process one in tests).
-pub(crate) trait Launcher: Send + Sync {
+pub trait Launcher: Send + Sync {
     /// Starts one worker; `Err` says why there can be none here now.
     fn launch(&self, log: &Path) -> Result<WorkerProcess, String>;
 }
 
 /// Where one daemon's worker lives.
 #[derive(Clone, Debug)]
-pub(crate) struct Paths {
+pub struct Paths {
     /// The agent socket: a Unix socket path, or `\\.\pipe\...` on Windows.
-    pub(crate) endpoint: String,
+    pub endpoint: String,
     /// Durable: sessions, saved approvals and the audit log (0700).
-    pub(crate) state: PathBuf,
-    pub(crate) log: PathBuf,
+    pub state: PathBuf,
+    pub log: PathBuf,
 }
 
 /// What a question from the worker looks like to the app.
 #[derive(Clone, Debug)]
-pub(crate) struct PendingAsk {
-    pub(crate) id: u64,
-    pub(crate) question: Value,
+pub struct PendingAsk {
+    pub id: u64,
+    pub question: Value,
     generation: u64,
     worker_id: u64,
     asked: Instant,
 }
 
 impl PendingAsk {
-    pub(crate) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({"id": self.id, "question": self.question})
     }
 }
 
 /// Routes a question to the person: true when someone can answer it.
-pub(crate) type AskRouter = Arc<dyn Fn(&PendingAsk) -> bool + Send + Sync>;
+pub type AskRouter = Arc<dyn Fn(&PendingAsk) -> bool + Send + Sync>;
 
 #[derive(Clone, Debug, Default)]
 enum Phase {
@@ -245,7 +245,7 @@ struct Inner {
 
 /// Where the worker's activity goes: `{"event":"computer-use-activity","sessions":[...]}`
 /// (any thread; must not block).
-pub(crate) type ActivitySink = Arc<dyn Fn(Value) + Send + Sync>;
+pub type ActivitySink = Arc<dyn Fn(Value) + Send + Sync>;
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -259,13 +259,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The daemon's view of its Computer Use worker.
 #[derive(Clone, Default)]
-pub(crate) struct ComputerUseHost {
+pub struct ComputerUseHost {
     inner: Arc<Inner>,
 }
 
 impl ComputerUseHost {
     /// Lets this daemon run a worker: where, how, and the policy to start with.
-    pub(crate) fn configure(
+    pub fn configure(
         &self,
         paths: Paths,
         launcher: Arc<dyn Launcher>,
@@ -277,17 +277,17 @@ impl ComputerUseHost {
         *lock(&self.inner.config) = Some((config, source));
     }
 
-    pub(crate) fn configured(&self) -> bool {
+    pub fn configured(&self) -> bool {
         lock(&self.inner.setup).is_some()
     }
 
     /// Where the worker's activity goes from now on.
-    pub(crate) fn on_activity(&self, sink: ActivitySink) {
+    pub fn on_activity(&self, sink: ActivitySink) {
         *lock(&self.inner.on_activity) = Some(sink);
     }
 
     /// The worker's agent sessions now, newest action first.
-    pub(crate) fn activity(&self) -> Value {
+    pub fn activity(&self) -> Value {
         lock(&self.inner.activity).rows()
     }
 
@@ -295,7 +295,7 @@ impl ComputerUseHost {
     /// (`raise_window`) for one agent session, from the cmux menu bar
     /// (`remote-host-call computer_use.session`, which checks who may ask).
     /// Goes to the running worker only: with none running no agent acts.
-    pub(crate) fn session_control(
+    pub fn session_control(
         &self,
         action: &str,
         session: &str,
@@ -335,24 +335,24 @@ impl ComputerUseHost {
         Ok(reply.get("result").cloned().unwrap_or_else(|| json!({})))
     }
 
-    pub(crate) fn set_router(&self, router: AskRouter) {
+    pub fn set_router(&self, router: AskRouter) {
         *lock(&self.inner.router) = Some(router);
     }
 
-    pub(crate) fn keep_watcher(&self, watcher: cmux_config::Watcher) {
+    pub fn keep_watcher(&self, watcher: cmux_config::Watcher) {
         *lock(&self.inner.watcher) = Some(watcher);
     }
 
-    pub(crate) fn set_owner_problem(&self, problem: Option<String>) {
+    pub fn set_owner_problem(&self, problem: Option<String>) {
         *lock(&self.inner.owner_problem) = problem;
     }
 
-    pub(crate) fn config(&self) -> Option<(PolicyConfig, config::Source)> {
+    pub fn config(&self) -> Option<(PolicyConfig, config::Source)> {
         lock(&self.inner.config).clone()
     }
 
     /// A new policy: sent to the running worker; mode off stops it.
-    pub(crate) fn set_config(&self, config: PolicyConfig, source: config::Source) {
+    pub fn set_config(&self, config: PolicyConfig, source: config::Source) {
         let changed = {
             let mut current = lock(&self.inner.config);
             let changed = current.as_ref().is_none_or(|(c, s)| *c != config || *s != source);
@@ -373,7 +373,7 @@ impl ComputerUseHost {
 
     /// The endpoint for an agent, starting the worker when needed and
     /// waiting up to `wait` for it to be ready.
-    pub(crate) fn endpoint(&self, wait: Duration) -> Value {
+    pub fn endpoint(&self, wait: Duration) -> Value {
         let Some((config, _)) = self.config() else {
             return json!({"state": "unavailable", "reason": "this daemon runs no Computer Use worker"});
         };
@@ -409,7 +409,7 @@ impl ComputerUseHost {
     /// The running worker's socket and secret; `None` while none is ready.
     /// Never starts a worker.
     #[cfg(unix)]
-    pub(crate) fn ready_endpoint(&self) -> Option<(String, String)> {
+    pub fn ready_endpoint(&self) -> Option<(String, String)> {
         match &*lock(&self.inner.phase) {
             Phase::Ready { socket, secret, .. } => Some((socket.clone(), secret.clone())),
             _ => None,
@@ -422,7 +422,7 @@ impl ComputerUseHost {
     /// never starts a worker; with none running there is no cursor to hide.
     /// Blocks on the worker's answer: call it off the mux's threads.
     #[cfg(unix)]
-    pub(crate) fn turn_ended(&self, session: &str, prefix: bool) -> std::io::Result<Value> {
+    pub fn turn_ended(&self, session: &str, prefix: bool) -> std::io::Result<Value> {
         let Some((socket, secret)) = self.ready_endpoint() else {
             return Ok(json!({"ended": []}));
         };
@@ -437,7 +437,7 @@ impl ComputerUseHost {
     /// (computer_use_reaper.rs). Never starts a worker. Blocks on the
     /// worker's answer: call it off the mux's threads.
     #[cfg(unix)]
-    pub(crate) fn session_request(&self, method: &str, session: &str) -> std::io::Result<Value> {
+    pub fn session_request(&self, method: &str, session: &str) -> std::io::Result<Value> {
         let Some((socket, secret)) = self.ready_endpoint() else { return Ok(Value::Null) };
         let request = json!({"id": 1, "method": method, "session": session});
         let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
@@ -446,12 +446,12 @@ impl ComputerUseHost {
 
     /// No worker socket to reach off Unix here; its own table expires the row.
     #[cfg(not(unix))]
-    pub(crate) fn session_request(&self, _method: &str, _session: &str) -> std::io::Result<Value> {
+    pub fn session_request(&self, _method: &str, _session: &str) -> std::io::Result<Value> {
         Ok(Value::Null)
     }
 
     /// State for status (never starts the worker; no secret).
-    pub(crate) fn status(&self) -> Value {
+    pub fn status(&self) -> Value {
         let (state, pid, reason) = match &*lock(&self.inner.phase) {
             Phase::Idle => ("idle", None, None),
             Phase::Starting => ("starting", None, None),
@@ -471,7 +471,7 @@ impl ComputerUseHost {
     /// Saved-approval edits (`forget`, `always`, `never`, `revoke_sessions`).
     /// The worker applies them; with no worker running they wait for none
     /// (the next worker reads the saved file, which only the worker writes).
-    pub(crate) fn edit_approvals(&self, action: &str, app_id: &str) -> Result<(), String> {
+    pub fn edit_approvals(&self, action: &str, app_id: &str) -> Result<(), String> {
         let link = Inner::ensure_link(&self.inner)?;
         if link.send(&json!({"type": "approvals", "action": action, "app_id": app_id})) {
             Ok(())
@@ -481,7 +481,7 @@ impl ComputerUseHost {
     }
 
     /// Saved approvals and the questions waiting for the person.
-    pub(crate) fn list_approvals(&self) -> Result<Value, String> {
+    pub fn list_approvals(&self) -> Result<Value, String> {
         let link = Inner::ensure_link(&self.inner)?;
         let id = self.inner.next_request.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = sync_channel(1);
@@ -502,7 +502,7 @@ impl ComputerUseHost {
     /// outlives [`RESTART_EXIT_WAIT`]), starts a new one and waits up to
     /// `wait` for it to be ready. A new process reads the grants afresh: a
     /// grant given while the old one ran takes effect without a manual kill.
-    pub(crate) fn restart(&self, wait: Duration) -> Value {
+    pub fn restart(&self, wait: Duration) -> Value {
         let Some((config, _)) = self.config() else {
             return json!({"restarted": false, "state": "unavailable", "reason": "this daemon runs no Computer Use worker"});
         };
@@ -539,7 +539,7 @@ impl ComputerUseHost {
         answer
     }
 
-    pub(crate) fn pending(&self) -> Vec<Value> {
+    pub fn pending(&self) -> Vec<Value> {
         let mut asks = lock(&self.inner.asks);
         asks.retain(|_, ask| ask.asked.elapsed() < ASK_LIFETIME);
         let mut list: Vec<&PendingAsk> = asks.values().collect();
@@ -548,7 +548,7 @@ impl ComputerUseHost {
     }
 
     /// The person's answer to question `id`.
-    pub(crate) fn answer(&self, id: u64, answer: &str) -> Result<(), String> {
+    pub fn answer(&self, id: u64, answer: &str) -> Result<(), String> {
         let ask =
             lock(&self.inner.asks).remove(&id).ok_or("no such question (answered or expired)")?;
         let link = lock(&self.inner.link).clone().filter(|l| l.generation == ask.generation);
@@ -821,7 +821,7 @@ fn mint_secret() -> Result<String, String> {
 
 /// The paths of the worker for the daemon on `daemon_socket` with durable
 /// state under `state_root`.
-pub(crate) fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
+pub fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
     use sha2::{Digest, Sha256};
     let digest = format!("{:x}", Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()));
     let leaf = format!("cu-{}", digest.get(..12).unwrap_or(digest.as_str()));
@@ -859,7 +859,7 @@ impl crate::mux::Mux {
     /// the Computer Use worker for the daemon on `daemon_socket`, with durable
     /// state beside the daemon's own.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    pub(crate) fn configure_computer_use(self: &Arc<Self>, daemon_socket: &Path) {
+    pub fn configure_computer_use(self: &Arc<Self>, daemon_socket: &Path) {
         let Some(state_root) = crate::platform::workspace_state_dir()
             .and_then(|sessions| sessions.parent().map(Path::to_path_buf))
         else {
@@ -876,7 +876,7 @@ impl crate::mux::Mux {
     }
 
     /// [`Self::configure_computer_use`] with the launcher given (tests).
-    pub(crate) fn configure_computer_use_with(
+    pub fn configure_computer_use_with(
         self: &Arc<Self>,
         paths: Paths,
         launcher: Arc<dyn Launcher>,
@@ -914,7 +914,7 @@ impl crate::mux::Mux {
     /// The settings or the owner file changed: recompute and resend. A
     /// policy the app pushed (`computer-use-config`) stays until the owner
     /// file or the settings change again.
-    pub(crate) fn computer_use_policy_changed(self: &Arc<Self>) {
+    pub fn computer_use_policy_changed(self: &Arc<Self>) {
         let host = &self.computer_use;
         if !host.configured() {
             return;

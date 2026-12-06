@@ -38,11 +38,11 @@ use crate::state::status_meta::StatusMeta;
 use crate::workspace_registry::WorkspaceMutation;
 
 /// The status key the sidebar's ports element reads.
-pub(crate) const PORTS_KEY: &str = "ports";
+pub const PORTS_KEY: &str = "ports";
 /// Marks the entry as the daemon's.
-pub(crate) const PORTS_ICON: &str = "network";
+pub const PORTS_ICON: &str = "network";
 /// At most one pass per interval.
-pub(crate) const PASS_INTERVAL: Duration = Duration::from_secs(1);
+pub const PASS_INTERVAL: Duration = Duration::from_secs(1);
 /// How long the worker waits for output before it ends.
 const IDLE_LINGER: Duration = Duration::from_secs(5);
 /// How long a pass that met a busy registry or a busy connection of the
@@ -54,12 +54,12 @@ const UNCONFIRMED_RETRIES: u8 = 3;
 
 /// A terminal's "printed since the last pass" flag, set by the output reader.
 #[derive(Default)]
-pub(crate) struct PortMark(AtomicBool);
+pub struct PortMark(AtomicBool);
 
 impl PortMark {
     /// The reader's side: true when the terminal was not marked yet, so the
     /// caller queues it once per pass, not once per output chunk.
-    pub(crate) fn mark(&self) -> bool {
+    pub fn mark(&self) -> bool {
         !self.0.swap(true, Ordering::AcqRel)
     }
 
@@ -71,7 +71,7 @@ impl PortMark {
 }
 
 #[derive(Default)]
-pub(crate) struct TerminalPortWatch {
+pub struct TerminalPortWatch {
     state: Mutex<WatchState>,
     wake: Condvar,
 }
@@ -122,12 +122,12 @@ impl WorkspacePorts {
 }
 
 /// The entry's text, in the sidebar's documented form: ":3000, :5173".
-pub(crate) fn ports_text(ports: &BTreeSet<u16>) -> String {
+pub fn ports_text(ports: &BTreeSet<u16>) -> String {
     ports.iter().map(|port| format!(":{port}")).collect::<Vec<_>>().join(", ")
 }
 
 /// The ports of an entry's text, the inverse of [`ports_text`].
-pub(crate) fn parse_ports_text(text: &str) -> BTreeSet<u16> {
+pub fn parse_ports_text(text: &str) -> BTreeSet<u16> {
     text.split(',')
         .filter_map(|part| part.trim().strip_prefix(':')?.parse().ok())
         .filter(|port| *port != 0)
@@ -136,21 +136,21 @@ pub(crate) fn parse_ports_text(text: &str) -> BTreeSet<u16> {
 
 /// A `ports` entry as stored: its text and icon.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StoredPorts {
-    pub(crate) text: String,
-    pub(crate) icon: Option<String>,
+pub struct StoredPorts {
+    pub text: String,
+    pub icon: Option<String>,
 }
 
 /// One write a pass makes.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PortsChange {
+pub enum PortsChange {
     Set(String),
     Clear,
 }
 
 /// The write that makes a workspace's stored entry show `wanted`, touching
 /// only the daemon's own entry (icon [`PORTS_ICON`]) or none.
-pub(crate) fn plan(stored: Option<&StoredPorts>, wanted: Option<&str>) -> Option<PortsChange> {
+pub fn plan(stored: Option<&StoredPorts>, wanted: Option<&str>) -> Option<PortsChange> {
     let ours = |entry: &StoredPorts| entry.icon.as_deref() == Some(PORTS_ICON);
     match (wanted, stored) {
         (Some(text), None) => Some(PortsChange::Set(text.to_owned())),
@@ -174,7 +174,7 @@ enum Seen {
 impl Mux {
     /// The output reader's side: `runtime` printed. Takes only this
     /// watch's lock (never `Mux::state`), so the reader may hold `term`.
-    pub(crate) fn queue_terminal_ports(self: &Arc<Self>, runtime: SurfaceId) {
+    pub fn queue_terminal_ports(self: &Arc<Self>, runtime: SurfaceId) {
         let mut state = self.terminal_port_watch.lock();
         state.queued.insert(runtime);
         state.retries.remove(&runtime);
@@ -182,7 +182,7 @@ impl Mux {
     }
 
     /// `runtime`'s terminal ended: its ports leave its workspace's entry now.
-    pub(crate) fn forget_terminal_ports(&self, runtime: SurfaceId) {
+    pub fn forget_terminal_ports(&self, runtime: SurfaceId) {
         let workspace = {
             let mut state = self.terminal_port_watch.lock();
             state.queued.remove(&runtime);
@@ -202,7 +202,7 @@ impl Mux {
     }
 
     /// At daemon start: re-probe the `ports` entries an earlier run wrote.
-    pub(crate) fn reconcile_terminal_ports(self: &Arc<Self>) {
+    pub fn reconcile_terminal_ports(self: &Arc<Self>) {
         let mut state = self.terminal_port_watch.lock();
         state.reconcile = true;
         self.ensure_terminal_port_worker(&mut state);

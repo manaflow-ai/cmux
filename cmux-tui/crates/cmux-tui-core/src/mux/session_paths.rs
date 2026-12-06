@@ -11,7 +11,7 @@ impl Mux {
         database.parent().map(Path::to_path_buf)
     }
 
-    pub(crate) fn launch_snapshot_frontend_projections(
+    pub fn launch_snapshot_frontend_projections(
         &self,
     ) -> anyhow::Result<Vec<FrontendProjection>> {
         self.workspace_registry.lock().unwrap().native_frontend_projections()

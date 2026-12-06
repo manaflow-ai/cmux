@@ -27,7 +27,7 @@ use crate::user_settings::NewWorkspacePlacement;
 /// One effect receipt commit, ready for any thread that holds the
 /// connection: the journal writer batch, or a request-side transaction.
 #[derive(Debug)]
-pub(crate) struct EffectCommitIntent {
+pub struct EffectCommitIntent {
     idempotency_key: String,
     operation: String,
     /// The stored (redacted, canonical) fingerprint.
@@ -68,27 +68,27 @@ enum EffectCommitKind {
 
 /// The writer's (or a local transaction's) answer for one intent.
 #[derive(Debug)]
-pub(crate) enum EffectCommitReceipt {
+pub enum EffectCommitReceipt {
     Outcome { revision: u64 },
     Patch { commit: ResourcePatchCommit, spans: CommitSpans },
 }
 
 /// What the request thread keeps to finish a commit after its receipt.
-pub(crate) enum EffectCommitFinish {
+pub enum EffectCommitFinish {
     Outcome,
     Patch { deltas: Arc<Value>, restates_all: bool },
 }
 
 impl EffectCommitIntent {
     /// Write `extra` in the same transaction as this receipt.
-    pub(crate) fn with_extra_rows(mut self, extra: OwnedTransactionWrite) -> Self {
+    pub fn with_extra_rows(mut self, extra: OwnedTransactionWrite) -> Self {
         self.extra = Some(ExtraRows(extra));
         self
     }
 
     /// Apply inside `transaction` (the writer's savepoint, or a request-side
     /// transaction), then the extra rows.
-    pub(crate) fn apply(
+    pub fn apply(
         &self,
         transaction: &Transaction<'_>,
     ) -> anyhow::Result<EffectCommitReceipt> {
@@ -145,12 +145,12 @@ impl WorkspaceRegistry {
     /// Forget the public fold, as a daemon start does: the next use starts
     /// it again, empty, at the head it then reads.
     #[cfg(test)]
-    pub(crate) fn abandon_effect_commit(&mut self) {
+    pub fn abandon_effect_commit(&mut self) {
         self.public_fold = None;
     }
 
     /// Validate and prepare a `commit_resource_effect` intent.
-    pub(crate) fn prepare_effect_outcome_intent(
+    pub fn prepare_effect_outcome_intent(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -182,7 +182,7 @@ impl WorkspaceRegistry {
     /// Validate and prepare a `commit_resource_effect_patch` intent. Public
     /// `deltas` the journal already states are dropped here.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_effect_patch_intent(
+    pub fn prepare_effect_patch_intent(
         &mut self,
         idempotency_key: &str,
         operation: &str,
@@ -195,7 +195,7 @@ impl WorkspaceRegistry {
         validate_identifier("idempotency key", idempotency_key)?;
         validate_identifier("resource operation", operation)?;
         validate_resource_patch(patch)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.resource_patch_failures_remaining.get() > 0 {
             self.resource_patch_failures_remaining
                 .set(self.resource_patch_failures_remaining.get() - 1);
@@ -226,7 +226,7 @@ impl WorkspaceRegistry {
     /// Commit an intent in its own request-side transaction and fsync. The
     /// journal writer path is preferred (`Mux::commit_effect_intent`); this
     /// runs when the writer is disabled, stopped, or not running.
-    pub(crate) fn commit_effect_intent_locally(
+    pub fn commit_effect_intent_locally(
         &self,
         intent: EffectCommitIntent,
     ) -> anyhow::Result<EffectCommitReceipt> {
@@ -235,7 +235,7 @@ impl WorkspaceRegistry {
 
     /// Request-side bookkeeping after a durable receipt: projection commit
     /// spans and the public fold. The caller held the registry since prepare.
-    pub(crate) fn finish_effect_commit(
+    pub fn finish_effect_commit(
         &mut self,
         finish: EffectCommitFinish,
         receipt: EffectCommitReceipt,
@@ -263,14 +263,14 @@ impl WorkspaceRegistry {
 }
 
 impl EffectCommitReceipt {
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         match self {
             Self::Outcome { revision } => *revision,
             Self::Patch { commit, .. } => commit.revision,
         }
     }
 
-    pub(crate) fn into_patch_commit(self) -> anyhow::Result<ResourcePatchCommit> {
+    pub fn into_patch_commit(self) -> anyhow::Result<ResourcePatchCommit> {
         match self {
             Self::Patch { commit, .. } => Ok(commit),
             Self::Outcome { .. } => anyhow::bail!("effect commit receipt is not a patch commit"),

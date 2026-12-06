@@ -9,7 +9,7 @@ use super::*;
 impl Mux {
     /// Terminals whose tabs must not read as dead while they have no runtime
     /// surface ([`PendingTerminal`]), keyed by public terminal id.
-    pub(crate) fn pending_terminals_snapshot(&self) -> HashMap<String, PendingTerminal> {
+    pub fn pending_terminals_snapshot(&self) -> HashMap<String, PendingTerminal> {
         self.pending_terminals
             .lock()
             .unwrap()
@@ -19,7 +19,7 @@ impl Mux {
     }
 
     /// Typed ends of surfaceless ended terminals, keyed by public terminal id.
-    pub(crate) fn terminal_ends_snapshot(&self) -> HashMap<String, Value> {
+    pub fn terminal_ends_snapshot(&self) -> HashMap<String, Value> {
         self.terminal_ends.lock().unwrap().clone()
     }
 
@@ -47,7 +47,7 @@ impl Mux {
     /// in the same critical section as its commit, so the rows and the marks
     /// are read at one instant and a restarting terminal is never counted as
     /// neither.
-    pub(crate) fn kept_terminal_count(&self) -> anyhow::Result<usize> {
+    pub fn kept_terminal_count(&self) -> anyhow::Result<usize> {
         let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let live = registry.live_terminal_row_count()?;
         let respawning = self
@@ -105,7 +105,7 @@ impl Mux {
     }
 
     /// Whether a terminal's host may run while it has no runtime here.
-    pub(crate) fn terminal_is_pending(&self, terminal_id: &str) -> bool {
+    pub fn terminal_is_pending(&self, terminal_id: &str) -> bool {
         self.pending_terminals.lock().unwrap().values().any(|(id, _)| id == terminal_id)
     }
 
@@ -114,7 +114,7 @@ impl Mux {
     /// only with proof that its recorded PID is its live host; without proof
     /// the close still removes the tab (a tab the user cannot remove is
     /// worse), keeps the host record, and logs that the host may still run.
-    pub(crate) fn pending_terminal_closable(&self, terminal_id: &str) -> bool {
+    pub fn pending_terminal_closable(&self, terminal_id: &str) -> bool {
         self.terminal_is_pending(terminal_id)
     }
 
@@ -143,7 +143,7 @@ impl Mux {
     }
 
     /// Forget the recorded end of a terminal that is gone (closed).
-    pub(crate) fn forget_terminal_end(&self, public_id: &str) {
+    pub fn forget_terminal_end(&self, public_id: &str) {
         self.terminal_ends.lock().unwrap().remove(public_id);
         self.terminal_loss_causes.lock().unwrap_or_else(PoisonError::into_inner).forget(public_id);
     }
@@ -158,7 +158,7 @@ impl Mux {
     }
 
     /// Causes of host losses, keyed by public terminal id.
-    pub(crate) fn terminal_loss_causes_snapshot(&self) -> HashMap<String, Value> {
+    pub fn terminal_loss_causes_snapshot(&self) -> HashMap<String, Value> {
         self.terminal_loss_causes.lock().unwrap_or_else(PoisonError::into_inner).snapshot()
     }
 

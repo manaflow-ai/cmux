@@ -23,7 +23,7 @@ use crate::state::store::{StateChanges, StateCommit};
 
 impl Mux {
     /// `agent.message.send`.
-    pub(crate) fn agent_message_send(
+    pub fn agent_message_send(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -125,7 +125,7 @@ impl Mux {
 
     /// `agent.message.mark`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn agent_message_mark(
+    pub fn agent_message_mark(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -173,7 +173,7 @@ impl Mux {
     /// approves or declines one held delivery. Any local connection may be
     /// an agent that left out its launch credential, so every other actor,
     /// the plain local user included, is refused (as pairing approval is).
-    pub(crate) fn agent_message_release(
+    pub fn agent_message_release(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -231,7 +231,7 @@ impl Mux {
     /// else committed while acpmux answered: acpmux already acted on it.
     /// The pump claims no hand-over and records no outcome meanwhile; one
     /// already out counts as tried, so acpmux decides it.
-    pub(crate) fn agent_message_unsend(
+    pub fn agent_message_unsend(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -350,7 +350,7 @@ impl Mux {
 
     /// `agent.message.list`, newest first. A held delivery whose wait is
     /// over reads as declined (`expired`) even before a mutation stores it.
-    pub(crate) fn agent_message_list(
+    pub fn agent_message_list(
         &self,
         selectors: &crate::ResourceSelectors,
         filter: &AgentMessageFilter,
@@ -370,7 +370,7 @@ impl Mux {
 /// from one is held.
 #[cfg(not(unix))]
 impl Mux {
-    pub(crate) fn acp_session_workspace_keys(
+    pub fn acp_session_workspace_keys(
         &self,
         sessions: &[String],
     ) -> HashMap<String, Option<String>> {

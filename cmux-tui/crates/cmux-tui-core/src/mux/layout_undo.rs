@@ -38,7 +38,7 @@ impl Mux {
     /// Forget the layout-undo history of `pane`'s screen: its layout was
     /// rebuilt for the user (a reopened screen), not changed by them, so
     /// undo must not fold those splits back.
-    pub(crate) fn forget_layout_undo(&self, pane: PaneId) {
+    pub fn forget_layout_undo(&self, pane: PaneId) {
         let mut state = self.state.lock().unwrap();
         if let Some((workspace, screen)) = state.screen_of(pane) {
             state.workspaces[workspace].screens[screen].invalidate_layout_undo();

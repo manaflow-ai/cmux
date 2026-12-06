@@ -28,7 +28,7 @@ use crate::workspace_registry::{
 };
 mod saved_groups;
 mod screen_order;
-pub(crate) use screen_order::normalize_screen_order;
+pub use screen_order::normalize_screen_order;
 
 /// One contiguous screen group run in a workspace, as frontends see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,7 @@ impl ScreenSpec {
 
 /// Contiguous screen group runs of one workspace. A group's run starts at its
 /// first member; a member after a gap is reported ungrouped.
-pub(crate) fn workspace_screen_groups(
+pub fn workspace_screen_groups(
     workspace: &Workspace,
     screens: &ScreenPresentationState,
 ) -> Vec<WorkspaceScreenGroup> {
@@ -126,7 +126,7 @@ pub(super) fn locate_screen(state: &State, screen: ScreenId) -> Option<(usize, u
     })
 }
 
-pub(crate) fn screen_public_id(state: &State, screen: ScreenId) -> anyhow::Result<String> {
+pub fn screen_public_id(state: &State, screen: ScreenId) -> anyhow::Result<String> {
     let (wi, si) =
         locate_screen(state, screen).with_context(|| format!("unknown screen {screen}"))?;
     Ok(state.workspaces[wi].screens[si].public_id.as_str().to_string())
@@ -147,7 +147,7 @@ fn group_members(state: &State, screens: &ScreenPresentationState, group: &str) 
 
 /// Drop rows of screens that are gone, memberships of pinned screens or of
 /// screens outside their group's workspace, and groups left empty.
-pub(crate) fn prune_screen_state(state: &State, screens: &mut ScreenPresentationState) {
+pub fn prune_screen_state(state: &State, screens: &mut ScreenPresentationState) {
     let live = state
         .workspaces
         .iter()
@@ -370,7 +370,7 @@ impl Mux {
 
     /// Move a block of screens; with `screen_result`, the v2 result is the
     /// first screen's snapshot.
-    pub(crate) fn move_screen_block_request(
+    pub fn move_screen_block_request(
         self: &Arc<Self>,
         request: StripRequest,
         block: &[ScreenId],
@@ -448,7 +448,7 @@ impl Mux {
         Ok(self.screen_group_outcome(&id))
     }
 
-    pub(crate) fn create_screen_group_request(
+    pub fn create_screen_group_request(
         self: &Arc<Self>,
         request: StripRequest,
         members: &[ScreenId],
@@ -460,7 +460,7 @@ impl Mux {
 
     /// [`Self::create_screen_group_request`] with the group's id given: a
     /// reopened ungroup forms its group again under its own id.
-    pub(crate) fn create_screen_group_with_id(
+    pub fn create_screen_group_with_id(
         self: &Arc<Self>,
         request: StripRequest,
         members: &[ScreenId],
@@ -539,7 +539,7 @@ impl Mux {
         Ok(self.screen_group_outcome(group))
     }
 
-    pub(crate) fn update_screen_group_request(
+    pub fn update_screen_group_request(
         &self,
         request: StripRequest,
         group: &str,
@@ -608,7 +608,7 @@ impl Mux {
         Ok(self.screen_group_outcome(group))
     }
 
-    pub(crate) fn add_screens_request(
+    pub fn add_screens_request(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -685,7 +685,7 @@ impl Mux {
             .0)
     }
 
-    pub(crate) fn remove_screens_request(
+    pub fn remove_screens_request(
         self: &Arc<Self>,
         request: StripRequest,
         removed: &[ScreenId],
@@ -789,7 +789,7 @@ impl Mux {
             .0)
     }
 
-    pub(crate) fn ungroup_screen_group_request(
+    pub fn ungroup_screen_group_request(
         &self,
         request: StripRequest,
         group: &str,

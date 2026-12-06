@@ -106,7 +106,7 @@ impl PtySurface {
         *anchor = term.track_screen_point(0, target).ok();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn run_geometry_test_hook(&self, step: PtyGeometryTestStep) {
         let hook = self.geometry_test_hook.lock().unwrap().clone();
         if let Some(hook) = hook {
@@ -125,7 +125,7 @@ impl PtySurface {
     }
 
     /// The hex terminal id flow marks name this terminal by (empty without a host identity).
-    pub(crate) fn flow_terminal_id(&self) -> &str {
+    pub fn flow_terminal_id(&self) -> &str {
         self.host_identity.as_ref().map_or("", |id| id.terminal_id.as_str())
     }
 
@@ -436,7 +436,7 @@ impl PtySurface {
         if self.dirty.swap(true, Ordering::AcqRel) {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.run_geometry_test_hook(PtyGeometryTestStep::OutputEventStarted);
         if let Some(mux) = self.mux.upgrade() {
             mux.emit_terminal_output(self.event_surface_id);
@@ -515,7 +515,7 @@ impl PtySurface {
     /// Resize both the PTY and the terminal state. Returns whether the
     /// final clamped size actually changed.
     pub(super) fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<bool> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.run_geometry_test_hook(PtyGeometryTestStep::ResizeStarted);
         let (cols, rows) = (cols.max(1), rows.max(1));
         let mut geometry = self.geometry.lock().unwrap();
@@ -554,7 +554,7 @@ impl PtySurface {
         height_px: u16,
         deadline: Option<Instant>,
     ) -> anyhow::Result<bool> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.run_geometry_test_hook(PtyGeometryTestStep::CellPixelStarted);
         let requested = (width_px.max(1), height_px.max(1));
         {
@@ -752,7 +752,7 @@ impl PtySurface {
             };
         }
         let replay = if has_attach_taps {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.vt_replay_builds.fetch_add(1, Ordering::AcqRel);
             match term.vt_replay_bounded_theme_portable_with_aliases(VT_REPLAY_MAX_BYTES) {
                 Ok(replay) => Some(replay),
@@ -771,7 +771,7 @@ impl PtySurface {
         drop(runtime);
         *geometry = next;
         self.journal_geometry(next);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.run_geometry_test_hook(if refresh_attach_colors {
             PtyGeometryTestStep::ResizeCommitBoundary
         } else {

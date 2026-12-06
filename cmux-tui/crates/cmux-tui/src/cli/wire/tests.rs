@@ -134,37 +134,37 @@ fn w5p_screen_list_table_has_no_layout_column() {
 
 #[test]
 fn capability_preflight_rejects_wrong_app_even_when_capability_is_present() {
-    let identity = json!({"app":"other", "protocol":12, "capabilities":[cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY]});
+    let identity = json!({"app":"other", "protocol":12, "capabilities":[cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY]});
     assert!(validate_capability_identity(&identity).is_err());
 }
 
 #[test]
 fn capability_preflight_rejects_pre_capability_protocol_even_when_capability_is_present() {
-    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core::server::SESSION_JOURNAL_PROTOCOL_VERSION - 1, "capabilities":[cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY]});
+    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core_server::SESSION_JOURNAL_PROTOCOL_VERSION - 1, "capabilities":[cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY]});
     assert!(validate_capability_identity(&identity).is_err());
 }
 
 #[test]
 fn capability_preflight_accepts_capability_introduction_protocol() {
-    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core::server::SESSION_JOURNAL_PROTOCOL_VERSION, "capabilities":[cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY]});
+    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core_server::SESSION_JOURNAL_PROTOCOL_VERSION, "capabilities":[cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY]});
     assert!(validate_capability_identity(&identity).is_ok());
 }
 
 #[test]
 fn capability_preflight_accepts_current_protocol() {
-    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core::server::PROTOCOL_VERSION, "capabilities":[cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY]});
+    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core_server::PROTOCOL_VERSION, "capabilities":[cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY]});
     assert_eq!(validate_capability_identity(&identity), Ok(()));
 }
 
 #[test]
 fn capability_preflight_rejects_future_protocol() {
-    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core::server::PROTOCOL_VERSION + 1, "capabilities":[cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY]});
+    let identity = json!({"app":"cmux-tui", "protocol":cmux_tui_core_server::PROTOCOL_VERSION + 1, "capabilities":[cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY]});
     assert_eq!(validate_capability_identity(&identity), Err("unsupported server protocol"));
 }
 
 #[test]
 fn capability_preflight_rejects_max_protocol() {
-    let identity = json!({"app":"cmux-tui", "protocol":u64::MAX, "capabilities":[cmux_tui_core::server::SESSION_JOURNAL_CAPABILITY]});
+    let identity = json!({"app":"cmux-tui", "protocol":u64::MAX, "capabilities":[cmux_tui_core_server::SESSION_JOURNAL_CAPABILITY]});
     assert_eq!(validate_capability_identity(&identity), Err("unsupported server protocol"));
 }
 
@@ -580,7 +580,7 @@ fn closed_list_summarizes_members_in_the_human_table() {
 fn w3h_session_routes_to_the_caller_only_when_it_names_the_callers_socket() {
     use std::ffi::OsString;
     use std::path::PathBuf;
-    let own = cmux_tui_core::server::try_default_socket_path("w3h-own").expect("socket path");
+    let own = cmux_tui_core_server::try_default_socket_path("w3h-own").expect("socket path");
     let env = |name: &str| (name == "CMUX_TUI_SOCKET").then(|| OsString::from(own.clone()));
     let no_env = |_: &str| None::<OsString>;
     let global = |socket: Option<PathBuf>, session: Option<&str>| GlobalArgs {

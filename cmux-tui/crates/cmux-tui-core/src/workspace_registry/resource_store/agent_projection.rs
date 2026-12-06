@@ -4,7 +4,7 @@ use super::*;
 
 impl WorkspaceRegistry {
     #[cfg(test)]
-    pub(crate) fn commit_agent_projection(
+    pub fn commit_agent_projection(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -31,7 +31,7 @@ impl WorkspaceRegistry {
     /// its rows (its record is one revision below the report's), when the
     /// result is not a replay. A report that refuses leaves it not applied.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_agent_projection_with_hook_state(
+    pub fn commit_agent_projection_with_hook_state(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,

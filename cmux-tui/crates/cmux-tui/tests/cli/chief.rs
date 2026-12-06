@@ -705,7 +705,7 @@ fn skew_daemon_as(dir: &std::path::Path, cli_path: &std::path::Path, pid: u32) -
     let socket = dir.join("skew.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let identity = json!({
-        "app": "cmux-tui", "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
+        "app": "cmux-tui", "protocol": cmux_tui_core_server::PROTOCOL_VERSION,
         "capabilities": ["daemon-build-v1"], "build_id": "skew-test-other-build",
         "cli_path": cli_path.to_str().unwrap(), "pid": pid,
     });

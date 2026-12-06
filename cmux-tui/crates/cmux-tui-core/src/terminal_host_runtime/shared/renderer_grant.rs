@@ -14,9 +14,9 @@ use crate::terminal_host_runtime::{RendererGrantFailure, RendererGrantUnavailabl
 /// the one callers already match ("terminal host did not acknowledge
 /// ClearHistory: ..."); the cause tells a deadline from a lost connection.
 #[derive(Debug)]
-pub(crate) struct ControlRequestUnanswered {
-    pub(crate) request_kind: MessageKind,
-    pub(crate) cause: RecvTimeoutError,
+pub struct ControlRequestUnanswered {
+    pub request_kind: MessageKind,
+    pub cause: RecvTimeoutError,
 }
 
 impl std::fmt::Display for ControlRequestUnanswered {
@@ -53,7 +53,7 @@ fn mint_failure(error: anyhow::Error) -> anyhow::Error {
 /// A sent renderer mint: the request is on the wire and the grant's
 /// identity is captured, so the reply can be awaited without the surface's
 /// runtime lock (see `PendingControlResponse`).
-pub(crate) struct PendingRendererGrant {
+pub struct PendingRendererGrant {
     pending: super::attachment::PendingControlResponse,
     endpoint: String,
     terminal_id: String,
@@ -68,7 +68,7 @@ impl HostAttachment {
     }
 
     /// Send the mint request; `PendingRendererGrant::wait` reads the reply.
-    pub(crate) fn begin_renderer_grant(
+    pub fn begin_renderer_grant(
         &self,
         ttl: Duration,
     ) -> anyhow::Result<PendingRendererGrant> {
@@ -100,7 +100,7 @@ impl HostAttachment {
 }
 
 impl PendingRendererGrant {
-    pub(crate) fn wait(self) -> anyhow::Result<RendererGrant> {
+    pub fn wait(self) -> anyhow::Result<RendererGrant> {
         let payload =
             self.pending.wait(true).map_err(|failure| mint_failure(failure.into_error()))?;
         if payload.len() != crate::terminal_host::CAPABILITY_TOKEN_LEN {

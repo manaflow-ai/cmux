@@ -25,7 +25,7 @@ use crate::state::workspace_status_store as status;
 impl Mux {
     /// Remove every status entry `end` owns, in one commit. `None` when
     /// nothing was owned.
-    pub(crate) fn clear_owned_workspace_status(
+    pub fn clear_owned_workspace_status(
         &self,
         end: &OwnerEnd,
     ) -> anyhow::Result<Option<StateCommit>> {
@@ -60,14 +60,14 @@ impl Mux {
     }
 
     /// The local machine id (process owners are scoped to it).
-    pub(crate) fn status_machine_id(&self) -> String {
+    pub fn status_machine_id(&self) -> String {
         self.machine_public_id.as_str().to_owned()
     }
 }
 
 /// Start watching every owner a just-committed entry names. Called after a
 /// successful `workspace_status.set` and once at daemon start.
-pub(crate) fn watch_owners(
+pub fn watch_owners(
     mux: &Arc<Mux>,
     terminal: Option<&str>,
     pid: Option<u32>,
@@ -94,7 +94,7 @@ pub(crate) fn watch_owners(
 
 /// Re-arm the watches of entries a previous daemon run left, and remove
 /// entries whose TTL passed while the daemon was down.
-pub(crate) fn resume(mux: &Arc<Mux>) {
+pub fn resume(mux: &Arc<Mux>) {
     let machine = mux.status_machine_id();
     match mux.read_registry_state(|connection| status_meta::live_owners(connection, &machine)) {
         Ok((terminals, processes)) => {
@@ -258,7 +258,7 @@ fn watch_process(mux: &Arc<Mux>, process: OwnerProcess) {
 /// Whether `pid` names a running process this daemon may signal (and so
 /// watch): `kill(pid, 0)` succeeds.
 #[cfg(unix)]
-pub(crate) fn process_is_running(pid: u32) -> bool {
+pub fn process_is_running(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: signal 0 performs only the existence and permission check.
     unsafe { libc::kill(pid, 0) == 0 }
@@ -266,7 +266,7 @@ pub(crate) fn process_is_running(pid: u32) -> bool {
 
 /// No process owners where the daemon cannot watch a process exit.
 #[cfg(not(unix))]
-pub(crate) fn process_is_running(_pid: u32) -> bool {
+pub fn process_is_running(_pid: u32) -> bool {
     false
 }
 
@@ -281,7 +281,7 @@ fn wait_for_process_exit(pid: u32) -> std::io::Result<()> {
 /// took a reused pid before the watch began) returns `Ok` at once, as an
 /// exit. `Ok` at once when it is not running.
 #[cfg(target_vendor = "apple")]
-pub(crate) fn wait_for_process_exit_if(
+pub fn wait_for_process_exit_if(
     pid: u32,
     still_ours: impl FnOnce() -> bool,
 ) -> std::io::Result<()> {
@@ -327,7 +327,7 @@ pub(crate) fn wait_for_process_exit_if(
 
 /// `wait_for_process_exit_if` on Linux (a pidfd).
 #[cfg(target_os = "linux")]
-pub(crate) fn wait_for_process_exit_if(
+pub fn wait_for_process_exit_if(
     pid: u32,
     still_ours: impl FnOnce() -> bool,
 ) -> std::io::Result<()> {

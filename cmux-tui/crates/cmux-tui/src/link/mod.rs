@@ -2,7 +2,7 @@
 //! endpoint (plans/cmux-next/transport.md 3 and 12a). Slice 1: direct paths
 //! to paired peers only, no relay.
 
-use cmux_tui_core::server::agent_transfer::MuxAgentTransferExt;
+use cmux_tui_core_server::agent_transfer::MuxAgentTransferExt;
 mod access_cli;
 mod acpmux;
 mod agent_cli;
@@ -120,8 +120,8 @@ pub(crate) fn start_link_entry(
     enabled: bool,
     mux: &Arc<cmux_tui_core::Mux>,
     session_socket: &Path,
-) -> anyhow::Result<Option<cmux_tui_core::server::RemoteEntryServer>> {
-    use cmux_tui_core::server::{LinkVerifier, serve_remote_entry};
+) -> anyhow::Result<Option<cmux_tui_core_server::RemoteEntryServer>> {
+    use cmux_tui_core_server::{LinkVerifier, serve_remote_entry};
     if cloud_fs::install_file_owner() {
         // Frees what archived, deleted and brought-back chats left in their projections on this
         // machine, at start and on a timer (RFD 0007, hard case 8).
@@ -147,8 +147,8 @@ pub(crate) fn start_link_entry(
 
 /// The gate of the remote entry: exactly the seven `fs-v1` ops and the two
 /// `git-seed-v1` ops, every other frame denied (`remote_denied`).
-fn link_entry_gate() -> Arc<dyn cmux_tui_core::server::RemoteGate> {
-    Arc::new(cmux_tui_core::server::FsGate)
+fn link_entry_gate() -> Arc<dyn cmux_tui_core_server::RemoteGate> {
+    Arc::new(cmux_tui_core_server::FsGate)
 }
 
 /// `cmux link ...` from `main`: the exit code, with any error on stderr.

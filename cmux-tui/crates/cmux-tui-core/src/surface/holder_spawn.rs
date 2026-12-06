@@ -13,38 +13,38 @@ use crate::holder_runtime::{HolderService, HolderTerminal, holder_local_launch};
 use crate::terminal_host_runtime::TerminalHostIdentity;
 
 /// What [`Surface::spawn_on_holder`] starts.
-pub(crate) struct HolderSpawn {
-    pub(crate) id: SurfaceId,
-    pub(crate) opts: SurfaceOptions,
-    pub(crate) mux: Weak<Mux>,
-    pub(crate) host_root: PathBuf,
+pub struct HolderSpawn {
+    pub id: SurfaceId,
+    pub opts: SurfaceOptions,
+    pub mux: Weak<Mux>,
+    pub host_root: PathBuf,
     /// The registry-reserved terminal id; `None` mints one.
-    pub(crate) terminal_id: Option<crate::terminal_host::TerminalId>,
+    pub terminal_id: Option<crate::terminal_host::TerminalId>,
     /// VT replay the parser applies before the shell's first byte (Reopen
     /// Closed of an archived terminal; empty: none).
-    pub(crate) seed: Vec<u8>,
-    pub(crate) terminal_public_id: Option<TerminalPublicId>,
-    pub(crate) resource_identity: Option<TabResourceIdentity>,
-    pub(crate) kitty_reservation: Option<crate::mux::KittyImageBudgetReservation>,
-    pub(crate) initial_kitty_limits: KittyGraphicsLimits,
-    pub(crate) cell_pixels: (u16, u16),
+    pub seed: Vec<u8>,
+    pub terminal_public_id: Option<TerminalPublicId>,
+    pub resource_identity: Option<TabResourceIdentity>,
+    pub kitty_reservation: Option<crate::mux::KittyImageBudgetReservation>,
+    pub initial_kitty_limits: KittyGraphicsLimits,
+    pub cell_pixels: (u16, u16),
 }
 
 /// A terminal a previous daemon left on the holder (`mux::holder_adoption`).
-pub(crate) struct HolderAdoption {
-    pub(crate) id: SurfaceId,
-    pub(crate) opts: SurfaceOptions,
-    pub(crate) mux: Weak<Mux>,
-    pub(crate) host_root: PathBuf,
-    pub(crate) identity: TerminalHostIdentity,
-    pub(crate) terminal_public_id: Option<TerminalPublicId>,
-    pub(crate) resource_identity: Option<TabResourceIdentity>,
-    pub(crate) cell_pixels: (u16, u16),
+pub struct HolderAdoption {
+    pub id: SurfaceId,
+    pub opts: SurfaceOptions,
+    pub mux: Weak<Mux>,
+    pub host_root: PathBuf,
+    pub identity: TerminalHostIdentity,
+    pub terminal_public_id: Option<TerminalPublicId>,
+    pub resource_identity: Option<TabResourceIdentity>,
+    pub cell_pixels: (u16, u16),
 }
 
 impl Surface {
     /// Start a new session-owned terminal on the holder and parse it here.
-    pub(crate) fn spawn_on_holder(spawn: HolderSpawn) -> anyhow::Result<Arc<Surface>> {
+    pub fn spawn_on_holder(spawn: HolderSpawn) -> anyhow::Result<Arc<Surface>> {
         let terminal_id = match spawn.terminal_id {
             Some(terminal_id) => terminal_id,
             None => crate::terminal_host::TerminalId::random()?,
@@ -95,7 +95,7 @@ impl Surface {
     /// Re-attach a terminal the holder still runs after a daemon restart:
     /// its kept output replays into a fresh parser. `None` when the holder
     /// does not run it.
-    pub(crate) fn adopt_on_holder(
+    pub fn adopt_on_holder(
         adoption: HolderAdoption,
     ) -> anyhow::Result<Option<Arc<Surface>>> {
         let Some(terminal_id) =

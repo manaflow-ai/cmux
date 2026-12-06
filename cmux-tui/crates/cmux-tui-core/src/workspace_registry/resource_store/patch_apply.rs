@@ -6,7 +6,7 @@ use super::*;
 /// Changes whose target row already holds the same value are dropped first,
 /// so a commit rewrites (and journals) only the rows it changes. Callers
 /// journal the returned patch, not their input.
-pub(crate) fn apply_resource_patch(
+pub fn apply_resource_patch(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
     revision: i64,
@@ -16,7 +16,7 @@ pub(crate) fn apply_resource_patch(
 
 /// [`apply_resource_patch`], also returning the time spent pruning unchanged
 /// changes (a `server-stats` span).
-pub(crate) fn apply_resource_patch_timed(
+pub fn apply_resource_patch_timed(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
     revision: i64,
@@ -83,7 +83,7 @@ pub(super) fn decorate_snapshot_result(
 
 /// Apply a patch whose closes are not user closes (a terminal that exited
 /// on its own), so they stay out of the closed history.
-pub(crate) fn apply_resource_patch_unrecorded(
+pub fn apply_resource_patch_unrecorded(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
     revision: i64,

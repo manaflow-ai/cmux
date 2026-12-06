@@ -60,7 +60,7 @@ impl Mux {
         session: impl Into<String>,
         surface_options: SurfaceOptions,
         provider_workspace: ProviderWorkspaceState,
-        #[cfg_attr(not(test), allow(unused_variables))] test_surface_runtime: bool,
+        #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))] test_surface_runtime: bool,
     ) -> Arc<Self> {
         let session = session.into();
         let registry = WorkspaceRegistry::in_memory(&session)
@@ -140,12 +140,12 @@ impl Mux {
         })
     }
 
-    pub(crate) fn from_workspace_registry(
+    pub fn from_workspace_registry(
         session: String,
         surface_options: SurfaceOptions,
         mut registry: WorkspaceRegistry,
         provider_workspace: ProviderWorkspaceState,
-        #[cfg_attr(not(test), allow(unused_variables))] test_surface_runtime: bool,
+        #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))] test_surface_runtime: bool,
     ) -> anyhow::Result<Arc<Self>> {
         use crate::restore_progress::{RestorePhase, enter};
         enter(RestorePhase::Snapshot);
@@ -266,60 +266,60 @@ impl Mux {
             chiefs: Default::default(),
             cloud: Default::default(),
             history_search: OnceLock::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             client_resize_before_apply: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_move_before_projection: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             tab_changed_after_decorations: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             client_rollback_before_wait: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             workspace_close_before_empty_check: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             workspace_close_after_selector_resolution: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             workspace_delta_before_emit: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_rename_after_selector_resolution: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             layout_apply_after_workspace_reservation: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_create_after_empty_check: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_create_after_materialization_lock: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_create_after_workspace_reservation: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_spawn_after_cell_pixel_snapshot: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_spawn_before_cell_pixel_reconcile: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_create_after_terminal_reservation: Mutex::new(None),
             pending_terminal_hosts: Mutex::new(HashMap::new()),
             program_resume: Mutex::new(Default::default()),
             reserved_in_process_terminals: Mutex::new(HashMap::new()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             viewport_split_after_spawn: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             topology_effect_before_execute: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_mutation_metrics: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_projection_before_commit: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_close_before_commit: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             browser_adopt_before_rollback: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_close_after_commit: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             state_commit_after_apply: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             layout_undo_before_commit: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             resource_close_cleanup: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             journal_stream_before_ring_switch: Mutex::new(None),
             browser_providers: Arc::new(BrowserProviderRegistry::default()),
             browser_runtime: Mutex::new(None),
@@ -342,20 +342,20 @@ impl Mux {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0),
             ),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             host_frames_spawn_failures: AtomicU64::new(0),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             kitty_image_budget_operation: Mutex::new(None),
             cell_pixel_lifecycle: Mutex::new(()),
             next_cell_pixel_generation: AtomicU64::new(1),
             cell_pixels: Mutex::new((8, 16)),
             pending_cell_pixels: Mutex::new(None),
             cell_pixel_retries: Mutex::new(CellPixelRetryQueue::default()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             cell_pixel_before_publish: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             cell_pixel_operation: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             cell_pixel_fanout_timeout: Mutex::new(None),
             default_colors: crate::lock_rank::RankedMutex::new(
                 crate::lock_rank::LockRank::Leaf,
@@ -421,19 +421,19 @@ impl Mux {
             journal_retention: Default::default(),
             diagnostic_reporter: OnceLock::new(),
             pending_diagnostics: Mutex::new(Vec::new()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             journal_segment_prepare_hook: Mutex::new(None),
             journal_seal: Mutex::new(()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             screen_created_hook: Mutex::new(None),
             terminal_exit_waiters: TerminalExitWaiters::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             terminal_exit_state_queries: AtomicU64::new(0),
             resource_creation_handoff: RwLock::new(()),
             initial_bootstrap: Mutex::new(()),
             resource_creation_execution: Mutex::new(()),
             creation_groups: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             creation_burst_seams: Default::default(),
             #[cfg(unix)]
             agent_cli_job_execution: Mutex::new(()),
@@ -469,7 +469,7 @@ impl Mux {
             exit_settles: Arc::default(),
             terminal_respawns: terminal_respawn::TerminalRespawns::from_env(),
             daemon_shutdown_waker: Mutex::new(None),
-            clients: (crate::server_hooks::server_hooks().new_clients)(
+            clients: crate::clients_port::ClientsSlot::new(
                 Arc::clone(&input_lane),
                 Arc::clone(&apps),
                 Arc::clone(&scripts),
@@ -489,7 +489,7 @@ impl Mux {
             agent_transfers: Default::default(),
             #[cfg(unix)]
             access_requests: Default::default(),
-            activity: crate::server::activity::ActivityStream::new(lane_on),
+            activity: crate::activity_stream::ActivityStream::new(lane_on),
             idle_close: Mutex::new(idle_close::IdleCloseTracker::default()),
             idle_close_waker: Mutex::new(None),
             pty_reclaim_forced: AtomicBool::new(false),
@@ -516,7 +516,7 @@ impl Mux {
                 crate::worker_admission::ServerSurfaceOperationAdmission::new(lane_on),
             ),
             pairing: PairingBroker::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_surface_runtime,
             session,
         });
@@ -537,7 +537,7 @@ impl Mux {
         // that the start's budget did not finish goes on in the owner while
         // the daemon serves.
         if let Some(replay) = agent_roster_replay {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 *mux.agent_roster_worker
                     .replay_gate
@@ -547,7 +547,7 @@ impl Mux {
                         .with(|gate| gate.borrow_mut().take());
             }
             mux.continue_agent_roster_replay(replay);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(seam) = agent_roster_restore::AFTER_REPLAY_SCHEDULED_FOR_TEST
                 .with(|seam| seam.borrow_mut().take())
             {
@@ -652,8 +652,8 @@ impl Mux {
         self.initial_bootstrap.lock().unwrap()
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_test(
         session: impl Into<String>,
         surface_options: SurfaceOptions,
     ) -> Arc<Self> {
@@ -665,8 +665,8 @@ impl Mux {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_provider_managed_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_provider_managed_for_test(
         session: impl Into<String>,
         surface_options: SurfaceOptions,
         authority: ProviderWorkspaceAuthority,
@@ -684,8 +684,8 @@ impl Mux {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_provider_managed_pending_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_provider_managed_pending_for_test(
         session: impl Into<String>,
         surface_options: SurfaceOptions,
         mux_generation: &str,

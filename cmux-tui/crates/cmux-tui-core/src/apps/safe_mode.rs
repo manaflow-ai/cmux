@@ -165,21 +165,21 @@ struct SettledParams {
 
 impl Supervisor {
     /// Whether safe mode is on.
-    pub(crate) fn safe_mode_on(&self) -> bool {
+    pub fn safe_mode_on(&self) -> bool {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner).safe_mode.is_some()
     }
 
     /// App host processes this supervisor spawned (live hosts and load
     /// trials): zero for a run that stayed in safe mode.
     #[cfg(test)]
-    pub(crate) fn host_spawns(&self) -> u64 {
+    pub fn host_spawns(&self) -> u64 {
         self.host_spawns.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// `apps-safe-mode {op, args}`: `safe_mode.get`, `safe_mode.set`,
     /// `safe_mode.bisect {step}` (`safe_mode_bisect.rs`), `safe_mode.launch_began`, `safe_mode.launch_settled`. The wire
     /// admits the launch ops only from the verified app connection.
-    pub(crate) fn safe_mode_call(
+    pub fn safe_mode_call(
         &self,
         op: &str,
         args: Value,
@@ -214,13 +214,13 @@ impl Supervisor {
     }
 
     /// `{on, reason?, sinceMs?, extensions?, bisect?}`.
-    pub(crate) fn safe_mode_json(&self) -> Value {
+    pub fn safe_mode_json(&self) -> Value {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         super::safe_mode_bisect::answer_locked(&inner)
     }
 
     /// Turns safe mode on (any origin) or off (origin user only).
-    pub(crate) fn set_safe_mode(&self, on: bool, origin: Origin) -> Result<Value, ApiError> {
+    pub fn set_safe_mode(&self, on: bool, origin: Origin) -> Result<Value, ApiError> {
         if !on && origin != Origin::User {
             return Err(ApiError::new(
                 "apps.safe_mode.origin",
@@ -319,7 +319,7 @@ impl Supervisor {
     /// `safe_mode.launch_began`: records the launch and, when the crash loop
     /// rule trips, enters safe mode with reason `crash-loop` before anything
     /// mounts. Answers the safe mode the launch comes up in.
-    pub(crate) fn launch_began(&self, now_ms: u64) -> Value {
+    pub fn launch_began(&self, now_ms: u64) -> Value {
         let tripped = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let tripped = inner.launches.began(now_ms);
@@ -343,7 +343,7 @@ impl Supervisor {
     }
 
     /// `safe_mode.launch_settled`.
-    pub(crate) fn launch_settled(&self) -> Value {
+    pub fn launch_settled(&self) -> Value {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         inner.launches.settled();
         save_launches(self.config.state_dir.as_deref(), &inner.launches);

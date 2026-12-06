@@ -27,7 +27,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
-use cmux_tui_core::server::AgentStartHost;
+use cmux_tui_core_server::AgentStartHost;
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 

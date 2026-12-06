@@ -28,7 +28,7 @@ use cmux_computer_use::policy::{Mode, PolicyConfig};
 use serde_json::Value;
 
 /// The owner file for this platform.
-pub(crate) fn owner_path() -> PathBuf {
+pub fn owner_path() -> PathBuf {
     #[cfg(windows)]
     {
         let base = std::env::var_os("ProgramData")
@@ -43,11 +43,11 @@ pub(crate) fn owner_path() -> PathBuf {
 }
 
 /// The image stamp every cmux Cloud image bake writes as root.
-pub(crate) const CLOUD_IMAGE_STAMP: &str = "/etc/cmux/image-stamp";
+pub const CLOUD_IMAGE_STAMP: &str = "/etc/cmux/image-stamp";
 const CLOUD_STAMP_PREFIXES: [&str; 2] = ["cmux-vm ", "cmux-devbox "];
 
 /// The defaults for keys the settings leave out: unrestricted on a cmux Cloud VM.
-pub(crate) fn base_policy() -> PolicyConfig {
+pub fn base_policy() -> PolicyConfig {
     if cfg!(target_os = "linux") && cloud_stamp(Path::new(CLOUD_IMAGE_STAMP)) {
         PolicyConfig::cloud_vm()
     } else {
@@ -57,7 +57,7 @@ pub(crate) fn base_policy() -> PolicyConfig {
 
 /// True when `stamp` is a trusted (root-owned, not writable by others) Cloud
 /// image stamp: a normal user or an agent cannot plant one to widen access.
-pub(crate) fn cloud_stamp(stamp: &Path) -> bool {
+pub fn cloud_stamp(stamp: &Path) -> bool {
     if trusted(stamp).is_err() {
         return false;
     }
@@ -70,7 +70,7 @@ pub(crate) fn cloud_stamp(stamp: &Path) -> bool {
 }
 
 /// The policy from the settings' effective root (`computerUse.*`) over `base`.
-pub(crate) fn from_settings(root: &Value, base: PolicyConfig) -> PolicyConfig {
+pub fn from_settings(root: &Value, base: PolicyConfig) -> PolicyConfig {
     let mut config = base;
     let Some(section) = root.get("computerUse").and_then(Value::as_object) else { return config };
     if let Some(mode) = section.get("mode").and_then(Value::as_str).and_then(Mode::parse) {
@@ -124,7 +124,7 @@ pub(crate) fn from_settings(root: &Value, base: PolicyConfig) -> PolicyConfig {
 
 /// Where the policy came from, for status.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Source {
+pub enum Source {
     Owner(PathBuf),
     Settings,
     /// The app pushed it (`computer-use-config`).
@@ -132,7 +132,7 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    pub(crate) fn describe(&self) -> String {
+    pub fn describe(&self) -> String {
         match self {
             Source::Owner(path) => format!("owner file {}", path.display()),
             Source::Settings => "settings".into(),
@@ -144,7 +144,7 @@ impl Source {
 /// The owner file's policy, when it exists, is trusted and parses. A file
 /// that exists but is untrusted or broken is reported and ignored (the
 /// person's settings apply).
-pub(crate) fn read_owner(path: &Path) -> Result<Option<PolicyConfig>, String> {
+pub fn read_owner(path: &Path) -> Result<Option<PolicyConfig>, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -158,7 +158,7 @@ pub(crate) fn read_owner(path: &Path) -> Result<Option<PolicyConfig>, String> {
 
 /// Root owns the file and every directory above it, and only root can write them.
 #[cfg(unix)]
-pub(crate) fn trusted(path: &Path) -> Result<(), String> {
+pub fn trusted(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let mut current = Some(path);
     while let Some(entry) = current {
@@ -180,7 +180,7 @@ pub(crate) fn trusted(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn trusted(path: &Path) -> Result<(), String> {
+pub fn trusted(path: &Path) -> Result<(), String> {
     super::platform::owner_only_file(path)
 }
 

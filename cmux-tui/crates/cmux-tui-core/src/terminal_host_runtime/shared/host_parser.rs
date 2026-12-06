@@ -18,17 +18,17 @@ use super::host_state::*;
 use super::pty_replies::{PtyReplies, write_to_pty};
 
 /// State the parser shares with the terminal's callbacks.
-pub(crate) struct ParserSignals {
-    pub(crate) pending_responses: Arc<Mutex<Vec<u8>>>,
-    pub(crate) title_changed: Arc<AtomicBool>,
-    pub(crate) bell: Arc<AtomicBool>,
+pub struct ParserSignals {
+    pub pending_responses: Arc<Mutex<Vec<u8>>>,
+    pub title_changed: Arc<AtomicBool>,
+    pub bell: Arc<AtomicBool>,
     /// The OSC 7501 records this host keeps, so a daemon that adopts it
     /// after a restart gets them in the snapshot (cx-6so.36.6).
-    pub(crate) program_status: crate::program_status::SharedProgramStatus,
+    pub program_status: crate::program_status::SharedProgramStatus,
 }
 
 impl ParserSignals {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             pending_responses: Arc::new(Mutex::new(Vec::new())),
             title_changed: Arc::new(AtomicBool::new(false)),
@@ -40,7 +40,7 @@ impl ParserSignals {
     /// The callbacks of the host's authoritative terminal. It keeps the
     /// program status records the snapshot carries, and it is the only
     /// parser that may answer the `OSC 7501 ; ?` support query.
-    pub(crate) fn callbacks(&self, clipboard: &ClipboardReads) -> Callbacks {
+    pub fn callbacks(&self, clipboard: &ClipboardReads) -> Callbacks {
         Callbacks {
             on_pty_write: Some(Box::new({
                 let pending = self.pending_responses.clone();
@@ -67,14 +67,14 @@ impl ParserSignals {
 /// grace, SIGKILL, child wait) plus the launch-owner deadline.
 const PARSER_FAILURE_EXIT_BOUND: Duration = Duration::from_secs(10);
 /// The process exit status of a host whose parser panicked (EX_SOFTWARE).
-pub(crate) const PARSER_FAILURE_EXIT_CODE: i32 = 70;
+pub const PARSER_FAILURE_EXIT_CODE: i32 = 70;
 
 /// Runs the parser worker `parse` (production: [`run_host_parser`]) on the
 /// calling thread. If it panics, the terminal can no longer apply output
 /// and nothing else marks the PTY drained, so the host would live forever
 /// without an exit. Instead the host ends its child, publishes its exit
 /// (bounded wait), and then `end_process` ends the host process.
-pub(crate) fn run_guarded_host_parser(
+pub fn run_guarded_host_parser(
     host: &Arc<HostShared>,
     parse: impl FnOnce(),
     end_process: impl FnOnce(),
@@ -119,7 +119,7 @@ impl HostShared {
     }
 }
 
-pub(crate) fn run_host_parser(
+pub fn run_host_parser(
     parser_host: Arc<HostShared>,
     parser_command_receiver: Receiver<ParserCommand>,
     initial_colors: TerminalColorOverrides,
@@ -334,7 +334,7 @@ pub(crate) fn run_host_parser(
 
 /// The most bytes [`coalesce_queued_parser_output`] joins into one parse:
 /// as the daemon mirror's `OUTPUT_COALESCE_BYTES`.
-pub(crate) const HOST_PARSER_COALESCE_BYTES: usize = 64 * 1024;
+pub const HOST_PARSER_COALESCE_BYTES: usize = 64 * 1024;
 
 /// [`HOST_PARSER_COALESCE_BYTES`], unless `CMUX_HOST_PARSER_COALESCE_BYTES`
 /// names another bound (0 parses one frame at a time, as before G6), so the

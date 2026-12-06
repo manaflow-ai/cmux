@@ -15,14 +15,14 @@ use crate::workspace_registry::presentation_store::{
 };
 
 /// URLs one back or forward list keeps.
-pub(crate) const MAX_HISTORY_URLS: usize = 20;
-pub(crate) const MIN_ZOOM: f64 = 0.25;
-pub(crate) const MAX_ZOOM: f64 = 5.0;
+pub const MAX_HISTORY_URLS: usize = 20;
+pub const MIN_ZOOM: f64 = 0.25;
+pub const MAX_ZOOM: f64 = 5.0;
 
 /// Store a tab placement's pinned flag. Returns whether it changed.
 /// `url`: the page a browser tab is pinned on (Back to Pinned Page); a pin
 /// already stored keeps its page, and an unpin forgets it with the row.
-pub(crate) fn set_tab_pinned(
+pub fn set_tab_pinned(
     transaction: &Transaction<'_>,
     tab_id: &str,
     pinned: bool,
@@ -49,7 +49,7 @@ pub(crate) fn set_tab_pinned(
 /// Additive: the page a pinned browser tab was pinned on (cx-lle.6). Older
 /// builds name their columns, so they keep reading and writing the table; a
 /// pin they write has no page (Back to Pinned Page is unavailable for it).
-pub(crate) fn add_tab_pinned_url_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn add_tab_pinned_url_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let has_url = transaction
         .prepare("PRAGMA table_info(tab_presentation)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -65,7 +65,7 @@ pub(crate) fn add_tab_pinned_url_column(transaction: &Transaction<'_>) -> anyhow
 /// Additive: a `tab_state` table an older build created has no icon
 /// column. Older builds name their columns, so they keep reading and
 /// writing the table.
-pub(crate) fn add_tab_icon_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn add_tab_icon_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let has_icon = transaction
         .prepare("PRAGMA table_info(tab_state)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -82,7 +82,7 @@ pub(crate) fn add_tab_icon_column(transaction: &Transaction<'_>) -> anyhow::Resu
 /// builds name their columns, so they keep reading and writing the table;
 /// an older build that empties a row of every field it knows drops the mark
 /// with it (a rollback can lose manual unread marks, as for workspaces).
-pub(crate) fn add_tab_marked_unread_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn add_tab_marked_unread_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let has_column = transaction
         .prepare("PRAGMA table_info(tab_state)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -99,7 +99,7 @@ pub(crate) fn add_tab_marked_unread_column(transaction: &Transaction<'_>) -> any
 /// Older builds name their columns, so they keep reading and writing the
 /// table; an older build that empties a row of every field it knows drops
 /// the mark with it.
-pub(crate) fn add_tab_attention_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn add_tab_attention_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let has_column = transaction
         .prepare("PRAGMA table_info(tab_state)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -150,7 +150,7 @@ fn new_attention_request_id() -> anyhow::Result<String> {
 }
 
 /// UTF-8 bytes an attention reason holds at most (the catalog's max_length unit).
-pub(crate) const MAX_ATTENTION_REASON_BYTES: usize = 200;
+pub const MAX_ATTENTION_REASON_BYTES: usize = 200;
 
 /// The stored attention mark: why the agent needs the person in this tab,
 /// and when it asked. Shown as the tab's `extra.attention`. A browser tab's
@@ -170,7 +170,7 @@ fn attention_value(reason: &str, at_ms: u64, page: Option<&str>) -> anyhow::Resu
 
 /// The mark as `extra.attention` shows it: `{reason, at_ms, request_id}`, without the
 /// page it was set on.
-pub(crate) fn shown_attention(stored: &str) -> anyhow::Result<Value> {
+pub fn shown_attention(stored: &str) -> anyhow::Result<Value> {
     let mut value: Value = serde_json::from_str(stored)?;
     if let Some(object) = value.as_object_mut() {
         object.remove("page");
@@ -189,7 +189,7 @@ pub struct TabAttentionRecord {
 
 /// The attention mark of every live tab, by public tab id. A row whose JSON
 /// does not hold a reason is skipped, as `extra.attention` would show none.
-pub(crate) fn read_tab_attention(
+pub fn read_tab_attention(
     connection: &Connection,
 ) -> anyhow::Result<std::collections::HashMap<String, TabAttentionRecord>> {
     let mut statement = connection.prepare(
@@ -218,7 +218,7 @@ fn attention_record(stored: &str) -> Option<TabAttentionRecord> {
 /// The attention mark of one live tab, as [`read_tab_attention`] lists it:
 /// what the presentation cache holds for the tab after a commit that wrote
 /// its mark.
-pub(crate) fn tab_attention_record(
+pub fn tab_attention_record(
     connection: &Connection,
     tab_id: &str,
 ) -> anyhow::Result<Option<TabAttentionRecord>> {
@@ -238,40 +238,40 @@ pub(crate) fn tab_attention_record(
 /// A partial tab state update: `None` keeps a field, `Some(None)` clears
 /// the zoom or the icon.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct TabStateUpdate {
-    pub(crate) zoom: Option<Option<f64>>,
-    pub(crate) back: Option<Vec<String>>,
-    pub(crate) forward: Option<Vec<String>>,
+pub struct TabStateUpdate {
+    pub zoom: Option<Option<f64>>,
+    pub back: Option<Vec<String>>,
+    pub forward: Option<Vec<String>>,
     /// Install id of the app hosting a frontend-rendered browser tab, stored
     /// on its browser record. Only that app sends it; the CLI never does.
-    pub(crate) owner: Option<String>,
+    pub owner: Option<String>,
     /// The user's icon for the tab (the shared icon wire string: one emoji,
     /// an SF Symbol name, ICON-PICKER-ALL-EMOJI-AND-SF-SYMBOLS, or a stored
     /// `image:`/`svg:` asset, `icon-assets-v1`, checked by `state_update_tab`).
-    pub(crate) icon: Option<Option<String>>,
+    pub icon: Option<Option<String>>,
     /// The device a browser tab emulates (`browser.tab.emulate`,
     /// `browser.tab.emulate.clear`), resolved in the writing transaction.
-    pub(crate) emulation: Option<crate::state::browser_devices::EmulationChange>,
+    pub emulation: Option<crate::state::browser_devices::EmulationChange>,
     /// The person marked the tab unread by hand (`tab-mark-unread-v1`),
     /// apart from notification markers: `Some(true)` sets the mark,
     /// `Some(false)` clears it. Clients clear it when the tab is viewed.
-    pub(crate) marked_unread: Option<bool>,
+    pub marked_unread: Option<bool>,
     /// An agent needs the person to act in this tab (`tab-attention-v1`):
     /// `Some(Some(reason))` sets the mark, `Some(None)` clears it. Viewing
     /// the tab keeps it; the agent's clear, a browser tab's navigation to
     /// another page, or the tab's close clears it.
-    pub(crate) attention: Option<Option<String>>,
+    pub attention: Option<Option<String>>,
     /// With attention:null, clear only the request with this identity.
     /// Omission preserves the legacy unconditional clear API.
-    pub(crate) attention_request_id: Option<String>,
+    pub attention_request_id: Option<String>,
     /// The page a browser tab shows when a new attention mark is set, stored
     /// with it. Filled by `state_update_tab` from the tab's surface, never
     /// from the request.
-    pub(crate) attention_page: Option<String>,
+    pub attention_page: Option<String>,
 }
 
 impl TabStateUpdate {
-    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(Some(zoom)) = self.zoom {
             anyhow::ensure!(
                 zoom.is_finite() && (MIN_ZOOM..=MAX_ZOOM).contains(&zoom),
@@ -322,7 +322,7 @@ impl TabStateUpdate {
     }
 }
 
-pub(crate) fn update_tab_state(
+pub fn update_tab_state(
     transaction: &Transaction<'_>,
     tab_id: &str,
     update: &TabStateUpdate,
@@ -415,7 +415,7 @@ fn drop_empty_tab_state_row(transaction: &Transaction<'_>, tab_id: &str) -> anyh
 
 /// Whether a tab holds an attention mark (`tab-attention-v1`).
 #[cfg(test)]
-pub(crate) fn tab_has_attention(connection: &Connection, tab_id: &str) -> anyhow::Result<bool> {
+pub fn tab_has_attention(connection: &Connection, tab_id: &str) -> anyhow::Result<bool> {
     Ok(connection
         .query_row(
             "SELECT attention_json IS NOT NULL FROM tab_state WHERE tab_id = ?1",
@@ -429,7 +429,7 @@ pub(crate) fn tab_has_attention(connection: &Connection, tab_id: &str) -> anyhow
 /// Whether a tab holds an attention mark (`tab-attention-v1`) set on a page
 /// other than `page`: a cheap read before a navigation's clearing commit.
 /// The commit decides again ([`clear_attention_off_page`]).
-pub(crate) fn tab_has_attention_off_page(
+pub fn tab_has_attention_off_page(
     connection: &Connection,
     tab_id: &str,
     page: &str,
@@ -451,7 +451,7 @@ const ATTENTION_OFF_PAGE: &str = "attention_json IS NOT NULL
 /// A navigation's clear: drop the tab's mark only when it was set on a page
 /// other than `page`, in the clearing transaction, so a mark an agent sets on
 /// the new page (before this commit) stays. Returns whether it cleared one.
-pub(crate) fn clear_attention_off_page(
+pub fn clear_attention_off_page(
     transaction: &Transaction<'_>,
     tab_id: &str,
     page: &str,
@@ -470,7 +470,7 @@ pub(crate) fn clear_attention_off_page(
 
 /// Drop a closing tab's attention mark, so a reopened tab (which keeps its
 /// id) does not ask for the person again.
-pub(crate) fn clear_closed_tab_attention(
+pub fn clear_closed_tab_attention(
     transaction: &Transaction<'_>,
     tab_id: &str,
 ) -> anyhow::Result<()> {
@@ -486,7 +486,7 @@ pub(crate) fn clear_closed_tab_attention(
 }
 
 /// Replace every tab group row in the caller's transaction.
-pub(crate) fn write_tab_groups(
+pub fn write_tab_groups(
     transaction: &Transaction<'_>,
     groups: &TabGroupState,
 ) -> anyhow::Result<()> {
@@ -494,7 +494,7 @@ pub(crate) fn write_tab_groups(
 }
 
 /// The public `TabGroupSnapshot` of a group, or `None` when it is gone.
-pub(crate) fn tab_group_snapshot(
+pub fn tab_group_snapshot(
     connection: &Connection,
     group_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -544,7 +544,7 @@ pub(crate) fn tab_group_snapshot(
 
 /// Every live tab group, optionally of one pane, ordered by pane and strip
 /// position.
-pub(crate) fn tab_group_snapshots(
+pub fn tab_group_snapshots(
     connection: &Connection,
     pane_id: Option<&str>,
 ) -> anyhow::Result<Vec<Value>> {
@@ -572,7 +572,7 @@ pub(crate) fn tab_group_snapshots(
 }
 
 /// Every stored tab group id, including groups whose members left.
-pub(crate) fn tab_group_ids(connection: &Connection) -> anyhow::Result<Vec<String>> {
+pub fn tab_group_ids(connection: &Connection) -> anyhow::Result<Vec<String>> {
     let mut statement = connection.prepare("SELECT group_id FROM tab_groups ORDER BY group_id")?;
     Ok(statement.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
 }
@@ -612,7 +612,7 @@ fn public_saved(record: &SavedTabGroupRecord, index: usize) -> Value {
 }
 
 /// Saved tab groups in bar order, optionally of one room.
-pub(crate) fn saved_tab_group_snapshots(
+pub fn saved_tab_group_snapshots(
     connection: &Connection,
     room: Option<&str>,
 ) -> anyhow::Result<Vec<Value>> {
@@ -624,7 +624,7 @@ pub(crate) fn saved_tab_group_snapshots(
         .collect())
 }
 
-pub(crate) fn saved_tab_group_snapshot(
+pub fn saved_tab_group_snapshot(
     connection: &Connection,
     saved_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -635,21 +635,21 @@ pub(crate) fn saved_tab_group_snapshot(
         .map(|(index, record)| public_saved(record, index)))
 }
 
-pub(crate) fn saved_tab_group(
+pub fn saved_tab_group(
     connection: &Connection,
     saved_id: &str,
 ) -> anyhow::Result<Option<SavedTabGroupRecord>> {
     Ok(read_saved_tab_groups(connection)?.into_iter().find(|record| record.id == saved_id))
 }
 
-pub(crate) fn put_saved_tab_group(
+pub fn put_saved_tab_group(
     transaction: &Transaction<'_>,
     record: &SavedTabGroupRecord,
 ) -> anyhow::Result<()> {
     put_saved_tab_group_in(transaction, record)
 }
 
-pub(crate) fn delete_saved_tab_group(
+pub fn delete_saved_tab_group(
     transaction: &Transaction<'_>,
     saved_id: &str,
 ) -> anyhow::Result<bool> {

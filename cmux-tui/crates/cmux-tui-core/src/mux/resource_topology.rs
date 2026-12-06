@@ -26,7 +26,7 @@ use cmux_layout_reducer::LayoutOpKind;
 mod agent_cli_job;
 mod effect_fields;
 #[cfg(unix)]
-pub(crate) use agent_cli_job::AgentCLIJobBusy;
+pub use agent_cli_job::AgentCLIJobBusy;
 use effect_fields::created_identity_kind;
 use effect_fields::creation_effect_fields;
 use effect_fields::effect_cell_size;
@@ -88,7 +88,7 @@ use registry_layout::set_layout_split_ratio;
 use registry_layout::swap_layout_panes;
 mod batch_close;
 mod client_ids;
-pub(crate) use client_ids::ensure_client_pane_id_unused;
+pub use client_ids::ensure_client_pane_id_unused;
 mod close_effects;
 mod column_update;
 mod creation_burst_seams;
@@ -114,23 +114,24 @@ mod structural_move;
 mod tab_workspace_move;
 mod terminal_tab_attach;
 mod topology_operation;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[path = "resource_topology/topology_test_hooks_tests.rs"]
 mod topology_test_hooks;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use creation_burst_seams::CreationBurstSeams;
 pub(super) use creation_group::CreationGroups;
-pub(crate) use creation_group::with_group_join_notice;
+pub use creation_group::with_group_join_notice;
 use creation_group::{StagedCreation, StagedCreationOutcome, creation_shares_group_commit};
 mod unpublished_creation;
-pub(crate) use batch_close::{BatchCloseOutcome, BatchCloseTarget, CloseReason, RoomClose};
+pub use batch_close::{BatchCloseOutcome, BatchCloseTarget, CloseReason, RoomClose};
 use layout_projection::{remove_pane_from_layout, sync_layout_column_projection};
-pub(crate) use pane_browser::{PANE_BROWSER_URL_FIELD, TabSplit};
+pub use pane_browser::{PANE_BROWSER_URL_FIELD, TabSplit};
 
 /// `pane.split`'s `focus` field: whether the new pane takes the focus. The
 /// resource router sends `false` when a caller omits it, so a programmatic
 /// split keeps the user's focus; the daemon's and the user's own splits omit
 /// it and focus the new pane.
-pub(crate) const PANE_SPLIT_FOCUS_FIELD: &str = "focus";
+pub const PANE_SPLIT_FOCUS_FIELD: &str = "focus";
 
 /// `pane.split`'s `fit` field (`--fit` on the CLI): make the new pane a column
 /// that shares the window. On a screen whose columns fit the window, the new
@@ -138,22 +139,22 @@ pub(crate) const PANE_SPLIT_FOCUS_FIELD: &str = "focus";
 /// (`Screen::fit_strip_after_insert`), so nothing scrolls sideways; on a screen
 /// that already scrolls it opens at [`FIT_SCROLLING_COLUMN_WIDTH`]. Exclusive
 /// with `viewport_width`, which keeps meaning exactly that width.
-pub(crate) const PANE_SPLIT_FIT_FIELD: &str = "fit";
+pub const PANE_SPLIT_FIT_FIELD: &str = "fit";
 
 /// The width a `fit` column opens at on a screen that already scrolls (its
 /// columns are wider than the window together): half the viewport, the width
 /// agents asked for before `fit` existed.
-pub(crate) const FIT_SCROLLING_COLUMN_WIDTH: f32 = 0.5;
+pub const FIT_SCROLLING_COLUMN_WIDTH: f32 = 0.5;
 
 /// `workspace.create`'s `focus` field: whether the new workspace becomes the
 /// focused one. The resource router sends `false` when a caller omits it.
-pub(crate) const WORKSPACE_CREATE_FOCUS_FIELD: &str = "focus";
+pub const WORKSPACE_CREATE_FOCUS_FIELD: &str = "focus";
 
 /// `screen.create`'s `focus` field: whether the new screen becomes its
 /// workspace's focused screen. The resource router sends `false` when a
 /// caller omits it; the daemon's and the user's own new screens omit it and
 /// focus the new screen.
-pub(crate) const SCREEN_CREATE_FOCUS_FIELD: &str = "focus";
+pub const SCREEN_CREATE_FOCUS_FIELD: &str = "focus";
 use pane_browser::{creation_identity_kind, effect_browser_cell_size};
 use published_screen::screen_value;
 pub(super) use structural_move::structural_tab_move_plan;

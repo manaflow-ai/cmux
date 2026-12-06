@@ -66,7 +66,7 @@ impl Owner {
                 panic!("ensure: {stdout} {}", String::from_utf8_lossy(&output.stderr))
             });
         let pid = endpoint["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).unwrap();
-        let started = cmux_tui_core::server::Starter::current(pid)
+        let started = cmux_tui_core_server::Starter::current(pid)
             .unwrap_or_else(|| panic!("no start time for the owner {pid}"));
         owner.identity = Some((pid, started.started_ms));
         owner.socket = PathBuf::from(endpoint["socket"].as_str().unwrap());
@@ -97,7 +97,7 @@ impl Drop for Owner {
         let _ = self.command(bin).args(["server", "stop", "--force"]).output();
         if let Some((pid, started_ms)) = self.identity {
             let same = || {
-                cmux_tui_core::server::Starter::current(pid).map(|it| it.started_ms)
+                cmux_tui_core_server::Starter::current(pid).map(|it| it.started_ms)
                     == Some(started_ms)
             };
             if same() {

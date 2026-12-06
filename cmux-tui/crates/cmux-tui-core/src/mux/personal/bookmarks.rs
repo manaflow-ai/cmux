@@ -31,7 +31,7 @@ impl Mux {
     /// committed, or `None` when it changed nothing; then journal readers
     /// and subscribers are notified.
     #[track_caller]
-    pub(crate) fn bookmarks_mutation<T>(
+    pub fn bookmarks_mutation<T>(
         &self,
         mutation: impl FnOnce(&mut WorkspaceRegistry) -> anyhow::Result<(T, Option<(String, u64)>)>,
     ) -> anyhow::Result<(T, bool)> {
@@ -49,7 +49,7 @@ impl Mux {
 
     /// Announce a committed change to one profile's bookmark tree. The
     /// caller has already notified journal readers.
-    pub(crate) fn emit_bookmarks_changed(&self, browser_profile_id: String, revision: u64) {
+    pub fn emit_bookmarks_changed(&self, browser_profile_id: String, revision: u64) {
         self.emit(MuxEvent::BookmarksChanged(BookmarksChange {
             browser_profile_id,
             bookmarks_revision: revision,

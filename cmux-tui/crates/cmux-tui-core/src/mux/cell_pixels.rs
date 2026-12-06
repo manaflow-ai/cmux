@@ -11,7 +11,7 @@ impl Mux {
         *self.cell_pixels.lock().unwrap()
     }
 
-    pub(crate) fn cell_pixel_creation_size(&self) -> (u16, u16) {
+    pub fn cell_pixel_creation_size(&self) -> (u16, u16) {
         if let Some(target) = self
             .pending_cell_pixels
             .lock()
@@ -49,12 +49,12 @@ impl Mux {
         }
     }
 
-    pub(crate) fn reconcile_deferred_cell_pixel_ack(&self, surface: SurfaceId, target: (u16, u16)) {
+    pub fn reconcile_deferred_cell_pixel_ack(&self, surface: SurfaceId, target: (u16, u16)) {
         let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
         self.reconcile_cell_pixel_ack_locked(surface, target);
     }
 
-    pub(crate) fn submit_deferred_cell_pixel_ack(
+    pub fn submit_deferred_cell_pixel_ack(
         &self,
         task: impl FnOnce() + Send + 'static,
     ) -> bool {
@@ -247,7 +247,7 @@ impl Mux {
             };
             let deadline = Instant::now() + task.timeout;
             let report = task.report.clone();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let operation_hook = task.operation_hook.clone();
             let target = task.target;
             let completion = task.completion.clone();
@@ -262,7 +262,7 @@ impl Mux {
                         target,
                         deadline,
                         &report,
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         operation_hook.as_ref(),
                     );
                     let completed_at = Instant::now();
@@ -351,7 +351,7 @@ impl Mux {
             completion: task.completion,
             report: task.report,
             timeout: task.timeout,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             operation_hook: task.operation_hook,
         })
     }
@@ -373,18 +373,18 @@ impl Mux {
         });
         let mut surfaces = unique_surface_runtimes(&self.state.lock().unwrap());
         surfaces.sort_unstable_by_key(|surface| surface.id);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let timeout = self
             .cell_pixel_fanout_timeout
             .lock()
             .unwrap()
             .unwrap_or(crate::terminal_host_runtime::CONTROL_RESPONSE_TIMEOUT);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let timeout = crate::terminal_host_runtime::CONTROL_RESPONSE_TIMEOUT;
         let deadline = Instant::now() + timeout;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let operation_hook = self.cell_pixel_operation.lock().unwrap().clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let fanout_operation_hook = operation_hook.clone();
         let operation_report = report.clone();
         let operation_completion = completion.clone();
@@ -399,7 +399,7 @@ impl Mux {
                     next,
                     deadline,
                     &operation_report,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     fanout_operation_hook.as_ref(),
                 );
                 let completed_at = Instant::now();
@@ -473,7 +473,7 @@ impl Mux {
                 pending.surface.upgrade().is_some_and(|surface| !completed.contains(&surface.id))
             });
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.cell_pixel_before_publish.lock().unwrap().clone() {
             hook(self.cell_pixel_size());
         }
@@ -531,7 +531,7 @@ impl Mux {
                 completion,
                 report,
                 timeout,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 operation_hook,
             })
         };

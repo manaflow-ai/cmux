@@ -18,17 +18,17 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 /// The longest title the daemon stores or sends, in characters.
-pub(crate) const MAX_TITLE_CHARS: usize = 256;
+pub const MAX_TITLE_CHARS: usize = 256;
 
 /// The title read from `term`, sanitized; empty when the program set none.
-pub(crate) fn read(term: &ghostty_vt::Terminal) -> String {
+pub fn read(term: &ghostty_vt::Terminal) -> String {
     sanitize(&term.title().unwrap_or_default())
 }
 
 /// `raw` without control characters, bidi controls or invisible separators,
 /// trimmed and cut to [`MAX_TITLE_CHARS`]. A tab, newline or carriage return
 /// reads as a space; a zero width joiner stays, it holds emoji together.
-pub(crate) fn sanitize(raw: &str) -> String {
+pub fn sanitize(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(MAX_TITLE_CHARS * 4));
     let mut count = 0;
     for ch in raw.trim().chars() {
@@ -161,7 +161,7 @@ impl TabTitle {
 impl TabTitle {
     /// What a tab of `kind` (a tree tab's `kind`) shows of `raw`: a local or a
     /// remote terminal's title loses its status glyphs, any other shows as is.
-    pub(crate) fn of_kind(kind: Option<&str>, raw: &str) -> Self {
+    pub fn of_kind(kind: Option<&str>, raw: &str) -> Self {
         match kind {
             Some("pty" | crate::state::remote_terminal_tabs_store::REMOTE_TERMINAL_KIND) => {
                 Self::terminal(raw)
@@ -192,7 +192,7 @@ fn is_variation_selector(c: char) -> bool {
 /// Stores `title` as the terminal's raw title. Returns it when what a tab
 /// shows of it ([`TabTitle::terminal`]) moved: a spinner frame, or a program
 /// that writes the same title again, announces nothing.
-pub(crate) fn store(stored: &mut String, title: String) -> Option<String> {
+pub fn store(stored: &mut String, title: String) -> Option<String> {
     if *stored == title {
         return None;
     }
@@ -223,7 +223,7 @@ enum ScanState {
 
 /// Follows OSC 0/1/2 and the xterm title stack across output chunks.
 #[derive(Debug, Default)]
-pub(crate) struct TitleTracker {
+pub struct TitleTracker {
     state: ScanState,
     csi: Vec<u8>,
     osc: Vec<u8>,
@@ -240,7 +240,7 @@ impl TitleTracker {
     /// output paths run it inside `terminal_metadata`'s one shared scan.
     #[cfg(test)]
     // perf-hot: 0.1ns/byte terminal-output-scan (every output byte, host and daemon)
-    pub(crate) fn rewrite<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
+    pub fn rewrite<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
         let mut out: Option<Vec<u8>> = None;
         let mut copied = 0;
         let mut index = 0;
@@ -279,13 +279,13 @@ impl TitleTracker {
     }
 
     /// Whether the tracker is outside every sequence: only an ESC moves it.
-    pub(crate) fn on_ground(&self) -> bool {
+    pub fn on_ground(&self) -> bool {
         self.state == ScanState::Ground
     }
 
     /// One byte of the shared output scan (`terminal_metadata`); `Some(title)`
     /// when the sequence it ends needs an `OSC 2 ; title` right after it.
-    pub(crate) fn step_byte(&mut self, byte: u8) -> Option<Vec<u8>> {
+    pub fn step_byte(&mut self, byte: u8) -> Option<Vec<u8>> {
         self.step(byte)
     }
 
@@ -428,7 +428,7 @@ impl TitleTracker {
 /// and intermediate bytes, then a final byte other than `t`), or 0 when
 /// `data` does not start with one. Such a CSI is no title op: stepping over
 /// it ends on the ground with nothing to rewrite, so the scan jumps it.
-pub(crate) fn csi_not_window_op_len(data: &[u8]) -> usize {
+pub fn csi_not_window_op_len(data: &[u8]) -> usize {
     if data.get(..2) != Some(b"\x1b[".as_slice()) {
         return 0;
     }

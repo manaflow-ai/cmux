@@ -3,8 +3,8 @@
 use super::*;
 use crate::session::sidebar_doc::SIDEBAR_DOC_CAPABILITY;
 use cmux_json::JsonSet as _;
-use cmux_tui_core::server::OPEN_DEVICE_KINDS_CAPABILITY;
-use cmux_tui_core::server::PLACEMENT_SHIFT_CAPABILITY;
+use cmux_tui_core_server::OPEN_DEVICE_KINDS_CAPABILITY;
+use cmux_tui_core_server::PLACEMENT_SHIFT_CAPABILITY;
 
 impl RemoteSession {
     pub fn connect(path: &Path) -> anyhow::Result<Arc<Self>> {
@@ -26,7 +26,7 @@ impl RemoteSession {
 
     fn connect_path(path: &Path, is_derived: bool, subscribe: bool) -> anyhow::Result<Arc<Self>> {
         let stream =
-            cmux_tui_core::server::connect_session_socket(path, is_derived).map_err(|e| {
+            cmux_tui_core_server::connect_session_socket(path, is_derived).map_err(|e| {
                 anyhow::anyhow!("cannot connect to session socket {}: {e}", path.display())
             })?;
         if subscribe {
@@ -191,7 +191,7 @@ impl RemoteSession {
                 "api_revision",
                 json!(
                     self.api_revision()
-                        .unwrap_or_else(|| cmux_tui_core::server::api_revision_range().0)
+                        .unwrap_or_else(|| cmux_tui_core_server::api_revision_range().0)
                 ),
             );
             client_info.set("version", json!(distribution_version()));
@@ -251,13 +251,13 @@ impl RemoteSession {
         // keeps whole (`sidebar_doc.rs`): with the live position in it, a
         // resume gets only the terminals whose live facts changed after it,
         // not every terminal that has one.
-        if self.supports_capability(cmux_tui_core::server::SESSION_LIVE_CURSOR_CAPABILITY) {
-            negotiated.push(cmux_tui_core::server::SESSION_LIVE_CURSOR_CAPABILITY);
+        if self.supports_capability(cmux_tui_core_server::SESSION_LIVE_CURSOR_CAPABILITY) {
+            negotiated.push(cmux_tui_core_server::SESSION_LIVE_CURSOR_CAPABILITY);
         }
         // `restart` on the shutdown notice: reconnect after `daemon restart`,
         // exit after `daemon stop` (app/daemon_reconnect.rs).
-        if self.supports_capability(cmux_tui_core::server::DAEMON_SHUTDOWN_RESTART_CAPABILITY) {
-            negotiated.push(cmux_tui_core::server::DAEMON_SHUTDOWN_RESTART_CAPABILITY);
+        if self.supports_capability(cmux_tui_core_server::DAEMON_SHUTDOWN_RESTART_CAPABILITY) {
+            negotiated.push(cmux_tui_core_server::DAEMON_SHUTDOWN_RESTART_CAPABILITY);
         }
         if !negotiated.is_empty() {
             client_info.set("capabilities", json!(negotiated));

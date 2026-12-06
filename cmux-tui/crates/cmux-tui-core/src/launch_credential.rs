@@ -80,7 +80,7 @@ impl<'de> Deserialize<'de> for PresentedCredential {
 /// `acp_session` is set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Claims {
+pub struct Claims {
     pub v: u8,
     pub host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,7 +105,7 @@ impl Claims {
 
 /// An ACP session or agent id a credential may name: 1 to 128 bytes of
 /// `[A-Za-z0-9._-]`, so it can never break the stored actor form.
-pub(crate) fn valid_subject(id: &str) -> bool {
+pub fn valid_subject(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_SUBJECT_BYTES
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
@@ -113,7 +113,7 @@ pub(crate) fn valid_subject(id: &str) -> bool {
 
 /// Why a credential did not verify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerifyError {
+pub enum VerifyError {
     /// Not a cmuxlc1 credential, or its claims do not parse.
     Malformed,
     /// Its key id is not known (dropped by rotation): the request counts as
@@ -248,7 +248,7 @@ impl LaunchKeys {
 }
 
 /// The launch keys of one session host.
-pub(crate) struct LaunchIdentity {
+pub struct LaunchIdentity {
     /// None only when the system gave no randomness: nothing is minted then
     /// and nothing verifies (never a guessable key).
     keys: Mutex<Option<LaunchKeys>>,
@@ -270,7 +270,7 @@ const PENDING_TERMINAL_TTL: Duration = Duration::from_secs(60);
 impl LaunchIdentity {
     /// Load the keys of the session whose state lives in `directory`, or
     /// make and save new ones (see the module docs for the trust rule).
-    pub(crate) fn load(directory: Option<&Path>) -> Self {
+    pub fn load(directory: Option<&Path>) -> Self {
         let path = directory.map(|directory| directory.join(KEY_DIRECTORY).join(KEY_FILE));
         let stored = path.as_deref().and_then(|path| match read_trusted(path) {
             Ok(keys) => keys,
@@ -302,7 +302,7 @@ impl LaunchIdentity {
     }
 
     /// Remember a terminal whose credential was minted before it commits.
-    pub(crate) fn note_pending_terminal(&self, terminal: &str) {
+    pub fn note_pending_terminal(&self, terminal: &str) {
         let mut pending =
             self.pending_terminals.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.retain(|_, minted| minted.elapsed() < PENDING_TERMINAL_TTL);
@@ -311,7 +311,7 @@ impl LaunchIdentity {
 
     /// Whether `terminal` counts as live: `committed` says the catalog has
     /// it (which ends its pending entry), else a fresh pending entry does.
-    pub(crate) fn terminal_live(&self, terminal: &str, committed: bool) -> bool {
+    pub fn terminal_live(&self, terminal: &str, committed: bool) -> bool {
         let mut pending =
             self.pending_terminals.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if committed {
@@ -328,12 +328,12 @@ impl LaunchIdentity {
         }
     }
 
-    pub(crate) fn mint(&self, claims: &Claims) -> Option<String> {
+    pub fn mint(&self, claims: &Claims) -> Option<String> {
         self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.mint(claims)
     }
 
     /// With no keys every credential has an unknown key.
-    pub(crate) fn verify(&self, credential: &str) -> Result<Claims, VerifyError> {
+    pub fn verify(&self, credential: &str) -> Result<Claims, VerifyError> {
         match self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
             Some(keys) => keys.verify(credential),
             None => Err(VerifyError::UnknownKey),
@@ -342,7 +342,7 @@ impl LaunchIdentity {
 
     /// Make a new current key, keep one previous key, save both. Returns the
     /// new key id and whether `idempotency_key` repeats the last rotation.
-    pub(crate) fn rotate(&self, idempotency_key: &str) -> anyhow::Result<(String, bool)> {
+    pub fn rotate(&self, idempotency_key: &str) -> anyhow::Result<(String, bool)> {
         let _rotation = self.rotation.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let current = self.keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if let Some(last) = current.as_ref().and_then(|keys| keys.last_rotation.as_ref())

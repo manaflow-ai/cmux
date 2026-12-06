@@ -5,7 +5,7 @@ use super::*;
 use crate::model::Screen;
 use crate::panic_free::JsonFields;
 
-pub(crate) fn screen_json(
+pub fn screen_json(
     state: &State,
     screen: &Screen,
     active: bool,
@@ -45,7 +45,7 @@ pub(crate) fn screen_json(
 /// `layout`, `viewport_splits`, `viewport_base_width`, `columns`): what a
 /// `layout-delta-v1` `layout-changed` carries. O(the screen's split tree):
 /// no panes, tabs or tree decorations.
-pub(crate) fn screen_layout_json(
+pub fn screen_layout_json(
     screen: &Screen,
     split_ids: &HashMap<SplitId, crate::resource::SplitPublicId>,
 ) -> Value {

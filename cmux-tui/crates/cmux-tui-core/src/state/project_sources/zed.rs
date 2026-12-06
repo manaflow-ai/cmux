@@ -17,7 +17,7 @@ const FILE_EXTENSIONS: [&str; 27] = [
     "md", "py", "rb", "rs", "sh", "sql", "swift", "toml", "tsx", "txt", "xml", "yaml", "yml",
 ];
 
-pub(crate) fn scan_zed(layout: &Layout) -> Option<SourceScan> {
+pub fn scan_zed(layout: &Layout) -> Option<SourceScan> {
     let connection = open_read_only(&layout.zed_db())?;
     let mut statement = connection
         .prepare(

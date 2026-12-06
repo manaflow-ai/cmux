@@ -29,7 +29,7 @@ thread_local! {
 /// The line this thread handles is counted under its own name, here or on the thread that
 /// runs it later: it is not also counted as [`OTHER`].
 #[inline]
-pub(crate) fn line_is_named() {
+pub fn line_is_named() {
     NAMED.with(|named| named.set(named.get().wrapping_add(1)));
 }
 
@@ -43,13 +43,13 @@ thread_local! {
 /// (the git lane): that thread records the request's time, from its arrival to its reply
 /// ([`CommandStats::record_since`]). The reader's own few microseconds are not a second count.
 #[inline]
-pub(crate) fn answered_later() {
+pub fn answered_later() {
     LATER.with(|later| later.set(true));
 }
 
 /// The name of every line that is not a decoded command or a v2 method: a word the daemon
 /// does not know, a line that does not decode, a frame of an app-private family.
-pub(crate) const OTHER: &str = "other";
+pub const OTHER: &str = "other";
 
 /// Slots of the name table; a power of 2.
 const NAME_SLOTS: usize = 1024;
@@ -66,7 +66,7 @@ const FIRST_BOUND_NS: u64 = 250_000;
 /// saw by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub(crate) enum ClientKind {
+pub enum ClientKind {
     /// Nothing is known: no declaration and no peer evidence.
     Unknown = 0,
     /// A process of the same user outside the session's terminals that declared nothing.
@@ -119,7 +119,7 @@ impl ClientKind {
         Self::Other,
     ];
 
-    pub(crate) const fn word(self) -> &'static str {
+    pub const fn word(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
             Self::Local => "local",
@@ -140,7 +140,7 @@ impl ClientKind {
 
     /// The kind a client declared with `set-client-info` `kind`. A word outside the list is
     /// [`ClientKind::Other`]: the word itself is never kept.
-    pub(crate) fn declared(word: &str) -> Self {
+    pub fn declared(word: &str) -> Self {
         match word {
             "frontend" | "app" => Self::App,
             "tui" => Self::Tui,
@@ -170,7 +170,7 @@ impl ClientKind {
 /// One connection's kind. It lives on the connection's writer, so a request reads it with
 /// one atomic load and never asks the client registry.
 #[derive(Default)]
-pub(crate) struct ConnectionKind {
+pub struct ConnectionKind {
     kind: AtomicU8,
     /// The session's counters, from the moment the connection registered; the connection is
     /// counted there as accepted under its kind.
@@ -178,14 +178,14 @@ pub(crate) struct ConnectionKind {
 }
 
 impl ConnectionKind {
-    pub(crate) fn get(&self) -> ClientKind {
+    pub fn get(&self) -> ClientKind {
         ClientKind::from_index(self.kind.load(Ordering::Relaxed))
     }
 
     /// The connection registered with the session: counts it as accepted under `kind`.
     // perf-hot: <1us command-stats
     #[inline]
-    pub(crate) fn registered(&self, stats: &Arc<CommandStats>, kind: ClientKind) {
+    pub fn registered(&self, stats: &Arc<CommandStats>, kind: ClientKind) {
         // Every line of a connection asks: after the first, one load and nothing shared is
         // written.
         if self.counted.get().is_some() {
@@ -199,14 +199,14 @@ impl ConnectionKind {
 
     /// What the daemon saw about the peer after it registered (it runs in a terminal, it
     /// sends hook events). A kind the client declared stays.
-    pub(crate) fn observed(&self, kind: ClientKind) {
+    pub fn observed(&self, kind: ClientKind) {
         if !self.get().is_declared() {
             self.replace(kind);
         }
     }
 
     /// The client declared its kind (`set-client-info` `kind`).
-    pub(crate) fn declare(&self, kind: ClientKind) {
+    pub fn declare(&self, kind: ClientKind) {
         self.replace(kind);
     }
 
@@ -288,7 +288,7 @@ impl Entry {
 }
 
 /// The session's request counters.
-pub(crate) struct CommandStats {
+pub struct CommandStats {
     /// Open addressing by the address of the name: the names are words of the daemon's own
     /// source, so one name is one address (two addresses of one word are added up on read).
     slots: Box<[OnceLock<Box<Entry>>]>,
@@ -316,14 +316,14 @@ impl CommandStats {
     /// under it). `name` is a word of the daemon's source, never a word of the request.
     // perf-hot: <1us command-stats
     #[inline]
-    pub(crate) fn start<'a>(&'a self, name: &'static str, kind: &'a ConnectionKind) -> Counted<'a> {
+    pub fn start<'a>(&'a self, name: &'static str, kind: &'a ConnectionKind) -> Counted<'a> {
         LATER.with(|later| later.set(false));
         Counted { entry: self.entry(name), kind, started: Instant::now() }
     }
 
     /// Records one request that a thread other than its reader answered ([`answered_later`]):
     /// its time runs from `arrived`, so it has the wait for its turn and the work.
-    pub(crate) fn record_since(&self, name: &'static str, kind: &ConnectionKind, arrived: Instant) {
+    pub fn record_since(&self, name: &'static str, kind: &ConnectionKind, arrived: Instant) {
         self.entry(name).record(kind.get(), elapsed_ns(arrived));
     }
 
@@ -331,7 +331,7 @@ impl CommandStats {
     /// as [`OTHER`], unless a request of the line was counted under its own name meanwhile.
     // perf-hot: <1us command-stats
     #[inline]
-    pub(crate) fn start_line<'a>(&'a self, kind: &'a ConnectionKind) -> CountedLine<'a> {
+    pub fn start_line<'a>(&'a self, kind: &'a ConnectionKind) -> CountedLine<'a> {
         CountedLine {
             other: &self.other,
             kind,
@@ -341,7 +341,7 @@ impl CommandStats {
     }
 
     /// A connection that was refused before it registered (the connection limit).
-    pub(crate) fn connection_refused(&self, kind: ClientKind) {
+    pub fn connection_refused(&self, kind: ClientKind) {
         add_one(&self.refused, kind);
     }
 
@@ -387,7 +387,7 @@ impl CommandStats {
         &self.other
     }
 
-    pub(crate) fn snapshot(&self) -> CommandStatsSnapshot {
+    pub fn snapshot(&self) -> CommandStatsSnapshot {
         let mut rows: Vec<CommandRow> = Vec::new();
         let entries = self.slots.iter().filter_map(|slot| slot.get().map(|entry| &**entry));
         for entry in entries.chain(std::iter::once(&self.other)) {
@@ -436,7 +436,7 @@ impl CommandStats {
 }
 
 /// One request that is being counted; see [`CommandStats::start`].
-pub(crate) struct Counted<'a> {
+pub struct Counted<'a> {
     entry: &'a Entry,
     kind: &'a ConnectionKind,
     started: Instant,
@@ -453,7 +453,7 @@ impl Drop for Counted<'_> {
 }
 
 /// One line that is being counted; see [`CommandStats::start_line`].
-pub(crate) struct CountedLine<'a> {
+pub struct CountedLine<'a> {
     other: &'a Entry,
     kind: &'a ConnectionKind,
     named: u64,

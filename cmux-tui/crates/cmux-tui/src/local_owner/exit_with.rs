@@ -44,7 +44,7 @@ pub(crate) fn resolve_exit_with_pid(value: &str) -> Result<ExitWith, String> {
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 fn current(pid: u32) -> Option<ExitWith> {
-    cmux_tui_core::server::Starter::current(pid)
+    cmux_tui_core_server::Starter::current(pid)
         .map(|starter| ExitWith { pid, started_ms: starter.started_ms })
 }
 
@@ -77,8 +77,8 @@ pub(crate) fn test_owner_exit_with() -> Option<ExitWith> {
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub(crate) fn exit_with(mux: &std::sync::Arc<cmux_tui_core::Mux>, exit_with: Option<ExitWith>) {
     let Some(ExitWith { pid, started_ms }) = exit_with else { return };
-    let starter = cmux_tui_core::server::Starter { pid, started_ms };
-    if let Err(error) = cmux_tui_core::server::exit_with_process(mux, starter) {
+    let starter = cmux_tui_core_server::Starter { pid, started_ms };
+    if let Err(error) = cmux_tui_core_server::exit_with_process(mux, starter) {
         crate::client_log::stderr_log!(
             "startup",
             "{BIN}: {EXIT_WITH_PID_ARG} {pid} unavailable: {error}"

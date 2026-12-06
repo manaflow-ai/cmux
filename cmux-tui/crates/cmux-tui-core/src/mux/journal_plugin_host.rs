@@ -37,7 +37,7 @@ impl Mux {
 
     /// The running journal plugin's process group, if one runs.
     #[cfg(unix)]
-    pub(crate) fn journal_plugin_process_group(&self) -> Option<libc::pid_t> {
+    pub fn journal_plugin_process_group(&self) -> Option<libc::pid_t> {
         self.journal_plugin.process_group()
     }
 
@@ -64,7 +64,7 @@ impl Mux {
     /// One line in the slow request log (`diagnostics/request_log.rs`, kind `plugin_restart`)
     /// for a restart that the plugin's supervisor scheduled: three numbers, no plugin id and no
     /// exit text. Never waits: a full queue of the log drops the line and counts it.
-    pub(crate) fn record_journal_plugin_restart(
+    pub fn record_journal_plugin_restart(
         &self,
         restart: crate::journal_plugin::JournalPluginRestart,
     ) {

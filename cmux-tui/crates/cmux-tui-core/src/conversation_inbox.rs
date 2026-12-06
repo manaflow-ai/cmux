@@ -27,12 +27,12 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS inbox_state (
 /// The largest pin position (the Cloud owner's `MAX_PIN_POSITION`): a
 /// position is an exact integer in every client, and the next default
 /// position is one more.
-pub(crate) const MAX_PIN_POSITION: u64 = (1 << 53) - 2;
+pub const MAX_PIN_POSITION: u64 = (1 << 53) - 2;
 
 /// One person's state of one conversation (the fields `conversation-list`
 /// adds to a summary for its caller).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct InboxState {
+pub struct InboxState {
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin_position: Option<u64>,
@@ -43,7 +43,7 @@ pub(crate) struct InboxState {
 /// `inbox.pin` and `inbox.mark_unread` params, tagged by `kind`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind")]
-pub(crate) enum InboxOp {
+pub enum InboxOp {
     /// Pin (at `position`, else the existing position, else after the last
     /// pin) or unpin.
     #[serde(rename = "inbox.pin")]
@@ -59,7 +59,7 @@ pub(crate) enum InboxOp {
 
 impl ConversationStore {
     /// Every conversation `participant` pinned or marked, by conversation id.
-    pub(crate) fn inbox_states(
+    pub fn inbox_states(
         &mut self,
         participant: &str,
     ) -> anyhow::Result<HashMap<String, InboxState>> {
@@ -81,7 +81,7 @@ impl ConversationStore {
     /// Applies `op` to `actor`'s own state of `conversation` and returns the
     /// new state. The actor must be a participant. Values are absolute, so a
     /// retry writes the same row.
-    pub(crate) fn apply_inbox_op(
+    pub fn apply_inbox_op(
         &mut self,
         conversation: &str,
         actor: &str,

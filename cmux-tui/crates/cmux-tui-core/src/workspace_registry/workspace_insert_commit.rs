@@ -19,9 +19,9 @@ use crate::workspace_registry::workspace_rows_commit::{
 /// One new workspace and its place in the order (the count of workspaces for
 /// an append): a commit that adds it and changes nothing else.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct WorkspaceInsert<'a> {
-    pub(crate) workspace: &'a RegistryWorkspace,
-    pub(crate) position: usize,
+pub struct WorkspaceInsert<'a> {
+    pub workspace: &'a RegistryWorkspace,
+    pub position: usize,
 }
 
 /// [`WorkspaceInsert`] as an intent holds it.
@@ -36,7 +36,7 @@ impl WorkspaceRegistry {
     /// nothing else. It reads the frame of the focus ends only, and copies the fold's digests of
     /// the workspaces the commit changes only.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_workspace_insert(
+    pub fn prepare_workspace_insert(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -99,7 +99,7 @@ impl WorkspaceRegistry {
     /// position index, not a walk. An append at the in-memory count finds none when the store
     /// and memory agree; a row there is one memory let go but the store kept (a staged create
     /// whose rollback the store refused), which only the full commit's restatement removes.
-    pub(crate) fn stored_order_reaches(&self, position: usize) -> anyhow::Result<bool> {
+    pub fn stored_order_reaches(&self, position: usize) -> anyhow::Result<bool> {
         let position =
             i64::try_from(position).context("workspace position exceeds SQLite range")?;
         Ok(self
@@ -120,7 +120,7 @@ impl WorkspaceRegistry {
     /// change; without, it stages the row for a resource effect, as
     /// [`Self::commit_for_resource_effect_with`] does.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_workspace_insert(
+    pub fn commit_workspace_insert(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,

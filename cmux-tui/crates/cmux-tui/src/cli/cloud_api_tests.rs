@@ -95,7 +95,7 @@ fn daemon() -> &'static PathBuf {
             format!("cloud-api-cli-test-{}", std::process::id()),
             SurfaceOptions { command: Some(vec!["/bin/cat".to_string()]), ..Default::default() },
         );
-        cmux_tui_core::server::serve(mux, None).unwrap()
+        cmux_tui_core_server::serve(mux, None).unwrap()
     })
 }
 

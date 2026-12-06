@@ -21,7 +21,7 @@ use super::codec::{decode_hex_array, decode_lower_hex_array};
 use super::host_shared::HostShared;
 use super::host_state::HOST_EXIT_PERSIST_RETRY_MAX;
 
-pub(crate) static RECORD_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+pub static RECORD_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 /// Validate a discovery record without trusting paths or alternate
 /// identity spellings supplied by its JSON payload.
@@ -124,7 +124,7 @@ pub fn validate_terminal_host_record(
     })
 }
 
-pub(crate) fn liveness_path(record_path: &Path, record: &TerminalHostRecord) -> PathBuf {
+pub fn liveness_path(record_path: &Path, record: &TerminalHostRecord) -> PathBuf {
     record_path.with_extension(format!("{}-{}.live", record.incarnation, record.host_start_nonce))
 }
 
@@ -200,7 +200,7 @@ pub fn terminal_host_record_liveness(
 static RECORD_REMOVAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Wait until no stale-record removal of this process is in progress.
-pub(crate) fn wait_for_terminal_host_record_removals() {
+pub fn wait_for_terminal_host_record_removals() {
     drop(RECORD_REMOVAL.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
@@ -241,13 +241,13 @@ pub fn load_terminal_host_records(
     load_terminal_host_records_with_policy(root, false)
 }
 
-pub(crate) fn load_terminal_host_records_for_reset(
+pub fn load_terminal_host_records_for_reset(
     root: &Path,
 ) -> anyhow::Result<Vec<(PathBuf, TerminalHostRecord)>> {
     load_terminal_host_records_with_policy(root, true)
 }
 
-pub(crate) fn load_terminal_host_records_with_policy(
+pub fn load_terminal_host_records_with_policy(
     root: &Path,
     fail_closed: bool,
 ) -> anyhow::Result<Vec<(PathBuf, TerminalHostRecord)>> {
@@ -407,12 +407,12 @@ pub fn acknowledge_terminal_host_exit_record(
 }
 
 /// Tests write host records directly; the daemon queues them (`record_mirror`).
-#[cfg(test)]
-pub(crate) fn write_record(path: &Path, record: &TerminalHostRecord) -> anyhow::Result<()> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn write_record(path: &Path, record: &TerminalHostRecord) -> anyhow::Result<()> {
     write_json_record(path, record)
 }
 
-pub(crate) fn write_exit_record(
+pub fn write_exit_record(
     path: &Path,
     record: &TerminalHostExitRecord,
 ) -> anyhow::Result<()> {
@@ -455,11 +455,11 @@ pub(crate) fn write_exit_record(
     Ok(())
 }
 
-pub(crate) fn exit_persistence_diagnostic_path(exit_record_path: &Path) -> PathBuf {
+pub fn exit_persistence_diagnostic_path(exit_record_path: &Path) -> PathBuf {
     exit_record_path.with_extension("exit-error")
 }
 
-pub(crate) fn write_exit_persistence_diagnostic(
+pub fn write_exit_persistence_diagnostic(
     exit_record_path: &Path,
     attempt: u64,
     error: &anyhow::Error,
@@ -476,7 +476,7 @@ pub(crate) fn write_exit_persistence_diagnostic(
     file.sync_all()
 }
 
-pub(crate) fn clear_exit_persistence_diagnostic(exit_record_path: &Path) {
+pub fn clear_exit_persistence_diagnostic(exit_record_path: &Path) {
     match fs::remove_file(exit_persistence_diagnostic_path(exit_record_path)) {
         Ok(()) => {}
         Err(error) if error.kind() == std_io::ErrorKind::NotFound => {}
@@ -484,12 +484,12 @@ pub(crate) fn clear_exit_persistence_diagnostic(exit_record_path: &Path) {
     }
 }
 
-pub(crate) fn next_exit_persistence_retry_delay(delay: Duration) -> Duration {
+pub fn next_exit_persistence_retry_delay(delay: Duration) -> Duration {
     delay.saturating_mul(2).min(HOST_EXIT_PERSIST_RETRY_MAX)
 }
 
-#[cfg(test)]
-pub(crate) fn write_json_record(path: &Path, record: &impl Serialize) -> anyhow::Result<()> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn write_json_record(path: &Path, record: &impl Serialize) -> anyhow::Result<()> {
     write_json_record_syncing_dir(path, record, true)
 }
 
@@ -498,7 +498,7 @@ pub(crate) fn write_json_record(path: &Path, record: &impl Serialize) -> anyhow:
 /// output (new-terminal-100x). The data barrier before the rename stays, so
 /// a power cut never leaves a torn record (an explicit reset refuses one);
 /// a lost entry only loses a host the same power cut killed.
-pub(crate) fn write_record_deferring_dir_sync(
+pub fn write_record_deferring_dir_sync(
     path: &Path,
     record: &TerminalHostRecord,
 ) -> anyhow::Result<()> {
@@ -535,19 +535,19 @@ fn write_json_record_syncing_dir(
     result
 }
 
-pub(crate) struct HostServiceGuard {
-    pub(crate) shared: Arc<HostShared>,
-    pub(crate) endpoint: PathBuf,
-    pub(crate) record_path: PathBuf,
-    pub(crate) record: TerminalHostRecord,
-    pub(crate) lease: Option<HostLivenessLease>,
-    pub(crate) published: bool,
+pub struct HostServiceGuard {
+    pub shared: Arc<HostShared>,
+    pub endpoint: PathBuf,
+    pub record_path: PathBuf,
+    pub record: TerminalHostRecord,
+    pub lease: Option<HostLivenessLease>,
+    pub published: bool,
 }
 
-pub(crate) struct UnpublishedHostGuard {
-    pub(crate) shared: Arc<HostShared>,
-    pub(crate) endpoint: PathBuf,
-    pub(crate) armed: bool,
+pub struct UnpublishedHostGuard {
+    pub shared: Arc<HostShared>,
+    pub endpoint: PathBuf,
+    pub armed: bool,
 }
 
 impl Drop for UnpublishedHostGuard {
@@ -605,13 +605,13 @@ impl Drop for HostServiceGuard {
 }
 
 /// The durable owner token a host record names.
-pub(crate) fn record_owner_token(record: &TerminalHostRecord) -> anyhow::Result<CapabilityToken> {
+pub fn record_owner_token(record: &TerminalHostRecord) -> anyhow::Result<CapabilityToken> {
     Ok(CapabilityToken::from_bytes(decode_hex_array(&record.owner_token)?))
 }
 
 /// The live host that replaced the dead host `dead` of the same terminal
 /// incarnation at `record_path`, if one is published.
-pub(crate) fn live_successor_record(
+pub fn live_successor_record(
     record_path: &Path,
     dead: &TerminalHostRecord,
 ) -> Option<TerminalHostRecord> {

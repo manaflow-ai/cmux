@@ -45,7 +45,7 @@ use crate::Mux;
 use crate::state::projects::WorktreeRecipe;
 
 /// The repository's recipe file, relative to its root.
-pub(crate) const PROJECT_FILE: &str = ".cmux/worktree.toml";
+pub const PROJECT_FILE: &str = ".cmux/worktree.toml";
 /// The largest recipe or include file read.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// What is wrong with a recipe file that is a link or is below a link.
@@ -53,7 +53,7 @@ const LINK_PROBLEM: &str = "not read: the file or a folder above it is a symboli
 
 /// The recipe a worktree runs with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct Recipe {
+pub struct Recipe {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,13 +65,13 @@ pub(crate) struct Recipe {
 
 impl Recipe {
     /// Nothing to copy and nothing to run.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.setup.is_none() && self.include.is_empty()
     }
 }
 
 /// The repository's recipe, the user's, and what they make together.
-pub(crate) struct Resolved {
+pub struct Resolved {
     pub recipe: Recipe,
     pub repository: Recipe,
     pub saved: Option<WorktreeRecipe>,
@@ -86,7 +86,7 @@ impl Resolved {
     /// when they make it run anything: the answer a person gives after
     /// reading the recipe is kept by it, so a changed script asks again.
     /// `None`: nothing of the repository's runs, so nothing waits for one.
-    pub(crate) fn consent(&self) -> Option<String> {
+    pub fn consent(&self) -> Option<String> {
         use sha2::{Digest as _, Sha256};
         let saved = self.saved.clone().unwrap_or_default();
         let from_repository = |saved: &Option<String>, repository: &Option<String>| {
@@ -114,7 +114,7 @@ impl Resolved {
         Some(digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect())
     }
 
-    pub(crate) fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         let mut value = json!({
             "setup": self.recipe.setup,
             "run": self.recipe.run,
@@ -135,7 +135,7 @@ impl Resolved {
 
 /// The recipe of the main checkout at `main_root` (`None` for a bare
 /// repository: only the saved recipe, keyed by `project`, applies).
-pub(crate) fn resolve(mux: &Mux, main_root: Option<&Path>, project: &Path) -> Resolved {
+pub fn resolve(mux: &Mux, main_root: Option<&Path>, project: &Path) -> Resolved {
     let mut resolved = Resolved {
         recipe: Recipe::default(),
         repository: Recipe::default(),

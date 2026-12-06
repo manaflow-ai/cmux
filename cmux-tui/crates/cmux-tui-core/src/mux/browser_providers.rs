@@ -16,7 +16,7 @@ impl Mux {
         Ok(created)
     }
 
-    pub(crate) fn register_browser_provider(
+    pub fn register_browser_provider(
         self: &Arc<Self>,
         client: u64,
         registration: BrowserProviderRegistration,
@@ -26,7 +26,7 @@ impl Mux {
         Ok(snapshot)
     }
 
-    pub(crate) fn unregister_browser_provider(self: &Arc<Self>, client: u64) -> bool {
+    pub fn unregister_browser_provider(self: &Arc<Self>, client: u64) -> bool {
         let removed = self.browser_providers.unregister(client);
         if removed {
             self.reconcile_provider_browser_surfaces();
@@ -34,7 +34,7 @@ impl Mux {
         removed
     }
 
-    pub(crate) fn browser_provider_snapshot(&self) -> Option<BrowserProviderSnapshot> {
+    pub fn browser_provider_snapshot(&self) -> Option<BrowserProviderSnapshot> {
         self.browser_providers.snapshot()
     }
 
@@ -43,7 +43,7 @@ impl Mux {
     /// target such a tab attaches to, and the daemon launches no browser
     /// (cx-2u5k), so without one the tab would stay `starting` for good, as in
     /// a headless Cloud session. `None` while a provider is attached.
-    pub(crate) fn browser_engine_unavailable(&self, operation: &str) -> Option<ResourceError> {
+    pub fn browser_engine_unavailable(&self, operation: &str) -> Option<ResourceError> {
         if self.browser_provider_snapshot().is_some() {
             return None;
         }
@@ -57,7 +57,7 @@ impl Mux {
     /// A stand-in cmux-browser provider for `client` that publishes no
     /// target: daemon-rendered tabs wait for theirs, as with a live provider.
     #[cfg(test)]
-    pub(crate) fn attach_test_browser_provider(self: &Arc<Self>, client: u64) {
+    pub fn attach_test_browser_provider(self: &Arc<Self>, client: u64) {
         self.register_browser_provider(
             client,
             BrowserProviderRegistration {
@@ -274,7 +274,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn restart_provider_browser_surface(self: &Arc<Self>, surface: Arc<Surface>) {
+    pub fn restart_provider_browser_surface(self: &Arc<Self>, surface: Arc<Surface>) {
         let Some(identity) = surface.resource_identity() else { return };
         if !matches!(identity.content_id, ContentPublicId::Browser(_)) {
             return;

@@ -36,12 +36,12 @@ use crate::state::home_store::live_app_workspace;
 use crate::state::prelude::*;
 use crate::workspace_registry::FrontendBrowserRecord;
 
-pub(crate) const APP_SCREENS_CAPABILITY: &str = "app-screens-v1";
+pub const APP_SCREENS_CAPABILITY: &str = "app-screens-v1";
 /// Internal `tab.create_browser` field (never accepted from a v2 client): the
 /// new workspace of a session-target creation is this app's workspace.
-pub(crate) const APP_WORKSPACE_FIELD: &str = "app_workspace";
+pub const APP_WORKSPACE_FIELD: &str = "app_workspace";
 /// Internal `tab.create_browser` field: the name of that new workspace.
-pub(crate) const APP_WORKSPACE_NAME_FIELD: &str = "app_workspace_name";
+pub const APP_WORKSPACE_NAME_FIELD: &str = "app_workspace_name";
 /// The frontend record of an app tab: the app renders its own page.
 const APP_TAB_URL: &str = "about:blank";
 const APP_TAB_ENGINE: &str = "webkit";
@@ -53,7 +53,7 @@ const ROUTE_MAX_BYTES: usize = 4096;
 /// one app never make two workspaces.
 static ENSURING: Mutex<()> = Mutex::new(());
 
-pub(crate) fn create_app_tabs_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_app_tabs_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_tabs (
            browser_id TEXT PRIMARY KEY NOT NULL,
@@ -73,13 +73,13 @@ pub struct AppTabRecord {
 
 impl AppTabRecord {
     /// The raw tree's `Tab.app`.
-    pub(crate) fn wire(&self) -> Value {
+    pub fn wire(&self) -> Value {
         json!({"app": self.app, "route": self.route})
     }
 }
 
 /// Every app tab record, by public browser id.
-pub(crate) fn read_app_tabs(
+pub fn read_app_tabs(
     connection: &Connection,
 ) -> anyhow::Result<HashMap<String, AppTabRecord>> {
     let mut statement = connection.prepare("SELECT browser_id, app_id, route FROM app_tabs")?;
@@ -124,16 +124,16 @@ fn validate_app_id(app: &str) -> Result<(), ResourceError> {
 }
 
 /// What `workspace.ensure_app` returns.
-pub(crate) struct EnsuredApp {
-    pub(crate) result: Value,
-    pub(crate) revision: u64,
-    pub(crate) replayed: bool,
+pub struct EnsuredApp {
+    pub result: Value,
+    pub revision: u64,
+    pub replayed: bool,
 }
 
 impl Mux {
     /// `workspace.ensure_app`: the live workspace of `app`, else a new one
     /// holding one app tab, created with its tab and kind in one commit.
-    pub(crate) fn state_ensure_app(
+    pub fn state_ensure_app(
         self: &Arc<Self>,
         app: &str,
         route: Option<String>,

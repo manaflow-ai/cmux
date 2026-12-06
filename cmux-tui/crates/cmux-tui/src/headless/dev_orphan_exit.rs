@@ -27,7 +27,7 @@
 //! `CMUX_TUI_TEST_DEV_ORPHAN_DELAY_MS` and `CMUX_TUI_TEST_DEV_ORPHAN_RECHECK_MS`
 //! replace the two intervals.
 
-use cmux_tui_core::server::orphan_shutdown::MuxOrphanShutdownExt;
+use cmux_tui_core_server::orphan_shutdown::MuxOrphanShutdownExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -406,7 +406,7 @@ pub(crate) fn start_for_owner(mux: &Arc<cmux_tui_core::Mux>) -> Option<OrphanExi
     let stopping = Arc::downgrade(mux);
     start(&mux.session, executable, mux, move |facts| {
         let Some(mux) = stopping.upgrade() else { return true };
-        let stopped = cmux_tui_core::server::stop_orphaned_owner(&mux, || orphaned(facts));
+        let stopped = cmux_tui_core_server::stop_orphaned_owner(&mux, || orphaned(facts));
         if stopped {
             crate::client_log::stderr_log!(
                 "lifecycle",

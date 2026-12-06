@@ -32,17 +32,17 @@ use sha2::{Digest, Sha256};
 use super::{ConversationStore, load_head, rejected};
 
 #[path = "conversation_attachment_cloud.rs"]
-pub(crate) mod cloud;
+pub mod cloud;
 #[path = "conversation_attachment_links.rs"]
-pub(crate) mod links;
+pub mod links;
 
 /// The capability of the `conversation-attachment-*` commands.
-pub(crate) const LOCAL_ATTACHMENTS_CAPABILITY: &str = "local-attachments-v1";
+pub const LOCAL_ATTACHMENTS_CAPABILITY: &str = "local-attachments-v1";
 /// The bytes directory inside the session state directory.
-pub(crate) const ATTACHMENTS_DIRECTORY: &str = "attachments";
+pub const ATTACHMENTS_DIRECTORY: &str = "attachments";
 /// Largest decoded chunk of an upload, and largest read: 4 MiB is about
 /// 5.6 MiB of base64, well inside a 16 MiB request line.
-pub(crate) const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// Uploads open at once across every connection.
 /// Measured: open file descriptors; each upload holds one partial file per piece (original,
 /// poster, preview), so 32 uploads hold at most 96 fds.
@@ -56,7 +56,7 @@ const SWEEP_BATCH: i64 = 64;
 /// Advisory storage budget across conversations, including uploads in flight.
 /// Exceeding it warns but never refuses an original or deletes fresh/live data.
 /// Unreferenced records still expire through the normal grace-period sweep.
-pub(crate) const DEFAULT_STORAGE_BUDGET: u64 = 10_000_000_000;
+pub const DEFAULT_STORAGE_BUDGET: u64 = 10_000_000_000;
 
 /// An attachment command the owner refused. The control socket reports it
 /// with `error_code` [`AttachmentRejected::CODE`] and the reason as the text.
@@ -86,7 +86,7 @@ fn refused_meta(reject: AttachmentReject) -> anyhow::Error {
 /// Which bytes of an attachment: the file, or its derived image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Piece {
+pub enum Piece {
     Original,
     Poster,
     Preview,
@@ -104,7 +104,7 @@ impl Piece {
 
 /// A declared derived image of an upload (`{sha256, byte_count, mime_type}`).
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct DerivedDeclaration {
+pub struct DerivedDeclaration {
     pub sha256: String,
     pub byte_count: u64,
     pub mime_type: String,
@@ -122,7 +122,7 @@ impl DerivedDeclaration {
 
 /// `conversation-attachment-upload` `begin`: the file the caller will send.
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct UploadDeclaration {
+pub struct UploadDeclaration {
     pub sha256: String,
     pub byte_count: u64,
     pub mime_type: String,
@@ -141,7 +141,7 @@ pub(crate) struct UploadDeclaration {
 
 /// A conversation's record of one hash: what a part must match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct StoredAttachment {
+pub struct StoredAttachment {
     pub hash: String,
     pub mime_type: String,
     pub byte_count: u64,
@@ -155,7 +155,7 @@ pub(crate) struct StoredAttachment {
 /// hash for this caller (`stored`), else the upload id and the pieces whose
 /// bytes it needs, in order.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct BeginReply {
+pub struct BeginReply {
     pub upload: Option<String>,
     pub needs: Vec<Piece>,
     pub stored: Option<StoredAttachment>,
@@ -163,7 +163,7 @@ pub(crate) struct BeginReply {
 
 /// One read of stored bytes.
 #[derive(Debug, Clone)]
-pub(crate) struct ReadReply {
+pub struct ReadReply {
     /// The hash of the bytes read (the derived image's for a poster or preview).
     pub hash: String,
     pub mime_type: String,
@@ -212,7 +212,7 @@ struct Upload {
 
 /// Bytes and uploads in flight, owned by the conversation store.
 #[derive(Debug)]
-pub(crate) struct Attachments {
+pub struct Attachments {
     blobs: Blobs,
     uploads: HashMap<String, Upload>,
     /// Advisory total-byte threshold (`DEFAULT_STORAGE_BUDGET`).
@@ -225,7 +225,7 @@ pub(crate) struct Attachments {
 
 impl Attachments {
     /// `attachments/` in `directory`, or memory without a directory.
-    pub(crate) fn open(directory: Option<&Path>) -> anyhow::Result<Self> {
+    pub fn open(directory: Option<&Path>) -> anyhow::Result<Self> {
         let blobs = match directory {
             Some(directory) => {
                 let root = directory.join(ATTACHMENTS_DIRECTORY);
@@ -328,7 +328,7 @@ impl Attachments {
     /// Stores bytes the owner made itself (a spilled message, `conversation_spill`)
     /// under their SHA-256, through the same partial-then-rename path as an
     /// upload. A hash already stored keeps its bytes.
-    pub(crate) fn store_bytes(&mut self, hash: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    pub fn store_bytes(&mut self, hash: &str, bytes: &[u8]) -> anyhow::Result<()> {
         if self.has_blob(hash) {
             return Ok(());
         }
@@ -371,7 +371,7 @@ impl Attachments {
     }
 
     /// Ends the uploads of a closed connection.
-    pub(crate) fn client_closed(&mut self, client: u64) {
+    pub fn client_closed(&mut self, client: u64) {
         let ids: Vec<String> = self
             .uploads
             .iter()
@@ -387,7 +387,7 @@ impl Attachments {
 }
 
 /// The record and reference tables (additive: older binaries ignore them).
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS attachment_record (
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS attachment_record (
        conversation TEXT NOT NULL,
        hash TEXT NOT NULL,
        mime_type TEXT NOT NULL,
@@ -517,7 +517,7 @@ fn usable_record(
 /// each attachment's hash is usable by the author, and its type, size and
 /// claimed poster or preview equal the record's. A link preview's image is
 /// an ordinary record of its own and is checked the same way (type and size).
-pub(crate) fn check_parts(
+pub fn check_parts(
     transaction: &Transaction<'_>,
     conversation: &str,
     actor: &str,
@@ -561,7 +561,7 @@ fn referenced_hash(part: &Part) -> Option<&str> {
 
 /// Reference rows for a committed message (send, edit) of `parts`, in the
 /// message's own transaction. A retract (no parts) removes them.
-pub(crate) fn write_refs(
+pub fn write_refs(
     transaction: &Transaction<'_>,
     conversation: &str,
     message_id: &str,
@@ -582,11 +582,11 @@ pub(crate) fn write_refs(
 }
 
 /// The pieces an upload declares: each with its hash and size.
-pub(crate) type DeclaredPieces = Vec<(Piece, String, u64)>;
+pub type DeclaredPieces = Vec<(Piece, String, u64)>;
 
 /// The record and the pieces an upload declares, by the attachment rules
 /// (the cloud owner's `validateAttachmentMeta` and derived image rules).
-pub(crate) fn declared_record(
+pub fn declared_record(
     declaration: &UploadDeclaration,
 ) -> anyhow::Result<(StoredAttachment, DeclaredPieces)> {
     let mime_type = declaration.mime_type.to_lowercase();
@@ -661,7 +661,7 @@ impl ConversationStore {
     /// `begin`: validates the declared file for `actor`, a participant of
     /// `conversation`. A hash the conversation already holds adds the
     /// caller as an uploader and needs no bytes.
-    pub(crate) fn attachment_begin(
+    pub fn attachment_begin(
         &mut self,
         client: u64,
         actor: &str,
@@ -728,7 +728,7 @@ impl ConversationStore {
     }
 
     /// `chunk`: the next bytes of one piece, at exactly the received offset.
-    pub(crate) fn attachment_chunk(
+    pub fn attachment_chunk(
         &mut self,
         client: u64,
         upload: &str,
@@ -769,7 +769,7 @@ impl ConversationStore {
     /// `commit`: every piece complete and matching its hash, then the
     /// record (the first record of a hash wins; a later one only adds the
     /// uploader and answers the kept record).
-    pub(crate) fn attachment_commit(
+    pub fn attachment_commit(
         &mut self,
         client: u64,
         upload: &str,
@@ -830,7 +830,7 @@ impl ConversationStore {
     }
 
     /// `cancel`: drops the caller's upload and its partial bytes.
-    pub(crate) fn attachment_cancel(&mut self, client: u64, upload: &str) -> anyhow::Result<()> {
+    pub fn attachment_cancel(&mut self, client: u64, upload: &str) -> anyhow::Result<()> {
         let owned = self.attachments.uploads.get(upload).is_some_and(|u| u.client == client);
         if owned && let Some(upload) = self.attachments.uploads.remove(upload) {
             Attachments::drop_upload(upload);
@@ -840,7 +840,7 @@ impl ConversationStore {
 
     /// Up to `length` bytes of `variant` of `hash` from `offset`, for a
     /// participant that may use the record.
-    pub(crate) fn attachment_read(
+    pub fn attachment_read(
         &self,
         actor: &str,
         conversation: &str,
@@ -878,7 +878,7 @@ impl ConversationStore {
     }
 
     /// Ends the uploads of a closed connection.
-    pub(crate) fn attachments_client_closed(&mut self, client: u64) {
+    pub fn attachments_client_closed(&mut self, client: u64) {
         self.attachments.client_closed(client);
     }
 

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use cmux_tui_core::Mux;
-use cmux_tui_core::server::identify_reply::parts::{self, JsonFields};
+use cmux_tui_core_server::identify_reply::parts::{self, JsonFields};
 use serde_json::{Value, json};
 
 pub(crate) fn identify(

@@ -10,7 +10,7 @@ impl Surface {
     /// next frame (#35413). Called on the reader after the parser lock is
     /// released; almost every chunk has none and returns after one metadata
     /// lock.
-    pub(crate) fn apply_program_resume_reports(self: &Arc<Self>) {
+    pub fn apply_program_resume_reports(self: &Arc<Self>) {
         let Some(pty) = self.as_pty() else { return };
         let pending = pty
             .terminal_metadata

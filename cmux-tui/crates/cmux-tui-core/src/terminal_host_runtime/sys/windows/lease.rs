@@ -16,11 +16,11 @@ use super::super::super::TERMINAL_HOST_PUBLICATION_LOCK_FILE;
 use super::liveness::{LeaseKind, lock_file, unlock_file};
 use super::seams::{file_owner, prepare_private_dir};
 
-pub(crate) struct TerminalHostPublicationLock {
+pub struct TerminalHostPublicationLock {
     file: File,
 }
 
-pub(crate) struct TerminalHostResetLock {
+pub struct TerminalHostResetLock {
     file: File,
 }
 
@@ -36,7 +36,7 @@ impl Drop for TerminalHostResetLock {
     }
 }
 
-pub(crate) fn terminal_host_publication_lock_path(root: &Path) -> PathBuf {
+pub fn terminal_host_publication_lock_path(root: &Path) -> PathBuf {
     crate::platform::normalize_filesystem_path(root.join(TERMINAL_HOST_PUBLICATION_LOCK_FILE))
 }
 
@@ -60,19 +60,19 @@ fn open_lock(root: &Path, create: bool) -> anyhow::Result<File> {
     Ok(file)
 }
 
-pub(crate) fn prepare_terminal_host_publication_lock(root: &Path) -> anyhow::Result<()> {
+pub fn prepare_terminal_host_publication_lock(root: &Path) -> anyhow::Result<()> {
     prepare_private_dir(root)?;
     open_lock(root, true).map(drop)
 }
 
-pub(crate) fn reserve_terminal_host_publication(
+pub fn reserve_terminal_host_publication(
     root: &Path,
 ) -> anyhow::Result<TerminalHostPublicationLock> {
     prepare_terminal_host_publication_lock(root)?;
     acquire_terminal_host_publication_lock(root)
 }
 
-pub(crate) fn acquire_terminal_host_publication_lock(
+pub fn acquire_terminal_host_publication_lock(
     root: &Path,
 ) -> anyhow::Result<TerminalHostPublicationLock> {
     let file = open_lock(root, false)?;
@@ -81,7 +81,7 @@ pub(crate) fn acquire_terminal_host_publication_lock(
     Ok(TerminalHostPublicationLock { file })
 }
 
-pub(crate) fn acquire_terminal_host_reset_lock(
+pub fn acquire_terminal_host_reset_lock(
     root: &Path,
 ) -> anyhow::Result<Option<TerminalHostResetLock>> {
     prepare_private_dir(root)?;

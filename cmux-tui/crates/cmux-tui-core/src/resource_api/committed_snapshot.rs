@@ -37,7 +37,7 @@ use crate::workspace_registry::SessionRows;
 /// text (a map node, a key string and a 32-byte slot for every field). At 1,000 workspaces the trees were most of
 /// the ~10.5 MB that dhat put under `build`. Each read parses the text into its reply, where it deep-copied the
 /// trees before, so a reader gets the same values (`mux/tests/snapshot_read/compact.rs`).
-pub(crate) struct CommittedSnapshot {
+pub struct CommittedSnapshot {
     commits: u64,
     pub(super) rows: SessionRows,
     pub(super) workspaces: CompactJson,
@@ -54,7 +54,7 @@ pub(crate) struct CommittedSnapshot {
 /// reads back bit for bit. The parse has no recursion limit: the text is the serialization of a tree that this
 /// process held in memory, so its depth is one the reply had anyway, and a limit would fail a stored value nested
 /// near serde_json's 128 levels once the snapshot nests it a few levels deeper.
-pub(crate) struct CompactJson(Box<str>);
+pub struct CompactJson(Box<str>);
 
 impl CompactJson {
     fn of(value: &Value) -> anyhow::Result<Self> {
@@ -71,7 +71,7 @@ impl CompactJson {
 }
 
 /// The snapshot readers' own read-only connection and the rows of the last commit count a reader saw.
-pub(crate) struct CommittedSnapshots {
+pub struct CommittedSnapshots {
     reader: Mutex<rusqlite::Connection>,
     latest: arc_swap::ArcSwapOption<CommittedSnapshot>,
 }
@@ -79,7 +79,7 @@ pub(crate) struct CommittedSnapshots {
 impl CommittedSnapshots {
     /// `None` for an in-memory registry (no second connection) or when the connection does not open: the read
     /// then runs on the registry's readers (`read_committed_registry`).
-    pub(crate) fn open(database_path: Option<&std::path::Path>) -> Option<Self> {
+    pub fn open(database_path: Option<&std::path::Path>) -> Option<Self> {
         let reader = crate::workspace_registry::open_registry_database_read_only(database_path?)
             .inspect_err(|error| {
                 eprintln!("cmux-tui: snapshot reader connection unavailable: {error:#}");
@@ -89,7 +89,7 @@ impl CommittedSnapshots {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_reader_for_test<T>(
+    pub fn with_reader_for_test<T>(
         &self,
         run: impl FnOnce(&rusqlite::Connection) -> T,
     ) -> T {
@@ -109,13 +109,13 @@ thread_local! {
 
 /// A test's hook on the live surface that a terminal builder has just taken.
 #[cfg(test)]
-pub(crate) type LiveTerminalHook = Box<dyn FnMut(&crate::Surface)>;
+pub type LiveTerminalHook = Box<dyn FnMut(&crate::Surface)>;
 
 /// `hook` runs on this thread each time the builder of the terminals has taken the live surface of a terminal,
 /// before it builds the value of that terminal (test hook: a test closes the terminal under the read at that
 /// point). `None` removes the hook.
 #[cfg(test)]
-pub(crate) fn set_live_terminal_hook_on_this_thread(hook: Option<LiveTerminalHook>) {
+pub fn set_live_terminal_hook_on_this_thread(hook: Option<LiveTerminalHook>) {
     LIVE_TERMINAL_HOOK.with(|slot| *slot.borrow_mut() = hook);
 }
 
@@ -137,19 +137,19 @@ pub(super) fn run_live_terminal_hook(surface: &crate::Surface) {
 /// `hook` runs on this thread each time a snapshot read here starts a wait for a mutator, before the wait (test
 /// hook: a test releases its stopped mutator on this signal, not after a fixed time).
 #[cfg(test)]
-pub(crate) fn set_route_wait_start_hook_on_this_thread(hook: impl Fn() + 'static) {
+pub fn set_route_wait_start_hook_on_this_thread(hook: impl Fn() + 'static) {
     ROUTE_WAIT_START_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
 }
 
 /// How many times a snapshot read on this thread waited for a mutator before it loaded its routes (test hook).
 #[cfg(test)]
-pub(crate) fn route_waits_on_this_thread() -> u64 {
+pub fn route_waits_on_this_thread() -> u64 {
     ROUTE_WAITS.with(|waits| waits.borrow().len() as u64)
 }
 
 /// How long each of those waits was (test hook, for the measure in `mux/tests/snapshot_read/route_wait.rs`).
 #[cfg(test)]
-pub(crate) fn route_wait_times_on_this_thread() -> Vec<std::time::Duration> {
+pub fn route_wait_times_on_this_thread() -> Vec<std::time::Duration> {
     ROUTE_WAITS.with(|waits| waits.borrow().clone())
 }
 
@@ -248,7 +248,7 @@ type PublicValues = (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>);
 /// The snapshot's `workspaces`, `screens` and `tabs` as its rows give them, before their state
 /// fields (test hook: the decoration's equality check decorates them two ways).
 #[cfg(test)]
-pub(crate) fn undecorated_snapshot_values_for_test(
+pub fn undecorated_snapshot_values_for_test(
     connection: &rusqlite::Connection,
     mux: &Mux,
 ) -> anyhow::Result<Value> {
@@ -299,7 +299,7 @@ fn build(
 /// from the rows on `connection`, with no compact text between (test reference: a reply gives these values and
 /// these bytes).
 #[cfg(test)]
-pub(crate) fn decorated_snapshot_values_for_test(
+pub fn decorated_snapshot_values_for_test(
     connection: &rusqlite::Connection,
     mux: &Mux,
 ) -> anyhow::Result<Value> {
@@ -321,7 +321,7 @@ pub(crate) fn decorated_snapshot_values_for_test(
 /// The bytes the cached snapshot keeps for its workspaces, screens, panes, tabs and state fields, or `None` when
 /// nothing is cached (test hook: what it keeps is the compact text, not a `Value` tree).
 #[cfg(test)]
-pub(crate) fn retained_public_bytes_for_test(mux: &Mux) -> Option<usize> {
+pub fn retained_public_bytes_for_test(mux: &Mux) -> Option<usize> {
     let latest = mux.committed_snapshots.as_ref()?.latest.load_full()?;
     let parts = [&latest.workspaces, &latest.screens, &latest.panes, &latest.tabs, &latest.state];
     Some(parts.iter().map(|part| part.0.len()).sum())

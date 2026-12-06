@@ -33,26 +33,26 @@ const OPERATION: &str = "closed.reopen";
 
 /// What a `closed.reopen` request names.
 #[derive(Default)]
-pub(crate) struct ReopenRequest {
+pub struct ReopenRequest {
     /// The group; None: the newest group in `window`'s scope.
-    pub(crate) closed: Option<String>,
+    pub closed: Option<String>,
     /// The caller's window record id (`install/window`).
-    pub(crate) window: Option<String>,
+    pub window: Option<String>,
     /// Member indexes to restore; None: every member.
-    pub(crate) members: Option<Vec<usize>>,
+    pub members: Option<Vec<usize>>,
     /// A `tab_` id: reopen the member of the newest group that holds this
     /// tab, under the same id (a `cmux://tab/` link,
     /// plans/cmux-next/durable-links-DESIGN.md). Excludes `closed` and
     /// `members`.
-    pub(crate) tab: Option<String>,
+    pub tab: Option<String>,
     /// A `ws_` id: reopen the newest closed workspace member that had this
     /// id (a `cmux://workspace/` link to a closed workspace). It reopens as
     /// a new workspace, like any reopened workspace. Excludes `closed`,
     /// `members` and `tab`.
-    pub(crate) workspace: Option<String>,
+    pub workspace: Option<String>,
     /// A `pane_` id: where a reopened tab goes when its own pane and
     /// workspace are gone, instead of the session's focused pane.
-    pub(crate) fallback_pane: Option<String>,
+    pub fallback_pane: Option<String>,
 }
 
 impl ReopenRequest {
@@ -336,7 +336,7 @@ pub(super) fn restore_placement(
 }
 
 impl Mux {
-    pub(crate) fn state_reopen_closed(
+    pub fn state_reopen_closed(
         self: &Arc<Self>,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,

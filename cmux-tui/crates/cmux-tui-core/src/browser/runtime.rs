@@ -9,7 +9,7 @@ impl BrowserRuntime {
         Self::connect_to_endpoint(&web_socket_url, source)
     }
 
-    pub(crate) fn connect_provider(
+    pub fn connect_provider(
         endpoint: &str,
         authentication: &BrowserProviderAuthentication,
         hosting: BrowserProviderHosting,
@@ -78,7 +78,7 @@ impl BrowserRuntime {
         self.source
     }
 
-    pub(crate) fn matches_provider(
+    pub fn matches_provider(
         &self,
         endpoint: &str,
         authentication: &BrowserProviderAuthentication,
@@ -93,11 +93,11 @@ impl BrowserRuntime {
     /// The provider presents its pages itself (`hosting:"native"`): the
     /// daemon never overrides their device metrics and screencasts them only
     /// while a frame viewer is attached.
-    pub(crate) fn native_hosted(&self) -> bool {
+    pub fn native_hosted(&self) -> bool {
         self.hosting.is_native()
     }
 
-    pub(crate) fn bootstrap_surface_sync(
+    pub fn bootstrap_surface_sync(
         self: &Arc<Self>,
         surface: Arc<Surface>,
         bootstrap: BrowserBootstrap,
@@ -240,7 +240,7 @@ impl BrowserRuntime {
     }
 }
 
-pub(crate) fn new_surface(
+pub fn new_surface(
     id: SurfaceId,
     url: String,
     size: (u16, u16),
@@ -259,7 +259,7 @@ pub(crate) fn new_surface(
     )
 }
 
-pub(crate) fn new_surface_with_resource_identity(
+pub fn new_surface_with_resource_identity(
     id: SurfaceId,
     url: String,
     size: (u16, u16),

@@ -15,14 +15,14 @@ use cmux_json::JsonSet as _;
 /// A partial screen metadata update: `None` keeps a field, `Some(None)`
 /// clears it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ScreenMetaUpdate {
-    pub(crate) pinned: Option<bool>,
-    pub(crate) color: Option<Option<String>>,
-    pub(crate) icon: Option<Option<String>>,
+pub struct ScreenMetaUpdate {
+    pub pinned: Option<bool>,
+    pub color: Option<Option<String>>,
+    pub icon: Option<Option<String>>,
 }
 
 impl ScreenMetaUpdate {
-    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(Some(color)) = &self.color {
             validate_presentation_color(color)?;
         }
@@ -34,7 +34,7 @@ impl ScreenMetaUpdate {
 }
 
 /// Replace the screen rows in the caller's transaction.
-pub(crate) fn write_screen_rows(
+pub fn write_screen_rows(
     transaction: &Transaction<'_>,
     state: &ScreenPresentationState,
 ) -> anyhow::Result<()> {
@@ -43,7 +43,7 @@ pub(crate) fn write_screen_rows(
 
 /// Live member screens of a group, in screen order, within the group's
 /// workspace.
-pub(crate) fn screen_group_members(
+pub fn screen_group_members(
     connection: &Connection,
     group_id: &str,
 ) -> anyhow::Result<Vec<String>> {
@@ -63,7 +63,7 @@ pub(crate) fn screen_group_members(
 
 /// The public `ScreenGroupSnapshot`, or `None` when the group is gone or has
 /// no live member.
-pub(crate) fn screen_group_snapshot(
+pub fn screen_group_snapshot(
     connection: &Connection,
     group_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -110,7 +110,7 @@ pub(crate) fn screen_group_snapshot(
 
 /// Every live screen group, optionally of one workspace (public id), by
 /// workspace and then by the position of the group's first member.
-pub(crate) fn screen_group_snapshots(
+pub fn screen_group_snapshots(
     connection: &Connection,
     workspace_id: Option<&str>,
 ) -> anyhow::Result<Vec<Value>> {

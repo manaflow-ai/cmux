@@ -65,7 +65,7 @@ impl BrowserSurface {
             )
     }
 
-    pub(crate) fn acknowledge_pointer_frame_from(
+    pub fn acknowledge_pointer_frame_from(
         &self,
         owner: BrowserPointerOwner,
         frame_seq: u64,
@@ -74,7 +74,7 @@ impl BrowserSurface {
         self.acknowledge_pointer_frame_locked(&mut state, owner, frame_seq)
     }
 
-    pub(crate) fn forget_pointer_owner(&self, owner: BrowserPointerOwner) {
+    pub fn forget_pointer_owner(&self, owner: BrowserPointerOwner) {
         self.state.lock().unwrap().presented_pointer_frames.remove(&owner);
     }
 
@@ -116,7 +116,7 @@ impl BrowserSurface {
         self.session.lock().unwrap().as_ref().map(|session| session.runtime.source())
     }
 
-    pub(crate) fn prepare_provider_bootstrap_attempt(&self) -> bool {
+    pub fn prepare_provider_bootstrap_attempt(&self) -> bool {
         if self.is_dead() || self.session.lock().unwrap().is_some() {
             return false;
         }
@@ -145,7 +145,7 @@ impl BrowserSurface {
         })
     }
 
-    pub(crate) fn prepare_provider_lease_replacement(
+    pub fn prepare_provider_lease_replacement(
         &self,
         lease: Option<&BrowserProviderTargetLease>,
     ) -> bool {
@@ -228,7 +228,7 @@ impl BrowserSurface {
     }
 
     #[cfg(test)]
-    pub(crate) fn take_worker_done_for_test(&self) -> Receiver<()> {
+    pub fn take_worker_done_for_test(&self) -> Receiver<()> {
         self.worker_done.lock().unwrap().take().expect("worker done receiver already taken")
     }
 
@@ -356,7 +356,7 @@ impl BrowserSurface {
     /// frames, the two ways a daemon browser leaves `Starting` (cx-d0d.82).
     /// `live_since` and `last_frame_at` stay unset, so frame-stall detection
     /// stays off.
-    pub(crate) fn mark_frontend_rendered(&self) {
+    pub fn mark_frontend_rendered(&self) {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if !matches!(state.status, BrowserStatus::Starting) {
             return;
@@ -368,7 +368,7 @@ impl BrowserSurface {
     /// Apply the location a frontend-rendered browser reports. Such a
     /// browser has no CDP target, so this is its only source of URL and
     /// title. Returns whether either changed.
-    pub(crate) fn set_frontend_location(&self, url: Option<String>, title: Option<String>) -> bool {
+    pub fn set_frontend_location(&self, url: Option<String>, title: Option<String>) -> bool {
         let mut changed = false;
         if let Some(url) = url {
             changed |= self.set_url(url);

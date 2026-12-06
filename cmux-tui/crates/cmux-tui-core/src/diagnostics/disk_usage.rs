@@ -109,7 +109,7 @@ const LISTED_KINDS: usize = 16;
 /// every text and blob column, plus 64 bytes for the integer columns,
 /// `class`, `replay_policy`, `sensitivity` and the record header.
 /// `CAST(.. AS BLOB)` makes `length` count bytes, not characters.
-pub(crate) const JOURNAL_ROW_BYTES_SQL: &str = "(64
+pub const JOURNAL_ROW_BYTES_SQL: &str = "(64
     + length(CAST(event_id AS BLOB)) + length(CAST(kind AS BLOB))
     + length(CAST(producer_json AS BLOB)) + ifnull(length(CAST(authority_json AS BLOB)), 0)
     + ifnull(length(CAST(causation_id AS BLOB)), 0)
@@ -120,7 +120,7 @@ pub(crate) const JOURNAL_ROW_BYTES_SQL: &str = "(64
 /// its id, state and content references, its 32-byte hash, plus 64 bytes
 /// for the integer columns and the record header. `octet_length` counts
 /// bytes without reading the text.
-pub(crate) const JOURNAL_CHECKPOINT_ROW_BYTES_SQL: &str = "(96
+pub const JOURNAL_CHECKPOINT_ROW_BYTES_SQL: &str = "(96
     + octet_length(checkpoint_id) + octet_length(state_json)
     + octet_length(content_refs_json))";
 
@@ -572,8 +572,8 @@ fn directory_size(directory: &Path, budget: &mut u64) -> (u64, u64, bool) {
 
 /// Test seam: the segment sums of a first request, on the test's own
 /// connection, so the test can count what the read costs it.
-#[cfg(test)]
-pub(crate) fn read_segments_for_test(
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_segments_for_test(
     connection: &Connection,
 ) -> anyhow::Result<SegmentDiskSnapshot> {
     read_segments(connection, None, &mut DiskUsageCache::default())
@@ -581,8 +581,8 @@ pub(crate) fn read_segments_for_test(
 
 /// Every live journal kind's rows and bytes, by a full scan: for tests and
 /// offline tools only, never a request.
-#[cfg(test)]
-pub(crate) fn journal_bytes_by_kind(
+#[cfg(any(test, feature = "test-support"))]
+pub fn journal_bytes_by_kind(
     connection: &Connection,
 ) -> anyhow::Result<BTreeMap<String, (u64, u64)>> {
     let mut statement = connection.prepare(&format!(

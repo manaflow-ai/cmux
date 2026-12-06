@@ -12,7 +12,7 @@ impl Mux {
     /// normally and the registry still names that incarnation live: never
     /// during shutdown, after an exit was committed, or after a close
     /// tombstoned the terminal.
-    pub(crate) fn terminal_accepts_host_replacement(
+    pub fn terminal_accepts_host_replacement(
         &self,
         identity: &TerminalHostIdentity,
     ) -> bool {
@@ -32,7 +32,7 @@ impl Mux {
 
     /// The terminal type a replacement host reports (it spawns no child, so
     /// only its record and terminfo-dependent replies use it).
-    pub(crate) fn host_replacement_term(&self) -> String {
+    pub fn host_replacement_term(&self) -> String {
         self.surface_options.lock().unwrap_or_else(PoisonError::into_inner).term.clone()
     }
 }

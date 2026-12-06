@@ -53,7 +53,7 @@
 use crate::shell_history::ShellMark;
 use serde_json::{Value, json};
 
-pub(crate) const CAPABILITY: &str = "terminal-activity-v1";
+pub const CAPABILITY: &str = "terminal-activity-v1";
 
 /// How stale a pushed `last_output` may get while output keeps arriving.
 const OUTPUT_PUBLISH_INTERVAL_MS: u64 = 5_000;
@@ -69,16 +69,16 @@ const LINE_MODES: [u16; 2] = [1004, 2004];
 /// The terminal modes after one output chunk that tell how a command uses
 /// the terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TerminalModes {
+pub struct TerminalModes {
     /// The alternate screen or mouse tracking: only a program that owns the
     /// terminal turns these on.
-    pub(crate) exclusive: bool,
+    pub exclusive: bool,
     /// Bracketed paste or focus reporting.
-    pub(crate) line: bool,
+    pub line: bool,
 }
 
 /// The modes of `term` now.
-pub(crate) fn terminal_modes(term: &ghostty_vt::Terminal) -> TerminalModes {
+pub fn terminal_modes(term: &ghostty_vt::Terminal) -> TerminalModes {
     TerminalModes {
         exclusive: term.active_screen() == ghostty_vt::Screen::Alternate
             || MOUSE_MODES.iter().any(|mode| term.mode(*mode, false)),
@@ -88,7 +88,7 @@ pub(crate) fn terminal_modes(term: &ghostty_vt::Terminal) -> TerminalModes {
 
 /// How a running shell command uses its terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandActivity {
+pub enum CommandActivity {
     Running,
     InUse,
 }
@@ -108,16 +108,16 @@ impl CommandActivity {
 /// Unix ms, so they mean the same in both processes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ShellActivitySnapshot {
-    pub(crate) busy_since_ms: Option<u64>,
-    pub(crate) interactive: bool,
-    pub(crate) line_modes_armed: bool,
-    pub(crate) prompt_since_ms: Option<u64>,
+    pub busy_since_ms: Option<u64>,
+    pub interactive: bool,
+    pub line_modes_armed: bool,
+    pub prompt_since_ms: Option<u64>,
 }
 
 impl ShellActivitySnapshot {
     /// The OSC 133 phase this state shows: `Some(true)` at a prompt,
     /// `Some(false)` while a command runs, `None` when no mark was seen.
-    pub(crate) fn at_prompt(&self) -> Option<bool> {
+    pub fn at_prompt(&self) -> Option<bool> {
         if self.busy_since_ms.is_some() {
             Some(false)
         } else {
@@ -128,18 +128,18 @@ impl ShellActivitySnapshot {
 
 /// The last command a shell finished (OSC 133 `C` .. `D`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LastCommand {
+pub struct LastCommand {
     /// The exit status `D` reported; `None` when it reported none.
-    pub(crate) exit_code: Option<i32>,
+    pub exit_code: Option<i32>,
     /// When its `C` mark arrived, if this terminal saw it.
-    pub(crate) started_at_ms: Option<u64>,
-    pub(crate) finished_at_ms: u64,
+    pub started_at_ms: Option<u64>,
+    pub finished_at_ms: u64,
 }
 
 /// The shell command state of one terminal, from OSC 133 marks and the
 /// terminal modes the command set.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShellActivity {
+pub struct ShellActivity {
     busy_since_ms: Option<u64>,
     interactive: bool,
     /// The running command was seen with the line modes off, so turning
@@ -162,7 +162,7 @@ impl ShellActivity {
     /// Apply one mark seen at `now_ms`. Returns true when the mark starts a
     /// new prompt, which clears any OSC 9;4 progress the finished command
     /// left behind.
-    pub(crate) fn observe(&mut self, mark: ShellMark, now_ms: u64) -> bool {
+    pub fn observe(&mut self, mark: ShellMark, now_ms: u64) -> bool {
         match mark {
             ShellMark::CommandStart => {
                 self.busy_since_ms.get_or_insert(now_ms);
@@ -197,7 +197,7 @@ impl ShellActivity {
     }
 
     /// The last command the shell finished, if one did.
-    pub(crate) fn last_command(&self) -> Option<LastCommand> {
+    pub fn last_command(&self) -> Option<LastCommand> {
         self.last_command
     }
 
@@ -209,13 +209,13 @@ impl ShellActivity {
 
     /// Whether the running command still counts as non-interactive (asks
     /// the terminal only then).
-    pub(crate) fn wants_interactive_check(&self) -> bool {
+    pub fn wants_interactive_check(&self) -> bool {
         self.busy_since_ms.is_some() && !self.interactive
     }
 
     /// Applies the terminal modes seen after an output chunk while a
     /// command runs.
-    pub(crate) fn note_modes(&mut self, modes: TerminalModes) {
+    pub fn note_modes(&mut self, modes: TerminalModes) {
         if self.busy_since_ms.is_none() {
             return;
         }
@@ -227,7 +227,7 @@ impl ShellActivity {
     }
 
     /// The running command's state and start time, if one runs.
-    pub(crate) fn command(&self) -> Option<(CommandActivity, u64)> {
+    pub fn command(&self) -> Option<(CommandActivity, u64)> {
         let since = self.busy_since_ms?;
         let state =
             if self.interactive { CommandActivity::InUse } else { CommandActivity::Running };
@@ -235,33 +235,33 @@ impl ShellActivity {
     }
 
     /// When the shell drew the prompt it sits at, if it does.
-    pub(crate) fn prompt_since(&self) -> Option<u64> {
+    pub fn prompt_since(&self) -> Option<u64> {
         self.prompt_since_ms
     }
 
     /// Notes output seen at `now_ms`.
-    pub(crate) fn note_output(&mut self, now_ms: u64) {
+    pub fn note_output(&mut self, now_ms: u64) {
         self.last_output_ms = Some(now_ms);
     }
 
     /// When the terminal last printed anything, if it did.
-    pub(crate) fn last_output(&self) -> Option<u64> {
+    pub fn last_output(&self) -> Option<u64> {
         self.last_output_ms
     }
 
     /// Notes input a client wrote at `now_ms`.
-    pub(crate) fn note_input(&mut self, now_ms: u64) {
+    pub fn note_input(&mut self, now_ms: u64) {
         self.last_input_ms = Some(now_ms);
     }
 
     /// When a client last wrote input, if one did.
-    pub(crate) fn last_input(&self) -> Option<u64> {
+    pub fn last_input(&self) -> Option<u64> {
         self.last_input_ms
     }
 
     /// The state a terminal host hands to the daemon that adopts it.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) fn snapshot(&self) -> ShellActivitySnapshot {
+    pub fn snapshot(&self) -> ShellActivitySnapshot {
         ShellActivitySnapshot {
             busy_since_ms: self.busy_since_ms,
             interactive: self.interactive,
@@ -272,7 +272,7 @@ impl ShellActivity {
 
     /// Takes a terminal host's state. The facts publish as a change on the
     /// next `take_change`.
-    pub(crate) fn restore(&mut self, snapshot: ShellActivitySnapshot) {
+    pub fn restore(&mut self, snapshot: ShellActivitySnapshot) {
         self.busy_since_ms = snapshot.busy_since_ms;
         self.interactive = snapshot.busy_since_ms.is_some() && snapshot.interactive;
         self.line_modes_armed = snapshot.busy_since_ms.is_some() && snapshot.line_modes_armed;
@@ -281,7 +281,7 @@ impl ShellActivity {
 
     /// Keeps `previous`'s last output (the host's state does not carry it),
     /// so a reconnect neither drops it nor pushes it again.
-    pub(crate) fn keep_output_of(&mut self, previous: &ShellActivity) {
+    pub fn keep_output_of(&mut self, previous: &ShellActivity) {
         self.last_output_ms = previous.last_output_ms;
         self.published_output_ms = previous.published_output_ms;
         self.last_input_ms = previous.last_input_ms;
@@ -296,7 +296,7 @@ impl ShellActivity {
     /// a whole interval past the one published, since the last call (marks
     /// it taken).
     #[cfg(test)]
-    pub(crate) fn take_change(&mut self) -> bool {
+    pub fn take_change(&mut self) -> bool {
         let edge = self.take_edge_change();
         self.take_output_change() || edge
     }
@@ -304,7 +304,7 @@ impl ShellActivity {
     /// Whether the command or prompt fact changed since the last call (marks
     /// it taken): a durable edge, one terminal upsert commit. The commit
     /// carries the last output too, so that is marked with it.
-    pub(crate) fn take_edge_change(&mut self) -> bool {
+    pub fn take_edge_change(&mut self) -> bool {
         let changed = self.has_edge_change();
         if changed {
             self.published = (self.busy_since_ms, self.interactive, self.prompt_since_ms);
@@ -317,7 +317,7 @@ impl ShellActivity {
     /// Whether the last output moved a whole interval past the one published
     /// (marks it taken): a live fact, sent to the open streams and never
     /// committed.
-    pub(crate) fn take_output_change(&mut self) -> bool {
+    pub fn take_output_change(&mut self) -> bool {
         let changed = self.has_output_change();
         if changed {
             self.published_output_ms = self.last_output_ms;
@@ -327,7 +327,7 @@ impl ShellActivity {
 
     /// Whether `take_change` would report a change now; marks nothing. The
     /// output reader asks this, and the terminal publisher takes the change.
-    pub(crate) fn has_change(&self) -> bool {
+    pub fn has_change(&self) -> bool {
         self.has_edge_change() || self.has_output_change()
     }
 
@@ -347,18 +347,18 @@ impl ShellActivity {
 }
 
 /// The `activity` field of a terminal record.
-pub(crate) fn activity_json(state: CommandActivity, since_ms: u64) -> Value {
+pub fn activity_json(state: CommandActivity, since_ms: u64) -> Value {
     json!({"state": state.as_str(), "since_ms": since_ms.to_string()})
 }
 
 /// The `prompt` field of a terminal record.
-pub(crate) fn prompt_json(since_ms: u64) -> Value {
+pub fn prompt_json(since_ms: u64) -> Value {
     json!({"since_ms": since_ms.to_string()})
 }
 
 /// The `last_command` field of a terminal record: `exit_code` only when the
 /// shell reported one.
-pub(crate) fn last_command_json(last: LastCommand) -> Value {
+pub fn last_command_json(last: LastCommand) -> Value {
     let mut value = serde_json::Map::new();
     value.insert("finished_at_ms".into(), json!(last.finished_at_ms.to_string()));
     if let Some(code) = last.exit_code {
@@ -371,17 +371,17 @@ pub(crate) fn last_command_json(last: LastCommand) -> Value {
 }
 
 /// The `last_output` field of a terminal record.
-pub(crate) fn last_output_json(at_ms: u64) -> Value {
+pub fn last_output_json(at_ms: u64) -> Value {
     json!({"at_ms": at_ms.to_string()})
 }
 
 /// The `last_input` field of a terminal record.
-pub(crate) fn last_input_json(at_ms: u64) -> Value {
+pub fn last_input_json(at_ms: u64) -> Value {
     json!({"at_ms": at_ms.to_string()})
 }
 
 /// The older `busy` field of a terminal record (a `running` command only).
-pub(crate) fn busy_json(since_ms: u64) -> Value {
+pub fn busy_json(since_ms: u64) -> Value {
     json!({"since_ms": since_ms.to_string()})
 }
 

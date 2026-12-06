@@ -38,7 +38,7 @@ fn connection_limit_after_starting_has_its_own_busy_deadline() {
             reader.get_mut(),
             "{}",
             serde_json::json!({"id":1,"ok":true,"data":{
-                "app":"cmux-tui", "protocol":cmux_tui_core::server::PROTOCOL_VERSION,
+                "app":"cmux-tui", "protocol":cmux_tui_core_server::PROTOCOL_VERSION,
                 "lifecycle_ready":false,"pid":std::process::id()
             }})
         )
@@ -115,7 +115,7 @@ fn an_owner_this_call_did_not_spawn_is_not_the_one_it_started() {
                     reader.get_mut(),
                     "{}",
                     serde_json::json!({"id":1,"ok":true,"data":{
-                        "app":"cmux-tui", "protocol":cmux_tui_core::server::PROTOCOL_VERSION,
+                        "app":"cmux-tui", "protocol":cmux_tui_core_server::PROTOCOL_VERSION,
                         "lifecycle_ready":lifecycle_ready, "session":"busy-recovery", "pid":999,
                         "generation":"g1"
                     }})

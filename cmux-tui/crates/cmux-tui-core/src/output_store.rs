@@ -45,9 +45,9 @@
 mod memory_budget;
 mod parked_trim;
 mod recovery;
-pub(crate) mod segments;
-pub(crate) mod snapshot;
-pub(crate) use recovery::{RecoveryCut, RecoveryRace};
+pub mod segments;
+pub mod snapshot;
+pub use recovery::{RecoveryCut, RecoveryRace};
 mod start;
 mod tail;
 mod writer;
@@ -61,12 +61,12 @@ use crate::Mux;
 use crate::resource::TerminalPublicId;
 
 /// `cmux-next.json` key: `memory`, `snapshot` (default) or `full`.
-pub(crate) const PERSISTENCE_MODE_SETTING: &str = "terminal.persistence.mode";
+pub const PERSISTENCE_MODE_SETTING: &str = "terminal.persistence.mode";
 /// `cmux-next.json` key: disk cap per terminal in bytes (mode default when unset).
-pub(crate) const PERSISTENCE_MAX_PER_TERMINAL_SETTING: &str =
+pub const PERSISTENCE_MAX_PER_TERMINAL_SETTING: &str =
     "terminal.persistence.maxBytesPerTerminal";
 /// `cmux-next.json` key: disk cap across terminals in bytes (mode default when unset).
-pub(crate) const PERSISTENCE_MAX_TOTAL_SETTING: &str = "terminal.persistence.maxTotalBytes";
+pub const PERSISTENCE_MAX_TOTAL_SETTING: &str = "terminal.persistence.maxTotalBytes";
 /// Process override of the mode (tests, and a way out when the settings file
 /// cannot be read). Same values as the setting.
 const PERSISTENCE_MODE_ENV: &str = "CMUX_TUI_TERMINAL_PERSISTENCE";
@@ -74,12 +74,12 @@ const PERSISTENCE_MODE_ENV: &str = "CMUX_TUI_TERMINAL_PERSISTENCE";
 const SNAPSHOT_INTERVAL_ENV: &str = "CMUX_TUI_TEST_OUTPUT_SNAPSHOT_INTERVAL_MS";
 
 /// The longest a changed terminal waits before its snapshot is written.
-pub(crate) const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
+pub const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
 /// Full mode: how long new output waits before it goes to a segment file.
-pub(crate) const FULL_FLUSH_INTERVAL: Duration = Duration::from_secs(3);
+pub const FULL_FLUSH_INTERVAL: Duration = Duration::from_secs(3);
 /// Snapshot mode: how long new output waits before it goes to the tail
 /// file. The most output a kill of the daemon and its hosts loses.
-pub(crate) const TAIL_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
+pub const TAIL_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 /// Snapshot mode: the tail files written since their last sync are synced
 /// together, this long after the first such write (`snapshot.rs`
 /// `sync_due_tails`). The most output an OS crash or a power loss adds to
@@ -89,7 +89,7 @@ pub(crate) const TAIL_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 /// system calls of the writer thread, and on scratch files 1.7 MiB/min of
 /// physical writes for 0.19 MiB/min of output, against 0.2 MiB/min at 30 s
 /// (`output_store/tail_sync_tests.rs`).
-pub(crate) const TAIL_SYNC_INTERVAL: Duration = Duration::from_secs(30);
+pub const TAIL_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 /// Snapshot mode: tail bytes past which a snapshot is written (the
 /// compaction), so a restore replays about this much over it; at most once
 /// per [`TAIL_COMPACT_SPACING`], so a flood captures its screen under the
@@ -117,26 +117,26 @@ const STORE_RETRY_MIN: Duration = Duration::from_secs(1);
 const STORE_RETRY_MAX: Duration = Duration::from_secs(30);
 /// Snapshot mode's replay line target; `MAX_SNAPSHOT_REPLAY_BYTES`
 /// bounds it, so long-line terminals keep fewer rows.
-pub(crate) const SNAPSHOT_HISTORY_LINES: usize = 100_000;
+pub const SNAPSHOT_HISTORY_LINES: usize = 100_000;
 /// Snapshot mode: total disk across terminals; the oldest terminals go first.
-pub(crate) const SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
+pub const SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 /// Full mode: segment bytes per terminal; the oldest segments go first.
-pub(crate) const FULL_DEFAULT_MAX_PER_TERMINAL_BYTES: u64 = 100 * 1024 * 1024;
+pub const FULL_DEFAULT_MAX_PER_TERMINAL_BYTES: u64 = 100 * 1024 * 1024;
 /// Full mode: segment bytes across terminals; the oldest segments go first.
-pub(crate) const FULL_DEFAULT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const FULL_DEFAULT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Smallest cap a setting may ask for (smaller values are raised to it).
 const MIN_CAP_BYTES: u64 = 1024 * 1024;
 /// Full mode: unflushed bytes per terminal that wake the writer at once,
 /// so a flood doesn't wait the flush interval in RAM.
 const FULL_PENDING_WAKE_BYTES: usize = 8 * 1024 * 1024;
 /// Raw output bytes each terminal keeps in memory for `terminal.output_read`.
-pub(crate) const OUTPUT_TAIL_BYTES: usize = 64 * 1024;
+pub const OUTPUT_TAIL_BYTES: usize = 64 * 1024;
 /// Directory beside the registry that holds the store's files.
-pub(crate) const STORE_DIRECTORY: &str = "terminal-output";
+pub const STORE_DIRECTORY: &str = "terminal-output";
 
 /// What the store keeps on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PersistenceMode {
+pub enum PersistenceMode {
     Memory,
     Snapshot,
     Full,
@@ -152,7 +152,7 @@ impl PersistenceMode {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Memory => "memory",
             Self::Snapshot => "snapshot",
@@ -163,23 +163,23 @@ impl PersistenceMode {
 
 /// The effective persistence settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PersistencePolicy {
-    pub(crate) mode: PersistenceMode,
+pub struct PersistencePolicy {
+    pub mode: PersistenceMode,
     /// Full mode: segment bytes per terminal. Snapshot mode: max
     /// uncompressed replay per snapshot.
-    pub(crate) max_bytes_per_terminal: u64,
-    pub(crate) max_total_bytes: u64,
+    pub max_bytes_per_terminal: u64,
+    pub max_total_bytes: u64,
     /// Total scrollback RAM
     /// (`terminal.scrollback.maxTotalMemoryBytes`).
-    pub(crate) memory_total_bytes: u64,
+    pub memory_total_bytes: u64,
     /// Parked snapshots' disk budget (`terminal.persistence.parkedMaxTotalBytes`, `parked_trim.rs`).
-    pub(crate) parked_max_total_bytes: u64,
+    pub parked_max_total_bytes: u64,
     /// No parked trim rewrites below this free disk (`terminal.persistence.minFreeDiskBytes`).
-    pub(crate) min_free_disk_bytes: u64,
+    pub min_free_disk_bytes: u64,
 }
 
 impl PersistencePolicy {
-    pub(crate) fn resolve(
+    pub fn resolve(
         mode: Option<&str>,
         per_terminal: Option<u64>,
         total: Option<u64>,
@@ -219,7 +219,7 @@ impl PersistencePolicy {
     }
 
     /// The policy from the environment override, else the settings owner.
-    pub(crate) fn current(mux: &Arc<Mux>) -> Self {
+    pub fn current(mux: &Arc<Mux>) -> Self {
         let env_mode = std::env::var(PERSISTENCE_MODE_ENV).ok();
         let (mode, per_terminal, total, memory, parked) = mux.with_settings(|state| {
             let value = |key: &str| {
@@ -530,10 +530,10 @@ impl LogState {
 
 /// Reader's weak log handle ([`OutputStore::append_cached`]).
 #[derive(Default)]
-pub(crate) struct OutputLogCache(Mutex<std::sync::Weak<TerminalLog>>);
+pub struct OutputLogCache(Mutex<std::sync::Weak<TerminalLog>>);
 
 /// One terminal's output log.
-pub(crate) struct TerminalLog {
+pub struct TerminalLog {
     terminal_id: TerminalPublicId,
     state: Mutex<LogState>,
 }
@@ -541,11 +541,11 @@ pub(crate) struct TerminalLog {
 /// O(1) history size under the parser lock: the scrollback budget's
 /// growth signal (`memory_budget.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HistoryRows {
+pub struct HistoryRows {
     /// Rows in the primary screen's scrollback.
-    pub(crate) rows: u64,
+    pub rows: u64,
     /// Rows on the screen (the smallest re-measure step).
-    pub(crate) screen_rows: u64,
+    pub screen_rows: u64,
 }
 
 impl HistoryRows {
@@ -556,7 +556,7 @@ impl HistoryRows {
 
     /// `None` on the alternate screen: not primary history (and full-screen
     /// programs don't grow it), so no measurement.
-    pub(crate) fn of(terminal: &ghostty_vt::Terminal) -> Option<Self> {
+    pub fn of(terminal: &ghostty_vt::Terminal) -> Option<Self> {
         (terminal.active_screen() != ghostty_vt::Screen::Alternate).then(|| Self {
             rows: u64::try_from(terminal.scrollback_rows()).unwrap_or(u64::MAX),
             screen_rows: u64::from(terminal.rows()),
@@ -572,16 +572,16 @@ impl HistoryRows {
 
 /// A window of retained output after a cursor.
 #[derive(Debug)]
-pub(crate) struct OutputWindow {
-    pub(crate) start_offset: u64,
-    pub(crate) next_offset: u64,
-    pub(crate) bytes: Vec<u8>,
+pub struct OutputWindow {
+    pub start_offset: u64,
+    pub next_offset: u64,
+    pub bytes: Vec<u8>,
     /// Bytes after `next_offset` exist (the byte budget cut the window).
-    pub(crate) truncated: bool,
+    pub truncated: bool,
 }
 
 /// The store. One per Mux.
-pub(crate) struct OutputStore {
+pub struct OutputStore {
     /// `None` for an in-memory session (no registry directory).
     directory: Option<PathBuf>,
     logs: Mutex<HashMap<TerminalPublicId, Arc<TerminalLog>>>,
@@ -630,7 +630,7 @@ pub(crate) struct OutputStore {
 }
 
 impl OutputStore {
-    pub(crate) fn new(registry_directory: Option<&Path>) -> Self {
+    pub fn new(registry_directory: Option<&Path>) -> Self {
         let snapshot_interval = std::env::var(SNAPSHOT_INTERVAL_ENV)
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -661,7 +661,7 @@ impl OutputStore {
         }
     }
 
-    pub(crate) fn directory(&self) -> Option<&Path> {
+    pub fn directory(&self) -> Option<&Path> {
         self.directory.as_deref()
     }
 
@@ -701,7 +701,7 @@ impl OutputStore {
     /// step asks the writer to measure (`memory_budget.rs`), never walking
     /// pages here.
     #[cfg(test)]
-    pub(crate) fn append(
+    pub fn append(
         &self,
         terminal_id: &TerminalPublicId,
         generation: &Arc<str>,
@@ -719,7 +719,7 @@ impl OutputStore {
     /// [`OutputStore::append`] via `cache`'s weak log handle: no lock shared
     /// across readers. Forgotten logs are re-looked-up, so the cache never
     /// keeps or writes a dropped log.
-    pub(crate) fn append_cached(
+    pub fn append_cached(
         &self,
         cache: &OutputLogCache,
         terminal_id: &TerminalPublicId,
@@ -853,7 +853,7 @@ impl OutputStore {
     }
 
     /// The terminal's current generation and the offset after its last byte.
-    pub(crate) fn stream_end(&self, terminal_id: &TerminalPublicId) -> Option<(Arc<str>, u64)> {
+    pub fn stream_end(&self, terminal_id: &TerminalPublicId) -> Option<(Arc<str>, u64)> {
         let log =
             self.logs.lock().unwrap_or_else(PoisonError::into_inner).get(terminal_id)?.clone();
         let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -862,7 +862,7 @@ impl OutputStore {
 
     /// Stream cursor, including a persisted snapshot/tail with no log yet
     /// (first read after adoption).
-    pub(crate) fn stream_cursor(&self, terminal_id: &TerminalPublicId) -> Option<(Arc<str>, u64)> {
+    pub fn stream_cursor(&self, terminal_id: &TerminalPublicId) -> Option<(Arc<str>, u64)> {
         if let Some(log) =
             self.logs.lock().unwrap_or_else(PoisonError::into_inner).get(terminal_id).cloned()
         {
@@ -878,7 +878,7 @@ impl OutputStore {
 
     /// Output at or after `after`, ≤ `max_bytes` (≥1 if any). Too-old cursors
     /// start at the oldest kept byte. Full mode reads segments unlocked.
-    pub(crate) fn read_after(
+    pub fn read_after(
         &self,
         terminal_id: &TerminalPublicId,
         after: u64,
@@ -939,7 +939,7 @@ impl OutputStore {
     /// Terminal replaced from the host snapshot (reconnect): untapped bytes
     /// missed [`Self::append`]. Next read projects from offset zero; any
     /// mode; creates a log for a re-adopted terminal.
-    pub(crate) fn stream_gap(&self, terminal_id: &TerminalPublicId, generation: &Arc<str>) {
+    pub fn stream_gap(&self, terminal_id: &TerminalPublicId, generation: &Arc<str>) {
         // Creating the log consumes the persisted cursor, so an idle
         // re-adopted screen stays recoverable before any append.
         let log = self.log(terminal_id, generation);
@@ -969,7 +969,7 @@ impl OutputStore {
     /// Resize: snapshot mode asks for a pass to snapshot the new size once
     /// settled (or schedule retry), else a quiet program keeps the old-size
     /// screen stored. Memory only.
-    pub(crate) fn resized(&self, terminal_id: &TerminalPublicId) {
+    pub fn resized(&self, terminal_id: &TerminalPublicId) {
         if !self.tail_enabled() {
             return;
         }
@@ -982,7 +982,7 @@ impl OutputStore {
     }
 
     /// History cleared: drop stored output and snapshot at once.
-    pub(crate) fn history_cleared(&self, terminal_id: &TerminalPublicId) {
+    pub fn history_cleared(&self, terminal_id: &TerminalPublicId) {
         // An in-flight pass finishes first so it can't write old content back.
         let _pass = self.lock_pass();
         let Some(log) =
@@ -1018,13 +1018,13 @@ impl OutputStore {
 
     /// A parked mirror (surface/mirror_park.rs) rebuilds at configured
     /// scrollback: re-measure its budget.
-    pub(crate) fn forget_scrollback_budget(&self, terminal_id: &TerminalPublicId) {
+    pub fn forget_scrollback_budget(&self, terminal_id: &TerminalPublicId) {
         self.memory_budget.forget(terminal_id);
     }
 
     /// Drop a departed runtime's memory. Files stay while it's in the
     /// session (respawn after host loss); next pass removes the rest.
-    pub(crate) fn forget(&self, terminal_id: &TerminalPublicId) {
+    pub fn forget(&self, terminal_id: &TerminalPublicId) {
         self.memory_budget.forget(terminal_id);
         self.public.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
         // Incognito files (if marked after a write) go now. Stays marked: its
@@ -1048,7 +1048,7 @@ impl OutputStore {
     /// Respawn screen after host loss: full mode rebuilds from stored bytes,
     /// else snapshot plus tail, keeping up to `scrollback`. `None` in memory
     /// mode (never writes; files removed at start) or if nothing written.
-    pub(crate) fn previous_screen(
+    pub fn previous_screen(
         &self,
         terminal_id: &TerminalPublicId,
         scrollback: usize,
@@ -1093,7 +1093,7 @@ impl OutputStore {
     /// Tests: persist like a snapshot-mode pass at default policy: snapshot
     /// at `snapshot_end`, then `tail` in the tail file.
     #[cfg(test)]
-    pub(crate) fn persist_for_test(
+    pub fn persist_for_test(
         &self,
         terminal_id: &TerminalPublicId,
         generation: &str,
@@ -1126,7 +1126,7 @@ impl OutputStore {
     }
 
     /// Quit, on caller's thread: stop the writer, make all bytes durable.
-    pub(crate) fn shutdown(&self, mux: &Mux) {
+    pub fn shutdown(&self, mux: &Mux) {
         if self.directory.is_none() {
             return;
         }
@@ -1146,7 +1146,7 @@ impl OutputStore {
     /// Store all output now (checkpoint, quit) for reboot respawn. Visits
     /// only terminals with non-durable bytes, so a quit with hundreds costs
     /// only printers' work while no daemon answers (quit_pass_tests.rs).
-    pub(crate) fn write_now(&self, mux: &Mux) {
+    pub fn write_now(&self, mux: &Mux) {
         if self.directory.is_none() {
             return;
         }
@@ -1304,7 +1304,7 @@ impl OutputStore {
     }
 
     /// Incognito terminal: memory only; deletes its files now.
-    pub(crate) fn mark_private(&self, terminal_id: &TerminalPublicId) {
+    pub fn mark_private(&self, terminal_id: &TerminalPublicId) {
         self.public.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
         if self.private.lock().unwrap_or_else(PoisonError::into_inner).insert(terminal_id.clone()) {
             self.remove_files(terminal_id);
@@ -1312,7 +1312,7 @@ impl OutputStore {
     }
 
     /// Known normal before its registry row exists; a private mark wins.
-    pub(crate) fn mark_public(&self, terminal_id: &TerminalPublicId) {
+    pub fn mark_public(&self, terminal_id: &TerminalPublicId) {
         if !self.private.lock().unwrap_or_else(PoisonError::into_inner).contains(terminal_id) {
             self.public.lock().unwrap_or_else(PoisonError::into_inner).insert(terminal_id.clone());
         }
@@ -1330,12 +1330,12 @@ impl OutputStore {
 
     /// Marked private or incognito; unknown counts as private (fail closed).
     /// Takes the registry lock; see [`Self::is_private_in`].
-    pub(crate) fn is_private(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> bool {
+    pub fn is_private(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> bool {
         self.privacy(mux, terminal_id).unwrap_or(true)
     }
 
     /// [`Self::is_private`] for a caller that holds the workspace registry.
-    pub(crate) fn is_private_in(
+    pub fn is_private_in(
         &self,
         registry: &crate::workspace_registry::WorkspaceRegistry,
         terminal_id: &TerminalPublicId,
@@ -1401,7 +1401,7 @@ impl OutputStore {
     }
 
     /// Not memory mode and not incognito: exit replays, snapshots may persist.
-    pub(crate) fn keeps_screen(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> bool {
+    pub fn keeps_screen(&self, mux: &Mux, terminal_id: &TerminalPublicId) -> bool {
         !self.memory_only() && !self.is_private(mux, terminal_id)
     }
 
@@ -1440,7 +1440,7 @@ impl OutputStore {
     }
 
     /// `memory` mode: no screen reaches disk, even exit replays or archives.
-    pub(crate) fn memory_only(&self) -> bool {
+    pub fn memory_only(&self) -> bool {
         self.directory.is_none()
             || self.cached_policy().is_some_and(|policy| policy.mode == PersistenceMode::Memory)
     }
@@ -1449,7 +1449,7 @@ impl OutputStore {
 #[cfg(test)]
 thread_local! {
     /// Test seam: runs between [`OutputStore::previous_screen`]'s reads.
-    pub(crate) static BETWEEN_SCREEN_READS_FOR_TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    pub static BETWEEN_SCREEN_READS_FOR_TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
 }
 

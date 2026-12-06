@@ -32,7 +32,7 @@ pub fn on_device_setup(runner: DeviceSetupRunner) {
     let _ = RUNNER.set(runner);
 }
 
-pub(crate) fn run(
+pub fn run(
     request: &DeviceSetupRequest,
     step: &mut dyn FnMut(Value),
 ) -> Result<Value, String> {
@@ -53,4 +53,4 @@ pub fn advertised() -> Vec<&'static str> {
 
 #[cfg(test)]
 #[path = "device_setup_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

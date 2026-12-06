@@ -52,7 +52,7 @@ const EXIT_RESET: &[u8] = b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l
 /// the saved cursor even on the main screen, so sent there it moved the
 /// cursor back over the dead child's last lines, and the restore banner and
 /// the respawned shell's prompt overwrote them.
-pub(crate) fn exit_reset(term: &Terminal) -> Vec<u8> {
+pub fn exit_reset(term: &Terminal) -> Vec<u8> {
     let mut reset = EXIT_RESET.to_vec();
     if matches!(term.active_screen(), Screen::Alternate) {
         reset.extend_from_slice(ALT_SCREEN_RESET);
@@ -62,7 +62,7 @@ pub(crate) fn exit_reset(term: &Terminal) -> Vec<u8> {
 
 /// Where the shell is between its marks, carried across output chunks.
 #[derive(Debug, Default)]
-pub(crate) struct ShellMarks {
+pub struct ShellMarks {
     /// A command started (133;C) and has not finished (133;D).
     running: bool,
     /// The title the stream set, for the title ops libghostty-vt skips
@@ -79,13 +79,13 @@ impl ShellMarks {
     /// For a parser that joins a stream midway (a hosted mirror after a
     /// daemon restart or a resync): a command may be running, so nothing is
     /// reset until the shell says one finished (133;D).
-    pub(crate) fn joined_midway() -> Self {
+    pub fn joined_midway() -> Self {
         Self { running: true, ..Self::default() }
     }
 
     /// The title tracker, for a caller that rewrites the titles in its own
     /// scan of the output ([`write_rewritten_output`]).
-    pub(crate) fn titles_mut(&mut self) -> &mut crate::terminal_title::TitleTracker {
+    pub fn titles_mut(&mut self) -> &mut crate::terminal_title::TitleTracker {
         &mut self.titles
     }
 }
@@ -95,7 +95,7 @@ impl ShellMarks {
 /// terminal parsed, resets included, for mirrors and attach taps. The output
 /// paths call [`write_rewritten_output`] after their one shared scan.
 #[cfg(test)]
-pub(crate) fn write_output<'a>(
+pub fn write_output<'a>(
     term: &mut Terminal,
     data: &'a [u8],
     marks: &mut ShellMarks,
@@ -109,7 +109,7 @@ pub(crate) fn write_output<'a>(
 /// [`write_output`] for `data` whose titles the caller already rewrote with
 /// [`ShellMarks::titles_mut`] (the host parser's one shared output scan,
 /// `TerminalMetadata::observe_output_rewriting_titles`).
-pub(crate) fn write_rewritten_output<'a>(
+pub fn write_rewritten_output<'a>(
     term: &mut Terminal,
     data: Cow<'a, [u8]>,
     marks: &mut ShellMarks,
@@ -126,7 +126,7 @@ pub(crate) fn write_rewritten_output<'a>(
 /// next chunk completes it. A mirror forwards to its viewers this way so
 /// they parse the chunk while it does, not after (goal terminal-throughput,
 /// G3), and see the same bytes as when it broadcast the returned stream.
-pub(crate) fn write_rewritten_output_forwarding<'a, F: FnMut(&[u8])>(
+pub fn write_rewritten_output_forwarding<'a, F: FnMut(&[u8])>(
     term: &mut Terminal,
     data: Cow<'a, [u8]>,
     marks: &mut ShellMarks,

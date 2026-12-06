@@ -17,7 +17,7 @@ impl Surface {
 
     /// Hosted PTYs acknowledge a resize with an authoritative replay/color
     /// pair. The mux must wait for that pair before publishing the new grid.
-    pub(crate) fn resize_reports_asynchronously(&self) -> bool {
+    pub fn resize_reports_asynchronously(&self) -> bool {
         match self {
             Surface::Pty(pty) => {
                 #[cfg(any(unix, windows))]
@@ -57,7 +57,7 @@ impl Surface {
         }
     }
 
-    pub(crate) fn resize_reporting_completion(
+    pub fn resize_reporting_completion(
         &self,
         cols: u16,
         rows: u16,
@@ -105,7 +105,7 @@ impl Surface {
     /// that sized the grid waits here so its replay is built at the new grid
     /// instead of being followed by a second, `resized` replay. Returns
     /// whether the mirror is settled (always for a local or idle PTY).
-    pub(crate) fn settle_hosted_viewer_size(&self, deadline: Instant) -> bool {
+    pub fn settle_hosted_viewer_size(&self, deadline: Instant) -> bool {
         let Surface::Pty(pty) = self else { return true };
         #[cfg(any(unix, windows))]
         {
@@ -146,7 +146,7 @@ impl Surface {
         }
     }
 
-    pub(crate) fn pending_resize_completion(
+    pub fn pending_resize_completion(
         &self,
         cols: u16,
         rows: u16,
@@ -185,7 +185,7 @@ impl Surface {
         }
     }
 
-    pub(crate) fn set_cell_pixel_size_reporting_until(
+    pub fn set_cell_pixel_size_reporting_until(
         &self,
         width_px: u16,
         height_px: u16,
@@ -225,7 +225,7 @@ impl Surface {
     /// The grid size this daemon last asked for. For a hosted terminal this
     /// is the viewer size sent to the host, which can be ahead of the mirror
     /// in [`Self::size`] until the host publishes `Resized`.
-    pub(crate) fn requested_size(&self) -> (u16, u16) {
+    pub fn requested_size(&self) -> (u16, u16) {
         #[cfg(any(unix, windows))]
         if let Surface::Pty(pty) = self
             && let PtyRuntime::Hosted(host) = &*pty.runtime.lock().unwrap()
@@ -236,7 +236,7 @@ impl Surface {
         self.size()
     }
 
-    pub(crate) fn cell_pixel_size(&self) -> (u16, u16) {
+    pub fn cell_pixel_size(&self) -> (u16, u16) {
         match self {
             Surface::Pty(pty) => {
                 let geometry =
@@ -248,7 +248,7 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn fail_next_test_master_resize(&self) {
+    pub fn fail_next_test_master_resize(&self) {
         self.as_pty()
             .and_then(|pty| pty.test_master_control.as_ref())
             .expect("test PTY surface")
@@ -257,7 +257,7 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_master_size(&self) -> PtySize {
+    pub fn test_master_size(&self) -> PtySize {
         let runtime = self.as_pty().expect("test PTY surface").runtime.lock().unwrap();
         let PtyRuntime::Local { master, .. } = &*runtime else {
             panic!("test PTY surface uses a local runtime");
@@ -266,7 +266,7 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_cell_pixel_size(&self) -> (u16, u16) {
+    pub fn test_cell_pixel_size(&self) -> (u16, u16) {
         let geometry = *self.as_pty().expect("test PTY surface").geometry.lock().unwrap();
         (geometry.cell_width, geometry.cell_height)
     }
@@ -274,7 +274,7 @@ impl Surface {
     /// Stop the daemon's durable hosted-terminal mirror from constraining the
     /// host grid when the mux has no size-participating viewer for this
     /// surface. A later viewer report re-registers through `resize`.
-    pub(crate) fn release_viewer_size(&self) -> anyhow::Result<bool> {
+    pub fn release_viewer_size(&self) -> anyhow::Result<bool> {
         let Surface::Pty(pty) = self else { return Ok(false) };
         #[cfg(any(unix, windows))]
         {

@@ -17,11 +17,11 @@ use crate::terminal_end::TerminalEnd;
 use crate::terminal_host_protocol::{TerminalExit, TerminalExitOutcome};
 
 /// Sends one line to the app's server.
-pub(crate) type SendLine = Arc<dyn Fn(Value) + Send + Sync>;
+pub type SendLine = Arc<dyn Fn(Value) + Send + Sync>;
 
 /// One terminal's channel as the runtime sees it.
 #[derive(Clone)]
-pub(crate) struct BackendSide {
+pub struct BackendSide {
     pub channels: Arc<ChannelTable<TerminalMeta>>,
     pub terminal: String,
     pub send: SendLine,
@@ -40,13 +40,13 @@ impl BackendSide {
 }
 
 /// The master side: resize goes to the app as a host event.
-pub(crate) struct BackendMaster {
+pub struct BackendMaster {
     side: BackendSide,
     size: Mutex<PtySize>,
 }
 
 impl BackendMaster {
-    pub(crate) fn new(side: BackendSide, size: PtySize) -> Self {
+    pub fn new(side: BackendSide, size: PtySize) -> Self {
         Self { side, size: Mutex::new(size) }
     }
 }
@@ -137,7 +137,7 @@ impl Write for BackendWriter {
 
 /// Kill: the host ends the terminal now and asks the app to close it.
 #[derive(Debug, Clone)]
-pub(crate) struct BackendKiller(pub BackendSide);
+pub struct BackendKiller(pub BackendSide);
 
 impl ChildKiller for BackendKiller {
     fn kill(&mut self) -> io::Result<()> {
@@ -156,7 +156,7 @@ impl ChildKiller for BackendKiller {
 /// Blocks until the terminal ended; maps the interface end to the session
 /// host's terminal end (an exit status ends the process; a lost link is a
 /// host loss).
-pub(crate) fn wait_end(side: &BackendSide) -> TerminalEnd {
+pub fn wait_end(side: &BackendSide) -> TerminalEnd {
     match side.channels.wait_end(&side.terminal) {
         End::Exit(exit) => {
             let outcome = match (exit.code, exit.signal.as_deref().and_then(signal_number)) {

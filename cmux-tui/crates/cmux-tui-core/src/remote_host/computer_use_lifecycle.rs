@@ -45,7 +45,7 @@ impl RemoteHostSupervisor {
     /// worker of a host that already runs, on a thread of its own: the
     /// reaper's, for a session whose owner is gone (computer_use_reaper.rs).
     /// Never starts cmux Remote.
-    pub(crate) fn tell_computer_use(&self, method: &'static str, session: String) {
+    pub fn tell_computer_use(&self, method: &'static str, session: String) {
         let inner = Arc::clone(&self.inner);
         let _ = std::thread::Builder::new().name("cu-reap".into()).spawn(move || {
             let Some(endpoint) = running_endpoint(&inner) else { return };
@@ -78,7 +78,7 @@ fn ready(answer: &Value) -> Option<(String, String)> {
 }
 
 /// The cmux surface an agent's Computer Use session key names.
-pub(crate) fn surface_of(session: &str) -> Value {
+pub fn surface_of(session: &str) -> Value {
     match session.strip_prefix("terminal:").and_then(|rest| rest.rsplit_once(':')) {
         Some((terminal, _pid)) if !terminal.is_empty() => json!({"terminal": terminal}),
         _ => json!({"chat": session}),
@@ -89,7 +89,7 @@ impl Mux {
     /// An agent's turn ended: `session` (or, with `prefix`, every session
     /// whose key starts with it) is no longer using Computer Use. Returns at
     /// once; the worker is told on a thread of its own.
-    pub(crate) fn computer_use_turn_ended(&self, session: String, prefix: bool) {
+    pub fn computer_use_turn_ended(&self, session: String, prefix: bool) {
         if session.is_empty() {
             return;
         }
@@ -127,7 +127,7 @@ impl Mux {
 
     /// Opens the daemon's `preview/watch` connection to the worker unless
     /// one is open. Returns at once.
-    pub(crate) fn ensure_computer_use_preview(self: &Arc<Self>) {
+    pub fn ensure_computer_use_preview(self: &Arc<Self>) {
         let inner = Arc::clone(&self.remote_host.inner);
         if inner.preview_watching.swap(true, Ordering::SeqCst) {
             return;
@@ -197,7 +197,7 @@ impl RemoteHostSupervisor {
     /// moved, resized, hid or showed a session's preview card
     /// (computer_use_preview_place.rs). Returns the card's event to send now,
     /// when the session has a card.
-    pub(crate) fn preview_place(&self, params: &Value) -> Result<Option<Value>, String> {
+    pub fn preview_place(&self, params: &Value) -> Result<Option<Value>, String> {
         let session = params.get("session").and_then(Value::as_str).unwrap_or_default();
         let line = super::lock(&self.inner.preview_places).update(session, params)?;
         Ok(line.map(relayed))

@@ -19,11 +19,11 @@ use super::{JournalIngressReceivers, QueuedJournalEvent};
 /// A lock or commit deadline that expired while another writer held the
 /// workspace registry. Callers downcast to tell it from a store error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct JournalContention(pub(crate) &'static str);
+pub struct JournalContention(pub &'static str);
 
 impl JournalContention {
-    pub(crate) const MUTEX_DEADLINE: Self = Self("mutex deadline expired");
-    pub(crate) const COMMIT_DEADLINE: Self = Self("session journal commit deadline expired");
+    pub const MUTEX_DEADLINE: Self = Self("mutex deadline expired");
+    pub const COMMIT_DEADLINE: Self = Self("session journal commit deadline expired");
 }
 
 impl std::fmt::Display for JournalContention {

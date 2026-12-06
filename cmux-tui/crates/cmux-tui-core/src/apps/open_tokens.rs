@@ -29,7 +29,7 @@ pub(super) struct OpenToken {
 
 /// What a consumed open token was minted for, so the caller can check the op.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OpenTokenUse {
+pub struct OpenTokenUse {
     pub op: String,
     pub idempotency_key: Option<String>,
 }
@@ -71,12 +71,12 @@ impl Supervisor {
     /// run; any lookup consumes it, so a wrong app's attempt burns it too.
     /// Answers what the token was minted for, so the caller can check the op.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn consume_open_token(&self, token: &str, app: &str) -> Option<OpenTokenUse> {
+    pub fn consume_open_token(&self, token: &str, app: &str) -> Option<OpenTokenUse> {
         self.consume_open_token_at(token, app, Instant::now())
     }
 
     /// [`Self::consume_open_token`] at `now` (tests of callers inject the clock).
-    pub(crate) fn consume_open_token_at(
+    pub fn consume_open_token_at(
         &self,
         token: &str,
         app: &str,

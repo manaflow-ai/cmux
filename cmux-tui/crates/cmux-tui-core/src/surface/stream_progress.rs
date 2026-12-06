@@ -4,11 +4,11 @@
 
 use super::*;
 
-pub(crate) struct TerminalStreamProgress {
+pub struct TerminalStreamProgress {
     next_resource_waiter_id: AtomicU64,
     state: Mutex<TerminalStreamProgressState>,
     changed: Condvar,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     test_before_notify: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -17,7 +17,7 @@ struct TerminalStreamProgressState {
     revision: u64,
     waiters: usize,
     resource_waiters: HashMap<u64, Weak<ResourceWaitWake>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_subscriptions: u64,
     clear_history_wait: Option<ClearHistoryWaitState>,
 }
@@ -31,7 +31,7 @@ struct ClearHistoryWaitState {
     waiters: usize,
 }
 
-pub(crate) struct ClearHistoryWaitLease<'a> {
+pub struct ClearHistoryWaitLease<'a> {
     progress: &'a TerminalStreamProgress,
     deadline: Instant,
     timed_out: bool,
@@ -40,18 +40,18 @@ pub(crate) struct ClearHistoryWaitLease<'a> {
 /// One-shot terminal-stream wakeup. Registering before reading the viewport
 /// closes the read/wait race, while cancellation and writer shutdown can wake
 /// the same blocking primitive without a polling deadline.
-pub(crate) struct TerminalStreamSubscription<'a> {
+pub struct TerminalStreamSubscription<'a> {
     progress: &'a TerminalStreamProgress,
     waiter_id: u64,
     wake: Arc<ResourceWaitWake>,
 }
 
 impl ClearHistoryWaitLease<'_> {
-    pub(crate) fn deadline(&self) -> Instant {
+    pub fn deadline(&self) -> Instant {
         self.deadline
     }
 
-    pub(crate) fn mark_timed_out(&mut self) {
+    pub fn mark_timed_out(&mut self) {
         self.timed_out = true;
     }
 }
@@ -68,19 +68,19 @@ impl Default for TerminalStreamProgress {
             next_resource_waiter_id: AtomicU64::new(1),
             state: Mutex::new(TerminalStreamProgressState::default()),
             changed: Condvar::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_before_notify: Mutex::new(None),
         }
     }
 }
 
 impl TerminalStreamProgress {
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.state.lock().unwrap().revision
     }
 
-    pub(crate) fn notify(&self) {
-        #[cfg(test)]
+    pub fn notify(&self) {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.test_before_notify.lock().unwrap().clone() {
             hook();
         }
@@ -99,7 +99,8 @@ impl TerminalStreamProgress {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     pub(super) fn set_before_notify_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
         *self.test_before_notify.lock().unwrap() = hook;
     }
@@ -108,19 +109,19 @@ impl TerminalStreamProgress {
         self.notify();
     }
 
-    pub(crate) fn subscribe(&self) -> TerminalStreamSubscription<'_> {
+    pub fn subscribe(&self) -> TerminalStreamSubscription<'_> {
         let waiter_id = self.next_resource_waiter_id.fetch_add(1, Ordering::Relaxed);
         let wake = Arc::new(ResourceWaitWake::default());
         let mut state = self.state.lock().unwrap();
         state.resource_waiters.insert(waiter_id, Arc::downgrade(&wake));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             state.resource_subscriptions = state.resource_subscriptions.wrapping_add(1);
         }
         TerminalStreamSubscription { progress: self, waiter_id, wake }
     }
 
-    pub(crate) fn begin_clear_history_wait(&self, timeout: Duration) -> ClearHistoryWaitLease<'_> {
+    pub fn begin_clear_history_wait(&self, timeout: Duration) -> ClearHistoryWaitLease<'_> {
         let mut state = self.state.lock().unwrap();
         let revision = state.revision;
         let wait = state.clear_history_wait.get_or_insert_with(|| ClearHistoryWaitState {
@@ -148,7 +149,7 @@ impl TerminalStreamProgress {
         }
     }
 
-    pub(crate) fn wait_for_change(&self, observed: u64, deadline: Instant) -> Option<u64> {
+    pub fn wait_for_change(&self, observed: u64, deadline: Instant) -> Option<u64> {
         self.wait_for_change_until(observed, Some(deadline))
     }
 
@@ -194,24 +195,24 @@ impl TerminalStreamProgress {
             .is_empty()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn waiter_count(&self) -> usize {
         let state = self.state.lock().unwrap();
         state.waiters + state.resource_waiters.len()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn resource_subscription_count(&self) -> u64 {
         self.state.lock().unwrap().resource_subscriptions
     }
 }
 
 impl TerminalStreamSubscription<'_> {
-    pub(crate) fn wake(&self) -> Arc<ResourceWaitWake> {
+    pub fn wake(&self) -> Arc<ResourceWaitWake> {
         self.wake.clone()
     }
 
-    pub(crate) fn wait_until(&self, deadline: Option<Instant>) -> bool {
+    pub fn wait_until(&self, deadline: Option<Instant>) -> bool {
         self.wake.wait_until(deadline)
     }
 }

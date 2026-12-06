@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 /// Entries one workspace may hold.
 /// Measured: the bytes of one change; every set sends the workspace's whole status as one
 /// state upsert, at most 64 × (64-byte key + 512-byte text + icon and color) ≈ 40 KB.
-pub(crate) const MAX_STATUS_ENTRIES: usize = 64;
+pub const MAX_STATUS_ENTRIES: usize = 64;
 /// Log lines one workspace keeps; older lines are dropped on append.
-pub(crate) const MAX_LOG_LINES: i64 = 200;
-pub(crate) const MAX_STATUS_TEXT_BYTES: usize = 512;
-pub(crate) const MAX_LOG_TEXT_BYTES: usize = 4096;
+pub const MAX_LOG_LINES: i64 = 200;
+pub const MAX_STATUS_TEXT_BYTES: usize = 512;
+pub const MAX_LOG_TEXT_BYTES: usize = 4096;
 
-pub(crate) const LOG_LEVELS: [&str; 5] = ["info", "progress", "success", "warning", "error"];
+pub const LOG_LEVELS: [&str; 5] = ["info", "progress", "success", "warning", "error"];
 
 fn bad_request(message: impl Into<String>) -> anyhow::Error {
     anyhow::anyhow!("bad request: {}", message.into())
@@ -47,7 +47,7 @@ fn validate_status_key(key: &str) -> anyhow::Result<()> {
 }
 
 /// Set or replace one status entry. A new key goes last.
-pub(crate) fn set_status(
+pub fn set_status(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     key: &str,
@@ -104,7 +104,7 @@ pub(crate) fn set_status(
 }
 
 /// Remove one entry, or every entry when `key` is `None`.
-pub(crate) fn clear_status(
+pub fn clear_status(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     key: Option<&str>,
@@ -129,7 +129,7 @@ pub(crate) fn clear_status(
 }
 
 /// Set progress: `value` in `0..=1`, or `None` for indeterminate.
-pub(crate) fn set_progress(
+pub fn set_progress(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     value: Option<f64>,
@@ -154,7 +154,7 @@ pub(crate) fn set_progress(
     Ok(())
 }
 
-pub(crate) fn clear_progress(
+pub fn clear_progress(
     transaction: &Transaction<'_>,
     workspace_id: &str,
 ) -> anyhow::Result<()> {
@@ -164,7 +164,7 @@ pub(crate) fn clear_progress(
 }
 
 /// Append one log line and drop lines beyond the newest [`MAX_LOG_LINES`].
-pub(crate) fn append_log(
+pub fn append_log(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     level: &str,
@@ -199,13 +199,13 @@ pub(crate) fn append_log(
     Ok(())
 }
 
-pub(crate) fn clear_log(transaction: &Transaction<'_>, workspace_id: &str) -> anyhow::Result<()> {
+pub fn clear_log(transaction: &Transaction<'_>, workspace_id: &str) -> anyhow::Result<()> {
     transaction.execute("DELETE FROM workspace_log WHERE workspace_id = ?1", [workspace_id])?;
     Ok(())
 }
 
 /// Remove every status row of a workspace that closed.
-pub(crate) fn forget_workspace(
+pub fn forget_workspace(
     transaction: &Transaction<'_>,
     workspace_id: &str,
 ) -> anyhow::Result<bool> {
@@ -230,7 +230,7 @@ fn log_line(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 /// The newest `limit` log lines, oldest first.
-pub(crate) fn log_lines(
+pub fn log_lines(
     connection: &Connection,
     workspace_id: &str,
     limit: usize,
@@ -247,7 +247,7 @@ pub(crate) fn log_lines(
 }
 
 /// The `WorkspaceStatusSnapshot` of one workspace.
-pub(crate) fn status_snapshot(
+pub fn status_snapshot(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Value> {
@@ -300,7 +300,7 @@ pub(crate) fn status_snapshot(
 
 /// Status snapshots of every live workspace that has any status, in
 /// workspace order.
-pub(crate) fn status_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn status_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     let ids = {
         let mut statement = connection.prepare(
             "SELECT rw.public_id FROM resource_workspaces AS rw

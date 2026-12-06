@@ -132,7 +132,7 @@ impl ReplaceError {
 /// handles it.
 pub(crate) fn replace_if_unresponsive(spec: &OwnerSpec) -> Result<Option<Replaced>, ReplaceError> {
     let Ok(probe) =
-        cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+        cmux_tui_core_server::connect_session_socket(&spec.socket, spec.socket_is_derived)
     else {
         return Ok(None);
     };
@@ -175,7 +175,7 @@ pub(super) fn listener_pid(key: Option<&str>) -> Option<u64> {
 /// that does not answer `server-stats` in time), or one that is not wedged.
 pub(crate) fn replace_if_wedged(spec: &OwnerSpec) -> Result<Option<Replaced>, ReplaceError> {
     let Ok(probe) =
-        cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+        cmux_tui_core_server::connect_session_socket(&spec.socket, spec.socket_is_derived)
     else {
         return Ok(None);
     };
@@ -195,7 +195,7 @@ pub(crate) fn replace_if_backend_changed(
     expected_backend: &str,
 ) -> Result<Option<Replaced>, ReplaceError> {
     let Ok(probe) =
-        cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+        cmux_tui_core_server::connect_session_socket(&spec.socket, spec.socket_is_derived)
     else {
         return Ok(None);
     };
@@ -253,7 +253,7 @@ fn stop(spec: &OwnerSpec, key: Option<String>) -> Result<Option<Replaced>, Repla
     }
     // The watch holds this pid now: the same process must still listen.
     let current =
-        cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+        cmux_tui_core_server::connect_session_socket(&spec.socket, spec.socket_is_derived)
             .ok()
             .map(|stream| listener_of(stream.peer_process_key()))
             .transpose()?;
@@ -416,7 +416,7 @@ fn unresponsive(
         }
         std::thread::sleep(super::BUSY_POLL_INTERVAL);
         let Ok(next) =
-            cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+            cmux_tui_core_server::connect_session_socket(&spec.socket, spec.socket_is_derived)
         else {
             // Nothing listens any more: the normal ensure starts an owner.
             return None;

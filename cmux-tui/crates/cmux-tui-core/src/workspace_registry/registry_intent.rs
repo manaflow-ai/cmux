@@ -17,13 +17,13 @@ use super::*;
 
 /// Extra rows an intent writes in its transaction. `Fn`, not `FnOnce`: the
 /// writer can retry or split a failed batch and apply the intent again.
-pub(crate) type OwnedTransactionWrite =
+pub type OwnedTransactionWrite =
     Box<dyn Fn(&Transaction<'_>) -> anyhow::Result<()> + Send + Sync>;
 
 /// One registry commit, ready for any thread that holds the connection: the
 /// journal writer batch, or a request-side transaction.
 #[derive(Debug)]
-pub(crate) enum RegistryIntent {
+pub enum RegistryIntent {
     Effect(EffectCommitIntent),
     /// Effect intents that commit together, in order: the creations of one
     /// creation group (`Mux::commit_created_views_projection`).
@@ -34,7 +34,7 @@ pub(crate) enum RegistryIntent {
 
 /// The writer's (or a local transaction's) answer for one intent.
 #[derive(Debug)]
-pub(crate) enum RegistryReceipt {
+pub enum RegistryReceipt {
     Effect(EffectCommitReceipt),
     EffectGroup(Vec<EffectCommitReceipt>),
     Terminal(TerminalRegistryCommit),
@@ -59,28 +59,28 @@ impl RegistryIntent {
 }
 
 impl RegistryReceipt {
-    pub(crate) fn into_effect(self) -> anyhow::Result<EffectCommitReceipt> {
+    pub fn into_effect(self) -> anyhow::Result<EffectCommitReceipt> {
         match self {
             Self::Effect(receipt) => Ok(receipt),
             _ => anyhow::bail!("registry receipt is not an effect receipt"),
         }
     }
 
-    pub(crate) fn into_effect_group(self) -> anyhow::Result<Vec<EffectCommitReceipt>> {
+    pub fn into_effect_group(self) -> anyhow::Result<Vec<EffectCommitReceipt>> {
         match self {
             Self::EffectGroup(receipts) => Ok(receipts),
             _ => anyhow::bail!("registry receipt is not an effect group receipt"),
         }
     }
 
-    pub(crate) fn into_terminal(self) -> anyhow::Result<TerminalRegistryCommit> {
+    pub fn into_terminal(self) -> anyhow::Result<TerminalRegistryCommit> {
         match self {
             Self::Terminal(commit) => Ok(commit),
             _ => anyhow::bail!("registry receipt is not a terminal commit"),
         }
     }
 
-    pub(crate) fn into_workspace(self) -> anyhow::Result<WorkspaceCommitReceipt> {
+    pub fn into_workspace(self) -> anyhow::Result<WorkspaceCommitReceipt> {
         match self {
             Self::Workspace(receipt) => Ok(receipt),
             _ => anyhow::bail!("registry receipt is not a workspace registry commit"),
@@ -92,7 +92,7 @@ impl WorkspaceRegistry {
     /// Commit `intent` in a request-side transaction, on this thread. The
     /// caller holds the registry, and must not hold state unless it pinned
     /// the connection first.
-    pub(crate) fn commit_registry_intent(
+    pub fn commit_registry_intent(
         &mut self,
         intent: RegistryIntent,
     ) -> anyhow::Result<RegistryReceipt> {
@@ -100,7 +100,7 @@ impl WorkspaceRegistry {
     }
 
     /// Commit an intent in its own request-side transaction.
-    pub(crate) fn commit_registry_intent_locally(
+    pub fn commit_registry_intent_locally(
         &self,
         intent: &RegistryIntent,
     ) -> anyhow::Result<RegistryReceipt> {

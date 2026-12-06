@@ -8,7 +8,7 @@
 
 use cmux_json::JsonSet as _;
 #[cfg(unix)]
-use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
+use cmux_tui_core_server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
 mod acp;
@@ -667,7 +667,7 @@ struct Args {
     ws: Option<String>,
     ws_token: Option<String>,
     ws_insecure_bind: bool,
-    ws_access: cmux_tui_core::server::WebSocketAccess,
+    ws_access: cmux_tui_core_server::WebSocketAccess,
     link_entry: bool,
     remote: bool,
     remote_ws: Option<String>,
@@ -912,7 +912,7 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
             "--link-entry" => out.link_entry = true,
             "--ws-allow-origin" => {
                 let origin = args.next().ok_or("--ws-allow-origin needs a value")?;
-                let origin = cmux_tui_core::server::parse_websocket_origin(&origin).ok_or(
+                let origin = cmux_tui_core_server::parse_websocket_origin(&origin).ok_or(
                     "--ws-allow-origin needs scheme://host[:port], with no path; null is never allowed",
                 )?;
                 out.ws_access.origins.push(origin);
@@ -1149,7 +1149,7 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
 /// The packaged build's source stamps. Only this crate reads them at compile
 /// time; cmux-tui-core gets them at start (`install_build_stamp`), so a new
 /// stamp recompiles this crate and not the libraries.
-fn build_stamp() -> cmux_tui_core::server::BuildStamp {
+fn build_stamp() -> cmux_tui_core_server::BuildStamp {
     // The source commit's time (`identify {revisions: true}`): what
     // `link machine update --if-older` orders two builds by.
     #[cfg(unix)]
@@ -1164,7 +1164,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
         .ok()
         .and_then(|time| time.trim().parse().ok())
         .unwrap_or(build_time);
-    cmux_tui_core::server::BuildStamp::new(
+    cmux_tui_core_server::BuildStamp::new(
         crate::build_identity::build_commit(),
         crate::build_identity::ghostty_commit(),
     )
@@ -1319,7 +1319,7 @@ fn schema_socket_owner(
     if !data["capabilities"].as_array().is_some_and(|capabilities| {
         capabilities
             .iter()
-            .any(|capability| capability == cmux_tui_core::server::DAEMON_HANDOFF_FORCE_CAPABILITY)
+            .any(|capability| capability == cmux_tui_core_server::DAEMON_HANDOFF_FORCE_CAPABILITY)
     }) {
         return SchemaSocketOwner::ForcedHandoffUnsupported;
     }
@@ -1899,8 +1899,8 @@ pub fn main() -> std::process::ExitCode {
         cmux_tui_core::test_owner::adopt();
     }
     // Before any mode can serve `identify` or `ping`, or run acpmux.
-    cmux_tui_core::server::install_build_stamp(build_stamp());
-    cmux_tui_core::server::hooks::install_hooks();
+    cmux_tui_core_server::install_build_stamp(build_stamp());
+    cmux_tui_core_server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::distribution_stamp());
     // Installed by the thin `cmux-tui` binary crate (`src/bin/cmux-tui.rs`) so
     // `acpmux-build-id`'s build script does not recompile `cmux-tui-lib` on
@@ -2331,7 +2331,7 @@ fn run_terminal_host_process(args: &[String]) -> anyhow::Result<()> {
 fn run_attach(args: Args, config: config::StartupConfigSnapshot) -> anyhow::Result<()> {
     let (socket_path, socket_is_derived) = match args.socket {
         Some(path) => (path, false),
-        None => (cmux_tui_core::server::try_default_socket_path(&args.session)?, true),
+        None => (cmux_tui_core_server::try_default_socket_path(&args.session)?, true),
     };
     let messages = &localization::catalog().attach;
     let terminal = args
@@ -2424,9 +2424,9 @@ fn run_relay(args: Args) -> anyhow::Result<()> {
     }
     let (socket_path, socket_is_derived) = match args.socket {
         Some(path) => (path, false),
-        None => (cmux_tui_core::server::try_default_socket_path(&args.session)?, true),
+        None => (cmux_tui_core_server::try_default_socket_path(&args.session)?, true),
     };
-    let stream = cmux_tui_core::server::connect_session_socket(&socket_path, socket_is_derived)
+    let stream = cmux_tui_core_server::connect_session_socket(&socket_path, socket_is_derived)
         .map_err(|error| {
             anyhow::anyhow!(
                 "cannot connect relay to session socket {}: {error}",
@@ -2649,7 +2649,7 @@ fn run_server(
     // reuse an existing local session and surface children inherit it.
     let socket_path = match args.socket.clone() {
         Some(path) => path,
-        None => cmux_tui_core::server::try_default_socket_path(&args.session)?,
+        None => cmux_tui_core_server::try_default_socket_path(&args.session)?,
     };
     let socket_is_derived = args.socket.is_none();
     if args.should_attach_existing(&ws_addr, &ws_token)
@@ -2780,7 +2780,7 @@ fn run_server(
         return Err(workspace_schema_startup_error(error, &args.session, &socket_path, Some(root)));
     }
     let restoring_server =
-        cmux_tui_core::server::bind_session_socket(&args.session, args.socket.clone())?
+        cmux_tui_core_server::bind_session_socket(&args.session, args.socket.clone())?
             .serve_restoring()?;
     startup_timings.lap("socket.bind");
     local_owner::debug_slow_restore();
@@ -2946,13 +2946,13 @@ fn run_server(
                 let addr = addr
                     .parse()
                     .map_err(|error| anyhow::anyhow!("invalid WebSocket address: {error}"))?;
-                Some(cmux_tui_core::server::serve_websocket_with_pages(
+                Some(cmux_tui_core_server::serve_websocket_with_pages(
                     mux.clone(),
                     addr,
                     ws_token.clone(),
                     args.ws_insecure_bind,
                     &args.ws_access,
-                    cmux_tui_core::server::page_bundle_dir(),
+                    cmux_tui_core_server::page_bundle_dir(),
                 )?)
             }
             None => None,
@@ -3013,9 +3013,9 @@ fn run_server(
     #[cfg(unix)]
     cloud_conversations_backend::install(&mux);
     #[cfg(unix)]
-    cmux_tui_core::server::set_link_share_app_scheme(&mux, share_room::app_scheme().as_deref());
+    cmux_tui_core_server::set_link_share_app_scheme(&mux, share_room::app_scheme().as_deref());
     #[cfg(unix)]
-    cmux_tui_core::server::start_link_share_bridge(&mux, share_room::url().as_deref());
+    cmux_tui_core_server::start_link_share_bridge(&mux, share_room::url().as_deref());
     // Ends unkept terminals with no tab for the reap grace (`terminal-reap-v1`;
     // announced above). Every owner `ensure` starts (`cmux`, `cmux-tui`, `daemon
     // ensure`, over SSH: iOS, `remote_host/serve.rs`), `remote-link`'s owner
@@ -3055,7 +3055,7 @@ fn run_server(
     };
     // Keeps launch-snapshot.json (`launch-snapshot-v1`) next to the session
     // registry so a frontend can draw the last layout before it connects.
-    let launch_snapshot_writer = match cmux_tui_core::server::start_launch_snapshot_writer(&mux) {
+    let launch_snapshot_writer = match cmux_tui_core_server::start_launch_snapshot_writer(&mux) {
         Ok(writer) => writer,
         Err(error) => {
             crate::client_log::stderr_log!(

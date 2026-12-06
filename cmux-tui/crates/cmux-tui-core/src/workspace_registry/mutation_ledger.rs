@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::{new_uuid_v4, validate_identifier};
 
 /// The `resource_mutations.actor` value of rows written before actors existed.
-pub(crate) const LEGACY_ACTOR: &str = "legacy";
+pub const LEGACY_ACTOR: &str = "legacy";
 /// The account-less local user (identity.md: `user_local`).
 pub const LOCAL_USER_ID: &str = "user_local";
 
@@ -114,7 +114,7 @@ impl WorkspaceMutation {
 
     /// A fresh mutation inside this one (a reservation it makes): same
     /// origin and actor, its own id.
-    pub(crate) fn reservation(&self) -> Self {
+    pub fn reservation(&self) -> Self {
         Self::local(&self.origin, self.actor.clone())
     }
 
@@ -131,7 +131,7 @@ impl WorkspaceMutation {
 
 /// The one write of a `resource_mutations` row; every durable mutation path
 /// records its actor through it.
-pub(crate) fn insert_resource_mutation(
+pub fn insert_resource_mutation(
     transaction: &Transaction<'_>,
     mutation: &WorkspaceMutation,
     operation: &str,
@@ -157,7 +157,7 @@ pub(crate) fn insert_resource_mutation(
 
 /// Which older ledger [`insert_keyed_mutation`] writes: both share one shape.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum KeyedLedger {
+pub enum KeyedLedger {
     /// `mutations`: the workspace registry.
     Workspace,
     /// `terminal_mutations`: terminal lifecycles.
@@ -166,7 +166,7 @@ pub(crate) enum KeyedLedger {
 
 /// The one write of a `mutations` or `terminal_mutations` row; it records
 /// the actor (P8 landing 3b) like [`insert_resource_mutation`].
-pub(crate) fn insert_keyed_mutation(
+pub fn insert_keyed_mutation(
     connection: &Connection,
     ledger: KeyedLedger,
     mutation: &WorkspaceMutation,
@@ -199,7 +199,7 @@ pub(crate) fn insert_keyed_mutation(
 /// and an older daemon that omits the column on its writes gets `legacy`
 /// too. Probed by table shape, not by schema number, so older builds keep
 /// opening the registry.
-pub(crate) fn migrate_add_actor_columns(connection: &Connection) -> anyhow::Result<()> {
+pub fn migrate_add_actor_columns(connection: &Connection) -> anyhow::Result<()> {
     for table in ["resource_mutations", "resource_effect_receipts"] {
         let has_actor = connection
             .prepare(&format!("PRAGMA table_info({table})"))?
@@ -230,7 +230,7 @@ pub(crate) fn migrate_add_actor_columns(connection: &Connection) -> anyhow::Resu
 /// Adds the nullable text `column` to `table` unless it is there (design D,
 /// landing 2c): an older daemon omits it on its writes, so its rows read
 /// `legacy`. Bookmark schema creation calls it for `bookmark_mutations`.
-pub(crate) fn add_nullable_column(
+pub fn add_nullable_column(
     connection: &Connection,
     table: &str,
     column: &str,
@@ -247,16 +247,16 @@ pub(crate) fn add_nullable_column(
 
 /// The actor stored with the effect receipt `key` when it was prepared:
 /// an effect commits as its caller, also after a daemon restart.
-pub(crate) fn effect_receipt_actor(connection: &Connection, key: &str) -> anyhow::Result<Actor> {
+pub fn effect_receipt_actor(connection: &Connection, key: &str) -> anyhow::Result<Actor> {
     let sql = "SELECT actor FROM resource_effect_receipts WHERE idempotency_key = ?1";
     let stored = connection.query_row(sql, [key], |row| row.get::<_, String>(0)).optional()?;
     Ok(stored.map_or(Actor::Legacy, |wire| Actor::from_wire(&wire)))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl super::WorkspaceRegistry {
     /// The stored actor of the mutation `key`, if it is in the ledger.
-    pub(crate) fn resource_mutation_actor_for_test(
+    pub fn resource_mutation_actor_for_test(
         &self,
         key: &str,
     ) -> anyhow::Result<Option<String>> {
@@ -267,7 +267,7 @@ impl super::WorkspaceRegistry {
 
 /// Tests prepare receipts as the daemon; production names the caller
 /// (`prepare_resource_effect_for`, `prepare_resource_creation_for`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl super::WorkspaceRegistry {
     pub fn prepare_resource_effect(
         &mut self,

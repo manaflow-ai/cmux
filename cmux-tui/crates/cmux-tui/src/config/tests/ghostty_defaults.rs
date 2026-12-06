@@ -421,7 +421,8 @@ fn injected_ghostty_defaults_drive_headless_render_state() {
     use std::time::Duration;
 
     use cmux_tui_core::platform::transport;
-    use cmux_tui_core::{Mux, SurfaceOptions, server};
+    use cmux_tui_core::{Mux, SurfaceOptions};
+    use cmux_tui_core_server as server;
 
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let defaults = parse_ghostty_defaults(

@@ -11,7 +11,7 @@ pub const SPLIT_DIVIDER_VISIBILITY_CAPABILITY: &str = "split-divider-visibility-
 /// Internal field of a `pane.split_ratio.set` intent that sets the divider's
 /// visibility in place of a ratio. Never accepted from a resource client: the
 /// public catalog refuses unknown parameters.
-pub(crate) const DIVIDER_HIDDEN_FIELD: &str = "divider_hidden";
+pub const DIVIDER_HIDDEN_FIELD: &str = "divider_hidden";
 
 /// Rejections of `set-divider-visible`.
 #[derive(Debug, Clone, PartialEq, Eq)]

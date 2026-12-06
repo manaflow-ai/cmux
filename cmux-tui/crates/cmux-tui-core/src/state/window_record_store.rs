@@ -25,18 +25,18 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 /// The resource kind of window records on `session.events`.
-pub(crate) const RESOURCE: &str = "window_record";
+pub const RESOURCE: &str = "window_record";
 /// Owner of the records migrated from the `windows` projection until an app
 /// adopts them. Reserved: no request may put under it.
-pub(crate) const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
+pub const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
 /// The largest record body, in canonical JSON bytes.
-pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
+pub const MAX_RECORD_BYTES: usize = 64 * 1024;
 const MIGRATED_META_KEY: &str = "window_records_v1";
 const PROJECTION_FRONTEND: &str = "cmux-next";
 const PROJECTION_SCOPE: &str = "personal";
 const PROJECTION_SUBJECT: &str = "windows";
 
-pub(crate) fn create_window_record_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_window_record_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS window_records (
            install_id TEXT NOT NULL,
@@ -53,7 +53,7 @@ pub(crate) fn create_window_record_schema(transaction: &Transaction<'_>) -> anyh
 
 /// Validate an install or window id: 1 to 128 bytes of ASCII letters,
 /// digits, `-`, `_`, `.` or `:` (no `/`, which joins the record id).
-pub(crate) fn validate_key(field: &str, value: &str) -> anyhow::Result<()> {
+pub fn validate_key(field: &str, value: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         !value.is_empty()
             && value.len() <= 128
@@ -64,13 +64,13 @@ pub(crate) fn validate_key(field: &str, value: &str) -> anyhow::Result<()> {
 }
 
 /// The public id of one record on `session.events`.
-pub(crate) fn record_id(install_id: &str, window_id: &str) -> String {
+pub fn record_id(install_id: &str, window_id: &str) -> String {
     format!("{install_id}/{window_id}")
 }
 
-pub(crate) struct StoredRecord {
-    pub(crate) revision: u64,
-    pub(crate) snapshot: Value,
+pub struct StoredRecord {
+    pub revision: u64,
+    pub snapshot: Value,
 }
 
 fn snapshot_value(
@@ -117,7 +117,7 @@ fn stored(row: Row) -> anyhow::Result<StoredRecord> {
 const COLUMNS: &str = "install_id, window_id, owner, revision, record_json, updated_at_ms";
 
 /// One record, if stored.
-pub(crate) fn record(
+pub fn record(
     connection: &Connection,
     install_id: &str,
     window_id: &str,
@@ -136,7 +136,7 @@ pub(crate) fn record(
 }
 
 /// Every record of every install, ordered by install then window.
-pub(crate) fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     let mut statement = connection
         .prepare(&format!("SELECT {COLUMNS} FROM window_records ORDER BY install_id, window_id"))?;
     let rows = statement.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
@@ -145,7 +145,7 @@ pub(crate) fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Va
 
 /// Write one record at `revision` (insert or replace) and return its
 /// snapshot.
-pub(crate) fn write_record(
+pub fn write_record(
     transaction: &Transaction<'_>,
     install_id: &str,
     window_id: &str,
@@ -174,7 +174,7 @@ pub(crate) fn write_record(
 }
 
 /// Remove one record. Returns whether it existed.
-pub(crate) fn delete_record(
+pub fn delete_record(
     transaction: &Transaction<'_>,
     install_id: &str,
     window_id: &str,
@@ -188,7 +188,7 @@ pub(crate) fn delete_record(
 /// One-time copy of the `windows` frontend projection into placeholder
 /// records. Idempotent: a `meta` flag records it. Windows without a string
 /// `id` are skipped; the projection row is left in place.
-pub(crate) fn migrate_window_projection(connection: &Connection) -> anyhow::Result<()> {
+pub fn migrate_window_projection(connection: &Connection) -> anyhow::Result<()> {
     let tx = connection.unchecked_transaction()?;
     let migrated = tx
         .query_row("SELECT 1 FROM meta WHERE key = ?1", [MIGRATED_META_KEY], |_| Ok(()))

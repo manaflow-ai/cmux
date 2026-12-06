@@ -9,14 +9,14 @@ use crate::{
 
 pub const AGENT_HOOK_PRODUCER_ID: &str = "cmux_agent";
 pub const AGENT_HOOK_MANIFEST_VERSION: u32 = 1;
-pub(crate) const AGENT_HOOK_FORMAT: &str = "cmux.agent-hook.v1";
+pub const AGENT_HOOK_FORMAT: &str = "cmux.agent-hook.v1";
 /// Internal lifecycle event emitted when the generic core supervisor observes
 /// a userland journal-plugin exit. This is a core projection adapter, not an
 /// agent implementation. It lets the roster remain a journal-only projection
 /// even when a crashed plugin cannot emit per-terminal `session.ended` events.
 // Keep the wire value from the preview so journals already on disk replay
 // after this boundary rename.
-pub(crate) const JOURNAL_PLUGIN_EXIT_NATIVE_EVENT: &str = "AgentPluginExited";
+pub const JOURNAL_PLUGIN_EXIT_NATIVE_EVENT: &str = "AgentPluginExited";
 const MAX_AGENT_SOURCE_BYTES: usize = 64;
 const MAX_NATIVE_EVENT_BYTES: usize = 128;
 const NORMALIZED_TEXT_BYTES: usize = 8 * 1024;
@@ -104,14 +104,14 @@ pub fn agent_hook_live_reply(source: &str, native_event: &str, native: &Value) -
 /// What an approval hook waits on: the tool, the command it would run or the file, path or URL
 /// it would touch, and the agent's own description. Read before redaction (`tool_input` is
 /// redacted whole).
-pub(crate) struct Approval<'a> {
-    pub(crate) tool: &'a str,
-    pub(crate) command: Option<String>,
-    pub(crate) target: Option<&'a str>,
-    pub(crate) description: Option<&'a str>,
+pub struct Approval<'a> {
+    pub tool: &'a str,
+    pub command: Option<String>,
+    pub target: Option<&'a str>,
+    pub description: Option<&'a str>,
 }
 
-pub(crate) fn approval(native: &Value) -> Option<Approval<'_>> {
+pub fn approval(native: &Value) -> Option<Approval<'_>> {
     let tool = first_string_at(native, &[&["tool_name"][..], &["toolName"][..]])?.trim();
     if tool.is_empty() {
         return None;
@@ -145,7 +145,7 @@ pub(crate) fn approval(native: &Value) -> Option<Approval<'_>> {
 
 /// What an approval hook waits on, as Feed text: the tool's name, then the command it would run
 /// (in a code block) or the file, path or URL it would touch, then the agent's own description.
-pub(crate) fn approval_text(native: &Value) -> Option<String> {
+pub fn approval_text(native: &Value) -> Option<String> {
     let Approval { tool, command, target, description } = approval(native)?;
     let mut text = tool.to_owned();
     if let Some(command) = command {
@@ -213,7 +213,7 @@ pub fn agent_hook_live_approval(
 /// `text` (a `live_approval`) as the approval the daemon keeps: a JSON object naming Claude Code
 /// and a tool, within the byte bound. A hook that skipped `agent_hook_live_approval` cannot
 /// plant anything else.
-pub(crate) fn kept_approval(text: &str) -> Option<Value> {
+pub fn kept_approval(text: &str) -> Option<Value> {
     if text.len() > MAX_APPROVAL_JSON_BYTES {
         return None;
     }
@@ -269,7 +269,7 @@ pub const LIVE_MESSAGE_CHARS: usize = 4000;
 
 /// `text` as a kept Feed text: markdown with its line breaks and tabs (no other control or
 /// invisible formatting characters), trimmed, cut to [`LIVE_MESSAGE_CHARS`].
-pub(crate) fn live_message_text(text: &str) -> Option<String> {
+pub fn live_message_text(text: &str) -> Option<String> {
     let lines = text.replace("\r\n", "\n").replace('\r', "\n");
     let kept: String = lines
         .chars()
@@ -294,7 +294,7 @@ pub(crate) fn live_message_text(text: &str) -> Option<String> {
 }
 
 /// `text` as a kept prompt: shown text, whitespace folded, cut to [`LIVE_PROMPT_CHARS`].
-pub(crate) fn live_prompt_text(text: &str) -> Option<String> {
+pub fn live_prompt_text(text: &str) -> Option<String> {
     let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let shown = crate::program_status::shown_text(&folded, LIVE_PROMPT_CHARS);
     (!shown.is_empty()).then_some(shown)
@@ -383,7 +383,7 @@ pub fn stamp_agent_hook_observed_at(ingress: &mut JournalIngress, observed_at_ms
 /// Build the core-owned lifecycle event for an unexpectedly exited userland
 /// plugin. The reducer uses the plugin subject to retire all entries owned by
 /// that producer in one deterministic fold.
-pub(crate) fn journal_plugin_exit_journal_ingress(
+pub fn journal_plugin_exit_journal_ingress(
     plugin_id: &str,
     generation: u64,
 ) -> anyhow::Result<JournalIngress> {
@@ -573,7 +573,7 @@ fn agent_field_is_sensitive(field: &str) -> bool {
         .any(|marker| field.contains(marker))
 }
 
-pub(crate) fn built_in_agent_producer_manifest() -> JournalProducerManifest {
+pub fn built_in_agent_producer_manifest() -> JournalProducerManifest {
     let payload_schema = json!({
         "type":"object",
         "required":["format","adapter","native_event","normalized","native"],
@@ -1240,7 +1240,7 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> String {
     value[..boundary].into()
 }
 
-pub(crate) fn semantic_key(value: &str) -> String {
+pub fn semantic_key(value: &str) -> String {
     value
         .bytes()
         .filter(|byte| byte.is_ascii_alphanumeric())
@@ -1250,6 +1250,6 @@ pub(crate) fn semantic_key(value: &str) -> String {
 
 /// Whether a hook event says a tool call finished (Claude's `PostToolUse`, or its failure): the
 /// agent runs on in its turn after it, so a question or approval it waited on is answered.
-pub(crate) fn is_tool_completion(native_event: &str) -> bool {
+pub fn is_tool_completion(native_event: &str) -> bool {
     matches!(semantic_key(native_event).as_str(), "posttooluse" | "posttoolusefailure")
 }

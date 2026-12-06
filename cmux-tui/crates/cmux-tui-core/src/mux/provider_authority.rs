@@ -29,7 +29,7 @@ impl ProviderWorkspaceAuthority {
         Ok(Self(value.into_boxed_str()))
     }
 
-    pub(crate) fn expose(&self) -> &[u8] {
+    pub fn expose(&self) -> &[u8] {
         self.0.as_bytes()
     }
 }
@@ -69,7 +69,7 @@ impl fmt::Display for ProviderWorkspaceAuthorityUpdateError {
 impl std::error::Error for ProviderWorkspaceAuthorityUpdateError {}
 
 #[derive(Default)]
-pub(crate) struct ProviderWorkspaceState {
+pub struct ProviderWorkspaceState {
     pub(super) managed: bool,
     pub(super) mux_generation: Option<Box<str>>,
     pub(super) authority_generation: u64,

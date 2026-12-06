@@ -73,7 +73,7 @@ pub(super) const INPUT_WRITE_REPLY_WAIT: Duration = Duration::from_secs(15);
 /// The error inside a write's error when its wait ended while the port's writer was writing it: the bytes may still
 /// reach the program, so a caller that gives input back must not give these back.
 #[derive(Debug)]
-pub(crate) struct InputMayBeWritten;
+pub struct InputMayBeWritten;
 
 impl std::fmt::Display for InputMayBeWritten {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -86,12 +86,12 @@ impl std::fmt::Display for InputMayBeWritten {
 impl std::error::Error for InputMayBeWritten {}
 
 /// Whether `error` is the error of a write that may still reach the program ([`InputMayBeWritten`]).
-pub(crate) fn input_may_be_written(error: &std::io::Error) -> bool {
+pub fn input_may_be_written(error: &std::io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<InputMayBeWritten>())
 }
 
 /// Where a hosted terminal's interactive input goes, published without the runtime lock.
-pub(crate) enum InputRoute {
+pub enum InputRoute {
     /// The current host connection.
     Hosted(HostInputRoute),
     /// The host exited and the terminal keeps its final screen: input is dropped, as `write_bytes` drops it.
@@ -103,7 +103,7 @@ pub(crate) enum InputRoute {
 
 /// Why the port did not take a write.
 #[derive(Debug)]
-pub(crate) enum InputRefused {
+pub enum InputRefused {
     /// The port already holds [`INPUT_PORT_BYTE_CAPACITY`] bytes (retryable).
     Busy,
     /// One write larger than a host frame.
@@ -156,7 +156,7 @@ impl FrameWaiter {
 /// every other writer (a script's `send`, a resource input effect, the creating-input flush, an image paste) waits
 /// for its frame's write, so its error reaches it as on the old path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InputReply {
+pub enum InputReply {
     /// The port took the bytes; nothing waits (the person's keys).
     Accepted,
     /// The port wrote the bytes, or the write's error.
@@ -237,7 +237,7 @@ impl PortShared {
 /// viewer size, a cell-pixel size, receipted input, a clear history, Kitty limits, a clipboard reply or a terminate
 /// issued after a key the port took reaches the host after that key.
 #[derive(Clone)]
-pub(crate) struct PortOrder(Arc<PortShared>);
+pub struct PortOrder(Arc<PortShared>);
 
 impl PortOrder {
     /// Queues the viewer-size frame `kind` (`ViewerSize`, `ReleaseViewer`) behind the frames the port holds and
@@ -251,7 +251,7 @@ impl PortOrder {
     /// to the lost connection and the stale queued one would be the new host's last. Queued, the newest size (or
     /// release) is the last size frame the new host reads. The order barrier skips during that wait because its
     /// callers hold the runtime lock the install needs; this never waits, so that reason does not apply.
-    pub(crate) fn enqueue_after_pending(&self, kind: MessageKind, bytes: &[u8]) -> bool {
+    pub fn enqueue_after_pending(&self, kind: MessageKind, bytes: &[u8]) -> bool {
         let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
         // Frames pending means the writer runs: it took a frame it has not finished (it may wait for a reconnect),
         // or one is queued.
@@ -282,7 +282,7 @@ impl PortOrder {
     /// Waits until the port finished every frame it took before this call. Returns at once while the port's writer
     /// waits for a reconnect or when the port closed, and at `deadline`. Frames taken after the call do not extend
     /// the wait.
-    pub(crate) fn barrier(&self, deadline: Instant) {
+    pub fn barrier(&self, deadline: Instant) {
         let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
         let target = state.accepted;
         while state.finished < target && !state.reconnecting && !state.closed {
@@ -302,7 +302,7 @@ impl PortOrder {
 
 /// One terminal's input port (see the module docs). Closed when the terminal drops.
 #[derive(Default)]
-pub(crate) struct InputPort {
+pub struct InputPort {
     shared: Arc<PortShared>,
 }
 
@@ -318,7 +318,7 @@ impl InputPort {
     /// Takes `bytes` for `terminal`'s current host connection and returns at once ([`InputReply::Accepted`]): written
     /// on this turn when the port is idle and the connection takes them now (`try_write_now`), else by the terminal's
     /// writer thread after every earlier write of the port.
-    pub(crate) fn enqueue(
+    pub fn enqueue(
         &self,
         terminal: &Arc<PtyTerminalRuntime>,
         kind: MessageKind,
@@ -331,7 +331,7 @@ impl InputPort {
     /// caller waited for its write, at most [`Self::reply_wait`]. A wait that ends before the port's writer took the
     /// frame cancels it: the error says not written, and it never is. One that ends during its write answers the
     /// write's result if it ended meanwhile, else [`InputMayBeWritten`].
-    pub(crate) fn write(
+    pub fn write(
         &self,
         terminal: &Arc<PtyTerminalRuntime>,
         kind: MessageKind,
@@ -379,7 +379,7 @@ impl InputPort {
     /// The terminal published a new input route (a replacement connection, a failed link, an exited host; the caller
     /// holds the runtime lock): a writer waiting for a reconnect tries the new route at once, and a frame of another
     /// writer waits for the port again, whose next write goes to the new connection ahead of it.
-    pub(crate) fn route_changed(&self) {
+    pub fn route_changed(&self) {
         let mut state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.route_epoch = state.route_epoch.wrapping_add(1);
         state.reconnecting = false;
@@ -390,7 +390,7 @@ impl InputPort {
     /// The terminal will install no host connection for now (its reader ended or gave the host up, or its owner
     /// detaches it): a writer waiting for a reconnect checks again at once and fails its frame, as the old path's
     /// write failed then (#35082 review 2).
-    pub(crate) fn reconnect_ended(&self) {
+    pub fn reconnect_ended(&self) {
         let mut state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.route_epoch = state.route_epoch.wrapping_add(1);
         state.reconnecting = false;
@@ -485,25 +485,25 @@ impl InputPort {
     /// Tests: every write goes through the port's writer thread, as before the inline write (a test of the writer
     /// itself: its order, reconnect and QoS).
     #[cfg(all(test, unix))]
-    pub(crate) fn queue_every_write_for_test(&self) {
+    pub fn queue_every_write_for_test(&self) {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).inline_off = true;
     }
 
     /// The port's order for the other writers of the terminal's host connection.
-    pub(crate) fn order(&self) -> PortOrder {
+    pub fn order(&self) -> PortOrder {
         PortOrder(Arc::clone(&self.shared))
     }
 
     /// Tests: the writer waits for one message on the returned sender before it writes each frame.
     #[cfg(test)]
-    pub(crate) fn pause_writes_for_test(&self) -> std::sync::mpsc::Sender<()> {
+    pub fn pause_writes_for_test(&self) -> std::sync::mpsc::Sender<()> {
         let (resume, paused) = std::sync::mpsc::channel();
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).paused = Some(paused);
         resume
     }
 
     /// How long a write that waits for its frame waits ([`INPUT_WRITE_REPLY_WAIT`]).
-    pub(crate) fn reply_wait(&self) -> Duration {
+    pub fn reply_wait(&self) -> Duration {
         #[cfg(test)]
         if let Some(wait) =
             self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).reply_wait
@@ -515,50 +515,50 @@ impl InputPort {
 
     /// Tests: [`Self::reply_wait`] for this port.
     #[cfg(test)]
-    pub(crate) fn set_reply_wait_for_test(&self, wait: Duration) {
+    pub fn set_reply_wait_for_test(&self, wait: Duration) {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).reply_wait = Some(wait);
     }
 
     /// Tests: the reconnect wait ([`HOST_INPUT_RECONNECT_WAIT`]) for this port.
     #[cfg(test)]
-    pub(crate) fn set_reconnect_wait_for_test(&self, wait: Duration) {
+    pub fn set_reconnect_wait_for_test(&self, wait: Duration) {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).reconnect_wait =
             Some(wait);
     }
 
     /// Tests (macOS): the writer thread's QoS class when it last took a frame.
     #[cfg(all(test, target_os = "macos"))]
-    pub(crate) fn writer_qos_for_test(&self) -> Option<u32> {
+    pub fn writer_qos_for_test(&self) -> Option<u32> {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).writer_qos
     }
 
     /// Tests: the writer panics after it takes its next frame.
     #[cfg(test)]
-    pub(crate) fn panic_after_take_for_test(&self) {
+    pub fn panic_after_take_for_test(&self) {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).panic_after_take = true;
     }
 
     /// Tests: whether the writer waits for a reconnect now.
     #[cfg(test)]
-    pub(crate) fn reconnecting_for_test(&self) -> bool {
+    pub fn reconnecting_for_test(&self) -> bool {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).reconnecting
     }
 
     /// Tests: the frames the port took so far.
     #[cfg(test)]
-    pub(crate) fn accepted_for_test(&self) -> u64 {
+    pub fn accepted_for_test(&self) -> u64 {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).accepted
     }
 
     /// Tests: the frames still queued (not yet taken by the writer).
     #[cfg(test)]
-    pub(crate) fn queued_frames_for_test(&self) -> usize {
+    pub fn queued_frames_for_test(&self) -> usize {
         self.shared.state.lock().unwrap_or_else(PoisonError::into_inner).frames.len()
     }
 
     /// Tests: the port holds no frame and is writing none (the next key may go inline).
     #[cfg(test)]
-    pub(crate) fn idle_for_test(&self) -> bool {
+    pub fn idle_for_test(&self) -> bool {
         let state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.frames.is_empty() && state.finished >= state.accepted
     }

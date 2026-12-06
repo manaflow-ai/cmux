@@ -62,7 +62,7 @@ fn version_json_reports_the_rollout_facts() {
     assert_eq!(report["remote_protocol"], probe["remote_protocol"], "{report}");
     assert_eq!(
         report["protocol"].as_u64(),
-        Some(u64::from(cmux_tui_core::server::PROTOCOL_VERSION)),
+        Some(u64::from(cmux_tui_core_server::PROTOCOL_VERSION)),
         "{report}"
     );
     assert_eq!(report["os"], std::env::consts::OS, "{report}");

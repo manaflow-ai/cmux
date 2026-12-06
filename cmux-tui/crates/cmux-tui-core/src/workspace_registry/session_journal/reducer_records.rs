@@ -37,7 +37,7 @@ use super::*;
 /// here, or a predicate that accepts more kinds, needs
 /// [`SEALED_REDUCER_KINDS_VERSION`] bumped: the backfill then visits every
 /// segment again and adds the missing kinds' records.
-pub(crate) const SEALED_REDUCER_KINDS: &[kind_read::JournalKinds] =
+pub const SEALED_REDUCER_KINDS: &[kind_read::JournalKinds] =
     &[crate::journal_reducers::AgentRoster::folds_kind];
 
 /// The version of [`SEALED_REDUCER_KINDS`] the backfill cursor was made for.
@@ -53,7 +53,7 @@ const KIND_MAP_RULE: u64 = 2;
 /// The backfill's position: the last segment it finished.
 const BACKFILL_META_KEY: &str = "journal_segment_reducer_records_backfill";
 
-pub(crate) const REDUCER_RECORDS_SCHEMA: &str =
+pub const REDUCER_RECORDS_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS journal_segment_reducer_records (
        sequence INTEGER PRIMARY KEY NOT NULL CHECK(sequence > 0),
        segment_id TEXT NOT NULL,
@@ -62,18 +62,18 @@ pub(crate) const REDUCER_RECORDS_SCHEMA: &str =
      );";
 
 /// Whether a sealed record of `kind` is kept for a reducer.
-pub(crate) fn kept_for_reducers(kind: &str) -> bool {
+pub fn kept_for_reducers(kind: &str) -> bool {
     SEALED_REDUCER_KINDS.iter().any(|folds_kind| folds_kind(kind))
 }
 
 /// One kept record: its sequence, kind and archived JSON (the segment's own
 /// encoding of it, [`journal_record_for_archive`]).
-pub(crate) type ReducerRecordRow = (u64, String, String);
+pub type ReducerRecordRow = (u64, String, String);
 
 /// Write `segment_id`'s kept records. A row of the same sequence (one an
 /// older build's output cleanup copied under the segment id it replaced) is
 /// replaced.
-pub(crate) fn insert_reducer_records(
+pub fn insert_reducer_records(
     transaction: &Transaction<'_>,
     segment_id: &str,
     rows: &[ReducerRecordRow],
@@ -134,7 +134,7 @@ pub(super) fn sealed_reducer_records(
 }
 
 /// A sealed segment the backfill decodes next.
-pub(crate) struct ReducerRecordBackfill {
+pub struct ReducerRecordBackfill {
     segment_id: String,
     end_sequence: u64,
     /// It has no kind map (sealed before kind maps): the step writes one.
@@ -142,7 +142,7 @@ pub(crate) struct ReducerRecordBackfill {
 }
 
 /// What the backfill does next.
-pub(crate) enum ReducerRecordBackfillStep {
+pub enum ReducerRecordBackfillStep {
     /// Every sealed segment has its kept records.
     Done,
     /// It passed over segments that needed none; more may follow.
@@ -152,7 +152,7 @@ pub(crate) enum ReducerRecordBackfillStep {
 }
 
 /// One decoded segment's kept records, ready to commit.
-pub(crate) struct PreparedReducerRecordBackfill {
+pub struct PreparedReducerRecordBackfill {
     segment: ReducerRecordBackfill,
     rows: Vec<ReducerRecordRow>,
     /// Every kind the segment holds, for an unmapped segment's kind map.
@@ -170,7 +170,7 @@ fn backfill_keeps(kind: &str) -> bool {
 impl ReducerRecordBackfill {
     /// Decode the segment on `reader` (no registry lock) and keep its
     /// records of the reducers' kinds, and the kinds it holds.
-    pub(crate) fn prepare(
+    pub fn prepare(
         self,
         reader: &SessionJournalReader,
     ) -> anyhow::Result<PreparedReducerRecordBackfill> {
@@ -201,7 +201,7 @@ impl WorkspaceRegistry {
     /// kept records (no kind a reducer folds, or rows already there: sealed
     /// by this build) are passed over here, up to `skip` of them, and the
     /// cursor moves past them.
-    pub(crate) fn plan_reducer_record_backfill(
+    pub fn plan_reducer_record_backfill(
         &self,
         skip: usize,
     ) -> anyhow::Result<ReducerRecordBackfillStep> {
@@ -238,7 +238,7 @@ impl WorkspaceRegistry {
     /// segment that has none (whole, in the same transaction), and move the
     /// cursor past it. False when the segment is gone (an output cleanup
     /// replaced it): the next plan starts again from the first segment.
-    pub(crate) fn commit_reducer_record_backfill(
+    pub fn commit_reducer_record_backfill(
         &self,
         prepared: PreparedReducerRecordBackfill,
     ) -> anyhow::Result<bool> {
@@ -411,7 +411,7 @@ fn backfill_cursor(connection: &Connection) -> anyhow::Result<u64> {
 /// segment it replaces (ids hash the range and content), so the cursor it
 /// copied across could still name an existing segment and skip the new ones.
 /// The backfill starts over from the first segment.
-pub(crate) fn forget_backfill(connection: &Connection) -> anyhow::Result<()> {
+pub fn forget_backfill(connection: &Connection) -> anyhow::Result<()> {
     connection.execute("DELETE FROM main.meta WHERE key = ?1", [BACKFILL_META_KEY])?;
     Ok(())
 }

@@ -14,21 +14,20 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use cmux_daemon_conn_core::handshake::Verdict;
 use cmux_tui_core::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
-use cmux_tui_core::server::{VIEWPORT_COLUMN_RESIZE_CAPABILITY, VIEWPORT_SPLITS_CAPABILITY};
+use cmux_tui_core_server::{VIEWPORT_COLUMN_RESIZE_CAPABILITY, VIEWPORT_SPLITS_CAPABILITY};
 use cmux_tui_core::sizing_policy::TerminalSizingState;
 use cmux_tui_core::{
     BrowserFrame, BrowserFrameUpdate, BrowserSource, BrowserStatus, ClearHistoryDelivery,
     ClearHistoryFailure, GraphicsStatus, GuardedMouseEncode, MuxEvent, MuxEventBroadcaster,
     MuxEventReceiver, NotificationEvent, NotificationLevel, NotificationSource, PairingChallenge,
     PointerSemanticProbe, PointerSnapshotProbe, REMOTE_SESSION_MESSAGE_MAX_BYTES, Rgb, SurfaceId,
-    SurfaceKind, TerminalPointerSnapshot,
-    platform::transport,
-    server::{
-        CLEAR_HISTORY_CAPABILITY, CLEAR_HISTORY_KEY_CAPABILITY, CREATION_RECEIPTS_CAPABILITY,
-        CREATION_SELECTOR_FALLBACKS_CAPABILITY, GUARDED_BROWSER_POINTER_CAPABILITY,
-        ProtocolKeyInput, SHARED_SIZING_CAPABILITY, TERMINAL_PENDING_SEQUENCE_CAPABILITY,
-        VIEW_ATTACHMENT_DETACH_CAPABILITY, VIEW_ATTACHMENT_LEASE_CAPABILITY,
-    },
+    SurfaceKind, TerminalPointerSnapshot, platform::transport,
+};
+use cmux_tui_core_server::{
+    CLEAR_HISTORY_CAPABILITY, CLEAR_HISTORY_KEY_CAPABILITY, CREATION_RECEIPTS_CAPABILITY,
+    CREATION_SELECTOR_FALLBACKS_CAPABILITY, GUARDED_BROWSER_POINTER_CAPABILITY, ProtocolKeyInput,
+    SHARED_SIZING_CAPABILITY, TERMINAL_PENDING_SEQUENCE_CAPABILITY,
+    VIEW_ATTACHMENT_DETACH_CAPABILITY, VIEW_ATTACHMENT_LEASE_CAPABILITY,
 };
 use cmux_tui_machine_protocol::BearerToken;
 use ghostty_vt::{
@@ -148,7 +147,7 @@ fn validate_remote_identity(ident: &Value) -> anyhow::Result<()> {
         anyhow::bail!("socket endpoint is not a cmux-tui session");
     }
     let protocol = ident.get("protocol").and_then(Value::as_u64).unwrap_or(0);
-    let (ours, _) = cmux_tui_core::server::api_revision_range();
+    let (ours, _) = cmux_tui_core_server::api_revision_range();
     let theirs_min = ident.get("min_api_revision").and_then(Value::as_u64);
     let revision_error = if ident.get("api_revision").is_some() {
         api_revision::RemoteApiRevision::from_identity(ident).err()
@@ -1446,7 +1445,7 @@ impl RemoteSession {
     }
 
     pub fn supports_surface_subscription_filter(&self) -> bool {
-        self.supports_capability(cmux_tui_core::server::SURFACE_SUBSCRIBE_FILTER_CAPABILITY)
+        self.supports_capability(cmux_tui_core_server::SURFACE_SUBSCRIBE_FILTER_CAPABILITY)
     }
 
     pub(super) fn provider_workspace_authority(&self) -> Option<&BearerToken> {
@@ -2190,7 +2189,7 @@ pub(super) fn test_session_with_deferred_sized_attach()
 -> (Arc<RemoteSession>, Receiver<()>, Sender<()>) {
     test_session_with_deferred_attach_control(
         None,
-        HashSet::from([cmux_tui_core::server::ATTACH_INITIAL_SIZE_CAPABILITY.to_string()]),
+        HashSet::from([cmux_tui_core_server::ATTACH_INITIAL_SIZE_CAPABILITY.to_string()]),
     )
 }
 
@@ -2300,7 +2299,7 @@ pub(super) fn test_session_without_provider_authority() -> Arc<RemoteSession> {
     test_session_with_provider_context(
         None,
         HashSet::from([
-            cmux_tui_core::server::PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY.to_string()
+            cmux_tui_core_server::PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY.to_string()
         ]),
     )
 }
@@ -2446,7 +2445,7 @@ pub(super) fn test_session_with_blocked_attach_transport_failure(
         Box::new(BlockedAttachFailureWriter { reached, release, session: session_ref.clone() }),
         None,
         HashSet::from([
-            cmux_tui_core::server::PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY.to_string()
+            cmux_tui_core_server::PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY.to_string()
         ]),
     );
     *session_ref.lock().unwrap() = Some(Arc::downgrade(&session));

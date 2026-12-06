@@ -15,7 +15,7 @@ use crate::{Actor, resource_router};
 /// Streams a committed resource change publishes. The journal epoch does not
 /// say which family changed, so every family stream fires; scripts re-check
 /// their predicate (`cmux.wait`).
-pub(crate) const STREAMS: [&str; 6] = [
+pub const STREAMS: [&str; 6] = [
     "resource.changed",
     "workspace.changed",
     "screen.changed",
@@ -24,14 +24,14 @@ pub(crate) const STREAMS: [&str; 6] = [
     "terminal.changed",
 ];
 
-pub(crate) struct DaemonRouter {
+pub struct DaemonRouter {
     mux: Weak<Mux>,
     /// Prefix of every idempotency key: `script:<daemon nonce>:<session>:`.
     key_prefix: String,
 }
 
 impl DaemonRouter {
-    pub(crate) fn new(mux: &Arc<Mux>, session: &str) -> Self {
+    pub fn new(mux: &Arc<Mux>, session: &str) -> Self {
         Self { mux: Arc::downgrade(mux), key_prefix: format!("script:{session}:") }
     }
 }
@@ -49,7 +49,7 @@ fn mint_key() -> Result<String, Value> {
 }
 
 /// The ops a script may call: the ops this daemon's dispatcher owns.
-pub(crate) fn admits(op: &str) -> bool {
+pub fn admits(op: &str) -> bool {
     is_daemon_op(op)
 }
 

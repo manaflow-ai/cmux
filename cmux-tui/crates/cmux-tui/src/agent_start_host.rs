@@ -61,7 +61,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use cmux_tui_core::server::{AgentStartHost, AgentStartHostSource};
+use cmux_tui_core_server::{AgentStartHost, AgentStartHostSource};
 
 /// The machine's Cloud records, in [`CloudEtc::dir`] (`/etc/cmux`).
 const VM_KIND_FILE: &str = "vm-kind";

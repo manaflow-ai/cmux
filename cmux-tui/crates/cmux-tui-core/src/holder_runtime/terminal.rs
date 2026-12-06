@@ -15,16 +15,16 @@ use crate::terminal_end::TerminalEnd;
 use crate::terminal_host_protocol::{TerminalExit, TerminalExitOutcome};
 
 /// A shell the holder runs for this daemon.
-pub(crate) struct HolderTerminal {
+pub struct HolderTerminal {
     /// The holder's channel for it.
-    pub(crate) chan: u32,
+    pub chan: u32,
     /// The terminal id the holder lists it under.
-    pub(crate) id: [u8; 16],
+    pub id: [u8; 16],
     /// The shell's pid (leader of its session and process group).
-    pub(crate) pid: i32,
+    pub pid: i32,
     /// The daemon's dup of the PTY master: input, resize, and the copy that
     /// keeps the shell alive if the holder dies.
-    pub(crate) custody: OwnedFd,
+    pub custody: OwnedFd,
     /// The daemon's dup of the terminal's ring segment: the copy that keeps
     /// the output a dying holder read but never sent, handed to the next
     /// holder. Always the segment the current holder writes (its SPAWNED,
@@ -32,7 +32,7 @@ pub(crate) struct HolderTerminal {
     /// holder that passes none, or whose segment this daemon cannot know (a
     /// version 4 holder that adopted it), and once the terminal ended.
     pub(super) ring: std::sync::Mutex<Option<OwnedFd>>,
-    pub(crate) sink: Arc<HolderSink>,
+    pub sink: Arc<HolderSink>,
     pub(super) service: Arc<HolderService>,
     /// A VT replay of the daemon's parsed screen, handed to a new holder
     /// after a holder crash as the terminal's prologue.
@@ -44,7 +44,7 @@ pub(crate) struct HolderTerminal {
 /// once while it holds the terminal lock, at the instant the replay shows:
 /// a caller reads there what the parser has not parsed yet
 /// ([`super::HolderSink::pending`]).
-pub(crate) type Replay = Box<dyn Fn(usize, &mut dyn FnMut()) -> Vec<u8> + Send + Sync>;
+pub type Replay = Box<dyn Fn(usize, &mut dyn FnMut()) -> Vec<u8> + Send + Sync>;
 
 /// What a new holder gets for a terminal after a holder crash.
 pub(super) struct Adoption {
@@ -69,14 +69,14 @@ impl HolderTerminal {
     /// The daemon exits and leaves the shell to the holder: the reader and
     /// the wait end without recording an end, and the holder hears DETACH
     /// (the link's end is no strike against the terminal's stream).
-    pub(crate) fn detach(&self) {
+    pub fn detach(&self) {
         self.sink.detach();
         self.service.detach(self.chan);
         self.service.untrack(self.chan);
     }
 
     /// How to replay the screen for a new holder (the surface sets it).
-    pub(crate) fn set_replay(&self, replay: Replay) {
+    pub fn set_replay(&self, replay: Replay) {
         *self.replay.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(replay);
     }
 
@@ -102,7 +102,7 @@ impl HolderTerminal {
     /// parser confirmed (read at the replay's instant): after clear-history,
     /// so a restarted daemon restores the cleared screen and only the output
     /// since, not the history the older snapshot and ring still hold.
-    pub(crate) fn resnapshot(&self) {
+    pub fn resnapshot(&self) {
         let mut base = None;
         let replay = self.replay_at(SNAPSHOT_MAX_BYTES, &mut || {
             base = Some(self.sink.pending().confirmed);
@@ -239,7 +239,7 @@ impl HolderTerminal {
         self.ring.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     }
 
-    pub(crate) fn is_detached(&self) -> bool {
+    pub fn is_detached(&self) -> bool {
         self.sink.is_detached()
     }
 
@@ -277,7 +277,7 @@ fn fit(prologue: Vec<u8>, max_bytes: usize) -> Vec<u8> {
 /// The local-runtime launch of `terminal`: output from the holder's stream,
 /// input and resize on the custody master, kill through the holder, and the
 /// end the holder reports.
-pub(crate) fn holder_local_launch(
+pub fn holder_local_launch(
     terminal: &Arc<HolderTerminal>,
     command: Vec<String>,
     cwd: Option<String>,

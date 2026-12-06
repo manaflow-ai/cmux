@@ -30,28 +30,28 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 /// The registry's file inside the session state directory.
-pub(crate) const CHIEFS_FILE: &str = "chiefs.sqlite3";
+pub const CHIEFS_FILE: &str = "chiefs.sqlite3";
 /// The default Chief's id: the participant `agent_mux` of every install.
-pub(crate) const DEFAULT_CHIEF: &str = "agent_mux";
+pub const DEFAULT_CHIEF: &str = "agent_mux";
 /// Idempotency keys kept per caller (the oldest go first).
 const LEDGER_KEYS_PER_ACTOR: i64 = 256;
 /// The largest avatar image (decoded bytes).
-pub(crate) const MAX_AVATAR_BYTES: usize = 1024 * 1024;
+pub const MAX_AVATAR_BYTES: usize = 1024 * 1024;
 /// Chiefs one home may have (tombstones not counted).
 /// Measured: not timed; each live chief keeps one `optchat-chief host` brain process
 /// (`chief_brains.rs`), so 64 bounds the brain processes one home runs.
-pub(crate) const MAX_CHIEFS: usize = 64;
+pub const MAX_CHIEFS: usize = 64;
 const SCHEMA_VERSION: i64 = 1;
 
 /// The tools a Chief may be granted (DESIGN.md section 4). `chiefs`: see,
 /// make and edit other Chiefs within its own grant (server/chief_manage.rs).
-pub(crate) const TOOLS: [&str; 7] =
+pub const TOOLS: [&str; 7] =
     ["browser", "chiefs", "cloud_vms", "memory_import", "spawn", "tell", "workspaces"];
 /// A new Chief's tools when the person names none (`chiefs` is on by
 /// default, Lawrence 2026-10-14).
-pub(crate) const DEFAULT_NEW_TOOLS: [&str; 4] = ["chiefs", "spawn", "tell", "workspaces"];
+pub const DEFAULT_NEW_TOOLS: [&str; 4] = ["chiefs", "spawn", "tell", "workspaces"];
 /// The grant fields of a record (who may hold what), by request field name.
-pub(crate) const GRANT_FIELDS: [&str; 7] =
+pub const GRANT_FIELDS: [&str; 7] =
     ["effort", "harness", "harnesses", "locked", "model", "self_edit", "tools"];
 /// The meta key of the one-time migration that gives every record that
 /// existed before the `chiefs` grant was on by default that grant.
@@ -61,28 +61,28 @@ const CHIEFS_GRANT_MIGRATION: &str = "chiefs_grant_v1";
 /// Every item is on by default for the default Chief and a new Chief
 /// (Lawrence 2026-10-19, u2586: "chiefs can edit their own configuration");
 /// the person narrows it, or locks the Chief (`locked`).
-pub(crate) const SELF_EDITABLE: [&str; 6] =
+pub const SELF_EDITABLE: [&str; 6] =
     ["avatar", "display_name", "engine", "instructions", "personality", "role"];
 /// The record fields the `engine` self_edit item covers.
-pub(crate) const ENGINE_FIELDS: [&str; 3] = ["effort", "harness", "model"];
+pub const ENGINE_FIELDS: [&str; 3] = ["effort", "harness", "model"];
 /// The `self_edit` item a request field needs: the field's own name, or
 /// `engine` for an engine field.
-pub(crate) fn self_edit_item(field: &str) -> &str {
+pub fn self_edit_item(field: &str) -> &str {
     if ENGINE_FIELDS.contains(&field) { "engine" } else { field }
 }
 /// The meta key of the one-time migration that gives every record whose
 /// `self_edit` is still the old default (`["avatar"]`) the full set.
 const SELF_EDIT_MIGRATION: &str = "self_edit_v2";
 /// Revisions kept per Chief in `chief_history` (the oldest go first).
-pub(crate) const HISTORY_PER_CHIEF: i64 = 100;
+pub const HISTORY_PER_CHIEF: i64 = 100;
 /// The avatar types (the alias's media_type values).
-pub(crate) const AVATAR_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
+pub const AVATAR_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
 /// The fields a page changes only on the person's gesture
 /// (`chief-profile-ws-v1`): the person's grant (tools, harnesses, the engine's
 /// harness, model and effort, self_edit), and what the Chief is told to do
 /// (instructions, personality). Chief messages render in that page, so
 /// injected content must not plant behavior a Chief then acts on.
-pub(crate) const GESTURE_FIELDS: [&str; 9] = [
+pub const GESTURE_FIELDS: [&str; 9] = [
     "effort",
     "harness",
     "harnesses",
@@ -96,14 +96,14 @@ pub(crate) const GESTURE_FIELDS: [&str; 9] = [
 
 /// Whether request fields name a field a page changes only on the person's
 /// gesture ([`GESTURE_FIELDS`]).
-pub(crate) fn names_gesture_field(fields: &Map<String, Value>) -> bool {
+pub fn names_gesture_field(fields: &Map<String, Value>) -> bool {
     GESTURE_FIELDS.iter().any(|field| fields.contains_key(*field))
 }
 
 /// A refusal; the resource layer maps it to `operation.failed` with
 /// `details.reason` [`Refusal::reason`] (or `validation.invalid` for a field).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     /// A field value is out of range: the field and why.
     Invalid(&'static str, String),
     NotFound,
@@ -139,7 +139,7 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    pub(crate) fn reason(&self) -> &'static str {
+    pub fn reason(&self) -> &'static str {
         match self {
             Self::Invalid(..) => "invalid",
             Self::NotFound => "chief_not_found",
@@ -158,19 +158,19 @@ impl Refusal {
     }
 }
 
-pub(crate) type Outcome<T> = Result<T, Refusal>;
+pub type Outcome<T> = Result<T, Refusal>;
 /// A Chief's picture: its reference and its bytes.
-pub(crate) type AvatarBytes = Option<(AvatarRef, Vec<u8>)>;
+pub type AvatarBytes = Option<(AvatarRef, Vec<u8>)>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AvatarRef {
+pub struct AvatarRef {
     pub sha256: String,
     pub media_type: String,
     pub bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub(crate) struct Engine {
+pub struct Engine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +181,7 @@ pub(crate) struct Engine {
 
 /// One Chief (DESIGN.md section 1); the wire form is this JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ChiefRecord {
+pub struct ChiefRecord {
     pub id: String,
     pub display_name: String,
     pub role: String,
@@ -209,7 +209,7 @@ pub(crate) struct ChiefRecord {
 
 /// A person's avatar write (`participant.avatar.set`), as committed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PersonAvatarWrite {
+pub struct PersonAvatarWrite {
     pub avatar: Option<AvatarRef>,
     pub revision: u64,
     #[serde(default)]
@@ -220,7 +220,7 @@ pub(crate) struct PersonAvatarWrite {
 
 /// One kept revision of a Chief's record (`chief.profile.history`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Revision {
+pub struct Revision {
     pub rev: u64,
     pub record: ChiefRecord,
     pub actor: String,
@@ -229,14 +229,14 @@ pub(crate) struct Revision {
 }
 
 impl Revision {
-    pub(crate) fn wire(&self) -> Value {
+    pub fn wire(&self) -> Value {
         json!({"rev": self.rev, "at": self.at, "actor": self.actor,
                "operation": self.operation, "record": wire(&self.record)})
     }
 }
 
 /// The full `self_edit` set ([`SELF_EDITABLE`]), sorted.
-pub(crate) fn full_self_edit() -> Vec<String> {
+pub fn full_self_edit() -> Vec<String> {
     SELF_EDITABLE.iter().map(|f| (*f).to_owned()).collect()
 }
 
@@ -244,7 +244,7 @@ pub(crate) fn full_self_edit() -> Vec<String> {
 /// profile, grant and engine fields that differ; never `locked`, which is the
 /// person's alone and never undone by an undo), for `chief.profile.undo`. The
 /// picture is apart: compare `avatar` yourself.
-pub(crate) fn fields_to_restore(current: &ChiefRecord, target: &ChiefRecord) -> Map<String, Value> {
+pub fn fields_to_restore(current: &ChiefRecord, target: &ChiefRecord) -> Map<String, Value> {
     let mut fields = Map::new();
     let mut text = |name: &str, now: &str, then: &str| {
         if now != then {
@@ -272,25 +272,25 @@ pub(crate) fn fields_to_restore(current: &ChiefRecord, target: &ChiefRecord) -> 
 }
 
 /// An avatar change: new bytes, or none.
-pub(crate) enum AvatarChange {
+pub enum AvatarChange {
     Set { media_type: String, bytes: Vec<u8> },
     Clear,
 }
 
 /// The daemon's registry, opened on first use.
 #[derive(Default)]
-pub(crate) struct ChiefHost {
-    pub(crate) store: Mutex<Option<ChiefStore>>,
+pub struct ChiefHost {
+    pub store: Mutex<Option<ChiefStore>>,
     /// The brain supervisor's inbox (chief_brains.rs), when it runs.
-    pub(crate) brains: crate::chief_brains::Slot,
+    pub brains: crate::chief_brains::Slot,
 }
 
-pub(crate) struct ChiefStore {
+pub struct ChiefStore {
     connection: Connection,
 }
 
 impl ChiefStore {
-    pub(crate) fn open(directory: Option<&Path>) -> anyhow::Result<Self> {
+    pub fn open(directory: Option<&Path>) -> anyhow::Result<Self> {
         let connection = match directory {
             Some(directory) => {
                 let path = directory.join(CHIEFS_FILE);
@@ -400,7 +400,7 @@ impl ChiefStore {
     }
 
     /// Every live Chief, the default first, then in creation order.
-    pub(crate) fn list(&self) -> anyhow::Result<Vec<ChiefRecord>> {
+    pub fn list(&self) -> anyhow::Result<Vec<ChiefRecord>> {
         let mut statement = self.connection.prepare(
             "SELECT record FROM chief WHERE record IS NOT NULL ORDER BY seq ASC, id ASC",
         )?;
@@ -414,7 +414,7 @@ impl ChiefStore {
     }
 
     /// The ids of deleted Chiefs (their tombstones), in deletion order.
-    pub(crate) fn deleted(&self) -> anyhow::Result<Vec<String>> {
+    pub fn deleted(&self) -> anyhow::Result<Vec<String>> {
         let mut statement = self
             .connection
             .prepare("SELECT id FROM chief WHERE record IS NULL ORDER BY deleted_at ASC, id ASC")?;
@@ -422,12 +422,12 @@ impl ChiefStore {
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
-    pub(crate) fn get(&self, id: &str) -> anyhow::Result<Option<ChiefRecord>> {
+    pub fn get(&self, id: &str) -> anyhow::Result<Option<ChiefRecord>> {
         load(&self.connection, id)
     }
 
     /// The avatar bytes of a live Chief: its reference and the bytes.
-    pub(crate) fn avatar(&self, id: &str) -> anyhow::Result<Outcome<AvatarBytes>> {
+    pub fn avatar(&self, id: &str) -> anyhow::Result<Outcome<AvatarBytes>> {
         let Some(record) = load(&self.connection, id)? else { return Ok(Err(Refusal::NotFound)) };
         let Some(avatar) = record.avatar else { return Ok(Ok(None)) };
         let data: Vec<u8> = self.connection.query_row(
@@ -439,7 +439,7 @@ impl ChiefStore {
     }
 
     /// A person's avatar (participant-avatars-v1): its reference and bytes.
-    pub(crate) fn person_avatar(&self, participant: &str) -> anyhow::Result<AvatarBytes> {
+    pub fn person_avatar(&self, participant: &str) -> anyhow::Result<AvatarBytes> {
         let row: Option<(String, String, i64, Vec<u8>)> = self
             .connection
             .query_row(
@@ -461,7 +461,7 @@ impl ChiefStore {
     /// go in the same transaction. `revision` is the people's avatar
     /// revision (it moves on every change); `changed` is whether this write
     /// changed the stored picture.
-    pub(crate) fn set_person_avatar(
+    pub fn set_person_avatar(
         &mut self,
         participant: &str,
         key: &str,
@@ -546,7 +546,7 @@ impl ChiefStore {
     /// A Chief's kept revisions, newest first, at most `limit`: every
     /// committed state of its record with the actor and operation that made
     /// it (`chief.profile.history`).
-    pub(crate) fn history(&self, id: &str, limit: i64) -> anyhow::Result<Vec<Revision>> {
+    pub fn history(&self, id: &str, limit: i64) -> anyhow::Result<Vec<Revision>> {
         let mut statement = self.connection.prepare(
             "SELECT rev, record, actor, operation, at FROM chief_history
              WHERE id = ?1 ORDER BY rev DESC LIMIT ?2",
@@ -575,7 +575,7 @@ impl ChiefStore {
     }
 
     /// The bytes of a kept picture (an undo restores a picture by its hash).
-    pub(crate) fn avatar_bytes(&self, sha256: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    pub fn avatar_bytes(&self, sha256: &str) -> anyhow::Result<Option<Vec<u8>>> {
         Ok(self
             .connection
             .query_row("SELECT data FROM avatar WHERE sha256 = ?1", [sha256], |row| row.get(0))
@@ -583,8 +583,8 @@ impl ChiefStore {
     }
 
     /// The ledger's actors, oldest first (tests: who a write is recorded as).
-    #[cfg(test)]
-    pub(crate) fn ledger_actors(&self) -> rusqlite::Result<Vec<String>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ledger_actors(&self) -> rusqlite::Result<Vec<String>> {
         let mut statement = self.connection.prepare("SELECT actor FROM op_ledger ORDER BY seq")?;
         statement.query_map([], |row| row.get(0))?.collect()
     }
@@ -593,7 +593,7 @@ impl ChiefStore {
     /// `request` answers the committed result with `replayed` true; another
     /// request under the key is [`Refusal::KeyConflict`]. The newest
     /// [`LEDGER_KEYS_PER_ACTOR`] keys of each actor are kept.
-    pub(crate) fn mutate(
+    pub fn mutate(
         &mut self,
         actor: &str,
         key: &str,
@@ -646,7 +646,7 @@ impl ChiefStore {
 
 /// `chief.profile.create`'s write: a new record from `fields` (already checked by
 /// [`validate_fields`]).
-pub(crate) fn create(
+pub fn create(
     tx: &rusqlite::Transaction<'_>,
     fields: &Map<String, Value>,
 ) -> anyhow::Result<Outcome<ChiefRecord>> {
@@ -667,7 +667,7 @@ pub(crate) fn create(
 /// defaults, `display_name` unless `fields` names one, and only the given
 /// fields. A live record or a tombstone of `id` refuses: an adopt never
 /// revives a deleted Chief (or the memory kept for it).
-pub(crate) fn adopt(
+pub fn adopt(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     display_name: &str,
@@ -759,7 +759,7 @@ fn insert_new(
 
 /// `chief.profile.create` by the Chief `creator` (its `chiefs` grant):
 /// [`create`], with the record naming its creator.
-pub(crate) fn create_by_chief(
+pub fn create_by_chief(
     tx: &rusqlite::Transaction<'_>,
     fields: &Map<String, Value>,
     creator: &str,
@@ -778,7 +778,7 @@ pub(crate) fn create_by_chief(
 
 /// The record `record` would be after `fields` (already checked): what a
 /// grant check compares before the write.
-pub(crate) fn preview(record: &ChiefRecord, fields: &Map<String, Value>) -> ChiefRecord {
+pub fn preview(record: &ChiefRecord, fields: &Map<String, Value>) -> ChiefRecord {
     let mut next = record.clone();
     apply(&mut next, fields);
     next
@@ -786,7 +786,7 @@ pub(crate) fn preview(record: &ChiefRecord, fields: &Map<String, Value>) -> Chie
 
 /// `chief.profile.update`'s write: `fields` (already checked) on `id`, guarded by
 /// `expected_rev` when given; `avatar` sets or clears the image.
-pub(crate) fn update(
+pub fn update(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     expected_rev: Option<u64>,
@@ -819,7 +819,7 @@ pub(crate) fn update(
 
 /// `chief.profile.delete`'s write: the record becomes a tombstone (the id is never
 /// reused); the answer is the record as it was.
-pub(crate) fn delete(
+pub fn delete(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     expected_rev: Option<u64>,
@@ -839,7 +839,7 @@ pub(crate) fn delete(
 }
 
 /// Checks the profile fields of a create or update; `None` when all fit.
-pub(crate) fn validate_fields(fields: &Map<String, Value>) -> Option<Refusal> {
+pub fn validate_fields(fields: &Map<String, Value>) -> Option<Refusal> {
     let text = |name: &'static str, min: usize, max: usize| -> Option<Refusal> {
         let value = fields.get(name)?;
         let Some(text) = value.as_str() else {
@@ -896,7 +896,7 @@ pub(crate) fn validate_fields(fields: &Map<String, Value>) -> Option<Refusal> {
 
 /// The media type of an avatar image from its first bytes (PNG, JPEG, GIF
 /// or WebP), never from what a caller claims; `None` for anything else.
-pub(crate) fn sniff_avatar(bytes: &[u8]) -> Option<&'static str> {
+pub fn sniff_avatar(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -912,7 +912,7 @@ pub(crate) fn sniff_avatar(bytes: &[u8]) -> Option<&'static str> {
 
 /// Checks an avatar image: 1 to [`MAX_AVATAR_BYTES`] bytes of a PNG, JPEG,
 /// GIF or WebP; returns its media type (from the bytes).
-pub(crate) fn validate_avatar(bytes: &[u8]) -> Result<&'static str, Refusal> {
+pub fn validate_avatar(bytes: &[u8]) -> Result<&'static str, Refusal> {
     if bytes.is_empty() || bytes.len() > MAX_AVATAR_BYTES {
         return Err(Refusal::Invalid("data", format!("must be 1 to {MAX_AVATAR_BYTES} bytes")));
     }
@@ -1173,7 +1173,7 @@ fn collect_avatars(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
 /// The record as the wire shows it.
 /// `created_by` stays inside the daemon: the catalog's record has no such
 /// field, and the rule it serves is the daemon's (server/chief_manage.rs).
-pub(crate) fn wire(record: &ChiefRecord) -> Value {
+pub fn wire(record: &ChiefRecord) -> Value {
     let mut value = serde_json::to_value(record).unwrap_or_else(|_| json!({}));
     if let Some(fields) = value.as_object_mut() {
         fields.remove("created_by");

@@ -31,18 +31,18 @@ use crate::model::State;
 use crate::workspace_registry::PresentationSnapshot;
 
 /// Advertised by `identify` once the three create commands take `place`.
-pub(crate) const CAPABILITY: &str = "tab-create-place-v1";
+pub const CAPABILITY: &str = "tab-create-place-v1";
 
 /// Internal `tab.create_terminal` and `tab.create_browser` field (never
 /// accepted from a v2 client; the catalog refuses unknown fields): the
 /// checked `place` of the request.
-pub(crate) const PLACE_FIELD: &str = "tab_place";
+pub const PLACE_FIELD: &str = "tab_place";
 
 /// Internal field, as [`PLACE_FIELD`]: the `transaction` of a `new-tab` or a
 /// `new-frontend-browser-tab`, which the tab's `tab-added` carries. A
 /// conversation tab keeps its own field
 /// ([`crate::mux::FRONTEND_BROWSER_TRANSACTION_FIELD`]).
-pub(crate) const TRANSACTION_FIELD: &str = "tab_transaction";
+pub const TRANSACTION_FIELD: &str = "tab_transaction";
 
 /// Internal field, as [`PLACE_FIELD`]: what the daemon knew when the request
 /// arrived (its connection, the slot of its creation, and the run of the
@@ -50,7 +50,7 @@ pub(crate) const TRANSACTION_FIELD: &str = "tab_transaction";
 /// can carry another value: the creation fingerprint leaves it out
 /// (`semantic_creation_fields`), and the effect of the creation reads it
 /// (`creation_effect_fields`).
-pub(crate) const ORIGIN_FIELD: &str = "tab_place_origin";
+pub const ORIGIN_FIELD: &str = "tab_place_origin";
 
 /// The connection of a creation that no connection of this run asked for.
 const NO_CLIENT: u64 = u64::MAX;
@@ -71,7 +71,7 @@ fn is_transaction(name: &str) -> bool {
 /// `place` of a create request: exactly one of `after`, `after_creation`,
 /// `before` and `start`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-pub(crate) struct TabPlaceRequest {
+pub struct TabPlaceRequest {
     /// Right after this tab of the pane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after: Option<SurfaceId>,
@@ -92,7 +92,7 @@ pub(crate) struct TabPlaceRequest {
 
 /// The tab or the strip end that a new tab is put next to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Anchor {
+pub enum Anchor {
     After(SurfaceId),
     AfterCreation(String),
     Before(SurfaceId),
@@ -101,16 +101,16 @@ pub(crate) enum Anchor {
 
 /// A checked [`TabPlaceRequest`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TabPlace {
-    pub(crate) anchor: Anchor,
-    pub(crate) joins: bool,
+pub struct TabPlace {
+    pub anchor: Anchor,
+    pub joins: bool,
 }
 
 impl TabPlaceRequest {
     /// The place that the request names. A request that names no position,
     /// or more than one, is refused: a daemon that guessed would put the tab
     /// where its client does not show it.
-    pub(crate) fn checked(&self) -> anyhow::Result<TabPlace> {
+    pub fn checked(&self) -> anyhow::Result<TabPlace> {
         anyhow::ensure!(
             self.after_creation.as_deref().is_none_or(is_transaction),
             "bad request: place.after_creation must be 1-128 printable ASCII characters"
@@ -135,15 +135,15 @@ impl TabPlaceRequest {
 
 /// What the handler of a create request gives to the creation of its tab.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Scope {
+pub struct Scope {
     /// The connection of the request.
-    pub(crate) client: u64,
+    pub client: u64,
     /// The checked `place` of the request.
-    pub(crate) place: Option<TabPlaceRequest>,
+    pub place: Option<TabPlaceRequest>,
     /// The `transaction` of a `new-tab` or a `new-frontend-browser-tab`.
-    pub(crate) transaction: Option<String>,
+    pub transaction: Option<String>,
     /// The slot of the creation in the list of its pane.
-    pub(crate) hole: Option<u64>,
+    pub hole: Option<u64>,
 }
 
 thread_local! {
@@ -152,7 +152,7 @@ thread_local! {
 
 /// Restores the scope that was set before [`enter`], when it drops.
 #[must_use = "the scope ends when this value drops"]
-pub(crate) struct Entered(Option<Scope>);
+pub struct Entered(Option<Scope>);
 
 impl Drop for Entered {
     fn drop(&mut self) {
@@ -162,14 +162,14 @@ impl Drop for Entered {
 
 /// The next tab creation of this thread takes `scope`, until the returned
 /// value drops.
-pub(crate) fn enter(scope: Scope) -> Entered {
+pub fn enter(scope: Scope) -> Entered {
     Entered(SCOPED.with(|slot| slot.replace(Some(scope))))
 }
 
 /// Put the scope of a creation into its effect `fields`, once: a second
 /// creation in the same scope has no place. A creation with no `place` and
 /// no transaction gets no field, so its stored intent is as before.
-pub(crate) fn insert_fields(fields: &mut Map<String, Value>) {
+pub fn insert_fields(fields: &mut Map<String, Value>) {
     let Some(scope) = SCOPED.with(Cell::take) else { return };
     if let Some(place) = scope.place.as_ref().and_then(|place| serde_json::to_value(place).ok()) {
         fields.insert(PLACE_FIELD.to_string(), place);
@@ -188,30 +188,30 @@ pub(crate) fn insert_fields(fields: &mut Map<String, Value>) {
 
 /// The place facts of a tab creation's effect fields.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Placed {
-    pub(crate) place: Option<TabPlace>,
+pub struct Placed {
+    pub place: Option<TabPlace>,
     /// The transaction that the tab's `tab-added` carries.
-    pub(crate) transaction: Option<Arc<str>>,
+    pub transaction: Option<Arc<str>>,
     /// The connection of the request.
-    pub(crate) client: Option<u64>,
+    pub client: Option<u64>,
     /// The slot of the creation in the list of its pane.
-    pub(crate) hole: Option<u64>,
+    pub hole: Option<u64>,
 }
 
 /// Where the attach of a new tab puts it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Landing {
+pub struct Landing {
     /// The index of the pane's strip that the tab takes at its attach.
-    pub(crate) index: usize,
+    pub index: usize,
     /// The tab group that the tab then joins, and its index among the
     /// members ([`Mux::join_new_tab`]).
-    pub(crate) joins: Option<(String, usize)>,
+    pub joins: Option<(String, usize)>,
     /// The tab takes the active tab of the pane.
-    pub(crate) active: bool,
+    pub active: bool,
 }
 
 impl Placed {
-    pub(crate) fn of(fields: &Map<String, Value>) -> Self {
+    pub fn of(fields: &Map<String, Value>) -> Self {
         let place = fields
             .get(PLACE_FIELD)
             .and_then(|place| serde_json::from_value::<TabPlaceRequest>(place.clone()).ok())
@@ -235,7 +235,7 @@ impl Placed {
     /// `activate` the tab asks for the active tab of the pane. The caller
     /// holds the state lock and inserts the tab at the index in the same
     /// lock.
-    pub(crate) fn land(
+    pub fn land(
         &self,
         state: &State,
         presentation: &PresentationSnapshot,
@@ -276,7 +276,7 @@ impl Placed {
     /// it asks for the active tab of the pane. A creation with a slot gets
     /// the answer of the list; each other creation gets the active tab when
     /// it asks, as before `place`. The caller holds the state lock.
-    pub(crate) fn takes_active(&self, state: &State, pane: PaneId, asks: bool) -> bool {
+    pub fn takes_active(&self, state: &State, pane: PaneId, asks: bool) -> bool {
         let Some(number) = self.hole else { return asks };
         let open =
             |tab: SurfaceId| state.panes.get(&pane).is_some_and(|pane| pane.tabs.contains(&tab));
@@ -297,13 +297,13 @@ fn active_now(state: &State, pane: PaneId) -> ActiveNow {
 /// The index of a terminal tab's creation ([`super::tab_slot`]) and its
 /// place: what the attach of a new terminal tab reads of its effect fields.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Spot {
-    pub(crate) index: Option<usize>,
-    pub(crate) placed: Placed,
+pub struct Spot {
+    pub index: Option<usize>,
+    pub placed: Placed,
 }
 
 impl Spot {
-    pub(crate) fn of(fields: &Map<String, Value>) -> Self {
+    pub fn of(fields: &Map<String, Value>) -> Self {
         Self { index: super::tab_slot::effect_index(fields), placed: Placed::of(fields) }
     }
 }
@@ -312,31 +312,31 @@ impl Spot {
 /// lists: a creation takes its slot outside the commit of a strip change,
 /// which works on a copy of the state.
 #[derive(Clone, Default)]
-pub(crate) struct SharedPlaceLists(Arc<Mutex<PlaceLists>>);
+pub struct SharedPlaceLists(Arc<Mutex<PlaceLists>>);
 
 impl SharedPlaceLists {
     /// The lists. A caller that needs the state lock also takes it first.
-    pub(crate) fn lock(&self) -> MutexGuard<'_, PlaceLists> {
+    pub fn lock(&self) -> MutexGuard<'_, PlaceLists> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// A create request as the place rules read it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CreateRequest<'a> {
+pub struct CreateRequest<'a> {
     /// The connection of the request.
-    pub(crate) client: u64,
+    pub client: u64,
     /// The pane that the request names.
-    pub(crate) pane: Option<PaneId>,
-    pub(crate) place: Option<&'a TabPlaceRequest>,
+    pub pane: Option<PaneId>,
+    pub place: Option<&'a TabPlaceRequest>,
     /// The `transaction` of the request: the name of its creation.
-    pub(crate) transaction: Option<&'a str>,
+    pub transaction: Option<&'a str>,
 }
 
 /// The creation of one create request in its handler. When it drops, a
 /// creation that made no tab leaves its slot.
 #[must_use = "the creation ends when this value drops"]
-pub(crate) struct Placing<'a> {
+pub struct Placing<'a> {
     mux: &'a Mux,
     hole: Option<u64>,
     _entered: Entered,
@@ -345,7 +345,7 @@ pub(crate) struct Placing<'a> {
 impl Placing<'_> {
     /// The create gave `tab`. A creation whose attach did not take its slot
     /// (a replayed create, a tab with no `place`) names that tab from now on.
-    pub(crate) fn made(&self, tab: SurfaceId) {
+    pub fn made(&self, tab: SurfaceId) {
         self.mux.end_tab_creation(self.hole, Some(tab));
     }
 }
@@ -361,7 +361,7 @@ impl Mux {
     /// pane, and the number of the slot is returned. No slot: the request
     /// has no `place` and no `transaction`, names no pane of the session, or
     /// has a `place` that its handler refuses.
-    pub(crate) fn admit_tab_creation(&self, request: CreateRequest<'_>) -> Option<u64> {
+    pub fn admit_tab_creation(&self, request: CreateRequest<'_>) -> Option<u64> {
         let pane = request.pane?;
         let place = request.place.map(TabPlaceRequest::checked).transpose().ok()?;
         if place.is_none() && request.transaction.is_none() {
@@ -388,7 +388,7 @@ impl Mux {
     /// creation of this thread carries the place until the returned value
     /// drops. `carried`: the creation's `tab-added` gets the transaction
     /// from the field of this file (a conversation tab has its own field).
-    pub(crate) fn place_tab_creation(
+    pub fn place_tab_creation(
         &self,
         request: CreateRequest<'_>,
         hole: Option<u64>,
@@ -421,7 +421,7 @@ impl Mux {
     /// The creation with the slot `hole` ended: with `tab` it names that tab
     /// from now on, with none it made no tab. Nothing for a creation that
     /// has its tab already.
-    pub(crate) fn end_tab_creation(&self, hole: Option<u64>, tab: Option<SurfaceId>) {
+    pub fn end_tab_creation(&self, hole: Option<u64>, tab: Option<SurfaceId>) {
         let Some(hole) = hole else { return };
         // A drop calls this, also while a panic unwinds: a poisoned state
         // lock gives its value, not a second panic.
@@ -430,14 +430,14 @@ impl Mux {
     }
 
     /// The connection `client` closed: no later request names its creations.
-    pub(crate) fn forget_tab_creations(&self, client: u64) {
+    pub fn forget_tab_creations(&self, client: u64) {
         self.with_state(|state| state.tab_places.lock().forget_client(client));
     }
 
     /// `added`, a tab that attached right after the run of a tab group,
     /// joins the group at its index among the members ([`Landing::joins`]).
     /// A refused join leaves the tab after the run with no group.
-    pub(crate) fn join_new_tab(self: &Arc<Self>, added: SurfaceId, joins: Option<(String, usize)>) {
+    pub fn join_new_tab(self: &Arc<Self>, added: SurfaceId, joins: Option<(String, usize)>) {
         let Some((group, index)) = joins else { return };
         let request = StripRequest::local(&Actor::Daemon, "tab.group.add");
         match self.tab_group_add(request, &group, move |_| Ok(vec![added]), Some(index)) {
@@ -449,18 +449,18 @@ impl Mux {
 
 /// One entry of a pane's strip as the place rules see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Slot {
+pub struct Slot {
     /// The tab of the entry.
-    pub(crate) tab: Option<SurfaceId>,
+    pub tab: Option<SurfaceId>,
     /// A pinned tab: no placed tab goes before it.
-    pub(crate) pinned: bool,
+    pub pinned: bool,
     /// The tab group run of the entry: entries with one number are one run.
-    pub(crate) group: Option<usize>,
+    pub group: Option<usize>,
 }
 
 /// The side of a strip entry, or the strip end, that a new tab takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Wanted {
+pub enum Wanted {
     /// Right after the entry at this index.
     After(usize),
     /// Right before the entry at this index.
@@ -471,9 +471,9 @@ pub(crate) enum Wanted {
 
 /// The index of `slots` that a new tab takes, and the run that it joins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Settled {
-    pub(crate) index: usize,
-    pub(crate) joined: Option<usize>,
+pub struct Settled {
+    pub index: usize,
+    pub joined: Option<usize>,
 }
 
 /// Where a new tab lands in `slots`.
@@ -483,7 +483,7 @@ pub(crate) struct Settled {
 /// never splits a run: a slot inside a run moves to the end of the run when
 /// the tab is put after its anchor (as the old `after` field of a browser
 /// tab did), and to the start of the run when it is put before its anchor.
-pub(crate) fn settle(slots: &[Slot], wanted: Wanted, joins: bool) -> Settled {
+pub fn settle(slots: &[Slot], wanted: Wanted, joins: bool) -> Settled {
     let floor = slots.iter().rposition(|slot| slot.pinned).map_or(0, |last| last.saturating_add(1));
     let (raw, anchor, before) = match wanted {
         Wanted::After(anchor) => (anchor.saturating_add(1), Some(anchor), false),
@@ -512,7 +512,7 @@ pub(crate) fn settle(slots: &[Slot], wanted: Wanted, joins: bool) -> Settled {
 
 /// The strip of `pane` as the place rules see it, and the id of the tab
 /// group of each run number.
-pub(crate) fn strip_slots(
+pub fn strip_slots(
     state: &State,
     presentation: &PresentationSnapshot,
     pane: PaneId,

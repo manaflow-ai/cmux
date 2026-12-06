@@ -13,7 +13,7 @@ use crate::state::conversation_tabs_store::{
 
 /// What one connection reads of the tab kinds: the capabilities it had negotiated at one moment.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TabProjection {
+pub struct TabProjection {
     downgrade: Option<ConversationTabDowngrade>,
     closed: bool,
 }
@@ -21,25 +21,25 @@ pub(crate) struct TabProjection {
 impl TabProjection {
     /// The projection of a connection whose negotiated tab capabilities leave it `downgrade`
     /// (none when it reads every kind canonically), and which reads closed kinds when `closed`.
-    pub(crate) fn new(downgrade: Option<ConversationTabDowngrade>, closed: bool) -> Self {
+    pub fn new(downgrade: Option<ConversationTabDowngrade>, closed: bool) -> Self {
         Self { downgrade, closed }
     }
 
     /// The projection of a connection that negotiated each tab capability.
     #[cfg(test)]
-    pub(crate) fn canonical() -> Self {
+    pub fn canonical() -> Self {
         Self { downgrade: None, closed: true }
     }
 
     /// Whether this is the projection of a connection that negotiated each tab capability: it
     /// changes nothing.
-    pub(crate) fn is_canonical(self) -> bool {
+    pub fn is_canonical(self) -> bool {
         self.downgrade.is_none() && self.closed
     }
 
     /// Rewrites `value`, a whole control message, as this connection reads it. Returns whether
     /// anything changed.
-    pub(crate) fn project(self, value: &mut Value) -> bool {
+    pub fn project(self, value: &mut Value) -> bool {
         let mut changed = false;
         if let Some(downgrade) = self.downgrade
             && conversation_tabs_present()
@@ -55,7 +55,7 @@ impl TabProjection {
     /// [`Self::project`] of the raw reply `{"data": data, ..}`, for a caller that holds only its
     /// `data`: the reply's other fields (`id`, `ok`) are not tab values. `data` goes into that
     /// envelope and comes back, so the rewrite is the one of the whole message, with no copy.
-    pub(crate) fn project_data(self, data: &mut Value) -> bool {
+    pub fn project_data(self, data: &mut Value) -> bool {
         // The envelope is a map made by hand. `json!` serializes an expression into a new
         // value, which is a deep copy of `data`.
         let mut envelope = serde_json::Map::new();

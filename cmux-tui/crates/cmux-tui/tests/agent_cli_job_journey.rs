@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use acpmux::config::{Config, ProfileSources, StoreMode};
 use acpmux::harness_health::Settings;
 use acpmux::hub::Hub;
-use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
+use cmux_tui_core_server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
 use journey_support::Machine;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;

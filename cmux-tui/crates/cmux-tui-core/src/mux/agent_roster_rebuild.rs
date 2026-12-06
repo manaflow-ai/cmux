@@ -36,20 +36,20 @@ const REBUILD_PAGE: usize = 512;
 
 /// The first retry of a rebuild read that failed; each failure in a row
 /// doubles it, up to [`REBUILD_RETRY_LONGEST`].
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const REBUILD_RETRY_FIRST: Duration = Duration::from_millis(100);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const REBUILD_RETRY_FIRST: Duration = Duration::from_millis(5);
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const REBUILD_RETRY_LONGEST: Duration = Duration::from_secs(30);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const REBUILD_RETRY_LONGEST: Duration = Duration::from_millis(20);
 /// Failed reads in a row after which the rebuild gives up for this run
 /// (about 3 min of retries): the stale mark stays, and the next start
 /// rebuilds again.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const REBUILD_READ_ATTEMPTS: u32 = 15;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const REBUILD_READ_ATTEMPTS: u32 = 4;
 
 /// How long the roster's owner waits before it tries a failed background
@@ -107,7 +107,8 @@ impl Mux {
     }
 
     /// The rebuild's own cursor (how far it folded), while one runs.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     pub(in crate::mux) fn agent_roster_rebuild_cursor_for_test(&self) -> Option<u64> {
         let slot = self.agent_roster_worker.rebuild.lock().unwrap_or_else(PoisonError::into_inner);
         slot.as_ref().map(|rebuild| rebuild.host.cursor)
@@ -149,7 +150,7 @@ impl Mux {
         if !self.agent_roster_rebuilding() || self.agent_roster_replaying() {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if rebuild_faults::held(&self.session) {
             return;
         }
@@ -168,9 +169,9 @@ impl Mux {
             }
             let cursor = rebuild.host.cursor;
             let kinds = AgentRoster::folds_kind;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let injected = rebuild_faults::take_failing_read(&self.session);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let injected = false;
             let page = match fold.reader(&self.journal_kernel) {
                 _ if injected => Err(anyhow::anyhow!("an injected rebuild read failure")),
@@ -294,7 +295,7 @@ impl Mux {
         // so it writes the reducer's verdict on them (`ReportEchoes`); until
         // it is done guarded sends wait.
         worker.reconcile_pending.store(true, Ordering::Release);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fold.note_io_for_test();
         let reconciled = self.reconcile_after_replay(fold.reader(&self.journal_kernel));
         drop(fold);
@@ -309,6 +310,7 @@ impl Mux {
 
 /// Faults a test puts into one session's rebuild: a held rebuild takes no
 /// slice, and a failing read fails the next slices' reads.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "agent_roster_rebuild_rebuild_faults_tests.rs"]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 pub(in crate::mux) mod rebuild_faults;

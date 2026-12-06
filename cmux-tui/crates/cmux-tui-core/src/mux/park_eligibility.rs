@@ -30,7 +30,7 @@ use super::*;
 
 /// Why a terminal was not parked: `park-tabs`' `refused[].reason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParkRefusal {
+pub enum ParkRefusal {
     /// A client holds an attach stream on one of its views.
     Attached,
     /// `set-terminal-keep on`.
@@ -52,7 +52,7 @@ pub(crate) enum ParkRefusal {
 }
 
 impl ParkRefusal {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Attached => "attached",
             Self::Kept => "kept",
@@ -69,51 +69,51 @@ impl ParkRefusal {
 
 /// What a terminal does now, as far as parking it goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct ParkFacts {
+pub struct ParkFacts {
     /// A client holds an attach stream on one of its views.
-    pub(crate) attached: bool,
+    pub attached: bool,
     /// `set-terminal-keep on`.
-    pub(crate) kept: bool,
+    pub kept: bool,
     /// Its workspace is pinned or kept awake, or no workspace of it was found.
-    pub(crate) workspace_kept: bool,
+    pub workspace_kept: bool,
     /// [`saved_state_ready`].
-    pub(crate) saved_state_ready: bool,
+    pub saved_state_ready: bool,
     /// A program reports a status in it (OSC 7501).
-    pub(crate) program_reported: bool,
+    pub program_reported: bool,
     /// A command runs (OSC 133 `C` seen, its `D` not yet).
-    pub(crate) command_running: bool,
+    pub command_running: bool,
     /// When its shell drew the prompt it sits at (Unix ms); `None`: a command runs or the shell
     /// sends no OSC 133.
-    pub(crate) prompt_since_ms: Option<u64>,
+    pub prompt_since_ms: Option<u64>,
     /// Its shell runs a process of its own; `None`: unknown.
-    pub(crate) children: Option<bool>,
+    pub children: Option<bool>,
     /// A client wrote input, or the shell ran a command, since this daemon saw it start or adopted it.
-    pub(crate) used: bool,
+    pub used: bool,
     /// The program the terminal started is a shell (or login(1) that starts one).
-    pub(crate) shell: bool,
+    pub shell: bool,
     /// An agent TUI is idle in it with a session a respawn resumes (the agent roster).
-    pub(crate) resumable_agent: bool,
+    pub resumable_agent: bool,
 }
 
 /// The waivers a caller allows (module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct ParkRules {
+pub struct ParkRules {
     /// An idle agent TUI with a resumable session parks (`workspaces.freeing.agents`).
-    pub(crate) agents: bool,
+    pub agents: bool,
     /// A running command parks with its shell (`workspaces.freeing.runningCommands: relaunch`).
-    pub(crate) running_commands: bool,
+    pub running_commands: bool,
     /// A shell nobody used that has not drawn its first prompt parks (`park-tabs` only).
-    pub(crate) unused_before_prompt: bool,
+    pub unused_before_prompt: bool,
 }
 
 impl ParkRules {
     /// The PTY reclaim: idle shells only, no waiver.
-    pub(crate) const PRESSURE: Self =
+    pub const PRESSURE: Self =
         Self { agents: false, running_commands: false, unused_before_prompt: false };
 }
 
 /// Why `facts` keep the terminal running under `rules`; `None`: it may park.
-pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRefusal> {
+pub fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRefusal> {
     if facts.attached {
         return Some(ParkRefusal::Attached);
     }
@@ -154,7 +154,7 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
 /// now: the shell state save and restore change (plans/cmux-next/sidebar-recents-and-freeing-DESIGN.md,
 /// a later slice) makes this false for a terminal whose state it could not save, and every park
 /// path then keeps that terminal running ([`ParkRefusal::StateNotSaved`]).
-pub(crate) fn saved_state_ready(_surface: &Surface) -> bool {
+pub fn saved_state_ready(_surface: &Surface) -> bool {
     true
 }
 
@@ -167,7 +167,7 @@ const SHELLS: &[&str] = &[
 
 /// Whether `program` (an argv[0] or an executable path) names a shell; a login shell's leading `-`
 /// is ignored.
-pub(crate) fn is_shell_program(program: &str) -> bool {
+pub fn is_shell_program(program: &str) -> bool {
     let base = Path::new(program)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

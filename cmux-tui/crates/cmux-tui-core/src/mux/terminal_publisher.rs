@@ -44,7 +44,7 @@ use crate::terminal_metadata::TerminalNotification;
 
 /// The publisher's queue and its one worker thread.
 #[derive(Default)]
-pub(crate) struct TerminalPublisher {
+pub struct TerminalPublisher {
     shared: Arc<PublisherShared>,
 }
 
@@ -72,7 +72,7 @@ struct PublisherQueue {
     /// queued. The worker still runs the jobs queued before, then exits.
     closed: bool,
     /// Test seam: the worker takes no job while a test holds the publisher.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     held: bool,
 }
 
@@ -241,9 +241,9 @@ impl PublisherShared {
             let job = {
                 let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
                 loop {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     let held = queue.held && !queue.closed;
-                    #[cfg(not(test))]
+                    #[cfg(not(any(test, feature = "test-support")))]
                     let held = false;
                     if !held && let Some(job) = queue.jobs.pop_front() {
                         queue.busy = true;
@@ -277,13 +277,13 @@ impl PublisherShared {
 impl Mux {
     /// Queue `surface`'s pending publication (its reader found one due). A
     /// publication already queued for it publishes this change too.
-    pub(crate) fn queue_terminal_publication(self: &Arc<Self>, surface: &Arc<Surface>) {
+    pub fn queue_terminal_publication(self: &Arc<Self>, surface: &Arc<Surface>) {
         self.terminal_publisher.push(self, PublisherJob::Publish(surface.clone()));
     }
 
     /// Queue the notifications `surface`'s output asked for, after the
     /// publications its earlier output queued.
-    pub(crate) fn queue_terminal_notifications(
+    pub fn queue_terminal_notifications(
         self: &Arc<Self>,
         surface: SurfaceId,
         notifications: Vec<TerminalNotification>,
@@ -295,7 +295,7 @@ impl Mux {
 
     /// Queue what `surface`'s output brought for OSC 7577, after the jobs its
     /// earlier output queued.
-    pub(crate) fn queue_program_resume(
+    pub fn queue_program_resume(
         self: &Arc<Self>,
         surface: &Arc<Surface>,
         pending: crate::program_resume::PendingReports,
@@ -304,7 +304,7 @@ impl Mux {
     }
 
     /// Queue the attention mark of a bell in `surface`'s terminal.
-    pub(crate) fn queue_bell_notification(self: &Arc<Self>, surface: SurfaceId) {
+    pub fn queue_bell_notification(self: &Arc<Self>, surface: SurfaceId) {
         self.terminal_publisher.push(self, PublisherJob::Bell(surface));
     }
 
@@ -319,7 +319,7 @@ impl Mux {
     /// names no terminal. The output reader published and posted inline
     /// before it read the end of its stream; this keeps that order. No output
     /// frame waits behind it: the stream has ended.
-    pub(crate) fn settle_terminal_publications(&self, surface: &Arc<Surface>) {
+    pub fn settle_terminal_publications(&self, surface: &Arc<Surface>) {
         let jobs = self.terminal_publisher.settle(surface);
         self.forget_terminal_tail(surface);
         if let Some(runtime) = surface.terminal_runtime_id() {
@@ -342,10 +342,10 @@ impl Mux {
 }
 
 /// Releases a held publisher when dropped (`Mux::hold_terminal_publisher_for_test`).
-#[cfg(test)]
-pub(crate) struct TerminalPublisherHold<'a>(&'a TerminalPublisher);
+#[cfg(any(test, feature = "test-support"))]
+pub struct TerminalPublisherHold<'a>(&'a TerminalPublisher);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for TerminalPublisherHold<'_> {
     fn drop(&mut self) {
         self.0.shared.queue.lock().unwrap_or_else(PoisonError::into_inner).held = false;
@@ -353,17 +353,17 @@ impl Drop for TerminalPublisherHold<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Mux {
     /// The publisher takes no job until the returned hold drops: what readers queue meanwhile waits.
-    pub(crate) fn hold_terminal_publisher_for_test(&self) -> TerminalPublisherHold<'_> {
+    pub fn hold_terminal_publisher_for_test(&self) -> TerminalPublisherHold<'_> {
         self.terminal_publisher.shared.queue.lock().unwrap_or_else(PoisonError::into_inner).held =
             true;
         TerminalPublisherHold(&self.terminal_publisher)
     }
 
     /// Waits (at most `timeout`) until the publisher ran every job queued so far. False on the timeout.
-    pub(crate) fn wait_for_terminal_publisher_for_test(&self, timeout: Duration) -> bool {
+    pub fn wait_for_terminal_publisher_for_test(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let shared = &self.terminal_publisher.shared;
         let mut queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);

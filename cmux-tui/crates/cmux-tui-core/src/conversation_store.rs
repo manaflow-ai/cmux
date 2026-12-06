@@ -24,38 +24,38 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 #[path = "conversation_home_window.rs"]
-pub(crate) mod home_window;
+pub mod home_window;
 #[path = "conversation_import.rs"]
 mod import;
 #[path = "conversation_inbox.rs"]
-pub(crate) mod inbox;
-pub(crate) use import::ImportedMessage;
+pub mod inbox;
+pub use import::ImportedMessage;
 #[path = "conversation_links.rs"]
-pub(crate) mod links;
+pub mod links;
 #[path = "conversation_runs.rs"]
-pub(crate) mod runs;
+pub mod runs;
 #[path = "conversation_scheduled.rs"]
-pub(crate) mod scheduled;
+pub mod scheduled;
 #[path = "conversation_spill.rs"]
-pub(crate) mod spill;
+pub mod spill;
 #[path = "conversation_threads.rs"]
-pub(crate) mod threads;
+pub mod threads;
 
 /// The store's file inside the session state directory.
-pub(crate) const CONVERSATIONS_FILE: &str = "conversations.sqlite3";
+pub const CONVERSATIONS_FILE: &str = "conversations.sqlite3";
 /// 2: the op ledger is keyed by actor too (`op_ledger_v2`) and the agent loop
 /// guard lives in `agent_guard`. Version 1 ledger rows are not consulted.
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 2;
 /// Largest `tail` and `limit` a page request may ask for.
-pub(crate) const MAX_PAGE_MESSAGES: u32 = 500;
+pub const MAX_PAGE_MESSAGES: u32 = 500;
 /// The participant id of the Mac's own user in local conversations.
-pub(crate) const LOCAL_USER: &str = "user_local";
+pub const LOCAL_USER: &str = "user_local";
 
 /// Whether `participant` may hold a minted credential (`conversation-bind`):
 /// an agent, or a person other than the server's own user. A device
 /// (`remote_`) comes only from pairing, and `user_local` is every unbound
 /// trusted connection already.
-pub(crate) fn credentialed(participant: &str) -> bool {
+pub fn credentialed(participant: &str) -> bool {
     participant.starts_with("agent_")
         || (participant.starts_with("user_") && participant != LOCAL_USER)
 }
@@ -99,7 +99,7 @@ fn rejected(reject: Reject) -> anyhow::Error {
 /// The result of a committed op, stored in the idempotency ledger and
 /// returned unchanged to every replay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct OpResult {
+pub struct OpResult {
     pub rev: u64,
     /// The seq of the message the op created or changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,22 +113,22 @@ pub(crate) struct OpResult {
 
 /// A committed or replayed `conversation-op`.
 #[derive(Debug, Clone)]
-pub(crate) struct OpOutcome {
+pub struct OpOutcome {
     pub result: OpResult,
     pub replayed: bool,
 }
 
 /// A committed or replayed `conversation-create`.
 #[derive(Debug, Clone)]
-pub(crate) struct CreateOutcome {
+pub struct CreateOutcome {
     pub summary: Summary,
     pub replayed: bool,
 }
 
 #[path = "conversation_attachments.rs"]
-pub(crate) mod attachments;
+pub mod attachments;
 
-pub(crate) struct ConversationStore {
+pub struct ConversationStore {
     connection: Connection,
     /// Attachment bytes (`attachments/` beside the store) and uploads in flight.
     attachments: attachments::Attachments,
@@ -145,7 +145,7 @@ impl std::fmt::Debug for ConversationStore {
 impl ConversationStore {
     /// Open `conversations.sqlite3` in `directory`, or an in-memory store
     /// when there is no directory (an in-memory session, tests).
-    pub(crate) fn open(directory: Option<&Path>) -> anyhow::Result<Self> {
+    pub fn open(directory: Option<&Path>) -> anyhow::Result<Self> {
         let connection = match directory {
             Some(directory) => {
                 let path = directory.join(CONVERSATIONS_FILE);
@@ -267,7 +267,7 @@ impl ConversationStore {
     /// `user_local`): a random token whose SHA-256 is stored (a new token
     /// replaces the old one). A connection becomes that participant only by
     /// presenting the token (`conversation-bind`).
-    pub(crate) fn mint_agent_token(&mut self, participant: &str) -> anyhow::Result<String> {
+    pub fn mint_agent_token(&mut self, participant: &str) -> anyhow::Result<String> {
         anyhow::ensure!(
             valid_participant_id(participant) && credentialed(participant),
             "bad request: participant must be an agent or another person"
@@ -288,7 +288,7 @@ impl ConversationStore {
     /// `secure_delete` zeroes the row in the file and the WAL reset drops
     /// its old page versions, so the digest is gone from disk too. This
     /// connection is the store's only one, so nothing blocks the reset.
-    pub(crate) fn revoke_agent_token(&mut self, participant: &str) -> anyhow::Result<()> {
+    pub fn revoke_agent_token(&mut self, participant: &str) -> anyhow::Result<()> {
         let removed = self
             .connection
             .execute("DELETE FROM agent_token WHERE participant = ?1", params![participant])?;
@@ -302,7 +302,7 @@ impl ConversationStore {
     }
 
     /// Whether `token` is the current credential of `participant`.
-    pub(crate) fn verify_agent_token(
+    pub fn verify_agent_token(
         &mut self,
         participant: &str,
         token: &str,
@@ -320,7 +320,7 @@ impl ConversationStore {
 
     /// `conversation-search`: the best `limit` hits for `query` over the text
     /// of every message that is not retracted.
-    pub(crate) fn search(
+    pub fn search(
         &mut self,
         actor: &str,
         input: &cmux_conversation::SearchInput,
@@ -331,7 +331,7 @@ impl ConversationStore {
     }
 
     /// Every conversation, newest `updated_at` first.
-    pub(crate) fn list(&mut self) -> anyhow::Result<Vec<Summary>> {
+    pub fn list(&mut self) -> anyhow::Result<Vec<Summary>> {
         let transaction = self.connection.transaction()?;
         let ids = {
             let mut statement = transaction
@@ -351,7 +351,7 @@ impl ConversationStore {
 
     /// Create a conversation. A retry with the same idempotency key and the
     /// same request returns the conversation it created.
-    pub(crate) fn create(
+    pub fn create(
         &mut self,
         idempotency_key: &str,
         actor: &str,
@@ -411,7 +411,7 @@ impl ConversationStore {
     }
 
     /// The summary and the last `tail` messages, ascending by seq.
-    pub(crate) fn snapshot(
+    pub fn snapshot(
         &mut self,
         conversation: &str,
         tail: u32,
@@ -425,7 +425,7 @@ impl ConversationStore {
     }
 
     /// Up to `limit` messages with seq below `before_seq`, ascending.
-    pub(crate) fn history(
+    pub fn history(
         &mut self,
         conversation: &str,
         before_seq: u64,
@@ -438,12 +438,12 @@ impl ConversationStore {
     }
 
     /// The head of `conversation`, or `None` when it does not exist.
-    pub(crate) fn head(&mut self, conversation: &str) -> anyhow::Result<Option<ConversationHead>> {
+    pub fn head(&mut self, conversation: &str) -> anyhow::Result<Option<ConversationHead>> {
         load_head(&self.connection, conversation)
     }
 
     /// Validate a typing indicator. Typing is never stored.
-    pub(crate) fn check_typing(&mut self, conversation: &str, actor: &str) -> anyhow::Result<()> {
+    pub fn check_typing(&mut self, conversation: &str, actor: &str) -> anyhow::Result<()> {
         let head = load_head(&self.connection, conversation)?
             .ok_or_else(|| rejected(Reject::UnknownConversation))?;
         cmux_conversation::check_typing(&head, actor).map_err(rejected)
@@ -452,7 +452,7 @@ impl ConversationStore {
     /// Apply one op in one transaction: ledger check, reducer, head and
     /// message writes, ledger row. A replay with the same key and the same
     /// request returns the stored result with `replayed` and writes nothing.
-    pub(crate) fn apply_op(
+    pub fn apply_op(
         &mut self,
         conversation: &str,
         idempotency_key: &str,
@@ -471,7 +471,7 @@ impl ConversationStore {
 
     /// Apply every op in one transaction: all commit or none does (pairing a
     /// device into every conversation of its person).
-    pub(crate) fn apply_ops_atomically(
+    pub fn apply_ops_atomically(
         &mut self,
         ops: &[(String, String, String, Op)],
     ) -> anyhow::Result<Vec<OpOutcome>> {
@@ -877,7 +877,7 @@ pub enum ConversationEvent {
 
 impl ConversationEvent {
     /// The subscribe-stream JSON of this event.
-    pub(crate) fn wire_json(&self) -> Value {
+    pub fn wire_json(&self) -> Value {
         match self {
             Self::Changed { conversation, rev, transaction, change } => json!({
                 "event": "conversation-changed",
@@ -947,7 +947,7 @@ impl ConversationEvent {
     /// The `event` name of the line `subscribe` sends for it, read without building it: a
     /// page relay's mailbox takes only the events its page hears
     /// (server/cmd_subscribe.rs `subscribed_event_name`).
-    pub(crate) const fn wire_name(&self) -> &'static str {
+    pub const fn wire_name(&self) -> &'static str {
         match self {
             Self::Changed { .. } => "conversation-changed",
             Self::Typing { .. } => "conversation-typing",
@@ -964,35 +964,35 @@ impl ConversationEvent {
     }
 
     /// Run events go on `subscribe` only to a connection that asked for them.
-    pub(crate) const fn is_run(&self) -> bool {
+    pub const fn is_run(&self) -> bool {
         matches!(self, Self::Run { .. })
     }
 
     /// Live frames go on `subscribe` only to a connection that asked for them.
-    pub(crate) const fn is_live(&self) -> bool {
+    pub const fn is_live(&self) -> bool {
         matches!(self, Self::Live { .. })
     }
 
     /// Avatar changes go on `subscribe` only to a connection that asked.
-    pub(crate) const fn is_avatar(&self) -> bool {
+    pub const fn is_avatar(&self) -> bool {
         matches!(self, Self::Avatar { .. })
     }
 
     /// Chief changes go on `subscribe` only to a connection that asked.
-    pub(crate) const fn is_chief(&self) -> bool {
+    pub const fn is_chief(&self) -> bool {
         matches!(self, Self::Chief { .. })
     }
 
     /// Drafts travel on `conversation.events`, and on `subscribe` only to a
     /// connection that asked for them (`conversation-draft-events-v1`).
-    pub(crate) const fn is_draft(&self) -> bool {
+    pub const fn is_draft(&self) -> bool {
         matches!(self, Self::Draft { .. })
     }
 }
 
 /// Who types where: conversation, then participant, then the connections
 /// (control client ids) whose `on` holds it.
-pub(crate) type TypingByConversation = std::collections::BTreeMap<
+pub type TypingByConversation = std::collections::BTreeMap<
     String,
     std::collections::BTreeMap<String, std::collections::BTreeSet<u64>>,
 >;
@@ -1002,31 +1002,31 @@ pub(crate) type TypingByConversation = std::collections::BTreeMap<
 /// see each conversation's `rev` in commit order. Lock order: `publish`, then
 /// `store`, then the workspace registry.
 #[derive(Default)]
-pub(crate) struct ConversationHost {
-    pub(crate) store: Mutex<Option<ConversationStore>>,
+pub struct ConversationHost {
+    pub store: Mutex<Option<ConversationStore>>,
     /// `conversation.draft` replay and rate state (memory only).
-    pub(crate) drafts: Mutex<crate::conversation_drafts::DraftGate>,
+    pub drafts: Mutex<crate::conversation_drafts::DraftGate>,
     /// The live text of running runs (`chief-live-v1`, memory only).
-    pub(crate) live: Mutex<crate::conversation_live::LiveBuffers>,
-    pub(crate) publish: Mutex<()>,
+    pub live: Mutex<crate::conversation_live::LiveBuffers>,
+    pub publish: Mutex<()>,
     /// `conversation-inbox-op`'s recent `op_id`s (memory only). Lock order: this, then
     /// `publish`.
-    pub(crate) inbox_ops: Mutex<crate::conversation_inbox_once::InboxOpsOnce>,
+    pub inbox_ops: Mutex<crate::conversation_inbox_once::InboxOpsOnce>,
     /// The participant each connection bound with an agent token (memory only).
-    pub(crate) bindings: Mutex<std::collections::BTreeMap<u64, String>>,
+    pub bindings: Mutex<std::collections::BTreeMap<u64, String>>,
     /// Who is typing in each conversation now (memory only): typing is never
     /// stored, but a snapshot says who types so a client that missed a
     /// typing item can recover the state. Each typist keeps the connections
     /// that turned it on: it ends when the last of them closes (cmux#32727).
-    pub(crate) typing: Mutex<TypingByConversation>,
+    pub typing: Mutex<TypingByConversation>,
     /// `home-inbox` `since`: each caller's revisioned Home row changes, by
     /// principal (memory only; a new daemon run starts new revisions).
-    pub(crate) home_changes:
+    pub home_changes:
         Mutex<std::collections::HashMap<String, cmux_conversation::HomeChangeLog>>,
     /// Remote-relay peers, pairing records and revocation limits.
-    pub(crate) remote: crate::remote_relay_state::RemoteRelayState,
+    pub remote: crate::remote_relay_state::RemoteRelayState,
     /// Wakes the Send Later sender when the queue changes.
-    pub(crate) scheduled: Arc<scheduled::SenderWake>,
+    pub scheduled: Arc<scheduled::SenderWake>,
 }
 
 #[cfg(test)]

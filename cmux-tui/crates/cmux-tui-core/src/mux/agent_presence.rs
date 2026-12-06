@@ -290,7 +290,7 @@ impl Mux {
     /// showed and takes these on its new subscription, so an agent that is still acting never
     /// blinks off, and one that stopped while the link was down is cleared (hq#19373). A slot
     /// stays until its terminal closes, and a closed terminal's tab leaves in the snapshot.
-    pub(crate) fn agent_presence_replay(&self) -> Vec<MuxEvent> {
+    pub fn agent_presence_replay(&self) -> Vec<MuxEvent> {
         let slots: Vec<(TerminalPublicId, Option<Arc<AgentPresence>>)> = self
             .agent_presence
             .lock()

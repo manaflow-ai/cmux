@@ -17,13 +17,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::MuxEvent;
 
-pub(crate) struct TreeRevision {
+pub struct TreeRevision {
     boot: String,
     changes: AtomicU64,
 }
 
 impl TreeRevision {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let mut bytes = [0u8; 8];
         if getrandom::fill(&mut bytes).is_err() {
             let nanos = std::time::SystemTime::now()
@@ -36,13 +36,13 @@ impl TreeRevision {
     }
 
     /// Something the tree shows changed (call after the change is visible).
-    pub(crate) fn bump(&self) {
+    pub fn bump(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The current revision. A reader takes it before it reads the tree, so
     /// a change that lands while it reads makes the next request read again.
-    pub(crate) fn current(&self) -> String {
+    pub fn current(&self) -> String {
         format!("{}.{}", self.boot, self.changes.load(Ordering::SeqCst))
     }
 }

@@ -8,11 +8,11 @@ use crate::conversation_store::ConversationStore;
 use crate::remote_relay_state::{RelayLock, RelayStateError, lock_checked};
 
 /// The binding of a connection whose agent token was replaced.
-pub(crate) const REVOKED_BINDING_PREFIX: &str = "revoked:";
+pub const REVOKED_BINDING_PREFIX: &str = "revoked:";
 
 impl Mux {
     /// `conversation.draft`'s replay and rate gate (memory only).
-    pub(crate) fn admit_conversation_draft(
+    pub fn admit_conversation_draft(
         &self,
         draft: crate::conversation_drafts::DraftAdmission<'_>,
         now: Instant,
@@ -24,7 +24,7 @@ impl Mux {
     /// `run` once per `key` (a participant's `op_id`, `conversation_inbox_once.rs`): a repeat
     /// of the same `op` answers the first success and runs nothing. The ids' lock is held across
     /// `run`, so two repeats never both write.
-    pub(crate) fn inbox_op_once(
+    pub fn inbox_op_once(
         &self,
         key: Option<String>,
         op: String,
@@ -46,15 +46,15 @@ impl Mux {
     }
 
     /// The ids `inbox_op_once` keeps, its touch queue, and the repeats it answered.
-    #[cfg(test)]
-    pub(crate) fn inbox_ops_kept(&self) -> (usize, usize, u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inbox_ops_kept(&self) -> (usize, usize, u64) {
         let once = self.conversations.inbox_ops.lock().unwrap_or_else(PoisonError::into_inner);
         let (slots, order) = once.len();
         (slots, order, once.repeats)
     }
 
     /// The Send Later sender's wake (server/conversation_scheduled.rs).
-    pub(crate) fn scheduled_sender_wake(
+    pub fn scheduled_sender_wake(
         &self,
     ) -> Arc<crate::conversation_store::scheduled::SenderWake> {
         self.conversations.scheduled.clone()
@@ -63,7 +63,7 @@ impl Mux {
     /// Run `operation` on the conversation store, opening
     /// `conversations.sqlite3` in the session state directory on first use
     /// (in memory for an in-memory session).
-    pub(crate) fn with_conversations<T>(
+    pub fn with_conversations<T>(
         &self,
         operation: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -79,7 +79,7 @@ impl Mux {
     /// derives from its result, after the store lock is released. Writes
     /// and their events are serialized, so subscribers see each
     /// conversation's `rev` in commit order.
-    pub(crate) fn conversation_write<T>(
+    pub fn conversation_write<T>(
         &self,
         write: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
         publish: impl FnOnce(&T) -> Option<MuxEvent>,
@@ -90,7 +90,7 @@ impl Mux {
     /// [`Self::conversation_write`] for a write that commits several changes
     /// in one transaction: every event is published after the commit, in
     /// order.
-    pub(crate) fn conversation_write_many<T>(
+    pub fn conversation_write_many<T>(
         &self,
         write: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
         publish: impl FnOnce(&T) -> Vec<MuxEvent>,
@@ -122,7 +122,7 @@ impl Mux {
     /// connections that asked, with the run's agent. A step that starts again
     /// (`seq` 0) sends the conversation's `run.live` instead. Under the publish
     /// lock, so no frame of a run goes out after the run's end.
-    pub(crate) fn conversation_live_publish(
+    pub fn conversation_live_publish(
         &self,
         conversation: &str,
         actor: &str,
@@ -152,7 +152,7 @@ impl Mux {
     /// The `run.live` snapshot of `conversation`: the text so far of its
     /// running runs. Under the publish lock, so a run that starts meanwhile
     /// keeps its text.
-    pub(crate) fn conversation_live(&self, conversation: &str) -> anyhow::Result<Value> {
+    pub fn conversation_live(&self, conversation: &str) -> anyhow::Result<Value> {
         let _order = self.conversations.publish.lock().unwrap_or_else(PoisonError::into_inner);
         self.live_snapshot(conversation)
     }
@@ -175,7 +175,7 @@ impl Mux {
 
     /// A run's rows were written: an ended run's live text goes, and so does
     /// each talk or thought step's whose stream ended (`steps`).
-    pub(crate) fn conversation_live_rows(
+    pub fn conversation_live_rows(
         &self,
         conversation: &str,
         run: &str,
@@ -191,12 +191,12 @@ impl Mux {
     }
 
     /// The Chief registry (chief_registry.rs).
-    pub(crate) fn chiefs(&self) -> &crate::chief_registry::ChiefHost {
+    pub fn chiefs(&self) -> &crate::chief_registry::ChiefHost {
         &self.chiefs
     }
 
     /// The remote-relay state (peers, pairing records, revocation limits).
-    pub(crate) fn remote_relay(&self) -> &crate::remote_relay_state::RemoteRelayState {
+    pub fn remote_relay(&self) -> &crate::remote_relay_state::RemoteRelayState {
         &self.conversations.remote
     }
 
@@ -206,7 +206,7 @@ impl Mux {
     /// connections.
     /// A poisoned bindings lock is an error: the caller cannot tell an
     /// agent connection from the local user, so it gives no principal.
-    pub(crate) fn bound_conversation_participant(
+    pub fn bound_conversation_participant(
         &self,
         client: u64,
     ) -> Result<Option<String>, RelayStateError> {
@@ -215,7 +215,7 @@ impl Mux {
 
     /// Binds `client` to `participant` for the rest of the connection. A
     /// poisoned bindings lock binds nothing.
-    pub(crate) fn bind_conversation_principal(
+    pub fn bind_conversation_principal(
         &self,
         client: u64,
         participant: String,
@@ -229,7 +229,7 @@ impl Mux {
     /// passes, holding the bindings lock across both, so a credential revoked
     /// by [`Mux::claim_unbound_participant`] never binds after it. Lock order:
     /// bindings, then the conversation store.
-    pub(crate) fn bind_conversation_principal_if(
+    pub fn bind_conversation_principal_if(
         &self,
         client: u64,
         participant: String,
@@ -247,7 +247,7 @@ impl Mux {
     /// `participant`, revokes every credential issued for it and answers
     /// true; a bound participant answers false and nothing changes. Under the
     /// bindings lock, so no bind lands between the check and the revoke.
-    pub(crate) fn claim_unbound_participant(&self, participant: &str) -> anyhow::Result<bool> {
+    pub fn claim_unbound_participant(&self, participant: &str) -> anyhow::Result<bool> {
         let bindings = lock_checked(&self.conversations.bindings, RelayLock::Bindings)?;
         if bindings.values().any(|bound| bound == participant) {
             return Ok(false);
@@ -258,14 +258,14 @@ impl Mux {
     }
 
     /// The bindings lock (tests poison it).
-    #[cfg(test)]
-    pub(crate) fn conversation_bindings(&self) -> &Mutex<std::collections::BTreeMap<u64, String>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn conversation_bindings(&self) -> &Mutex<std::collections::BTreeMap<u64, String>> {
         &self.conversations.bindings
     }
 
     /// Records that `participant` types in `conversation` on connection
     /// `client`, or stopped: an `off` from any of its connections ends it.
-    pub(crate) fn set_conversation_typing(
+    pub fn set_conversation_typing(
         &self,
         conversation: &str,
         participant: &str,
@@ -286,7 +286,7 @@ impl Mux {
     }
 
     /// `participant` stopped typing in `conversation` (an `off`, or its post).
-    pub(crate) fn end_conversation_typing(&self, conversation: &str, participant: &str) {
+    pub fn end_conversation_typing(&self, conversation: &str, participant: &str) {
         let mut typing = self.conversations.typing.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(typists) = typing.get_mut(conversation) {
             typists.remove(participant);
@@ -299,7 +299,7 @@ impl Mux {
     /// `home-inbox` `since`: observes `principal`'s current Home rows in its
     /// change log (created on first use, its revisions starting at `now_ms`)
     /// and runs `read` on it under one lock.
-    pub(crate) fn with_home_changes<T>(
+    pub fn with_home_changes<T>(
         &self,
         principal: &str,
         now_ms: u64,
@@ -322,7 +322,7 @@ impl Mux {
     }
 
     /// Everyone typing now, by conversation (one lock for the Home rows).
-    pub(crate) fn conversation_typing_all(&self) -> HashMap<String, Vec<String>> {
+    pub fn conversation_typing_all(&self) -> HashMap<String, Vec<String>> {
         let typing = self.conversations.typing.lock().unwrap_or_else(PoisonError::into_inner);
         typing
             .iter()
@@ -333,7 +333,7 @@ impl Mux {
     }
 
     /// The participants typing in `conversation` now, sorted.
-    pub(crate) fn conversation_typing(&self, conversation: &str) -> Vec<String> {
+    pub fn conversation_typing(&self, conversation: &str) -> Vec<String> {
         let typing = self.conversations.typing.lock().unwrap_or_else(PoisonError::into_inner);
         typing
             .get(conversation)
@@ -416,7 +416,7 @@ impl Mux {
     }
 
     /// Ends `client`'s binding when its connection ends.
-    pub(crate) fn unbind_conversation_principal(&self, client: u64) {
+    pub fn unbind_conversation_principal(&self, client: u64) {
         // Safety: a removal never grants access, so a poisoned bindings lock
         // still drops the binding.
         let bound = self
@@ -458,7 +458,7 @@ impl Mux {
     /// participant (`:` is not allowed in a participant id), so it fails
     /// closed until the connection binds again with the new token. Its
     /// typing ends with the old binding.
-    pub(crate) fn unbind_conversation_participant(&self, participant: &str) {
+    pub fn unbind_conversation_participant(&self, participant: &str) {
         let revoked = format!("{REVOKED_BINDING_PREFIX}{participant}");
         {
             let mut bindings =

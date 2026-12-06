@@ -8,7 +8,7 @@ pub(super) const KITTY_IMAGE_BUDGET_RETRY_MAX: Duration = Duration::from_secs(1)
 
 pub(super) const KITTY_IMAGE_BUDGET_RETRY_MAX_ATTEMPTS: u32 = 4;
 
-pub(crate) const RENDER_ATTACHMENT_LIMIT: usize = 64;
+pub const RENDER_ATTACHMENT_LIMIT: usize = 64;
 
 pub(super) const KITTY_IMAGE_PROCESS_BUDGET_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -134,7 +134,7 @@ pub(super) struct PendingKittyImageBudgetOperation {
     pub(super) result: DeadlinePending<anyhow::Result<()>>,
 }
 
-pub(crate) struct KittyImageBudgetReservation {
+pub struct KittyImageBudgetReservation {
     pub(super) mux: Weak<Mux>,
     pub(super) surface: SurfaceId,
     pub(super) initial_limits: KittyGraphicsLimits,
@@ -142,11 +142,11 @@ pub(crate) struct KittyImageBudgetReservation {
 }
 
 impl KittyImageBudgetReservation {
-    pub(crate) fn initial_limits(&self) -> KittyGraphicsLimits {
+    pub fn initial_limits(&self) -> KittyGraphicsLimits {
         self.initial_limits
     }
 
-    pub(crate) fn commit(
+    pub fn commit(
         mut self,
         surface: &Arc<Surface>,
         applied: KittyGraphicsLimits,
@@ -176,7 +176,7 @@ impl Drop for KittyImageBudgetReservation {
 /// so the first respawn of a wave does not take a share that the next ones
 /// must wait for while its launch is still in flight. Dropped unused (the
 /// respawn was given up), it gives the share back.
-pub(crate) struct KittyImageSurfaceExpectation {
+pub struct KittyImageSurfaceExpectation {
     pub(super) mux: Weak<Mux>,
     pub(super) surface: SurfaceId,
 }
@@ -198,7 +198,7 @@ impl Drop for KittyImageSurfaceExpectation {
 /// for that moment; a reservation then waits as before, and the process
 /// budget still holds (a reservation is admitted only when every terminal
 /// fits its target).
-pub(crate) struct KittyImageWaveExpectation {
+pub struct KittyImageWaveExpectation {
     pub(super) mux: Weak<Mux>,
 }
 
@@ -218,14 +218,14 @@ impl Drop for KittyImageWaveExpectation {
 /// [`Self::name`] turns it into the expectation of the surface id the
 /// adoption reserves with; dropped unnamed (the adoption was given up or
 /// waits for a retry), it gives its share back.
-pub(crate) struct KittyImageAdoptionExpectation {
+pub struct KittyImageAdoptionExpectation {
     pub(super) mux: Weak<Mux>,
 }
 
 impl KittyImageAdoptionExpectation {
     /// The adoption reserves as `slot`: the share it was counted for becomes
     /// that slot's, in one budget step (the bucket does not change).
-    pub(crate) fn name(mut self, slot: SurfaceId) -> Option<KittyImageSurfaceExpectation> {
+    pub fn name(mut self, slot: SurfaceId) -> Option<KittyImageSurfaceExpectation> {
         // Taken out, so the drop of `self` gives nothing back.
         let mux = std::mem::take(&mut self.mux);
         mux.upgrade().map(|owner| owner.name_kitty_image_adoption(slot))
@@ -240,7 +240,7 @@ impl Drop for KittyImageAdoptionExpectation {
     }
 }
 
-pub(crate) struct RenderAttachmentPermit {
+pub struct RenderAttachmentPermit {
     pub(super) active: Arc<AtomicUsize>,
 }
 

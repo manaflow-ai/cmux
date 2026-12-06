@@ -49,7 +49,7 @@ fn workspace_surfaces(state: &State, public: &str) -> Option<Vec<SurfaceId>> {
 
 /// A `stash.create` name: trimmed, not empty, at most
 /// [`store::MAX_NAME_BYTES`].
-pub(crate) fn clean_name(name: &str) -> anyhow::Result<String> {
+pub fn clean_name(name: &str) -> anyhow::Result<String> {
     let name = name.trim();
     anyhow::ensure!(!name.is_empty(), "bad request: name must not be empty");
     anyhow::ensure!(
@@ -66,7 +66,7 @@ impl Mux {
     /// workspace's name names it. An unknown workspace is `resource.not_found`,
     /// an incognito one a bad request, the home `home.not_closable`; any
     /// refusal closes nothing.
-    pub(crate) fn state_stash_workspaces(
+    pub fn state_stash_workspaces(
         self: &Arc<Self>,
         mutation: &WorkspaceMutation,
         workspaces: &[String],

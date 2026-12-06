@@ -68,7 +68,7 @@ pub(super) fn qualified(value: &str) -> Option<(&str, &str)> {
     let typed = ID_PREFIXES.contains(&prefix)
         && !rest.is_empty()
         && rest.chars().all(|character| character.is_ascii_alphanumeric());
-    (typed && cmux_tui_core::server::validate_session_name(session).is_ok())
+    (typed && cmux_tui_core_server::validate_session_name(session).is_ok())
         .then_some((session, id))
 }
 
@@ -221,7 +221,7 @@ pub(super) fn local_sessions(
                 continue;
             }
             let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
-            if cmux_tui_core::server::validate_session_name(name).is_ok() {
+            if cmux_tui_core_server::validate_session_name(name).is_ok() {
                 sessions.push((name.to_owned(), path));
             }
         }
@@ -347,7 +347,7 @@ fn list_on(
     operation: ResourceOperation,
     params: &Value,
 ) -> Result<Option<Value>, String> {
-    let stream = match cmux_tui_core::server::connect_session_socket(socket, true) {
+    let stream = match cmux_tui_core_server::connect_session_socket(socket, true) {
         Ok(stream) => stream,
         Err(error)
             if matches!(

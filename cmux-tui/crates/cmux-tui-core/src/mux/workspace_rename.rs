@@ -48,7 +48,7 @@ impl Mux {
     /// (`source: auto`) never replaces a user name and loses to any rename
     /// after the name revision it read.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn rename_workspace_with_name_authority(
+    pub fn rename_workspace_with_name_authority(
         &self,
         target: Option<WorkspaceId>,
         requested_key: Option<&str>,
@@ -94,7 +94,7 @@ impl Mux {
             .map(|(_, _, revision)| revision))
     }
 
-    pub(crate) fn rename_provider_managed_workspace_authorized(
+    pub fn rename_provider_managed_workspace_authorized(
         &self,
         actor: &Actor,
         id: WorkspaceId,
@@ -155,7 +155,7 @@ impl Mux {
     /// releases nothing. Returns `(released, still_pinned)`; a row renamed
     /// between the read and its release (name no longer equal) is left pinned
     /// and counted in `still_pinned`.
-    pub(crate) fn release_workspace_names(&self, actor: &Actor) -> anyhow::Result<(usize, usize)> {
+    pub fn release_workspace_names(&self, actor: &Actor) -> anyhow::Result<(usize, usize)> {
         let pinned: Vec<(String, String)> = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state

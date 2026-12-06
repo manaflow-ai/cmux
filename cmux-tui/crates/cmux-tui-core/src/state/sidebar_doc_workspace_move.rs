@@ -32,7 +32,7 @@ use crate::state::store::StateCommit;
 /// The reducer ops that move `local`'s workspace `workspace` to `index` of
 /// the display order, or none when it already lists there, has no item, or is
 /// the home workspace.
-pub(crate) fn move_ops(
+pub fn move_ops(
     doc: &Doc,
     local: &str,
     home: Option<&str>,
@@ -128,7 +128,7 @@ impl Mux {
     /// Move workspace `workspace` (public id) to `index` of the sidebar
     /// document's order, after `workspace.move` moved it in the session
     /// (see the module). `None` when the store has no document.
-    pub(crate) fn state_workspace_sidebar_move(
+    pub fn state_workspace_sidebar_move(
         &self,
         mutation: &WorkspaceMutation,
         workspace: &str,

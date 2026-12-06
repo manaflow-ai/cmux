@@ -19,13 +19,13 @@ use serde_json::Value;
 use std::cmp::Ordering;
 use std::io::Write;
 
-pub(crate) const LINES_WRITTEN_KEY: &str = "lines_written_before_read";
+pub const LINES_WRITTEN_KEY: &str = "lines_written_before_read";
 
 /// The envelope and the line count of a reply: `{"data":{`, `,"lines_written_before_read":`, a
 /// `u64`, `}`, `,"id":` and `,"ok":true}`.
 const ENVELOPE_BYTES: usize = 96;
 
-pub(crate) struct TreeText {
+pub struct TreeText {
     /// The tree's entries whose keys sort before `lines_written_before_read`, `,` between them.
     before: Vec<u8>,
     /// The text of the tree's own `lines_written_before_read`, if it has one.
@@ -36,7 +36,7 @@ pub(crate) struct TreeText {
 
 impl TreeText {
     /// The text of `tree`, an object.
-    pub(crate) fn of(tree: &Value) -> std::io::Result<Self> {
+    pub fn of(tree: &Value) -> std::io::Result<Self> {
         let Value::Object(entries) = tree else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -64,7 +64,7 @@ impl TreeText {
     }
 
     /// The bytes of a reply written from this text with a short `id`.
-    pub(crate) fn reply_bytes(&self) -> usize {
+    pub fn reply_bytes(&self) -> usize {
         self.before.len()
             + self.own_lines.as_ref().map_or(0, Vec::len)
             + self.after.len()
@@ -73,7 +73,7 @@ impl TreeText {
 
     /// The text serde_json writes of `{"data": <tree, with lines_written_before_read: lines when
     /// given>, "id": <id when given>, "ok": true}`.
-    pub(crate) fn write_reply(
+    pub fn write_reply(
         &self,
         out: &mut impl Write,
         id: Option<&Value>,
@@ -105,6 +105,6 @@ impl TreeText {
 }
 
 /// A serde_json error as the `io::Error` a writer returns, with its kind when it has one.
-pub(crate) fn json_error_to_io(error: serde_json::Error) -> std::io::Error {
+pub fn json_error_to_io(error: serde_json::Error) -> std::io::Error {
     std::io::Error::new(error.io_error_kind().unwrap_or(std::io::ErrorKind::InvalidData), error)
 }

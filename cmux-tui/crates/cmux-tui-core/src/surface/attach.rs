@@ -10,7 +10,7 @@ impl Surface {
         self.attach_stream_with_lifecycle(AttachLifecycle::default())
     }
 
-    pub(crate) fn attach_stream_with_lifecycle(
+    pub fn attach_stream_with_lifecycle(
         &self,
         lifecycle: AttachLifecycle,
     ) -> ghostty_vt::Result<AttachStream> {
@@ -22,7 +22,7 @@ impl Surface {
     /// `attach-replay-history-rows-v1`): the latest screen first, for a
     /// viewer that fetches older rows only when it needs them. `None`: the
     /// whole history, as before.
-    pub(crate) fn attach_stream_with_history(
+    pub fn attach_stream_with_history(
         &self,
         lifecycle: AttachLifecycle,
         max_history_rows: Option<u64>,
@@ -39,7 +39,7 @@ impl Surface {
     /// so it reads `history_rows_omitted` on `resized`), its
     /// later resize and resync replays keep a window of the same size; an
     /// older viewer keeps getting the whole history there.
-    pub(crate) fn attach_stream_with_window(
+    pub fn attach_stream_with_window(
         &self,
         lifecycle: AttachLifecycle,
         window: Option<HistoryWindow>,
@@ -116,7 +116,7 @@ impl Surface {
     /// as today. `size` is the grid the viewer holds; another grid is a resize
     /// its replay must carry. `max_bytes` (`terminal-resume-bounded-v1`): more
     /// missed bytes than this attach as today too.
-    pub(crate) fn attach_resume_stream(
+    pub fn attach_resume_stream(
         &self,
         lifecycle: AttachLifecycle,
         generation: &str,

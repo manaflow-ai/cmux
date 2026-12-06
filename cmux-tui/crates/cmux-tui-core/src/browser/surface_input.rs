@@ -43,7 +43,7 @@ impl BrowserSurface {
     /// Queue guarded mouse input under one capture owner. Local in-process
     /// input has a reserved stable owner. Legacy remote sockets use a bounded
     /// compatibility lease; negotiated sockets use their connection registry id.
-    pub(crate) fn mouse_event_for_frame_from(
+    pub fn mouse_event_for_frame_from(
         &self,
         dispatch: BrowserMouseDispatch<'_>,
     ) -> anyhow::Result<()> {
@@ -250,7 +250,7 @@ impl BrowserSurface {
         )
     }
 
-    pub(crate) fn mouse_event_confirmed(
+    pub fn mouse_event_confirmed(
         &self,
         event_type: &str,
         x: f64,
@@ -316,7 +316,7 @@ impl BrowserSurface {
         self.wheel_for_frame_from(BrowserPointerOwner::Local, x, y, delta_y, frame_seq)
     }
 
-    pub(crate) fn wheel_for_frame_from(
+    pub fn wheel_for_frame_from(
         &self,
         input_owner: BrowserPointerOwner,
         x: f64,
@@ -367,7 +367,7 @@ impl BrowserSurface {
             .map(|_| BrowserWorkerSuccess::BrowserResponded)
     }
 
-    pub(crate) fn wheel_confirmed(
+    pub fn wheel_confirmed(
         &self,
         x: f64,
         y: f64,
@@ -477,7 +477,7 @@ impl BrowserSurface {
         key_down.and(key_up)
     }
 
-    pub(crate) fn key_event_confirmed(
+    pub fn key_event_confirmed(
         &self,
         event_type: &str,
         key: &str,
@@ -506,7 +506,7 @@ impl BrowserSurface {
         session.runtime.client.insert_text(&session.session_id, text)
     }
 
-    pub(crate) fn insert_text_confirmed(&self, text: &str) -> anyhow::Result<()> {
+    pub fn insert_text_confirmed(&self, text: &str) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::InsertText(text.to_string()))
     }
 }

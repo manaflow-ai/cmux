@@ -58,7 +58,7 @@ use crate::terminal_host_protocol::{TerminalExit, TerminalExitOutcome};
 /// How long before the recorded shutdown start a signal exit still counts
 /// as part of the shutdown. Logout signals every process of the session at
 /// once, so a shell can die a moment before the owner records the start.
-pub(crate) const SESSION_SHUTDOWN_LEAD_MS: u64 = 2_000;
+pub const SESSION_SHUTDOWN_LEAD_MS: u64 = 2_000;
 
 /// Debug builds only: overrides [`SESSION_SHUTDOWN_LEAD_MS`] so integration
 /// tests on loaded runners do not depend on a 2 s timing window. Release
@@ -67,16 +67,16 @@ pub(crate) const SESSION_SHUTDOWN_LEAD_MS: u64 = 2_000;
 const SESSION_SHUTDOWN_LEAD_TEST_ENV: &str = "CMUX_TUI_TEST_SESSION_SHUTDOWN_LEAD_MS";
 
 /// How long after its start a shutdown window lasts at most.
-pub(crate) const SESSION_SHUTDOWN_WINDOW_MS: u64 = 60_000;
+pub const SESSION_SHUTDOWN_WINDOW_MS: u64 = 60_000;
 
 /// The marker file next to a registry database.
-pub(crate) fn owner_shutdown_marker_path(database: &Path) -> PathBuf {
+pub fn owner_shutdown_marker_path(database: &Path) -> PathBuf {
     database.with_extension("owner-shutdown")
 }
 
 /// The classification of a terminal end against the shutdown windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SettledEnd {
+pub enum SettledEnd {
     /// No later shutdown start can change the classification.
     Final(TerminalEnd),
     /// A process end by signal within the lead before now: a shutdown start
@@ -86,13 +86,13 @@ pub(crate) enum SettledEnd {
 }
 
 impl SettledEnd {
-    pub(crate) fn end(&self) -> &TerminalEnd {
+    pub fn end(&self) -> &TerminalEnd {
         match self {
             Self::Final(end) | Self::Pending { end, .. } => end,
         }
     }
 
-    pub(crate) fn pending_until_ms(&self) -> Option<u64> {
+    pub fn pending_until_ms(&self) -> Option<u64> {
         match self {
             Self::Final(_) => None,
             Self::Pending { until_ms, .. } => Some(*until_ms),
@@ -102,7 +102,7 @@ impl SettledEnd {
 
 /// When this owner's session (and the previous owner's) was shutting down.
 #[derive(Debug)]
-pub(crate) struct SessionShutdownClock {
+pub struct SessionShutdownClock {
     /// From the previous owner's shutdown start to this owner's start, in
     /// Unix milliseconds.
     previous: Option<(u64, u64)>,
@@ -118,7 +118,7 @@ pub(crate) struct SessionShutdownClock {
     /// [`SESSION_SHUTDOWN_LEAD_MS`], or the debug-build test override.
     lead_ms: u64,
     /// A fixed clock for tests; zero reads the system clock.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     test_now_ms: AtomicU64,
 }
 
@@ -130,7 +130,7 @@ impl SessionShutdownClock {
             own_since_ms: AtomicU64::new(0),
             marker,
             lead_ms: lead_ms(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_now_ms: AtomicU64::new(0),
         }
     }
@@ -138,7 +138,7 @@ impl SessionShutdownClock {
     /// Read (and close) the previous owner's window from `marker`, after
     /// removing temporary files a crashed rewrite left behind. A missing or
     /// unreadable marker means no window; failures are logged.
-    pub(crate) fn open(marker: Option<PathBuf>, started_at_ms: u64) -> Self {
+    pub fn open(marker: Option<PathBuf>, started_at_ms: u64) -> Self {
         if let Some(path) = marker.as_deref() {
             remove_stale_marker_temporaries(path);
         }
@@ -152,8 +152,8 @@ impl SessionShutdownClock {
     }
 
     /// The clock of exit receipts and shutdown starts, in Unix milliseconds.
-    pub(crate) fn now_ms(&self) -> u64 {
-        #[cfg(test)]
+    pub fn now_ms(&self) -> u64 {
+        #[cfg(any(test, feature = "test-support"))]
         {
             let fixed = self.test_now_ms.load(Ordering::Acquire);
             if fixed != 0 {
@@ -163,14 +163,14 @@ impl SessionShutdownClock {
         unix_now_ms()
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_now_for_test(&self, now_ms: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_now_for_test(&self, now_ms: u64) {
         self.test_now_ms.store(now_ms, Ordering::Release);
     }
 
     /// Mark the start of this owner's shutdown, once (the earliest start
     /// wins), and record it for the next owner. Never takes a lock.
-    pub(crate) fn begin(&self) {
+    pub fn begin(&self) {
         if self.own_started.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -188,7 +188,7 @@ impl SessionShutdownClock {
     }
 
     /// Whether this owner's shutdown began.
-    pub(crate) fn began(&self) -> bool {
+    pub fn began(&self) -> bool {
         self.own_started.load(Ordering::SeqCst)
     }
 
@@ -261,7 +261,7 @@ impl SessionShutdownClock {
     /// change it. Only a process end by signal while this owner has not
     /// begun shutting down, at most the lead before now, is pending: a start
     /// stamped later than the lead after the exit cannot cover it.
-    pub(crate) fn settle(&self, end: TerminalEnd) -> SettledEnd {
+    pub fn settle(&self, end: TerminalEnd) -> SettledEnd {
         // Read the clock before the flag: if the flag is still unset, a
         // later `begin` sets it before it reads the clock, so its start is
         // at or after `now_ms`.
@@ -389,7 +389,7 @@ fn write_marker(path: &Path, value: &str) -> anyhow::Result<()> {
 }
 
 /// The current time in Unix milliseconds, the clock of exit receipts.
-pub(crate) fn unix_now_ms() -> u64 {
+pub fn unix_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

@@ -15,11 +15,11 @@ use serde_json::json;
 
 use crate::resource::ResourceError;
 
-pub(crate) const URL_ENV: &str = "CMUX_FORUM_URL";
-pub(crate) const TEAM_ENV: &str = "CMUX_FORUM_TEAM";
-pub(crate) const KEY_ENV: &str = "CMUX_FORUM_KEY";
+pub const URL_ENV: &str = "CMUX_FORUM_URL";
+pub const TEAM_ENV: &str = "CMUX_FORUM_TEAM";
+pub const KEY_ENV: &str = "CMUX_FORUM_KEY";
 /// Longest one op waits on the hosted forum, every request it makes included.
-pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 type Sent<'a> = Pin<Box<dyn Future<Output = Result<Response, TransportError>> + Send + 'a>>;
 
@@ -35,10 +35,10 @@ impl<T: Transport> Erased for T {
 
 /// Any [`Transport`]: reqwest in the daemon, a fake in tests.
 #[derive(Clone)]
-pub(crate) struct AnyTransport(Arc<dyn Erased>);
+pub struct AnyTransport(Arc<dyn Erased>);
 
 impl AnyTransport {
-    pub(crate) fn new<T: Transport + 'static>(transport: T) -> Self {
+    pub fn new<T: Transport + 'static>(transport: T) -> Self {
         Self(Arc::new(transport))
     }
 }
@@ -50,14 +50,14 @@ impl Transport for AnyTransport {
 }
 
 /// The hosted forum the page reads, or why there is none.
-pub(crate) struct ForumOwner {
-    pub(crate) forum: Result<Hosted, &'static str>,
+pub struct ForumOwner {
+    pub forum: Result<Hosted, &'static str>,
     runtime: OnceLock<Option<tokio::runtime::Runtime>>,
 }
 
-pub(crate) struct Hosted {
-    pub(crate) client: ForumClient<AnyTransport>,
-    pub(crate) team: String,
+pub struct Hosted {
+    pub client: ForumClient<AnyTransport>,
+    pub team: String,
     key: String,
 }
 
@@ -71,7 +71,7 @@ impl std::fmt::Debug for ForumOwner {
 
 impl ForumOwner {
     /// A forum over `transport` for `team`, signing with the agent key `key`.
-    pub(crate) fn new(transport: AnyTransport, team: &str, key: &str) -> Self {
+    pub fn new(transport: AnyTransport, team: &str, key: &str) -> Self {
         let client =
             ForumClient::new(transport, team, Credential::AgentKey { key: key.to_owned() });
         Self {
@@ -80,12 +80,12 @@ impl ForumOwner {
         }
     }
 
-    pub(crate) fn not_set_up() -> Self {
+    pub fn not_set_up() -> Self {
         Self { forum: Err("not_set_up"), runtime: OnceLock::new() }
     }
 
     /// The forum the env sets up, or none.
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         let var =
             |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let (Some(team), Some(key)) = (var(TEAM_ENV), var(KEY_ENV)) else {
@@ -96,7 +96,7 @@ impl ForumOwner {
     }
 
     /// The forum at `url` for `team`, signing with the agent key `key`.
-    pub(crate) fn at(url: String, team: &str, key: &str) -> Self {
+    pub fn at(url: String, team: &str, key: &str) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let Ok(headers) = cmux_build_space::headers() else {
             return Self { forum: Err("build_space"), runtime: OnceLock::new() };
@@ -115,7 +115,7 @@ impl ForumOwner {
     }
 
     /// Runs `call` to its end on the owner's runtime, within [`CALL_TIMEOUT`].
-    pub(crate) fn block_on<R>(
+    pub fn block_on<R>(
         &self,
         operation: &str,
         call: impl Future<Output = Result<R, ForumError>>,
@@ -171,6 +171,6 @@ impl ForumOwner {
     }
 }
 
-pub(crate) fn failed(operation: &str, code: &str, message: &str) -> ResourceError {
+pub fn failed(operation: &str, code: &str, message: &str) -> ResourceError {
     ResourceError::operation_failed(operation, message, json!({"code": code}))
 }

@@ -73,7 +73,7 @@ fn invalid_session_socket_path(session: &str) -> PathBuf {
     platform::invalid_runtime_dir().join(format!("{digest}.sock"))
 }
 
-pub(crate) fn default_socket_path_in_runtime_dir(session: &str, runtime_dir: PathBuf) -> PathBuf {
+pub fn default_socket_path_in_runtime_dir(session: &str, runtime_dir: PathBuf) -> PathBuf {
     default_socket_path_in_runtime_dir_scoped(
         session,
         runtime_dir,
@@ -108,6 +108,6 @@ fn default_socket_path_in_runtime_dir_scoped(
 }
 
 #[cfg(unix)]
-pub(crate) fn unix_socket_path_fits(path: &Path) -> bool {
+pub fn unix_socket_path_fits(path: &Path) -> bool {
     cmux_unix_socket::fits(path)
 }

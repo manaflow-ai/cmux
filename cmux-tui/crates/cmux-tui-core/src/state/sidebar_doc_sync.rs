@@ -49,7 +49,7 @@ use super::values::local_registry_id;
 /// index, which an older binary makes again at its own open). Run at every open (after the personal and presentation
 /// tables exist); additive, so an older binary keeps working (and its own
 /// writes are marked too).
-pub(crate) fn create_triggers(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_triggers(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS sidebar_doc_dirty (
            kind TEXT NOT NULL,
@@ -104,7 +104,7 @@ fn dirty_table(connection: &Connection) -> anyhow::Result<bool> {
 
 /// Mark a moved personal row (a position change fires no trigger: a move
 /// renumbers every row, and only the moved one changed its neighbors).
-pub(crate) fn mark_moved(
+pub fn mark_moved(
     transaction: &Transaction<'_>,
     session: &str,
     key: &str,
@@ -118,7 +118,7 @@ pub(crate) fn mark_moved(
     Ok(())
 }
 
-pub(crate) fn clear_dirty(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn clear_dirty(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     if dirty_table(transaction)? {
         transaction.execute("DELETE FROM sidebar_doc_dirty", [])?;
     }
@@ -137,7 +137,7 @@ pub(super) fn try_apply(batch: &mut Batch<'_>, op: Op) {
 
 /// Store `doc` (derived from `before` by a whole-document repair at open)
 /// and queue its changes into the current commit's batch.
-pub(crate) fn commit_derived(
+pub fn commit_derived(
     transaction: &Transaction<'_>,
     before: &Doc,
     doc: &Doc,
@@ -265,7 +265,7 @@ pub(super) fn group_item<'a>(doc: &'a Doc, group: &str) -> Option<&'a Item> {
 }
 
 /// The old group id of a group item (the inverse of [`group_item`]).
-pub(crate) fn legacy_group_id(item: &str) -> String {
+pub fn legacy_group_id(item: &str) -> String {
     item.strip_prefix("itm_g_").unwrap_or(item).to_string()
 }
 
@@ -665,7 +665,7 @@ fn sync_flag(
 }
 
 /// Follow the old writes marked since the last sync (see the module doc).
-pub(crate) fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     if !super::store::state_tables_ready(transaction)?
         || !dirty_table(transaction)?
         || !store::is_migrated(transaction)?
@@ -717,7 +717,7 @@ pub(crate) fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<
 }
 
 /// Workspaces of this machine that closed (tombstoned in this commit).
-pub(crate) fn close_workspaces(
+pub fn close_workspaces(
     transaction: &Transaction<'_>,
     ids: &[String],
 ) -> anyhow::Result<()> {
@@ -755,7 +755,7 @@ pub(crate) fn close_workspaces(
 /// this as a second change after the delete answered, planned from records
 /// that could already be stale, and the reducer refused it (Leo, 2026-11-14:
 /// "the daemon shouldn't even refuse those").
-pub(crate) fn move_room_items(
+pub fn move_room_items(
     transaction: &Transaction<'_>,
     from: &str,
     to: &str,
@@ -866,7 +866,7 @@ fn previous_row(
 
 /// Write the items a commit changed back to the old stores (see the module
 /// doc). Returns whether an old row changed.
-pub(crate) fn write_back(
+pub fn write_back(
     transaction: &Transaction<'_>,
     after: &Doc,
     applied: &Applied,

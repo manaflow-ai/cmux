@@ -4,11 +4,11 @@
 use super::*;
 
 impl Surface {
-    pub(crate) fn terminal_journal_capture_epoch(&self) -> Option<u64> {
+    pub fn terminal_journal_capture_epoch(&self) -> Option<u64> {
         self.as_pty().map(|pty| pty.journal_capture_epoch.load(Ordering::Acquire))
     }
 
-    pub(crate) fn finish_terminal_reader(&self, deadline: Instant) -> Option<TerminalJournalGap> {
+    pub fn finish_terminal_reader(&self, deadline: Instant) -> Option<TerminalJournalGap> {
         let pty = self.as_pty()?;
         // Decide self-join under the lock and leave the reaper's own handle
         // in place: taking it and putting it back let a concurrent caller
@@ -81,7 +81,7 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn install_terminal_reader_for_test(&self, reader: std::thread::JoinHandle<()>) {
+    pub fn install_terminal_reader_for_test(&self, reader: std::thread::JoinHandle<()>) {
         let pty = self.as_pty().expect("test reader requires a PTY surface");
         pty.reader_completion.reset();
         let completion = pty.reader_completion.clone();
@@ -95,7 +95,7 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn install_terminal_reaper_for_test(&self, reaper: std::thread::JoinHandle<()>) {
+    pub fn install_terminal_reaper_for_test(&self, reaper: std::thread::JoinHandle<()>) {
         let pty = self.as_pty().expect("test reaper requires a PTY surface");
         pty.reaper_completion.reset();
         let completion = pty.reaper_completion.clone();
@@ -131,12 +131,12 @@ impl Surface {
     }
 
     #[cfg(test)]
-    pub(crate) fn wait_for_terminal_reader_for_test(&self, deadline: Instant) -> bool {
+    pub fn wait_for_terminal_reader_for_test(&self, deadline: Instant) -> bool {
         self.as_pty().is_some_and(|pty| pty.reader_completion.wait_until(deadline))
     }
 
     #[cfg(test)]
-    pub(crate) fn begin_terminal_journal_update_for_test(
+    pub fn begin_terminal_journal_update_for_test(
         &self,
     ) -> Option<TerminalJournalUpdateGuard<'_>> {
         self.as_pty().and_then(|pty| pty.begin_terminal_journal_update())
@@ -190,7 +190,7 @@ impl Surface {
         }
     }
 
-    pub(crate) fn disconnect_for_daemon_shutdown(&self) {
+    pub fn disconnect_for_daemon_shutdown(&self) {
         match self {
             #[cfg(any(unix, windows))]
             Surface::Pty(pty) => {
@@ -227,7 +227,7 @@ impl Surface {
         }
     }
 
-    pub(crate) fn shutdown_for_daemon(&self, deadline: Instant) -> Option<TerminalJournalGap> {
+    pub fn shutdown_for_daemon(&self, deadline: Instant) -> Option<TerminalJournalGap> {
         if self.as_pty().is_some_and(|pty| pty.lifetime == PtyLifetime::DaemonOwned) {
             self.kill();
             return None;
@@ -266,7 +266,7 @@ impl Surface {
         None
     }
 
-    pub(crate) fn persist_host_workspace(&self, workspace_key: &str) -> anyhow::Result<()> {
+    pub fn persist_host_workspace(&self, workspace_key: &str) -> anyhow::Result<()> {
         #[cfg(any(unix, windows))]
         if let Some(pty) = self.as_pty()
             && let PtyRuntime::Hosted(host) = &mut *pty.runtime.lock().unwrap()
@@ -279,7 +279,7 @@ impl Surface {
     /// Release a newly launched host after the caller commits the terminal's
     /// public topology. Adoption and local PTYs are already active, making
     /// this idempotent for shared creation paths.
-    pub(crate) fn activate_hosted_launch_stream(&self) -> anyhow::Result<bool> {
+    pub fn activate_hosted_launch_stream(&self) -> anyhow::Result<bool> {
         #[cfg(any(unix, windows))]
         {
             let Some(pty) = self.as_pty() else { return Ok(false) };

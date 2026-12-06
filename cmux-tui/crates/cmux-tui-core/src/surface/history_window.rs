@@ -14,20 +14,20 @@
 
 /// The most history rows a window away from the screen holds. A tail keeps
 /// whatever count it asked for (`replay_history_rows`, as before).
-pub(crate) const MAX_WINDOW_ROWS: u64 = 10_000;
+pub const MAX_WINDOW_ROWS: u64 = 10_000;
 
 /// The history a byte viewer asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct HistoryWindow {
+pub struct HistoryWindow {
     /// The window's first history row (0: the oldest row kept). `None`: the
     /// newest rows, right above the screen.
-    pub(crate) start: Option<u64>,
-    pub(crate) rows: u64,
+    pub start: Option<u64>,
+    pub rows: u64,
 }
 
 /// What a replay of [`HistoryWindow`] holds, given the history now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WindowPlan {
+pub enum WindowPlan {
     /// The newest `rows` history rows (all of them when fewer), then the screen.
     Tail { rows: u64 },
     /// History rows `[start, start + rows)`, then the screen; the `skipped`
@@ -36,7 +36,7 @@ pub(crate) enum WindowPlan {
 }
 
 impl HistoryWindow {
-    pub(crate) fn tail(rows: u64) -> Self {
+    pub fn tail(rows: u64) -> Self {
         Self { start: None, rows }
     }
 
@@ -44,7 +44,7 @@ impl HistoryWindow {
     /// window is at most [`MAX_WINDOW_ROWS`] and at least one row. A gap
     /// shorter than the window is not worth leaving out: the rows from
     /// `start` down to the screen go as one tail, at most twice the window.
-    pub(crate) fn plan(self, history_rows: u64) -> WindowPlan {
+    pub fn plan(self, history_rows: u64) -> WindowPlan {
         let Some(start) = self.start else {
             return WindowPlan::Tail { rows: self.rows };
         };
@@ -61,7 +61,7 @@ impl HistoryWindow {
     /// The window a resize or resync replays: rows are numbered again after
     /// a reflow, so a window away from the screen becomes a tail of its size
     /// (the viewer finds its reader again by text, as after any replay).
-    pub(crate) fn after_reflow(self) -> Self {
+    pub fn after_reflow(self) -> Self {
         Self::tail(self.start.map_or(self.rows, |_| self.rows.clamp(1, MAX_WINDOW_ROWS)))
     }
 }

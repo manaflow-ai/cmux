@@ -55,7 +55,7 @@ pub fn is_no_common_host_protocol(error: &anyhow::Error) -> bool {
 /// this build refuses the same way under thread or descriptor pressure or
 /// for a wrong owner token, so the caller acts on it only after refusals over
 /// time (`Mux::refused_all`).
-pub(crate) fn adoption_failed(failures: &[String], every_attempt_refused: bool) -> anyhow::Error {
+pub fn adoption_failed(failures: &[String], every_attempt_refused: bool) -> anyhow::Error {
     let failed = anyhow::anyhow!("terminal-host adoption failed: {}", failures.join("; "));
     if every_attempt_refused {
         anyhow::Error::new(NoCommonHostProtocol).context(failed)
@@ -67,13 +67,13 @@ pub(crate) fn adoption_failed(failures: &[String], every_attempt_refused: bool) 
 /// A host that writes a current record is at least this build's version,
 /// so it refuses the current protocol only when its oldest supported
 /// version is newer: no version is common.
-pub(crate) fn no_common_protocol_if_refused(error: anyhow::Error) -> anyhow::Error {
+pub fn no_common_protocol_if_refused(error: anyhow::Error) -> anyhow::Error {
     if is_refused_host_hello(&error) { error.context(NoCommonHostProtocol) } else { error }
 }
 
 /// One owner hello closed without a HostHello.
 #[derive(Debug)]
-pub(crate) struct RefusedHostHello;
+pub struct RefusedHostHello;
 
 impl std::fmt::Display for RefusedHostHello {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -83,14 +83,14 @@ impl std::fmt::Display for RefusedHostHello {
 
 impl std::error::Error for RefusedHostHello {}
 
-pub(crate) fn is_refused_host_hello(error: &anyhow::Error) -> bool {
+pub fn is_refused_host_hello(error: &anyhow::Error) -> bool {
     error.downcast_ref::<RefusedHostHello>().is_some()
         || error.chain().any(|cause| cause.downcast_ref::<RefusedHostHello>().is_some())
 }
 
 /// Read the HostHello. The host reads the whole hello before it refuses
 /// one, so a clean EOF (or a reset) here is a refusal, not a torn frame.
-pub(crate) fn read_host_hello(stream: &mut impl Read) -> anyhow::Result<Frame> {
+pub fn read_host_hello(stream: &mut impl Read) -> anyhow::Result<Frame> {
     match read_frame(stream, MAX_FRAME_PAYLOAD) {
         Ok(Some(frame)) => Ok(frame),
         Ok(None) => Err(anyhow::Error::new(RefusedHostHello)),

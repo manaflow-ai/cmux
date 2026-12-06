@@ -39,7 +39,7 @@ use crate::{JournalHookManifest, JournalSensitivity, Mux};
 const HOOK_SCAN_PAGE_SIZE: usize = 256;
 const MIN_DELIVERY_WORKERS: usize = 4;
 const MAX_DELIVERY_WORKERS: usize = 32;
-pub(crate) const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct JournalHookRuntimeState {
@@ -51,7 +51,7 @@ struct JournalHookRuntimeState {
 /// hook workers. Mux shutdown sets cancellation before it closes any journal
 /// source and waits for this runtime to release every active process scope.
 #[derive(Default)]
-pub(crate) struct JournalHookRuntime {
+pub struct JournalHookRuntime {
     cancelled: AtomicBool,
     state: Mutex<JournalHookRuntimeState>,
     changed: Condvar,
@@ -78,7 +78,7 @@ impl JournalHookRuntime {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    pub(crate) fn shutdown_until(&self, deadline: Instant) -> bool {
+    pub fn shutdown_until(&self, deadline: Instant) -> bool {
         self.cancelled.store(true, Ordering::Release);
         let mut state = self.state.lock().recover_poison();
         state.shutdown = true;
@@ -193,7 +193,7 @@ struct CompiledHookRegex {
 
 /// Starts one session-owned dispatcher. The dispatcher keeps only a weak mux
 /// reference, so it cannot prolong the session lifetime.
-pub(crate) fn start(mux: &Arc<Mux>) -> anyhow::Result<()> {
+pub fn start(mux: &Arc<Mux>) -> anyhow::Result<()> {
     if !mux.shared_journal_enabled() || mux.daemon_shutdown_requested() {
         return Ok(());
     }

@@ -20,10 +20,10 @@ use super::super::shared::host_state::HOST_KILL_WAIT;
 use super::super::sys::GroupSignal;
 use std::time::{Duration, Instant};
 
-pub(crate) const SESSION_CLEANUP_FAILED_REASON: &str = "terminal session cleanup incomplete";
+pub const SESSION_CLEANUP_FAILED_REASON: &str = "terminal session cleanup incomplete";
 
 #[derive(Debug)]
-pub(crate) struct SessionCleanup {
+pub struct SessionCleanup {
     captured: Mutex<CaptureState>,
 }
 
@@ -48,7 +48,7 @@ struct CapturedSession {
 }
 
 impl SessionCleanup {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self { captured: Mutex::new(CaptureState::NotCaptured) }
     }
 
@@ -219,7 +219,7 @@ fn session_groups(session: libc::pid_t) -> Result<Vec<libc::pid_t>, ()> {
 }
 
 impl HostShared {
-    pub(crate) fn signal_terminal_process_groups(&self, signal: GroupSignal) {
+    pub fn signal_terminal_process_groups(&self, signal: GroupSignal) {
         let signal = match signal {
             GroupSignal::Hangup => libc::SIGHUP,
             GroupSignal::Terminate => libc::SIGTERM,
@@ -268,7 +268,7 @@ impl HostShared {
     /// graceful signal: the direct child, then every process group of its
     /// PTY session observed at SIGHUP. Returns whether all of them ended;
     /// `false` (also when the session could not be scanned) means escalate.
-    pub(crate) fn wait_for_terminal_session_end(&self, grace: Duration) -> bool {
+    pub fn wait_for_terminal_session_end(&self, grace: Duration) -> bool {
         let deadline = Instant::now() + grace;
         if !self.wait_for_child_waitable(grace) {
             return false;
@@ -277,7 +277,7 @@ impl HostShared {
         self.session_cleanup.wait_for_exit_polling(remaining, Duration::from_millis(50))
     }
 
-    pub(crate) fn finish_group_escalation(&self) {
+    pub fn finish_group_escalation(&self) {
         if self.session_cleanup.wait_for_exit(HOST_KILL_WAIT) {
             self.publish_child_wait_predicate(&self.group_escalation_complete);
         } else {

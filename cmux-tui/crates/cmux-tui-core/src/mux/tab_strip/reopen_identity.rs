@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 /// Internal `tab.create_terminal` and `tab.create_browser` field (never
 /// accepted from a v2 client; the catalog refuses unknown fields): the
 /// retired tab id the created tab takes again.
-pub(crate) const FIELD: &str = "reopen_tab_id";
+pub const FIELD: &str = "reopen_tab_id";
 
 thread_local! {
     static SCOPED: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -33,19 +33,19 @@ impl Drop for Restore {
 
 /// Run `create` with the next tab it creates taking the retired id `tab`
 /// (none: every tab gets a new id, as before).
-pub(crate) fn scoped<T>(tab: Option<&str>, create: impl FnOnce() -> T) -> T {
+pub fn scoped<T>(tab: Option<&str>, create: impl FnOnce() -> T) -> T {
     let _restore = Restore(SCOPED.with(|slot| slot.replace(tab.map(str::to_string))));
     create()
 }
 
 /// The retired id the tab created now takes, once: a second creation in the
 /// same scope gets a new id.
-pub(crate) fn take() -> Option<String> {
+pub fn take() -> Option<String> {
     SCOPED.with(|slot| slot.borrow_mut().take())
 }
 
 /// Put the scoped id of a creation into its effect `fields`.
-pub(crate) fn insert_field(fields: &mut Map<String, Value>) {
+pub fn insert_field(fields: &mut Map<String, Value>) {
     if let Some(tab) = take() {
         fields.insert(FIELD.to_string(), Value::String(tab));
     }
@@ -53,7 +53,7 @@ pub(crate) fn insert_field(fields: &mut Map<String, Value>) {
 
 /// Whether `tab` names a tab the registry retired (closed): the only ids a
 /// reopen may give back.
-pub(crate) fn is_retired_tab(connection: &rusqlite::Connection, tab: &str) -> anyhow::Result<bool> {
+pub fn is_retired_tab(connection: &rusqlite::Connection, tab: &str) -> anyhow::Result<bool> {
     use rusqlite::OptionalExtension;
     Ok(connection
         .query_row(

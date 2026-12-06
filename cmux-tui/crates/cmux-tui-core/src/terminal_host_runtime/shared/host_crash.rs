@@ -28,7 +28,7 @@ const MAX_BACKTRACE_BYTES: usize = 64 * 1024;
 const ABORT_ONCE_TEST_ENV: &str = "CMUX_TUI_TEST_HOST_ABORT_ONCE";
 
 /// Install the crash hook for this host process (once its terminal is known).
-pub(crate) fn install(path: PathBuf, terminal_id: &str, incarnation: &str) {
+pub fn install(path: PathBuf, terminal_id: &str, incarnation: &str) {
     let terminal_id = terminal_id.to_string();
     let incarnation = incarnation.to_string();
     let previous = std::panic::take_hook();

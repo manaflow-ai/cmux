@@ -87,8 +87,10 @@ CATALOG = "DaemonCapability"
 
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
 RUST_ROOT = "cmux-tui/crates/cmux-tui-core/src"
+SERVER_ROOT = "cmux-tui/crates/cmux-tui-core-server/src"
 # identify's list: its string literals are capabilities too ("attach-identity-v1").
-RUST_LIST = "cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs"
+RUST_LIST = "cmux-tui/crates/cmux-tui-core-server/src/server/capabilities.rs"
+LEGACY_RUST_LIST = "cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs"
 ENDPOINT = "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/DaemonEndpoint.swift"
 # The bundled acpmux's capability list: the `id: "..."` of each entry, which its `initialize` advertises.
 ACPMUX_LIST = "cmux-tui/crates/acpmux/src/capabilities.rs"
@@ -338,16 +340,29 @@ def resolve(expr: str, owner: str | None, by_type: dict[tuple[str, str], str]) -
 
 
 def daemon_source_roots(repo: Path) -> list[Path]:
-    """cmux-tui-core's src plus the src of every cmux-tui workspace crate it depends on directly."""
+    """cmux-tui-core and cmux-tui-core-server's src plus the src of every cmux-tui workspace crate they depend on."""
     core = repo / RUST_ROOT
+    server = repo / SERVER_ROOT
     workspace = (repo / "cmux-tui/Cargo.toml").read_text(encoding="utf-8")
     paths = dict(re.findall(r'^([\w-]+)\s*=\s*\{[^}\n]*\bpath\s*=\s*"([^"]+)"', workspace, re.M))
-    manifest = (core.parent / "Cargo.toml").read_text(encoding="utf-8")
-    deps = manifest.split("[dependencies]", 1)[-1].split("\n[", 1)[0]
-    roots = [core]
-    for name in re.findall(r"^([\w-]+)(?:\.workspace\s*=\s*true|\s*=\s*\{[^}\n]*\bworkspace\s*=\s*true)", deps, re.M):
-        if name in paths and (repo / "cmux-tui" / paths[name] / "src").is_dir():
-            roots.append(repo / "cmux-tui" / paths[name] / "src")
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for base in (core, server):
+        if not base.is_dir():
+            continue
+        if base not in seen:
+            seen.add(base)
+            roots.append(base)
+        manifest_path = base.parent / "Cargo.toml"
+        if not manifest_path.is_file():
+            continue
+        manifest = manifest_path.read_text(encoding="utf-8")
+        for section in re.findall(r"^\[(?:target\.[^\]]+\.)?dependencies\]([\s\S]*?)(?=^\[|\Z)", manifest, re.M):
+            for name in re.findall(r"^([\w-]+)(?:\.workspace\s*=\s*true|\s*=\s*\{[^}\n]*\bworkspace\s*=\s*true)", section, re.M):
+                dep_src = repo / "cmux-tui" / paths[name] / "src" if name in paths else None
+                if dep_src and dep_src.is_dir() and dep_src not in seen:
+                    seen.add(dep_src)
+                    roots.append(dep_src)
     return roots
 
 
@@ -357,7 +372,7 @@ def rust_capabilities(repo: Path) -> dict[str, str]:
         for path in sorted(root.rglob("*.rs")):
             text = path.read_text(encoding="utf-8", errors="replace")
             rel = str(path.relative_to(repo))
-            pattern = re.compile(r'"([a-z][a-z0-9.-]*)"') if rel == RUST_LIST else RUST_CONST
+            pattern = re.compile(r'"([a-z][a-z0-9.-]*)"') if rel in (RUST_LIST, LEGACY_RUST_LIST) else RUST_CONST
             for match in pattern.finditer(text):
                 found.setdefault(match.group(match.lastindex), f"{rel}:{text.count(chr(10), 0, match.start()) + 1}")
     if not found:

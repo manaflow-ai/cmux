@@ -12,7 +12,7 @@ use crate::resource::TerminalPublicId;
 use crate::workspace_registry::JournalContentBlob;
 use crate::{JournalCheckpoint, JournalContentRef, JournalReplayPolicy, Mux, SessionJournalRecord};
 
-pub(crate) const JOURNAL_REDUCER_VERSION: u32 = 1;
+pub const JOURNAL_REDUCER_VERSION: u32 = 1;
 const MAX_CHECKPOINT_TERMINALS: usize = 4096;
 const CHECKPOINT_REPLAY_RETRY_BUDGETS: [usize; 3] = [
     crate::surface::VT_REPLAY_MAX_BYTES,
@@ -20,7 +20,7 @@ const CHECKPOINT_REPLAY_RETRY_BUDGETS: [usize; 3] = [
     crate::surface::VT_REPLAY_MAX_BYTES * 4,
 ];
 const MAX_UNSUPPORTED_PREVIEW_RECORDS: usize = 1024;
-pub(crate) const MAX_CHECKPOINT_CAPTURE_ATTEMPTS: usize = 4;
+pub const MAX_CHECKPOINT_CAPTURE_ATTEMPTS: usize = 4;
 const RESOURCE_COLLECTIONS: [&str; 10] = [
     "workspaces",
     "screens",
@@ -35,13 +35,13 @@ const RESOURCE_COLLECTIONS: [&str; 10] = [
 ];
 
 #[derive(Debug)]
-pub(crate) struct CapturedCheckpoint {
-    pub(crate) source_sequence: u64,
-    pub(crate) state: Value,
-    pub(crate) blobs: Vec<JournalContentBlob>,
+pub struct CapturedCheckpoint {
+    pub source_sequence: u64,
+    pub state: Value,
+    pub blobs: Vec<JournalContentBlob>,
 }
 
-pub(crate) fn capture(mux: &Mux) -> anyhow::Result<CapturedCheckpoint> {
+pub fn capture(mux: &Mux) -> anyhow::Result<CapturedCheckpoint> {
     for _ in 0..MAX_CHECKPOINT_CAPTURE_ATTEMPTS {
         if let Some(captured) = capture_attempt(mux)? {
             return Ok(captured);
@@ -120,7 +120,7 @@ fn capture_attempt(mux: &Mux) -> anyhow::Result<Option<CapturedCheckpoint>> {
     }))
 }
 
-pub(crate) fn capture_error_is_retryable(error: &anyhow::Error) -> bool {
+pub fn capture_error_is_retryable(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         let message = cause.to_string();
         [
@@ -138,7 +138,7 @@ pub(crate) fn capture_error_is_retryable(error: &anyhow::Error) -> bool {
 /// runtime surface. The terminal's journal ingress must be settled (flush
 /// first) so the replay and the journaled output stream describe the same
 /// byte prefix; a torn capture is rejected through the per-terminal epoch.
-pub(crate) fn terminal_replay_blob(
+pub fn terminal_replay_blob(
     surface: &crate::Surface,
     terminal_id: &TerminalPublicId,
 ) -> anyhow::Result<JournalContentBlob> {
@@ -262,7 +262,7 @@ fn terminal_replay_blob_with_recovery(
 }
 
 #[cfg(test)]
-pub(crate) fn restore_preview(
+pub fn restore_preview(
     checkpoint: &JournalCheckpoint,
     records: &[SessionJournalRecord],
     head_sequence: u64,
@@ -274,7 +274,7 @@ pub(crate) fn restore_preview(
     reducer.finish(head_sequence)
 }
 
-pub(crate) struct RestoreReducer {
+pub struct RestoreReducer {
     checkpoint_id: String,
     checkpoint_source_sequence: u64,
     content_refs: Vec<JournalContentRef>,
@@ -303,7 +303,7 @@ struct TerminalReplayState {
 }
 
 impl RestoreReducer {
-    pub(crate) fn new(checkpoint: &JournalCheckpoint) -> anyhow::Result<Self> {
+    pub fn new(checkpoint: &JournalCheckpoint) -> anyhow::Result<Self> {
         anyhow::ensure!(
             checkpoint.reducer_version == JOURNAL_REDUCER_VERSION,
             "unsupported checkpoint reducer version {}",
@@ -350,7 +350,7 @@ impl RestoreReducer {
     }
 
     #[cfg(test)]
-    pub(crate) fn apply(&mut self, record: &SessionJournalRecord) -> anyhow::Result<()> {
+    pub fn apply(&mut self, record: &SessionJournalRecord) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.last_sequence.checked_add(1) == Some(record.sequence),
             "journal records are not contiguous after checkpoint"
@@ -359,20 +359,20 @@ impl RestoreReducer {
     }
 
     /// The last sequence this reducer applied (or its checkpoint's).
-    pub(crate) fn last_sequence(&self) -> u64 {
+    pub fn last_sequence(&self) -> u64 {
         self.last_sequence
     }
 
     /// The reader found the records after the last applied one through
     /// `head` all removed by output cleanup (a pruned range).
-    pub(crate) fn skip_pruned_tail(&mut self, head: u64) {
+    pub fn skip_pruned_tail(&mut self, head: u64) {
         self.last_sequence = self.last_sequence.max(head);
     }
 
     /// A record from a journal reader, which refuses every gap that output
     /// cleanup did not prune (`journal_pruned_ranges`): records only have
     /// to ascend here.
-    pub(crate) fn apply_read(&mut self, record: &SessionJournalRecord) -> anyhow::Result<()> {
+    pub fn apply_read(&mut self, record: &SessionJournalRecord) -> anyhow::Result<()> {
         anyhow::ensure!(
             record.sequence > self.last_sequence,
             "journal records are not in order after checkpoint"
@@ -397,7 +397,7 @@ impl RestoreReducer {
         Ok(())
     }
 
-    pub(crate) fn finish(mut self, head_sequence: u64) -> anyhow::Result<Value> {
+    pub fn finish(mut self, head_sequence: u64) -> anyhow::Result<Value> {
         anyhow::ensure!(
             head_sequence == self.last_sequence,
             "restore preview did not reduce through the journal head"

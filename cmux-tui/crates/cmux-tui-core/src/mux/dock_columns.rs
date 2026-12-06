@@ -171,7 +171,7 @@ pub fn parse_column_dock(
 /// the reject. Setting an edge undocks the column that held it (replace).
 /// It reads and returns flags only, so pane membership, tabs, widths and
 /// column order cannot change.
-pub(crate) fn reduce_column_dock(
+pub fn reduce_column_dock(
     flags: &[Option<ColumnDock>],
     index: usize,
     dock: Option<ColumnDock>,
@@ -230,7 +230,7 @@ pub(crate) fn reduce_column_dock(
 /// Shared by `set-column-dock` and the resource op `column.update`. A column
 /// that holds more than one pane cannot become the agent chat dock; one that
 /// already is (a record written before that rule) keeps its role.
-pub(crate) fn apply_column_dock(
+pub fn apply_column_dock(
     columns: &mut [LayoutColumn],
     index: usize,
     dock: Option<ColumnDock>,
@@ -394,7 +394,7 @@ impl Mux {
 }
 
 /// Every permanent column of `state`: its workspace and its column id.
-pub(crate) fn permanent_columns(state: &State) -> Vec<(WorkspaceId, SplitId)> {
+pub fn permanent_columns(state: &State) -> Vec<(WorkspaceId, SplitId)> {
     state
         .workspaces
         .iter()
@@ -414,7 +414,7 @@ pub(crate) fn permanent_columns(state: &State) -> Vec<(WorkspaceId, SplitId)> {
 /// from a workspace that still exists: closing its pane, the last scrolling
 /// column beside it, a tab move that empties it, or an undo past the change
 /// that made it permanent. Closing the whole workspace is not a removal.
-pub(crate) fn ensure_permanent_columns_kept(
+pub fn ensure_permanent_columns_kept(
     operation: &str,
     before: &[(WorkspaceId, SplitId)],
     after: &State,
@@ -448,7 +448,7 @@ pub(crate) fn ensure_permanent_columns_kept(
 /// operation the refusal names. A batch close (`close-tabs`, `layout.bulk`,
 /// a stash) passes the single close it stands for, so every close path keeps
 /// one rule.
-pub(crate) fn close_keeping_permanent(
+pub fn close_keeping_permanent(
     operation: ResourceOperation,
     name: &str,
     before: &State,

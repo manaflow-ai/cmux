@@ -32,14 +32,14 @@ pub const FIT_CAPABILITY: &str = "browser-fit-v1";
 /// A fixed layout width as `fit` ("1280") and `fit.value` (cx-2ftlq).
 pub const FIT_WIDTH_CAPABILITY: &str = "browser-fit-width-v1";
 /// The resource kind of the custom device list on `session.events`.
-pub(crate) const RESOURCE: &str = "browser_device";
+pub const RESOURCE: &str = "browser_device";
 /// The id of the one custom device list.
-pub(crate) const ID: &str = "custom";
+pub const ID: &str = "custom";
 
 static BUILT_IN: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../../data/emulated-devices.json"));
 /// Most custom devices kept (Chrome has no limit; this bounds the row set).
-pub(crate) const MAX_CUSTOM: usize = 200;
+pub const MAX_CUSTOM: usize = 200;
 /// Largest stored device object.
 const MAX_DEVICE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_CHARS: usize = 128;
@@ -81,7 +81,7 @@ fn built_in() -> &'static BuiltIn {
     })
 }
 
-pub(crate) fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS browser_custom_devices (
            title TEXT PRIMARY KEY NOT NULL,
@@ -94,7 +94,7 @@ pub(crate) fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()>
 
 /// Additive: a `tab_state` table an older build created has no emulation
 /// column. Older builds name their columns, so they keep using the table.
-pub(crate) fn add_tab_emulation_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn add_tab_emulation_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let has_column = transaction
         .prepare("PRAGMA table_info(tab_state)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -124,7 +124,7 @@ fn custom(connection: &Connection) -> anyhow::Result<Vec<Value>> {
 
 /// `browser.devices.list`: the custom devices, then the built-in ones, each
 /// with Chrome's menu `category` and cmux's finer `group` and `brand`.
-pub(crate) fn list(connection: &Connection) -> anyhow::Result<Value> {
+pub fn list(connection: &Connection) -> anyhow::Result<Value> {
     let list = built_in();
     let mut devices = custom(connection)?;
     devices.extend(list.devices.iter().cloned());
@@ -156,7 +156,7 @@ fn category(device: &Value) -> &'static str {
 
 /// The groups of cmux's device menu, in menu order (finer than Chrome's
 /// `category`: laptops and desktops apart from tablets).
-pub(crate) const GROUPS: [&str; 6] =
+pub const GROUPS: [&str; 6] =
     ["phone", "foldable", "tablet", "laptop", "desktop", "smart-display"];
 
 /// A Chrome row with the fields the data file's `chrome-annotations` give it
@@ -206,7 +206,7 @@ fn brand(device: &Value) -> String {
 /// `browser.devices.add_custom`: stores `device` (Chrome's JSONV1 format);
 /// a custom device with the same title is replaced in place. Returns the
 /// stored device (with `origin: "custom"`).
-pub(crate) fn add_custom(transaction: &Transaction<'_>, device: &Value) -> anyhow::Result<Value> {
+pub fn add_custom(transaction: &Transaction<'_>, device: &Value) -> anyhow::Result<Value> {
     let mut device = device.clone();
     check(&device).map_err(|reason| anyhow::anyhow!("bad request: {reason}"))?;
     if let Some(object) = device.as_object_mut() {
@@ -246,14 +246,14 @@ pub(crate) fn add_custom(transaction: &Transaction<'_>, device: &Value) -> anyho
 
 /// `browser.devices.remove_custom`: whether a device was removed. Tabs that
 /// emulate it keep their own copy.
-pub(crate) fn remove_custom(transaction: &Transaction<'_>, title: &str) -> anyhow::Result<bool> {
+pub fn remove_custom(transaction: &Transaction<'_>, title: &str) -> anyhow::Result<bool> {
     let title = title.trim();
     Ok(transaction.execute("DELETE FROM browser_custom_devices WHERE title = ?1", [title])? > 0)
 }
 
 /// What `browser.tab.emulate` asks for.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum EmulationChange {
+pub enum EmulationChange {
     /// A device by title (`device`), an inline device (`custom`), or neither
     /// (another orientation of the device the tab emulates).
     Set {
@@ -271,7 +271,7 @@ pub(crate) enum EmulationChange {
 /// the device object copied in, so the tab keeps it when the list changes,
 /// or `{fit: {aspect: [W, H]}}` for a fit.
 /// `None` clears. Errors start with "bad request: ".
-pub(crate) fn stored_emulation(
+pub fn stored_emulation(
     transaction: &Transaction<'_>,
     tab_id: &str,
     change: &EmulationChange,
@@ -613,7 +613,7 @@ fn patch_metadata(value: &Value, major: &str) -> Value {
 
 /// `extra.emulation` of a tab: the resolved values of the stored
 /// `{device, orientation}`, or `None` when it does not resolve.
-pub(crate) fn resolve(stored: &str) -> Option<Value> {
+pub fn resolve(stored: &str) -> Option<Value> {
     let stored: Value = serde_json::from_str(stored).ok()?;
     if let Some(fit) = stored.get("fit") {
         return resolve_fit(fit);

@@ -10,41 +10,41 @@
 //! [`commit`], which writes the rows, the replay record and the
 //! `session.events` batch in one transaction.
 
-pub(crate) mod agent_folder;
+pub mod agent_folder;
 #[cfg(test)]
 mod agent_folder_tests;
-pub(crate) mod agent_home_moves;
-pub(crate) mod agent_message_policy;
-pub(crate) mod agent_message_release;
-pub(crate) mod agent_message_schema;
-pub(crate) mod agent_message_store;
-pub(crate) mod agent_message_unsend;
-pub(crate) mod agent_messages;
-pub(crate) mod agent_start;
-pub(crate) mod app_workspaces;
-pub(crate) mod browser_devices;
+pub mod agent_home_moves;
+pub mod agent_message_policy;
+pub mod agent_message_release;
+pub mod agent_message_schema;
+pub mod agent_message_store;
+pub mod agent_message_unsend;
+pub mod agent_messages;
+pub mod agent_start;
+pub mod app_workspaces;
+pub mod browser_devices;
 #[cfg(test)]
 mod browser_devices_data_tests;
-pub(crate) mod browser_devices_ops;
+pub mod browser_devices_ops;
 #[cfg(test)]
 mod churn_tree_events_tests;
-pub(crate) mod classic_import_router;
+pub mod classic_import_router;
 #[cfg(test)]
 mod classic_import_tests;
 #[cfg(test)]
 mod closed_browser_history_tests;
-pub(crate) mod closed_history;
-pub(crate) mod closed_history_delete;
-pub(crate) mod closed_history_privacy;
-pub(crate) mod closed_history_query;
+pub mod closed_history;
+pub mod closed_history_delete;
+pub mod closed_history_privacy;
+pub mod closed_history_query;
 #[cfg(test)]
 mod closed_history_scrub_tests;
-pub(crate) mod closed_history_store;
+pub mod closed_history_store;
 #[cfg(test)]
 mod closed_history_tests;
 #[cfg(test)]
 mod closed_layout_tests;
-pub(crate) mod closed_pane_chain;
+pub mod closed_pane_chain;
 #[cfg(test)]
 mod closed_pane_chain_tests;
 mod closed_pane_split;
@@ -54,21 +54,21 @@ mod closed_screen_layout;
 mod closed_tab_groups;
 #[cfg(test)]
 mod command_clear_until_tests;
-pub(crate) mod command_history_store;
-pub(crate) mod commit;
-pub(crate) mod conductor_import_router;
-pub(crate) mod conductor_import_store;
+pub mod command_history_store;
+pub mod commit;
+pub mod conductor_import_router;
+pub mod conductor_import_store;
 #[cfg(test)]
 mod conductor_import_tests;
-pub(crate) mod conversation_tabs;
-pub(crate) mod conversation_tabs_store;
-pub(crate) mod created_by;
+pub mod conversation_tabs;
+pub mod conversation_tabs_store;
+pub mod created_by;
 #[cfg(test)]
 mod created_by_tests;
-pub(crate) mod ephemeral_moves;
+pub mod ephemeral_moves;
 #[cfg(test)]
 mod ephemeral_moves_tests;
-pub(crate) mod frontend_browser_keys;
+pub mod frontend_browser_keys;
 #[cfg(test)]
 mod group_delete_tests;
 #[cfg(test)]
@@ -79,24 +79,24 @@ mod group_pin_tests;
 mod group_reuse_tests;
 #[cfg(test)]
 mod group_update_latency_tests;
-pub(crate) mod home;
-pub(crate) mod home_store;
+pub mod home;
+pub mod home_store;
 #[cfg(test)]
 mod home_tests;
 #[cfg(test)]
 mod incognito_terminal_tests;
 #[cfg(test)]
 mod journal_write_budget_tests;
-pub(crate) mod kept_tab_store;
-pub(crate) mod kept_tabs;
+pub mod kept_tab_store;
+pub mod kept_tabs;
 #[cfg(test)]
 mod last_tab_closes_workspace_tests;
 #[cfg(test)]
 mod last_workspace_closes_space_tests;
-pub(crate) mod layout_bulk;
+pub mod layout_bulk;
 #[cfg(test)]
 mod layout_bulk_tests;
-pub(crate) mod layout_sizing;
+pub mod layout_sizing;
 #[cfg(test)]
 mod mixed_order_tests;
 #[cfg(test)]
@@ -105,95 +105,95 @@ mod new_group_top_tests;
 mod new_workspace_default_top_tests;
 #[cfg(test)]
 mod new_workspace_top_tests;
-pub(crate) mod palette_usage;
-pub(crate) mod palette_usage_ops;
+pub mod palette_usage;
+pub mod palette_usage_ops;
 #[cfg(test)]
 mod palette_usage_protocol_tests;
-pub(crate) mod palette_usage_store;
+pub mod palette_usage_store;
 #[cfg(test)]
 mod persistent_ids_tests;
-pub(crate) mod personal;
-pub(crate) mod personal_order;
-pub(crate) mod personal_state_store;
-pub(crate) mod placement_shift;
+pub mod personal;
+pub mod personal_order;
+pub mod personal_state_store;
+pub mod placement_shift;
 mod prelude;
-pub(crate) mod project_sources;
-pub(crate) mod project_watch;
-pub(crate) mod projects;
-pub(crate) mod projects_ops;
-pub(crate) mod projects_store;
+pub mod project_sources;
+pub mod project_watch;
+pub mod projects;
+pub mod projects_ops;
+pub mod projects_store;
 #[cfg(test)]
 mod remote_adopt_top_tests;
-pub(crate) mod remote_terminal_tabs;
-pub(crate) mod remote_terminal_tabs_store;
+pub mod remote_terminal_tabs;
+pub mod remote_terminal_tabs_store;
 #[cfg(test)]
 mod reopen_place_tests;
-pub(crate) mod room_delete;
+pub mod room_delete;
 #[cfg(test)]
 mod room_delete_amendment_tests;
 #[cfg(test)]
 mod room_delete_tests;
-pub(crate) mod room_emptied;
-pub(crate) mod router;
+pub mod room_emptied;
+pub mod router;
 #[cfg(test)]
 mod screen_group_icon_tests;
-pub(crate) mod screen_state_store;
-pub(crate) mod screens;
-pub(crate) mod sidebar_doc_create;
-pub(crate) mod sidebar_doc_legacy;
-pub(crate) mod sidebar_doc_ops;
-pub(crate) mod sidebar_doc_order;
-pub(crate) mod sidebar_doc_store;
-pub(crate) mod sidebar_doc_sync;
-pub(crate) mod sidebar_doc_workspace_move;
+pub mod screen_state_store;
+pub mod screens;
+pub mod sidebar_doc_create;
+pub mod sidebar_doc_legacy;
+pub mod sidebar_doc_ops;
+pub mod sidebar_doc_order;
+pub mod sidebar_doc_store;
+pub mod sidebar_doc_sync;
+pub mod sidebar_doc_workspace_move;
 #[cfg(test)]
 mod sidebar_doc_workspace_move_tests;
 #[cfg(test)]
 mod tab_attention_tests;
 #[cfg(test)]
 mod tab_changed_pin_tests;
-pub(crate) use cmux_layout_reducer::sidebar_layout;
-pub(crate) mod sidebar_layout_ops;
+pub use cmux_layout_reducer::sidebar_layout;
+pub mod sidebar_layout_ops;
 #[cfg(test)]
 mod sidebar_layout_protocol_tests;
-pub(crate) mod sidebar_layout_store;
-pub(crate) mod stash;
+pub mod sidebar_layout_store;
+pub mod stash;
 #[cfg(test)]
 mod stash_member_tests;
 #[cfg(test)]
 mod stash_protocol_tests;
 #[cfg(test)]
 mod stash_restore_tests;
-pub(crate) mod stash_router;
-pub(crate) mod stash_store;
+pub mod stash_router;
+pub mod stash_store;
 #[cfg(test)]
 mod stash_workspace_tests;
-pub(crate) mod stash_workspaces;
-pub(crate) mod status_meta;
-pub(crate) mod status_owners;
-pub(crate) mod store;
+pub mod stash_workspaces;
+pub mod status_meta;
+pub mod status_owners;
+pub mod store;
 #[cfg(test)]
 mod tab_group_icon_tests;
-pub(crate) mod tab_state_store;
-pub(crate) mod tabs;
+pub mod tab_state_store;
+pub mod tabs;
 #[cfg(test)]
 mod tests;
-pub(crate) mod values;
-pub(crate) mod window_record_store;
-pub(crate) mod window_records;
-pub(crate) mod workspace;
-pub(crate) mod workspace_checklist;
-pub(crate) mod workspace_checklist_store;
+pub mod values;
+pub mod window_record_store;
+pub mod window_records;
+pub mod workspace;
+pub mod workspace_checklist;
+pub mod workspace_checklist_store;
 #[cfg(test)]
 mod workspace_checklist_tests;
 #[cfg(test)]
 mod workspace_close_values_tests;
-pub(crate) mod workspace_extras;
+pub mod workspace_extras;
 #[cfg(test)]
-pub(crate) mod workspace_extras_tests;
-pub(crate) mod workspace_status_store;
+pub mod workspace_extras_tests;
+pub mod workspace_status_store;
 
-pub(crate) use home_store::error_code as home_error_code;
-pub(crate) use personal::PersonalChange;
-pub(crate) use screens::ScreenChange;
-pub(crate) use workspace::WorkspaceStatusChange;
+pub use home_store::error_code as home_error_code;
+pub use personal::PersonalChange;
+pub use screens::ScreenChange;
+pub use workspace::WorkspaceStatusChange;

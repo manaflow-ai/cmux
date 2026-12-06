@@ -101,7 +101,7 @@ impl SurfaceHandle {
                     "rows": desired.1,
                 });
                 if session
-                    .supports_capability(cmux_tui_core::server::VIEW_ATTACHMENT_LEASE_CAPABILITY)
+                    .supports_capability(cmux_tui_core_server::VIEW_ATTACHMENT_LEASE_CAPABILITY)
                 {
                     let Some(lease) = session.attachment_lease(surface.id) else {
                         // The surface handle can outlive the attachment that

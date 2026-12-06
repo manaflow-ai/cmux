@@ -10,11 +10,11 @@ use ghostty_vt::CursorShape;
 
 use super::super::*;
 
-pub(crate) fn encode_snapshot(snapshot: &HostSnapshot) -> anyhow::Result<Vec<u8>> {
+pub fn encode_snapshot(snapshot: &HostSnapshot) -> anyhow::Result<Vec<u8>> {
     encode_snapshot_for_version(snapshot, PROTOCOL_VERSION, false)
 }
 
-pub(crate) fn encode_snapshot_for_version(
+pub fn encode_snapshot_for_version(
     snapshot: &HostSnapshot,
     protocol_version: u16,
     include_terminal_metadata: bool,
@@ -94,7 +94,7 @@ pub fn encode_host_snapshot_payload(snapshot: &HostSnapshot) -> anyhow::Result<V
 }
 
 #[cfg(test)]
-pub(crate) fn decode_snapshot(payload: &[u8]) -> anyhow::Result<HostSnapshot> {
+pub fn decode_snapshot(payload: &[u8]) -> anyhow::Result<HostSnapshot> {
     decode_snapshot_for_version(payload, PROTOCOL_VERSION, false)
 }
 
@@ -102,7 +102,7 @@ pub fn decode_host_snapshot_payload(payload: &[u8]) -> anyhow::Result<HostSnapsh
     decode_snapshot_for_version(payload, PROTOCOL_VERSION, false)
 }
 
-pub(crate) fn decode_snapshot_for_version(
+pub fn decode_snapshot_for_version(
     payload: &[u8],
     protocol_version: u16,
     include_terminal_metadata: bool,
@@ -119,7 +119,7 @@ pub(crate) fn decode_snapshot_for_version(
 /// `decode_snapshot_for_version` that also reads the OSC 133 shell state
 /// when `FLAG_SHELL_ACTIVITY` was negotiated, and the OSC 7501 records when
 /// `FLAG_PROGRAM_STATUS` was.
-pub(crate) fn decode_snapshot_with_program_status(
+pub fn decode_snapshot_with_program_status(
     payload: &[u8],
     protocol_version: u16,
     include_terminal_metadata: bool,
@@ -255,7 +255,7 @@ fn decode_shell_activity(
     })
 }
 
-pub(crate) fn encode_kitty_image_aliases(
+pub fn encode_kitty_image_aliases(
     output: &mut Vec<u8>,
     aliases: &[KittyImageAlias],
 ) -> anyhow::Result<()> {
@@ -268,7 +268,7 @@ pub(crate) fn encode_kitty_image_aliases(
     Ok(())
 }
 
-pub(crate) fn decode_kitty_image_aliases(
+pub fn decode_kitty_image_aliases(
     decoder: &mut PayloadDecoder<'_>,
 ) -> anyhow::Result<Vec<KittyImageAlias>> {
     let count = decoder.u16()? as usize;
@@ -283,7 +283,7 @@ pub(crate) fn decode_kitty_image_aliases(
     Ok(aliases)
 }
 
-pub(crate) fn encode_kitty_graphics_limits(
+pub fn encode_kitty_graphics_limits(
     output: &mut Vec<u8>,
     limits: KittyGraphicsLimits,
 ) -> anyhow::Result<()> {
@@ -297,7 +297,7 @@ pub(crate) fn encode_kitty_graphics_limits(
     Ok(())
 }
 
-pub(crate) fn decode_kitty_graphics_limits(
+pub fn decode_kitty_graphics_limits(
     decoder: &mut PayloadDecoder<'_>,
 ) -> anyhow::Result<KittyGraphicsLimits> {
     KittyGraphicsLimits {
@@ -313,7 +313,7 @@ pub(crate) fn decode_kitty_graphics_limits(
 /// The Kitty limits a smart host's `ResyncRequired` carries when a quota
 /// change evicted nothing (nx-scale 1b); `None` for an empty or attach-gap
 /// payload, which still requires a reconnect.
-pub(crate) fn decode_resync_kitty_graphics_limits(payload: &[u8]) -> Option<KittyGraphicsLimits> {
+pub fn decode_resync_kitty_graphics_limits(payload: &[u8]) -> Option<KittyGraphicsLimits> {
     if payload.len() != KITTY_GRAPHICS_LIMITS_ENCODED_LEN {
         return None;
     }
@@ -323,7 +323,7 @@ pub(crate) fn decode_resync_kitty_graphics_limits(payload: &[u8]) -> Option<Kitt
     Some(limits)
 }
 
-pub(crate) fn encode_kitty_replay_state(
+pub fn encode_kitty_replay_state(
     output: &mut Vec<u8>,
     state: KittyReplayState,
 ) -> anyhow::Result<()> {
@@ -339,7 +339,7 @@ pub(crate) fn encode_kitty_replay_state(
     Ok(())
 }
 
-pub(crate) fn decode_kitty_replay_state(
+pub fn decode_kitty_replay_state(
     decoder: &mut PayloadDecoder<'_>,
 ) -> anyhow::Result<KittyReplayState> {
     let limits = decode_kitty_graphics_limits(decoder)?;
@@ -364,7 +364,7 @@ pub(crate) fn decode_kitty_replay_state(
     .map_err(|_| anyhow::anyhow!("terminal-host Kitty replay state is invalid"))
 }
 
-pub(crate) fn encode_resize(
+pub fn encode_resize(
     cols: u16,
     rows: u16,
     replay: &[u8],
@@ -404,7 +404,7 @@ pub(crate) fn encode_resize(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DecodedHostResize {
+pub struct DecodedHostResize {
     pub cols: u16,
     pub rows: u16,
     pub cell_pixels: (u16, u16),
@@ -414,11 +414,11 @@ pub(crate) struct DecodedHostResize {
 }
 
 #[cfg(test)]
-pub(crate) fn decode_host_resize_payload(payload: &[u8]) -> anyhow::Result<DecodedHostResize> {
+pub fn decode_host_resize_payload(payload: &[u8]) -> anyhow::Result<DecodedHostResize> {
     decode_host_resize_payload_for_version(payload, PROTOCOL_VERSION)
 }
 
-pub(crate) fn decode_host_resize_payload_for_version(
+pub fn decode_host_resize_payload_for_version(
     payload: &[u8],
     protocol_version: u16,
 ) -> anyhow::Result<DecodedHostResize> {
@@ -446,7 +446,7 @@ pub(crate) fn decode_host_resize_payload_for_version(
     Ok(DecodedHostResize { cols, rows, cell_pixels, replay, kitty_image_aliases, kitty_state })
 }
 
-pub(crate) fn encode_resize_ack(cols: u16, rows: u16, canonical_changed: bool) -> Vec<u8> {
+pub fn encode_resize_ack(cols: u16, rows: u16, canonical_changed: bool) -> Vec<u8> {
     let mut output = Vec::with_capacity(8);
     output.extend_from_slice(&cols.to_le_bytes());
     output.extend_from_slice(&rows.to_le_bytes());
@@ -456,7 +456,7 @@ pub(crate) fn encode_resize_ack(cols: u16, rows: u16, canonical_changed: bool) -
     output
 }
 
-pub(crate) fn protocol_io_error(
+pub fn protocol_io_error(
     error: crate::terminal_host_protocol::ProtocolError,
 ) -> std::io::Error {
     match error {
@@ -465,7 +465,7 @@ pub(crate) fn protocol_io_error(
     }
 }
 
-pub(crate) fn stable_token(value: &str) -> String {
+pub fn stable_token(value: &str) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in value.as_bytes() {
         hash ^= u64::from(*byte);
@@ -474,7 +474,7 @@ pub(crate) fn stable_token(value: &str) -> String {
     format!("{hash:016x}")
 }
 
-pub(crate) fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+pub fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -485,7 +485,7 @@ pub(crate) fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
-pub(crate) fn encode_hex(bytes: &[u8]) -> String {
+pub fn encode_hex(bytes: &[u8]) -> String {
     let mut output = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         for nibble in [byte >> 4, byte & 0x0f] {
@@ -495,7 +495,7 @@ pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     output
 }
 
-pub(crate) fn decode_hex_array<const N: usize>(text: &str) -> anyhow::Result<[u8; N]> {
+pub fn decode_hex_array<const N: usize>(text: &str) -> anyhow::Result<[u8; N]> {
     if text.len() != N.saturating_mul(2) {
         anyhow::bail!("terminal-host identity has the wrong length");
     }
@@ -508,7 +508,7 @@ pub(crate) fn decode_hex_array<const N: usize>(text: &str) -> anyhow::Result<[u8
     Ok(bytes)
 }
 
-pub(crate) fn decode_lower_hex_array<const N: usize>(
+pub fn decode_lower_hex_array<const N: usize>(
     text: &str,
     field: &str,
 ) -> anyhow::Result<[u8; N]> {
@@ -518,17 +518,17 @@ pub(crate) fn decode_lower_hex_array<const N: usize>(
     decode_hex_array(text)
 }
 
-pub(crate) struct PayloadDecoder<'a> {
-    pub(crate) payload: &'a [u8],
-    pub(crate) offset: usize,
+pub struct PayloadDecoder<'a> {
+    pub payload: &'a [u8],
+    pub offset: usize,
 }
 
 impl<'a> PayloadDecoder<'a> {
-    pub(crate) fn new(payload: &'a [u8]) -> Self {
+    pub fn new(payload: &'a [u8]) -> Self {
         Self { payload, offset: 0 }
     }
 
-    pub(crate) fn take(&mut self, length: usize) -> anyhow::Result<&'a [u8]> {
+    pub fn take(&mut self, length: usize) -> anyhow::Result<&'a [u8]> {
         let end = self
             .offset
             .checked_add(length)
@@ -543,33 +543,33 @@ impl<'a> PayloadDecoder<'a> {
     }
 
     /// Take exactly `N` bytes as an array.
-    pub(crate) fn array<const N: usize>(&mut self) -> anyhow::Result<[u8; N]> {
+    pub fn array<const N: usize>(&mut self) -> anyhow::Result<[u8; N]> {
         self.take(N)?.try_into().map_err(|_| anyhow::anyhow!("truncated terminal-host payload"))
     }
 
-    pub(crate) fn u16(&mut self) -> anyhow::Result<u16> {
+    pub fn u16(&mut self) -> anyhow::Result<u16> {
         self.array().map(u16::from_le_bytes)
     }
 
-    pub(crate) fn u8(&mut self) -> anyhow::Result<u8> {
+    pub fn u8(&mut self) -> anyhow::Result<u8> {
         let [byte] = self.array()?;
         Ok(byte)
     }
 
-    pub(crate) fn rgb(&mut self) -> anyhow::Result<Rgb> {
+    pub fn rgb(&mut self) -> anyhow::Result<Rgb> {
         let [r, g, b] = self.array()?;
         Ok(Rgb { r, g, b })
     }
 
-    pub(crate) fn u32(&mut self) -> anyhow::Result<u32> {
+    pub fn u32(&mut self) -> anyhow::Result<u32> {
         self.array().map(u32::from_le_bytes)
     }
 
-    pub(crate) fn u64(&mut self) -> anyhow::Result<u64> {
+    pub fn u64(&mut self) -> anyhow::Result<u64> {
         self.array().map(u64::from_le_bytes)
     }
 
-    pub(crate) fn bytes_with_limit(&mut self, limit: usize) -> anyhow::Result<&'a [u8]> {
+    pub fn bytes_with_limit(&mut self, limit: usize) -> anyhow::Result<&'a [u8]> {
         let length = self.u32()? as usize;
         if length > limit {
             anyhow::bail!("terminal-host payload field is too large");
@@ -577,15 +577,15 @@ impl<'a> PayloadDecoder<'a> {
         self.take(length)
     }
 
-    pub(crate) fn blob(&mut self) -> anyhow::Result<&'a [u8]> {
+    pub fn blob(&mut self) -> anyhow::Result<&'a [u8]> {
         self.bytes_with_limit(MAX_BLOB)
     }
 
-    pub(crate) fn string(&mut self) -> anyhow::Result<String> {
+    pub fn string(&mut self) -> anyhow::Result<String> {
         Ok(std::str::from_utf8(self.bytes_with_limit(MAX_STRING)?)?.to_string())
     }
 
-    pub(crate) fn optional_string(&mut self) -> anyhow::Result<Option<String>> {
+    pub fn optional_string(&mut self) -> anyhow::Result<Option<String>> {
         match self.u8()? {
             0 => Ok(None),
             1 => Ok(Some(self.string()?)),
@@ -593,19 +593,19 @@ impl<'a> PayloadDecoder<'a> {
         }
     }
 
-    pub(crate) fn finish(&self) -> anyhow::Result<()> {
+    pub fn finish(&self) -> anyhow::Result<()> {
         if self.offset != self.payload.len() {
             anyhow::bail!("trailing terminal-host payload bytes");
         }
         Ok(())
     }
 
-    pub(crate) fn has_remaining(&self) -> bool {
+    pub fn has_remaining(&self) -> bool {
         self.offset < self.payload.len()
     }
 }
 
-pub(crate) fn put_bytes(output: &mut Vec<u8>, bytes: &[u8]) -> anyhow::Result<()> {
+pub fn put_bytes(output: &mut Vec<u8>, bytes: &[u8]) -> anyhow::Result<()> {
     if bytes.len() > MAX_STRING {
         anyhow::bail!("terminal-host payload field is too large");
     }
@@ -614,11 +614,11 @@ pub(crate) fn put_bytes(output: &mut Vec<u8>, bytes: &[u8]) -> anyhow::Result<()
     Ok(())
 }
 
-pub(crate) fn put_string(output: &mut Vec<u8>, value: &str) -> anyhow::Result<()> {
+pub fn put_string(output: &mut Vec<u8>, value: &str) -> anyhow::Result<()> {
     put_bytes(output, value.as_bytes())
 }
 
-pub(crate) fn put_blob(output: &mut Vec<u8>, value: &[u8]) -> anyhow::Result<()> {
+pub fn put_blob(output: &mut Vec<u8>, value: &[u8]) -> anyhow::Result<()> {
     if value.len() > MAX_BLOB {
         anyhow::bail!("terminal-host payload blob is too large");
     }
@@ -627,7 +627,7 @@ pub(crate) fn put_blob(output: &mut Vec<u8>, value: &[u8]) -> anyhow::Result<()>
     Ok(())
 }
 
-pub(crate) fn put_optional_string(output: &mut Vec<u8>, value: Option<&str>) -> anyhow::Result<()> {
+pub fn put_optional_string(output: &mut Vec<u8>, value: Option<&str>) -> anyhow::Result<()> {
     match value {
         Some(value) => {
             output.push(1);
@@ -641,26 +641,26 @@ pub(crate) fn put_optional_string(output: &mut Vec<u8>, value: Option<&str>) -> 
 }
 
 #[derive(Debug)]
-pub(crate) struct HostLaunch {
-    pub(crate) endpoint: String,
-    pub(crate) record_path: String,
-    pub(crate) term: String,
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-    pub(crate) cell_pixels: (u16, u16),
-    pub(crate) scrollback: usize,
-    pub(crate) cwd: Option<String>,
-    pub(crate) command: Vec<String>,
-    pub(crate) extra_env: Vec<(String, String)>,
-    pub(crate) default_colors: DefaultColors,
-    pub(crate) kitty_graphics_limits: KittyGraphicsLimits,
+pub struct HostLaunch {
+    pub endpoint: String,
+    pub record_path: String,
+    pub term: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_pixels: (u16, u16),
+    pub scrollback: usize,
+    pub cwd: Option<String>,
+    pub command: Vec<String>,
+    pub extra_env: Vec<(String, String)>,
+    pub default_colors: DefaultColors,
+    pub kitty_graphics_limits: KittyGraphicsLimits,
     /// VT replay applied to the host's parser before the child's first
     /// byte (cx-6so.49 L2 respawn); an optional trailing blob.
-    pub(crate) seed: Vec<u8>,
+    pub seed: Vec<u8>,
     /// The workspace the host's first record names (its recovery mirror),
     /// so the daemon does not rewrite the record after launch
     /// (new-terminal-100x); optional, after the seed. Empty: none yet.
-    pub(crate) workspace_key: String,
+    pub workspace_key: String,
 }
 
 impl HostLaunch {
@@ -673,13 +673,13 @@ impl HostLaunch {
     /// terminal holds the full scrollback every client reads; with a limit
     /// raised past the replay budget, a second full copy here would cost the
     /// whole limit again per busy terminal. At the 10 MB default both hold the same.
-    pub(crate) fn host_scrollback(daemon_scrollback: usize) -> usize {
+    pub fn host_scrollback(daemon_scrollback: usize) -> usize {
         daemon_scrollback.min(crate::surface::VT_REPLAY_MAX_BYTES)
     }
 
     /// The TERM the child runs with: the caller's environment is applied
     /// after `term`, so its last TERM wins (the NEXT app sends xterm-ghostty).
-    pub(crate) fn child_term(&self) -> &str {
+    pub fn child_term(&self) -> &str {
         self.extra_env
             .iter()
             .rev()
@@ -689,7 +689,7 @@ impl HostLaunch {
 }
 
 impl HostLaunch {
-    pub(crate) fn encode(&self) -> anyhow::Result<Vec<u8>> {
+    pub fn encode(&self) -> anyhow::Result<Vec<u8>> {
         if self.command.is_empty() || self.command.len() > MAX_ARGV {
             anyhow::bail!("terminal-host command count is out of range");
         }
@@ -735,7 +735,7 @@ impl HostLaunch {
         Ok(output)
     }
 
-    pub(crate) fn decode(payload: &[u8]) -> anyhow::Result<Self> {
+    pub fn decode(payload: &[u8]) -> anyhow::Result<Self> {
         let mut decoder = PayloadDecoder::new(payload);
         let endpoint = decoder.string()?;
         let record_path = decoder.string()?;
@@ -785,7 +785,7 @@ impl HostLaunch {
     }
 }
 
-pub(crate) fn encode_default_colors(output: &mut Vec<u8>, colors: DefaultColors) {
+pub fn encode_default_colors(output: &mut Vec<u8>, colors: DefaultColors) {
     let mut flags = 0u8;
     flags |= colors.fg.is_some() as u8;
     flags |= (colors.bg.is_some() as u8) << 1;
@@ -821,7 +821,7 @@ pub(crate) fn encode_default_colors(output: &mut Vec<u8>, colors: DefaultColors)
     }
 }
 
-pub(crate) fn decode_default_colors(
+pub fn decode_default_colors(
     decoder: &mut PayloadDecoder<'_>,
 ) -> anyhow::Result<DefaultColors> {
     let flags = decoder.u8()?;
@@ -880,20 +880,20 @@ pub(crate) fn decode_default_colors(
     })
 }
 
-pub(crate) fn encode_default_colors_payload(colors: DefaultColors) -> Vec<u8> {
+pub fn encode_default_colors_payload(colors: DefaultColors) -> Vec<u8> {
     let mut payload = Vec::new();
     encode_default_colors(&mut payload, colors);
     payload
 }
 
-pub(crate) fn decode_default_colors_payload(payload: &[u8]) -> anyhow::Result<DefaultColors> {
+pub fn decode_default_colors_payload(payload: &[u8]) -> anyhow::Result<DefaultColors> {
     let mut decoder = PayloadDecoder::new(payload);
     let colors = decode_default_colors(&mut decoder)?;
     decoder.finish()?;
     Ok(colors)
 }
 
-pub(crate) fn clear_history_ack_status(result: Result<(), ClearHistoryFailure>) -> u8 {
+pub fn clear_history_ack_status(result: Result<(), ClearHistoryFailure>) -> u8 {
     match result {
         Ok(()) => CLEAR_HISTORY_ACK_OK,
         Err(failure) if failure.delivery() == ClearHistoryDelivery::Ambiguous => {
@@ -911,7 +911,7 @@ pub(crate) fn clear_history_ack_status(result: Result<(), ClearHistoryFailure>) 
     }
 }
 
-pub(crate) fn clear_history_ack_failure(status: u8) -> Option<ClearHistoryFailure> {
+pub fn clear_history_ack_failure(status: u8) -> Option<ClearHistoryFailure> {
     let (delivery, message) = match status {
         CLEAR_HISTORY_ACK_PRESERVATION_FAILED => {
             (ClearHistoryDelivery::KnownNotDelivered, CLEAR_HISTORY_PRESERVATION_ERROR)
@@ -942,7 +942,7 @@ pub(crate) fn clear_history_ack_failure(status: u8) -> Option<ClearHistoryFailur
     })
 }
 
-pub(crate) fn host_launch_failure(error: &anyhow::Error) -> HostLaunchFailure {
+pub fn host_launch_failure(error: &anyhow::Error) -> HostLaunchFailure {
     let kind = if error.chain().any(|cause| {
         cause.downcast_ref::<PtyOpenError>().is_some_and(PtyOpenError::is_capacity_exhausted)
     }) {
@@ -953,7 +953,7 @@ pub(crate) fn host_launch_failure(error: &anyhow::Error) -> HostLaunchFailure {
     HostLaunchFailure::bounded(kind, format!("terminal launch failed: {error:#}"))
 }
 
-pub(crate) fn read_required_frame(reader: &mut impl Read, context: &str) -> anyhow::Result<Frame> {
+pub fn read_required_frame(reader: &mut impl Read, context: &str) -> anyhow::Result<Frame> {
     read_frame(reader, MAX_FRAME_PAYLOAD)?
         .ok_or_else(|| anyhow::anyhow!("terminal host closed before {context}"))
 }

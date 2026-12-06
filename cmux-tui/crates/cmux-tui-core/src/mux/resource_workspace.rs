@@ -6,7 +6,7 @@ use super::*;
 use cmux_json::JsonSet as _;
 
 impl Mux {
-    pub(crate) fn registry_projection(&self, state: &State) -> Vec<RegistryWorkspace> {
+    pub fn registry_projection(&self, state: &State) -> Vec<RegistryWorkspace> {
         #[cfg(test)]
         crate::walk_counters::workspace_list_walked(state.workspaces.len());
         state
@@ -24,7 +24,7 @@ impl Mux {
             .collect()
     }
 
-    pub(crate) fn ordinary_resource_selectors() -> crate::ResourceSelectors {
+    pub fn ordinary_resource_selectors() -> crate::ResourceSelectors {
         crate::ResourceSelectors {
             machine: Some("current".into()),
             session: Some("current".into()),
@@ -32,7 +32,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn ordinary_workspace_selectors(
+    pub fn ordinary_workspace_selectors(
         &self,
         workspace: WorkspaceId,
     ) -> Option<crate::ResourceSelectors> {
@@ -56,7 +56,7 @@ impl Mux {
         })
     }
 
-    pub(crate) fn ordinary_pane_selectors(&self, pane: PaneId) -> Option<crate::ResourceSelectors> {
+    pub fn ordinary_pane_selectors(&self, pane: PaneId) -> Option<crate::ResourceSelectors> {
         let public_id =
             self.with_state(|state| state.resource_indexes.pane_ids.get(&pane).cloned())?;
         Some(crate::ResourceSelectors {
@@ -134,7 +134,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn ordinary_created_surface(
+    pub fn ordinary_created_surface(
         &self,
         commit: &ResourcePatchCommit,
     ) -> anyhow::Result<Arc<Surface>> {
@@ -154,7 +154,7 @@ impl Mux {
     /// any durable hook projections waiting for that terminal.
     #[allow(clippy::too_many_arguments)]
     #[track_caller]
-    pub(crate) fn commit_resource_mutation_plan(
+    pub fn commit_resource_mutation_plan(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -192,7 +192,7 @@ impl Mux {
                 anyhow::Ok(())
             })
             .and_then(|()| {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     *self.resource_mutation_metrics.lock().unwrap() = Some(plan.metrics);
                 }
@@ -297,8 +297,8 @@ impl Mux {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_create_empty_workspace(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_create_empty_workspace(
         &self,
         name: Option<String>,
         expected_generation: Option<&str>,
@@ -419,8 +419,8 @@ impl Mux {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_rename_workspace(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_rename_workspace(
         &self,
         workspace_id: &WorkspacePublicId,
         name: String,
@@ -456,7 +456,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn resource_rename_workspace_selected(
+    pub fn resource_rename_workspace_selected(
         &self,
         selectors: crate::ResourceSelectors,
         name: Option<String>,
@@ -501,7 +501,7 @@ impl Mux {
                 let index = state
                     .workspace_index(slot)
                     .with_context(|| format!("workspace {target} has no live slot"))?;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(hook) =
                     self.resource_rename_after_selector_resolution.lock().unwrap().clone()
                 {
@@ -513,8 +513,8 @@ impl Mux {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_move_workspace(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_move_workspace(
         &self,
         workspace_id: &WorkspacePublicId,
         index: usize,
@@ -652,7 +652,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn resource_move_workspace_selected(
+    pub fn resource_move_workspace_selected(
         &self,
         selectors: crate::ResourceSelectors,
         index: usize,

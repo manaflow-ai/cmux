@@ -17,7 +17,7 @@ impl Mux {
     /// The session's shell-state directory, beside its output store (the
     /// registry directory). `None` without one (tests, a memory-only
     /// session).
-    pub(crate) fn shell_state_dir(&self) -> Option<ShellStateDir> {
+    pub fn shell_state_dir(&self) -> Option<ShellStateDir> {
         self.output_store.directory().and_then(Path::parent).map(crate::shell_state::directory_in)
     }
 
@@ -29,7 +29,7 @@ impl Mux {
     /// launch and respawn sets it) gets none: its cwd and exported variables
     /// never reach the disk (design/spaces.md "Incognito": nothing kept).
     /// Reads no registry, so a terminal being built takes no lock here.
-    pub(crate) fn shell_state_prefix(
+    pub fn shell_state_prefix(
         &self,
         terminal: &TerminalPublicId,
         env: &[(String, String)],
@@ -47,7 +47,7 @@ impl Mux {
     /// after the startup files and deletes it; any other respawn starts a
     /// fresh shell, with no older state left to read. An incognito
     /// terminal's files are only removed, never handed on.
-    pub(crate) fn hand_shell_state_to_respawn(&self, terminal: &TerminalPublicId, parked: bool) {
+    pub fn hand_shell_state_to_respawn(&self, terminal: &TerminalPublicId, parked: bool) {
         let Some(dir) = self.shell_state_dir() else { return };
         if parked && !self.output_store.is_private(self, terminal) {
             dir.take_for_restore(terminal);
@@ -62,7 +62,7 @@ impl Mux {
     /// is [`SaveOutcome::NoAck`]. A state saved in the last [`FRESH`] counts
     /// as saved without asking again. Takes and releases the state lock
     /// before it waits; holds no lock while it waits.
-    pub(crate) fn save_shell_states(
+    pub fn save_shell_states(
         &self,
         terminals: &[TerminalPublicId],
     ) -> HashMap<TerminalPublicId, SaveOutcome> {
@@ -112,7 +112,7 @@ impl Mux {
     /// integration, no answer in [`SAVE_TIMEOUT`]) would come back changed.
     /// Blocks the caller up to [`SAVE_TIMEOUT`].
     #[allow(dead_code)] // The freeing policy's gate; its caller has not landed yet.
-    pub(crate) fn shell_state_saved(&self, surface: SurfaceId) -> bool {
+    pub fn shell_state_saved(&self, surface: SurfaceId) -> bool {
         let terminal =
             self.with_state(|state| match state.resource_indexes.content_ids.get(&surface) {
                 Some(ContentPublicId::Terminal(id)) => Some(id.clone()),

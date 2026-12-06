@@ -200,7 +200,7 @@ fn acknowledging_provider_session() -> Arc<RemoteSession> {
     let session = test_session_with_provider_context(
         Box::new(AcknowledgingWriter { session: session_slot.clone(), requests: None }),
         HashSet::from([
-            cmux_tui_core::server::PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY.to_string()
+            cmux_tui_core_server::PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY.to_string()
         ]),
         Some(BearerToken::new("acknowledged-provider-workspace-authority").unwrap()),
     );

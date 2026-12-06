@@ -16,37 +16,37 @@ use super::super::*;
 use super::clipboard_read::ClipboardReadInbox;
 use super::host_state::{MAX_PENDING_INPUT_ACK_BYTES, MAX_PENDING_INPUT_ACKS};
 
-pub(crate) enum ControlResponseWaiter {
+pub enum ControlResponseWaiter {
     Blocking { kind: MessageKind, sender: SyncSender<Frame> },
     DeferredCellPixel { expected: (u16, u16) },
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum DeferredCellPixelResolution {
+pub enum DeferredCellPixelResolution {
     Response(Frame),
     Disconnected,
 }
 
-pub(crate) type DeferredCellPixelHandler =
+pub type DeferredCellPixelHandler =
     Arc<dyn Fn(u64, (u16, u16), DeferredCellPixelResolution) + Send + Sync + 'static>;
 
 #[derive(Default)]
-pub(crate) struct PendingInputAckWindow {
-    pub(crate) writes: usize,
-    pub(crate) bytes: usize,
+pub struct PendingInputAckWindow {
+    pub writes: usize,
+    pub bytes: usize,
 }
 
-pub(crate) struct ControlResponses {
-    pub(crate) waiters: Mutex<HashMap<u64, ControlResponseWaiter>>,
-    pub(crate) deferred_cell_pixel_handler: Mutex<Option<DeferredCellPixelHandler>>,
-    pub(crate) latest_cell_pixel_ack: AtomicU64,
-    pub(crate) pending_input_acks: Mutex<PendingInputAckWindow>,
-    pub(crate) input_ack_shutdown: Mutex<Option<Arc<HostStream>>>,
-    pub(crate) clipboard_reads: ClipboardReadInbox,
+pub struct ControlResponses {
+    pub waiters: Mutex<HashMap<u64, ControlResponseWaiter>>,
+    pub deferred_cell_pixel_handler: Mutex<Option<DeferredCellPixelHandler>>,
+    pub latest_cell_pixel_ack: AtomicU64,
+    pub pending_input_acks: Mutex<PendingInputAckWindow>,
+    pub input_ack_shutdown: Mutex<Option<Arc<HostStream>>>,
+    pub clipboard_reads: ClipboardReadInbox,
 }
 
 impl ControlResponses {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             waiters: Mutex::new(HashMap::new()),
             deferred_cell_pixel_handler: Mutex::new(None),
@@ -58,12 +58,12 @@ impl ControlResponses {
     }
 
     #[cfg(test)]
-    pub(crate) fn new_for_test() -> Self {
+    pub fn new_for_test() -> Self {
         Self::new()
     }
 
     #[cfg(test)]
-    pub(crate) fn invoke_deferred_cell_pixel_handler_for_test(
+    pub fn invoke_deferred_cell_pixel_handler_for_test(
         &self,
         request_id: u64,
         expected: (u16, u16),
@@ -75,13 +75,13 @@ impl ControlResponses {
     }
 
     #[cfg(test)]
-    pub(crate) fn resolve(&self, frame: &Frame) -> bool {
+    pub fn resolve(&self, frame: &Frame) -> bool {
         self.resolve_after(frame, || {})
     }
 
     /// Registers a blocking waiter for `kind` and returns its receiver.
     #[cfg(test)]
-    pub(crate) fn wait_for_test(&self, request_id: u64, kind: MessageKind) -> Receiver<Frame> {
+    pub fn wait_for_test(&self, request_id: u64, kind: MessageKind) -> Receiver<Frame> {
         let (sender, receiver) = sync_channel(1);
         self.waiters
             .lock()
@@ -92,7 +92,7 @@ impl ControlResponses {
 
     /// Whether a blocking waiter for a response kind `select` picks is
     /// registered.
-    pub(crate) fn has_waiter_where(&self, select: impl Fn(MessageKind) -> bool) -> bool {
+    pub fn has_waiter_where(&self, select: impl Fn(MessageKind) -> bool) -> bool {
         self.waiters.lock().recover_poison().values().any(|waiter| match waiter {
             ControlResponseWaiter::Blocking { kind, .. } => select(*kind),
             ControlResponseWaiter::DeferredCellPixel { .. } => false,
@@ -100,11 +100,11 @@ impl ControlResponses {
     }
 
     /// Whether a waiter for `request_id` is registered.
-    pub(crate) fn has_waiter(&self, request_id: u64) -> bool {
+    pub fn has_waiter(&self, request_id: u64) -> bool {
         self.waiters.lock().recover_poison().contains_key(&request_id)
     }
 
-    pub(crate) fn resolve_after(&self, frame: &Frame, before_resolve: impl FnOnce()) -> bool {
+    pub fn resolve_after(&self, frame: &Frame, before_resolve: impl FnOnce()) -> bool {
         let waiter = self.waiters.lock().recover_poison().remove(&frame.request_id);
         match waiter {
             Some(ControlResponseWaiter::Blocking { kind, sender }) => {
@@ -138,7 +138,7 @@ impl ControlResponses {
         }
     }
 
-    pub(crate) fn input_ack_shutdown_handle(
+    pub fn input_ack_shutdown_handle(
         &self,
         writer: &Mutex<HostStream>,
     ) -> std::io::Result<Arc<HostStream>> {
@@ -151,7 +151,7 @@ impl ControlResponses {
         Ok(shutdown)
     }
 
-    pub(crate) fn try_reserve_input_ack(&self, bytes: usize) -> bool {
+    pub fn try_reserve_input_ack(&self, bytes: usize) -> bool {
         if bytes > MAX_PENDING_INPUT_ACK_BYTES {
             return false;
         }
@@ -166,7 +166,7 @@ impl ControlResponses {
         true
     }
 
-    pub(crate) fn release_input_ack(&self, bytes: usize) {
+    pub fn release_input_ack(&self, bytes: usize) {
         let mut pending = self.pending_input_acks.lock().recover_poison();
         debug_assert!(pending.writes > 0, "terminal input ACK reservation underflow");
         debug_assert!(pending.bytes >= bytes, "terminal input ACK byte reservation underflow");
@@ -175,12 +175,12 @@ impl ControlResponses {
     }
 
     #[cfg(test)]
-    pub(crate) fn pending_input_acks_for_test(&self) -> (usize, usize) {
+    pub fn pending_input_acks_for_test(&self) -> (usize, usize) {
         let pending = self.pending_input_acks.lock().recover_poison();
         (pending.writes, pending.bytes)
     }
 
-    pub(crate) fn defer_cell_pixel(&self, request_id: u64, expected: (u16, u16)) -> bool {
+    pub fn defer_cell_pixel(&self, request_id: u64, expected: (u16, u16)) -> bool {
         let mut waiters = self.waiters.lock().recover_poison();
         let Some(waiter) = waiters.get_mut(&request_id) else { return false };
         if !matches!(
@@ -193,7 +193,7 @@ impl ControlResponses {
         true
     }
 
-    pub(crate) fn fail_all(&self) {
+    pub fn fail_all(&self) {
         self.fail_all_except(|_| false);
     }
 
@@ -202,7 +202,7 @@ impl ControlResponses {
     /// The surface reader keeps those when it abandons a stream: the
     /// connection's frame reader still delivers them and fails them when the
     /// stream ends.
-    pub(crate) fn fail_all_except(&self, keep: impl Fn(MessageKind) -> bool) {
+    pub fn fail_all_except(&self, keep: impl Fn(MessageKind) -> bool) {
         let deferred = {
             let mut waiters = self.waiters.lock().recover_poison();
             let failed = waiters
@@ -235,11 +235,11 @@ impl ControlResponses {
         }
     }
 
-    pub(crate) fn set_deferred_cell_pixel_handler(&self, handler: DeferredCellPixelHandler) {
+    pub fn set_deferred_cell_pixel_handler(&self, handler: DeferredCellPixelHandler) {
         *self.deferred_cell_pixel_handler.lock().recover_poison() = Some(handler);
     }
 
-    pub(crate) fn latest_cell_pixel_ack(&self) -> u64 {
+    pub fn latest_cell_pixel_ack(&self) -> u64 {
         self.latest_cell_pixel_ack.load(Ordering::Acquire)
     }
 }

@@ -32,24 +32,24 @@ use flate2::write::GzEncoder;
 use crate::resource::TerminalPublicId;
 
 /// Lines a parked snapshot keeps from 1 to 7 days.
-pub(crate) const WEEK_LINES: usize = 500;
+pub const WEEK_LINES: usize = 500;
 /// Lines a parked snapshot keeps from 7 to 30 days (about one screen).
-pub(crate) const MONTH_LINES: usize = 100;
+pub const MONTH_LINES: usize = 100;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// The parked snapshots' disk budget.
-pub(crate) const DEFAULT_PARKED_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_PARKED_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// Free disk under which no trim rewrites a file.
-pub(crate) const DEFAULT_MIN_FREE_DISK_BYTES: u64 = 5 * 1024 * 1024 * 1024;
-pub(crate) const PARKED_MAX_TOTAL_SETTING: &str = "terminal.persistence.parkedMaxTotalBytes";
-pub(crate) const MIN_FREE_DISK_SETTING: &str = "terminal.persistence.minFreeDiskBytes";
+pub const DEFAULT_MIN_FREE_DISK_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+pub const PARKED_MAX_TOTAL_SETTING: &str = "terminal.persistence.parkedMaxTotalBytes";
+pub const MIN_FREE_DISK_SETTING: &str = "terminal.persistence.minFreeDiskBytes";
 /// The most files one pass rewrites (removals are not capped: they only free disk).
 const MAX_REWRITES_PER_PASS: usize = 16;
 /// How often the writer runs the pass, busy or idle.
-pub(crate) const PASS_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+pub const PASS_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What a parked snapshot keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Keep {
+pub enum Keep {
     /// The file goes; the record alone stays.
     RecordOnly,
     /// The newest `n` lines and the screen.
@@ -60,7 +60,7 @@ pub(crate) enum Keep {
 
 impl Keep {
     /// The tier of a snapshot last written `age_ms` ago.
-    pub(crate) fn for_age(age_ms: u64) -> Self {
+    pub fn for_age(age_ms: u64) -> Self {
         match age_ms / DAY_MS {
             0 => Self::All,
             1..7 => Self::Lines(WEEK_LINES),
@@ -81,12 +81,12 @@ impl Keep {
 
 /// One parked snapshot as the pass sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Parked {
-    pub(crate) terminal_id: TerminalPublicId,
-    pub(crate) written_at_ms: u64,
+pub struct Parked {
+    pub terminal_id: TerminalPublicId,
+    pub written_at_ms: u64,
     /// The lines a past trim kept (`None`: never trimmed).
-    pub(crate) kept_lines: Option<usize>,
-    pub(crate) bytes: u64,
+    pub kept_lines: Option<usize>,
+    pub bytes: u64,
 }
 
 impl Parked {
@@ -97,7 +97,7 @@ impl Parked {
 }
 
 /// What the pass does to the parked snapshots: each change is a trim to fewer lines or a removal.
-pub(crate) fn plan(
+pub fn plan(
     parked: &[Parked],
     now_ms: u64,
     max_total_bytes: u64,
@@ -157,7 +157,7 @@ pub(crate) fn plan(
 }
 
 /// Whether `available` of `capacity` bytes free is under the guard: `min_free` or 5% of the disk.
-pub(crate) fn disk_low(available: u64, capacity: u64, min_free: u64) -> bool {
+pub fn disk_low(available: u64, capacity: u64, min_free: u64) -> bool {
     available < min_free || available < capacity / 20
 }
 
@@ -297,7 +297,7 @@ fn trim(directory: &Path, terminal_id: &TerminalPublicId, lines: usize) -> anyho
 /// A VT replay is bounded in bytes and keeps the newest rows that fit, so the bound is searched for: the largest
 /// whose replay holds no more than `lines` history rows (about a dozen replays, once per tier change).
 /// `None` when `replay` does not replay.
-pub(crate) fn trimmed_replay(replay: &[u8], cols: u16, rows: u16, lines: usize) -> Option<Vec<u8>> {
+pub fn trimmed_replay(replay: &[u8], cols: u16, rows: u16, lines: usize) -> Option<Vec<u8>> {
     let (cols, rows) = (cols.max(1), rows.max(1));
     let parse = |bytes: &[u8]| {
         let mut terminal = ghostty_vt::Terminal::new(

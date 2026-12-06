@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static COMMITTED_BEFORE_ROUTE_PUBLISH_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
@@ -12,14 +12,16 @@ thread_local! {
 /// (`install_respawned_runtime`) or terminal adoption
 /// (`finish_terminal_adoption`) this thread makes, after its COMMIT and
 /// before the drop of the state guard that publishes its routes.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 pub(super) fn set_committed_before_route_publish_hook(hook: impl FnOnce() + 'static) {
     COMMITTED_BEFORE_ROUTE_PUBLISH_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
 }
 
 /// Where a mutator has committed a change of a route table and still holds
 /// the state guard that publishes it. Nothing outside tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 pub(super) fn run_committed_before_route_publish_hook() {
     let hook = COMMITTED_BEFORE_ROUTE_PUBLISH_HOOK.with(|slot| slot.borrow_mut().take());
     if let Some(hook) = hook {
@@ -27,21 +29,22 @@ pub(super) fn run_committed_before_route_publish_hook() {
     }
 }
 
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 impl Mux {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn set_client_resize_before_apply(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
         *self.client_resize_before_apply.lock().unwrap() = hook;
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_client_rollback_before_wait(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_client_rollback_before_wait(
         &self,
         hook: Option<Arc<dyn Fn() + Send + Sync>>,
     ) {
         *self.client_rollback_before_wait.lock().unwrap() = hook;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn set_terminal_move_before_projection(
         &self,
         hook: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -51,8 +54,8 @@ impl Mux {
 
     /// Runs in `emit_tab_changed` after the tree decorations are read (their
     /// git lookups are the slow part), before the delta is built.
-    #[cfg(test)]
-    pub(crate) fn set_tab_changed_after_decorations(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_tab_changed_after_decorations(
         &self,
         hook: Option<Arc<dyn Fn() + Send + Sync>>,
     ) {
@@ -61,21 +64,21 @@ impl Mux {
 
     /// The next `count` hosted readers' frame demultiplexers fail to start,
     /// as a failed socket clone or thread spawn does.
-    #[cfg(test)]
-    pub(crate) fn fail_host_frames_spawns_for_test(&self, count: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_host_frames_spawns_for_test(&self, count: u64) {
         self.host_frames_spawn_failures.store(count, Ordering::Release);
     }
 
     /// Whether this frame demultiplexer start fails
     /// ([`Self::fail_host_frames_spawns_for_test`]).
-    #[cfg(test)]
-    pub(crate) fn take_host_frames_spawn_failure_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_host_frames_spawn_failure_for_test(&self) -> bool {
         self.host_frames_spawn_failures
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| left.checked_sub(1))
             .is_ok()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn last_resource_mutation_metrics(&self) -> ResourceMutationMetrics {
         self.resource_mutation_metrics
             .lock()
@@ -83,8 +86,8 @@ impl Mux {
             .expect("resource mutation did not record metrics")
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn seed_launching_terminal_for_test(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn seed_launching_terminal_for_test(
         &self,
         terminal_id: &str,
         workspace_key: &str,
@@ -107,8 +110,8 @@ impl Mux {
         Ok(())
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn seed_running_terminal_for_test(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn seed_running_terminal_for_test(
         self: &Arc<Self>,
         terminal_id: &str,
         incarnation: &str,
@@ -122,8 +125,8 @@ impl Mux {
         )
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn seed_running_terminal_with_on_exit_for_test(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn seed_running_terminal_with_on_exit_for_test(
         self: &Arc<Self>,
         terminal_id: &str,
         incarnation: &str,
@@ -143,8 +146,8 @@ impl Mux {
     /// [`Self::seed_running_terminal_for_test`] for many terminals
     /// (`(terminal_id, incarnation, workspace_key)`) with one projection at
     /// the end, so a test can make a session of hundreds of terminals.
-    #[cfg(all(test, unix))]
-    pub(crate) fn seed_running_terminals_for_test(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn seed_running_terminals_for_test(
         self: &Arc<Self>,
         terminals: &[(String, String, String)],
     ) -> anyhow::Result<Vec<SurfaceId>> {
@@ -167,7 +170,7 @@ impl Mux {
 
     /// The durable receipt, the placeholder runtime and the placement of one
     /// seeded terminal; the caller commits the projection.
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     fn place_running_terminal_for_test(
         self: &Arc<Self>,
         terminal_id: &str,
@@ -227,8 +230,8 @@ impl Mux {
     /// terminal's catalog runtime in place of its placeholder, and a session
     /// surface, so its publications and host-link callbacks find it. A fresh
     /// surface id: one the mux has not handed out.
-    #[cfg(all(test, unix))]
-    pub(crate) fn install_live_terminal_runtime_for_test(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn install_live_terminal_runtime_for_test(
         &self,
         terminal: &TerminalPublicId,
         surface: Arc<Surface>,
@@ -240,15 +243,15 @@ impl Mux {
     }
 
     /// A surface id the mux has not handed out.
-    #[cfg(all(test, unix))]
-    pub(crate) fn next_surface_id_for_test(&self) -> SurfaceId {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn next_surface_id_for_test(&self) -> SurfaceId {
         self.next_id()
     }
 
     /// Commits host terminal `terminal_id` to `lifecycle` with `incarnation`,
     /// as adoption does (Adopting, then Running once its runtime is live).
-    #[cfg(all(test, unix))]
-    pub(crate) fn commit_terminal_lifecycle_for_test(
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn commit_terminal_lifecycle_for_test(
         &self,
         terminal_id: &str,
         lifecycle: TerminalLifecycle,
@@ -268,8 +271,8 @@ impl Mux {
         .map(drop)
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_terminal_close_failure_for_test(&self, enabled: bool) -> anyhow::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_terminal_close_failure_for_test(&self, enabled: bool) -> anyhow::Result<()> {
         self.workspace_registry.lock().unwrap().set_terminal_close_failure(enabled)
     }
 }

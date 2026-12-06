@@ -23,7 +23,7 @@ impl State {
     /// `agent-presence-changed` all name this one surface, so an app that keys a terminal's agent
     /// by its tab's surface finds it. The catalog owner's id alone is not that surface once a
     /// terminal was restored or reopened into a new placement: its tab would draw no agent mark.
-    pub(crate) fn terminal_view_surface(
+    pub fn terminal_view_surface(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<SurfaceId> {
@@ -34,7 +34,7 @@ impl State {
     }
 
     /// The catalog owner of daemon-local runtime `id`.
-    pub(crate) fn terminal_runtime_by_id(&self, id: SurfaceId) -> Option<&Arc<Surface>> {
+    pub fn terminal_runtime_by_id(&self, id: SurfaceId) -> Option<&Arc<Surface>> {
         self.terminal_catalog_by_runtime
             .get(&id)
             .and_then(|terminal| self.terminal_catalog.get(terminal))
@@ -89,7 +89,7 @@ impl Mux {
     /// The runtime id of the in-process terminal whose host id is `host`
     /// (W5-P: a terminal selector takes a host id, and the host index holds
     /// hosted terminals only).
-    pub(crate) fn in_process_terminal_by_host(&self, host: &str) -> Option<SurfaceId> {
+    pub fn in_process_terminal_by_host(&self, host: &str) -> Option<SurfaceId> {
         let reserved =
             self.reserved_in_process_terminals.lock().unwrap_or_else(PoisonError::into_inner);
         reserved.iter().find(|(_, identity)| identity.terminal_id == host).map(|(id, _)| *id)

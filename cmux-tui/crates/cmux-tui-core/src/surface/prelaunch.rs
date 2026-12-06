@@ -16,7 +16,7 @@ impl Surface {
     /// once the surface commits. `standby` is a host process started ahead
     /// (R81, the pool's spare); `None` starts one now. The host's first
     /// record names `workspace_key` (its recovery mirror; empty for none).
-    pub(crate) fn prelaunch_hosted(
+    pub fn prelaunch_hosted(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -64,7 +64,7 @@ impl Surface {
     /// The host applies `seed` (VT replay of the previous screen) to its
     /// parser before the shell's first byte. The terminal row must be
     /// `launching`; activation waits until the caller commits the respawn.
-    pub(crate) fn respawn_hosted(
+    pub fn respawn_hosted(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -137,7 +137,7 @@ impl PrelaunchedHost {
     /// The caller's tab id (`split-client-keys-v1`) for the tab that adopts
     /// this host; the host's environment carries only the terminal id, so
     /// the tab id may change until adoption.
-    pub(crate) fn with_tab_id(mut self, tab_id: Option<crate::resource::TabPublicId>) -> Self {
+    pub fn with_tab_id(mut self, tab_id: Option<crate::resource::TabPublicId>) -> Self {
         if let Some(tab_id) = tab_id {
             let content_id = self.resource_identity.content_id.clone();
             self.resource_identity = TabResourceIdentity::new(tab_id, content_id);

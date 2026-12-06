@@ -12,35 +12,35 @@ use super::*;
 use crate::resource::BrowserPublicId;
 
 /// Advertised by `identify` once `new-frontend-browser-tab` takes `activate`.
-pub(crate) const FRONTEND_BROWSER_ACTIVATE_CAPABILITY: &str = "frontend-browser-activate-v1";
+pub const FRONTEND_BROWSER_ACTIVATE_CAPABILITY: &str = "frontend-browser-activate-v1";
 
 /// Advertised by `identify` once `new-frontend-browser-tab` takes `after`.
-pub(crate) const FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY: &str =
+pub const FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY: &str =
     "frontend-browser-insert-after-v1";
 
 /// Internal `tab.create_browser` field (never accepted from a v2 client):
 /// `false` when the tab must not become its pane's active tab.
-pub(crate) const ACTIVATE_FIELD: &str = "frontend_browser_activate";
+pub const ACTIVATE_FIELD: &str = "frontend_browser_activate";
 
 /// Internal `tab.create_browser` field (never accepted from a v2 client):
 /// the surface the new tab goes right after (`frontend-browser-insert-after-v1`).
-pub(crate) const AFTER_FIELD: &str = "frontend_browser_after";
+pub const AFTER_FIELD: &str = "frontend_browser_after";
 
 /// Internal `tab.create_browser` field (never accepted from a v2 client):
 /// the client transaction the created tab's own `tab-added` carries
 /// (`conversation-tab-transaction-v1`), so a client sees one `tab-added` per
 /// tab and settles its provisional tab on it.
-pub(crate) const TRANSACTION_FIELD: &str = "frontend_browser_transaction";
+pub const TRANSACTION_FIELD: &str = "frontend_browser_transaction";
 
 /// Public `tab.create_browser` field (`tab-create-browser-after-v1`): the id of a tab of
 /// the target pane the new tab goes right after, instead of the strip's end. An agent's
 /// `cmux browser open` names its own latest tab there, else the pane's selected tab, so
 /// the tab opens right after the agent's existing tab (Leo, ask-9a479b69cf: "it'd be nice
 /// if you could literally open the tab right after your existing tab").
-pub(crate) const PUBLIC_AFTER_FIELD: &str = "after";
+pub const PUBLIC_AFTER_FIELD: &str = "after";
 
 /// The surface of the public tab id `tab`, which must be a tab of `pane`.
-pub(crate) fn public_after_in_pane(
+pub fn public_after_in_pane(
     state: &State,
     pane: PaneId,
     tab: &str,
@@ -58,20 +58,20 @@ pub(crate) fn public_after_in_pane(
 }
 
 /// The client transaction of a `tab.create_browser` ([`TRANSACTION_FIELD`]).
-pub(crate) fn effect_transaction(fields: &Map<String, Value>) -> Option<Arc<str>> {
+pub fn effect_transaction(fields: &Map<String, Value>) -> Option<Arc<str>> {
     fields.get(TRANSACTION_FIELD).and_then(Value::as_str).map(Arc::from)
 }
 
 /// Where a new frontend browser tab lands in its pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FrontendTabPlacement {
+pub struct FrontendTabPlacement {
     /// False keeps the pane's active tab (`frontend-browser-activate-v1`).
-    pub(crate) activate: bool,
+    pub activate: bool,
     /// The tab goes right after this tab of the pane, else at the end.
-    pub(crate) after: Option<SurfaceId>,
+    pub after: Option<SurfaceId>,
     /// The tab goes at this index of the pane's strip (clamped), before
     /// `after` ([`super::tab_strip::tab_slot`]: Reopen Closed puts a tab back in place).
-    pub(crate) index: Option<usize>,
+    pub index: Option<usize>,
 }
 
 impl Default for FrontendTabPlacement {
@@ -83,7 +83,7 @@ impl Default for FrontendTabPlacement {
 /// The internal fields of a frontend browser tab's `tab.create_browser`:
 /// its registered browser id, [`ACTIVATE_FIELD`] when it stays in the
 /// background, and [`AFTER_FIELD`] when it has a slot after another tab.
-pub(crate) fn frontend_fields(
+pub fn frontend_fields(
     browser_id: &BrowserPublicId,
     placement: FrontendTabPlacement,
 ) -> Map<String, Value> {
@@ -176,7 +176,7 @@ impl Mux {
     /// carrying it after that delta. The `place` of `placed` is for a tab of
     /// an existing pane.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_browser_tab_reserved(
+    pub fn new_browser_tab_reserved(
         self: &Arc<Self>,
         url: String,
         pane: Option<PaneId>,

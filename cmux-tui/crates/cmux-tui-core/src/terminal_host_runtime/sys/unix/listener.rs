@@ -13,25 +13,25 @@ use std::time::Duration;
 
 use super::{AcceptWaker, HostStream};
 
-pub(crate) struct HostListener(UnixListener);
+pub struct HostListener(UnixListener);
 
 impl HostListener {
     /// Bind `endpoint`, make it owner-only, and make accepts nonblocking.
-    pub(crate) fn bind(endpoint: &Path) -> anyhow::Result<Self> {
+    pub fn bind(endpoint: &Path) -> anyhow::Result<Self> {
         let listener = UnixListener::bind(endpoint)?;
         fs::set_permissions(endpoint, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         Ok(Self(listener))
     }
 
-    pub(crate) fn accept(&self) -> io::Result<HostStream> {
+    pub fn accept(&self) -> io::Result<HostStream> {
         self.0.accept().map(|(stream, _)| stream)
     }
 
     /// Block until a client is waiting, the waker fires, or `timeout`
     /// passes (`None`: no timeout). Ok(true) when the waker fired; the raw
     /// `poll` error otherwise (the caller retries `Interrupted`).
-    pub(crate) fn wait(&self, waker: &AcceptWaker, timeout: Option<Duration>) -> io::Result<bool> {
+    pub fn wait(&self, waker: &AcceptWaker, timeout: Option<Duration>) -> io::Result<bool> {
         let timeout = match timeout {
             None => -1,
             Some(remaining) => {

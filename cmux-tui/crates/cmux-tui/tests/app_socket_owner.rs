@@ -47,7 +47,7 @@ fn nightly_sockets(home: &Path) -> (PathBuf, PathBuf) {
         cmux_daemon_launch_core::runtime_scope::account_home().as_deref(),
     );
     let session = nightly.app_session().expect("NIGHTLY has a daemon session");
-    let daemon = cmux_tui_core::server::try_default_socket_path_in_base_scoped(
+    let daemon = cmux_tui_core_server::try_default_socket_path_in_base_scoped(
         &session,
         &temp,
         scope.as_deref(),

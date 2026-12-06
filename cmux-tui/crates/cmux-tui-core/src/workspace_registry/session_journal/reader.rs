@@ -3,7 +3,7 @@
 use super::*;
 
 impl SessionJournalReader {
-    pub(crate) fn open(database_path: &Path) -> anyhow::Result<Self> {
+    pub fn open(database_path: &Path) -> anyhow::Result<Self> {
         let connection = open_registry_database_with_flags(
             database_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -19,7 +19,7 @@ impl SessionJournalReader {
     /// segments and the active rows come from one snapshot, so a seal that
     /// commits on the registry connection between two of them (moving
     /// records from the active table into a segment) cannot show as a gap.
-    pub(crate) fn after(&self, sequence: u64, limit: usize) -> anyhow::Result<SessionJournalPage> {
+    pub fn after(&self, sequence: u64, limit: usize) -> anyhow::Result<SessionJournalPage> {
         let snapshot = self.connection.unchecked_transaction()?;
         query_session_journal_after(&snapshot, sequence, limit)
     }
@@ -27,7 +27,7 @@ impl SessionJournalReader {
     /// The resource events after `revision`, read on this reader's own
     /// read-only connection (no registry lock) in one read transaction.
     /// `generation` is the registry's, which never changes while it is open.
-    pub(crate) fn resource_events_after(
+    pub fn resource_events_after(
         &self,
         generation: &str,
         revision: u64,
@@ -37,7 +37,7 @@ impl SessionJournalReader {
     }
 
     /// One subject-filtered page, in one read transaction (see [`Self::after`]).
-    pub(crate) fn after_subjects(
+    pub fn after_subjects(
         &self,
         sequence: u64,
         limit: usize,
@@ -47,7 +47,7 @@ impl SessionJournalReader {
         query_session_journal_after_subjects(&snapshot, sequence, limit, subjects)
     }
 
-    pub(crate) fn restore_cursor(
+    pub fn restore_cursor(
         self,
         source_sequence: u64,
     ) -> anyhow::Result<JournalRestoreCursor> {
@@ -77,7 +77,7 @@ impl SessionJournalReader {
 }
 
 impl JournalRestoreCursor {
-    pub(crate) fn next_page(&mut self, limit: usize) -> anyhow::Result<SessionJournalPage> {
+    pub fn next_page(&mut self, limit: usize) -> anyhow::Result<SessionJournalPage> {
         anyhow::ensure!(!self.finished, "journal restore cursor is finished");
         anyhow::ensure!(limit > 0, "journal page limit must be positive");
         anyhow::ensure!(
@@ -247,11 +247,11 @@ impl JournalRestoreCursor {
     }
 
     /// Every sequence after `last` through the head is a pruned range.
-    pub(crate) fn tail_is_pruned(&self, last: u64) -> anyhow::Result<bool> {
+    pub fn tail_is_pruned(&self, last: u64) -> anyhow::Result<bool> {
         pruned_gap(&self.connection, last, self.target_head.saturating_add(1))
     }
 
-    pub(crate) fn finish(mut self) -> anyhow::Result<()> {
+    pub fn finish(mut self) -> anyhow::Result<()> {
         self.finished = true;
         self.connection.execute_batch("COMMIT")?;
         Ok(())

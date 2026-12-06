@@ -83,7 +83,7 @@ use crate::{Mux, PaneId, ResourceSelectors, ResourceTarget, Surface, SurfaceId, 
 use cmux_json::JsonSet as _;
 
 /// Advertised by `identify`: `workspace.open_url`.
-pub(crate) const CAPABILITY: &str = "workspace-open-url-v1";
+pub const CAPABILITY: &str = "workspace-open-url-v1";
 const OPERATION: &str = "workspace.open_url";
 const MAX_URL_BYTES: usize = 8192;
 /// Width of the column a link opens right of a lone dock.
@@ -162,7 +162,7 @@ fn open(
 /// An http(s) URL with a host and no credentials (the guest URL opener's
 /// rule, url_open.rs, plus invisible characters and user info: a link must
 /// look like the page it opens).
-pub(crate) fn is_web_url(raw: &str) -> bool {
+pub fn is_web_url(raw: &str) -> bool {
     raw.len() <= MAX_URL_BYTES
         && !raw.chars().any(|c| c.is_control() || c.is_whitespace() || is_invisible_format(c))
         && url::Url::parse(raw).is_ok_and(|url| {
@@ -253,7 +253,7 @@ struct RightPane {
 /// order), so a tab never lands in the chat dock (cx-ebm.59.5). `None` keeps
 /// the focused pane (no dock focused, no right side, or a request that names
 /// anything below the workspace).
-pub(crate) fn right_pane_beside_focused_dock(
+pub fn right_pane_beside_focused_dock(
     mux: &Mux,
     selectors: &ResourceSelectors,
 ) -> Option<PanePublicId> {

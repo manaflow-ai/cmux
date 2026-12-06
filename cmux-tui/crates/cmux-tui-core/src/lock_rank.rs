@@ -15,7 +15,7 @@ use std::sync::{LockResult, Mutex, MutexGuard, PoisonError, TryLockError, TryLoc
 
 /// Rank of a ranked lock. A thread acquires ranks in ascending order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum LockRank {
+pub enum LockRank {
     /// `Mux::workspace_registry` (the registry `SignaledMutex`).
     WorkspaceRegistry,
     /// Not a lock: the journal writer thread holds this rank for each loop
@@ -107,7 +107,7 @@ mod held {
 
 /// One rank this thread holds; dropping it releases the rank. A zero-sized
 /// no-op in release builds.
-pub(crate) struct HeldRank {
+pub struct HeldRank {
     #[cfg(debug_assertions)]
     id: u64,
 }
@@ -116,7 +116,7 @@ impl HeldRank {
     /// Check that `rank` may be acquired now. Call before blocking on the lock.
     #[track_caller]
     #[inline]
-    pub(crate) fn check(rank: LockRank, name: &'static str) {
+    pub fn check(rank: LockRank, name: &'static str) {
         #[cfg(debug_assertions)]
         held::check(rank, name);
         #[cfg(not(debug_assertions))]
@@ -125,7 +125,7 @@ impl HeldRank {
 
     /// Record that this thread now holds `rank`.
     #[inline]
-    pub(crate) fn record(rank: LockRank, name: &'static str) -> Self {
+    pub fn record(rank: LockRank, name: &'static str) -> Self {
         #[cfg(debug_assertions)]
         {
             Self { id: held::push(rank, name) }
@@ -146,7 +146,7 @@ impl Drop for HeldRank {
 }
 
 /// A [`Mutex`] with a lock rank. The API mirrors `std::sync::Mutex`.
-pub(crate) struct RankedMutex<T> {
+pub struct RankedMutex<T> {
     inner: Mutex<T>,
     #[cfg(debug_assertions)]
     rank: LockRank,
@@ -155,7 +155,7 @@ pub(crate) struct RankedMutex<T> {
 }
 
 impl<T> RankedMutex<T> {
-    pub(crate) fn new(rank: LockRank, name: &'static str, value: T) -> Self {
+    pub fn new(rank: LockRank, name: &'static str, value: T) -> Self {
         #[cfg(not(debug_assertions))]
         let _ = (rank, name);
         Self {
@@ -179,7 +179,7 @@ impl<T> RankedMutex<T> {
 
     #[track_caller]
     #[inline]
-    pub(crate) fn lock(&self) -> LockResult<RankedGuard<'_, T>> {
+    pub fn lock(&self) -> LockResult<RankedGuard<'_, T>> {
         let (rank, name) = self.rank();
         HeldRank::check(rank, name);
         match self.inner.lock() {
@@ -192,7 +192,7 @@ impl<T> RankedMutex<T> {
     }
 
     #[inline]
-    pub(crate) fn try_lock(&self) -> TryLockResult<RankedGuard<'_, T>> {
+    pub fn try_lock(&self) -> TryLockResult<RankedGuard<'_, T>> {
         let (rank, name) = self.rank();
         match self.inner.try_lock() {
             Ok(guard) => Ok(RankedGuard { guard, _held: HeldRank::record(rank, name) }),
@@ -208,7 +208,7 @@ impl<T> RankedMutex<T> {
 }
 
 /// A held [`RankedMutex`]. The lock is released before its rank.
-pub(crate) struct RankedGuard<'a, T> {
+pub struct RankedGuard<'a, T> {
     guard: MutexGuard<'a, T>,
     _held: HeldRank,
 }

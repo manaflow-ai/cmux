@@ -52,12 +52,12 @@ use crate::workspace_registry::personal_store::{DEFAULT_PROFILE_ID, personal_rev
 use crate::workspace_registry::resource_store::{ResourceChange, ResourcePatch};
 
 /// The meta row a cascade leaves: the personal revision its delete wrote.
-pub(crate) const CASCADE_META_KEY: &str = "room_cascade_personal_revision";
+pub const CASCADE_META_KEY: &str = "room_cascade_personal_revision";
 
 /// Delete, in `transaction`, every space `patch`'s workspace closes empty.
 /// Returns whether it announced a closed group (the caller flushes it after
 /// the capture, so it never waits for a later close).
-pub(crate) fn delete_emptied_rooms(
+pub fn delete_emptied_rooms(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
 ) -> anyhow::Result<bool> {
@@ -196,7 +196,7 @@ fn exists(connection: &Connection, query: &str) -> anyhow::Result<bool> {
 /// The personal revision a committed cascade left, taken once (None when no
 /// cascade ran since the last take). One indexed read per resource commit; a
 /// write only after a cascade.
-pub(crate) fn take_cascaded_personal_revision(
+pub fn take_cascaded_personal_revision(
     connection: &Connection,
 ) -> anyhow::Result<Option<u64>> {
     let value = connection

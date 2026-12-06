@@ -38,7 +38,7 @@ use super::{
     open_registry_database_read_only,
 };
 
-pub(crate) const REGISTRY_RECOVERY_DIR: &str = "registry-recovery";
+pub const REGISTRY_RECOVERY_DIR: &str = "registry-recovery";
 
 /// The sidecars SQLite keeps next to a database, in the order they are moved
 /// after the database itself.
@@ -65,7 +65,7 @@ impl std::fmt::Display for RegistryQuarantined {
 
 impl std::error::Error for RegistryQuarantined {}
 
-pub(crate) fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+pub fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
     let mut name = db_path.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)
@@ -77,7 +77,7 @@ fn has_data(path: &Path) -> bool {
 
 /// The sidecars that hold data while the database file itself is missing.
 /// An empty `-shm` alone carries nothing worth keeping.
-pub(crate) fn orphaned_sidecars(db_path: &Path) -> Vec<PathBuf> {
+pub fn orphaned_sidecars(db_path: &Path) -> Vec<PathBuf> {
     if db_path.exists() {
         return Vec::new();
     }
@@ -133,7 +133,7 @@ pub(super) fn quarantine_if_unreadable(
 /// already moved go back, so a set is never split across directories.
 ///
 /// The caller must hold the session's writer lease, with no connection open.
-pub(crate) fn quarantine(db_path: &Path, reason: &str) -> anyhow::Result<RegistryQuarantined> {
+pub fn quarantine(db_path: &Path, reason: &str) -> anyhow::Result<RegistryQuarantined> {
     let session_dir = db_path
         .parent()
         .with_context(|| format!("workspace registry has no directory: {}", db_path.display()))?;

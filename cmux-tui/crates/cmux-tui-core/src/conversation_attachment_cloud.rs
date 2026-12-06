@@ -25,7 +25,7 @@ const MAX_URLS: usize = 1_024;
 /// A cloud upload whose bytes are complete and match their hashes, taken
 /// out of the store (its partial files are opened with
 /// [`CloudUpload::bodies`] after the store lock is released).
-pub(crate) struct CloudUpload {
+pub struct CloudUpload {
     pub conversation: String,
     /// The owner's upload plan (its intent answer).
     pub plan: serde_json::Value,
@@ -36,7 +36,7 @@ pub(crate) struct CloudUpload {
 /// The partial files of a taken cloud upload, removed when this drops (after
 /// their bodies were sent, or when one could not be opened). Drop it after the
 /// bodies that read them: an open file cannot be removed on Windows.
-pub(crate) struct PartialFiles(Vec<PathBuf>);
+pub struct PartialFiles(Vec<PathBuf>);
 
 impl Drop for PartialFiles {
     fn drop(&mut self) {
@@ -51,7 +51,7 @@ impl Drop for PartialFiles {
 impl CloudUpload {
     /// Each piece as an upload body. A partial file is opened for streaming,
     /// never read whole, so an original of any size stays on disk.
-    pub(crate) fn bodies(self) -> anyhow::Result<(Vec<(Piece, PutBody)>, PartialFiles)> {
+    pub fn bodies(self) -> anyhow::Result<(Vec<(Piece, PutBody)>, PartialFiles)> {
         let mut out = Vec::with_capacity(self.pieces.len());
         let mut partial = PartialFiles(Vec::new());
         let mut failure = None;
@@ -88,7 +88,7 @@ impl ConversationStore {
     /// slot (`plan`). Returns the upload id and the pieces it needs.
     /// Whether one more upload fits (asked before the owner is asked for a
     /// slot, so a refused begin never takes the owner's quota).
-    pub(crate) fn cloud_upload_room(&mut self) -> anyhow::Result<()> {
+    pub fn cloud_upload_room(&mut self) -> anyhow::Result<()> {
         self.attachments.expire_uploads(Instant::now());
         if self.attachments.uploads.len() >= MAX_UPLOADS {
             return Err(refused("too_many_uploads"));
@@ -96,7 +96,7 @@ impl ConversationStore {
         Ok(())
     }
 
-    pub(crate) fn cloud_upload_begin(
+    pub fn cloud_upload_begin(
         &mut self,
         client: u64,
         actor: &str,
@@ -116,7 +116,7 @@ impl ConversationStore {
 
     /// `commit` of a cloud upload: removes it and returns its verified bytes
     /// (refused like a local commit when incomplete or not matching).
-    pub(crate) fn cloud_upload_take(
+    pub fn cloud_upload_take(
         &mut self,
         client: u64,
         upload: &str,
@@ -146,7 +146,7 @@ impl ConversationStore {
     }
 
     /// A signed cloud download URL still worth reusing for this key.
-    pub(crate) fn cloud_url(&mut self, key: &str) -> Option<String> {
+    pub fn cloud_url(&mut self, key: &str) -> Option<String> {
         let now = Instant::now();
         match self.attachments.cloud_urls.get(key) {
             Some((url, until)) if *until > now => Some(url.clone()),
@@ -158,7 +158,7 @@ impl ConversationStore {
         }
     }
 
-    pub(crate) fn remember_cloud_url(&mut self, key: &str, url: &str) {
+    pub fn remember_cloud_url(&mut self, key: &str, url: &str) {
         let urls = &mut self.attachments.cloud_urls;
         if urls.len() >= MAX_URLS {
             let now = Instant::now();
@@ -170,7 +170,7 @@ impl ConversationStore {
         urls.insert(key.to_string(), (url.to_string(), Instant::now() + URL_REUSE));
     }
 
-    pub(crate) fn forget_cloud_url(&mut self, key: &str) {
+    pub fn forget_cloud_url(&mut self, key: &str) {
         self.attachments.cloud_urls.remove(key);
     }
 }

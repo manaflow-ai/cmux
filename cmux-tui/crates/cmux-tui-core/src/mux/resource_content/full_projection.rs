@@ -17,7 +17,7 @@ impl Mux {
     /// Project the complete live tree into one durable patch while the caller
     /// holds the registry -> state writer fence. The matching effect receipt
     /// must be committed before either guard is released.
-    pub(crate) fn resource_effect_projection_locked(
+    pub fn resource_effect_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -640,7 +640,7 @@ impl Mux {
     }
 
     #[cfg(test)]
-    pub(crate) fn resource_effect_projection(&self) -> anyhow::Result<ResourceEffectProjection> {
+    pub fn resource_effect_projection(&self) -> anyhow::Result<ResourceEffectProjection> {
         let registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
         self.resource_effect_projection_locked(&registry, &mut state, json!({}))

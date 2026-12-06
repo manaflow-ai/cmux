@@ -164,7 +164,7 @@ def load_sdk_catalog() -> dict:
 
 
 def command_names() -> set[str]:
-    source = (TUI / "crates/cmux-tui-core/src/server.rs").read_text()
+    source = (TUI / "crates/cmux-tui-core-server/src/server.rs").read_text()
     variants = rust_enum_variants(source, "Command")
     return {camel_to_kebab(variant) for variant in variants}
 
@@ -235,7 +235,7 @@ def rust_match_arms(source: str, function: str, enum_name: str) -> dict[str, str
 def command_handler_body(module: str, function: str) -> str:
     """Body of a command handler that a dispatch arm delegates to
     (`cmd_<family>::<function>(...)` in server/cmd_<family>.rs)."""
-    path = TUI / "crates/cmux-tui-core/src/server" / f"{module}.rs"
+    path = TUI / "crates/cmux-tui-core-server/src/server" / f"{module}.rs"
     if not path.exists():
         fail(f"dispatch arm calls {module}::{function} but {path.name} is missing")
     return rust_function_body(strip_rust_comments(path.read_text()), function)
@@ -256,7 +256,7 @@ def guarded_command_profiles(source: str) -> dict[str, str]:
             profiles[camel_to_kebab(variant)] = "provider-authority"
         elif (
             "begin_daemon_handoff" in arm
-            or re.search(r"if\s+!\s*mux\.control_clients\.is_unix\(", arm)
+            or re.search(r"if\s+!\s*mux\.control_clients(?:\(\))?\.is_unix\(", arm)
         ):
             profiles[camel_to_kebab(variant)] = "local-admin"
     return profiles
@@ -264,7 +264,7 @@ def guarded_command_profiles(source: str) -> dict[str, str]:
 
 def command_profiles() -> dict[str, set[str]]:
     # The Command router lives in server/command_dispatch.rs (cx-6so.3).
-    source = (TUI / "crates/cmux-tui-core/src/server/command_dispatch.rs").read_text()
+    source = (TUI / "crates/cmux-tui-core-server/src/server/command_dispatch.rs").read_text()
     runtime_commands = command_names()
     sdk_commands = load_sdk_catalog().get("commands")
     if not isinstance(sdk_commands, dict):
@@ -664,27 +664,27 @@ def serialized_literal_event_names(source: str) -> set[str]:
 # event still goes to the app on its control connection. activity_stream.rs left
 # server/activity.rs in #67161 (step 3f) with the activity-changed worker.
 CONTROL_EVENT_MODULES = (
-    "server/url_open.rs",
-    "server/clipboard_read.rs",
-    "server/activity.rs",
-    "machine_state_push.rs",
-    "activity_stream.rs",
+    "crates/cmux-tui-core-server/src/server/url_open.rs",
+    "crates/cmux-tui-core-server/src/server/clipboard_read.rs",
+    "crates/cmux-tui-core-server/src/server/activity.rs",
+    "crates/cmux-tui-core/src/machine_state_push.rs",
+    "crates/cmux-tui-core/src/activity_stream.rs",
 )
 
 
 def modules_that_build_events(names: set[str]) -> dict[str, list[str]]:
-    """The cmux-tui-core production files whose json! builds each of `names` (relative to
-    cmux-tui/), for the stale-event error: a module that left server/ says where it went."""
+    """The cmux-tui-core / cmux-tui-core-server production files whose json! builds each of `names`
+    (relative to cmux-tui/), for the stale-event error: a module that left server/ says where it went."""
     found: dict[str, list[str]] = {}
-    root = TUI / "crates/cmux-tui-core/src"
-    for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
-        relative = path.relative_to(root)
-        if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
-            continue
-        source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
-        tokens = rust_tokens(source)
-        for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
-            found.setdefault(name, []).append(str(path.relative_to(TUI)))
+    for root in (TUI / "crates/cmux-tui-core/src", TUI / "crates/cmux-tui-core-server/src"):
+        for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
+            relative = path.relative_to(root)
+            if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
+                continue
+            source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
+            tokens = rust_tokens(source)
+            for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
+                found.setdefault(name, []).append(str(path.relative_to(TUI)))
     return found
 
 
@@ -730,7 +730,7 @@ def server_module_sources() -> list[str]:
             for path in sorted(directory.rglob("*.rs")):
                 if not path.name.endswith("_tests.rs") and "tests" not in path.parts:
                     sources.append(strip_rust_test_modules(path.read_text()))
-    root = TUI / "crates/cmux-tui-core/src/server"
+    root = TUI / "crates/cmux-tui-core-server/src/server"
     if not root.is_dir():
         return sources
     for path in sorted(root.rglob("*.rs")):
@@ -746,7 +746,7 @@ def server_module_sources() -> list[str]:
 
 
 def event_names() -> set[str]:
-    server = (TUI / "crates/cmux-tui-core/src/server.rs").read_text()
+    server = (TUI / "crates/cmux-tui-core-server/src/server.rs").read_text()
     production = strip_rust_comments(strip_rust_test_modules(server))
     tokens = rust_tokens(production)
     constants = rust_string_constants(tokens)
@@ -769,7 +769,7 @@ def event_names() -> set[str]:
     for module in CONTROL_EVENT_MODULES:
         # Absent in minimal test trees; in the real tree a missing module
         # drops its events, which the SDK drift check then reports.
-        path = TUI / "crates/cmux-tui-core/src" / module
+        path = TUI / module
         if not path.exists():
             continue
         source = path.read_text()
@@ -825,7 +825,9 @@ def first_function_event_names(source: str, *names: str) -> set[str]:
 
 
 def runtime_event_stream_hints() -> dict[str, set[str]]:
-    server = strip_rust_test_modules((TUI / "crates/cmux-tui-core/src/server.rs").read_text())
+    server = strip_rust_test_modules(
+        (TUI / "crates/cmux-tui-core-server/src/server.rs").read_text()
+    )
     for module_source in server_module_sources():
         server += "\n" + module_source
     hints: dict[str, set[str]] = {}
@@ -863,7 +865,7 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
     )
     # These internal owner-watch events are targeted on the subscribing
     # native control connection, independently of the tree subscribe stream.
-    inventory_watch = TUI / "crates/cmux-tui-core/src/server/agent_inventory_watch/state.rs"
+    inventory_watch = TUI / "crates/cmux-tui-core-server/src/server/agent_inventory_watch/state.rs"
     if inventory_watch.is_file():
         source = strip_rust_test_modules(inventory_watch.read_text())
         add(function_event_names(source, "observe"), "control")
@@ -1227,7 +1229,7 @@ def menu_action_metadata() -> dict[str, dict[str, str]]:
 
 
 def mux_protocol_version() -> int:
-    source = (TUI / "crates/cmux-tui-core/src/server.rs").read_text()
+    source = (TUI / "crates/cmux-tui-core-server/src/server.rs").read_text()
     constants = {
         name: expression
         for name, expression in re.findall(

@@ -8,7 +8,7 @@ use super::*;
 /// The journal writer's batch append. It runs on the connection alone: the
 /// writer holds only the registry connection lock (see `registry_connection`).
 impl RegistryConnection {
-    pub(crate) fn append_journal_ingress_events_with_deadline<F>(
+    pub fn append_journal_ingress_events_with_deadline<F>(
         &self,
         connection: &Connection,
         events: &[&crate::journal_ingress::JournalIngressEvent],
@@ -107,13 +107,13 @@ impl RegistryConnection {
         if events.is_empty() {
             return Ok(Vec::new());
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (before_commit, after_commit_admission) = {
             let mut hooks =
                 self.journal_hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (hooks.before_commit.take(), hooks.after_commit_admission.take())
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (statement_until_deadline, failing_statement_after_hold) = {
             let mut hooks =
                 self.journal_hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -138,7 +138,7 @@ impl RegistryConnection {
                     terminal_id,
                     ..
                 } => Some(terminal_id.as_str().to_string()),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 crate::journal_ingress::JournalIngressEvent::TerminalOutput {
                     terminal_id, ..
                 } => Some(terminal_id.as_str().to_string()),
@@ -399,7 +399,7 @@ impl RegistryConnection {
             let (terminal_id, generation, occurred_at_ms, kind, class, payload, content) =
                 match *event {
                     // Test-only: shipped builds never journal output.
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     crate::journal_ingress::JournalIngressEvent::TerminalOutput {
                         terminal_id,
                         generation,
@@ -544,7 +544,7 @@ impl RegistryConnection {
                 params![terminal_id, generation, i64::try_from(next_offset)?],
             )?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some((entered, release)) = before_commit {
             entered.send(()).context("report journal before-commit test hook")?;
             release.recv().context("release journal before-commit test hook")?;
@@ -552,7 +552,7 @@ impl RegistryConnection {
                 tx.execute_batch("SELECT * FROM cmux_no_such_table_for_test")?;
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if statement_until_deadline {
             // Counts without end; only the deadline's interrupt stops it.
             tx.query_row(
@@ -571,7 +571,7 @@ impl RegistryConnection {
         // transaction deadline so a slow fsync cannot produce a false timeout
         // followed by a durable commit.
         deadline_guard.disarm();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some((entered, release)) = after_commit_admission {
             entered.send(()).context("report journal commit-admission test hook")?;
             release.recv().context("release journal commit-admission test hook")?;
@@ -590,8 +590,8 @@ impl RegistryConnection {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_journal_before_commit_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_journal_before_commit_for_test(
         &self,
         entered: std::sync::mpsc::SyncSender<()>,
         release: std::sync::mpsc::Receiver<()>,
@@ -602,24 +602,24 @@ impl RegistryConnection {
             .before_commit = Some((entered, release));
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_journal_failing_statement_after_hold_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_journal_failing_statement_after_hold_for_test(&self) {
         self.journal_hooks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .failing_statement_after_hold = true;
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_journal_statement_until_deadline_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_journal_statement_until_deadline_for_test(&self) {
         self.journal_hooks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .statement_until_deadline = true;
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_journal_after_commit_admission_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_journal_after_commit_admission_for_test(
         &self,
         entered: std::sync::mpsc::SyncSender<()>,
         release: std::sync::mpsc::Receiver<()>,

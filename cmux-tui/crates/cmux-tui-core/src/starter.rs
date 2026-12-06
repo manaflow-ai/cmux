@@ -25,7 +25,7 @@ impl Starter {
 
     /// Whether `pid` still names this process (not a later one that reused
     /// the pid).
-    pub(crate) fn still_running(self) -> bool {
+    pub fn still_running(self) -> bool {
         crate::state::status_owners::process_is_running(self.pid)
             && same_process(self.started_ms, crate::process_identity::started_ms(self.pid))
     }
@@ -34,6 +34,6 @@ impl Starter {
 /// Whether a process now under the pid, started at `current` (`None` when
 /// unreadable), is the one recorded as started at `recorded`. A known start
 /// time matches only itself: an unreadable one never stands in for it.
-pub(crate) fn same_process(recorded: u64, current: Option<u64>) -> bool {
+pub fn same_process(recorded: u64, current: Option<u64>) -> bool {
     recorded == 0 || current == Some(recorded)
 }

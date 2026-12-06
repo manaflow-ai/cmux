@@ -207,7 +207,7 @@ fn daemon(
     config: &config::Config,
     request: &serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
-    let path = cmux_tui_core::server::try_default_socket_path(
+    let path = cmux_tui_core_server::try_default_socket_path(
         config.session.as_deref().unwrap_or("main"),
     )?;
     let mut socket = cmux_tui_core::platform::transport::connect_same_user(&path)?;

@@ -25,17 +25,17 @@ use crate::{PaneId, SurfaceId};
 /// The identity a first view wrote, handed from `terminal.project`'s commit
 /// plan to the code that runs once the commit succeeded.
 #[derive(Clone, Default)]
-pub(crate) struct FirstView(Arc<Mutex<Option<(SurfaceId, TerminalHostIdentity)>>>);
+pub struct FirstView(Arc<Mutex<Option<(SurfaceId, TerminalHostIdentity)>>>);
 
 impl FirstView {
-    pub(crate) fn pair() -> (Self, Self) {
+    pub fn pair() -> (Self, Self) {
         let first = Self::default();
         (first.clone(), first)
     }
 
     /// The first patch changes of a projection: a first view's durable
     /// record, noted for [`Mux::finish_app_terminal_first_view`].
-    pub(crate) fn record(
+    pub fn record(
         &self,
         first: Option<(TerminalHostIdentity, RegistryTerminal)>,
         public_id: &TerminalPublicId,
@@ -53,7 +53,7 @@ impl FirstView {
 /// A backend terminal the session host created.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BackendTerminal {
+pub struct BackendTerminal {
     pub surface: SurfaceId,
     pub terminal_id: TerminalPublicId,
 }
@@ -63,7 +63,7 @@ impl Mux {
     /// byte-backend terminal at the daemon's default size. Unix only, like
     /// the app supervisor that calls it (`terminal_backend`).
     #[cfg(unix)]
-    pub(crate) fn spawn_backend_terminal(
+    pub fn spawn_backend_terminal(
         self: &Arc<Self>,
         side: BackendSide,
     ) -> anyhow::Result<BackendTerminal> {
@@ -104,7 +104,7 @@ impl Mux {
 
     /// True when `surface` is an app backend terminal that has no durable
     /// record yet (it was never projected).
-    pub(crate) fn is_unregistered_app_terminal(&self, surface: SurfaceId) -> bool {
+    pub fn is_unregistered_app_terminal(&self, surface: SurfaceId) -> bool {
         self.app_terminals.lock().unwrap().contains(&surface)
             && !self.reserved_in_process_terminals.lock().unwrap().contains_key(&surface)
     }
@@ -113,7 +113,7 @@ impl Mux {
     /// in-process identity and its record in the destination pane's
     /// workspace. New records start launching (registry rule); the running
     /// transition follows the commit. `None` for any other terminal.
-    pub(crate) fn app_terminal_first_view(
+    pub fn app_terminal_first_view(
         &self,
         state: &State,
         terminal: &Surface,
@@ -141,7 +141,7 @@ impl Mux {
 
     /// After a committed first view: the terminal keeps its identity and its
     /// record becomes running with that incarnation.
-    pub(crate) fn finish_app_terminal_first_view(&self, first: &FirstView) -> anyhow::Result<()> {
+    pub fn finish_app_terminal_first_view(&self, first: &FirstView) -> anyhow::Result<()> {
         let Some((surface, identity)) = first.0.lock().unwrap().take() else { return Ok(()) };
         let (terminal_id, incarnation) =
             (identity.terminal_id.clone(), identity.incarnation.clone());
@@ -172,7 +172,7 @@ impl Mux {
     /// True when `surface` ever had a view (its first projection wrote its
     /// durable record).
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) fn backend_terminal_viewed(&self, surface: SurfaceId) -> bool {
+    pub fn backend_terminal_viewed(&self, surface: SurfaceId) -> bool {
         self.reserved_in_process_terminals.lock().unwrap().contains_key(&surface)
     }
 
@@ -180,7 +180,7 @@ impl Mux {
     /// the app's terminal). A viewed or unknown surface is left alone: its
     /// views and the normal exit path own it.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) fn close_backend_terminal(&self, id: SurfaceId) {
+    pub fn close_backend_terminal(&self, id: SurfaceId) {
         if !self.is_unregistered_app_terminal(id) {
             return;
         }

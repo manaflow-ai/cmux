@@ -28,7 +28,7 @@ pub(crate) unsafe fn take_link_token_from_env() {
     // SAFETY: forwarded from this function's own contract (see # Safety).
     unsafe { cmux_link::token::take_from_process_env() };
     // SAFETY: as above.
-    unsafe { cmux_tui_core::server::take_chief_tools_socket_from_env() };
+    unsafe { cmux_tui_core_server::take_chief_tools_socket_from_env() };
     // SAFETY: as above.
     unsafe { cmux_tui_core::chief_brains::take_from_env() };
 }
@@ -47,7 +47,7 @@ pub(crate) unsafe fn take_link_token_from_env() {
     // SAFETY: forwarded from this function's own contract (see # Safety).
     unsafe { take_launch_credential() };
     // SAFETY: forwarded from this function's own contract (see # Safety).
-    unsafe { cmux_tui_core::server::take_chief_tools_socket_from_env() };
+    unsafe { cmux_tui_core_server::take_chief_tools_socket_from_env() };
     // SAFETY: forwarded from this function's own contract (see # Safety).
     unsafe { cmux_tui_core::chief_brains::take_from_env() };
 }

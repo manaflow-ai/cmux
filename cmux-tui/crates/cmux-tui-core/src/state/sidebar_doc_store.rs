@@ -19,12 +19,12 @@ pub const CAPABILITY: &str = "sidebar-doc-v1";
 /// The section patch field that preserves an explicit Remove Remote Group
 /// choice when false `host_group` values are omitted on the wire.
 pub const HOST_GROUP_OPTOUT_CAPABILITY: &str = "sidebar-host-group-opt-out-v1";
-pub(crate) const ITEM_RESOURCE: &str = "sidebar_item";
-pub(crate) const SECTION_RESOURCE: &str = "sidebar_section";
+pub const ITEM_RESOURCE: &str = "sidebar_item";
+pub const SECTION_RESOURCE: &str = "sidebar_section";
 /// One change per sidebar batch: `{revision, previous_revision,
 /// idempotency_key}` of the document (id `user`).
-pub(crate) const DOC_RESOURCE: &str = "sidebar_doc";
-pub(crate) const DOC_ID: &str = "user";
+pub const DOC_RESOURCE: &str = "sidebar_doc";
+pub const DOC_ID: &str = "user";
 const REVISION_KEY: &str = "sidebar_doc_revision";
 const MIGRATED_KEY: &str = "sidebar_doc_v1_migrated";
 /// Set once the old layout's section `align` and `gap` (and the other values
@@ -71,7 +71,7 @@ fn lock() -> std::sync::MutexGuard<'static, Slot> {
 /// The largest stored row.
 const MAX_ROW_BYTES: usize = 64 * 1024;
 
-pub(crate) fn create_sidebar_doc_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_sidebar_doc_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS sidebar_sections (
            id TEXT PRIMARY KEY NOT NULL,
@@ -105,12 +105,12 @@ fn set_meta(transaction: &Transaction<'_>, key: &str, value: &str) -> anyhow::Re
 }
 
 /// Whether the one-time migration ran (the document exists).
-pub(crate) fn is_migrated(connection: &Connection) -> anyhow::Result<bool> {
+pub fn is_migrated(connection: &Connection) -> anyhow::Result<bool> {
     Ok(meta(connection, MIGRATED_KEY)?.is_some())
 }
 
 /// Run `read` on the stored document (the cached copy when it is current).
-pub(crate) fn with_doc<T>(
+pub fn with_doc<T>(
     connection: &Connection,
     read: impl FnOnce(&Doc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
@@ -170,7 +170,7 @@ impl Drop for Lease<'_> {
 /// cached under the epoch the commit wrote ([`write_changes`] sets a new
 /// one first); on an error only when unchanged (a refusal leaves it as it
 /// was), so a rolled-back change is never cached.
-pub(crate) fn with_doc_mut<T>(
+pub fn with_doc_mut<T>(
     connection: &Connection,
     work: impl FnOnce(&mut Doc) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
@@ -210,7 +210,7 @@ pub(crate) fn with_doc_mut<T>(
 /// copy for their own registries. A count of a request's statements leaves these reads out, so it
 /// does not depend on what another test did. Only this thread's depth: no other test sees it.
 #[cfg(test)]
-pub(crate) fn reading_rows_on_this_thread() -> bool {
+pub fn reading_rows_on_this_thread() -> bool {
     READING_ROWS.with(|depth| depth.get() > 0)
 }
 
@@ -273,11 +273,11 @@ fn read_rows(connection: &Connection) -> anyhow::Result<Doc> {
 }
 
 /// The document as `sidebar.get`, `extra.state.sidebar` and results carry it.
-pub(crate) fn snapshot_value(doc: &Doc) -> anyhow::Result<Value> {
+pub fn snapshot_value(doc: &Doc) -> anyhow::Result<Value> {
     Ok(serde_json::to_value(doc)?)
 }
 
-pub(crate) fn snapshot(connection: &Connection) -> anyhow::Result<Value> {
+pub fn snapshot(connection: &Connection) -> anyhow::Result<Value> {
     with_doc(connection, snapshot_value)
 }
 
@@ -314,7 +314,7 @@ fn write_item(transaction: &Transaction<'_>, item: &Item) -> anyhow::Result<()> 
 /// changes: one upsert or delete per row, then the `sidebar_doc` marker.
 /// The epoch changes first, so a document cached for this write never
 /// matches the rows if the transaction rolls back.
-pub(crate) fn write_changes(
+pub fn write_changes(
     transaction: &Transaction<'_>,
     previous_revision: u64,
     revision: u64,
@@ -356,7 +356,7 @@ pub(crate) fn write_changes(
 /// The one-time migration (at registry open): the old layout, personal
 /// order, pinned groups and pin flags become the document; the old tables
 /// stay. A second open finds the flag and does nothing.
-pub(crate) fn migrate_at_open(connection: &Connection) -> anyhow::Result<()> {
+pub fn migrate_at_open(connection: &Connection) -> anyhow::Result<()> {
     // Another process (an older binary) may have written the rows since this
     // process cached them: read them again. A commit that holds the
     // document (another registry) must not cache it either.

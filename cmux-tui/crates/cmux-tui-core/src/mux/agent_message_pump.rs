@@ -54,7 +54,7 @@ const HANDOVER_THREAD_STACK_BYTES: usize = 256 * 1024;
 
 /// The pump's wake and the delivery lock.
 #[derive(Default)]
-pub(crate) struct AgentMessagePump {
+pub struct AgentMessagePump {
     wake: Mutex<Option<SyncSender<()>>>,
     delivering: Mutex<()>,
     /// `(message id, recipient)` of hand-overs that went out unaccepted
@@ -66,7 +66,7 @@ pub(crate) struct AgentMessagePump {
 }
 
 /// How one hand-over to acpmux went.
-pub(crate) enum Handover {
+pub enum Handover {
     Delivered,
     /// acpmux refused the prompt: its error.
     Failed(String),
@@ -89,7 +89,7 @@ enum Pumped {
 impl Mux {
     /// Starts the pump thread (once) and wakes it for what a restart left
     /// queued.
-    pub(crate) fn start_agent_message_pump(self: &Arc<Self>) {
+    pub fn start_agent_message_pump(self: &Arc<Self>) {
         let (wake, woken) = sync_channel(1);
         {
             let mut slot = self.agent_message_pump.wake.lock().unwrap_or_else(|e| e.into_inner());
@@ -112,7 +112,7 @@ impl Mux {
 
     /// Asks the pump for another pass; wakes that arrive during one fold
     /// into the next.
-    pub(crate) fn wake_agent_message_pump(&self) {
+    pub fn wake_agent_message_pump(&self) {
         if let Some(wake) = &*self.agent_message_pump.wake.lock().unwrap_or_else(|e| e.into_inner())
         {
             let _ = wake.try_send(());
@@ -121,13 +121,13 @@ impl Mux {
 
     /// Held while a hand-over is claimed and while its outcome is recorded
     /// (not while acpmux is asked), and while an unsend decides.
-    pub(crate) fn agent_message_delivery_lock(&self) -> MutexGuard<'_, ()> {
+    pub fn agent_message_delivery_lock(&self) -> MutexGuard<'_, ()> {
         self.agent_message_pump.delivering.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Whether a hand-over of `id` to `recipient` is out now, or went out
     /// unaccepted and its attempt could not be noted.
-    pub(crate) fn agent_message_attempt_unnoted(&self, id: &str, recipient: &str) -> bool {
+    pub fn agent_message_attempt_unnoted(&self, id: &str, recipient: &str) -> bool {
         let out = self.in_flight().get(recipient).is_some_and(|out| out == id);
         let unnoted = self.agent_message_pump.unnoted.lock().unwrap_or_else(|e| e.into_inner());
         out || unnoted.contains(&(id.to_owned(), recipient.to_owned()))
@@ -387,11 +387,11 @@ fn run(mux: &Weak<Mux>, woken: &Receiver<()>) {
 /// No acpmux off unix: nothing is handed over and nothing withdrawn.
 #[cfg(not(unix))]
 impl Mux {
-    pub(crate) fn acp_prompt_message(&self, _message: &Value, _recipient: &str) -> Handover {
+    pub fn acp_prompt_message(&self, _message: &Value, _recipient: &str) -> Handover {
         Handover::Unreachable
     }
 
-    pub(crate) fn acp_prompt(
+    pub fn acp_prompt(
         &self,
         _session: &str,
         _prompt_id: &str,
@@ -401,7 +401,7 @@ impl Mux {
         Handover::Unreachable
     }
 
-    pub(crate) fn acp_prompt_diff_comments(
+    pub fn acp_prompt_diff_comments(
         &self,
         _session: &str,
         _prompt_id: &str,
@@ -411,7 +411,7 @@ impl Mux {
         Handover::Unreachable
     }
 
-    pub(crate) fn acp_withdraw_message(
+    pub fn acp_withdraw_message(
         &self,
         _session: &str,
         _message_id: &str,

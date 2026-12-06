@@ -92,7 +92,7 @@ pub(in crate::cli) fn run_session_reset_state(
             // its queued agent hook events: drop and count them. A queue that
             // cannot be dropped is reported, and waits for a session of the
             // same name.
-            let hook_queue = cmux_tui_core::server::try_default_socket_path(&plan.session)
+            let hook_queue = cmux_tui_core_server::try_default_socket_path(&plan.session)
                 .map_err(|error| error.to_string())
                 .and_then(|socket| {
                     cmux_tui_core::diagnostics::drop_session_hook_queues(&socket)

@@ -51,24 +51,24 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversation_run (
        ON conversation_run_step(conversation, run, rev);";
 
 /// A running run written longer ago than this is stale (no work shows).
-pub(crate) const STALE_RUN_MS: u64 = 30 * 60_000;
+pub const STALE_RUN_MS: u64 = 30 * 60_000;
 /// Runs started longer ago than this are not read for the Home rows.
 const RUNNING_WINDOW_MS: u64 = 24 * 60 * 60_000;
 
 /// Most steps in one append.
-pub(crate) const MAX_APPEND_STEPS: usize = 64;
+pub const MAX_APPEND_STEPS: usize = 64;
 /// Most bytes of all steps of one append, as JSON.
-pub(crate) const MAX_APPEND_BYTES: usize = 1024 * 1024;
+pub const MAX_APPEND_BYTES: usize = 1024 * 1024;
 /// Most bytes of a step's text, of a tool's output, and of a step's file texts together (each
 /// of the three on its own).
-pub(crate) const MAX_STEP_TEXT_BYTES: usize = 32 * 1024;
+pub const MAX_STEP_TEXT_BYTES: usize = 32 * 1024;
 /// Most runs one conversation keeps: a new run past it drops the oldest finished ones.
-pub(crate) const MAX_CONVERSATION_RUNS: u64 = 200;
+pub const MAX_CONVERSATION_RUNS: u64 = 200;
 /// Most bytes of a tool's input, as JSON.
-pub(crate) const MAX_TOOL_INPUT_BYTES: usize = 16 * 1024;
+pub const MAX_TOOL_INPUT_BYTES: usize = 16 * 1024;
 /// Largest page of `conversation-run` steps and of `conversation-runs`.
-pub(crate) const MAX_RUN_PAGE: u32 = 500;
-pub(crate) const MAX_RUNS_PAGE: u32 = 200;
+pub const MAX_RUN_PAGE: u32 = 500;
+pub const MAX_RUNS_PAGE: u32 = 200;
 
 /// A run command the owner refused. The control socket reports it with
 /// `error_code` [`RunRejected::CODE`] and the reason as the text.
@@ -93,7 +93,7 @@ fn refused(reason: &'static str) -> anyhow::Error {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum RunStatus {
+pub enum RunStatus {
     Running,
     Done,
     Failed,
@@ -108,7 +108,7 @@ impl RunStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum StepStatus {
+pub enum StepStatus {
     Running,
     Done,
     Failed,
@@ -116,7 +116,7 @@ pub(crate) enum StepStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum StepKind {
+pub enum StepKind {
     Talk,
     Thought,
     Tool,
@@ -124,7 +124,7 @@ pub(crate) enum StepKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Usage {
+pub struct Usage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,7 +138,7 @@ pub(crate) struct Usage {
 /// The agent session a run ran in (`acpmux`, `pi`, ...), so a page can link
 /// to its full log while it lives.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SessionLink {
+pub struct SessionLink {
     pub kind: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,7 +148,7 @@ pub(crate) struct SessionLink {
 /// `conversation-run-append` `run`: the run's id and the summary fields this
 /// append sets (an absent field keeps its value).
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct RunInput {
+pub struct RunInput {
     pub id: String,
     #[serde(default)]
     pub turn: Option<String>,
@@ -180,7 +180,7 @@ pub(crate) struct RunInput {
 
 /// The stored run, as every read and event shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Run {
+pub struct Run {
     pub id: String,
     pub conversation: String,
     pub author: String,
@@ -217,7 +217,7 @@ pub(crate) struct Run {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct FileChange {
+pub struct FileChange {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_text: Option<String>,
@@ -232,7 +232,7 @@ pub(crate) struct FileChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Tool {
+pub struct Tool {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -255,14 +255,14 @@ pub(crate) struct Tool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Link {
+pub struct Link {
     pub label: String,
     pub url: String,
 }
 
 /// One step as the agent writes it (the owner adds `seq`, `at` and `rev`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct StepInput {
+pub struct StepInput {
     pub id: String,
     pub kind: StepKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -284,21 +284,21 @@ pub(crate) struct StepInput {
 /// What an append committed: the run after it and the steps it wrote (each
 /// with its `seq`, `at` and `rev`).
 #[derive(Debug, Clone)]
-pub(crate) struct Appended {
+pub struct Appended {
     pub run: Run,
     pub steps: Vec<Value>,
 }
 
 /// One page of `conversation-run`.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct RunPage {
+pub struct RunPage {
     pub run: Run,
     pub steps: Vec<Value>,
     pub has_more: bool,
 }
 
 /// A producer key: 1-128 of `[A-Za-z0-9_.:-]` (a turn key, a step id).
-pub(crate) fn valid_key(value: &str) -> bool {
+pub fn valid_key(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()
@@ -411,7 +411,7 @@ impl ConversationStore {
     /// Applies one append of `actor`'s run: the summary fields it names and
     /// each step by id. The actor must be an agent participant and the run
     /// its own.
-    pub(crate) fn append_run(
+    pub fn append_run(
         &mut self,
         conversation: &str,
         actor: &str,
@@ -562,7 +562,7 @@ impl ConversationStore {
     /// (`home-inbox`): status running, started in the last day and written in
     /// the last [`STALE_RUN_MS`] (the Channels page's stale rule: a run its
     /// brain stopped writing is not work).
-    pub(crate) fn running_run_authors(
+    pub fn running_run_authors(
         &mut self,
         now_ms: u64,
     ) -> anyhow::Result<std::collections::HashMap<String, Vec<String>>> {
@@ -590,7 +590,7 @@ impl ConversationStore {
     /// The newest runs of a conversation (before `before_started_at`), or the
     /// runs whose `turn` is one of `turns`. Timestamp pages include all ties
     /// at the limit so the next strict `before_started_at` cursor skips none.
-    pub(crate) fn runs(
+    pub fn runs(
         &mut self,
         conversation: &str,
         turns: Option<&[String]>,
@@ -651,7 +651,7 @@ impl ConversationStore {
     }
 
     /// One run and its steps written after `after_rev`, oldest write first.
-    pub(crate) fn run_page(
+    pub fn run_page(
         &mut self,
         conversation: &str,
         run: &str,
@@ -779,7 +779,7 @@ fn prune_runs(connection: &Connection, conversation: &str) -> anyhow::Result<()>
 impl ConversationStore {
     /// The run a live frame names (`chief-live-v1`): `actor`, an agent
     /// participant, must be its author and the run still running.
-    pub(crate) fn live_run(
+    pub fn live_run(
         &self,
         conversation: &str,
         actor: &str,
@@ -804,7 +804,7 @@ impl ConversationStore {
     }
 
     /// Which of `runs` are running now (a live snapshot keeps only those).
-    pub(crate) fn running_of(
+    pub fn running_of(
         &self,
         conversation: &str,
         runs: &[String],

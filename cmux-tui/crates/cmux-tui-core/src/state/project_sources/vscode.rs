@@ -24,7 +24,7 @@ pub(super) const PRODUCTS: [(&str, &str); 5] = [
     ("VSCodium", "vscodium"),
 ];
 
-pub(crate) fn scan_vscode_family(layout: &Layout) -> Vec<SourceScan> {
+pub fn scan_vscode_family(layout: &Layout) -> Vec<SourceScan> {
     PRODUCTS
         .iter()
         .filter_map(|(product, source)| {

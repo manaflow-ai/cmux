@@ -19,22 +19,22 @@ pub enum ViewportColumn {
 /// split-tree clients. While columns are active, these records own the real
 /// per-column trees and Zellij auto-layout order.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct LayoutColumn {
-    pub(crate) id: SplitId,
-    pub(crate) width: f32,
-    pub(crate) root: Node,
-    pub(crate) creation_order_auto_layout: Option<Vec<PaneId>>,
+pub struct LayoutColumn {
+    pub id: SplitId,
+    pub width: f32,
+    pub root: Node,
+    pub creation_order_auto_layout: Option<Vec<PaneId>>,
     /// `dock-columns-v1`: the viewport edge this column is pinned to.
     /// `None` for an ordinary scrolling column. See [`normalize_dock_columns`].
-    pub(crate) dock: Option<ColumnDock>,
+    pub dock: Option<ColumnDock>,
     /// `rows-v1`: empty, or two or more rows whose trees `root` chains
     /// (plans/cmux-next/rows.md, super::layout_rows).
-    pub(crate) rows: Vec<LayoutRow>,
+    pub rows: Vec<LayoutRow>,
 }
 
 impl LayoutColumn {
     /// A scrolling column without rows.
-    pub(crate) fn new(
+    pub fn new(
         id: SplitId,
         width: f32,
         root: Node,
@@ -44,13 +44,13 @@ impl LayoutColumn {
     }
 
     /// A new scrolling column holding one pane.
-    pub(crate) fn single(id: SplitId, width: f32, pane: PaneId) -> Self {
+    pub fn single(id: SplitId, width: f32, pane: PaneId) -> Self {
         Self::new(id, width, Node::Leaf(pane), Some(vec![pane]))
     }
 }
 
 /// The compatibility fields of a screen derived from its columns.
-pub(crate) enum ColumnProjection {
+pub enum ColumnProjection {
     /// No columns: the screen keeps its own tree.
     Unchanged,
     /// The last column left: the screen becomes this split tree.
@@ -64,7 +64,7 @@ pub(crate) enum ColumnProjection {
 /// of the "columns mode" rule: two or more columns, or one column with two or
 /// more rows. Such a lone column fills the screen width (1.0) and keeps its
 /// id, also when a second column joins it.
-pub(crate) fn project_layout_columns(columns: &mut Vec<LayoutColumn>) -> ColumnProjection {
+pub fn project_layout_columns(columns: &mut Vec<LayoutColumn>) -> ColumnProjection {
     for column in columns.iter_mut() {
         column.normalize_rows();
     }
@@ -254,12 +254,12 @@ impl ColumnDock {
 /// dock. The one exception is a lone pinned column (`pinned-dock-alone-v1`):
 /// the Home dock with nothing beside it stays a pinned dock, so Home needs
 /// no placeholder column (a terminal it never asked for) on its right.
-pub(crate) fn dock_columns_are_consistent(columns: &[LayoutColumn]) -> bool {
+pub fn dock_columns_are_consistent(columns: &[LayoutColumn]) -> bool {
     dock_flags_are_consistent(&columns.iter().map(|column| column.dock).collect::<Vec<_>>())
 }
 
 /// [`dock_columns_are_consistent`] over the flags of a screen's columns.
-pub(crate) fn dock_flags_are_consistent(flags: &[Option<ColumnDock>]) -> bool {
+pub fn dock_flags_are_consistent(flags: &[Option<ColumnDock>]) -> bool {
     let dock = flags.iter().flatten().collect::<Vec<_>>();
     if dock.is_empty() {
         return true;
@@ -271,12 +271,12 @@ pub(crate) fn dock_flags_are_consistent(flags: &[Option<ColumnDock>]) -> bool {
 }
 
 /// One column, pinned (`pinned-dock-alone-v1`): the Home dock alone.
-pub(crate) fn flags_are_lone_pinned(flags: &[Option<ColumnDock>]) -> bool {
+pub fn flags_are_lone_pinned(flags: &[Option<ColumnDock>]) -> bool {
     matches!(flags, [Some(flag)] if flag.pinned)
 }
 
 /// [`flags_are_lone_pinned`] over a screen's columns.
-pub(crate) fn is_lone_pinned(columns: &[LayoutColumn]) -> bool {
+pub fn is_lone_pinned(columns: &[LayoutColumn]) -> bool {
     matches!(columns, [column] if column.dock.is_some_and(|flag| flag.pinned))
 }
 
@@ -286,12 +286,12 @@ pub(crate) fn is_lone_pinned(columns: &[LayoutColumn]) -> bool {
 /// (https://github.com/manaflow-ai/cmux/issues/37391): the dock's own width
 /// is a share of the whole viewport (the frontend's `pixelWidth` makes two
 /// half columns and three gaps fill it exactly).
-pub(crate) const LONE_DOCK_WIDTH: f32 = 0.5;
+pub const LONE_DOCK_WIDTH: f32 = 0.5;
 
 /// The width of the column that opens beside a lone pinned column
 /// (`pinned-dock-alone-v1`): a column width is a share of the strip right of
 /// the dock, so 1.0 fills that space; 0.5 left half of it empty.
-pub(crate) const LONE_DOCK_NEIGHBOR_WIDTH: f32 = 1.0;
+pub const LONE_DOCK_NEIGHBOR_WIDTH: f32 = 1.0;
 
 /// Makes the first column beside a lone pinned dock an even split: the dock
 /// at [`LONE_DOCK_WIDTH`], the newcomer at [`LONE_DOCK_NEIGHBOR_WIDTH`].
@@ -316,7 +316,7 @@ fn even_lone_dock_split(dock: &mut LayoutColumn, neighbor: &mut LayoutColumn) {
 /// sat past the window's right edge and a page opened from Home never showed
 /// (goal screen-share-interaction-paths). The rest of the viewport is
 /// `1 - LONE_DOCK_WIDTH` of it.
-pub(crate) fn lone_dock_neighbor_width(dock: Option<ColumnDock>) -> f32 {
+pub fn lone_dock_neighbor_width(dock: Option<ColumnDock>) -> f32 {
     match dock.map(|flag| flag.mode) {
         Some(DockMode::Overlay) => 1.0 - LONE_DOCK_WIDTH,
         _ => LONE_DOCK_NEIGHBOR_WIDTH,
@@ -329,7 +329,7 @@ pub(crate) fn lone_dock_neighbor_width(dock: Option<ColumnDock>) -> f32 {
 /// others scroll again); a lone pinned column stays docked
 /// (`pinned-dock-alone-v1`). Commands that set flags validate first, so this
 /// only acts after removals.
-pub(crate) fn normalize_dock_columns(columns: &mut [LayoutColumn]) {
+pub fn normalize_dock_columns(columns: &mut [LayoutColumn]) {
     if is_lone_pinned(columns) {
         return;
     }
@@ -360,13 +360,13 @@ pub(crate) fn normalize_dock_columns(columns: &mut [LayoutColumn]) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LayoutResizeOwner {
+pub enum LayoutResizeOwner {
     InProcess(u64),
     ControlClient(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LayoutMutationKey {
+pub enum LayoutMutationKey {
     Resize {
         owner: LayoutResizeOwner,
         transaction: u64,
@@ -385,18 +385,18 @@ pub(crate) enum LayoutMutationKey {
 }
 
 impl Screen {
-    pub(crate) fn layout_columns_active(&self) -> bool {
+    pub fn layout_columns_active(&self) -> bool {
         !self.layout_columns.is_empty()
     }
 
-    pub(crate) fn layout_column_for_pane_mut(&mut self, pane: PaneId) -> Option<&mut LayoutColumn> {
+    pub fn layout_column_for_pane_mut(&mut self, pane: PaneId) -> Option<&mut LayoutColumn> {
         self.layout_columns.iter_mut().find(|column| column.root.contains(pane))
     }
 
     /// Inserts `column` after the column of `target`. A split screen first
     /// becomes the column `base_id`; a lone column with rows keeps its id
     /// (the store revives its parked split identity, screen_rows.rs).
-    pub(crate) fn insert_layout_column_after(
+    pub fn insert_layout_column_after(
         &mut self,
         target: PaneId,
         base_id: SplitId,
@@ -408,7 +408,7 @@ impl Screen {
     /// Inserts `column` beside the column of `target`: before it when
     /// `before` (`new-pane-right {side: "left"}`, `column-left-v1`), else
     /// after it. A split screen first becomes the column `base_id`.
-    pub(crate) fn insert_layout_column_beside(
+    pub fn insert_layout_column_beside(
         &mut self,
         target: PaneId,
         base_id: SplitId,
@@ -443,7 +443,7 @@ impl Screen {
     /// Re-derives `root`, `viewport_splits`, `viewport_base_width` and the
     /// auto layout from the columns ([`project_layout_columns`]). A screen
     /// left with one column without rows collapses back to its split tree.
-    pub(crate) fn sync_layout_column_projection(&mut self) {
+    pub fn sync_layout_column_projection(&mut self) {
         match project_layout_columns(&mut self.layout_columns) {
             ColumnProjection::Unchanged => {
                 self.viewport_splits.clear();
@@ -465,11 +465,11 @@ impl Screen {
         }
     }
 
-    pub(crate) fn collapse_single_layout_column(&mut self) {
+    pub fn collapse_single_layout_column(&mut self) {
         self.sync_layout_column_projection();
     }
 
-    pub(crate) fn layout_column_projection_is_consistent(&self) -> bool {
+    pub fn layout_column_projection_is_consistent(&self) -> bool {
         if self.layout_columns.is_empty() {
             return self.viewport_splits.is_empty() && self.viewport_base_width.is_none();
         }

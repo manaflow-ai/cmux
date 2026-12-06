@@ -13,28 +13,28 @@ use serde_json::{Value, json};
 /// Measured: the bytes of one change; every change sends the whole checklist as one
 /// `workspace_checklist` state upsert, at most 50 × (2 KB of text + 20 × ~5.2 KB of
 /// attachments) ≈ 5.3 MB.
-pub(crate) const MAX_CHECKLIST_ITEMS: usize = 50;
+pub const MAX_CHECKLIST_ITEMS: usize = 50;
 /// Longest accepted item text, in characters, after trimming.
-pub(crate) const MAX_ITEM_TEXT_CHARS: usize = 500;
+pub const MAX_ITEM_TEXT_CHARS: usize = 500;
 /// Attachments one item may hold.
 /// Measured: the bytes of one change; an attachment is up to ~5.2 KB (4096-byte path, 256-char
 /// name, id), and every change re-sends the item's whole list, so 20 is ~104 KB per item.
-pub(crate) const MAX_ITEM_ATTACHMENTS: usize = 20;
+pub const MAX_ITEM_ATTACHMENTS: usize = 20;
 /// Longest accepted attachment path, in bytes.
-pub(crate) const MAX_ATTACHMENT_PATH_BYTES: usize = 4096;
+pub const MAX_ATTACHMENT_PATH_BYTES: usize = 4096;
 /// Longest accepted attachment display name, in characters.
-pub(crate) const MAX_ATTACHMENT_NAME_CHARS: usize = 256;
+pub const MAX_ATTACHMENT_NAME_CHARS: usize = 256;
 
 /// The states of an item, in the order a click cycles through them.
-pub(crate) const ITEM_STATES: [&str; 3] = ["todo", "in_progress", "done"];
+pub const ITEM_STATES: [&str; 3] = ["todo", "in_progress", "done"];
 /// Who created an item.
-pub(crate) const ITEM_ORIGINS: [&str; 2] = ["user", "agent"];
+pub const ITEM_ORIGINS: [&str; 2] = ["user", "agent"];
 
 fn bad_request(message: impl Into<String>) -> anyhow::Error {
     anyhow::anyhow!("bad request: {}", message.into())
 }
 
-pub(crate) fn create_checklist_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_checklist_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_checklist_items (
            workspace_id TEXT NOT NULL,
@@ -54,24 +54,24 @@ pub(crate) fn create_checklist_schema(transaction: &Transaction<'_>) -> anyhow::
 
 /// One image attached to an item, named by an absolute file path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ChecklistAttachment {
-    pub(crate) id: String,
-    pub(crate) path: String,
-    pub(crate) name: String,
+pub struct ChecklistAttachment {
+    pub id: String,
+    pub path: String,
+    pub name: String,
 }
 
 /// An attachment as a request names it: a kept one carries its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ChecklistAttachmentInput {
+pub struct ChecklistAttachmentInput {
     #[serde(default)]
-    pub(crate) id: Option<String>,
-    pub(crate) path: String,
+    pub id: Option<String>,
+    pub path: String,
     #[serde(default)]
-    pub(crate) name: Option<String>,
+    pub name: Option<String>,
 }
 
 /// The trimmed text, or a refusal of an empty, too long or control-character text.
-pub(crate) fn normalized_text(text: &str) -> anyhow::Result<String> {
+pub fn normalized_text(text: &str) -> anyhow::Result<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(bad_request("checklist item text cannot be empty"));
@@ -107,7 +107,7 @@ fn new_id(prefix: &str) -> String {
 
 /// The attachments `inputs` name: a kept id stays, a new one gets an id, and a
 /// missing name is the path's file name.
-pub(crate) fn resolve_attachments(
+pub fn resolve_attachments(
     inputs: &[ChecklistAttachmentInput],
 ) -> anyhow::Result<Vec<ChecklistAttachment>> {
     if inputs.len() > MAX_ITEM_ATTACHMENTS {
@@ -197,7 +197,7 @@ fn place(
 }
 
 /// Add one item at `index` (default: last) and return its id.
-pub(crate) fn add_item(
+pub fn add_item(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     text: &str,
@@ -231,15 +231,15 @@ pub(crate) fn add_item(
 
 /// What one update changes; `None` keeps a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct ChecklistItemUpdate {
-    pub(crate) text: Option<String>,
-    pub(crate) state: Option<String>,
-    pub(crate) index: Option<usize>,
-    pub(crate) attachments: Option<Vec<ChecklistAttachmentInput>>,
+pub struct ChecklistItemUpdate {
+    pub text: Option<String>,
+    pub state: Option<String>,
+    pub index: Option<usize>,
+    pub attachments: Option<Vec<ChecklistAttachmentInput>>,
 }
 
 impl ChecklistItemUpdate {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.text.is_none()
             && self.state.is_none()
             && self.index.is_none()
@@ -263,7 +263,7 @@ fn require_item(transaction: &Connection, workspace_id: &str, item: &str) -> any
 }
 
 /// Apply `update` to one item.
-pub(crate) fn update_item(
+pub fn update_item(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     item: &str,
@@ -306,7 +306,7 @@ pub(crate) fn update_item(
 }
 
 /// Remove one item.
-pub(crate) fn remove_item(
+pub fn remove_item(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     item: &str,
@@ -321,7 +321,7 @@ pub(crate) fn remove_item(
 }
 
 /// Remove every item of a workspace that closed; true when it had any.
-pub(crate) fn forget_workspace(
+pub fn forget_workspace(
     transaction: &Transaction<'_>,
     workspace_id: &str,
 ) -> anyhow::Result<bool> {
@@ -331,7 +331,7 @@ pub(crate) fn forget_workspace(
 }
 
 /// The `WorkspaceChecklist` of one workspace.
-pub(crate) fn checklist_snapshot(
+pub fn checklist_snapshot(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Value> {
@@ -374,7 +374,7 @@ pub(crate) fn checklist_snapshot(
 }
 
 /// Checklists of every live workspace that has items, in workspace order.
-pub(crate) fn checklist_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn checklist_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     let ids = {
         let mut statement = connection.prepare(
             "SELECT rw.public_id FROM resource_workspaces AS rw

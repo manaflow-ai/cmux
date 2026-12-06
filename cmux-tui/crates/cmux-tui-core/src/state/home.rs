@@ -21,14 +21,14 @@ const HOME_DEFAULT_NAME: &str = "Home";
 const HOME_MUTATION_ORIGIN: &str = "cmux-tui-home";
 
 /// What `workspace.ensure_home` returns.
-pub(crate) struct EnsuredHome {
-    pub(crate) workspace_id: String,
-    pub(crate) revision: u64,
-    pub(crate) replayed: bool,
+pub struct EnsuredHome {
+    pub workspace_id: String,
+    pub revision: u64,
+    pub replayed: bool,
 }
 
 impl Mux {
-    pub(crate) fn state_ensure_home(self: &Arc<Self>) -> anyhow::Result<EnsuredHome> {
+    pub fn state_ensure_home(self: &Arc<Self>) -> anyhow::Result<EnsuredHome> {
         if let Some((workspace_id, _)) = self.read_registry_state(home_store::live_home)? {
             let revision = self.with_state(|state| state.resource_revision);
             return Ok(EnsuredHome { workspace_id, revision, replayed: true });

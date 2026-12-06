@@ -1,0 +1,21 @@
+[package]
+name = "cmux-git-seed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Session daemon git-seed-v1: cloning, bundle seeding, warm mirror borrowing, carry packs, and holds"
+
+[lints]
+workspace = true
+
+[target.'cfg(unix)'.dependencies]
+cmux-file-lock.workspace = true
+cmux-git.workspace = true
+cmux-tui-fs-ops.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

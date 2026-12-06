@@ -35,7 +35,7 @@ const MAX_GROUP_MEMBERS: usize = 8;
 
 /// The creation groups of one mux.
 #[derive(Default)]
-pub(crate) struct CreationGroups {
+pub struct CreationGroups {
     state: Mutex<GroupsState>,
     changed: Condvar,
 }
@@ -372,7 +372,7 @@ impl Drop for RestoreNotice {
 /// other members, run `notice` once, right after the join. A connection
 /// that commits its creations in request order starts its next split then,
 /// so the splits of one connection can share one group (SPLIT BURST).
-pub(crate) fn with_group_join_notice<R>(notice: Box<dyn FnOnce()>, body: impl FnOnce() -> R) -> R {
+pub fn with_group_join_notice<R>(notice: Box<dyn FnOnce()>, body: impl FnOnce() -> R) -> R {
     let _restore = RestoreNotice(JOIN_NOTICE.with(|slot| slot.replace(Some(notice))));
     body()
 }

@@ -25,7 +25,7 @@ pub(super) fn input_order_deadline(deadline: Option<Instant>) -> Instant {
     deadline.map_or(cap, |deadline| deadline.min(cap))
 }
 
-pub(crate) use super::super::sys::SpawnedHostProcess;
+pub use super::super::sys::SpawnedHostProcess;
 use super::super::sys::{HostStream, PtyCustody, connect_with_retry};
 use super::super::*;
 use super::clipboard_read::{OwnerIntent, owner_rights_for};
@@ -42,38 +42,38 @@ use super::records::{acknowledge_terminal_host_exit_record, terminal_host_exit_r
 use super::renderer_grant::ControlRequestUnanswered;
 
 mod connect;
-pub(crate) mod launch;
+pub mod launch;
 mod pending_control;
 #[cfg(unix)]
 mod room_check;
-pub(crate) use pending_control::PendingControlResponse;
+pub use pending_control::PendingControlResponse;
 #[cfg(all(test, target_vendor = "apple"))]
-pub(crate) use room_check::room_check_queues;
+pub use room_check::room_check_queues;
 mod terminate;
 // Only the Unix host calls these until the Windows host lands.
 #[cfg_attr(not(unix), allow(unused_imports))]
-pub(crate) use connect::{connect_current_record_with_timeout, connect_record};
+pub use connect::{connect_current_record_with_timeout, connect_record};
 #[cfg(all(unix, test))]
-pub(crate) use connect::{connect_record_at_version, connect_record_with_timeout};
+pub use connect::{connect_record_at_version, connect_record_with_timeout};
 
-pub(crate) struct InputAckReceipt {
-    pub(crate) request_id: u64,
-    pub(crate) receiver: Receiver<Frame>,
-    pub(crate) control_responses: Arc<ControlResponses>,
-    pub(crate) shutdown: Arc<HostStream>,
-    pub(crate) bytes: usize,
+pub struct InputAckReceipt {
+    pub request_id: u64,
+    pub receiver: Receiver<Frame>,
+    pub control_responses: Arc<ControlResponses>,
+    pub shutdown: Arc<HostStream>,
+    pub bytes: usize,
 }
 
 impl InputAckReceipt {
-    pub(crate) fn abort_connection(&self) {
+    pub fn abort_connection(&self) {
         let _ = self.shutdown.shutdown(std::net::Shutdown::Both);
     }
 
-    pub(crate) fn wait(self) -> std::io::Result<()> {
+    pub fn wait(self) -> std::io::Result<()> {
         self.wait_for(CONTROL_RESPONSE_TIMEOUT)
     }
 
-    pub(crate) fn wait_for(self, timeout: Duration) -> std::io::Result<()> {
+    pub fn wait_for(self, timeout: Duration) -> std::io::Result<()> {
         match self.receiver.recv_timeout(timeout) {
             Ok(frame) => {
                 if !frame.payload.is_empty() {
@@ -131,13 +131,13 @@ impl Drop for InputAckReceipt {
 /// of an ended child until its parent waits for it, so the host's process
 /// id names this host for as long as its seat is there (a daemon for which
 /// the system does not keep it takes no seat, `HostSeating::seat`).
-pub(crate) struct LaunchedHost {
+pub struct LaunchedHost {
     seat: crate::diagnostics::HostSeat,
     process: SpawnedHostProcess,
 }
 
 impl LaunchedHost {
-    pub(crate) fn new(process: SpawnedHostProcess, seat: crate::diagnostics::HostSeat) -> Self {
+    pub fn new(process: SpawnedHostProcess, seat: crate::diagnostics::HostSeat) -> Self {
         Self { seat, process }
     }
 
@@ -152,32 +152,32 @@ pub struct HostAttachment {
     pub record: TerminalHostRecord,
     pub record_path: PathBuf,
     pub snapshot: HostSnapshot,
-    pub(crate) protocol_version: u16,
-    pub(crate) smart_renderer: bool,
-    pub(crate) reader: Option<HostStream>,
-    pub(crate) writer: Arc<Mutex<HostStream>>,
-    pub(crate) control_responses: Arc<ControlResponses>,
-    pub(crate) next_request: AtomicU64,
-    pub(crate) viewer_size: Mutex<Option<(u16, u16)>>,
+    pub protocol_version: u16,
+    pub smart_renderer: bool,
+    pub reader: Option<HostStream>,
+    pub writer: Arc<Mutex<HostStream>>,
+    pub control_responses: Arc<ControlResponses>,
+    pub next_request: AtomicU64,
+    pub viewer_size: Mutex<Option<(u16, u16)>>,
     /// The host acknowledges a `ViewerSize` that carries a request id
     /// (`FLAG_VIEWER_SIZE_ACKS`), after the resize it caused.
-    pub(crate) viewer_size_acks: bool,
+    pub viewer_size_acks: bool,
     /// Exact process ownership retained only between a successful launch
     /// handshake and complete Surface materialization. Adoption never
     /// carries this guard.
-    pub(crate) launch_process: Option<LaunchedHost>,
+    pub launch_process: Option<LaunchedHost>,
     /// The first authenticated admin attachment may inherit a protocol-v4
     /// launch barrier. A launcher releases it after committing topology;
     /// an adopter releases an abandoned barrier after validating the host.
-    pub(crate) launch_activation_pending: bool,
+    pub launch_activation_pending: bool,
     /// The owner's copy of this host's PTY master (`pty_custody.rs`).
-    pub(crate) pty_custody: Option<PtyCustody>,
+    pub pty_custody: Option<PtyCustody>,
     /// The terminal's input port order (R-DAEMON-STATE S1.6b): every other frame this attachment writes waits until
     /// the port wrote the keys it took before, so no frame passes a key. Set by the terminal that owns the attachment.
-    pub(crate) input_order: Option<crate::surface::input_port::PortOrder>,
+    pub input_order: Option<crate::surface::input_port::PortOrder>,
     /// The room check of this connection's inline keys, shared by every route of the connection.
     #[cfg(unix)]
-    pub(crate) input_room: Arc<room_check::RoomCheck>,
+    pub input_room: Arc<room_check::RoomCheck>,
 }
 
 impl std::fmt::Debug for HostAttachment {
@@ -194,7 +194,7 @@ impl std::fmt::Debug for HostAttachment {
 /// the writer of one host connection, shared with its attachment. The terminal publishes the route of its current
 /// connection whenever the connection changes (`surface::input_port`).
 #[derive(Clone)]
-pub(crate) struct HostInputRoute {
+pub struct HostInputRoute {
     writer: Arc<Mutex<HostStream>>,
     protocol_version: u16,
     /// The connection's room check for its inline keys (`room_check.rs`); every clone of the route shares it.
@@ -204,7 +204,7 @@ pub(crate) struct HostInputRoute {
 
 impl HostInputRoute {
     /// One frame on the route's connection, as `HostAttachment::send` writes it.
-    pub(crate) fn send(&self, kind: MessageKind, payload: &[u8]) -> std::io::Result<()> {
+    pub fn send(&self, kind: MessageKind, payload: &[u8]) -> std::io::Result<()> {
         send_host_frame(&self.writer, self.protocol_version, kind, payload)
     }
 
@@ -215,7 +215,7 @@ impl HostInputRoute {
     /// the socket refused with an error is not written either: the port's writer meets the same error and handles it
     /// (a lost host's reconnect).
     #[cfg(unix)]
-    pub(crate) fn try_send_now(&self, kind: MessageKind, payload: &[u8]) -> bool {
+    pub fn try_send_now(&self, kind: MessageKind, payload: &[u8]) -> bool {
         use std::os::fd::AsRawFd as _;
         if payload.len() > INLINE_FRAME_MAX {
             return false;
@@ -260,7 +260,7 @@ impl HostInputRoute {
 /// bytes, a short paste of a word). Larger input goes through the port's writer. With its 32-byte header the frame
 /// stays under the 2048-byte send low-water mark that the macOS room check promises (`room_check.rs`).
 #[cfg(unix)]
-pub(crate) const INLINE_FRAME_MAX: usize = 1024;
+pub const INLINE_FRAME_MAX: usize = 1024;
 
 // The room the macOS room check promises (the default 2048-byte send low-water mark) must hold a whole inline frame, or
 // a send after it could still wait or write part of the frame.
@@ -295,7 +295,7 @@ const SEND_NO_SIGNAL: libc::c_int = libc::MSG_NOSIGNAL;
 const SEND_NO_SIGNAL: libc::c_int = 0;
 
 /// One frame on a daemon-to-host connection's writer.
-pub(crate) fn send_host_frame(
+pub fn send_host_frame(
     writer: &Mutex<HostStream>,
     protocol_version: u16,
     kind: MessageKind,
@@ -319,7 +319,7 @@ impl HostAttachment {
         self.reader.take().ok_or_else(|| anyhow::anyhow!("terminal-host reader already taken"))
     }
 
-    pub(crate) fn is_smart_renderer(&self) -> bool {
+    pub fn is_smart_renderer(&self) -> bool {
         self.smart_renderer
     }
 
@@ -329,13 +329,13 @@ impl HostAttachment {
     }
 
     /// The terminal's input port order for this attachment's frames (S1.6b).
-    pub(crate) fn set_input_order(&mut self, order: crate::surface::input_port::PortOrder) {
+    pub fn set_input_order(&mut self, order: crate::surface::input_port::PortOrder) {
         self.input_order = Some(order);
     }
 
     /// Before a frame other than the port's own: the frames the port took before are written first (S1.6b), within
     /// [`input_order_deadline`] of the caller's `deadline`.
-    pub(crate) fn wait_input_order(&self, deadline: Option<Instant>) {
+    pub fn wait_input_order(&self, deadline: Option<Instant>) {
         if let Some(order) = &self.input_order {
             order.barrier(input_order_deadline(deadline));
         }
@@ -368,7 +368,7 @@ impl HostAttachment {
     }
 
     /// The route the terminal's input port writes this connection's interactive input on.
-    pub(crate) fn input_route(&self) -> HostInputRoute {
+    pub fn input_route(&self) -> HostInputRoute {
         HostInputRoute {
             writer: self.writer.clone(),
             protocol_version: self.protocol_version,
@@ -377,7 +377,7 @@ impl HostAttachment {
         }
     }
 
-    pub(crate) fn begin_input_confirmed(
+    pub fn begin_input_confirmed(
         &self,
         payload: &[u8],
     ) -> Result<InputAckReceipt, ConfirmedInputFailure> {
@@ -489,7 +489,7 @@ impl HostAttachment {
     /// the mirror before it resolves the acknowledgement. `None` when the
     /// host does not acknowledge viewer sizes, no size was sent, or the
     /// write failed.
-    pub(crate) fn begin_viewer_size_barrier(&self, deadline: Instant) -> Option<Receiver<Frame>> {
+    pub fn begin_viewer_size_barrier(&self, deadline: Instant) -> Option<Receiver<Frame>> {
         if !self.viewer_size_acks {
             return None;
         }
@@ -554,7 +554,7 @@ impl HostAttachment {
         )
     }
 
-    pub(crate) fn send_cell_pixel_size_until(
+    pub fn send_cell_pixel_size_until(
         &self,
         width_px: u16,
         height_px: u16,
@@ -639,7 +639,7 @@ impl HostAttachment {
         }
     }
 
-    pub(crate) fn reconfigure_kitty_graphics_for_adoption(
+    pub fn reconfigure_kitty_graphics_for_adoption(
         &mut self,
         limits: KittyGraphicsLimits,
     ) -> anyhow::Result<()> {
@@ -732,7 +732,7 @@ impl HostAttachment {
         result
     }
 
-    pub(crate) fn defer_or_receive_raced_cell_pixel_ack(
+    pub fn defer_or_receive_raced_cell_pixel_ack(
         &self,
         request_id: u64,
         expected: (u16, u16),
@@ -778,7 +778,7 @@ impl HostAttachment {
     /// consumed every source frame admitted before the request. Record-v4
     /// hosts implement the source fence; older hosts cannot make this
     /// shutdown guarantee.
-    pub(crate) fn detach_for_daemon_shutdown_until(&self, deadline: Instant) -> anyhow::Result<()> {
+    pub fn detach_for_daemon_shutdown_until(&self, deadline: Instant) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.smart_renderer && self.record.record_version >= HOST_RECORD_VERSION,
             "terminal host does not support a source-ordered detach fence"
@@ -795,14 +795,14 @@ impl HostAttachment {
         Ok(())
     }
 
-    pub(crate) fn supports_journal_detach_fence(&self) -> bool {
+    pub fn supports_journal_detach_fence(&self) -> bool {
         self.smart_renderer && self.record.record_version >= HOST_RECORD_VERSION
     }
 
     /// Commit the launch ownership handoff after every fallible Surface
     /// setup step succeeds. Until then, dropping this attachment exact-
     /// kills and waits the child process through SpawnedHostProcess.
-    pub(crate) fn commit_launched_host(&mut self) {
+    pub fn commit_launched_host(&mut self) {
         if let Some(launched) = self.launch_process.take() {
             launched.into_process().commit();
         }
@@ -810,14 +810,14 @@ impl HostAttachment {
 
     /// The uncommitted launched host runs inside the daemon's kill-on-close
     /// job (Windows, breakaway denied): its terminal ends with that job.
-    pub(crate) fn launch_ends_with_daemon_job(&self) -> bool {
+    pub fn launch_ends_with_daemon_job(&self) -> bool {
         self.launch_process.as_ref().is_some_and(|host| host.process.ends_with_daemon_job())
     }
 
     /// Release a newly launched protocol-v4 host only after its public
     /// topology is durable. The state flips after the complete frame is
     /// accepted by the local socket, so a retry cannot duplicate it.
-    pub(crate) fn activate_launched_host(&mut self) -> std::io::Result<bool> {
+    pub fn activate_launched_host(&mut self) -> std::io::Result<bool> {
         if !self.launch_activation_pending {
             return Ok(false);
         }
@@ -834,19 +834,19 @@ impl HostAttachment {
         }
     }
 
-    pub(crate) fn exit_record_path(&self) -> PathBuf {
+    pub fn exit_record_path(&self) -> PathBuf {
         self.record_path.with_extension("exit")
     }
 
-    pub(crate) fn discovery_record(&self) -> (TerminalHostRecord, PathBuf) {
+    pub fn discovery_record(&self) -> (TerminalHostRecord, PathBuf) {
         (self.record.clone(), self.record_path.clone())
     }
 
-    pub(crate) fn control_responses(&self) -> Arc<ControlResponses> {
+    pub fn control_responses(&self) -> Arc<ControlResponses> {
         self.control_responses.clone()
     }
 
-    pub(crate) fn send_control_request(
+    pub fn send_control_request(
         &self,
         request_kind: MessageKind,
         response_kind: MessageKind,
@@ -860,7 +860,7 @@ impl HostAttachment {
         )
     }
 
-    pub(crate) fn send_control_request_until(
+    pub fn send_control_request_until(
         &self,
         request_kind: MessageKind,
         response_kind: MessageKind,
@@ -876,7 +876,7 @@ impl HostAttachment {
     /// Advisory controls (Kitty graphics limits) use this: tearing down
     /// a healthy host over a slow ack forced a full terminal reconnect,
     /// which reset the budget blocklist and re-armed the retry storm.
-    pub(crate) fn send_control_request_with_policy(
+    pub fn send_control_request_with_policy(
         &self,
         request_kind: MessageKind,
         response_kind: MessageKind,

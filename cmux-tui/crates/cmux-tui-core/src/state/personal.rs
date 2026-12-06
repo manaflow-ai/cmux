@@ -18,16 +18,16 @@ use crate::workspace_registry::{PersonalWorkspaceUpdate, ProfileInput, ProfileUp
 
 /// Advertises `icon` on `workspace_group.update`, `WorkspaceGroupSnapshot`
 /// and `list-personal` groups.
-pub(crate) const WORKSPACE_GROUP_ICON_CAPABILITY: &str = "workspace-group-icon-v1";
+pub const WORKSPACE_GROUP_ICON_CAPABILITY: &str = "workspace-group-icon-v1";
 
 /// Advertises `pinned` on `workspace_group.update`, `WorkspaceGroupSnapshot`
 /// and `list-personal` groups.
-pub(crate) const WORKSPACE_GROUP_PIN_CAPABILITY: &str = "workspace-group-pin-v1";
+pub const WORKSPACE_GROUP_PIN_CAPABILITY: &str = "workspace-group-pin-v1";
 
 /// One personal state mutation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "change", rename_all = "snake_case")]
-pub(crate) enum PersonalChange {
+pub enum PersonalChange {
     GroupCreate {
         name: String,
         color: Option<String>,
@@ -126,7 +126,7 @@ fn typed(error: anyhow::Error, scope: &str, id: &str) -> anyhow::Error {
     }
 }
 
-pub(crate) fn all_groups(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Value>> {
+pub fn all_groups(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Value>> {
     Ok(personal::workspace_group_snapshots(transaction, None)?
         .into_iter()
         .map(|group| {
@@ -136,7 +136,7 @@ pub(crate) fn all_groups(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Va
         .collect())
 }
 
-pub(crate) fn all_rooms(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Value>> {
+pub fn all_rooms(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Value>> {
     Ok(personal::room_snapshots(transaction)?
         .into_iter()
         .map(|room| {
@@ -147,7 +147,7 @@ pub(crate) fn all_rooms(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Val
 }
 
 /// A placement snapshot as its `workspace_placement` change.
-pub(crate) fn placement_change(placement: Value) -> Value {
+pub fn placement_change(placement: Value) -> Value {
     let id = personal::placement_id(
         placement["workspace"]["session_id"].as_str().unwrap_or_default(),
         placement["workspace"]["workspace_ref"].as_str().unwrap_or_default(),
@@ -156,7 +156,7 @@ pub(crate) fn placement_change(placement: Value) -> Value {
 }
 
 /// The ordinal of a personal row in the personal order.
-pub(crate) fn row_index(
+pub fn row_index(
     transaction: &Transaction<'_>,
     session: &str,
     key: &str,
@@ -173,7 +173,7 @@ fn below_home(transaction: &Transaction<'_>) -> anyhow::Result<usize> {
     Ok(row_index(transaction, &local, &home)?.map_or(0, |index| index + 1))
 }
 
-pub(crate) fn all_placements(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Value>> {
+pub fn all_placements(transaction: &Transaction<'_>) -> anyhow::Result<Vec<Value>> {
     Ok(personal::placement_snapshots(transaction)?
         .into_iter()
         .map(|placement| {
@@ -197,7 +197,7 @@ fn refs(transaction: &Transaction<'_>, pairs: &[(String, String)]) -> anyhow::Re
 }
 
 impl Mux {
-    pub(crate) fn state_personal(
+    pub fn state_personal(
         &self,
         mutation: &WorkspaceMutation,
         operation: &'static str,
@@ -523,7 +523,7 @@ fn apply_personal_change(
 }
 
 impl Mux {
-    pub(crate) fn personal_state_read<T>(
+    pub fn personal_state_read<T>(
         &self,
         read: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T>,
     ) -> Result<T, ResourceError> {

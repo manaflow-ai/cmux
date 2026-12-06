@@ -9,13 +9,13 @@ impl Surface {
     }
 
     /// How this incarnation ended, with its provenance.
-    pub(crate) fn terminal_end(&self) -> Option<TerminalEnd> {
+    pub fn terminal_end(&self) -> Option<TerminalEnd> {
         self.as_pty().and_then(|pty| pty.exit.lock().unwrap().clone())
     }
 
     /// Record a process end on a test runtime, as a host's Exit frame does.
-    #[cfg(test)]
-    pub(crate) fn record_process_end_for_test(&self, exit: TerminalExit) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn record_process_end_for_test(&self, exit: TerminalExit) {
         if let Some(pty) = self.as_pty() {
             *pty.exit.lock().unwrap() = Some(TerminalEnd::ProcessEnded(exit));
         }
@@ -25,7 +25,7 @@ impl Surface {
     /// (`Some`) rather than report a local runtime (`None`). It only reads
     /// the runtime kind; it never waits for the host.
     #[cfg(any(unix, windows))]
-    pub(crate) fn has_host_termination(&self) -> bool {
+    pub fn has_host_termination(&self) -> bool {
         let Some(pty) = self.as_pty() else { return false };
         if pty.host_identity.is_none() || pty.host_exit_record_path.is_none() {
             return false;
@@ -39,7 +39,7 @@ impl Surface {
     /// [`Self::wait_for_host_exit`], whose durable exit receipt is the
     /// authoritative completion.
     #[cfg(any(unix, windows))]
-    pub(crate) fn begin_host_termination(&self) -> anyhow::Result<Option<HostTermination>> {
+    pub fn begin_host_termination(&self) -> anyhow::Result<Option<HostTermination>> {
         let Some(pty) = self.as_pty() else { return Ok(None) };
         let Some(identity) = pty.host_identity.clone() else { return Ok(None) };
         let Some(path) = pty.host_exit_record_path.clone() else { return Ok(None) };
@@ -63,7 +63,7 @@ impl Surface {
     /// Wait for the ordered host stream to publish the durable exit receipt
     /// after [`Self::begin_host_termination`].
     #[cfg(any(unix, windows))]
-    pub(crate) fn wait_for_host_exit(
+    pub fn wait_for_host_exit(
         &self,
         termination: HostTermination,
         deadline: Instant,
@@ -94,7 +94,7 @@ impl Surface {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn terminal_host_exit_sidecar(
+    pub fn terminal_host_exit_sidecar(
         &self,
     ) -> Option<(PathBuf, crate::terminal_host_runtime::TerminalHostExitRecord)> {
         let pty = self.as_pty()?;

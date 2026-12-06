@@ -36,13 +36,13 @@ struct OrderKey {
 
 /// The last order built, and what it was built from.
 #[derive(Debug, Default)]
-pub(crate) struct HomeOrderCache {
+pub struct HomeOrderCache {
     kept: Option<(OrderKey, Arc<HomeOrder>)>,
 }
 
 /// One window read.
 #[derive(Debug)]
-pub(crate) struct HomeWindowRead {
+pub struct HomeWindowRead {
     /// The window's rows, each with its index in the whole list.
     pub rows: Vec<(usize, HomeRow)>,
     /// The whole list's order.
@@ -56,7 +56,7 @@ impl ConversationStore {
     /// The window of `input.me`'s Home list (local conversations in `scope`).
     /// `input.states` is not read: the caller's pins and marks are read from
     /// the store (all of them only when the order is built).
-    pub(crate) fn home_window(
+    pub fn home_window(
         &mut self,
         input: &mut HomeInboxInput<'_>,
         window: &HomeWindow,

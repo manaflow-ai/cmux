@@ -25,13 +25,13 @@ thread_local! {
 /// [`MuxEventBroadcaster::publish_deferred_session_paths`] after the change
 /// commits; drop them when it does not.
 #[must_use]
-pub(crate) struct DeferredSessionPaths(Vec<SessionPathUpdate>);
+pub struct DeferredSessionPaths(Vec<SessionPathUpdate>);
 
 /// Run `f` and hold back every surface session path update it makes on this
 /// thread. A resource mutation prepares and stages its state change before
 /// the durable commit; subscribers must see the new path only after that
 /// commit succeeds.
-pub(crate) fn defer_session_paths<R>(f: impl FnOnce() -> R) -> (R, DeferredSessionPaths) {
+pub fn defer_session_paths<R>(f: impl FnOnce() -> R) -> (R, DeferredSessionPaths) {
     struct Restore(Option<Option<Vec<SessionPathUpdate>>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -130,26 +130,26 @@ impl MuxEventBroadcaster {
         self.subscribe_with_filter(MuxEventFilter::ConfigReload)
     }
 
-    pub(crate) fn subscribe_terminal_topology(&self) -> MuxEventReceiver {
+    pub fn subscribe_terminal_topology(&self) -> MuxEventReceiver {
         self.subscribe_with_filter(MuxEventFilter::TerminalTopology)
     }
 
-    pub(crate) fn subscribe_launch_snapshot(&self) -> MuxEventReceiver {
+    pub fn subscribe_launch_snapshot(&self) -> MuxEventReceiver {
         self.subscribe_with_filter(MuxEventFilter::LaunchSnapshot)
     }
 
-    pub(crate) fn subscribe_conversations(&self) -> MuxEventReceiver {
+    pub fn subscribe_conversations(&self) -> MuxEventReceiver {
         self.subscribe_with_filter(MuxEventFilter::Conversations)
     }
 
     /// A receiver of the events `accepts` takes.
-    pub(crate) fn subscribe_matching(&self, accepts: fn(&MuxEvent) -> bool) -> MuxEventReceiver {
+    pub fn subscribe_matching(&self, accepts: fn(&MuxEvent) -> bool) -> MuxEventReceiver {
         self.subscribe_with_filter(MuxEventFilter::Matching(accepts))
     }
 
     /// A receiver of the events `accepts` takes, where the predicate holds
     /// state (`subscribe_matching` takes only a plain function).
-    pub(crate) fn subscribe_where(
+    pub fn subscribe_where(
         &self,
         accepts: impl Fn(&MuxEvent) -> bool + Send + 'static,
     ) -> MuxEventReceiver {
@@ -175,7 +175,7 @@ impl MuxEventBroadcaster {
         }))
     }
 
-    pub(crate) fn update_surface_session_path(
+    pub fn update_surface_session_path(
         &self,
         surface: SurfaceId,
         workspace: WorkspaceId,
@@ -207,7 +207,7 @@ impl MuxEventBroadcaster {
 
     /// Publish session path updates held back while a committed change was
     /// staged.
-    pub(crate) fn publish_deferred_session_paths(&self, deferred: DeferredSessionPaths) {
+    pub fn publish_deferred_session_paths(&self, deferred: DeferredSessionPaths) {
         for (surface, workspace, screen, pane) in deferred.0 {
             self.update_surface_session_path(surface, workspace, screen, pane);
         }
@@ -536,12 +536,12 @@ impl MuxEventReceiver {
 
     /// Wake this receiver alone with a `TreeChanged` token. Owner-internal
     /// consumers use it for state changes that no broadcast event carries.
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         self.mailbox.push(MuxEvent::TreeChanged);
     }
 
     /// A waker that calls ``wake`` while this receiver lives (it holds no strong reference).
-    pub(crate) fn waker(&self) -> impl Fn() + Send + Sync + 'static {
+    pub fn waker(&self) -> impl Fn() + Send + Sync + 'static {
         let mailbox = Arc::downgrade(&self.mailbox);
         move || {
             if let Some(mailbox) = mailbox.upgrade() {
@@ -568,7 +568,7 @@ impl MuxEventReceiver {
     }
 
     /// Wakes a blocked `recv_until_interrupted` when `interrupt` fires.
-    pub(crate) fn wake_on(&self, interrupt: &crate::stream_interrupt::StreamInterrupt) {
+    pub fn wake_on(&self, interrupt: &crate::stream_interrupt::StreamInterrupt) {
         let mailbox = Arc::downgrade(&self.mailbox);
         interrupt.on_fire(move || {
             if let Some(mailbox) = mailbox.upgrade() {
@@ -580,7 +580,7 @@ impl MuxEventReceiver {
 
     /// Blocks for an event. Returns `Timeout` once `interrupt` has fired
     /// and nothing is queued.
-    pub(crate) fn recv_until_interrupted(
+    pub fn recv_until_interrupted(
         &self,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
     ) -> Result<MuxEvent, RecvTimeoutError> {
@@ -589,7 +589,7 @@ impl MuxEventReceiver {
 
     /// [`Self::recv_until_interrupted`] that also returns `Timeout` at
     /// `deadline`.
-    pub(crate) fn recv_until_interrupted_or(
+    pub fn recv_until_interrupted_or(
         &self,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
         deadline: Option<Instant>,

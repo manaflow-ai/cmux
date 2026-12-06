@@ -481,7 +481,7 @@ fn extra_counts(extras: &[Extra]) -> (usize, usize) {
 /// from the tag), with none of the caller's cmux or acpmux variables: a command typed in another
 /// cmux's terminal never reaches that cmux or names its workspace. The JSON answer.
 fn app_cli(target: &Target, args: &[&str]) -> Result<Value, String> {
-    let socket = cmux_tui_core::server::try_default_socket_path(&target.app_session)
+    let socket = cmux_tui_core_server::try_default_socket_path(&target.app_session)
         .map_err(|e| format!("the {} app's daemon socket: {e:#}", target.tag))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = cmux_process::Command::new(exe);
@@ -815,7 +815,7 @@ fn status(target: &Target) -> Result<Value, String> {
 async fn clear(target: &Target) -> Result<Value, String> {
     let mut state = load_state(target);
     let client = connect(target).await?;
-    let socket = cmux_tui_core::server::try_default_socket_path(&target.app_session)
+    let socket = cmux_tui_core_server::try_default_socket_path(&target.app_session)
         .map_err(|e| format!("the {} app's daemon socket: {e:#}", target.tag))?;
     let global = GlobalArgs { socket: Some(socket), ..GlobalArgs::default() };
     let (mut closed, mut ended) = (0, 0);

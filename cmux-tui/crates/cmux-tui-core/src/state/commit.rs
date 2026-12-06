@@ -13,20 +13,20 @@ use crate::state::store::{StateChanges, StateCommit};
 
 /// What a committed state mutation must refresh besides the event feed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct StateEffects {
+pub struct StateEffects {
     /// Reload the presentation cache (workspace identity, pins, tab groups,
     /// saved groups) that the raw tree serializer reads.
-    pub(crate) presentation: bool,
+    pub presentation: bool,
     /// Emit `tree-changed` for raw frontends.
-    pub(crate) tree: bool,
+    pub tree: bool,
 }
 
 impl StateEffects {
-    pub(crate) const PRESENTATION: Self = Self { presentation: true, tree: true };
-    pub(crate) const EVENTS_ONLY: Self = Self { presentation: false, tree: false };
+    pub const PRESENTATION: Self = Self { presentation: true, tree: true };
+    pub const EVENTS_ONLY: Self = Self { presentation: false, tree: false };
     /// A presentation field the raw tree does not carry (a workspace's
     /// description or task status): the cache reloads, no `tree-changed`.
-    pub(crate) const NOTES: Self = Self { presentation: true, tree: false };
+    pub const NOTES: Self = Self { presentation: true, tree: false };
 }
 
 impl Mux {
@@ -34,7 +34,7 @@ impl Mux {
     /// (it receives the locked state), so an idempotent replay returns its
     /// stored result before any selector is resolved.
     #[track_caller]
-    pub(crate) fn commit_state(
+    pub fn commit_state(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -67,7 +67,7 @@ impl Mux {
     /// reading the whole presentation again; `tree` emits `tree-changed`.
     #[allow(clippy::too_many_arguments)]
     #[track_caller]
-    pub(crate) fn commit_state_refreshing(
+    pub fn commit_state_refreshing(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -132,7 +132,7 @@ impl Mux {
     }
 
     /// Resolve public selectors against a state the caller already locked.
-    pub(crate) fn resolve_in_state(
+    pub fn resolve_in_state(
         &self,
         state: &State,
         target: crate::ResourceTarget,
@@ -155,7 +155,7 @@ impl Mux {
     /// [`Self::commit_state`]'s replay or refusal before anything is
     /// applied (`WorkspaceRegistry::state_mutation_replay`).
     #[track_caller]
-    pub(crate) fn state_commit_replay(
+    pub fn state_commit_replay(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -172,7 +172,7 @@ impl Mux {
 
     /// Write registry metadata under its lock ([`WorkspaceRegistry::write_meta`]).
     #[track_caller]
-    pub(crate) fn write_registry_meta<T>(
+    pub fn write_registry_meta<T>(
         &self,
         write: impl FnOnce(&Transaction<'_>) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -181,7 +181,7 @@ impl Mux {
 
     /// Read the registry under its lock.
     #[track_caller]
-    pub(crate) fn read_registry_state<T>(
+    pub fn read_registry_state<T>(
         &self,
         read: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -191,7 +191,7 @@ impl Mux {
     /// Run one icon asset operation on the workspace registry. A poisoned
     /// lock is a refused request, not a panic.
     #[track_caller]
-    pub(crate) fn with_icon_registry<T>(
+    pub fn with_icon_registry<T>(
         &self,
         operation: impl FnOnce(&mut crate::workspace_registry::WorkspaceRegistry) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -205,7 +205,7 @@ impl Mux {
 
 /// A typed `resource.not_found` for a state resource, carried through
 /// `anyhow` so the router keeps its code.
-pub(crate) fn state_not_found(scope: &str, id: &str) -> anyhow::Error {
+pub fn state_not_found(scope: &str, id: &str) -> anyhow::Error {
     anyhow::Error::new(ResourceError::new(
         "resource.not_found",
         format!("no {scope} {id:?}"),
@@ -215,7 +215,7 @@ pub(crate) fn state_not_found(scope: &str, id: &str) -> anyhow::Error {
 }
 
 /// The workspace key and public id of a live workspace slot.
-pub(crate) fn workspace_identity(
+pub fn workspace_identity(
     state: &State,
     workspace: Option<WorkspaceId>,
 ) -> anyhow::Result<(String, WorkspacePublicId)> {

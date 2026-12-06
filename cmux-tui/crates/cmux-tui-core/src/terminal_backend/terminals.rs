@@ -15,11 +15,11 @@ use super::{
 /// Measured: not timed; each terminal is a pty pair (2 fds) and a session-host terminal (parser
 /// and journal) plus up to one DEFAULT_WINDOW_BYTES (256 KiB) of waiting bytes, so 64 is at most
 /// 128 fds and 16 MiB buffered per app.
-pub(crate) const MAX_TERMINALS_PER_APP: usize = 64;
+pub const MAX_TERMINALS_PER_APP: usize = 64;
 
 /// What the host records for a terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalMeta {
+pub struct TerminalMeta {
     pub id: BackendId,
     pub target: String,
     /// The idempotency key of the user run whose token opened it: the
@@ -29,14 +29,14 @@ pub(crate) struct TerminalMeta {
 
 /// The host op `cmux.terminal.backend.open {kind, target, open_token}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalOpen {
+pub struct TerminalOpen {
     pub kind: String,
     pub target: String,
     pub open_token: OpenToken,
 }
 
 /// The backend terminals on this machine.
-pub(crate) struct TerminalRegistry {
+pub struct TerminalRegistry {
     channels: Arc<ChannelTable<TerminalMeta>>,
 }
 
@@ -48,14 +48,14 @@ impl Default for TerminalRegistry {
 
 impl TerminalRegistry {
     /// The shared channel table (the local runtime reads and writes it).
-    pub(crate) fn channels(&self) -> &Arc<ChannelTable<TerminalMeta>> {
+    pub fn channels(&self) -> &Arc<ChannelTable<TerminalMeta>> {
         &self.channels
     }
 
     /// Runs the checks of `cmux.terminal.backend.open` for `app` (token
     /// first, then openOps, kind, target and the per-app limit) and adds the
     /// terminal's channel. Answers the terminal id and window.
-    pub(crate) fn open(
+    pub fn open(
         &self,
         app: &str,
         declaration: Result<Declaration, BackendError>,
@@ -77,7 +77,7 @@ impl TerminalRegistry {
         Ok((self.channels.insert(app, meta, window, true), window))
     }
 
-    pub(crate) fn receive_from_app(
+    pub fn receive_from_app(
         &self,
         app: &str,
         frame: Frame,
@@ -86,17 +86,17 @@ impl TerminalRegistry {
     }
 
     /// The host closes a terminal (its session ended or was killed).
-    pub(crate) fn close(&self, terminal: &str) -> Result<ChannelEnd, BackendError> {
+    pub fn close(&self, terminal: &str) -> Result<ChannelEnd, BackendError> {
         self.channels.close(terminal, End::Lost(Lost::new("closed", true)))
     }
 
     /// Ends every terminal of `app`.
-    pub(crate) fn end_app(&self, app: &str, lost: &Lost) -> Vec<ChannelEnd> {
+    pub fn end_app(&self, app: &str, lost: &Lost) -> Vec<ChannelEnd> {
         self.channels.end_app(app, lost)
     }
 
     /// The app and record of an open terminal.
-    pub(crate) fn get(&self, terminal: &str) -> Option<(String, TerminalMeta)> {
+    pub fn get(&self, terminal: &str) -> Option<(String, TerminalMeta)> {
         self.channels.get(terminal)
     }
 }
@@ -105,7 +105,7 @@ impl TerminalRegistry {
 /// transport for `connection` handles of kind `ssh` (it dials, checks the
 /// pinned host key, authenticates with the user's credential and opens a
 /// PTY channel). Not built yet: [`NoSshTransport`] answers for production.
-pub(crate) trait SshTransport: Send {
+pub trait SshTransport: Send {
     fn open(
         &mut self,
         app: &str,
@@ -117,7 +117,7 @@ pub(crate) trait SshTransport: Send {
 /// The params of `cmux.terminal.channel.open {terminal, connection, pty, command?}`
 /// after the terminal check.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChannelRequest {
+pub struct ChannelRequest {
     pub connection: String,
     pub pty: super::PtyRequest,
     pub command: Option<Vec<String>>,
@@ -125,7 +125,7 @@ pub(crate) struct ChannelRequest {
 
 /// Production until the transport is decided (plan 3.3, "Host-owned SSH
 /// transport").
-pub(crate) struct NoSshTransport;
+pub struct NoSshTransport;
 
 impl SshTransport for NoSshTransport {
     fn open(

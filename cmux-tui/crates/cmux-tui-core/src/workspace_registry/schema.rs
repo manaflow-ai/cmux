@@ -53,7 +53,7 @@ fn registry_live_bytes(connection: &Connection) -> anyhow::Result<u64> {
 
 /// What [`migrate_journal_auto_vacuum`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutoVacuumMigration {
+pub enum AutoVacuumMigration {
     /// Already incremental (now marked), or marked before.
     NotNeeded,
     /// Converted with one full VACUUM.
@@ -278,7 +278,7 @@ fn skipped_by_open_check(table: &str) -> bool {
 }
 
 /// One `PRAGMA foreign_key_check` row: `(table, rowid, parent, foreign key index)`.
-pub(crate) type ForeignKeyViolation = (String, i64, Option<String>, i64);
+pub type ForeignKeyViolation = (String, i64, Option<String>, i64);
 
 #[cfg(test)]
 thread_local! {
@@ -287,7 +287,7 @@ thread_local! {
 
 /// Calls of [`first_state_foreign_key_violation`] on this thread (test hook).
 #[cfg(test)]
-pub(crate) fn state_foreign_key_checks_on_this_thread() -> usize {
+pub fn state_foreign_key_checks_on_this_thread() -> usize {
     STATE_FOREIGN_KEY_CHECKS.with(Cell::get)
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn state_foreign_key_checks_on_this_thread() -> usize {
 /// them once, after the migrations, when foreign keys are on again; an
 /// unscoped `PRAGMA foreign_key_check` also walked every receipt ledger
 /// (about 4 s cold on a 41 GB registry) while the daemon's socket waited.
-pub(crate) fn first_state_foreign_key_violation(
+pub fn first_state_foreign_key_violation(
     connection: &Connection,
 ) -> anyhow::Result<Option<ForeignKeyViolation>> {
     #[cfg(test)]

@@ -99,7 +99,7 @@ pub const INCOGNITO_ENV: &str = "CMUX_TUI_INCOGNITO";
 /// scripts turn it off again after startup files that set `HISTFILE`
 /// (macOS `/etc/zshrc` does). Appended last, so it wins over an inherited
 /// or caller value.
-pub(crate) fn keep_no_history(env: &mut Vec<(String, String)>) {
+pub fn keep_no_history(env: &mut Vec<(String, String)>) {
     env.retain(|(key, _)| key != "HISTFILE" && key != "fish_private_mode" && key != INCOGNITO_ENV);
     env.push(("HISTFILE".into(), "/dev/null".into()));
     env.push(("fish_private_mode".into(), "1".into()));

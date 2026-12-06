@@ -61,7 +61,7 @@ impl Surface {
     /// Record why this terminal could not get a host that outlives the
     /// daemon and its starter. Call it before the surface is published; a
     /// later call keeps the first reason.
-    pub(crate) fn mark_terminal_host_fallback(&self, reason: TerminalHostFallback) {
+    pub fn mark_terminal_host_fallback(&self, reason: TerminalHostFallback) {
         if let Some(pty) = self.as_pty() {
             let _ = pty.host_fallback.set(reason);
         }

@@ -21,7 +21,7 @@ use super::presentation_store::{
 };
 use super::{JournalSubject, WorkspaceRegistry, new_uuid_v4};
 
-pub(crate) fn create_screen_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_screen_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     // A registry written by the state-resources daemon before the two
     // screen storages were merged keeps screen rows in `screen_state` and
     // groups keyed by the public workspace id. Move them here once.
@@ -226,7 +226,7 @@ fn validate_screen_group(group: &ScreenGroupRecord) -> anyhow::Result<()> {
 
 /// Replace every screen presentation, group, and membership row in the
 /// caller's transaction.
-pub(crate) fn write_screen_state(
+pub fn write_screen_state(
     transaction: &Transaction<'_>,
     state: &ScreenPresentationState,
 ) -> anyhow::Result<()> {
@@ -305,7 +305,7 @@ fn require_new_screen_icons(
 }
 
 /// Every distinct icon the `icon` column of `tables` holds.
-pub(crate) fn stored_icons(
+pub fn stored_icons(
     connection: &Connection,
     tables: &[&str],
 ) -> anyhow::Result<HashSet<String>> {
@@ -320,7 +320,7 @@ pub(crate) fn stored_icons(
     Ok(stored)
 }
 
-pub(crate) fn read_screen_state(
+pub fn read_screen_state(
     connection: &Connection,
 ) -> anyhow::Result<ScreenPresentationState> {
     let mut state = ScreenPresentationState::default();
@@ -387,7 +387,7 @@ pub(crate) fn read_screen_state(
     Ok(state)
 }
 
-pub(crate) fn read_saved_screen_groups(
+pub fn read_saved_screen_groups(
     connection: &Connection,
 ) -> anyhow::Result<Vec<SavedScreenGroupRecord>> {
     let mut statement = connection.prepare(
@@ -425,7 +425,7 @@ pub(crate) fn read_saved_screen_groups(
 impl WorkspaceRegistry {
     /// Public ids of a workspace's live screens in stored order (tests).
     #[cfg(test)]
-    pub(crate) fn live_screen_order(
+    pub fn live_screen_order(
         &self,
         workspace_public_id: &str,
     ) -> anyhow::Result<Vec<String>> {

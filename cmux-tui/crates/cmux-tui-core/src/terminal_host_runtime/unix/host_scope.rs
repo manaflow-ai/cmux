@@ -28,29 +28,29 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The opt-in environment switch and its only accepted value.
-pub(crate) const HOST_SCOPES_ENV: &str = "CMUX_TUI_HOST_SCOPES";
+pub const HOST_SCOPES_ENV: &str = "CMUX_TUI_HOST_SCOPES";
 const HOST_SCOPES_SYSTEMD: &str = "systemd";
 /// The slice every host scope joins.
 /// Dash-free: systemd reads dashes in a slice name as nesting.
-pub(crate) const HOST_SLICE: &str = "cmuxhosts.slice";
+pub const HOST_SLICE: &str = "cmuxhosts.slice";
 /// How long `place_host` waits for the move to show in the host's cgroup.
 const PLACEMENT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 static REPORTED_FAILURE: AtomicBool = AtomicBool::new(false);
 
 /// Whether this daemon moves hosts into their own scopes.
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var(HOST_SCOPES_ENV).is_ok_and(|value| value == HOST_SCOPES_SYSTEMD)
         && std::path::Path::new("/run/systemd/system").is_dir()
 }
 
 /// The scope unit name of the host with `pid`.
-pub(crate) fn scope_unit(pid: u32) -> String {
+pub fn scope_unit(pid: u32) -> String {
     format!("cmux-terminal-host-{pid}.scope")
 }
 
 /// The `busctl` arguments that create the scope for `pid`.
-pub(crate) fn busctl_args(pid: u32) -> Vec<String> {
+pub fn busctl_args(pid: u32) -> Vec<String> {
     [
         "--system",
         "--quiet",
@@ -83,7 +83,7 @@ fn parent_pid(pid: u32) -> Option<u32> {
 /// cannot be reused); it is checked again against `/proc` before the call.
 /// The argv is fixed (no shell). Best effort: a failure leaves the host in
 /// the daemon's unit and never fails the terminal.
-pub(crate) fn place_host(pid: u32) {
+pub fn place_host(pid: u32) {
     if !enabled() {
         return;
     }

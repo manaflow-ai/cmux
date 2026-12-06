@@ -18,7 +18,7 @@ pub(super) const CAPABILITIES: [&str; 5] = [
     "agent-session-tabs-v1",
     "page-tabs-v1",
     "closed-conversation-tabs-v1",
-    cmux_tui_core::server::SESSION_LIVE_CURSOR_CAPABILITY,
+    cmux_tui_core_server::SESSION_LIVE_CURSOR_CAPABILITY,
 ];
 
 pub(super) fn negotiate(

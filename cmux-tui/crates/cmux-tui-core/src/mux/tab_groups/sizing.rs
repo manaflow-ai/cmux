@@ -94,7 +94,7 @@ impl Mux {
         closed.context("tab group close committed no result")
     }
 
-    pub(crate) fn tab_group_close_from_fields(
+    pub fn tab_group_close_from_fields(
         self: &Arc<Self>,
         request: StripRequest,
         fields: &Map<String, Value>,
@@ -107,7 +107,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn tab_group_close_with_sizing(
+    pub fn tab_group_close_with_sizing(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,

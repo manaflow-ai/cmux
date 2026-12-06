@@ -4,7 +4,7 @@ use super::*;
 
 /// Pinned screens first, then every group gathered at its first member. The
 /// active screen stays active.
-pub(crate) fn normalize_screen_order(workspace: &mut Workspace, screens: &ScreenPresentationState) {
+pub fn normalize_screen_order(workspace: &mut Workspace, screens: &ScreenPresentationState) {
     let active = workspace.screens.get(workspace.active_screen).map(|screen| screen.id);
     let group_of = |screen: &Screen| screens.members.get(screen.public_id.as_str()).cloned();
     let old = std::mem::take(&mut workspace.screens);

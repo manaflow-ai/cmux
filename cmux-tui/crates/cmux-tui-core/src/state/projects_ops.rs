@@ -17,7 +17,7 @@ use crate::state::store::{StateChanges, StateCommit, state_delete, state_upsert}
 
 /// The most paths one `project.observe` batch may carry: a source with
 /// `complete` sends everything it knows in one batch.
-pub(crate) const MAX_OBSERVATIONS: usize = 10_000;
+pub const MAX_OBSERVATIONS: usize = 10_000;
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
@@ -63,7 +63,7 @@ fn rejected(reject: ProjectReject) -> anyhow::Error {
 /// This machine's editor sources, under `HOME` (and the XDG folders on
 /// Linux). `CMUX_PROJECT_SOURCES=off` turns them off for a daemon that must
 /// not read them.
-pub(crate) fn editor_scans() -> Vec<SourceScan> {
+pub fn editor_scans() -> Vec<SourceScan> {
     if !project_sources::enabled() {
         return Vec::new();
     }
@@ -120,7 +120,7 @@ impl Mux {
     /// `project.observe`: `source` reports paths (acpmux's chat index, an
     /// editor adapter). Paths are normalized lexically, never read from disk;
     /// refused ones are skipped.
-    pub(crate) fn state_project_observe(
+    pub fn state_project_observe(
         &self,
         mutation: &WorkspaceMutation,
         source: &str,
@@ -143,7 +143,7 @@ impl Mux {
     /// `project.add`: the user adds a folder they picked (source `user`). It
     /// must be absolute and exist; its symlinks are resolved (the user chose
     /// this folder, so reading it is the user's act).
-    pub(crate) fn state_project_add(
+    pub fn state_project_add(
         &self,
         mutation: &WorkspaceMutation,
         path: &str,
@@ -163,7 +163,7 @@ impl Mux {
     }
 
     /// `project.update`: the user's rename, pin, hide or order.
-    pub(crate) fn state_project_update(
+    pub fn state_project_update(
         &self,
         mutation: &WorkspaceMutation,
         path: &str,
@@ -179,7 +179,7 @@ impl Mux {
     }
 
     /// `project.remove`: hidden if a source still reports it, else deleted.
-    pub(crate) fn state_project_remove(
+    pub fn state_project_remove(
         &self,
         mutation: &WorkspaceMutation,
         path: &str,
@@ -194,7 +194,7 @@ impl Mux {
     /// `project.source.update`: the user turns a source on or off. Turning
     /// an editor or app source on reads it again at once, and so does a
     /// chat-index source (`mux/project_chats.rs`).
-    pub(crate) fn state_project_source_update(
+    pub fn state_project_source_update(
         &self,
         mutation: &WorkspaceMutation,
         source: &str,
@@ -233,7 +233,7 @@ impl Mux {
 
     /// The daemon's own import of `scans` (startup, a source file changed):
     /// each list is complete, under the same rules as `project.observe`.
-    pub(crate) fn state_project_import(&self, scans: &[SourceScan]) -> anyhow::Result<StateCommit> {
+    pub fn state_project_import(&self, scans: &[SourceScan]) -> anyhow::Result<StateCommit> {
         let lists: Vec<(&str, &[Observation])> =
             scans.iter().map(|scan| (scan.source, scan.entries.as_slice())).collect();
         self.state_project_import_lists(&lists)
@@ -242,7 +242,7 @@ impl Mux {
     /// The daemon's own import of complete `(source, entries)` lists: the
     /// editor scans above and each chat-index harness that acpmux groups
     /// (`mux/project_chats.rs`).
-    pub(crate) fn state_project_import_lists(
+    pub fn state_project_import_lists(
         &self,
         lists: &[(&str, &[Observation])],
     ) -> anyhow::Result<StateCommit> {
@@ -270,7 +270,7 @@ impl Mux {
     /// checked with its privacy rules (rule 4), and a fresh read of the editor
     /// sources (section 3), each one's list `complete`. The store never checks
     /// whether a project folder exists itself.
-    pub(crate) fn state_project_sync(
+    pub fn state_project_sync(
         &self,
         mutation: &WorkspaceMutation,
         existing: &[String],

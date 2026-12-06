@@ -162,7 +162,7 @@ pub(super) fn answer_locked(inner: &Inner) -> Value {
 }
 
 /// Whether the `safe_mode.bisect` args name a step that runs extensions.
-pub(crate) fn bisect_step_runs_extensions(args: &Value) -> bool {
+pub fn bisect_step_runs_extensions(args: &Value) -> bool {
     matches!(args.get("step").and_then(Value::as_str), Some("start" | "good" | "bad"))
 }
 

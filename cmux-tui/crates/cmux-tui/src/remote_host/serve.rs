@@ -440,7 +440,7 @@ impl Host {
     fn resolve_socket(&self, config: &Config) -> anyhow::Result<PathBuf> {
         let session = config.session.clone().unwrap_or_else(|| "main".to_owned());
         if !config.spawn {
-            return cmux_tui_core::server::try_default_socket_path(&session);
+            return cmux_tui_core_server::try_default_socket_path(&session);
         }
         ensure_session(&self.exe, &session)
     }

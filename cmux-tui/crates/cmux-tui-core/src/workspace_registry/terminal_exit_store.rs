@@ -100,7 +100,7 @@ pub(super) fn migrate_legacy_terminal_exit_receipts(
 
 /// The topology an exit commits with its receipt: the detach patch, its
 /// public changes, and the workspace the detach emptied.
-pub(crate) type ExitTopology<'a> =
+pub type ExitTopology<'a> =
     (&'a ResourcePatch, &'a Value, Option<&'a ResourceWorkspaceClose>);
 
 impl WorkspaceRegistry {
@@ -110,7 +110,7 @@ impl WorkspaceRegistry {
     /// transaction. Re-observing the same incarnation is a no-op, so live
     /// delivery, sidecar recovery, and restart reconciliation produce exactly
     /// one durable session event.
-    pub(crate) fn commit_terminal_exit(
+    pub fn commit_terminal_exit(
         &mut self,
         terminal_id: &str,
         incarnation: Option<&str>,
@@ -134,7 +134,7 @@ impl WorkspaceRegistry {
     /// read the host loss from the receipt itself, whatever shutdown window
     /// they know. The receipt keeps the shape older daemons read. Replays
     /// (returns `true` last) when the stored receipt is not `recorded`.
-    pub(crate) fn settle_terminal_exit(
+    pub fn settle_terminal_exit(
         &mut self,
         terminal_id: &str,
         recorded: &TerminalExit,
@@ -388,7 +388,7 @@ impl WorkspaceRegistry {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_terminal_exit_failure(&self, enabled: bool) -> anyhow::Result<()> {
+    pub fn set_terminal_exit_failure(&self, enabled: bool) -> anyhow::Result<()> {
         if enabled {
             self.connection.get().execute_batch(
                 "CREATE TEMP TRIGGER cmux_test_fail_terminal_exit

@@ -18,11 +18,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bytes kept per terminal.
-pub(crate) const RESUME_RING_BYTES: usize = 4 * 1024 * 1024;
+pub const RESUME_RING_BYTES: usize = 4 * 1024 * 1024;
 
 /// Where a stream stands: terminal nonce, epoch and the offset after its last byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StreamStamp {
+pub struct StreamStamp {
     pub nonce: u64,
     pub epoch: u64,
     pub offset: u64,
@@ -30,12 +30,12 @@ pub(crate) struct StreamStamp {
 
 impl StreamStamp {
     /// The opaque `generation` string of the wire.
-    pub(crate) fn generation(&self) -> String {
+    pub fn generation(&self) -> String {
         format!("{:x}.{}", self.nonce, self.epoch)
     }
 
     /// The nonce and epoch of a `generation` string.
-    pub(crate) fn parse_generation(text: &str) -> Option<(u64, u64)> {
+    pub fn parse_generation(text: &str) -> Option<(u64, u64)> {
         let (nonce, epoch) = text.split_once('.')?;
         Some((u64::from_str_radix(nonce, 16).ok()?, epoch.parse().ok()?))
     }
@@ -48,7 +48,7 @@ struct RingInner {
     epoch: u64,
 }
 
-pub(crate) struct ResumeRing {
+pub struct ResumeRing {
     nonce: u64,
     budget: usize,
     inner: Mutex<RingInner>,
@@ -75,7 +75,7 @@ impl Default for ResumeRing {
 }
 
 impl ResumeRing {
-    pub(crate) fn with_budget(budget: usize) -> Self {
+    pub fn with_budget(budget: usize) -> Self {
         Self {
             nonce: fresh_nonce(),
             budget,
@@ -83,7 +83,7 @@ impl ResumeRing {
         }
     }
 
-    pub(crate) fn append(&self, output: &[u8]) {
+    pub fn append(&self, output: &[u8]) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.end += output.len() as u64;
         let tail = output.get(output.len().saturating_sub(self.budget)..).unwrap_or_default();
@@ -100,17 +100,17 @@ impl ResumeRing {
     /// then grows the daemon with every tab a day's shows relaunched and the
     /// freeing tier parked again (docs/findings 2026-11-24-parked-tui-heap-windows).
     /// The stamp (nonce, epoch, end) stays.
-    pub(crate) fn release(&self) {
+    pub fn release(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.bytes = VecDeque::new();
     }
 
     /// A change a viewer holding the old epoch cannot resume across.
-    pub(crate) fn bump_epoch(&self) {
+    pub fn bump_epoch(&self) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).epoch += 1;
     }
 
-    pub(crate) fn stamp(&self) -> StreamStamp {
+    pub fn stamp(&self) -> StreamStamp {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         StreamStamp { nonce: self.nonce, epoch: inner.epoch, offset: inner.end }
     }
@@ -118,7 +118,7 @@ impl ResumeRing {
     /// The bytes after `offset` when the viewer's `(nonce, epoch)` is current
     /// and `offset` is still in the ring; with the stamp they bring it to.
     #[cfg(test)]
-    pub(crate) fn missing_after(
+    pub fn missing_after(
         &self,
         held: (u64, u64),
         offset: u64,
@@ -128,7 +128,7 @@ impl ResumeRing {
 
     /// [`Self::missing_after`], and `None` when more than `max_bytes` are
     /// missing (counted before any byte is copied).
-    pub(crate) fn missing_within(
+    pub fn missing_within(
         &self,
         (nonce, epoch): (u64, u64),
         offset: u64,

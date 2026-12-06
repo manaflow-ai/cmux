@@ -24,7 +24,7 @@ use cmux_json::JsonSet as _;
 
 const NOTIFICATION_LEDGER_CAPACITY: usize = 256;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static AGENT_PROJECTION_ROWS_READ: Cell<usize> = const { Cell::new(0) };
     static AGENT_HOOK_FENCE_ROWS_READ: Cell<usize> = const { Cell::new(0) };
@@ -32,15 +32,15 @@ thread_local! {
 
 /// How many agent projection rows this thread has read from the registry (test hook): a test
 /// counts the rows a reader pays for, with no clock (AGENT RECORDS, 2026-11-10).
-#[cfg(test)]
-pub(crate) fn agent_projection_rows_read_on_this_thread() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn agent_projection_rows_read_on_this_thread() -> usize {
     AGENT_PROJECTION_ROWS_READ.with(Cell::get)
 }
 
 /// How many hook fence rows (`resource_agent_hook_state`) this thread has read from the registry
 /// (test hook): each daemon start reads all of them into memory.
-#[cfg(test)]
-pub(crate) fn agent_hook_fence_rows_read_on_this_thread() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn agent_hook_fence_rows_read_on_this_thread() -> usize {
     AGENT_HOOK_FENCE_ROWS_READ.with(Cell::get)
 }
 
@@ -82,7 +82,7 @@ pub struct RegistryAgentProjection {
 
 /// The agent value's `extra` object. `agent_session_id` is present only when
 /// a hook reported the agent's own session id.
-pub(crate) fn agent_projection_extra(agent: Option<&str>, agent_session_id: Option<&str>) -> Value {
+pub fn agent_projection_extra(agent: Option<&str>, agent_session_id: Option<&str>) -> Value {
     let mut extra = json!({"agent": agent});
     if let Some(agent_session_id) = agent_session_id {
         extra.set("agent_session_id", json!(agent_session_id));
@@ -91,7 +91,7 @@ pub(crate) fn agent_projection_extra(agent: Option<&str>, agent_session_id: Opti
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RegistryAgentHookState {
+pub struct RegistryAgentHookState {
     pub terminal_id: TerminalPublicId,
     pub agent_session_id: String,
     pub applied_sequence: u64,
@@ -102,7 +102,7 @@ pub(crate) struct RegistryAgentHookState {
 impl RegistryAgentProjection {
     /// The public `AgentSnapshot` value for this projection, including
     /// `extra.agent_session_id` when a hook reported one.
-    pub(crate) fn into_public_snapshot(self, session_id: &SessionPublicId) -> Value {
+    pub fn into_public_snapshot(self, session_id: &SessionPublicId) -> Value {
         let extra = agent_projection_extra(self.agent.as_deref(), self.agent_session_id.as_deref());
         json!({
             "id": self.id,
@@ -122,7 +122,7 @@ pub struct RegistryPublicProjections {
     /// Oldest first, matching the in-memory notification ledger.
     pub notifications: Vec<RegistryNotificationProjection>,
     pub agents: Vec<RegistryAgentProjection>,
-    pub(crate) agent_hook_states: Vec<RegistryAgentHookState>,
+    pub agent_hook_states: Vec<RegistryAgentHookState>,
     pub terminal_defaults: Option<DefaultColors>,
     pub frontend_projections: Vec<FrontendProjection>,
 }
@@ -247,9 +247,9 @@ enum StoredCursorStyle {
 
 /// Reads the durable public projections on one connection: the registry's own (under its lock) or the read-only
 /// one in a read transaction (`resource_api`'s committed snapshot rows), so one code path serves both.
-pub(crate) struct ProjectionReader<'a> {
-    pub(crate) db: &'a Connection,
-    pub(crate) session_id: &'a SessionPublicId,
+pub struct ProjectionReader<'a> {
+    pub db: &'a Connection,
+    pub session_id: &'a SessionPublicId,
 }
 
 impl ProjectionReader<'_> {
@@ -277,7 +277,7 @@ impl ProjectionReader<'_> {
 
     /// Current agent projections, optionally filtered by terminal and state, decoded from
     /// their stored results (adapter and hook session id included).
-    pub(crate) fn public_agent_projections(
+    pub fn public_agent_projections(
         &self,
         terminal: Option<&TerminalPublicId>,
         state: Option<&str>,
@@ -300,7 +300,7 @@ impl ProjectionReader<'_> {
         Ok(agents)
     }
 
-    pub(crate) fn live_terminal_public_ids(&self) -> anyhow::Result<HashSet<TerminalPublicId>> {
+    pub fn live_terminal_public_ids(&self) -> anyhow::Result<HashSet<TerminalPublicId>> {
         let db = self.db;
         let mut statement = db.prepare(
             "SELECT public_id
@@ -424,8 +424,8 @@ impl ProjectionReader<'_> {
     }
 
     /// Read marks stored for one notification, for tests that verify pruning.
-    #[cfg(test)]
-    pub(crate) fn durable_notification_read_clients(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn durable_notification_read_clients(
         &self,
         notification_id: &str,
     ) -> anyhow::Result<Vec<String>> {
@@ -476,7 +476,7 @@ impl ProjectionReader<'_> {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         AGENT_PROJECTION_ROWS_READ.with(|read| read.set(read.get() + rows.len()));
         let mut agents = Vec::with_capacity(rows.len());
         for (projected_terminal_id, result_json, committed_revision) in rows {
@@ -550,7 +550,7 @@ impl ProjectionReader<'_> {
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         AGENT_HOOK_FENCE_ROWS_READ.with(|read| read.set(read.get() + rows.len()));
         rows.into_iter()
             .map(|row| {
@@ -623,7 +623,7 @@ impl ProjectionReader<'_> {
 
     /// Every native frontend's projections (the resource API's own rows
     /// excluded), for the launch snapshot (`launch-snapshot-v1`).
-    pub(crate) fn native_frontend_projections(&self) -> anyhow::Result<Vec<FrontendProjection>> {
+    pub fn native_frontend_projections(&self) -> anyhow::Result<Vec<FrontendProjection>> {
         let db = self.db;
         let mut statement = db.prepare(
             "SELECT frontend, scope, subject_key, schema_version,
@@ -730,7 +730,7 @@ impl WorkspaceRegistry {
         ProjectionReader { db: &db, session_id: &self.session_id }.public_projections()
     }
 
-    pub(crate) fn public_agent_projections(
+    pub fn public_agent_projections(
         &self,
         terminal: Option<&TerminalPublicId>,
         state: Option<&str>,
@@ -740,7 +740,7 @@ impl WorkspaceRegistry {
             .public_agent_projections(terminal, state)
     }
 
-    pub(crate) fn live_terminal_public_ids(&self) -> anyhow::Result<HashSet<TerminalPublicId>> {
+    pub fn live_terminal_public_ids(&self) -> anyhow::Result<HashSet<TerminalPublicId>> {
         let db = self.connection.get();
         ProjectionReader { db: &db, session_id: &self.session_id }.live_terminal_public_ids()
     }
@@ -755,8 +755,8 @@ impl WorkspaceRegistry {
     }
 
     /// Read marks stored for one notification, for tests that verify pruning.
-    #[cfg(test)]
-    pub(crate) fn durable_notification_read_clients(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn durable_notification_read_clients(
         &self,
         notification_id: &str,
     ) -> anyhow::Result<Vec<String>> {
@@ -765,7 +765,7 @@ impl WorkspaceRegistry {
             .durable_notification_read_clients(notification_id)
     }
 
-    pub(crate) fn native_frontend_projections(&self) -> anyhow::Result<Vec<FrontendProjection>> {
+    pub fn native_frontend_projections(&self) -> anyhow::Result<Vec<FrontendProjection>> {
         let db = self.connection.get();
         ProjectionReader { db: &db, session_id: &self.session_id }.native_frontend_projections()
     }
@@ -775,8 +775,8 @@ impl WorkspaceRegistry {
         ProjectionReader { db: &db, session_id: &self.session_id }.public_frontend_projections()
     }
 
-    #[cfg(test)]
-    pub(crate) fn insert_corrupt_terminal_defaults_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_corrupt_terminal_defaults_for_test(&self) {
         self.connection
             .get()
             .execute(
@@ -796,8 +796,8 @@ impl WorkspaceRegistry {
     /// Rewrites `terminal_id`'s stored agent projection, as a write that
     /// went missing or a clock that stepped would leave it. A failed read,
     /// parse or write is the caller's (a test's) to unwrap.
-    #[cfg(test)]
-    pub(crate) fn edit_agent_projection_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn edit_agent_projection_for_test(
         &self,
         terminal_id: &TerminalPublicId,
         edit: impl FnOnce(&mut Value),
@@ -825,8 +825,8 @@ impl WorkspaceRegistry {
 
     /// Deletes `terminal_id`'s stored agent projection, as a stop between a
     /// journal commit and its projection leaves it.
-    #[cfg(test)]
-    pub(crate) fn delete_agent_projection_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delete_agent_projection_for_test(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> rusqlite::Result<usize> {
@@ -836,8 +836,8 @@ impl WorkspaceRegistry {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn corrupt_agent_projection_for_test(&self, terminal_id: &TerminalPublicId) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn corrupt_agent_projection_for_test(&self, terminal_id: &TerminalPublicId) {
         self.connection
             .get()
             .execute(
@@ -904,7 +904,7 @@ mod tests;
 /// `durable_notifications` reads them). At runtime the in-memory prune
 /// queue drops them; it does not survive a restart, so the open drops what
 /// it left. Before, every snapshot read deleted them under the registry lock.
-pub(crate) fn prune_stale_notification_reads_at_open(
+pub fn prune_stale_notification_reads_at_open(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     transaction.execute(

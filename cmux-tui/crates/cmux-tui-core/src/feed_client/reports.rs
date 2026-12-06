@@ -70,7 +70,7 @@ fn wait_change(inner: &Inner, generation: u64, timeout: Duration) {
 /// The mailbox owner: the signed-in lease's Stack user id (known without
 /// the cloud feed: an unreachable FeedDO never hides local reports), else
 /// the feed owner's account (a self-hosted lease); `None` signed out.
-pub(crate) fn person(inner: &Inner, account: Option<&str>) -> Option<String> {
+pub fn person(inner: &Inner, account: Option<&str>) -> Option<String> {
     inner
         .deps
         .cloud

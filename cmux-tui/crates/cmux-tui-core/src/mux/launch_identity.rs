@@ -11,7 +11,7 @@ use crate::launch_credential::{Claims, VerifyError, valid_subject};
 
 /// What a presented credential means.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CredentialCheck {
+pub enum CredentialCheck {
     /// It verified and names a live subject of this session.
     Verified(Actor),
     /// Its key was dropped by rotation: the request counts as if it carried
@@ -25,7 +25,7 @@ pub(crate) enum CredentialCheck {
 impl Mux {
     /// The credential a new terminal's child receives; None when minting
     /// fails (the child then has none and its calls are the user's).
-    pub(crate) fn mint_terminal_credential(&self, terminal: &TerminalPublicId) -> Option<String> {
+    pub fn mint_terminal_credential(&self, terminal: &TerminalPublicId) -> Option<String> {
         let credential =
             self.launch_identity.mint(&self.claims(Some(terminal.as_str()), None, None))?;
         self.launch_identity.note_pending_terminal(terminal.as_str());
@@ -36,7 +36,7 @@ impl Mux {
     /// ACP session. acpmux owns that session's lifetime: the daemon cannot
     /// see it, so such a credential stays valid until two rotations drop
     /// its key (slice 4 adds acpmux-side revocation).
-    pub(crate) fn mint_acp_session_credential(
+    pub fn mint_acp_session_credential(
         &self,
         acp_session: &str,
         agent: Option<&str>,
@@ -78,7 +78,7 @@ impl Mux {
 
     /// Check a credential. Liveness reads mux state only, never the
     /// registry, so callers run it before `commit_state` takes its locks.
-    pub(crate) fn check_launch_credential(&self, credential: &str) -> CredentialCheck {
+    pub fn check_launch_credential(&self, credential: &str) -> CredentialCheck {
         let claims = match self.launch_identity.verify(credential) {
             Ok(claims) => claims,
             Err(VerifyError::UnknownKey) => return CredentialCheck::UnknownKey,
@@ -114,7 +114,7 @@ impl Mux {
     }
 
     /// `credential.verify`: never an error for a bad credential, an answer.
-    pub(crate) fn verify_launch_credential(&self, credential: &str) -> Value {
+    pub fn verify_launch_credential(&self, credential: &str) -> Value {
         match self.check_launch_credential(credential) {
             CredentialCheck::Verified(actor) => json!({"valid": true, "actor": actor.wire()}),
             CredentialCheck::UnknownKey => json!({"valid": false, "reason": "unknown_key"}),
@@ -127,7 +127,7 @@ impl Mux {
     /// over the connection's own identity; a dropped key counts as absent; a
     /// refused credential refuses the request (`validation.invalid` on field
     /// `credential`). Only a local connection may present one.
-    pub(crate) fn request_actor(
+    pub fn request_actor(
         &self,
         connection: Actor,
         credential: Option<&str>,
@@ -149,7 +149,7 @@ impl Mux {
     }
 
     /// `credential.rotate`; the connection gate already checked the owner.
-    pub(crate) fn rotate_launch_keys(&self, idempotency_key: &str) -> Result<Value, ResourceError> {
+    pub fn rotate_launch_keys(&self, idempotency_key: &str) -> Result<Value, ResourceError> {
         let (kid, replayed) = self.launch_identity.rotate(idempotency_key).map_err(|error| {
             ResourceError::operation_failed(
                 "credential.rotate",

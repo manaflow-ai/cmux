@@ -15,10 +15,10 @@ use serde_json::{Map, Value, json};
 
 use crate::resource::TerminalPublicId;
 
-pub(crate) const STATES: [&str; 5] = ["busy", "success", "error", "waiting", "info"];
-pub(crate) const STYLES: [&str; 4] = ["arc", "native", "dot", "none"];
+pub const STATES: [&str; 5] = ["busy", "success", "error", "waiting", "info"];
+pub const STYLES: [&str; 4] = ["arc", "native", "dot", "none"];
 /// The longest TTL an entry may ask for (seven days).
-pub(crate) const MAX_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+pub const MAX_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 fn bad_request(message: impl Into<String>) -> anyhow::Error {
     anyhow::anyhow!("bad request: {}", message.into())
@@ -27,32 +27,32 @@ fn bad_request(message: impl Into<String>) -> anyhow::Error {
 /// The optional fields `workspace_status.set` accepts beyond text, icon and
 /// color. All absent is a plain status line.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub(crate) struct StatusMeta {
-    pub(crate) state: Option<String>,
-    pub(crate) progress: Option<f64>,
-    pub(crate) style: Option<String>,
-    pub(crate) ttl_ms: Option<u64>,
-    pub(crate) owner_pid: Option<u32>,
-    pub(crate) owner_terminal: Option<String>,
-    pub(crate) owner_agent_session: Option<String>,
-    pub(crate) target_terminal: Option<String>,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) duration_ms: Option<u64>,
+pub struct StatusMeta {
+    pub state: Option<String>,
+    pub progress: Option<f64>,
+    pub style: Option<String>,
+    pub ttl_ms: Option<u64>,
+    pub owner_pid: Option<u32>,
+    pub owner_terminal: Option<String>,
+    pub owner_agent_session: Option<String>,
+    pub target_terminal: Option<String>,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<u64>,
 }
 
 /// The identity of an owner process: its pid and the kernel's start time,
 /// so a reused pid never stands in for the owner after a restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OwnerProcess {
-    pub(crate) pid: u32,
+pub struct OwnerProcess {
+    pub pid: u32,
     /// Start time in milliseconds since the epoch; 0 when the platform
     /// cannot read it.
-    pub(crate) started: u64,
+    pub started: u64,
 }
 
 impl OwnerProcess {
     /// The running process `pid`, if any (and this daemon may watch it).
-    pub(crate) fn current(pid: u32) -> Option<Self> {
+    pub fn current(pid: u32) -> Option<Self> {
         if !super::status_owners::process_is_running(pid) {
             return None;
         }
@@ -69,12 +69,12 @@ impl StatusMeta {
     /// fingerprint it had before these fields existed (idempotent replay
     /// across an upgrade).
     #[allow(clippy::borrowed_box)]
-    pub(crate) fn is_plain_boxed(meta: &Box<Self>) -> bool {
+    pub fn is_plain_boxed(meta: &Box<Self>) -> bool {
         meta.is_plain()
     }
 
     /// Read the fields of a `workspace_status.set` request.
-    pub(crate) fn from_fields(fields: &Map<String, Value>) -> anyhow::Result<Self> {
+    pub fn from_fields(fields: &Map<String, Value>) -> anyhow::Result<Self> {
         let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_owned);
         let owner = fields.get("owner").and_then(Value::as_object);
         let owner_pid = match owner.and_then(|owner| owner.get("pid")) {
@@ -131,13 +131,13 @@ impl StatusMeta {
     }
 
     /// True when nothing beyond a plain status line was asked for.
-    pub(crate) fn is_plain(&self) -> bool {
+    pub fn is_plain(&self) -> bool {
         self == &Self::default() || self == &Self { state: Some("info".into()), ..Self::default() }
     }
 
     /// Validate every field that needs no daemon state. `known_terminal`
     /// answers whether a terminal id names a terminal this session host runs.
-    pub(crate) fn validate(
+    pub fn validate(
         &self,
         known_terminal: impl Fn(&TerminalPublicId) -> bool,
     ) -> anyhow::Result<()> {
@@ -189,7 +189,7 @@ impl StatusMeta {
     }
 }
 
-pub(crate) fn create_status_meta_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_status_meta_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_status_meta (
            workspace_id TEXT NOT NULL,
@@ -215,7 +215,7 @@ pub(crate) fn create_status_meta_schema(transaction: &Transaction<'_>) -> anyhow
 
 /// Store (or drop, for a plain line) the meta of one entry the caller just
 /// wrote. `machine` is the accepting daemon's machine id.
-pub(crate) fn write_meta(
+pub fn write_meta(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     key: &str,
@@ -258,7 +258,7 @@ pub(crate) fn write_meta(
 }
 
 /// Remove the meta of one entry, or of every entry of the workspace.
-pub(crate) fn delete_meta(
+pub fn delete_meta(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     key: Option<&str>,
@@ -275,7 +275,7 @@ pub(crate) fn delete_meta(
 }
 
 /// Add the meta fields to each entry of a `WorkspaceStatusSnapshot`.
-pub(crate) fn decorate_entries(
+pub fn decorate_entries(
     connection: &Connection,
     workspace_id: &str,
     entries: &mut [Value],
@@ -334,7 +334,7 @@ pub(crate) fn decorate_entries(
 /// What ended an owner, for `owned_entries`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "end", rename_all = "snake_case")]
-pub(crate) enum OwnerEnd {
+pub enum OwnerEnd {
     Terminal {
         terminal: String,
     },
@@ -351,7 +351,7 @@ pub(crate) enum OwnerEnd {
 }
 
 /// `(workspace_id, status_key)` of every entry `end` removes, ordered.
-pub(crate) fn owned_entries(
+pub fn owned_entries(
     connection: &Connection,
     end: &OwnerEnd,
 ) -> anyhow::Result<Vec<(String, String)>> {
@@ -383,7 +383,7 @@ pub(crate) fn owned_entries(
 }
 
 /// Remove the listed entries and their meta; returns the workspaces touched.
-pub(crate) fn remove_entries(
+pub fn remove_entries(
     transaction: &Transaction<'_>,
     entries: &[(String, String)],
 ) -> anyhow::Result<Vec<String>> {
@@ -406,7 +406,7 @@ pub(crate) fn remove_entries(
 }
 
 /// The earliest TTL deadline, if any entry has one.
-pub(crate) fn next_expiry_ms(connection: &Connection) -> anyhow::Result<Option<u64>> {
+pub fn next_expiry_ms(connection: &Connection) -> anyhow::Result<Option<u64>> {
     let next: Option<i64> = connection.query_row(
         "SELECT MIN(expires_at_ms) FROM workspace_status_meta",
         [],
@@ -417,7 +417,7 @@ pub(crate) fn next_expiry_ms(connection: &Connection) -> anyhow::Result<Option<u
 
 /// Owners to watch after a daemon start: terminals, and processes of
 /// `machine` with their recorded start time.
-pub(crate) fn live_owners(
+pub fn live_owners(
     connection: &Connection,
     machine: &str,
 ) -> anyhow::Result<(Vec<String>, Vec<OwnerProcess>)> {

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::state::projects::Observation;
 
-pub(crate) fn scan_codex_app(layout: &Layout) -> Option<SourceScan> {
+pub fn scan_codex_app(layout: &Layout) -> Option<SourceScan> {
     let file = layout.codex_global_state();
     let state: Value = serde_json::from_str(&read_text_bounded(&file)?).ok()?;
     let saved_at = modified_ms(&file).unwrap_or(0);
@@ -59,7 +59,7 @@ pub(crate) fn scan_codex_app(layout: &Layout) -> Option<SourceScan> {
     Some(SourceScan { source: "codex-app", entries })
 }
 
-pub(crate) fn scan_t3code(layout: &Layout) -> Option<SourceScan> {
+pub fn scan_t3code(layout: &Layout) -> Option<SourceScan> {
     let db = layout.t3code_dbs().into_iter().find(|db| db.is_file())?;
     let rows = query(
         &db,
@@ -70,7 +70,7 @@ pub(crate) fn scan_t3code(layout: &Layout) -> Option<SourceScan> {
     Some(SourceScan { source: "t3code", entries: rows })
 }
 
-pub(crate) fn scan_conductor(layout: &Layout) -> Option<SourceScan> {
+pub fn scan_conductor(layout: &Layout) -> Option<SourceScan> {
     let rows = query(
         &layout.conductor_db(),
         "SELECT CAST(substr(CAST(root_path AS BLOB), 1, ?1) AS TEXT),

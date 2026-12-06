@@ -12,14 +12,14 @@ use serde_json::Value;
 use serde_json::json;
 
 /// Most output rows scanned up from the prompt.
-pub(crate) const MAX_OUTPUT_ROWS: u32 = 400;
+pub const MAX_OUTPUT_ROWS: u32 = 400;
 /// Most output bytes kept, the newest (cut at a character boundary).
-pub(crate) const MAX_OUTPUT_BYTES: usize = 12 * 1024;
+pub const MAX_OUTPUT_BYTES: usize = 12 * 1024;
 
 /// What the chat text asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Intent {
+pub enum Intent {
     /// The command, its output and status, for the person to write about.
     #[default]
     Context,
@@ -29,18 +29,18 @@ pub(crate) enum Intent {
 
 /// The newest finished command of one terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommandContext {
-    pub(crate) command: Option<String>,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) cwd: Option<String>,
-    pub(crate) output: String,
+pub struct CommandContext {
+    pub command: Option<String>,
+    pub exit_code: Option<i32>,
+    pub cwd: Option<String>,
+    pub output: String,
     /// Older output was left out (rows past the scan, or bytes past the cap).
-    pub(crate) truncated: bool,
+    pub truncated: bool,
 }
 
 impl CommandContext {
     /// Keeps the newest [`MAX_OUTPUT_BYTES`] of `output`.
-    pub(crate) fn new(
+    pub fn new(
         read: ghostty_vt::CommandOutput,
         exit_code: Option<i32>,
         cwd: Option<String>,
@@ -57,7 +57,7 @@ impl CommandContext {
 
     /// The Markdown a chat composer takes: the command after its directory,
     /// then its output, in one fenced block, as the terminal showed them.
-    pub(crate) fn chat_text(&self, intent: Intent) -> String {
+    pub fn chat_text(&self, intent: Intent) -> String {
         let mut transcript = String::new();
         if let Some(command) = &self.command {
             match &self.cwd {
@@ -85,7 +85,7 @@ impl CommandContext {
     }
 
     /// The `context` object of a `terminal-command-context` reply.
-    pub(crate) fn to_json(&self, intent: Intent) -> Value {
+    pub fn to_json(&self, intent: Intent) -> Value {
         json!({
             "command": self.command,
             "exit_code": self.exit_code,

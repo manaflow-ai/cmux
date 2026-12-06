@@ -18,7 +18,7 @@ use serde::Serialize;
 static WRITER_REGISTRY_LOCKS: AtomicU64 = AtomicU64::new(0);
 
 /// Count one registry lock acquisition on a journal writer thread.
-pub(crate) fn writer_took_registry_lock() {
+pub fn writer_took_registry_lock() {
     WRITER_REGISTRY_LOCKS.fetch_add(1, Ordering::Relaxed);
 }
 

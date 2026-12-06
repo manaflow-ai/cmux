@@ -7,27 +7,27 @@ use crate::cloud_conversations::{CloudConversations, CloudEvent, HostReplica, Ta
 
 /// Where the `appkv:<user>` stream's events go: the apps supervisor's synced
 /// storage (apps/synced.rs). They never reach a client.
-pub(crate) type AppKvSink = Arc<dyn Fn(&CloudEvent) + Send + Sync>;
+pub type AppKvSink = Arc<dyn Fn(&CloudEvent) + Send + Sync>;
 
 /// The cloud services one binary installs once (absent without a cloud transport).
 #[derive(Default)]
-pub(crate) struct CloudServices {
+pub struct CloudServices {
     /// `cloud-conversations-v1`.
     conversations: OnceLock<CloudConversations>,
     /// `cloud-host-replica-v1` (server/cloud_host_replica.rs).
     host_replica: OnceLock<HostReplica>,
     /// `feed-client-v1` (feed_client.rs), made on the first `feed.*` op.
-    pub(crate) feed: OnceLock<crate::feed_client::FeedClient>,
+    pub feed: OnceLock<crate::feed_client::FeedClient>,
     /// How `feed.reports.reply` reaches acpmux, installed by the binary.
-    pub(crate) feed_reply: OnceLock<crate::feed_client::ReplySender>,
+    pub feed_reply: OnceLock<crate::feed_client::ReplySender>,
     /// Synced app storage's stream events (set when the apps supervisor starts).
     appkv: OnceLock<AppKvSink>,
     /// The Cloud machines' state sockets (`apps-machine-state-watch`).
     #[cfg(unix)]
-    pub(crate) machine_state: crate::machine_state_push::MachineStatePush,
+    pub machine_state: crate::machine_state_push::MachineStatePush,
     /// The Forum page's hosted forum (server/forum_routed.rs), set up on the first `forum.*` op.
     #[cfg(unix)]
-    pub(crate) forum: OnceLock<crate::forum_owner::ForumOwner>,
+    pub forum: OnceLock<crate::forum_owner::ForumOwner>,
 }
 
 /// Whether `event` belongs to the daemon's own `appkv:<user>` stream.
@@ -61,7 +61,7 @@ impl Mux {
     }
 
     /// Routes the `appkv:<user>` stream's events to synced app storage (once).
-    pub(crate) fn set_appkv_sink(&self, sink: AppKvSink) {
+    pub fn set_appkv_sink(&self, sink: AppKvSink) {
         let _ = self.cloud.appkv.set(sink);
     }
 
@@ -71,7 +71,7 @@ impl Mux {
     }
 
     /// The cloud services (the feed client lives here, server/feed_client_ops.rs).
-    pub(crate) fn cloud_services(&self) -> &CloudServices {
+    pub fn cloud_services(&self) -> &CloudServices {
         &self.cloud
     }
 
@@ -80,12 +80,12 @@ impl Mux {
         self.cloud.host_replica.get()
     }
 
-    pub(crate) fn set_host_replica(&self, replica: HostReplica) -> Result<(), HostReplica> {
+    pub fn set_host_replica(&self, replica: HostReplica) -> Result<(), HostReplica> {
         self.cloud.host_replica.set(replica)
     }
 
     /// Ends a closed connection's cloud subscriptions.
-    pub(crate) fn release_cloud_conversation_client(&self, client: u64) {
+    pub fn release_cloud_conversation_client(&self, client: u64) {
         if let Some(service) = self.cloud.conversations.get() {
             service.client_closed(client);
         }

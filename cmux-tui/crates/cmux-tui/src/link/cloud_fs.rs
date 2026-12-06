@@ -37,7 +37,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use cmux_tui_core::fs_ops::{FsService, Roots, Scope};
-use cmux_tui_core::server::agent_transfer::AgentTransferHost;
+use cmux_tui_core_server::agent_transfer::AgentTransferHost;
 
 /// What a Cloud image stamp starts with (the devbox and cmux-vm bakes).
 const STAMP_PREFIXES: [&str; 2] = ["cmux-devbox ", "cmux-vm "];

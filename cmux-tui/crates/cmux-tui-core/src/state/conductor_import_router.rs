@@ -40,9 +40,9 @@ use crate::{Mux, ResourceTarget};
 pub const CAPABILITY: &str = "conductor-import-v1";
 
 /// Why there is no plan when the stored ledger is a newer build's.
-pub(crate) const NEWER_LEDGER: &str = "ledger from a newer cmux";
+pub const NEWER_LEDGER: &str = "ledger from a newer cmux";
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     matches!(
         operation,
         ResourceOperation::ConductorImportPlan | ResourceOperation::ConductorImportRecord
@@ -85,11 +85,11 @@ fn record_error(error: anyhow::Error) -> ResourceError {
 
 /// What `conductor_import.record` sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Record {
-    pub(crate) workspace: String,
-    pub(crate) stage: Stage,
-    pub(crate) cmux_workspace: Option<String>,
-    pub(crate) run_completed: bool,
+pub struct Record {
+    pub workspace: String,
+    pub stage: Stage,
+    pub cmux_workspace: Option<String>,
+    pub run_completed: bool,
 }
 
 impl Record {
@@ -234,7 +234,7 @@ impl Mux {
 
     /// `conductor_import.plan` under `home`. Git and the files are read
     /// with no lock held; the ledger and the open workspaces are read first.
-    pub(crate) fn conductor_import_plan(
+    pub fn conductor_import_plan(
         &self,
         home: Option<&Path>,
     ) -> Result<Value, ResourceError> {
@@ -310,7 +310,7 @@ impl Mux {
     /// written over, and so is a record over a done workspace that is still
     /// open ([`Record::conflict`]): read and written in the one transaction,
     /// so two runs cannot both pass the check.
-    pub(crate) fn state_conductor_import_record(
+    pub fn state_conductor_import_record(
         &self,
         mutation: &WorkspaceMutation,
         record: &Record,
@@ -342,7 +342,7 @@ impl Mux {
     }
 }
 
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {

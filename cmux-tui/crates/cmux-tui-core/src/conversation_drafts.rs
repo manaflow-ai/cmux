@@ -15,12 +15,12 @@ const MAX_TURNS: usize = 256;
 
 /// Why a draft event was refused (`details.reason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DraftRefusal {
+pub enum DraftRefusal {
     RateLimited,
 }
 
 impl DraftRefusal {
-    pub(crate) const fn reason(self) -> &'static str {
+    pub const fn reason(self) -> &'static str {
         match self {
             Self::RateLimited => "rate_limited",
         }
@@ -28,7 +28,7 @@ impl DraftRefusal {
 }
 
 /// One draft event to admit.
-pub(crate) struct DraftAdmission<'a> {
+pub struct DraftAdmission<'a> {
     pub conversation: &'a str,
     pub participant: &'a str,
     pub turn: &'a str,
@@ -43,7 +43,7 @@ struct TurnGate {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct DraftGate {
+pub struct DraftGate {
     /// Keyed by (conversation, participant, turn): a turn's seqs and rate
     /// belong to the agent that publishes it.
     turns: HashMap<(String, String, String), TurnGate>,
@@ -52,7 +52,7 @@ pub(crate) struct DraftGate {
 impl DraftGate {
     /// Whether the draft event `seq` of `turn` is published: `Ok(false)` is a
     /// replay (its seq was already published).
-    pub(crate) fn admit(
+    pub fn admit(
         &mut self,
         draft: DraftAdmission<'_>,
         now: Instant,

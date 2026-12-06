@@ -21,15 +21,15 @@ use crate::state::store::StateChanges;
 use crate::state::store::StateCommit;
 use crate::state::values::{fresh_upserts, upserted_value};
 
-pub(crate) const OPERATION: &str = "workspace.agent_folder.set";
+pub const OPERATION: &str = "workspace.agent_folder.set";
 /// Advertised by `identify` once `workspace.agent_folder.set` and
 /// `extra.agent_folder` exist, so an app can tell an older daemon (one that
 /// kept running across an app update) before it sends the operation.
-pub(crate) const CAPABILITY: &str = "workspace-agent-folder-v1";
+pub const CAPABILITY: &str = "workspace-agent-folder-v1";
 /// The longest path accepted (PATH_MAX on macOS and Linux).
 const MAX_PATH_BYTES: usize = 4096;
 
-pub(crate) fn create_agent_folder_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_agent_folder_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_agent_folder (
            workspace_id TEXT PRIMARY KEY NOT NULL,
@@ -40,7 +40,7 @@ pub(crate) fn create_agent_folder_schema(transaction: &Transaction<'_>) -> anyho
 }
 
 /// The workspace's agent folder, if the user chose one.
-pub(crate) fn agent_folder(
+pub fn agent_folder(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -55,7 +55,7 @@ pub(crate) fn agent_folder(
 
 /// `path` when it is an absolute, existing directory in canonical form,
 /// else the reason it is refused.
-pub(crate) fn validate(path: &str) -> Result<(), String> {
+pub fn validate(path: &str) -> Result<(), String> {
     if path.is_empty() || path.len() > MAX_PATH_BYTES || path.contains('\0') {
         return Err("path must be 1 to 4096 bytes without NUL".into());
     }
@@ -84,7 +84,7 @@ pub(crate) fn validate(path: &str) -> Result<(), String> {
 
 impl Mux {
     /// `workspace.agent_folder.set`: set or clear (`None`) the folder.
-    pub(crate) fn state_set_agent_folder(
+    pub fn state_set_agent_folder(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,

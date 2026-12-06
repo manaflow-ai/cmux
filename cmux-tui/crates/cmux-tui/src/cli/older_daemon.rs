@@ -193,8 +193,8 @@ pub(super) fn explain(
 /// The default socket of `session` when it reaches the daemon that
 /// answered `identity` (the same pid and generation); `None` otherwise.
 fn default_socket_of(session: &str, identity: &Value) -> Option<std::path::PathBuf> {
-    let socket = cmux_tui_core::server::try_default_socket_path(session).ok()?;
-    let stream = cmux_tui_core::server::connect_session_socket(&socket, true).ok()?;
+    let socket = cmux_tui_core_server::try_default_socket_path(session).ok()?;
+    let stream = cmux_tui_core_server::connect_session_socket(&socket, true).ok()?;
     let there = identify(&mut BufReader::new(stream))?;
     let same = |key: &str| there.get(key).is_some() && there.get(key) == identity.get(key);
     (same("pid") && same("generation")).then_some(socket)

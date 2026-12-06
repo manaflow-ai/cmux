@@ -20,20 +20,20 @@ use crate::panic_free::RecoverPoison;
 /// Answers queued for a program that does not read them. Past this the
 /// program is not waiting for answers, so later ones are dropped rather
 /// than grow without bound.
-pub(crate) const MAX_QUEUED_REPLY_BYTES: usize = 1 << 20;
+pub const MAX_QUEUED_REPLY_BYTES: usize = 1 << 20;
 
 /// A writer thread with no answer to write for this long ends and hands its
 /// PTY write back; the next answer starts a new one. Programs ask in bursts
 /// (a shell's startup DA, a TUI's launch), so an idle terminal holds no
 /// thread (goal infinite-items-flat: per-host threads cost stack and arena
 /// pages in every one of a thousand hosts).
-pub(crate) const REPLY_WRITER_IDLE: Duration = Duration::from_secs(10);
+pub const REPLY_WRITER_IDLE: Duration = Duration::from_secs(10);
 
 /// The writer thread's stack: it only copies answer bytes to the PTY.
 const REPLY_WRITER_STACK_BYTES: usize = 256 * 1024;
 
 /// Hands answers to the writer thread; the parser never blocks on the PTY.
-pub(crate) struct PtyReplies {
+pub struct PtyReplies {
     writer: Arc<Mutex<Writer>>,
     queued: Arc<AtomicUsize>,
     idle: Duration,
@@ -58,7 +58,7 @@ impl PtyReplies {
     /// Arms the writer for `write`, which runs one batch of answer bytes
     /// against the PTY input (blocking while the program does not read).
     /// The thread (`terminal-host-replies`) starts with the first answer.
-    pub(crate) fn start(write: impl Fn(&[u8]) + Send + 'static) -> Self {
+    pub fn start(write: impl Fn(&[u8]) + Send + 'static) -> Self {
         Self::start_with_idle(write, REPLY_WRITER_IDLE)
     }
 
@@ -75,7 +75,7 @@ impl PtyReplies {
     ///
     /// The queue is fed under the writer lock, the lock the idle thread
     /// retires under, so an answer never lands in a queue nobody reads.
-    pub(crate) fn send(&self, bytes: Vec<u8>, inline: impl FnOnce(&[u8])) -> bool {
+    pub fn send(&self, bytes: Vec<u8>, inline: impl FnOnce(&[u8])) -> bool {
         if bytes.is_empty() {
             return true;
         }
@@ -166,7 +166,7 @@ fn run_writer(
 }
 
 /// Writes `bytes` to the host's PTY input and flushes it.
-pub(crate) fn write_to_pty(writer: &Mutex<Box<dyn std::io::Write + Send>>, bytes: &[u8]) {
+pub fn write_to_pty(writer: &Mutex<Box<dyn std::io::Write + Send>>, bytes: &[u8]) {
     let mut writer = writer.lock().recover_poison();
     let _ = writer.write_all(bytes);
     let _ = writer.flush();

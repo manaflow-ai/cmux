@@ -4,7 +4,7 @@ use super::*;
 
 /// Reorder `pane` so `block` sits contiguously starting at insertion index
 /// `index` among the pane's other tabs. The active tab stays active.
-pub(crate) fn place_block(state: &mut State, pane: PaneId, block: &[SurfaceId], index: usize) {
+pub fn place_block(state: &mut State, pane: PaneId, block: &[SurfaceId], index: usize) {
     let Some(record) = state.panes.get_mut(&pane) else { return };
     let active = record.active_surface();
     let mut rest =

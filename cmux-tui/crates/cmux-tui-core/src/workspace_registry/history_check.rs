@@ -30,11 +30,11 @@ use super::{WorkspaceRegistry, open_registry_database_read_only};
 
 /// Present when a background check found a damaged table: the next open
 /// checks every state table in full. The value names the table and report.
-pub(crate) const FULL_OPEN_CHECK_META_KEY: &str = "integrity_full_open_check_required";
+pub const FULL_OPEN_CHECK_META_KEY: &str = "integrity_full_open_check_required";
 
 /// The tables checked in full by the maintenance worker instead of the open,
 /// each with the columns of its newest key, which the open touches.
-pub(crate) const BACKGROUND_CHECKED_TABLES: [(&str, &str); 6] = [
+pub const BACKGROUND_CHECKED_TABLES: [(&str, &str); 6] = [
     ("resource_effect_receipts", "idempotency_key DESC"),
     ("resource_creation_receipts", "correlation_key DESC"),
     ("journal_operation_receipts", "operation DESC, origin DESC, idempotency_key DESC"),
@@ -46,18 +46,18 @@ pub(crate) const BACKGROUND_CHECKED_TABLES: [(&str, &str); 6] = [
 ];
 
 /// Whether the maintenance worker, not the open, checks `table` in full.
-pub(crate) fn is_background_checked(table: &str) -> bool {
+pub fn is_background_checked(table: &str) -> bool {
     BACKGROUND_CHECKED_TABLES.iter().any(|(name, _)| *name == table)
 }
 
 /// Whether a background check asked the next open for a full check.
-pub(crate) fn full_open_check_required(connection: &Connection) -> anyhow::Result<bool> {
+pub fn full_open_check_required(connection: &Connection) -> anyhow::Result<bool> {
     Ok(super::meta_value(connection, FULL_OPEN_CHECK_META_KEY)?.is_some())
 }
 
 /// The open's check of a background-checked table: its newest row and its
 /// newest key, so a damaged tail page still stops the open.
-pub(crate) fn touch_background_checked_tails(
+pub fn touch_background_checked_tails(
     connection: &Connection,
     tables: &[String],
 ) -> anyhow::Result<()> {
@@ -79,7 +79,7 @@ pub(crate) fn touch_background_checked_tails(
 /// The background-checked tables whose `quick_check` fails, each with
 /// SQLite's report. It reads on a connection of its own, so the check never
 /// holds the registry lock while it walks a large table.
-pub(crate) fn scan_background_checked_tables(
+pub fn scan_background_checked_tables(
     database: &Path,
 ) -> anyhow::Result<Vec<(&'static str, String)>> {
     let connection = open_registry_database_read_only(database)?;
@@ -112,7 +112,7 @@ pub(crate) fn scan_background_checked_tables(
 impl WorkspaceRegistry {
     /// Ask the next open to check every state table in full: a background
     /// check found `table` damaged (`report` is SQLite's).
-    pub(crate) fn require_full_open_check(&self, table: &str, report: &str) -> anyhow::Result<()> {
+    pub fn require_full_open_check(&self, table: &str, report: &str) -> anyhow::Result<()> {
         self.connection.get().execute(
             "INSERT INTO meta(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",

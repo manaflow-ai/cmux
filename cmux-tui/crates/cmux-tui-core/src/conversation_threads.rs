@@ -25,7 +25,7 @@ const SUMMARY_AUTHORS: usize = 3;
 
 /// The stats of one thread root (`threads` items and `thread` of a page).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct ThreadSummary {
+pub struct ThreadSummary {
     pub root: String,
     pub reply_count: u64,
     pub last_reply_seq: Option<u64>,
@@ -47,7 +47,7 @@ pub(crate) struct ThreadSummary {
 
 /// `conversation-thread` data.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct ThreadPage {
+pub struct ThreadPage {
     pub root: Message,
     /// Ascending by seq, after `after_seq`.
     pub replies: Vec<Message>,
@@ -59,7 +59,7 @@ impl ConversationStore {
     /// The root `root` of `conversation` and up to `limit` of its replies
     /// with seq above `after_seq`. A root that is unknown, in another
     /// conversation or itself a reply is `unknown_message`.
-    pub(crate) fn thread(
+    pub fn thread(
         &mut self,
         conversation: &str,
         root: &str,
@@ -94,7 +94,7 @@ impl ConversationStore {
 
     /// The summaries of the roots in `messages` that have replies or a
     /// thread object, in page order.
-    pub(crate) fn thread_summaries(
+    pub fn thread_summaries(
         &mut self,
         conversation: &str,
         messages: &[Message],

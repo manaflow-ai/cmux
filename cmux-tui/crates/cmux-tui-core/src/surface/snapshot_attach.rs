@@ -18,17 +18,17 @@ use super::*;
 /// Default `viewer_backlog_bytes` (spec/terminal-frames.md: 8 MiB, set per
 /// attach by the viewer, no daemon setting): unacknowledged output kept for one
 /// snapshot viewer before its backlog is replaced by a snapshot.
-pub(crate) const DEFAULT_VIEWER_BACKLOG_BYTES: usize = 8_388_608;
+pub const DEFAULT_VIEWER_BACKLOG_BYTES: usize = 8_388_608;
 /// Output idle time before a snapshot viewer gets a digest of the screen.
-pub(crate) const SNAPSHOT_DIGEST_IDLE: Duration = Duration::from_secs(2);
+pub const SNAPSHOT_DIGEST_IDLE: Duration = Duration::from_secs(2);
 /// At most one requested snapshot per viewer in this interval.
-pub(crate) const SNAPSHOT_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(500);
+pub const SNAPSHOT_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Published byte offset and grid generation of one terminal. Written only by
 /// the attach broadcasts, which run under the terminal lock; read under the
 /// same lock when a snapshot is taken.
 #[derive(Default)]
-pub(crate) struct SnapshotStreamPosition {
+pub struct SnapshotStreamPosition {
     offset: AtomicU64,
     generation: AtomicU64,
     /// The bytes behind `offset`, for `terminal-resume-v1`.
@@ -64,14 +64,14 @@ impl SnapshotStreamPosition {
     }
 
     /// `(generation, offset)`.
-    pub(crate) fn load(&self) -> (u64, u64) {
+    pub fn load(&self) -> (u64, u64) {
         (self.generation.load(Ordering::Acquire), self.offset.load(Ordering::Acquire))
     }
 }
 
 /// One READY snapshot for a viewer.
 #[derive(Debug, Clone)]
-pub(crate) struct TerminalSnapshotFrame {
+pub struct TerminalSnapshotFrame {
     pub generation: u64,
     /// Offset of the published output stream this snapshot reflects.
     pub offset: u64,
@@ -98,7 +98,7 @@ pub(crate) struct TerminalSnapshotFrame {
 /// `history_digest`. Encoded once per resize and shared by every viewer of
 /// the surface that gets it.
 #[derive(Debug)]
-pub(crate) struct LocalReadySnapshot {
+pub struct LocalReadySnapshot {
     /// `history` is empty.
     pub frame: TerminalSnapshotFrame,
     pub history_rows: u64,
@@ -110,7 +110,7 @@ pub(crate) struct LocalReadySnapshot {
 /// terminal state (`screen`, taken under the same lock), which a mirror that
 /// applies its own colors and cursor can compare with its own screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalSnapshotDigest {
+pub struct TerminalSnapshotDigest {
     pub generation: u64,
     pub offset: u64,
     pub version: u16,
@@ -121,7 +121,7 @@ pub(crate) struct TerminalSnapshotDigest {
 }
 
 /// A snapshot viewer's live queue plus the handle that requests a resync.
-pub(crate) struct SnapshotAttachStream {
+pub struct SnapshotAttachStream {
     pub receiver: AttachFrameReceiver,
     pub lifecycle: AttachLifecycle,
     pub requests: SnapshotRequestGate,
@@ -129,7 +129,7 @@ pub(crate) struct SnapshotAttachStream {
 
 /// Outcome of a `snapshot-request` / channel `snapshot_request`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SnapshotAdmission {
+pub enum SnapshotAdmission {
     /// A snapshot is queued; the viewer's next event is `snapshot`.
     Accepted,
     /// A snapshot is already pending; this request is answered by it.
@@ -159,7 +159,7 @@ struct GateState {
 type VisibilityWaker = Box<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
-pub(crate) struct SnapshotRequestGate {
+pub struct SnapshotRequestGate {
     handle: SnapshotRequestHandle,
     state: Arc<Mutex<GateState>>,
     /// The viewer does not show the terminal (`set-attach-visibility`, `attach-visibility-v1`): its worker sends
@@ -182,18 +182,18 @@ impl SnapshotRequestGate {
     }
 
     /// Runs `wake` on every later visibility change of this viewer.
-    pub(crate) fn on_visibility_change(&self, wake: impl Fn() + Send + Sync + 'static) {
+    pub fn on_visibility_change(&self, wake: impl Fn() + Send + Sync + 'static) {
         self.visibility_wakers.lock().unwrap().push(Box::new(wake));
     }
 
     /// Whether the viewer said it does not show the terminal.
-    pub(crate) fn is_hidden(&self) -> bool {
+    pub fn is_hidden(&self) -> bool {
         self.hidden.load(Ordering::Acquire)
     }
 
     /// The viewer shows (`visible`) or no longer shows the terminal; its worker rereads it at once. Returns false
     /// when the viewer is gone.
-    pub(crate) fn set_visible(&self, visible: bool) -> bool {
+    pub fn set_visible(&self, visible: bool) -> bool {
         self.hidden.store(!visible, Ordering::Release);
         for wake in self.visibility_wakers.lock().unwrap().iter() {
             wake();
@@ -201,7 +201,7 @@ impl SnapshotRequestGate {
         self.handle.poke()
     }
 
-    pub(crate) fn request(&self, now: Instant) -> SnapshotAdmission {
+    pub fn request(&self, now: Instant) -> SnapshotAdmission {
         let mut state = self.state.lock().unwrap();
         if state.pending {
             return SnapshotAdmission::Collapsed;
@@ -232,13 +232,13 @@ impl SnapshotRequestGate {
 
     /// When a throttled request asks for its snapshot (the worker wakes
     /// then), or `None` when no request waits.
-    pub(crate) fn deferred_at(&self) -> Option<Instant> {
+    pub fn deferred_at(&self) -> Option<Instant> {
         self.state.lock().unwrap().deferred_at
     }
 
     /// Queues the snapshot of a throttled request whose interval ended by
     /// `now`. Returns true when it queued one.
-    pub(crate) fn fire_deferred(&self, now: Instant) -> bool {
+    pub fn fire_deferred(&self, now: Instant) -> bool {
         let mut state = self.state.lock().unwrap();
         match state.deferred_at {
             Some(at) if at <= now => {
@@ -255,7 +255,7 @@ impl SnapshotRequestGate {
 
     /// The worker sent a snapshot at `now`, or tried and deferred it (a
     /// deferred snapshot is not pending: a later request asks again).
-    pub(crate) fn sent(&self, now: Instant) {
+    pub fn sent(&self, now: Instant) {
         let mut state = self.state.lock().unwrap();
         // A request that arrived after the snapshot was taken still waits for
         // its own snapshot, so it stays pending (later requests collapse).
@@ -270,7 +270,7 @@ impl Surface {
     /// Register a snapshot viewer. Its first event is a READY snapshot.
     /// `local_history`: the viewer reflows its own history, so a resize
     /// reaches it as a local-history READY at the resize cut.
-    pub(crate) fn attach_snapshot_stream(
+    pub fn attach_snapshot_stream(
         &self,
         lifecycle: AttachLifecycle,
         backlog_bytes: usize,
@@ -305,7 +305,7 @@ impl Surface {
     /// encode at one cut gives the READY prefix and the history after it, so
     /// the history always continues exactly that READY, Kitty images
     /// included.
-    pub(crate) fn take_viewer_snapshot(
+    pub fn take_viewer_snapshot(
         &self,
         receiver: &AttachFrameReceiver,
     ) -> ghostty_vt::Result<TerminalSnapshotFrame> {
@@ -340,7 +340,7 @@ impl Surface {
     }
 
     /// The idle digest of the current screen.
-    pub(crate) fn snapshot_digest(&self) -> ghostty_vt::Result<TerminalSnapshotDigest> {
+    pub fn snapshot_digest(&self) -> ghostty_vt::Result<TerminalSnapshotDigest> {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
@@ -360,8 +360,8 @@ impl Surface {
     }
 
     /// Encode a snapshot of this terminal (tests compare it with a viewer's).
-    #[cfg(test)]
-    pub(crate) fn encode_terminal_snapshot(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn encode_terminal_snapshot(
         &self,
         phase: SnapshotPhase,
     ) -> ghostty_vt::Result<Vec<u8>> {
@@ -373,8 +373,8 @@ impl Surface {
 
     /// The host terminal's history check now (tests compare it with a
     /// local-history READY's).
-    #[cfg(test)]
-    pub(crate) fn terminal_history_digest(&self) -> Option<ghostty_vt::HistoryDigest> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_history_digest(&self) -> Option<ghostty_vt::HistoryDigest> {
         let term = self.as_pty()?.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // The same order as the host: READY encode, then the digest.
         term.encode_snapshot(SnapshotPhase::Ready).ok()?;
@@ -382,7 +382,7 @@ impl Surface {
     }
 
     /// `terminal.history`: GHOSTSNP HISTORY pages above `before`.
-    pub(crate) fn history_pages(
+    pub fn history_pages(
         &self,
         epoch: Option<u64>,
         before: Option<u64>,
@@ -397,7 +397,7 @@ impl Surface {
     }
 
     /// `terminal.read_range`: text or VT of a marker range.
-    pub(crate) fn read_marker_range(
+    pub fn read_marker_range(
         &self,
         epoch: Option<u64>,
         from: (u64, u16),
@@ -412,8 +412,8 @@ impl Surface {
 
     /// Apply `bytes` as PTY output the way the reader does (parse, then
     /// broadcast, under the terminal lock).
-    #[cfg(test)]
-    pub(crate) fn inject_output_for_test(&self, bytes: &[u8]) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inject_output_for_test(&self, bytes: &[u8]) {
         let pty = self.as_pty().expect("a PTY surface");
         let mut term = pty.term.lock().unwrap();
         let normalized = term.vt_write_with_normalized(bytes).into_owned();
@@ -421,7 +421,7 @@ impl Surface {
     }
 
     /// `(generation, offset)` of the published stream.
-    pub(crate) fn snapshot_stream_position(&self) -> Option<(u64, u64)> {
+    pub fn snapshot_stream_position(&self) -> Option<(u64, u64)> {
         self.as_pty().map(|pty| pty.snapshot_position.load())
     }
 }

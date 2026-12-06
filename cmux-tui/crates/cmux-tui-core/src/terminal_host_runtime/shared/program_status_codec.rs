@@ -13,7 +13,7 @@ use crate::program_status::{MAX_RECORDS, ProgramStatusRecord, ProgramStatusSnaps
 
 const NO_PROGRESS: u8 = u8::MAX;
 
-pub(crate) fn put_program_status(
+pub fn put_program_status(
     output: &mut Vec<u8>,
     snapshot: &ProgramStatusSnapshot,
 ) -> anyhow::Result<()> {
@@ -36,7 +36,7 @@ pub(crate) fn put_program_status(
     Ok(())
 }
 
-pub(crate) fn program_status(
+pub fn program_status(
     decoder: &mut PayloadDecoder<'_>,
 ) -> anyhow::Result<ProgramStatusSnapshot> {
     let next_seq = decoder.u64()?;

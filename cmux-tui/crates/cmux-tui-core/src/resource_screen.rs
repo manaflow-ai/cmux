@@ -18,7 +18,7 @@ use crate::workspace_registry::{
 use cmux_json::JsonSet as _;
 
 /// The public value of one live screen: identity, order, focus and layout.
-pub(crate) fn public_screen_value(
+pub fn public_screen_value(
     topology: &ResourceTopologySnapshot,
     screen: &RegistryScreen,
     tabs_by_pane: &HashMap<&PanePublicId, Vec<&RegistryTab>>,
@@ -34,7 +34,7 @@ pub(crate) fn public_screen_value(
 /// The one builder of a published screen value. Every path that publishes a
 /// screen (snapshot, event deltas, journal restatements) calls it, so an event
 /// upsert and a snapshot at the same revision are equal.
-pub(crate) fn screen_value(
+pub fn screen_value(
     screen: &RegistryScreen,
     focused: bool,
     tabs_by_pane: &HashMap<&PanePublicId, Vec<&RegistryTab>>,
@@ -52,11 +52,11 @@ pub(crate) fn screen_value(
     }))
 }
 
-pub(crate) fn panes_by_id(panes: &[RegistryPane]) -> HashMap<&PanePublicId, &RegistryPane> {
+pub fn panes_by_id(panes: &[RegistryPane]) -> HashMap<&PanePublicId, &RegistryPane> {
     panes.iter().map(|pane| (&pane.public_id, pane)).collect()
 }
 
-pub(crate) fn tabs_by_pane(tabs: &[RegistryTab]) -> HashMap<&PanePublicId, Vec<&RegistryTab>> {
+pub fn tabs_by_pane(tabs: &[RegistryTab]) -> HashMap<&PanePublicId, Vec<&RegistryTab>> {
     let mut by_pane = HashMap::<_, Vec<_>>::new();
     for tab in tabs {
         by_pane.entry(&tab.pane_id).or_default().push(tab);
@@ -67,7 +67,7 @@ pub(crate) fn tabs_by_pane(tabs: &[RegistryTab]) -> HashMap<&PanePublicId, Vec<&
     by_pane
 }
 
-pub(crate) fn public_layout_document(
+pub fn public_layout_document(
     screen: &RegistryScreen,
     tabs_by_pane: &HashMap<&PanePublicId, Vec<&RegistryTab>>,
     panes_by_id: &HashMap<&PanePublicId, &RegistryPane>,

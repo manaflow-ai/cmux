@@ -562,7 +562,7 @@ fn writes_chief_gesture_field(operation: Op, params: &Value) -> bool {
 /// `origin.forbidden` for page `page`: `page_not_allowed` (not on its
 /// list), `gesture_required` or `confirmation_required` (on its list,
 /// without the person's gesture or confirmation).
-pub(crate) fn page_forbidden(
+pub fn page_forbidden(
     page: &str,
     operation: &str,
     reason: &str,

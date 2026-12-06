@@ -68,7 +68,7 @@ impl PtyFenceWait {
     }
 
     #[cfg(test)]
-    pub(crate) fn cancelled_for_test(&self) -> bool {
+    pub fn cancelled_for_test(&self) -> bool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).cancelled
     }
 
@@ -145,7 +145,7 @@ pub(super) fn lock_path(record_path: &Path, terminal_id: &str, incarnation: &str
 /// A held PTY ownership lock. Dropping it (or the process ending) releases
 /// the lock; the file stays until the exit is acknowledged.
 #[derive(Debug)]
-pub(crate) struct PtyOwnershipLock {
+pub struct PtyOwnershipLock {
     _file: File,
 }
 
@@ -222,7 +222,7 @@ impl PtyOwnershipLock {
 /// Remove the fence file of `terminal_id`/`incarnation` when no host holds
 /// it (its terminal ended and was acknowledged, or its record was proven
 /// dead). A held lock is left alone.
-pub(crate) fn remove_released(record_path: &Path, terminal_id: &str, incarnation: &str) {
+pub fn remove_released(record_path: &Path, terminal_id: &str, incarnation: &str) {
     remove_released_path(&lock_path(record_path, terminal_id, incarnation));
 }
 
@@ -249,7 +249,7 @@ fn remove_released_file(file: File, path: &Path) {
 /// older build, leaves one behind. A held fence names a live host and stays.
 /// Run only while this owner starts no replacement host: an acquirer that
 /// meets the sweep's brief lock fails instead of waiting.
-pub(crate) fn sweep_released_pty_locks(root: &Path) {
+pub fn sweep_released_pty_locks(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {
         let path = entry.path();

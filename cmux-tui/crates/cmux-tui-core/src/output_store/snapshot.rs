@@ -54,7 +54,7 @@ pub(super) const SUFFIX: &str = "snap";
 /// fills it still seeds the respawned terminal whole. It was 4 MiB (and a
 /// 2,000-line estimate below it), which cut a long terminal's history at
 /// the snapshot well before its live scrollback did.
-pub(crate) const MAX_SNAPSHOT_REPLAY_BYTES: usize = crate::surface::SEED_REPLAY_MAX_BYTES;
+pub const MAX_SNAPSHOT_REPLAY_BYTES: usize = crate::surface::SEED_REPLAY_MAX_BYTES;
 /// The smallest replay budget, so a narrow terminal still keeps its lines.
 const MIN_SNAPSHOT_REPLAY_BYTES: usize = 256 * 1024;
 /// A snapshot file larger than this is not read back (corrupt or foreign).
@@ -799,7 +799,7 @@ fn snapshot_total_cap(policy: PersistencePolicy) -> u64 {
 
 /// Text, size, screen, history epoch and cursor position: what a cursor
 /// redrawn in place does not move.
-pub(crate) fn content_digest(terminal: &mut ghostty_vt::Terminal) -> Option<u64> {
+pub fn content_digest(terminal: &mut ghostty_vt::Terminal) -> Option<u64> {
     let text = terminal.active_text().ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     terminal.cols().hash(&mut hasher);

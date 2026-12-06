@@ -19,7 +19,7 @@ impl RemoteApiRevision {
     /// Negotiate from the server's `identify` response. Older servers omit the
     /// fields and are handled by the legacy protocol path.
     pub(super) fn from_identity(ident: &Value) -> anyhow::Result<Option<Self>> {
-        Self::with_compat(cmux_tui_core::server::api_revision_compat(), ident)
+        Self::with_compat(cmux_tui_core_server::api_revision_compat(), ident)
     }
 
     fn with_compat(compat: &'static Compat, ident: &Value) -> anyhow::Result<Option<Self>> {

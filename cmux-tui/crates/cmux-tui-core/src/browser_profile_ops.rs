@@ -34,7 +34,7 @@ use crate::{Mux, PaneId, ResourceTarget};
 
 /// Advertised in identify: the daemon answers `browser.tab.set_profile`
 /// and shows `extra.browser_profile_id` on frontend browser tabs.
-pub(crate) const CAPABILITY: &str = "browser-profile-agent-v1";
+pub const CAPABILITY: &str = "browser-profile-agent-v1";
 
 /// The setting that names the engine of a new browser tab
 /// (`chromium` or `webkit`; the app's `cef` engine is Chromium).
@@ -42,7 +42,7 @@ const DEFAULT_ENGINE_SETTING: &str = "browser.defaultEngine";
 
 const OPEN: &str = "browser.profile.open";
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     matches!(
         operation,
         ResourceOperation::BrowserTabSetProfile
@@ -56,7 +56,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
 /// retry answers the first result); each one is idempotent by itself too,
 /// so a retry after a crash between the change and its ledger entry finds
 /// what the first attempt made instead of making a second.
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
@@ -268,7 +268,7 @@ fn tab_key(key: &str) -> String {
 
 /// The person's `browser.defaultEngine` as a frontend engine: `webkit`,
 /// else `cef` (the setting's default, `chromium`).
-pub(crate) fn default_engine(mux: &Arc<Mux>) -> &'static str {
+pub fn default_engine(mux: &Arc<Mux>) -> &'static str {
     let target = cmux_config::Target::Key(DEFAULT_ENGINE_SETTING.to_string());
     let value = mux.with_settings(|state| state.get(&target).row.and_then(|row| row.value));
     match value.as_ref().and_then(Value::as_str) {
@@ -281,7 +281,7 @@ pub(crate) fn default_engine(mux: &Arc<Mux>) -> &'static str {
 /// `browser.siteEngines` rule for it (Spotify, Netflix and other
 /// protected-media sites are WebKit by default: their license servers refuse
 /// Chromium without VMP), else `browser.defaultEngine`.
-pub(crate) fn default_engine_for(mux: &Arc<Mux>, url: &str) -> &'static str {
+pub fn default_engine_for(mux: &Arc<Mux>, url: &str) -> &'static str {
     crate::browser_site_engines::site_engine_for(mux, url).unwrap_or_else(|| default_engine(mux))
 }
 
@@ -292,7 +292,7 @@ pub(crate) fn default_engine_for(mux: &Arc<Mux>, url: &str) -> &'static str {
 /// (`tab.create_browser` with no provider, `workspace.open_url`,
 /// `browser.profile.open`) takes its engine here, so an agent's tab follows
 /// the same settings as a tab the person opens.
-pub(crate) fn requested_or_default_engine(
+pub fn requested_or_default_engine(
     mux: &Arc<Mux>,
     requested: Option<&str>,
     url: &str,

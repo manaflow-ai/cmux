@@ -10,13 +10,13 @@ mod session_guard;
 mod session_reset;
 
 #[cfg(any(windows, test))]
-pub(crate) use session_guard::session_guard_component;
+pub use session_guard::session_guard_component;
 #[cfg(unix)]
-pub(crate) use session_guard::session_guard_components;
+pub use session_guard::session_guard_components;
 #[cfg(all(windows, test))]
 use session_guard::session_guard_coordinator_waiter_dir;
 #[cfg(test)]
-pub(crate) use session_guard::start_session_guard_for_test;
+pub use session_guard::start_session_guard_for_test;
 use session_guard::{
     SESSION_GUARD_DIR, acquire_existing_session_guard, acquire_existing_session_reset_guard,
     acquire_session_guard, open_session_lock_file, session_guard_lock_path,
@@ -26,12 +26,12 @@ use session_guard::{
 use session_guard::{
     SessionCoordinatorWaiter, prepare_session_guard_dir, session_guard_coordinator_path,
 };
-pub(crate) use session_guard::{
+pub use session_guard::{
     SessionLease, SessionOwnerPeek, SessionOwnerProbe, peek_session_owner, probe_session_owner,
     session_owner_last_active, session_owner_mark, stored_terminal_references,
 };
 
-pub(crate) use schema::{AutoVacuumMigration, first_state_foreign_key_violation};
+pub use schema::{AutoVacuumMigration, first_state_foreign_key_violation};
 use schema::{
     backfill_workspace_public_ids, check_registry_integrity, checkpoint_and_truncate_wal,
     create_terminal_schema, create_workspace_schema, ensure_session_public_id,
@@ -47,18 +47,18 @@ use schema::{
 mod terminal_snapshot_read;
 use session_reset::*;
 
-pub(crate) use open::{
+pub use open::{
     open_registry_database, open_registry_database_read_only, open_registry_database_with_flags,
     truncate_wal_after_delete,
 };
 use std::borrow::Cow;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-pub(crate) use terminal_snapshot_read::{SessionRows, read_session_rows};
+pub use terminal_snapshot_read::{SessionRows, read_session_rows};
 
 use anyhow::Context;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
@@ -78,84 +78,84 @@ use crate::terminal_host_runtime::TerminalHostLiveness;
 pub use open_guard::RegistryQuarantined;
 use open_guard::preflight_unsupported_schema;
 
-pub(crate) mod agent_cli_intents;
+pub mod agent_cli_intents;
 mod compact;
 mod detached_terminals;
-pub(crate) use detached_terminals::DETACHED_TERMINAL_WORKSPACE_KEY;
+pub use detached_terminals::DETACHED_TERMINAL_WORKSPACE_KEY;
 use detached_terminals::require_live_workspace;
 mod effect_store;
-pub(crate) mod feed_local_store;
+pub mod feed_local_store;
 pub use compact::{RegistryCompactError, RegistryCompaction, compact_registry};
 mod browser_profile_proxy;
-pub(crate) mod history_check;
+pub mod history_check;
 mod idle_policy_store;
 mod journal_extensions;
 mod mutation_ledger;
-pub(crate) mod mutation_ledger_retention;
+pub mod mutation_ledger_retention;
 mod open_guard;
-pub(crate) mod output_cleanup;
-pub(crate) mod personal_bookmarks;
+pub mod output_cleanup;
+pub mod personal_bookmarks;
 mod personal_browser_grants;
 mod personal_browser_profiles;
-pub(crate) mod personal_mutations;
+pub mod personal_mutations;
 mod personal_session_icon;
-pub(crate) mod personal_store;
-pub(crate) mod premigrate;
+pub mod personal_store;
+pub mod premigrate;
 mod projection_size;
 use projection_size::{
     MAX_PROJECTION_BYTES, MAX_RESOURCE_API_PROJECTION_BYTES, note_projection_size,
 };
 mod host_identity;
-pub(crate) use host_identity::StoredIds;
+pub use host_identity::StoredIds;
 mod identity_load;
 mod personal_terminals;
-pub(crate) mod presentation_store;
+pub mod presentation_store;
 mod public_fold;
-pub(crate) use public_fold::volatile_fields;
+pub use public_fold::volatile_fields;
 mod public_projection_store;
 mod receipt_env;
-pub(crate) mod registry_connection;
+pub mod registry_connection;
 mod root_identity;
 use identity_load::{load_or_create_machine_id, load_or_create_resource_effect_pepper};
-pub(crate) mod segment_codec;
-pub(crate) mod terminal_end_prefetch;
-pub(crate) mod wal_durability;
-pub(crate) use registry_connection::RegistryConnection;
+pub mod segment_codec;
+pub mod terminal_end_prefetch;
+pub mod wal_durability;
+pub use registry_connection::RegistryConnection;
 mod registry_intent;
-pub(crate) use registry_intent::{OwnedTransactionWrite, RegistryIntent, RegistryReceipt};
+pub use registry_intent::{OwnedTransactionWrite, RegistryIntent, RegistryReceipt};
 mod terminal_commit_intent;
-pub(crate) use terminal_commit_intent::TerminalCommitIntent;
+pub use terminal_commit_intent::TerminalCommitIntent;
 mod workspace_commit_intent;
 mod workspace_rows_commit;
 use workspace_rows_commit::{
     commit_workspace_registry_in_transaction, commit_workspace_rows_in_transaction,
     insert_workspace_row_in_transaction,
 };
-pub(crate) mod workspace_name_store;
-pub(crate) use workspace_commit_intent::{
+pub mod workspace_name_store;
+pub use workspace_commit_intent::{
     WorkspaceCommitIntent, WorkspaceCommitReceipt, WorkspaceInsert,
 };
-pub(crate) mod relaunch_store;
+pub mod relaunch_store;
 mod resource_effect_commit;
-pub(crate) mod resource_store;
-pub(crate) mod screen_store;
-pub(crate) mod session_journal;
+pub mod resource_store;
+pub mod screen_store;
+pub mod session_journal;
 pub mod synth;
-pub(crate) mod terminal_archive_store;
+pub mod terminal_archive_store;
 mod terminal_exit_store;
 mod terminal_keep_store;
 mod terminal_resource_close_store;
-pub(crate) mod terminal_state_end;
+pub mod terminal_state_end;
 pub use terminal_state_end::EndedTerminalState;
-pub(crate) mod program_resume_store;
-pub(crate) mod terminal_respawn_store;
-pub(crate) mod terminal_resume_store;
+pub mod program_resume_store;
+pub mod terminal_respawn_store;
+pub mod terminal_resume_store;
 mod terminal_unplaced_store;
 mod topology_close_store;
 
 pub use crate::state::kept_tab_store::KeptTabRecord;
 pub use crate::state::tab_state_store::TabAttentionRecord;
-pub(crate) use effect_store::{
+pub use effect_store::{
     EffectCommitFinish, EffectCommitIntent, EffectCommitReceipt, ResourceWorkspaceClose,
 };
 pub use effect_store::{
@@ -166,19 +166,19 @@ use effect_store::{
     create_resource_effect_schema, delete_legacy_sensitive_effect_receipts,
     initialize_resource_input_receipt_retention, recover_resource_effects,
 };
-pub(crate) use journal_extensions::JOURNAL_CHECKPOINTS_KEPT;
+pub use journal_extensions::JOURNAL_CHECKPOINTS_KEPT;
 use journal_extensions::create_journal_extensions_schema;
 pub use journal_extensions::{
     JournalAppendCommit, JournalCheckpoint, JournalContentRef, JournalEventSchema,
     JournalHookDeliveryPolicy, JournalHookExec, JournalHookFilter, JournalHookManifest,
     JournalHookRegex, JournalHookRetry, JournalIngress, JournalProducerManifest, JournalSegment,
 };
-pub(crate) use journal_extensions::{
+pub use journal_extensions::{
     JournalCheckpointCommit, JournalCheckpointSummary, JournalContentBlob, JournalHookAttempt,
     JournalHookDelivery, JournalHookDeliveryResult, JournalHookScan, JournalHookState,
     JournalSegmentSealCommit, JournalSegmentSealStart,
 };
-pub(crate) use mutation_ledger::insert_resource_mutation;
+pub use mutation_ledger::insert_resource_mutation;
 pub use mutation_ledger::{Actor, WorkspaceMutation};
 pub use personal_browser_profiles::{BrowserProfileInput, BrowserProfileUpdate};
 pub use personal_mutations::{PersonalWorkspaceUpdate, ProfileInput, ProfileUpdate};
@@ -191,17 +191,17 @@ pub use presentation_store::{
     validate_workspace_group_id,
 };
 pub use public_projection_store::RegistryPublicProjections;
-pub(crate) use public_projection_store::agent_projection_extra;
-#[cfg(test)]
+pub use public_projection_store::agent_projection_extra;
+#[cfg(any(test, feature = "test-support"))]
 pub use public_projection_store::{RegistryAgentProjection, RegistryNotificationProjection};
-#[cfg(test)]
-pub(crate) use public_projection_store::{
+#[cfg(any(test, feature = "test-support"))]
+pub use public_projection_store::{
     agent_hook_fence_rows_read_on_this_thread, agent_projection_rows_read_on_this_thread,
 };
-#[cfg(test)]
-pub(crate) use resource_store::AGENT_HOOK_MAX_ATTEMPTS;
-pub(crate) use resource_store::validate_registry_screen_projection;
-pub(crate) use resource_store::{
+#[cfg(any(test, feature = "test-support"))]
+pub use resource_store::AGENT_HOOK_MAX_ATTEMPTS;
+pub use resource_store::validate_registry_screen_projection;
+pub use resource_store::{
     AGENT_HOOK_MAX_RETRY_PAGES_PER_WAKE, AgentHookPendingFailure, AgentHookProjectionState,
     AgentHookRetryClass,
 };
@@ -220,7 +220,7 @@ use resource_store::{
     migrate_resource_tabs_to_multiview, repair_resources_at_open,
     resource_tabs_needs_multiview_normalization, validate_resource_invariants,
 };
-pub(crate) use resource_store::{
+pub use resource_store::{
     load_live_terminal_resource_ids, load_resource_topology_scoped, load_session_panes,
     load_session_tabs, load_terminal_tabs, load_topology_frame,
 };
@@ -237,9 +237,9 @@ use session_journal::{
     append_resource_journal_record, create_session_journal_schema,
     migrate_resource_events_to_session_journal,
 };
-pub(crate) use session_journal::{SessionJournalReader, unix_epoch_ms};
-pub(crate) use terminal_snapshot_read::load_terminal_rows;
-pub(crate) use topology_close_store::TopologyCloseCommit;
+pub use session_journal::{SessionJournalReader, unix_epoch_ms};
+pub use terminal_snapshot_read::load_terminal_rows;
+pub use topology_close_store::TopologyCloseCommit;
 
 // Schema 9 shipped independently on the journal and multiview development
 // branches. Schema 10 shipped the journal extensions. Version 11 is the first
@@ -249,8 +249,8 @@ pub(crate) use topology_close_store::TopologyCloseCommit;
 // binary content to journal rows. Version 14 gives resource API frontend
 // projections one owned envelope instead of storing anonymous projection JSON.
 // Version 15 normalizes legacy terminal exits to the exact public receipt shape.
-pub(crate) const SCHEMA_VERSION: i64 = 15;
-pub(crate) const RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: i64 = 15;
+pub const RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION: u32 = 2;
 /// The registry runs with `synchronous=NORMAL` in WAL mode
 /// (`wal_durability.rs`): a commit is in the WAL when it returns, which a
 /// crash, kill or restart of the daemon keeps; only a power loss or kernel
@@ -264,28 +264,28 @@ pub(crate) const RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION: u32 = 2;
 /// (notification_reads_survive_restart_and_eviction_prunes_them: 19.3 s on a
 /// fleet Mac, 0.18 s on Linux). Daemon binaries, including every integration
 /// test's daemon, keep F_FULLFSYNC.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const REGISTRY_FULLFSYNC_PRAGMA: &str = "PRAGMA fullfsync=ON;";
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const REGISTRY_FULLFSYNC_PRAGMA: &str = "PRAGMA fullfsync=OFF;";
 
 const RESOURCE_EFFECT_PEPPER_SCHEMA_VERSION: i64 = 7;
 const MAX_ID_LEN: usize = 128;
 const MAX_WORKSPACE_KEY_LEN: usize = 256;
 const MAX_LAUNCH_SPEC_BYTES: usize = 1024 * 1024;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 100_000;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 64;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 512 * 1024 * 1024;
 // A fresh test registry is already close to 1 MiB (one page per table and
 // index); the test bound leaves room for new tables.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 2 * 1024 * 1024;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 1024;
 const RESOURCE_EFFECT_PEPPER_BYTES: usize = 32;
 const RESOURCE_EFFECT_PEPPER_FILE: &str = "resource-effect-pepper";
@@ -296,16 +296,16 @@ const JOURNAL_PLUGIN_GENERATION_META_KEY: &str = "journal_plugin_generation";
 const JOURNAL_AUTO_VACUUM_META_KEY: &str = "journal_auto_vacuum_migrated";
 const RESOURCE_EFFECT_PEPPER_ID_DOMAIN: &[u8] = b"cmux.resource-effect-pepper-id.v1";
 const RESOURCE_INPUT_RECEIPT_DOMAIN: &[u8] = b"cmux.resource-input-receipt.v2";
-pub(crate) const WORKSPACE_REGISTRY_FILE: &str = "workspace-registry.sqlite3";
+pub const WORKSPACE_REGISTRY_FILE: &str = "workspace-registry.sqlite3";
 /// The first part and the last part of the name that a reset gives a session
 /// folder before it deletes it: `.reset-NAME-KIND-UUID.deleting`, a direct
 /// child of the state root (session_reset.rs). The rollback check reads each
 /// folder with such a name (store_schemas.rs).
-pub(crate) const RESET_DIR_HEAD: &str = ".reset-";
-pub(crate) const RESET_DIR_TAIL: &str = ".deleting";
+pub const RESET_DIR_HEAD: &str = ".reset-";
+pub const RESET_DIR_TAIL: &str = ".deleting";
 
 /// An extra write that runs inside a workspace-registry commit transaction.
-pub(crate) type RegistryTransactionWrite<'a> = &'a dyn Fn(&Transaction<'_>) -> anyhow::Result<()>;
+pub type RegistryTransactionWrite<'a> = &'a dyn Fn(&Transaction<'_>) -> anyhow::Result<()>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedWorkspaceRegistrySchema {
@@ -548,7 +548,7 @@ impl TerminalOnExit {
     }
 
     /// The `terminal_hosts.on_exit` column value.
-    pub(crate) fn column(self) -> &'static str {
+    pub fn column(self) -> &'static str {
         match self {
             Self::Shell => "keep",
             policy => policy.as_str(),
@@ -556,14 +556,14 @@ impl TerminalOnExit {
     }
 
     /// Whether the tabs stay with the final screen after the process ends.
-    pub(crate) fn keeps_views(self) -> bool {
+    pub fn keeps_views(self) -> bool {
         matches!(self, Self::Keep | Self::Shell)
     }
 }
 
 /// The `launch_spec_json` stored for `terminal`: its launch spec, plus the
 /// `shell` policy marker.
-pub(crate) fn durable_launch_spec(terminal: &RegistryTerminal) -> Value {
+pub fn durable_launch_spec(terminal: &RegistryTerminal) -> Value {
     let mut launch_spec = terminal.launch_spec.clone();
     if terminal.on_exit == TerminalOnExit::Shell
         && let Some(object) = launch_spec.as_object_mut()
@@ -605,7 +605,7 @@ pub struct TerminalRegistryCommit {
 /// A replay cannot acquire a cross-domain side effect that was not part of
 /// its original transaction. Keep the receipt source explicit so the mux can
 /// reconcile only the revision owned by that receipt.
-pub(crate) enum TerminalResourceCloseCommit {
+pub enum TerminalResourceCloseCommit {
     TerminalReplay(TerminalRegistryCommit),
     ResourceReplay {
         terminal: TerminalRegistryCommit,
@@ -889,7 +889,7 @@ pub struct ProjectionCommit {
 /// session concurrently.
 pub struct WorkspaceRegistry {
     /// Behind its own lock; lock order rules: see `registry_connection`.
-    pub(crate) connection: std::sync::Arc<RegistryConnection>,
+    pub connection: std::sync::Arc<RegistryConnection>,
     database_path: Option<PathBuf>,
     /// How long each step of this registry's open took (the owner's
     /// `startup-timings.jsonl`); taken once by the owner's start.
@@ -904,13 +904,13 @@ pub struct WorkspaceRegistry {
     public_fold: Option<public_fold::PublicTopologyFold>,
     /// Projection and commit spans for `server-stats`; the mux keeps a clone.
     resource_projection_stats: std::sync::Arc<crate::diagnostics::ResourceProjectionStats>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_patch_failures_remaining: Cell<u64>,
     /// How many next topology snapshot reads fail (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     topology_snapshot_failures_remaining: Cell<u64>,
-    pub(crate) lease: Option<SessionLease>,
-    pub(crate) session_guard: Option<SessionLease>,
+    pub lease: Option<SessionLease>,
+    pub session_guard: Option<SessionLease>,
     /// This open swapped in a registry without stored output.
     output_cleanup_swapped: bool,
     /// The client whose idle stop raised the fence
@@ -920,7 +920,7 @@ pub struct WorkspaceRegistry {
 
 /// What a terminal write gets while an idle stop's fence is raised
 /// ([`WorkspaceRegistry::set_idle_stop_fence`]). No quote: it sits in SQL.
-pub(crate) const IDLE_STOP_FENCE_ERROR: &str =
+pub const IDLE_STOP_FENCE_ERROR: &str =
     "the daemon is stopping because it was idle; no terminal may start until it stops";
 
 /// Prepared statements each registry connection keeps compiled
@@ -928,7 +928,7 @@ pub(crate) const IDLE_STOP_FENCE_ERROR: &str =
 /// append, hook and journal read paths run the same few dozen statements for
 /// every agent hook; compiling them each time was about a fifth of the
 /// daemon's SQLite time on that path. A statement costs a few KiB.
-pub(crate) const REGISTRY_STATEMENT_CACHE_CAPACITY: usize = 128;
+pub const REGISTRY_STATEMENT_CACHE_CAPACITY: usize = 128;
 
 impl WorkspaceRegistry {
     pub fn snapshot(&self) -> anyhow::Result<RegistrySnapshot> {
@@ -941,7 +941,7 @@ impl WorkspaceRegistry {
     }
 
     /// Read the resource cursor without materializing the workspace graph.
-    pub(crate) fn resource_revision(&self) -> anyhow::Result<u64> {
+    pub fn resource_revision(&self) -> anyhow::Result<u64> {
         current_resource_revision(&self.connection.get())
     }
 
@@ -951,7 +951,7 @@ impl WorkspaceRegistry {
     /// until the recovered effect can publish its complete topology in one
     /// revision. The daemon rehydrates them only during startup so terminal
     /// host adoption can finish that transaction.
-    pub(crate) fn interrupted_resource_workspaces(
+    pub fn interrupted_resource_workspaces(
         &self,
     ) -> anyhow::Result<Vec<(usize, RegistryWorkspace)>> {
         let db = self.connection.get();
@@ -1027,7 +1027,7 @@ impl WorkspaceRegistry {
         &self.machine_id
     }
 
-    pub(crate) fn resource_projection_stats(
+    pub fn resource_projection_stats(
         &self,
     ) -> &std::sync::Arc<crate::diagnostics::ResourceProjectionStats> {
         &self.resource_projection_stats
@@ -1069,7 +1069,7 @@ impl WorkspaceRegistry {
     /// `terminal_hosts` goes through it): a creation, adoption, respawn,
     /// restore or resource projection is refused at its write, whatever
     /// path it takes.
-    pub(crate) fn set_idle_stop_fence(&mut self, owner: Option<u64>) -> anyhow::Result<()> {
+    pub fn set_idle_stop_fence(&mut self, owner: Option<u64>) -> anyhow::Result<()> {
         const LIVE: &str = "('launching', 'adopting', 'running')";
         let sql = if owner.is_some() {
             format!(
@@ -1092,7 +1092,7 @@ impl WorkspaceRegistry {
     }
 
     /// The client whose idle stop raised the fence, while it is raised.
-    pub(crate) fn idle_stop_fence_owner(&self) -> Option<u64> {
+    pub fn idle_stop_fence_owner(&self) -> Option<u64> {
         self.idle_stop_fence
     }
 
@@ -1151,7 +1151,7 @@ impl WorkspaceRegistry {
         Ok(commit)
     }
 
-    pub(crate) fn replay_terminal_close(
+    pub fn replay_terminal_close(
         &self,
         mutation: &WorkspaceMutation,
         terminal_id: &str,
@@ -1178,8 +1178,8 @@ impl WorkspaceRegistry {
         Ok(result)
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_terminal_close_failure(&self, enabled: bool) -> anyhow::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_terminal_close_failure(&self, enabled: bool) -> anyhow::Result<()> {
         if enabled {
             self.connection.get().execute_batch(
                 "CREATE TEMP TRIGGER cmux_test_fail_terminal_close
@@ -2010,7 +2010,7 @@ fn terminal_replay(
     }))
 }
 
-pub(crate) fn validate_identifier(label: &str, value: &str) -> anyhow::Result<()> {
+pub fn validate_identifier(label: &str, value: &str) -> anyhow::Result<()> {
     if value.trim().is_empty() {
         anyhow::bail!("{label} cannot be empty");
     }
@@ -2036,7 +2036,7 @@ fn validate_workspace_key(value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn canonical_json(value: &Value) -> anyhow::Result<String> {
+pub fn canonical_json(value: &Value) -> anyhow::Result<String> {
     fn write(value: &Value, output: &mut String) -> anyhow::Result<()> {
         match value {
             Value::Object(map) => {
@@ -2072,13 +2072,13 @@ pub(crate) fn canonical_json(value: &Value) -> anyhow::Result<String> {
     Ok(output)
 }
 
-pub(crate) fn meta_value(connection: &Connection, key: &str) -> anyhow::Result<Option<String>> {
+pub fn meta_value(connection: &Connection, key: &str) -> anyhow::Result<Option<String>> {
     Ok(connection
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| row.get(0))
         .optional()?)
 }
 
-pub(crate) fn required_meta(connection: &Connection, key: &str) -> anyhow::Result<String> {
+pub fn required_meta(connection: &Connection, key: &str) -> anyhow::Result<String> {
     meta_value(connection, key)?
         .ok_or_else(|| anyhow::anyhow!("workspace registry is missing {key}"))
 }
@@ -2086,7 +2086,7 @@ pub(crate) fn required_meta(connection: &Connection, key: &str) -> anyhow::Resul
 /// [`WorkspaceRegistry::snapshot`] on `connection`: the registry's own
 /// connection under its lock, or its read-only connection for a read that
 /// must not wait for a writer (`resource_api::read_committed_registry`).
-pub(crate) fn registry_snapshot_in(
+pub fn registry_snapshot_in(
     connection: &Connection,
     registry_id: &str,
     generation: &str,
@@ -2160,7 +2160,7 @@ fn transaction_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
     value.parse().context("workspace registry revision is invalid")
 }
 
-pub(crate) fn current_terminal_revision(connection: &Connection) -> anyhow::Result<u64> {
+pub fn current_terminal_revision(connection: &Connection) -> anyhow::Result<u64> {
     required_meta(connection, "terminal_revision")?
         .parse()
         .context("terminal registry revision is invalid")
@@ -2170,7 +2170,7 @@ fn current_resource_revision(connection: &Connection) -> anyhow::Result<u64> {
     required_meta(connection, "resource_revision")?.parse().context("resource revision is invalid")
 }
 
-pub(crate) fn transaction_resource_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
+pub fn transaction_resource_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
     let value: String = transaction.query_row(
         "SELECT value FROM meta WHERE key = 'resource_revision'",
         [],
@@ -2192,24 +2192,29 @@ const MACHINE_ID_FILE: &str = "machine-id";
 const MACHINE_ID_LOCK_FILE: &str = "machine-id.lock";
 const SESSION_WRITER_LOCK_FILE: &str = "writer.lock";
 const TERMINAL_HOST_PUBLICATION_LOCK_FILE: &str = ".publication.lock";
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 static RESET_RENAME_SYNC_FAILURE_ROOT: std::sync::Mutex<Option<PathBuf>> =
     std::sync::Mutex::new(None);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 static RESET_DELETE_AFTER_MANIFEST_FILE: std::sync::Mutex<Option<(PathBuf, PathBuf)>> =
     std::sync::Mutex::new(None);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 static RESET_DELETE_AFTER_CHILD_VERIFY_FILE: std::sync::Mutex<Option<PathBuf>> =
     std::sync::Mutex::new(None);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 static RESET_REMOVE_LEGACY_HOST_RECORD_BEFORE_LIVENESS: std::sync::Mutex<Option<PathBuf>> =
     std::sync::Mutex::new(None);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 static RESET_UNSUPPORTED_CHECKED_DELETION_ROOT: std::sync::Mutex<Option<PathBuf>> =
     std::sync::Mutex::new(None);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 static RESET_RECREATE_SESSION_DIR_AFTER_STAGING: std::sync::Mutex<Option<PathBuf>> =
     std::sync::Mutex::new(None);
 
@@ -2294,7 +2299,7 @@ fn prepare_terminal_host_root_for_reset(
             }
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     inject_legacy_terminal_host_record_removal_before_liveness(root)?;
     for (record_path, record) in &records {
         match crate::terminal_host_runtime::terminal_host_record_liveness(record_path, record)? {
@@ -2318,7 +2323,7 @@ fn prepare_terminal_host_root_for_reset(
     Ok(live_marker_leases)
 }
 
-#[cfg(all(unix, test))]
+#[cfg(all(unix, any(test, feature = "test-support")))]
 fn inject_legacy_terminal_host_record_removal_before_liveness(root: &Path) -> anyhow::Result<()> {
     let mut record = RESET_REMOVE_LEGACY_HOST_RECORD_BEFORE_LIVENESS
         .lock()
@@ -2470,11 +2475,11 @@ fn session_storage_component(session: &str) -> String {
     format!("{readable}-{hash:016x}")
 }
 
-pub(crate) fn new_uuid_v4() -> String {
+pub fn new_uuid_v4() -> String {
     try_new_uuid_v4().expect("operating system randomness unavailable")
 }
 
-pub(crate) fn try_new_uuid_v4() -> anyhow::Result<String> {
+pub fn try_new_uuid_v4() -> anyhow::Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| crate::resource::ResourceError::allocation("uuid"))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -2500,7 +2505,7 @@ pub(crate) fn try_new_uuid_v4() -> anyhow::Result<String> {
     ))
 }
 
-pub(crate) fn is_canonical_workspace_key(value: &str) -> bool {
+pub fn is_canonical_workspace_key(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(index, byte)| {

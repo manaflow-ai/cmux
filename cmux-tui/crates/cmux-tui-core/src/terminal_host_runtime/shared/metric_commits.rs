@@ -31,7 +31,7 @@ impl HostShared {
         }
     }
 
-    pub(crate) fn set_cell_pixel_size(
+    pub fn set_cell_pixel_size(
         &self,
         width_px: u16,
         height_px: u16,
@@ -145,7 +145,7 @@ impl HostShared {
         Ok(acknowledgement_queued)
     }
 
-    pub(crate) fn set_kitty_graphics_limits(
+    pub fn set_kitty_graphics_limits(
         &self,
         limits: KittyGraphicsLimits,
         request_id: u64,

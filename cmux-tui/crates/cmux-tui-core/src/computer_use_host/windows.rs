@@ -198,12 +198,12 @@ fn account_sid(account: &str) -> Result<String, String> {
     sid_string(sid.as_mut_ptr().cast()).ok_or_else(|| format!("cannot name the account {account}"))
 }
 
-pub(crate) struct NativeLauncher {
+pub struct NativeLauncher {
     exe: PathBuf,
 }
 
 impl NativeLauncher {
-    pub(crate) fn new(exe: PathBuf) -> Self {
+    pub fn new(exe: PathBuf) -> Self {
         Self { exe }
     }
 
@@ -434,7 +434,7 @@ struct AllowedAce {
 
 /// The owner file is owned by SYSTEM or Administrators and only they (or
 /// TrustedInstaller) may write it.
-pub(crate) fn owner_only_file(path: &Path) -> Result<(), String> {
+pub fn owner_only_file(path: &Path) -> Result<(), String> {
     let name = wide_os(path);
     let mut owner: *mut c_void = std::ptr::null_mut();
     let mut dacl: *mut ACL = std::ptr::null_mut();

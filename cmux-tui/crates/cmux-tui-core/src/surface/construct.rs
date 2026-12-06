@@ -6,7 +6,7 @@ use super::*;
 
 impl Surface {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn spawn(
+    pub fn spawn(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -19,7 +19,7 @@ impl Surface {
     /// Spawn runtime-only terminal content which is not part of the public
     /// resource tree, such as a sidebar view process.
     #[allow(dead_code)]
-    pub(crate) fn spawn_auxiliary(
+    pub fn spawn_auxiliary(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -29,7 +29,7 @@ impl Surface {
         Self::spawn_auxiliary_at_cell_pixels(id, opts, mux, cell_pixels)
     }
 
-    pub(crate) fn spawn_auxiliary_at_cell_pixels(
+    pub fn spawn_auxiliary_at_cell_pixels(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -46,7 +46,7 @@ impl Surface {
         )
     }
 
-    pub(crate) fn spawn_at_cell_pixels(
+    pub fn spawn_at_cell_pixels(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -64,7 +64,7 @@ impl Surface {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn spawn_with_resource_identity(
+    pub fn spawn_with_resource_identity(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,
@@ -151,7 +151,7 @@ impl Surface {
 
     /// Build the surface of a host from [`Surface::prelaunch_hosted`].
     #[cfg(any(unix, windows))]
-    pub(crate) fn spawn_prelaunched(
+    pub fn spawn_prelaunched(
         host: PrelaunchedHost,
         mux: Weak<Mux>,
     ) -> anyhow::Result<Arc<Surface>> {
@@ -184,7 +184,7 @@ impl Surface {
     /// `launch` is the reserved terminal id, the VT replay its host applies
     /// before the child's first byte, the workspace its first record names
     /// and the spare host process to use (a hosted launch with an id only).
-    pub(crate) fn spawn_with_terminal_id_and_resource_identity_at_cell_pixels(
+    pub fn spawn_with_terminal_id_and_resource_identity_at_cell_pixels(
         id: SurfaceId,
         opts: SurfaceOptions,
         mux: Weak<Mux>,

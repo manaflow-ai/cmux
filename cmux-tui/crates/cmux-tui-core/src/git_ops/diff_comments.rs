@@ -43,12 +43,12 @@ mod send_tests;
 mod thread;
 
 /// Advertised in identify: the session host owns `diff.comments.*`.
-pub(crate) const CAPABILITY: &str = "diff-comments-v1";
+pub const CAPABILITY: &str = "diff-comments-v1";
 /// Advertised in identify: the session host answers `diff.comments.send`.
-pub(crate) const SEND_CAPABILITY: &str = "diff-comments-send-v1";
+pub const SEND_CAPABILITY: &str = "diff-comments-send-v1";
 /// Advertised in identify: the session host keeps review threads
 /// (`diff.comments.thread`, and `diff.comments.send` with `threads: true`).
-pub(crate) const THREADS_CAPABILITY: &str = "diff-comments-threads-v1";
+pub const THREADS_CAPABILITY: &str = "diff-comments-threads-v1";
 
 const DIRECTORY: &str = "diff-comments";
 /// The longest root, in bytes.

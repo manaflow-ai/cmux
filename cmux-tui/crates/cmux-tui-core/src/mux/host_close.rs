@@ -49,7 +49,7 @@ struct HostCloseState {
 
 /// Shared queue of hosts that were asked to exit.
 #[derive(Default)]
-pub(crate) struct TerminalHostCloses {
+pub struct TerminalHostCloses {
     state: Mutex<HostCloseState>,
     idle: Condvar,
 }
@@ -169,7 +169,7 @@ impl TerminalHostCloses {
     /// deadline, so a long queue that keeps progressing is waited for; a
     /// fixed deadline from the first enqueue made the hosts at the end of a
     /// large teardown miss it.
-    pub(crate) fn wait_idle(&self, stall: Duration, ceiling: Instant) -> bool {
+    pub fn wait_idle(&self, stall: Duration, ceiling: Instant) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut progress = (state.steps, Instant::now() + stall);
         while state.pending != 0 {
@@ -187,7 +187,7 @@ impl TerminalHostCloses {
     }
 
     #[cfg(test)]
-    pub(crate) fn pending(&self) -> usize {
+    pub fn pending(&self) -> usize {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).pending
     }
 }

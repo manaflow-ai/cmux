@@ -101,7 +101,7 @@ impl Mux {
     /// only. The full form walked every surface of the session and read each directory's git
     /// HEAD from disk for one closed workspace, so a close cost more in a bigger session.
     #[track_caller]
-    pub(crate) fn tree_decorations_of_workspace(&self, workspace: WorkspaceId) -> TreeDecorations {
+    pub fn tree_decorations_of_workspace(&self, workspace: WorkspaceId) -> TreeDecorations {
         self.decorations_of_workspace(Some(workspace), false)
     }
 
@@ -109,7 +109,7 @@ impl Mux {
     /// it has no surface, so it needs the presentation and no surface's marker or directory. The
     /// full form walked every surface of the session for each create.
     #[track_caller]
-    pub(crate) fn tree_decorations_of_new_empty_workspace(&self) -> TreeDecorations {
+    pub fn tree_decorations_of_new_empty_workspace(&self) -> TreeDecorations {
         self.decorations_of_workspace(None, false)
     }
 
@@ -159,7 +159,7 @@ impl Mux {
     /// delta, so no surface's decoration is read. The full form walked every surface of the
     /// session for one renamed or moved workspace, so a rename cost more in a bigger session.
     #[track_caller]
-    pub(crate) fn tree_decorations_of_target(
+    pub fn tree_decorations_of_target(
         &self,
         id: Option<WorkspaceId>,
         key: Option<&str>,
@@ -181,7 +181,7 @@ impl Mux {
     /// state waits for the copy only. Each durable mutation makes the same
     /// copy; the routing tables in it are shared, not copied (route_table.rs).
     #[track_caller]
-    pub(crate) fn tree_state_and_decorations(&self) -> (State, TreeDecorations) {
+    pub fn tree_state_and_decorations(&self) -> (State, TreeDecorations) {
         let presentation = self.presentation_snapshot();
         let state = State::clone(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
         let notifications = self.surface_notifications_in_state(&state);

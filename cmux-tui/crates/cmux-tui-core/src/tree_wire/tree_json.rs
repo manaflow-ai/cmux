@@ -30,18 +30,18 @@ use std::collections::HashMap;
 /// ([`short_id_without_set`], every ID a session allocates), else the whole session's assignment,
 /// made once and only then. A delta's entity (one screen, pane or tab) then costs what it shows,
 /// never the whole session (#32408).
-pub(crate) struct ShortIds<'a> {
+pub struct ShortIds<'a> {
     state: &'a State,
     assigned: std::cell::OnceCell<HashMap<u64, String>>,
 }
 
 impl<'a> ShortIds<'a> {
-    pub(crate) fn of(state: &'a State) -> Self {
+    pub fn of(state: &'a State) -> Self {
         Self { state, assigned: std::cell::OnceCell::new() }
     }
 
     /// The short ID of `id`; empty for an ID the tree does not hold (as before).
-    pub(crate) fn get(&self, id: u64) -> String {
+    pub fn get(&self, id: u64) -> String {
         short_id_without_set(id).unwrap_or_else(|| {
             self.assigned
                 .get_or_init(|| tree_short_ids(self.state))
@@ -52,7 +52,7 @@ impl<'a> ShortIds<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Panes serialized on this thread (`pane_json`): a unit test reads how much of the tree one
     /// change builds (#32408).
@@ -60,12 +60,12 @@ thread_local! {
 }
 
 /// Panes serialized on this thread so far.
-#[cfg(test)]
-pub(crate) fn panes_built_for_test() -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn panes_built_for_test() -> u64 {
     PANES_BUILT.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Test seam: runs once on this thread between an entity's build and the whole tree's build in
     /// `tree_entity_json`'s check, as a terminal's reader could run there on another thread.
@@ -75,18 +75,18 @@ thread_local! {
 
 /// Runs `hook` once, the next time `tree_entity_json` on this thread has built an entity and has not
 /// built the whole tree yet.
-#[cfg(test)]
-pub(crate) fn set_entity_check_hook_for_test(hook: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_entity_check_hook_for_test(hook: impl FnOnce() + 'static) {
     ENTITY_CHECK_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
 }
 
-pub(crate) fn pane_json(
+pub fn pane_json(
     state: &State,
     id: PaneId,
     short_ids: &ShortIds<'_>,
     notifications: &TreeDecorations,
 ) -> Value {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     PANES_BUILT.with(|built| built.set(built.get() + 1));
     let Some(pane) = state.panes.get(&id) else {
         return json!({ "id": id, "dead": true });
@@ -302,7 +302,7 @@ fn shown_title_fields(tab: &mut Value) {
     tab.insert("title_activity", shown.activity.map(crate::TitleActivity::as_str).into());
 }
 
-pub(crate) fn workspaces_json(state: &State, notifications: &TreeDecorations) -> Value {
+pub fn workspaces_json(state: &State, notifications: &TreeDecorations) -> Value {
     let short_ids = ShortIds::of(state);
     let workspaces = state
         .workspaces
@@ -326,7 +326,7 @@ pub(crate) fn workspaces_json(state: &State, notifications: &TreeDecorations) ->
 /// order, and `total`, how many the client may see (`list-workspaces` `limit`). Builds only
 /// those rows, and stops at the first row past `budget` bytes of rows (a row longer than the
 /// budget alone still goes out when it is first). Returns how many rows it took.
-pub(crate) fn workspaces_json_at(
+pub fn workspaces_json_at(
     state: &State,
     notifications: &TreeDecorations,
     indices: &[usize],
@@ -357,7 +357,7 @@ pub(crate) fn workspaces_json_at(
     (value, taken)
 }
 
-pub(crate) fn tree_short_ids(state: &State) -> HashMap<u64, String> {
+pub fn tree_short_ids(state: &State) -> HashMap<u64, String> {
     let ids = state
         .workspaces
         .iter()
@@ -516,7 +516,7 @@ fn workspace_unread_count(
 /// `selection-changed` (`tree-selection-deltas-v1`): the whole selection of workspace `workspace`
 /// (its active screen, each screen's active pane, each pane's active tab and focus stamp) and the
 /// focused workspace, in O(that workspace). Nil when the workspace is gone.
-pub(crate) fn selection_changed_json(state: &State, workspace: u64) -> Option<Value> {
+pub fn selection_changed_json(state: &State, workspace: u64) -> Option<Value> {
     let index = state.workspace_index(workspace)?;
     let entry = state.workspaces.get(index)?;
     let screens = entry
@@ -552,7 +552,7 @@ pub(crate) fn selection_changed_json(state: &State, workspace: u64) -> Option<Va
 
 /// `workspace-presentation-changed` (`tree-selection-deltas-v1`): workspace `workspace`'s entity as
 /// `list-workspaces` has it, after a `workspace.update` of its title, color or icon. Nil when it is gone.
-pub(crate) fn workspace_presentation_changed_json(
+pub fn workspace_presentation_changed_json(
     state: &State,
     notifications: &TreeDecorations,
     workspace: u64,
@@ -564,7 +564,7 @@ pub(crate) fn workspace_presentation_changed_json(
     )
 }
 
-pub(crate) fn tree_entity_json(
+pub fn tree_entity_json(
     state: &State,
     notifications: &TreeDecorations,
     kind: TreeDeltaKind,
@@ -572,14 +572,14 @@ pub(crate) fn tree_entity_json(
 ) -> Option<Value> {
     let entity = entity_json(state, notifications, kind, id);
     // Unit tests check every entity against the whole tree's value at that place (not counted as built).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if !SKIP_ENTITY_CHECK.with(std::cell::Cell::get) {
         check_entity_against_whole_tree(state, notifications, kind, id, &entity);
     }
     entity
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Benches only: entities built on this thread skip the whole-tree check, which the
     /// daemon never runs (it builds the whole tree per entity, so a bench that kept it
@@ -588,14 +588,14 @@ thread_local! {
 }
 
 /// Benches only: entities built on this thread from now on skip the whole-tree check.
-#[cfg(test)]
-pub(crate) fn skip_entity_check_on_this_thread_for_bench() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn skip_entity_check_on_this_thread_for_bench() {
     SKIP_ENTITY_CHECK.with(|skip| skip.set(true));
 }
 
 /// How many times the check reads an entity whose live fields keep moving before it gives up on
 /// comparing it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const ENTITY_CHECK_ATTEMPTS: usize = 16;
 
 /// Unit tests: `entity` (built alone) equals the whole tree's value at its place. Both builders
@@ -606,7 +606,7 @@ const ENTITY_CHECK_ATTEMPTS: usize = 16;
 /// set between the builds (#35765: a directory publication's tab delta, built on the terminal
 /// publisher while the shell sets its title at a prompt) is read again, not reported as a
 /// difference. Not counted as built.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn check_entity_against_whole_tree(
     state: &State,
     notifications: &TreeDecorations,
@@ -692,7 +692,7 @@ fn entity_json(
 }
 
 /// The entity at `kind`/`id` read from the whole tree: what [`entity_json`] must equal.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn entity_from_whole_tree(
     state: &State,
     notifications: &TreeDecorations,
@@ -738,7 +738,7 @@ fn entity_from_whole_tree(
     }
 }
 
-pub(crate) fn tree_delta_json(delta: &TreeDelta, mux: &Mux) -> Value {
+pub fn tree_delta_json(delta: &TreeDelta, mux: &Mux) -> Value {
     let mut value = json!({
         "event": delta.kind.as_str(),
         "workspace": delta.workspace,

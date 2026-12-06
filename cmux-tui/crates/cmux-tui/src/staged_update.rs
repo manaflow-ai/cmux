@@ -73,7 +73,7 @@ pub(crate) fn own_facts() -> BuildFacts {
         commit: Some(crate::build_identity::identity().to_owned()),
         time: crate::build_identity::time(),
         capabilities: Some(
-            cmux_tui_core::server::build_capabilities().into_iter().map(str::to_owned).collect(),
+            cmux_tui_core_server::build_capabilities().into_iter().map(str::to_owned).collect(),
         ),
     }
 }

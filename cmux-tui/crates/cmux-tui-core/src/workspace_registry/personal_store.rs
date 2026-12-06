@@ -18,14 +18,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::JournalSubject;
-pub(crate) mod blobs;
+pub mod blobs;
 #[cfg(test)]
 mod session_record_tests;
 use super::presentation_store::{
     append_presentation_record, validate_presentation_color, validate_presentation_text,
     validate_workspace_group_id,
 };
-pub(crate) use blobs::require_icon_asset;
+pub use blobs::require_icon_asset;
 
 /// The built-in room. It always exists and cannot be deleted.
 pub const DEFAULT_PROFILE_ID: &str = "default";
@@ -55,7 +55,7 @@ pub const MAX_SESSION_CAPABILITIES_BYTES: usize =
 /// Longest accepted theme spec, in characters.
 pub const MAX_THEME_CHARS: usize = 256;
 
-pub(crate) fn create_personal_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_personal_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS profiles (
            profile_id TEXT PRIMARY KEY NOT NULL,
@@ -170,7 +170,7 @@ fn add_group_top_position(connection: &Connection) -> anyhow::Result<()> {
 /// session (followed by `default`), and its shared groups, membership and
 /// order copied into personal rows. Idempotent: a flag in `meta` records it,
 /// and every insert ignores existing rows.
-pub(crate) fn migrate_personal_v1(
+pub fn migrate_personal_v1(
     connection: &Connection,
     registry_id: &str,
     session_name: &str,
@@ -482,7 +482,7 @@ pub fn validate_profile_defaults(value: &Value) -> anyhow::Result<String> {
     Ok(text)
 }
 
-pub(crate) fn validate_appearance(color: Option<&str>, icon: Option<&str>) -> anyhow::Result<()> {
+pub fn validate_appearance(color: Option<&str>, icon: Option<&str>) -> anyhow::Result<()> {
     if let Some(color) = color {
         validate_presentation_color(color)?;
     }
@@ -492,7 +492,7 @@ pub(crate) fn validate_appearance(color: Option<&str>, icon: Option<&str>) -> an
     Ok(())
 }
 
-pub(crate) fn validate_name(label: &str, value: &str) -> anyhow::Result<()> {
+pub fn validate_name(label: &str, value: &str) -> anyhow::Result<()> {
     validate_presentation_text(label, value)
 }
 
@@ -503,7 +503,7 @@ fn parse_json(text: Option<String>) -> anyhow::Result<Option<Value>> {
         .transpose()
 }
 
-pub(crate) fn personal_revision(connection: &Connection) -> anyhow::Result<u64> {
+pub fn personal_revision(connection: &Connection) -> anyhow::Result<u64> {
     let value = connection
         .query_row("SELECT value FROM meta WHERE key = ?1", [REVISION_META_KEY], |row| {
             row.get::<_, String>(0)
@@ -512,7 +512,7 @@ pub(crate) fn personal_revision(connection: &Connection) -> anyhow::Result<u64> 
     Ok(value.map(|value| value.parse()).transpose()?.unwrap_or(0))
 }
 
-pub(crate) fn read_sessions(connection: &Connection) -> anyhow::Result<Vec<PersonalSession>> {
+pub fn read_sessions(connection: &Connection) -> anyhow::Result<Vec<PersonalSession>> {
     read_sessions_where(connection, None)
 }
 
@@ -573,7 +573,7 @@ fn read_sessions_where(
     Ok(sessions)
 }
 
-pub(crate) fn read_session(
+pub fn read_session(
     connection: &Connection,
     id: &str,
 ) -> anyhow::Result<Option<PersonalSession>> {
@@ -594,7 +594,7 @@ fn read_follows(connection: &Connection) -> anyhow::Result<HashMap<String, Vec<S
     Ok(follows)
 }
 
-pub(crate) fn read_profiles(connection: &Connection) -> anyhow::Result<Vec<PersonalProfile>> {
+pub fn read_profiles(connection: &Connection) -> anyhow::Result<Vec<PersonalProfile>> {
     let mut follows = read_follows(connection)?;
     let mut statement = connection.prepare(
         "SELECT profile_id, name, color, icon, theme, browser_profile_id, default_session_id, defaults_json
@@ -631,14 +631,14 @@ pub(crate) fn read_profiles(connection: &Connection) -> anyhow::Result<Vec<Perso
     Ok(profiles)
 }
 
-pub(crate) fn read_profile(
+pub fn read_profile(
     connection: &Connection,
     id: &str,
 ) -> anyhow::Result<Option<PersonalProfile>> {
     Ok(read_profiles(connection)?.into_iter().find(|profile| profile.id == id))
 }
 
-pub(crate) fn read_pins(connection: &Connection) -> anyhow::Result<Vec<PersonalPin>> {
+pub fn read_pins(connection: &Connection) -> anyhow::Result<Vec<PersonalPin>> {
     let mut statement = connection.prepare(
         "SELECT session_id, workspace_key, profile_id FROM profile_pins ORDER BY session_id, workspace_key",
     )?;
@@ -652,7 +652,7 @@ pub(crate) fn read_pins(connection: &Connection) -> anyhow::Result<Vec<PersonalP
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-pub(crate) fn read_groups(connection: &Connection) -> anyhow::Result<Vec<PersonalGroup>> {
+pub fn read_groups(connection: &Connection) -> anyhow::Result<Vec<PersonalGroup>> {
     // A slot is the index of the first personal workspace at or after it
     // (tie rule: a group before a workspace on the same position).
     let mut statement = connection.prepare(
@@ -694,14 +694,14 @@ pub(crate) fn read_groups(connection: &Connection) -> anyhow::Result<Vec<Persona
     Ok(groups)
 }
 
-pub(crate) fn read_group(
+pub fn read_group(
     connection: &Connection,
     id: &str,
 ) -> anyhow::Result<Option<PersonalGroup>> {
     Ok(read_groups(connection)?.into_iter().find(|group| group.id == id))
 }
 
-pub(crate) fn read_workspaces(connection: &Connection) -> anyhow::Result<Vec<PersonalWorkspace>> {
+pub fn read_workspaces(connection: &Connection) -> anyhow::Result<Vec<PersonalWorkspace>> {
     let mut statement = connection.prepare(
         "SELECT session_id, workspace_key, group_id, browser_profile_id, theme, remote_localhost FROM personal_workspaces
          ORDER BY position ASC, session_id ASC, workspace_key ASC",
@@ -734,7 +734,7 @@ pub(crate) fn read_workspaces(connection: &Connection) -> anyhow::Result<Vec<Per
 
 /// One personal row with its ordinal in the personal order (the order of
 /// [`read_workspaces`]), read by its key and the order index.
-pub(crate) fn read_workspace(
+pub fn read_workspace(
     connection: &Connection,
     session_id: &str,
     workspace_key: &str,
@@ -775,7 +775,7 @@ pub(crate) fn read_workspace(
     }))
 }
 
-pub(crate) fn read_snapshot(connection: &Connection) -> anyhow::Result<PersonalSnapshot> {
+pub fn read_snapshot(connection: &Connection) -> anyhow::Result<PersonalSnapshot> {
     Ok(PersonalSnapshot {
         personal_revision: personal_revision(connection)?,
         sessions: read_sessions(connection)?,
@@ -788,7 +788,7 @@ pub(crate) fn read_snapshot(connection: &Connection) -> anyhow::Result<PersonalS
     })
 }
 
-pub(crate) fn read_terminals(connection: &Connection) -> anyhow::Result<Vec<PersonalTerminal>> {
+pub fn read_terminals(connection: &Connection) -> anyhow::Result<Vec<PersonalTerminal>> {
     let mut statement = connection.prepare(
         "SELECT session_id, terminal_key, theme FROM personal_terminals
          ORDER BY session_id ASC, terminal_key ASC",
@@ -806,7 +806,7 @@ pub(crate) fn read_terminals(connection: &Connection) -> anyhow::Result<Vec<Pers
 /// The position of a new last row: a gap after the last one, so later
 /// moves next to it need no renumbering
 /// ([`super::personal_mutations::row_position`]).
-pub(crate) fn next_workspace_position(connection: &Connection) -> anyhow::Result<i64> {
+pub fn next_workspace_position(connection: &Connection) -> anyhow::Result<i64> {
     Ok(connection.query_row(
         "SELECT COALESCE(MAX(position) + ?1, ?2) FROM personal_workspaces",
         rusqlite::params![
@@ -821,7 +821,7 @@ pub(crate) fn next_workspace_position(connection: &Connection) -> anyhow::Result
 
 /// Bump `personal_revision` and append the journal fact of one personal
 /// mutation, in the caller's transaction. Returns the new revision.
-pub(crate) fn commit_personal(
+pub fn commit_personal(
     transaction: &Transaction<'_>,
     kind: &str,
     subjects: Vec<JournalSubject>,
@@ -840,7 +840,7 @@ pub(crate) fn commit_personal(
 
 /// Bump `personal_revision` alone: for a personal write that is part of
 /// another commit's fact (the create-time personal row of a workspace).
-pub(crate) fn bump_personal_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
+pub fn bump_personal_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
     let revision = personal_revision(transaction)?.saturating_add(1);
     transaction.execute(
         "INSERT INTO meta(key, value) VALUES(?1, ?2)
@@ -850,13 +850,13 @@ pub(crate) fn bump_personal_revision(transaction: &Transaction<'_>) -> anyhow::R
     Ok(revision)
 }
 
-pub(crate) fn subject(kind: &str, id: &str) -> JournalSubject {
+pub fn subject(kind: &str, id: &str) -> JournalSubject {
     JournalSubject { kind: kind.into(), id: id.to_string() }
 }
 
 /// Rewrite `position` of the rows of `table` keyed by `column` to follow
 /// `order`.
-pub(crate) fn write_order(
+pub fn write_order(
     transaction: &Connection,
     table: &str,
     column: &str,
@@ -871,6 +871,6 @@ pub(crate) fn write_order(
 
 /// Insertion-point semantics of `move-workspace`: `index` is a slot in the
 /// list before removal. Returns the final index.
-pub(crate) fn insertion_final_index(old_index: usize, index: usize, count: usize) -> usize {
+pub fn insertion_final_index(old_index: usize, index: usize, count: usize) -> usize {
     if index > old_index { index.saturating_sub(1) } else { index }.min(count.saturating_sub(1))
 }

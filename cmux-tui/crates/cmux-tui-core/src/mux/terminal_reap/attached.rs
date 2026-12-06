@@ -85,7 +85,7 @@ impl Mux {
     /// A client holds an attach stream on the terminal view `view`. The
     /// client registry's lock is a leaf: it may be taken under the registry
     /// and state locks, as the reap close does.
-    pub(crate) fn terminal_view_attached(&self, view: SurfaceId) -> bool {
+    pub fn terminal_view_attached(&self, view: SurfaceId) -> bool {
         self.clients.attach_observation(&[view]).0
     }
 }

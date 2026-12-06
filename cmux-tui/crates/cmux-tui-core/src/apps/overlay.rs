@@ -13,18 +13,18 @@ use super::mirror::Origin;
 use super::supervisor::ApiError;
 
 /// The mount context's `surface` that asks for an overlay.
-pub(crate) const SURFACE: &str = "overlay";
+pub const SURFACE: &str = "overlay";
 /// The only interface an overlay draws.
-pub(crate) const INTERFACE: &str = "cmux.pane/1";
+pub const INTERFACE: &str = "cmux.pane/1";
 
 /// Whether a mount `context` asks for an overlay.
-pub(crate) fn asks(context: &Value) -> bool {
+pub fn asks(context: &Value) -> bool {
     context.get("surface").and_then(Value::as_str) == Some(SURFACE)
 }
 
 /// Refuses an overlay open that is not the person's own gesture, or of an app
 /// that declares no overlay. Every other mount passes.
-pub(crate) fn admit(
+pub fn admit(
     package: &Package,
     interface: &str,
     context: &Value,

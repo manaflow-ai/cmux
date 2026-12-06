@@ -168,7 +168,7 @@ fn percentile(sorted: &[u64], pct: usize) -> Option<u64> {
 impl Mux {
     /// [`notice_stats`] of the retained agent notices, read from the ledger
     /// and the durable read marks.
-    pub(crate) fn agent_notice_stats(&self) -> anyhow::Result<Value> {
+    pub fn agent_notice_stats(&self) -> anyhow::Result<Value> {
         let reads: HashMap<String, u64> = self
             .workspace_registry
             .lock()

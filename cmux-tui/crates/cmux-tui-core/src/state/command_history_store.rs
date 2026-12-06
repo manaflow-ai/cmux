@@ -26,13 +26,13 @@ use crate::shell_history::FinishedCommand;
 use crate::workspace_registry::{WorkspaceRegistry, meta_value, truncate_wal_after_delete};
 
 /// Days a command record is kept when no client set a retention.
-pub(crate) const DEFAULT_COMMAND_RETENTION_DAYS: u32 = 30;
+pub const DEFAULT_COMMAND_RETENTION_DAYS: u32 = 30;
 /// Longest accepted retention (10 years).
-pub(crate) const MAX_COMMAND_RETENTION_DAYS: u32 = 3650;
+pub const MAX_COMMAND_RETENTION_DAYS: u32 = 3650;
 /// Most rows one list returns.
-pub(crate) const MAX_COMMAND_LIST_LIMIT: usize = 1000;
+pub const MAX_COMMAND_LIST_LIMIT: usize = 1000;
 /// Most ids one delete names.
-pub(crate) const MAX_COMMAND_DELETE_IDS: usize = 1000;
+pub const MAX_COMMAND_DELETE_IDS: usize = 1000;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const RETENTION_KEY: &str = "terminal_command_retention_days";
@@ -42,19 +42,19 @@ const REGISTRY_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One stored command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommandHistoryRow {
-    pub(crate) id: u64,
-    pub(crate) terminal_id: String,
-    pub(crate) command: Option<String>,
-    pub(crate) cwd: Option<String>,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) started_at_ms: u64,
-    pub(crate) duration_ms: u64,
+pub struct CommandHistoryRow {
+    pub id: u64,
+    pub terminal_id: String,
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub exit_code: Option<i32>,
+    pub started_at_ms: u64,
+    pub duration_ms: u64,
 }
 
 /// What a client delete removes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CommandDeletion {
+pub enum CommandDeletion {
     Ids(Vec<u64>),
     /// Commands that started at or after this time.
     StartedSince(u64),
@@ -66,28 +66,28 @@ pub(crate) enum CommandDeletion {
 
 /// One list response.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CommandHistoryPage {
+pub struct CommandHistoryPage {
     /// Ascending by id: the newest `limit` unexpired rows after the cursor.
-    pub(crate) commands: Vec<CommandHistoryRow>,
+    pub commands: Vec<CommandHistoryRow>,
     /// Older unexpired rows after the cursor were left out (more than
     /// `limit`). A client reading after a cursor then has a gap.
-    pub(crate) truncated: bool,
+    pub truncated: bool,
     /// Counts client deletes that removed rows (not expiry: a client drops
     /// rows older than `retention_days` itself). A client that saw another
     /// value reads again from the start.
-    pub(crate) deletions: u64,
+    pub deletions: u64,
     /// This registry; ids and `deletions` start over in another one.
-    pub(crate) registry_id: String,
-    pub(crate) retention_days: u32,
+    pub registry_id: String,
+    pub retention_days: u32,
 }
 
 /// What a store or expiry pass did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommandExpiry {
+pub struct CommandExpiry {
     /// Rows the pass deleted.
-    pub(crate) deleted: u64,
+    pub deleted: u64,
     /// When the oldest remaining row expires; `None` when no row is left.
-    pub(crate) next_ms: Option<u64>,
+    pub next_ms: Option<u64>,
 }
 
 /// Runs on every registry open. The registry connection already runs with
@@ -120,7 +120,7 @@ fn to_u64(value: i64) -> u64 {
 
 impl WorkspaceRegistry {
     /// The retention in days ([`DEFAULT_COMMAND_RETENTION_DAYS`] until set).
-    pub(crate) fn terminal_command_retention_days(&self) -> anyhow::Result<u32> {
+    pub fn terminal_command_retention_days(&self) -> anyhow::Result<u32> {
         Ok(meta_value(&self.connection.get(), RETENTION_KEY)?
             .and_then(|value| value.parse::<u32>().ok())
             .filter(|days| (1..=MAX_COMMAND_RETENTION_DAYS).contains(days))
@@ -129,7 +129,7 @@ impl WorkspaceRegistry {
 
     /// Stores the retention. Lists hide what it expires at once; the worker
     /// deletes those rows on its next pass.
-    pub(crate) fn set_terminal_command_retention_days(&mut self, days: u32) -> anyhow::Result<()> {
+    pub fn set_terminal_command_retention_days(&mut self, days: u32) -> anyhow::Result<()> {
         anyhow::ensure!(
             (1..=MAX_COMMAND_RETENTION_DAYS).contains(&days),
             "bad request: retention_days must be 1...{MAX_COMMAND_RETENTION_DAYS}"
@@ -144,7 +144,7 @@ impl WorkspaceRegistry {
 
     /// Stores finished commands of terminals (public id, command) in one
     /// transaction, then expires old rows.
-    pub(crate) fn append_terminal_commands(
+    pub fn append_terminal_commands(
         &mut self,
         commands: &[(String, FinishedCommand)],
         now_ms: u64,
@@ -176,7 +176,7 @@ impl WorkspaceRegistry {
 
     /// The newest `limit` unexpired rows with an id above `after_id`,
     /// oldest first. Reads only.
-    pub(crate) fn list_terminal_commands(
+    pub fn list_terminal_commands(
         &self,
         after_id: Option<u64>,
         limit: usize,
@@ -229,7 +229,7 @@ impl WorkspaceRegistry {
     }
 
     /// Runs a client delete; returns how many rows went.
-    pub(crate) fn delete_terminal_commands(
+    pub fn delete_terminal_commands(
         &mut self,
         deletion: &CommandDeletion,
     ) -> anyhow::Result<u64> {
@@ -273,7 +273,7 @@ impl WorkspaceRegistry {
 
     /// Deletes rows older than the retention. Reads first, so a pass with
     /// nothing expired writes nothing.
-    pub(crate) fn expire_terminal_commands(
+    pub fn expire_terminal_commands(
         &mut self,
         now_ms: u64,
     ) -> anyhow::Result<CommandExpiry> {
@@ -304,7 +304,7 @@ impl WorkspaceRegistry {
     /// Moves deleted pages into the database file and resets the WAL, which
     /// still holds the text of deleted rows. Never waits for readers: returns
     /// false when one blocked it, and the caller tries again later.
-    pub(crate) fn checkpoint_terminal_command_deletes(&mut self) -> anyhow::Result<bool> {
+    pub fn checkpoint_terminal_command_deletes(&mut self) -> anyhow::Result<bool> {
         if self.session_journal_database_path().is_none() {
             return Ok(true);
         }

@@ -35,7 +35,7 @@ fn cloud_daemon_socket_replaces_main_fallback_without_overriding_explicit_routes
         || Some(cloud.clone()),
     )
     .expect("explicit session");
-    assert_eq!(socket, cmux_tui_core::server::try_default_socket_path("custom").unwrap());
+    assert_eq!(socket, cmux_tui_core_server::try_default_socket_path("custom").unwrap());
     assert!(derived);
 
     // CMUX_TUI_SOCKET wins over the Cloud daemon socket.
@@ -62,6 +62,6 @@ fn cloud_daemon_socket_replaces_main_fallback_without_overriding_explicit_routes
     // Without a Cloud daemon socket, falls back to the default `main` session.
     let (socket, derived) =
         resolve_socket_inner(&GlobalArgs::default(), no_env, || None).expect("main fallback");
-    assert_eq!(socket, cmux_tui_core::server::try_default_socket_path("main").unwrap());
+    assert_eq!(socket, cmux_tui_core_server::try_default_socket_path("main").unwrap());
     assert!(derived);
 }

@@ -3,7 +3,7 @@
 use super::*;
 
 #[cfg(any(unix, windows))]
-pub(crate) struct PendingTerminalHostBinding {
+pub struct PendingTerminalHostBinding {
     pub(super) mux: Weak<Mux>,
     pub(super) surface_id: SurfaceId,
     pub(super) identity: TerminalHostIdentity,
@@ -44,7 +44,7 @@ impl Drop for PendingWorkspaceSurface<'_> {
 /// One-shot wakeup shared by a terminal-exit subscription and any
 /// connection-owned cancellation sources. The durable terminal registry
 /// remains authoritative; this only decides when a waiter should query it.
-pub(crate) struct ResourceWaitWake {
+pub struct ResourceWaitWake {
     pub(super) notified: Mutex<bool>,
     pub(super) changed: Condvar,
 }
@@ -56,14 +56,14 @@ impl Default for ResourceWaitWake {
 }
 
 impl ResourceWaitWake {
-    pub(crate) fn notify(&self) {
+    pub fn notify(&self) {
         let mut notified = self.notified.lock().unwrap();
         *notified = true;
         self.changed.notify_all();
     }
 
     /// Returns true for an explicit wake and false when the deadline expires.
-    pub(crate) fn wait_until(&self, deadline: Option<Instant>) -> bool {
+    pub fn wait_until(&self, deadline: Option<Instant>) -> bool {
         let mut notified = self.notified.lock().unwrap();
         while !*notified {
             match deadline {
