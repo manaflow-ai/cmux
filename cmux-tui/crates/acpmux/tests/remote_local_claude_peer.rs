@@ -23,7 +23,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::pairing::Role;
-use acpmux::rpc::Message;
+use acpmux::rpc::{Message, method};
 use acpmux::server::peer_auth::PeerAuth;
 use acpmux::server::{
     ConnAuth, Origin, WsAuth, bind_ws, serve_connection_authed, serve_connection_device,
@@ -314,5 +314,87 @@ async fn only_the_peer_daemon_takes_a_phone_back_and_its_link_end_takes_back_all
         .await
         .expect("the link's end kept the phone");
     b.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A stand-in peer serving one chat, `lane`, that sends on each request and notification it gets
+/// as `(method, params)`: what A tells a peer, as the peer reads it.
+async fn recording_peer() -> (u16, mpsc::UnboundedReceiver<(String, Value)>) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message as Ws;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (got, received) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let Ok(mut ws) = acpmux::server::accept_ws(tcp).await else { continue };
+            let got = got.clone();
+            tokio::spawn(async move {
+                // Non-text frames (the client's pings) are not requests: skip them.
+                while let Some(Ok(frame)) = ws.next().await {
+                    let Ws::Text(text) = frame else { continue };
+                    let (id, m, params) = match Message::parse(&text) {
+                        Ok(Message::Request { id, method, params }) => (Some(id), method, params),
+                        Ok(Message::Notification { method, params }) => (None, method, params),
+                        _ => continue,
+                    };
+                    let _ = got.send((m.clone(), params.unwrap_or(Value::Null)));
+                    let Some(id) = id else { continue };
+                    let lane = json!({"sessionId": "remote-lane", "name": "lane", "harness": "fake", "status": "idle"});
+                    let result = match m.as_str() {
+                        method::INITIALIZE => json!({"protocolVersion": 1, "_meta": {"acpmux": {
+                            "version": "0", "build": "fake", "origin": "peer", "features": [],
+                            "trustGate": true}}}),
+                        method::MUX_WATCH => json!({"sessions": [lane]}),
+                        method::SESSION_PROMPT => json!({"stopReason": "end_turn"}),
+                        _ => json!({}),
+                    };
+                    let line = Message::ok(id, result).to_line();
+                    if ws.send(Ws::Text(line.trim_end().to_owned().into())).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (port, received)
+}
+
+/// T45: a request of the phone served as the app's pane (`server/pairing.rs` `origin_of`) goes
+/// to a peer `via: app`, as the app's own does, without the phone's identity (`ownerPhone`):
+/// a peer learns no more of the phone than before the phone was served as the app's pane.
+#[tokio::test]
+async fn the_phone_as_the_apps_pane_reaches_a_peer_without_its_identity() {
+    let d = dir("app-forward");
+    let a = hub(&d);
+    let (port, mut got) = recording_peer().await;
+    let url = format!("ws://127.0.0.1:{port}");
+    a.add_peer("rec", &url, Some("tok".into()), None, true).await.unwrap();
+    until_connected(&a, "rec").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while a.resolve_remote("rec/lane").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "rec/lane was never mirrored");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (_device, token) = a.pairing.issue_phone("phone-iphone").unwrap();
+    let mut phone = Client::device(&a, &token);
+    let r = phone.prompt("rec/lane", "hello", json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = phone.call("session/cancel", json!({"sessionId": "rec/lane"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    for m in [method::SESSION_PROMPT, method::SESSION_CANCEL] {
+        let p = loop {
+            let (seen, p) = tokio::time::timeout(Duration::from_secs(20), got.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no {m} reached the peer"))
+                .expect("the stand-in peer ended");
+            if seen == m {
+                break p;
+            }
+        };
+        assert_eq!(p.pointer("/_meta/acpmux/via"), Some(&json!("app")), "{m}: {p}");
+        assert!(p.pointer("/_meta/acpmux/ownerPhone").is_none(), "{m} named the phone: {p}");
+    }
+    a.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&d);
 }
