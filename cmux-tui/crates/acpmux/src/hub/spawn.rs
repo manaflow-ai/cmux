@@ -458,9 +458,11 @@ impl Hub {
             self.apply_route(meta, forking, profile, &mut p.env).await?
         };
         // Codex on a cmux Cloud machine: the image's own-or-team rule, as its launcher applies it
-        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead.
+        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead,
+        // and so does a gateway launcher (`sr2 codex app-server`): it signs in and routes itself.
         if !direct
             && crate::codex_app_server::is_profile_launch(&p.argv)
+            && !crate::codex_app_server::is_profile_launcher(&p.argv)
             && !p.env.contains_key(crate::routes::NAME_KEY)
         {
             let env = p.env.clone();
