@@ -16,6 +16,25 @@ export RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" CARGO_INCREMENTAL
 cfg=()
 IFS=';' read -ra arms <<<"${ACPMUX_TBC_CONFIG:-}"
 for c in "${arms[@]}"; do [[ -n "$c" ]] && cfg+=(--config "$c"); done
+# ACPMUX_TBC_MERGE=1: the arm where every auto-discovered tests/*.rs is a module of one test
+# executable (autotests = false; the [[test]] targets the manifest names stay their own).
+if [[ "${ACPMUX_TBC_MERGE:-}" == 1 ]]; then
+  python3 - crates/acpmux <<'PY'
+import pathlib, re, sys
+crate = pathlib.Path(sys.argv[1])
+toml = (crate / "Cargo.toml").read_text()
+named = set(re.findall(r'^\[\[test\]\]\s*\nname\s*=\s*"([^"]+)"', toml, re.M))
+paths = set(re.findall(r'^path\s*=\s*"tests/([^"/]+)\.rs"', toml, re.M))
+mods = sorted(p.stem for p in (crate / "tests").glob("*.rs") if p.stem not in named | paths)
+root = ['#![recursion_limit = "256"]', "#![allow(unused_attributes, dead_code)]"]
+root += [f'#[path = "{m}.rs"]\nmod {m};' for m in mods]
+(crate / "tests" / "merged_all.rs").write_text("\n".join(root) + "\n")
+toml = re.sub(r'^(\[package\]\n)', r'\1autotests = false\n', toml, count=1, flags=re.M)
+toml += '\n[[test]]\nname = "merged_all"\npath = "tests/merged_all.rs"\n'
+(crate / "Cargo.toml").write_text(toml)
+print(f"TBC merge: {len(mods)} files into tests/merged_all.rs; {len(named)} named targets kept")
+PY
+fi
 echo "TBC host $(uname -sm) cpus $(getconf _NPROCESSORS_ONLN) free $(df -h "${TMPDIR:-/tmp}" | awk 'NR==2{print $4}')"
 rustc -vV | sed -n '1p;5p' | sed 's/^/TBC /'
 for l in mold wild ld.lld clang; do command -v "$l" >/dev/null && echo "TBC has $l"; done
@@ -38,7 +57,7 @@ cp "$edit" "$out/edit.bak"
 printf '\n// acpmux-test-build-cost edit %s\n' "$(date +%s)" >>"$edit"
 run edit test --locked -p acpmux --no-run --timings
 cp "$out/edit.bak" "$edit"
-echo "TBC executables $(find "$CARGO_TARGET_DIR/debug/deps" -maxdepth 1 -type f -perm -u+x -name 'acpmux*' ! -name '*.*' | wc -l | tr -d ' ') acpmux-test executables"
+echo "TBC executables $(find "$CARGO_TARGET_DIR/debug/deps" -maxdepth 1 -type f -perm -u+x ! -name '*.*' | wc -l | tr -d ' ') executables in deps/"
 echo "TBC target $(du -sh "$CARGO_TARGET_DIR" | cut -f1)"
 python3 - "$out" <<'PY'
 import json, re, sys
