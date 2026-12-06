@@ -2422,6 +2422,9 @@ export function NewTabScreen(props: Props) {
   const rememberPick = (cwd: string) => {
     // Only this Mac's pages: other machines' folders (SSH or Cloud tab pages) are never its default.
     if (props.startsRemote || (snapshot.origin !== undefined && snapshot.origin !== "local")) return;
+    // With Cloud picked, the folder or repository is Cloud's next default on pick too, not only once a
+    // chat started there (Austin 2026-12-01: "the folder too"): Cmd-N comes back to it.
+    if (cloudMode && !machine) rememberCloudPick(cwd, callNative);
     if (!githubFolderRepo(cwd)) rememberStartedProject(cwd, callNative);
   };
   const pickProjectByPerson = (typedCwd?: string) => {

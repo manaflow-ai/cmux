@@ -280,6 +280,11 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.newChatMode = mode
                 self = .rememberNewTab(pick)
+            } else if let place = AgentPaneLastPicks.NewChatPlace(params?["newChatPlace"]) {
+                // Where a new chat was picked to start (lastNewChatPlace.ts): kept past the launch.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.newChatPlace = place
+                self = .rememberNewTab(pick)
             } else if params?["harnessHint"] as? String == "dismissed" {
                 // Integrate a harness dismissed for good (a page choice like the agent pick).
                 var pick = AgentPaneRememberedPick(agent: "")

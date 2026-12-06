@@ -54,6 +54,9 @@ public final class NewTabChoiceMemory {
     /// The permission mode last picked for a new chat, per bucket and agent (``AgentPaneLastPicks/newChatModes``).
     public var newChatModes: [String: [String: String]]? { picks?.newChatModes }
 
+    /// Where the person last picked to start a new chat (``AgentPaneLastPicks/newChatPlace``).
+    public var newChatPlace: AgentPaneLastPicks.NewChatPlace? { picks?.newChatPlace }
+
     /// The folder or GitHub repository (`github:owner/name`) the person last started a Cloud chat in (`newTab.remember`
     /// `cloudStarted`): a page with Cloud picked starts there, apart from This Mac's ``startedProject`` (cmux#53226).
     public var cloudStartedProject: String? {
@@ -78,6 +81,17 @@ public final class NewTabChoiceMemory {
             if picks.record(mode), let data = picks.stored {
                 defaults.set(data, forKey: Self.picksKey)
                 revision += 1
+            }
+        }
+        if let place = pick.newChatPlace {
+            var picks = picks ?? AgentPaneLastPicks()
+            // main-actor-ok: at most AgentPaneLastPicks.maxFolders (50) folder picks plus one small place.
+            if picks.newChatPlace != place {
+                picks.newChatPlace = place
+                if let data = try? JSONEncoder().encode(picks) {
+                    defaults.set(data, forKey: Self.picksKey)
+                    revision += 1
+                }
             }
         }
         guard !pick.agent.isEmpty, pick.agent.count <= 128 else { return }

@@ -251,4 +251,46 @@ struct NewTabChoiceMemoryObservationTests {
         #expect(changed)
         #expect(memory.picks?.global == .init(harness: "codex", model: "gpt-5.5"))
     }
+
+    /// Where a new chat was picked to start outlives a relaunch (Austin, 2026-12-01: Cmd-N after one came back on
+    /// This Mac and its folder, not the Cloud pick): the page sends each pick as `newChatPlace`, which changes no
+    /// agent pick, and the New Tab context (`lastPicks.newChatPlace`) and a chat page's `newTab.cloudPick` carry it back.
+    @Test func aNewChatPlacePickOutlivesARelaunch() async throws {
+        let suite = "NewTabLastPickTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = NewTabChoiceMemory(defaults: defaults)
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        model.onRememberNewTab = { memory.remember($0) }
+        _ = await Self.remember(model, ["agent": "claude", "model": "claude-opus-5-5"])
+        _ = await Self.remember(model, ["newChatPlace": ["kind": "machine", "peer": "build-box"]])
+        #expect(memory.newChatPlace == .init(kind: "machine", peer: "build-box"))
+        _ = await Self.remember(model, ["newChatPlace": ["kind": "cloud"]])
+        // Unknown kinds and a machine with no name are refused.
+        _ = await Self.remember(model, ["newChatPlace": ["kind": "elsewhere"]])
+        _ = await Self.remember(model, ["newChatPlace": ["kind": "machine"]])
+
+        let relaunched = NewTabChoiceMemory(defaults: defaults)
+        #expect(relaunched.newChatPlace == .init(kind: "cloud"))
+        #expect(relaunched.picks?.global == .init(harness: "claude", model: "claude-opus-5-5"))
+
+        let page = AgentPaneNewTab(kind: .agent, lastAgent: relaunched.agent, lastPicks: relaunched.picks)
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(page)) as? [String: Any])
+        let picks = try #require(json["lastPicks"] as? [String: Any])
+        #expect(picks["newChatPlace"] as? [String: String] == ["kind": "cloud"])
+
+        model.newChatPlace = { relaunched.newChatPlace }
+        model.newChatModes = { nil }
+        model.cloudAgentPick = { nil }
+        model.cloudPick = { nil }
+        let reply = await model.respond(to: AgentPaneRequest(body: ["method": "newTab.cloudPick", "params": [String: Any]()]))
+        let value = try #require(reply["value"] as? [String: Any])
+        #expect(value["newChatPlace"] as? [String: String] == ["kind": "cloud"])
+
+        // A blob from a build that kept no place, or one naming a kind this build can't read, still decodes.
+        let old = try JSONDecoder().decode(AgentPaneLastPicks.self, from: Data(#"{"folders":[]}"#.utf8))
+        #expect(old.newChatPlace == nil)
+        let later = try JSONDecoder().decode(AgentPaneLastPicks.self, from: Data(#"{"folders":[],"newChatPlace":{"kind":"moon"}}"#.utf8))
+        #expect(later.newChatPlace == nil)
+    }
 }
