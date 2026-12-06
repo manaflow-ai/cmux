@@ -308,6 +308,7 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
    * attributes the page and its tests look results up by. */
   rehearsal?: boolean;
 }) {
+  if (!rehearsal) (globalThis as { __kpMark?: (name: string) => void }).__kpMark?.("results");
   const marks = <T extends object>(attributes: T): T | Record<string, never> => (rehearsal ? {} : attributes);
   const listRef = useRef<HTMLDivElement | null>(null);
 
