@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47620173413",
+  "recorded_at": "2026-12-06T08:42:16Z",
+  "reason": "cmux-tui 3f1555d4e439 changes the image's cmux-tui (pinned 00a3fca27030)",
+  "dry_run": false,
+  "cmux_tui": "3f1555d4e439320a2a28e967a1f45ddd2d0204dc",
+  "fixes": [
+    {
+      "sha": "420f17336b42c89bf43b2e7b30444d5e9676c593",
+      "mergedAt": "2026-12-05T21:03:57-08:00",
+      "subject": "cmux-browser-host: expand refused Chromium security switches and guarded features (#75415)"
+    },
+    {
+      "sha": "bdb92dc409c82f8f0b579ffe3c7c674c6be7e280",
+      "mergedAt": "2026-12-06T04:39:15Z",
+      "subject": "chore(next): base autofix at 6e1b0c6f4d2d"
+    },
+    {
+      "sha": "e36474c2950f8811a1dc07912f9eda84a514f973",
+      "mergedAt": "2026-12-05T20:38:52-08:00",
+      "subject": "cmux-next: the menu bar menu drops Message the Chief and Start Agent… (#74271)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T08:42:16Z",
+    "snapshot_id": "sh-238b4b7cfce44e128c1e00bdfb09e4df",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47620173413): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "61f098ca4c0bd64e0866b4a5c3a7d2366c838d5c",
+    "image": "cloud-native-auto-3f1555d4-47620173413-1",
+    "revision": "ci-47620173413-1",
+    "at": "2026-12-06T08:42:16Z"
+  },
+  "rolled_back": false
+}
