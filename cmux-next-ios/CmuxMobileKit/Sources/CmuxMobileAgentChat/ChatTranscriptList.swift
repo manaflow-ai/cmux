@@ -864,7 +864,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
         guard !fadeIn.isEmpty, let id = shownID, fadeIn.remove(id) != nil,
-              !UIAccessibility.isReduceMotionEnabled else { return }
+              !ChatStreamPace.reducesMotion else { return }
         cell.contentView.alpha = 0
         // motion: allow a 0.15 s fade of a newly arrived row; Reduce Motion skips it.
         UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { cell.contentView.alpha = 1 }
@@ -1239,7 +1239,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
             turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay || store.isLoadingHistory
-                                 || UIAccessibility.isReduceMotionEnabled)
+                                 || ChatStreamPace.reducesMotion)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0
@@ -1516,7 +1516,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // Not a page arriving or leaving (the first turn's `session-start` row moves into a
             // waiting turn then), and not under a finger or a fling: those cut, with the reader's
             // row held.
-            let folds = loaded && foldSprings == 0 && !UIAccessibility.isReduceMotionEnabled
+            let folds = loaded && foldSprings == 0 && !ChatStreamPace.reducesMotion
                 && !store.lastChangeWasReplay && !collectionView.isDragging && !collectionView.isDecelerating
                 && seen.contains { !kept.contains($0) && $0 != "session-start" } && seen.contains { kept.contains($0) }
                 && (seen.contains("session-start") ? kept.contains("session-start") : true)

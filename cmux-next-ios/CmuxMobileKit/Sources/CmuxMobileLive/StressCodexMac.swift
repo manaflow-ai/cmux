@@ -68,11 +68,16 @@ public actor StressCodexMac {
         case off
         /// One turn after another, none that asks for an approval (`1`).
         case continuous
+        /// One long answer after another (`long`): headings, lists, code, a table and quotes in one
+        /// message, 40 tokens a second for 8 s and then 150 a second (the chat scroll bench's
+        /// `longstream` pass; a reader scrolling beside a fast answer).
+        case long
 
         public init(environment value: String?) {
             switch value {
             case "0", "off": self = .off
             case "1", "on": self = .continuous
+            case "long": self = .long
             default: self = .normal
             }
         }
@@ -311,7 +316,7 @@ public actor StressCodexMac {
     private func startAuto(_ sessionID: String) {
         guard sessions[sessionID] != nil, sessions[sessionID]?.auto == nil, stream != .off else { return }
         let speed = self.speed
-        let continuous = stream == .continuous
+        let continuous = stream != .normal
         sessions[sessionID]?.auto = Task { [weak self] in
             while !Task.isCancelled {
                 let wait = continuous ? 0.6 : Double.random(in: 4...12) / speed
@@ -325,6 +330,11 @@ public actor StressCodexMac {
         guard let session = sessions[sessionID], session.turn == nil, session.queue.isEmpty, session.ask == nil,
               !turns.isEmpty else { return }
         // One after another: only turns that end by themselves (an approval would wait for a person).
+        if stream == .long {
+            let turn = Self.longAnswer()
+            start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
+            return
+        }
         let pool = stream == .continuous ? turns.filter { !$0.asks } : turns
         guard !pool.isEmpty else { return }
         let turn = pool[rng.below(pool.count)]
@@ -437,8 +447,75 @@ public actor StressCodexMac {
         startNext(sessionID)
     }
 
+    /// One message of `parts` sections streamed a word at a time: 40 a second for 8 s, then 150.
+    static func longAnswer(parts: Int = 14) -> Turn {
+        var text = ""
+        for part in 1...parts {
+            text += """
+            ## Part \(part): Frame decode tracing
+
+            See [the retry policy](https://example.com/docs/retry) for the numbers behind this choice. Inline math-like text (a_1 + a_2 = b^2) and paths like `~/Library/Application Support/cmux` appear mid-sentence. Unicode holds too: café, naïve, 日本語のテキスト. When the person scrolls up, the view stops following the tail until they return to the bottom.
+
+            > Each delta is appended to the tail block only; nothing above the fold is measured again.
+
+            The retry budget is **per host**, with *full jitter* between attempts and a cap of 30 000 ms. A turn that streams for a minute should cost the same per frame at its end as at its start.
+
+            ```swift
+            func apply(_ delta: TranscriptDelta) {
+                guard let last = rows.indices.last else { return }
+                rows[last].text.append(delta.text)
+                heights[last] = measure(rows[last])
+                if followsTail { scrollToBottom(animated: false) }
+            }
+            ```
+
+            - `src/net/retry.rs`: When the person scrolls up, the view stops following the tail.
+            - `scripts/release.sh`: The list keeps one stable identity per row.
+              - A nested point: an update never moves a row the person is reading.
+            - `crates/link/src/frame.rs`: A turn that streams for a minute costs the same.
+
+            | File | Before | After |
+            | --- | --- | --- |
+            | `src/store/workspace.rs` | 8 ms | 2 ms |
+            | `crates/link/src/frame.rs` | 39 ms | 3 ms |
+            | `src/net/retry.rs` | 31 ms | 2 ms |
+
+            1. Long words such as `UICollectionViewCompositionalLayoutSectionProvider` must wrap without clipping.
+            2. The list keeps one stable identity per row, so an update never moves a row the person is reading.
+
+
+            """
+        }
+        var records: [JSONValue] = []
+        var word = ""
+        var count = 0
+        func emit() {
+            guard !word.isEmpty else { return }
+            let update: JSONValue = .object([
+                "content": .object(["text": .string(word), "type": .string("text")]),
+                "messageId": .string("long_1"), "sessionUpdate": .string("agent_message_chunk"),
+            ])
+            records.append(.object([
+                "dir": .string("in"), "kind": .string("agent_message_chunk"),
+                "pauseMs": .number(count < 320 ? 25 : 6.6),
+                "msg": .object(["jsonrpc": .string("2.0"), "method": .string("session/update"),
+                                "params": .object(["sessionId": .string(""), "update": update])]),
+            ]))
+            count += 1
+            word = ""
+        }
+        for character in text {
+            word.append(character)
+            if character == " " || character == "\n" { emit() }
+        }
+        emit()
+        return Turn(prompt: "bench: one long answer", records: records, result: .object(["status": .string("completed")]),
+                    afterAllow: nil, afterDecline: nil)
+    }
+
     /// How long acpmux took to relay `record`, about: streamed text quickly, a tool's run longer.
     private func pause(_ record: JSONValue) -> Duration {
+        if let ms = record["pauseMs"]?.numberValue { return .microseconds(Int(ms * 1000)) }
         let ms: ClosedRange<Double> = switch record["kind"]?.stringValue {
         case "agent_message_chunk", "agent_thought_chunk": 25...80
         case "tool_call": 250...600
@@ -640,7 +717,8 @@ public enum StressCodexLink {
         let stream = StressCodexMac.Stream(environment: environment["CMUX_MOBILE_STRESS_STREAM"])
         _ = NotificationCenter.default.addObserver(forName: StressCodexMac.streamNotification, object: nil, queue: .main) { note in
             let on = note.userInfo?["on"] as? Bool ?? false
-            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? .continuous : .off) }
+            let long = note.userInfo?["long"] as? Bool ?? false
+            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (long ? .long : .continuous) : .off) }
         }
         mac = StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in
             await MainActor.run {

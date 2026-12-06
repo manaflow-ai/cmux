@@ -23,7 +23,7 @@ import UIKit
 ///
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
-/// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`).
+/// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`; `longstream` is a reader beside one long fast answer).
 @MainActor
 final class ChatScrollBench: NSObject {
     /// The transcript the bench drives (`ChatTranscriptController.benchPort`).
@@ -71,6 +71,11 @@ final class ChatScrollBench: NSObject {
         case jump(toTop: Bool)
         /// The stress Mac streams turns into the chat (or stops): waits for the first one.
         case stream(on: Bool)
+        /// The stress Mac streams one long answer after another (`StressCodexMac.Stream.long`).
+        case streamLong
+        /// A finger beside a streaming answer: up at 2,400 pt/s for half a second, back down for
+        /// 0.45 s, and again, a screen or two off the newest row (the `longstream` pass).
+        case sway
     }
 
     private struct Step {
@@ -303,6 +308,19 @@ final class ChatScrollBench: NSObject {
 
     private func plan(screen: CGFloat) {
         for (index, name) in passes.enumerated() {
+            if name == "longstream" {
+                // A reader scrolling beside a long answer that streams fast (Aziz's recording of
+                // 2026-12-05: the page stood for 3 to 5 frames and caught up, again and again).
+                steps += [
+                    Step(pass: name, name: "longStreamOn", drive: .streamLong, seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "letItGrow", drive: .rest, seconds: 6, quiet: true),
+                    Step(pass: name, name: "swayBesideSlowStream", drive: .sway, seconds: 4),
+                    Step(pass: name, name: "swayBesideFastStream", drive: .sway, seconds: 14),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
             let streams = name == "stream"
             if streams { steps.append(Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true)) }
             if index > 0 || streams {
@@ -498,6 +516,24 @@ final class ChatScrollBench: NSObject {
                 release(scrollView, list, decelerate: true)
             }
             velocity = zigzagLeg % 2 == 0 ? -speed : speed * 0.75
+        case .sway:
+            if stepFrames == 0 {
+                zigzagLeg = 0
+                zigzagLegStart = now
+                beginDrag(scrollView, list)
+            }
+            if now - zigzagLegStart >= (zigzagLeg % 2 == 0 ? 0.5 : 0.45) {
+                zigzagLeg += 1
+                zigzagLegStart = now
+                stats.reversals += 1
+            }
+            velocity = zigzagLeg % 2 == 0 ? -2400 : 2400
+        case .streamLong:
+            checksAnchors = false
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "long": true])
+            }
+            if store.isRunning, elapsed > 1 { done = true }
         case .jump(let toTop):
             checksAnchors = false
             if !jumped {
@@ -589,7 +625,7 @@ final class ChatScrollBench: NSObject {
             "turns": store.turns.count, "earlier": store.hasEarlierHistory, "rows": list.layout.items.count,
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
             "list": ChatListEngine.isSteady ? "steady" : "classic",
-            "reduceMotion": UIAccessibility.isReduceMotionEnabled, "memMB": num(Self.footprintMB(), 0),
+            "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
         ]
         results.append(start)
         emit(Self.line(start))

@@ -3,6 +3,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 import QuartzCore
+import UIKit
 
 /// Shows the running turn's streaming answer at an even pace (`devswitch.chat.pace`).
 ///
@@ -46,6 +47,19 @@ final class ChatStreamPace {
         return false
         #endif
     }
+
+    /// Reduce Motion, as the transcript reads it. The scroll bench can run with motion on a simulator
+    /// whose setting is on (`CMUX_MOBILE_CHAT_BENCH_MOTION=1`): the pace, the fades and the fold
+    /// springs are what a phone runs.
+    static var reducesMotion: Bool {
+        #if DEBUG
+        if benchMotion { return false }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
+    #if DEBUG
+    private static let benchMotion = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_MOTION"] == "1"
+    #endif
 
     /// More of the answer is shown: the list builds its rows again.
     var onReveal: (() -> Void)?
