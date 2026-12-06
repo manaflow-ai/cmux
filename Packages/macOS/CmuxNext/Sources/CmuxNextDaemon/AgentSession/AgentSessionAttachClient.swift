@@ -1002,8 +1002,33 @@ public actor AgentSessionAttachClient {
             }
         } catch DaemonError.command(_, let message, let code, let details, _) {
             throw AgentSessionAttachError(code: code ?? "agent_session.refused", message: message, details: details)
+        } catch DaemonError.timedOut(let detail) {
+            await closeIfSilent(transport)
+            throw DaemonError.timedOut(detail)
         }
         return Self.data(of: response.line)
+    }
+
+    /// Longest ``closeIfSilent(_:)`` waits for the connection's `identify` answer.
+    static let silentProbeLimit: Duration = .seconds(5)
+
+    /// A call on this client's connection moved no byte for its timeout. The daemon answers
+    /// `identify` before its command queue, so a busy daemon still answers it: when it does not
+    /// within ``silentProbeLimit``, the link under the connection is gone while its socket stays
+    /// open (a Cloud machine that paused or dropped off its carrier, whose local socket the
+    /// carrier keeps). That connection is closed: its attachment hears `connection_lost`, so the
+    /// page reconnects through ``reconnect`` (which wakes or relinks the machine), and the next
+    /// call dials again. Kept, every later prompt went out on the dead connection and timed out
+    /// the same way, so a Cloud chat took no follow-up until the OS gave up on the socket
+    /// (cmux#74712).
+    private func closeIfSilent(_ transport: LineTransport) async {
+        guard self.transport === transport, !transport.isClosed else { return }
+        let probe = min(requestTimeout, Self.silentProbeLimit)
+        if (try? await DaemonConnection.perform(IdentifyRequest(), on: transport, timeout: probe)) != nil { return }
+        guard !transport.isClosed else { return }
+        logger.info("agent attach connection answered nothing for \(String(describing: self.requestTimeout), privacy: .public) and no identify: closing it")
+        if self.transport === transport { self.transport = nil }
+        transport.close()
     }
 
     private func liveTransport() async throws -> LineTransport {
