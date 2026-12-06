@@ -98,7 +98,7 @@ import { useChipPick } from "../lastPick";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
-import { listingWanted, omnibarFolders, omnibarFolder, expandHome } from "./launchRows";
+import { listingWanted, omnibarFolders, omnibarFolder, pickedFolderPath } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
@@ -144,6 +144,7 @@ import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
+import { SplitSurfaceDock, type SplitSurfaceId } from "./SplitSurfaceDock";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
@@ -281,6 +282,10 @@ export type NewTabScreenActions = NewTabCommandActions & {
   savedEnvironments?: SavedEnvironmentHost;
   /// New terminal / New browser tab (cx-ag5.7): the host replaces this tab with a blank one.
   onCreate?(kind: "terminal" | "browser"): void;
+  /// Open a split surface (File Viewer, Diff Viewer, History, Bookmarks, Tasks) in place.
+  onOpenSurface?(surface: SplitSurfaceId): void;
+  /// True when opened in a split pane (`NewTabPage.split`), which shows surface pills under the composer.
+  isSplit?: boolean;
   /// Now Playing player controls (`nowPlaying.command`); without it no player.
   onNowPlaying?(command: NowPlayingCommand): void;
   /// With `environments`, Run as (Persistent or Sandboxed, hq#3367); in Sandboxed, Enter hands the
@@ -416,12 +421,6 @@ type Props = NewTabScreenActions & {
   /// returns and shows the failure with Retry, as for a start failing while shown (App.tsx `startLeftNewTab`).
   startFailure?: Omit<NewTabStartFailure, "retry">;
 };
-
-/// A folder as the person picked or typed it, as the path every start names: `~/…` under `home` (this Mac's, when
-/// the page knows it), anything else as it is.
-export function pickedFolderPath(cwd: string, home: string | undefined): string {
-  return cwd.startsWith("~/") ? expandHome(cwd, home) : cwd;
-}
 
 /// `/`, `/Users`, a home folder: never a chat's start folder (AgentPaneStartFolders drops them).
 function homeOrAbove(cwd: string | undefined): boolean {
@@ -3321,6 +3320,9 @@ export function NewTabScreen(props: Props) {
           </div>
           {props.above !== undefined && <div className="nt-above-room">{props.above}</div>}
           {composerCard}
+          {props.isSplit && !props.history ? (
+            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
+          ) : null}
           {props.notice}
           {environmentPanel}
         </>
@@ -3335,6 +3337,9 @@ export function NewTabScreen(props: Props) {
             minimal && <div className="nt-composer-room" />
           )}
           {composerCard}
+          {props.isSplit && !props.history ? (
+            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
+          ) : null}
           {props.notice}
           {environmentPanel}
           {widgetGrid}

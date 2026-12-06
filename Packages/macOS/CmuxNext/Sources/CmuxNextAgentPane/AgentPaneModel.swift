@@ -15,8 +15,7 @@ public final class AgentPaneModel {
     /// Page projection of its single session-host Git capability read, never an authorization grant.
     public private(set) var checkpointAvailable = false
     @ObservationIgnored public var onCheckpointAvailability: ((Bool) -> Void)?
-    /// The composer holds text or chips (`pane.composerFilled`): a swap to the terminal asks the
-    /// page for its draft only then.
+    /// The composer holds text or chips (`pane.composerFilled`): a swap to the terminal asks the page for its draft only then.
     @ObservationIgnored public internal(set) var composerFilled = false
     /// The page commands the native palette may run in this chat now (`pane.commandAvailability`).
     public internal(set) var pageCommands: Set<String> = []
@@ -89,10 +88,11 @@ public final class AgentPaneModel {
     public private(set) var newTab: AgentPaneNewTab? {
         didSet {
             if newTab != nil { cloudOpenLeaseSpent = false }
-            if (oldValue == nil) != (newTab == nil) { onNewTabChange?() }
+            if (oldValue == nil) != (newTab == nil) { newTabViewLeft = false; onNewTabChange?() }
         }
     }
-    @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page (the view's bar on top)
+    @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page, or its New Tab view (the view's bar on top)
+    @ObservationIgnored var newTabViewLeft = false { didSet { if oldValue != newTabViewLeft { onNewTabChange?() } } } // the page left its New Tab view with no chat yet (`newTab.viewShown`): a start draws the chat seconds before its session makes this pane a chat (``adoptSession(_:)``)
     /// Receives the current opening’s focused-field acknowledgement.
     @ObservationIgnored public var onNewTabInputReady: ((String) -> Void)?
     /// The new tab page chose a terminal or browser (`tab.open`).
@@ -629,11 +629,13 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onIMessage: (@MainActor (AgentPaneIMessageAction) async -> [String: Any])?
     /// Asks the user to confirm a config option that is not free (the view's native sheet).
     @ObservationIgnored public var onConfirmMode: (@MainActor (_ asked: AgentPaneModeConfirmation, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
+    /// Asks the person the shared-data consent in the view's native dialog and answers the page's reply
+    /// (``AgentPaneInferenceConsent/reply(agreed:)``); nil: the page draws its own sheet.
+    @ObservationIgnored public var onInferenceConsent: (@MainActor (_ ask: AgentPaneInferenceConsent) async -> [String: Any])?
     /// Asks the user to enable a folder harness profile (the view's native Enable harness sheet).
     @ObservationIgnored public var onConfirmHarness: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
 
-    /// Cmd-T adopted this prewarmed new tab page: `page` is the context of the tab it became
-    /// (plans/cmux-next/new-tab.md section 2.2). A page that already became a chat keeps its chat.
+    /// Cmd-T adopted this prewarmed new tab page: `page` is the context of the tab it became (plans/cmux-next/new-tab.md section 2.2). A page that already became a chat keeps its chat.
     /// User input reached the page (the host marks it first: ``hostTouch``), or it ran any op beyond boot (the handshake, frame pacing, render
     /// rate, capabilities). A touched page is never recycled into the prewarm pool (coordinator: strictly untouched).
     public var userTouched: Bool { pageTouched || hostTouch.marked }
@@ -687,7 +689,7 @@ public final class AgentPaneModel {
     public func respond(to request: AgentPaneRequest, userGesture: Bool = false) async -> [String: Any] {
         switch request {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
-        case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
+        case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .newTabViewShown, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
              .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList), .cloudMachine(.recoveryList), .cloudMachine(.prewarm),
              .sandboxState, .subagentShown, .dictationSources: break
@@ -736,6 +738,7 @@ public final class AgentPaneModel {
             setCheckpointAvailable(available)
             return AgentPaneReply.success()
         case .composerFilled(let filled): composerFilled = filled; return AgentPaneReply.success()
+        case .newTabViewShown(let shown): newTabViewLeft = newTab != nil && !shown; return AgentPaneReply.success()
         case .commandAvailability(let commands):
             pageCommands = Set(commands)
             return AgentPaneReply.success()
@@ -936,6 +939,11 @@ public final class AgentPaneModel {
         case .cloudAnswerStart(let answer):
             guard cloudAsks.declines(answer) || transport.gestures.consumeAnswerClick() else { return Self.transportFailure(.gestureRequired) }
             return cloudAsks.answer(answer) ? AgentPaneReply.success() : AgentPaneReply.failure(code: "cloud_ask_gone", message: "cloud_ask_gone")
+        // The shared-data consent in the app's own dialog: the view asks and answers (a ticket only on the
+        // person's own click of Agree). No view (a pane not on screen): the page draws its own sheet.
+        case .cloudInferenceConsent(let ask):
+            guard let onInferenceConsent else { return Self.unsupported(AgentPaneInferenceConsent.method) }
+            return await onInferenceConsent(ask)
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudHandoffTurn(let session):

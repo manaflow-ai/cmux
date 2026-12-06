@@ -154,8 +154,10 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
     NAMED = ('let k = "cmuxMobile.chief.aiSharingConsent"; '
-             'let p = String(localized: "p", defaultValue: "Anthropic (Claude) and OpenAI")')
-    GATED = "conversation.sendGate = { retry in guard !ChiefAIConsent.isGranted else { return true }; return false }"
+             'let a = String(localized: "a", defaultValue: "Anthropic (Claude)"); '
+             'let o = String(localized: "o", defaultValue: "OpenAI (Codex)")')
+    GATED = ("conversation.sendGate = { retry in guard !ChiefAIConsent.isGranted(for: session.aiProviders) "
+             "else { return true }; return false }")
 
     def test_ai_consent_naming_the_providers_passes(self) -> None:
         self.write_chief(consent=f"{self.NAMED}\n{self.GATED}")
@@ -163,7 +165,16 @@ class AppReviewGateTests(unittest.TestCase):
 
     def test_ai_consent_only_on_the_send_button_blocks(self) -> None:
         # Asked in the Send button's handler alone: Return and the effect picker skip it.
-        self.write_chief(consent=f"{self.NAMED}\nfunc sendTapped() {{ if !ChiefAIConsent.isGranted {{ return }} }}")
+        self.write_chief(consent=f"{self.NAMED}\nfunc sendTapped() {{ if !ChiefAIConsent.isGranted(for: p) {{ return }} }}")
+        self.assertIn("ai.consent", self.rules(self.run_lint()))
+
+    def test_ai_consent_naming_one_fixed_list_blocks(self) -> None:
+        # The question named "Anthropic (Claude) and OpenAI" whatever engine Chief ran on, and one
+        # agreement covered every engine: a Chief on Gemini or cmux models sent to a company it never named.
+        fixed = ('let k = "cmuxMobile.chief.aiSharingConsent"; '
+                 'let p = String(localized: "p", defaultValue: "Anthropic (Claude) and OpenAI")')
+        self.write_chief(consent=f"{fixed}\nconversation.sendGate = {{ retry in guard !ChiefAIConsent.isGranted "
+                                 "else {{ return true }}; return false }}")
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
     def test_ai_chat_without_a_report_control_blocks(self) -> None:

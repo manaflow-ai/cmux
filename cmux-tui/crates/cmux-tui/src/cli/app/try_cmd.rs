@@ -1175,11 +1175,24 @@ fn run_try(
         }
         Plan::Live { files, helper, .. } => {
             let daemon = app_daemon(&app);
-            // The nightly-live channel into a Team-signed app (its own bin/cmux runs this, from the
-            // daemon updater) takes the tree's Team-signed set and checks each file's Team ID.
-            let team = live_only && cmux_link::app_caller::signed_app_build();
-            let result =
-                if team { team_files(files, &live, &base) } else { Ok(files) }.and_then(|files| {
+            // A Team-signed app (a NIGHTLY) runs only its team's bin files: its launcher refuses an
+            // ad-hoc executable and Cloud sign-in breaks under one (2026-12-06: `app try SHA`
+            // swapped the ad-hoc bin/cmux into NIGHTLY). So every live try into it, by hand or from
+            // the channel, takes the tree's Team-signed set and checks each file is the app's team
+            // before anything is swapped; no set, no swap.
+            // An app whose signature cannot be read fails closed: no swap.
+            let team = cmux_link::app_caller::team_of_path(&app)
+                .map(|app_team| {
+                    live_team(app_team, live_only && cmux_link::app_caller::signed_app_build())
+                })
+                .map_err(|error| format!("{}: its code signature: {error}", app.display()));
+            let result = team.and_then(|team| {
+                if matches!(team, LiveTeam::None) {
+                    Ok(files)
+                } else {
+                    team_files(files, &live, &base)
+                }
+                .and_then(|files| {
                     try_live_checked(
                         &app,
                         &files,
@@ -1188,11 +1201,47 @@ fn run_try(
                         &daemon,
                         &helper::SystemSigning,
                         &mut phases,
-                        &|path| if team { same_team(path) } else { Ok(()) },
+                        &|path| team.check(path),
                     )
-                });
+                })
+            });
             finish(global, store, receipt, result, phases, started, &commit, &app, changed_out)
         }
+    }
+}
+
+/// The Team ID a live try holds every incoming bin file to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LiveTeam {
+    /// The app is ad hoc (a DEV build) and this build is not the Team-signed app's updater: any file.
+    None,
+    /// The app's own Team ID (`TeamIdentifier` of the bundle).
+    App(String),
+    /// This build's Team ID: the channel updater of a Team-signed app whose bundle names none.
+    ThisBuild,
+}
+
+impl LiveTeam {
+    fn check(&self, path: &Path) -> Result<(), String> {
+        match self {
+            LiveTeam::None => Ok(()),
+            LiveTeam::App(team) => {
+                cmux_link::app_caller::signed_by_team(path, team).map_err(|error| {
+                    format!("{}: not signed by the app's team {team} ({error})", path.display())
+                })
+            }
+            LiveTeam::ThisBuild => same_team(path),
+        }
+    }
+}
+
+/// `app_team` is the target app's Team ID; `own_signed_updater` is true when this build is a
+/// Team-signed app's own channel updater.
+fn live_team(app_team: Option<String>, own_signed_updater: bool) -> LiveTeam {
+    match app_team {
+        Some(team) => LiveTeam::App(team),
+        None if own_signed_updater => LiveTeam::ThisBuild,
+        None => LiveTeam::None,
     }
 }
 
@@ -1205,7 +1254,13 @@ fn team_files(files: Vec<Wanted>, live: &Live, base: &str) -> Result<Vec<Wanted>
         "this Team-signed app takes only a Team-signed build, and the live file names no tree",
     )?;
     let body = live::get_small(&live::team_signed_url(base, key), live::LIVE_MAX_BYTES)?
-        .ok_or_else(|| format!("tree {key} has no Team-signed set yet"))?;
+        .ok_or_else(|| {
+            format!(
+                "tree {key} has no Team-signed set yet, and this Team-signed app runs no ad-hoc \
+                 binary (only merged feat-cmux-next commits are Team-signed, by \
+                 cmux-tui-team-signed.yml)"
+            )
+        })?;
     let completion: Value = serde_json::from_slice(&body)
         .map_err(|error| format!("the Team-signed set of tree {key}: {error}"))?;
     live::team_signed(files, key, &completion, base)

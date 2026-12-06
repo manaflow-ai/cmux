@@ -289,6 +289,8 @@ pub(crate) mod machine_consent;
 /// File and command actions for another of the person's machines (`machine_call_service.rs`).
 pub mod machine_files;
 pub(crate) mod machine_info;
+/// Read grants: one folder here another of the person's machines may read (`machine_read_grant.rs`).
+pub mod machine_read_grant;
 pub(crate) mod machine_record;
 /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -460,7 +462,6 @@ pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
 pub mod memory_inbox;
-pub mod prompt_coach;
 pub mod shadow_admission;
 pub(crate) mod shell_readonly;
 pub mod shell_words;

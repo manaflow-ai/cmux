@@ -434,7 +434,7 @@ export function ComposerContext({
   // (an older chat's menu otherwise keeps offering it).
   const readsCloudAccount = !cloudMachines && (newChat || onConnect !== undefined);
   // The app is asked once at mount, not on menu open, so the first frame already has this page's answer
-  // (cloudMachines.ts keeps only the signed-in flag across pages; machines are this page's own reply).
+  // (cloudMachines.ts starts unknown; account state and machines come from this page's own reply).
   const accountAsked = useRef(false);
   useEffect(() => {
     if (!readsCloudAccount || accountAsked.current) return;

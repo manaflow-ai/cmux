@@ -910,8 +910,9 @@ cleanup() {
   # pair-e2e's Mac app build (its DerivedData, app included), reload.sh's
   # /tmp/cmux-<tag> link to it, and the host's last-debug-log pointer as it was.
   if [[ -n "${mac_dd:-}" ]]; then
-    # The tag is this run's own (its PID is in it), so its link and state are too. The rig removes
-    # them in its own finally; this runs the same list (forget_tag) for a rig cut short.
+    # The tag is this run's own (a PID is in it; a reused one is its slot's, and a slot runs one step at a time), so
+    # its link and state are too. The rig removes them in its own finally; this runs the same list (forget_tag) for a
+    # rig cut short.
     if [[ -n "${mac_tag:-}" ]]; then
       if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag" || true; fi
       if [[ -n "${mac_app:-}" && -d "$mac_app" ]]; then
@@ -923,7 +924,18 @@ cleanup() {
       if [[ -n "${prev_last_log:-}" ]]; then { printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       else rm -f /tmp/cmux-last-debug-log-path 2>/dev/null || true; fi
     fi
-    rm -rf "$mac_dd" || true
+    # The slot's kept one (ios_pair_mac_dd.py) stays for the next run of its tree when its build passed (its key is
+    # there) and the volume keeps CMUX_IOS_PAIR_MAC_DD_KEEP_MIN_GIB (50) free with it; ios-live's disk trim removes
+    # it first (host.sh disk_py). Anything else goes, as every run's did.
+    local mac_keep_room=""
+    if [[ -n "${mac_keep_tree:-}" && "$mac_dd" == "${dd_root:-}/mac-dd" && -f "$dd_root/mac-dd.key" ]] &&
+      mac_keep_room="$(python3 -I scripts/ci/ios_pair_mac_dd.py room "$mac_dd" "${CMUX_IOS_PAIR_MAC_DD_KEEP_MIN_GIB:-50}")"; then
+      echo "cmux-next-ios-sim.sh: kept the Mac app's DerivedData ($mac_dd) for the next run of tree ${mac_keep_tree:0:12}" >&2
+    else
+      [[ -z "$mac_keep_room" ]] || echo "cmux-next-ios-sim.sh: removed the Mac app's DerivedData: $mac_keep_room" >&2
+      [[ "$mac_dd" != "${dd_root:-}/mac-dd" ]] || rm -f "$dd_root/mac-dd.key"
+      rm -rf "$mac_dd" || true
+    fi
   fi
   # Cloud routing payloads contain machine/team/session ids; remove this exact
   # file even when SIGTERM/INT interrupts the Python leg before its finally.
@@ -1475,7 +1487,22 @@ if [[ "$mode" == pair-e2e ]]; then
   # hand-off's): the tagged Mac's dev auto-approve pairs only its own tag's phone (IPhoneDevAutoApprove),
   # the one way a phone pairs with no person since the QR code went (#48532). The rig installs by the
   # bundle id the build reports (CFBundleIdentifier, below).
+  # The Mac app's DerivedData is kept per slot ($dd_root/mac-dd, one at most), keyed on the tree (ios_pair_mac_dd.py):
+  # a rerun of the same tree reuses its tag and builds into it (nothing to compile), where it used to build the whole
+  # Mac app again (#74771 run 21, the tree of run 20: about 46 min on cmux25, 2026-12-06). A checkout with tracked
+  # changes over HEAD (an ios-live patch) keeps none. CMUX_IOS_PAIR_KEEP_MAC_DD=0: never kept, as before.
+  mac_keep_tree=""
+  if [[ "${CMUX_IOS_PAIR_KEEP_MAC_DD:-1}" != 0 ]] && git diff --quiet --ignore-submodules=all HEAD -- 2>/dev/null; then
+    mac_keep_tree="$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null || true)"
+  fi
   mac_tag="iospair-$(git rev-parse --short=8 HEAD)-$$"
+  mac_new_tag="$mac_tag"
+  mac_dd_how=fresh
+  if ! read -r mac_dd_how mac_tag < <(python3 -I scripts/ci/ios_pair_mac_dd.py pick "$dd_root" "$mac_keep_tree" \
+    "$xcode_identity" "$mac_new_tag") || [[ "$mac_tag" != iospair-* ]]; then
+    mac_dd_how=fresh
+    mac_tag="$mac_new_tag"
+  fi
   build_settings+=("CMUX_MOBILE_DEV_TAG=.$mac_tag")
   build_settings+=("CMUX_MOBILE_TAG=.$mac_tag")
 fi
@@ -1955,7 +1982,10 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
+    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet)
+  # The products and iPhone without the filter: the measured pass below adds its own -only-testing ids.
+  kit_xcb_products=("${kit_xcb[@]}")
+  kit_xcb+=(${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
   compile_open "CmuxMobileKit tests, build-for-testing"
   for kit_try in 1 2; do
@@ -1991,6 +2021,16 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
       -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
     kit_test_s=$((SECONDS - kit_test_t0))
+    # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the
+    # filter selects them: beside the other @MainActor suites their frames measured those suites' work too (T43).
+    # Same products and iPhone, no build; their own result bundle (kit-measured-*), lines in SUMMARY.md.
+    kit_measured_status=0
+    : > "$work/kit-measured.txt"
+    (cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
+      --result "$work/kit-measured.xcresult" --summary "$work/kit-measured.txt" ${kit_only[@]+"${kit_only[@]}"} -- \
+      xcodebuild test-without-building "${kit_xcb_products[@]}") >"$work/test-measured.log" 2>&1 || kit_measured_status=$?
+    while IFS= read -r line || [[ -n "$line" ]]; do note "$line"; done < "$work/kit-measured.txt"
+    [[ $test_status -ne 0 ]] || test_status=$kit_measured_status
   else
     tail -60 "$work/test.log"
   fi
@@ -2019,12 +2059,18 @@ for root in json.load(sys.stdin).get("testNodes", []):
 ' > "$out/test-failures.txt" 2>/dev/null || true
   cat "$out/test-failures.txt"
   keep_test_logs "$work/test.log" "$work/kit.xcresult" kit
+  [[ ! -d "$work/kit-measured.xcresult" ]] || keep_test_logs "$work/test-measured.log" "$work/kit-measured.xcresult" kit-measured
   # -only-testing that names no test (a suite in another target, a typo) runs nothing and exits 0:
-  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py).
-  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "$out/kit-tests.json" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
-    note "- kit filter selected no test: $(tr '\n' ' ' < "$out/kit-filter.txt")"
+  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py). A measured test runs in
+  # its own pass (skipped in the main one), so that pass's tree counts too.
+  kit_trees=("$out/kit-tests.json")
+  [[ ! -f "$out/kit-measured-tests.json" ]] || kit_trees+=(--also "$out/kit-measured-tests.json")
+  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "${kit_trees[@]}" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
+    note "- kit filter selected no test: $(grep '^test filter: FAIL' "$out/kit-filter.txt" | tr '\n' ' ')"
     [[ $test_status -ne 0 ]] || test_status=1
   fi
+  # An item whose tests skipped themselves (XCTSkip, by design) is said as a skip, never as a filter miss.
+  sed -n 's/^test filter: skipped: /- kit filter: skipped, not missing: /p' "$out/kit-filter.txt" 2>/dev/null | tee -a "$summary" || true
   [[ ${#kit_only[@]} -eq 0 ]] || note "- kit filter: ${kit_only[*]}"
   note "- CmuxMobileKit tests (iOS simulator): exit $test_status, $counts, $((SECONDS - t0)) s"
 fi
@@ -2491,9 +2537,11 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
   ui_udid=""
   keep_test_logs "$work/ui-test.log" "$work/ui.xcresult" ui
   if [[ ${#ui_suites[@]} -gt 0 && -d "$work/ui.xcresult" ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "$out/ui-tests.json" "${ui_suites[@]}" | tee "$out/ui-filter.txt"; then
-    note "- UI filter selected no test: $(tr '\n' ' ' < "$out/ui-filter.txt")"
+    note "- UI filter selected no test: $(grep '^test filter: FAIL' "$out/ui-filter.txt" | tr '\n' ' ')"
     [[ $ui_status -ne 0 ]] || ui_status=1
   fi
+  # An item whose tests skipped themselves (XCTSkip, by design) is said as a skip, never as a filter miss.
+  sed -n 's/^test filter: skipped: /- UI filter: skipped, not missing: /p' "$out/ui-filter.txt" 2>/dev/null | tee -a "$summary" || true
   grep -h "^FAILED:" -A3 "$out/ui-tests-failures.txt" 2>/dev/null || true
   # Bash 3.2 treats an empty array as unset under nounset (warm-only or cold-only).
   note "- UI tests ${ui_suites[*]-} ${ui_cold[*]-}: exit $ui_status, $(cat "$out/ui-tests-counts.txt" 2>/dev/null || echo "no result bundle"), xcodebuild $ui_action $ui_seconds s, $((SECONDS - t0)) s in all"
@@ -3100,7 +3148,10 @@ if [[ "$mode" == pair-e2e ]]; then
   t0=$SECONDS
   # mac_tag: this run's own tag, set before the phone build (the phone shares its build space).
   prev_last_log="$(cat /tmp/cmux-last-debug-log-path 2>/dev/null || true)"
+  # The slot's kept one (picked with the tag, above), else this run's own, which goes at the end. The key goes before
+  # the build and comes back only once it passed, so a build cut short is never reused (cleanup removes it).
   mac_dd="$work/mac-dd"
+  if [[ -n "$mac_keep_tree" ]]; then mac_dd="$dd_root/mac-dd"; rm -f "$dd_root/mac-dd.key"; fi
   # A fleet step checks out no submodules (only their empty gitlink directories): the Mac app
   # needs Ghostty's headers, the ghostty-next tree and GhosttyKit.xcframework (a prebuilt
   # download), as the measure steps do (scripts/measure/action-signposts.sh). Without them
@@ -3138,6 +3189,16 @@ if [[ "$mode" == pair-e2e ]]; then
   ZIG="$vt_zig" CMUX_FLEET_BUILD_TAG="$mac_tag" ./scripts/reload.sh --tag "$mac_tag" --derived-data "$mac_dd" \
     --no-global-cli-links >"$work/mac-build.log" 2>&1
   status=$?
+  # A reused DerivedData that fails (stale modules, a half-written index) builds once more from nothing.
+  if [[ $status -ne 0 && "$mac_dd_how" == reuse ]]; then
+    note "- Mac app: the kept DerivedData's build failed (exit $status); building it once more from nothing"
+    mv "$work/mac-build.log" "$work/mac-build.reused.log"
+    rm -rf "$mac_dd"
+    mac_dd_how=fresh
+    ZIG="$vt_zig" CMUX_FLEET_BUILD_TAG="$mac_tag" ./scripts/reload.sh --tag "$mac_tag" --derived-data "$mac_dd" \
+      --no-global-cli-links >"$work/mac-build.log" 2>&1
+    status=$?
+  fi
   set -e
   cp "$work/mac-build.log" "$out/mac-build.log"
   mac_app="$mac_dd/Build/Products/Debug/cmux DEV $mac_tag.app"
@@ -3153,7 +3214,14 @@ if [[ "$mode" == pair-e2e ]]; then
     echo "error: tagged cmux NEXT Mac app build failed" >&2
     exit 1
   fi
-  note "- Mac app: $((SECONDS - t0)) s (reload.sh --tag $mac_tag, Debug)"
+  mac_dd_say="DerivedData not kept (tracked changes over HEAD, or CMUX_IOS_PAIR_KEEP_MAC_DD=0)"
+  if [[ -n "$mac_keep_tree" ]]; then
+    python3 -I scripts/ci/ios_pair_mac_dd.py keep "$dd_root" "$mac_keep_tree" "$xcode_identity" "$mac_tag" \
+      "$(git rev-parse HEAD)" || true
+    mac_dd_say="the slot's kept DerivedData of tree ${mac_keep_tree:0:12}, reused"
+    [[ "$mac_dd_how" == reuse ]] || mac_dd_say="a new DerivedData, kept for the next run of tree ${mac_keep_tree:0:12}"
+  fi
+  note "- Mac app: $((SECONDS - t0)) s (reload.sh --tag $mac_tag, Debug; $mac_dd_say)"
   set +e
   python3 -I scripts/ci/cmux_next_pair_e2e.py --mac-app "$mac_app" --ios-app "$app" --sims "$sims" \
     --udid "$udid" --bundle-id "$bundle_id" --work "$work" --out "$out" --summary "$summary" \
