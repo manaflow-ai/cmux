@@ -366,8 +366,9 @@ export class Control {
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
         this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
-        // The provider no longer has the VM: a spare is replaced now, not after five more minutes.
-        if (m.pooled && (e as { status?: number }).status === 404) await this.deleteMachine(m.id).catch(() => {});
+        // The provider no longer has the VM: a spare is replaced now, not after five more minutes, and a chat's
+        // machine is gone with its chats, which say so instead of working for ever.
+        await this.vmGone(m, e);
       });
     }
   }
@@ -431,7 +432,9 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
-    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
+      throw (await this.vmGone(m, e)) ? machineDeleted() : e;
+    });
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
@@ -443,6 +446,26 @@ export class Control {
     const m = this.machines.get(id);
     if (!m) return;
     await this.o.driver.destroy(m.providerId, this.ownerOf(m));
+    this.forgetMachine(m);
+  }
+
+  /**
+   * Whether `e`, a failed wake or boot write, is the provider saying the machine's VM does not exist (a definite
+   * 404; a timeout, a fault or any other refusal is not). Such a machine never dials in again: it is gone as a
+   * deleted one is, so its chats end with the same words and the next request is answered at once.
+   */
+  private async vmGone(m: Machine, e: unknown): Promise<boolean> {
+    if ((e as { status?: unknown } | null)?.status !== 404) return false;
+    if (this.machines.get(m.id) !== m) return true; // another request found out first
+    this.log(`machine ${m.id}: its VM no longer exists at the provider: the machine is gone`);
+    // What else the provider holds for it is released; the VM itself is not there to delete.
+    await this.o.driver.destroy(m.providerId, this.ownerOf(m)).catch((x) => this.log(`machine ${m.id}: not destroyed: ${(x as Error).message}`));
+    if (this.machines.get(m.id) === m) this.forgetMachine(m);
+    return true;
+  }
+
+  private forgetMachine(m: Machine) {
+    const id = m.id;
     // Whoever waits for this machine's agent to dial in (a thread being placed on it) waits for nothing now.
     for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Refused(MACHINE_DELETED, "the machine was deleted before its agent connected", undefined, 410));
     this.linkWaiters.delete(id);
@@ -550,7 +573,9 @@ export class Control {
       l.close?.();
     }
     const woken = Date.now();
-    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
+      throw (await this.vmGone(m, e)) ? machineDeleted() : e;
+    });
     const link = await this.waitLink(machineId);
     this.log(`machine ${machineId} woke and linked in ${Date.now() - woken} ms`);
     return link;
