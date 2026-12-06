@@ -27,6 +27,14 @@ mock.module("../app/[locale]/components/site-header", () => ({
   SiteHeader: ({ section }: { section: string }) => <header>{section}</header>,
 }));
 
+// The page links into the cmux NEXT docs; next-intl's navigation needs the
+// request context, so a plain anchor stands in.
+mock.module("../i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}));
+
 const { default: NightlyPage } = await import("../app/[locale]/(landing)/nightly/page");
 const { default: NextNightlyPage } = await import("../app/[locale]/(landing)/next/page");
 const { sitemapEntries } = await import("../app/sitemap");
@@ -85,7 +93,38 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next is listed in the sitemap", () => {
-    expect(sitemapEntries().some((entry) => entry.url.endsWith("/next"))).toBe(true);
+  test("/next leads with the engines, then layout, rings and programmability, and ends with the FAQ", () => {
+    const html = render(NextNightlyPage, "en");
+    const landing = enMessages.next.landing;
+    const order = [
+      landing.engines.title,
+      landing.layout.title,
+      landing.rings.title,
+      landing.programmable.title,
+      landing.featuresTitle,
+      landing.faqTitle,
+    ].map((title) => html.indexOf(`>${title}<`));
+    expect(order.every((index) => index > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const entry of Object.values(landing.faq)) {
+      expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
+    }
+    // The FAQ and docs links stay in the cmux NEXT copy of the site.
+    expect(html).toContain('href="/next/docs"');
+    expect(html).toContain('href="/next/docs/layout"');
+    expect(html).toContain('"@type":"FAQPage"');
+  });
+
+  test("/next never calls cmux lightweight", () => {
+    for (const locale of ["en"] as const) {
+      const text = JSON.stringify(messagesByLocale[locale].next).toLowerCase();
+      for (const word of ["lightweight", "minimal", "lean "]) {
+        expect(text).not.toContain(word);
+      }
+    }
+  });
+
+  test("/next is kept out of the sitemap until cmux NEXT ships", () => {
+    expect(sitemapEntries().some((entry) => /\/next(?:\/|$)/.test(new URL(entry.url).pathname))).toBe(false);
   });
 });

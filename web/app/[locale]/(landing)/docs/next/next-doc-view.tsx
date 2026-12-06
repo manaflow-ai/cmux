@@ -1,7 +1,9 @@
 import { Callout } from "@/app/[locale]/components/callout";
 import { CodeBlock } from "@/app/[locale]/components/code-block";
 import { DocsHeading } from "@/app/[locale]/components/docs-heading";
-import { DocsLink as Link } from "@/app/[locale]/components/docs-link";
+import { DocsLink } from "@/app/[locale]/components/docs-link";
+import { Link } from "@/i18n/navigation";
+import { nextEditionHref } from "@/app/lib/next-edition";
 import cliReference from "@/data/next-docs/cli-reference.generated.json";
 import paletteReference from "@/data/next-docs/palette-reference.generated.json";
 import settingsReference from "@/data/next-docs/settings-reference.generated.json";
@@ -19,6 +21,11 @@ import { baseDocsLocales } from "@/app/[locale]/components/docs-nav-items";
 import { docsChannel } from "@/app/lib/docs-channel";
 import { buildAlternates } from "@/i18n/seo";
 import { DocsSchema } from "../docs-schema";
+
+/** The path of a cmux-next page in the cmux NEXT copy of the site: /next/docs, /next/docs/<slug>. */
+export function nextEditionDocHref(slug: string): string {
+  return nextEditionHref(slug === "getting-started" ? "/docs" : `/docs/${slug}`);
+}
 
 /** Where this docs channel serves a cmux-next page: the nightly zone's public path, else /docs/next. */
 function nextDocChannelPath(slug: string): string {
@@ -177,10 +184,22 @@ function SettingsTables() {
  * (`nextDocMetadata`). The docs layout marks the body `lang="en"` on its `.docs-content`
  * (`docsContentLang`): the blocks below stay its direct children, which globals.css styles.
  */
-export function NextDocView({ page }: { page: NextDocPage }) {
+export function NextDocView({
+  page,
+  edition = false,
+}: {
+  page: NextDocPage;
+  /**
+   * Rendered in the cmux NEXT copy of the site (/next/docs, app/lib/next-edition.ts): links stay
+   * in that copy, and the page has no docs breadcrumbs, because it is kept out of search.
+   */
+  edition?: boolean;
+}) {
+  const PageLink = edition ? Link : DocsLink;
+  const pageHref = (slug: string) => (edition ? nextEditionDocHref(slug) : nextDocHref(slug));
   return (
     <>
-      <DocsSchema title={page.title} path={nextDocChannelPath(page.slug)} />
+      {edition ? null : <DocsSchema title={page.title} path={nextDocChannelPath(page.slug)} />}
       <DocsHeading level={1} id="title">{page.title}</DocsHeading>
       {page.slug === "getting-started" ? null : <p><em>{page.description}</em></p>}
       {page.body.map((block, index) => <Block key={index} block={block} />)}
@@ -188,7 +207,7 @@ export function NextDocView({ page }: { page: NextDocPage }) {
         <ul>
           {page.links.map((slug) => {
             const target = nextDocPage(slug);
-            return target ? <li key={slug}><Link href={nextDocHref(slug)}>{target.title}</Link></li> : null;
+            return target ? <li key={slug}><PageLink href={pageHref(slug)}>{target.title}</PageLink></li> : null;
           })}
         </ul>
       ) : null}
