@@ -9,7 +9,8 @@ The pull requests come from the build's signed release notes (release-notes.py
 `build`: each item is {title, author, pr}), in notes order, once each. Their
 clips come from the `pr-media` branch, where publish.py uploads each tour at
 <pr>/<sha8>/next-<tour>/tour.mp4 and capture_paths.py names the head capture
-`<tour>-after`. One `git/trees` listing finds them all; a pull request with
+`<tour>-after`. The branch's top-level `git/trees` listing and one listing per
+pull request folder find them; a pull request with
 several captures takes the one at its current head (one GraphQL query), and a
 hand-posted <pr>/<name>.mp4 is used only when no tour clip exists.
 
@@ -35,6 +36,7 @@ sha) stand in for the GitHub calls.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import html
 import importlib.util
 import json
@@ -173,11 +175,35 @@ def gh(args: list[str]) -> str:
     return done.stdout
 
 
-def load_tree(args: argparse.Namespace) -> dict[str, Any]:
-    """The pr-media branch's full listing: one REST call, or --tree."""
+def load_tree(args: argparse.Namespace, wanted: set[int] | None = None) -> dict[str, Any]:
+    """The pr-media listing of the wanted pull request folders, or --tree.
+
+    The branch's whole recursive listing outgrew GitHub's 10 s limit (HTTP 500,
+    "unexpected end of JSON input", every reel from 2026-12-03 on), so this reads
+    the top level once and then each wanted folder's own subtree, joining them
+    into one listing of full paths. Any truncated piece marks the whole truncated."""
     if args.tree:
         return json.loads(args.tree.read_text(encoding="utf-8"))
-    return json.loads(gh(["api", f"repos/{args.repo}/git/trees/pr-media?recursive=1"]))
+    top = json.loads(gh(["api", f"repos/{args.repo}/git/trees/{pr_media.BRANCH}"]))
+    folders = []
+    for node in top.get("tree") or []:
+        name = node.get("path") if isinstance(node, dict) else None
+        if not isinstance(name, str) or node.get("type") != "tree" or not name.isdigit():
+            continue
+        if wanted is None or int(name) in wanted:
+            folders.append((name, node["sha"]))
+    # One read per folder, eight at a time: a build names up to a few dozen pull requests.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        subs = list(pool.map(lambda folder: json.loads(gh(
+            ["api", f"repos/{args.repo}/git/trees/{folder[1]}?recursive=1"])), folders))
+    nodes: list[dict[str, Any]] = []
+    truncated = bool(top.get("truncated"))
+    for (name, _), sub in zip(folders, subs):
+        truncated = truncated or bool(sub.get("truncated"))
+        for child in sub.get("tree") or []:
+            if isinstance(child, dict) and isinstance(child.get("path"), str):
+                nodes.append({**child, "path": f"{name}/{child['path']}"})
+    return {"truncated": truncated, "tree": nodes}
 
 
 def load_heads(args: argparse.Namespace, prs: list[int]) -> dict[int, str]:
@@ -246,8 +272,8 @@ def pick_clip(pr: int, paths: list[str], head: str | None) -> dict[str, Any] | N
 
 def discover(args: argparse.Namespace, prs: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], bool]:
     """Clips by pull request from the pr-media listing, and whether it was truncated."""
-    tree = load_tree(args)
     wanted = {entry["pr"] for entry in prs}
+    tree = load_tree(args, wanted)
     paths: dict[int, list[str]] = {}
     for node in tree.get("tree") or []:
         path = node.get("path") if isinstance(node, dict) and node.get("type") == "blob" else None

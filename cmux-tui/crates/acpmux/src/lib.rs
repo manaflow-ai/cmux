@@ -104,8 +104,12 @@ mod codex_cloud_auth;
 pub mod codex_cmux_entry;
 pub mod codex_dedupe;
 pub mod codex_desktop;
+mod codex_device_sign_in;
+/// One shared `codex app-server` per login and launch; each chat a thread on it.
+pub mod codex_pool;
 pub mod codex_repo_gate;
 mod codex_signed_out;
+pub mod collate;
 pub mod complete;
 pub mod compose_wake;
 pub mod computer_use;
@@ -285,6 +289,8 @@ pub(crate) mod machine_consent;
 /// File and command actions for another of the person's machines (`machine_call_service.rs`).
 pub mod machine_files;
 pub(crate) mod machine_info;
+/// Read grants: one folder here another of the person's machines may read (`machine_read_grant.rs`).
+pub mod machine_read_grant;
 pub(crate) mod machine_record;
 /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -361,6 +367,7 @@ pub mod placement;
 pub mod care_machine;
 pub mod cell_report;
 pub(crate) mod host_drain;
+pub(crate) mod host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
@@ -446,6 +453,8 @@ pub mod share_approval;
 pub mod share_host;
 pub(crate) mod single_flight;
 mod stamp_pool;
+/// The manifest a move asks its target about before it freezes anything (`transfer_preflight.rs`).
+pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
@@ -453,7 +462,6 @@ pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
 pub mod memory_inbox;
-pub mod prompt_coach;
 pub mod shadow_admission;
 pub(crate) mod shell_readonly;
 pub mod shell_words;
@@ -522,6 +530,7 @@ pub mod trust_auto;
 pub mod tui_entry;
 pub mod turn_attestation;
 pub(crate) mod turn_errors;
+pub use turn_errors::failure_cause;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
 pub(crate) mod update_caller;

@@ -1,7 +1,7 @@
 """Linux jobs that compile run on the Blacksmith size .github/runners.json linux_sizes measured for them.
 
 Leo, 2026-11-01, on 1,531 jobs queued on 32 vCPU: "ok. we clearly are not able to use them. so we should have
-resized a long-ass time ago." Blacksmith caps concurrency in vCPUs, so each job below now takes the smallest
+resized a long time ago." Blacksmith caps concurrency in vCPUs, so each job below now takes the smallest
 size its measurement fits (tests/test_ci_blacksmith_linux_sizes.py), and fails over to another small size.
 Jobs whose entry is `pending` keep the 32 or 16 vCPU size listed here until their open pull request lands.
 
