@@ -26,8 +26,8 @@ public final class HomeInboxSource {
     @ObservationIgnored private var connection: DaemonConnection?
     /// Bumped by each new connection: a reply for an older one is dropped.
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var reading = false
-    @ObservationIgnored private var readAgain = false
+    /// The reads: one runs, another is due after it (`home_source.readQueue`).
+    @ObservationIgnored private var reads = HomeReadQueue()
     /// Batches of inbox ops not answered yet: a read meanwhile would undo the local edit, so it is
     /// dropped and one read runs after the last answer.
     @ObservationIgnored private var pendingWrites = 0
@@ -70,25 +70,26 @@ public final class HomeInboxSource {
     /// Reads the rows; one read at a time, and a request during a read runs one more read after it.
     public func refresh() {
         guard connection != nil else { return }
-        if reading { readAgain = true; return }
-        reading = true
+        guard reads.step(.request) else { return }
         // task-owner: one home-inbox read (and one more per request made during it); ends with its reply
         Task { [weak self] in
             while let self, let connection = self.connection {
                 let generation = self.generation
-                readAgain = false
                 let read = await Self.read(connection, owners: owners)
-                guard generation == self.generation else { continue }
-                switch read {
-                case .unsupported:
-                    answered = true
-                    if reply != nil { reply = nil }
-                case .reply(let next): accept(next)
-                case .failed: break
+                // A reply for an older connection is dropped and read again.
+                let stale = generation != self.generation
+                if !stale {
+                    switch read {
+                    case .unsupported:
+                        answered = true
+                        if reply != nil { reply = nil }
+                    case .reply(let next): accept(next)
+                    case .failed: break
+                    }
                 }
-                if !readAgain { break }
+                if !reads.step(.finished(stale: stale)) { return }
             }
-            self?.reading = false
+            _ = self?.reads.step(.stopped)
         }
     }
 
@@ -109,12 +110,16 @@ public final class HomeInboxSource {
     }
 
     private enum Read: Sendable { case unsupported, reply(HomeInboxRequest.Response), failed }
+    private struct TimeoutRequest: Encodable { var owners: [String] }
+    private struct TimeoutReply: Decodable { var networkTimeout: Bool }
 
     private static func read(_ connection: DaemonConnection, owners: [String]) async -> Read {
         guard await connection.identity?.supports(DaemonCapability.homeInbox.rawValue) == true else { return .unsupported }
         // The Cloud rows are every page of the inbox, read by the daemon within its budget plus one
         // page's read (under the Cloud's 30 s request timeout); the local rows answer at once.
-        let timeout: Duration? = owners.contains("cloud") ? CloudConversationClient.networkTimeout : nil
+        let wait: TimeoutReply = homeSourceRule("inboxReadTimeout", TimeoutRequest(owners: owners),
+                                                fallback: TimeoutReply(networkTimeout: owners.contains("cloud")))
+        let timeout: Duration? = wait.networkTimeout ? CloudConversationClient.networkTimeout : nil
         guard let reply = try? await connection.request(HomeInboxRequest(owners: owners), timeout: timeout) else { return .failed }
         return .reply(reply)
     }
