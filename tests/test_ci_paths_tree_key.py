@@ -124,6 +124,24 @@ class KeyTest(unittest.TestCase):
         self.write(".github/workflows/w.yml", WORKFLOW.replace("- 'web/x.ts'", "- 'web/*.ts'"))
         self.assertIsNone(self.key(self.commit()))
 
+    def test_also_file_paths_are_inputs(self):
+        self.write("tools/pin.txt", "1")
+        self.write("ci/also.txt", "# extra\ntools/pin.txt\nskip: backend/a.ts\nnot-read: x/y.ts\n")
+        first = self.commit()
+        with_also = K.key(".github/workflows/w.yml", "t-1", first, cwd=str(self.repo), also_file="ci/also.txt")
+        self.assertNotEqual(with_also, self.key(first))
+        self.write("tools/pin.txt", "2")
+        second = self.commit()
+        self.assertNotEqual(with_also, K.key(".github/workflows/w.yml", "t-1", second, cwd=str(self.repo),
+                                             also_file="ci/also.txt"))
+        self.assertEqual(self.key(first), self.key(second))  # without the list the pin is no input
+
+    def test_a_bad_also_line_gives_no_key(self):
+        for line in ("../x", "/etc/passwd", "a/*.ts", "!b"):
+            self.write("ci/also.txt", line + "\n")
+            self.assertIsNone(K.key(".github/workflows/w.yml", "t-1", self.commit(), cwd=str(self.repo),
+                                    also_file="ci/also.txt"), line)
+
     def test_an_unknown_commit_gives_no_key(self):
         self.assertIsNone(self.key("0" * 40))
 
