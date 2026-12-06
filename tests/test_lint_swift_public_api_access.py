@@ -51,6 +51,30 @@ class LintSwiftPublicApiAccess(unittest.TestCase):
         })
         self.assertEqual(rc, 0, out)
 
+    def test_public_member_of_an_internal_type_passes(self):
+        # Swift caps a member's access at its type's: public lets in internal structs compile (cmux#74798's red).
+        rc, out = run({
+            "A.swift": "struct Hidden {}\n",
+            "B.swift": "struct Inner {\n    public let h: Hidden\n}\n"
+                       "extension Hidden {\n    public init(h: Hidden) { self = h }\n}\n",
+        })
+        self.assertEqual(rc, 0, out)
+
+    def test_a_module_qualified_name_is_another_modules_type(self):
+        rc, out = run({
+            "A.swift": "struct Message {}\n",
+            "B.swift": "public struct P {\n    public init(m: [Other.Message]) {}\n}\n",
+        })
+        self.assertEqual(rc, 0, out)
+
+    def test_public_member_of_a_public_type_still_fails(self):
+        rc, out = run({
+            "A.swift": "struct Hidden {}\n",
+            "B.swift": "public struct P {\n    struct Inner {}\n    public let h: Hidden\n}\n",
+        })
+        self.assertEqual(rc, 1, out)
+        self.assertIn("B.swift:3:", out)
+
 
 if __name__ == "__main__":
     unittest.main()
