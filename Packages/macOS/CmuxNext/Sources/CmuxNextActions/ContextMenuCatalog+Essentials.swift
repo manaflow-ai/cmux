@@ -40,10 +40,6 @@ nonisolated enum ContextMenuEssentials {
     /// A menu's row cap counts each set once (``shownRowCount(_:)``).
     static let exclusiveRows: [Set<ActionID>] = [["palette.markWorkspaceRead", "palette.markWorkspaceUnread"]]
 
-    /// Context menu rows that show another action's shortcut: the key runs that action, which does the
-    /// row's job on the selected workspace. Toggle Unread is classic's Option-Command-U (#44931).
-    static let sharedShortcuts: [ActionID: ActionID] = ["palette.markWorkspaceRead": "toggleUnread", "palette.markWorkspaceUnread": "toggleUnread"]
-
     /// How many top-level rows `ids` (a menu's top-level row ids) show at once: each `exclusiveRows` set counts once.
     static func shownRowCount(_ ids: [String]) -> Int {
         let present = Set(ids.map(ActionID.init(rawValue:)))
