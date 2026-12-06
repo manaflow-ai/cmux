@@ -56,7 +56,9 @@ KEPT = SIGNING | {"verify-signed-nightly", "promote-nightly-next-acked", "await-
                   "decide-main",
                   # 2026-11-26: keyless and Mac-free, these run on the Linux lane VM in mini mode (Leo: "How about
                   # freeing up the Mac's from doing things that don't need Mac's asap?").
-                  "resolve-nightly-cmux-tui-client", "pick-classic-sign-runner", "report-nightly-failure"}
+                  "resolve-nightly-cmux-tui-client", "pick-classic-sign-runner", "report-nightly-failure",
+                  # 2026-12-06: keyless, seconds long: fails the run on a broken artifact store hop.
+                  "check-artifact-store-hop"}
 
 
 def want(name: str) -> str:

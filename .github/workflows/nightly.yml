@@ -196,8 +196,8 @@ jobs:
     needs: [resolve-nightly-cmux-tui-client, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly]
     if: "!cancelled() && (needs.resolve-nightly-cmux-tui-client.outputs.store_broken == 'true' || needs.build-nightly-app.outputs.store_broken == 'true' || needs.build-sign-notarize-nightly.outputs.store_broken == 'true' || needs.verify-signed-nightly.outputs.store_broken == 'true')"
     permissions: {}
-    # Keyless and seconds long: the Linux pool's live member, no label of its own.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS || '{}').linux || 'blacksmith-2vcpu-ubuntu-2404' }}
+    # Keyless and seconds long: the Linux lane VM like report-nightly-failure, every attempt (it needs no Mac).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 2
     steps:
       - name: Fail on a broken artifact store hop
