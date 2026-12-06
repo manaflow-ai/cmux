@@ -13,6 +13,25 @@ export const caretStill = { ms: 10_000 };
 
 /// Stops the caret's blink after `caretStill.ms` of no activity in `doc`, and starts it again at
 /// the next key, input, press or focus change. Returns the uninstall.
-export function stillCaretWhenIdle(_doc: Document): () => void {
-  return () => undefined;
+export function stillCaretWhenIdle(doc: Document): () => void {
+  const html = doc.documentElement;
+  const view = doc.defaultView ?? window;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const still = () => {
+    timer = undefined;
+    html.classList.add(CARET_STILL_CLASS);
+  };
+  const active = () => {
+    html.classList.remove(CARET_STILL_CLASS);
+    if (timer !== undefined) view.clearTimeout(timer);
+    timer = view.setTimeout(still, caretStill.ms);
+  };
+  const events = ["keydown", "input", "pointerdown", "focusin", "selectionchange"] as const;
+  for (const name of events) doc.addEventListener(name, active, true);
+  active();
+  return () => {
+    for (const name of events) doc.removeEventListener(name, active, true);
+    if (timer !== undefined) view.clearTimeout(timer);
+    html.classList.remove(CARET_STILL_CLASS);
+  };
 }
