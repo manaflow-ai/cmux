@@ -24,7 +24,7 @@ extension AddressBarView: OmnibarPopupSurface {
     /// What the card is clipped to, when not the whole window.
     var cardClipView: NSView? {
         let chain = sequence(first: superview, next: { $0?.superview })
-        if let row = chain.lazy.compactMap({ $0 as? OmnibarToolbarView }).first, let clip = row.cardClip { return clip }
+        if let row = chain.lazy.compactMap({ $0 as? OmnibarToolbarView }).first, let clip = row.shownCardClip { return clip }
         return chain.lazy.compactMap { $0 as? BrowserChromeView }.first.map { $0.cardClip ?? $0 }
     }
 

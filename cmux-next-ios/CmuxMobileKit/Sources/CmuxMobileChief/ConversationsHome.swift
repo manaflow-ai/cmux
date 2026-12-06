@@ -41,6 +41,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     @State private var listMemo = MacHomeList.Memo()
     @State private var query = ""
     @State private var homeRetries = 0
+    @State private var homeRetryRun = HomeRetryRun()
     /// Holds the toast of a link that is only down for ``LinkNoticeGrace/delay`` (``homeBanner``).
     @State private var linkGrace = QuietStatusGate(delay: LinkNoticeGrace.delay)
     /// Holds "Updating…" over kept rows until their update has run ``QuietStatusGate/threshold``
@@ -163,11 +164,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
     /// `refresh` replaces the list's read (the pull rig's slow read, DEBUG).
+    /// A retry asked for while one runs waits for it (``HomeRetryRun``): a pull's wheel turns until the
+    /// Mac has answered.
     private func retryHome(refresh: (@MainActor () async -> Void)? = nil) async {
-        guard homeRetries == 0 else { return }
+        guard !homeRetryRun.isRunning else { return await homeRetryRun.waitForRunning() }
         homeRetries += 1
         defer { homeRetries -= 1 }
-        await HomeRetryAction(feed: feed, reconnect: reconnect, refresh: refresh).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+        let action = HomeRetryAction(feed: feed, reconnect: reconnect, refresh: refresh)
+        let macID = homeMacID, offline = homeIsOffline
+        await homeRetryRun.run { await action.retry(macID: macID, reconnectNeeded: offline) }
     }
 
     /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:

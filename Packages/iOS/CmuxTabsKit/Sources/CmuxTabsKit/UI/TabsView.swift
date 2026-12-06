@@ -94,6 +94,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// (`StripNeighbourWake`): none in the open's first frames, both once it has settled.
     @State private var neighbourSides = 0
     @AppStorage(TabsKitDevSwitch.newTabMenuKey) private var newTabMenuSwitch = TabsKitDevSwitch.on
+    /// `TabsKitDevSwitch`: a sideways swipe on the page itself moves to the tab beside it (`ContentPaging`).
+    @AppStorage(TabsKitDevSwitch.contentPagingKey) private var contentPagingSwitch = TabsKitDevSwitch.on
+    /// The page swipe's bookkeeping (`ContentPagingBox`): read by its gesture, never drawn from.
+    @State private var paging = ContentPagingBox()
+    @Environment(\.layoutDirection) private var layoutDirection
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
     /// The page <-> grid transition (one interruptible progress value).
@@ -229,6 +234,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // the count on top (cmux-next re-audit 3 #11). A cut-out band here drew a hard
                 // line through the active card at the bar (Aziz, 2026-12-05).
                 .mask { PageEdgeFade(layout: overviewLayout, shown: overviewShown) }
+                // VoiceOver's three-finger swipe left or right: the tab beside it, as a page swipe.
+                .accessibilityScrollAction { edge in accessibilityPage(edge) }
 
             if chrome.editing {
                 source.editingBackground(addressEditing)
@@ -254,6 +261,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                             // composer are its page's), drawn over the page, and it answered every
                             // accessibility hit test: VoiceOver could not reach the terminal's dock.
                             .accessibilityHidden(!isActive)
+                            // Where the row is, for a page swipe that starts on it (a web page's
+                            // address row pages; its page keeps its own drags).
+                            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(TabsScreenSpace.name)) }) { frame in
+                                paging.accessoryFrames[tab.viewID] = frame
+                            }
+                            .onDisappear { paging.accessoryFrames[tab.viewID] = nil }
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
@@ -288,11 +301,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
+                                                         onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
+                                                         follow: stripFollow) : nil)
                 .opacity((1 - overviewShown) * chrome.drawerChrome)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
-                .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
+                .allowsHitTesting(!chrome.menuOpen && !chrome.contentPagingActive
+                                  && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
             }
 
             // The quick slide over the page: its rail, scrubber, drawer or counter.
@@ -374,6 +389,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // A sideways swipe on the page moves to the tab beside it (`ContentPaging`).
+        .background { ContentPagingInstaller(handlers: contentPagingHandlers) }
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
@@ -382,6 +399,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
                   let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
             pickFromNewTabMenu(option)
         }
+        #if DEBUG
+        // A recording's scripted page swipe (`TabsKitDemo.pageSwipe`).
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.pageSwipe)) { note in
+            guard let dx = note.userInfo?[TabsKitDemo.translationKey] as? CGFloat else { return }
+            demoPageSwipe(dx, duration: note.userInfo?[TabsKitDemo.durationKey] as? Double ?? 0.45)
+        }
+        #endif
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
         // The dock's stills follow the pane's tabs, and are drawn only between gestures.
         .onChange(of: quickPreviewPlan, initial: true) { _, plan in syncQuickPreviews(plan) }
@@ -584,7 +608,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
         var context = TabsKitContentContext(
             pageSize: size,
             safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
-            isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
+            // A page swipe keeps the page taking input until another tab is active: its keyboard
+            // and first responder stay through a swipe that springs back (`ChromeState.contentPaging`).
+            isInteractive: zoomState.pageInteractive && (!chrome.swiping || chrome.contentPaging) && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
             onScroll: { dy in
@@ -761,7 +787,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard let index = activeIndex, offset != 0 else { return nil }
         let next = offset < 0 ? index + 1 : index - 1
         guard next >= 0 else { return nil }
-        guard next < tabs.count else { return .newTab }
+        // A page swipe past the last tab rubber-bands; it never makes a tab.
+        guard next < tabs.count else { return chrome.contentPaging ? nil : .newTab }
         return .tab(tabs[next])
     }
 
@@ -1273,6 +1300,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 if tab.id != activeID { source.activate(tab.id) }
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                chrome.contentPaging = false
             }
         case .newTab where newTabIsPage:
             // As a roll onto the chip does: the tab on screen stays and the chip's menu opens.
@@ -1280,6 +1308,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                chrome.contentPaging = false
                 parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
@@ -1371,6 +1400,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
+            chrome.contentPaging = false
             chrome.swiping = true
             chrome.swipeOffset = CGFloat(toIndex - fromIndex) * size.width
         }
@@ -1401,12 +1431,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let page = newTabIsPage ? min(position, CGFloat(stripLastTabIndex)) : position
         chrome.swipeOffset = (CGFloat(stripActiveIndex) - page) * size.width
         if !chrome.swiping { chrome.swiping = true }
+        if chrome.contentPaging { chrome.contentPaging = false }
     }
 
     /// The strip is heading to `index` (a release, a tapped chip) on the swipe spring: the page
     /// runs the same spring beside it, then that tab becomes active; the active page itself
     /// springs back. New Tab makes a tab; its blank page stays until the tab opens.
-    private func stripReleased(_ index: Int) {
+    /// `animation`: a page swipe's release spring, which starts at the finger's speed (the strip's
+    /// own release and a tapped chip use the swipe spring).
+    private func stripReleased(_ index: Int, animation: Animation? = nil) {
         let entries = stripEntries
         guard entries.indices.contains(index) else { return }
         let active = stripActiveIndex
@@ -1414,7 +1447,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let toChip = newTabIsPage && entries[index].isNewTab
         stripTapTarget = index
         chrome.swiping = true
-        withAnimation(theme.motion.resolve(theme.motion.swipe)) {
+        withAnimation(theme.motion.resolve(animation ?? theme.motion.swipe)) {
             // To the New Tab chip the page stays on the tab it shows (springs back to it).
             chrome.swipeOffset = toChip ? 0 : (CGFloat(active) - CGFloat(index)) * size.width
         } completion: {
@@ -1433,7 +1466,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     if tab.id != activeID { source.activate(tab.id) }
                     chrome.swipeOffset = 0
                     chrome.swiping = false
+                    chrome.contentPaging = false
                 }
+                chrome.swipeWarmed = nil
             case .newTab where newTabIsPage:
                 // The chip opens its menu over the tab on screen, which stays as it was; nothing
                 // is built for the landing (the menu's rows are the source's options).
@@ -1460,6 +1495,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         withTransaction(t) {
             chrome.swipeOffset = 0
             chrome.swiping = false
+            chrome.contentPaging = false
         }
     }
 
@@ -1498,6 +1534,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func swipeChanged(_ dx: CGFloat) {
         if !chrome.swiping { chrome.swiping = true }
+        if chrome.contentPaging { chrome.contentPaging = false }
         // No tab before the first or after the last: a drag there does not move the page.
         let index = activeIndex ?? 0
         let atFirst = index == 0, atLast = index >= tabs.count - 1
@@ -1536,10 +1573,190 @@ struct TabsScreen<Source: TabsDataSource>: View {
             withTransaction(t) {
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                chrome.contentPaging = false
             }
             chrome.swipeWarmed = nil
         }
     }
+
+    // MARK: Page swipe
+
+    /// The page swipe's gesture, told what this screen allows and where the swipe goes.
+    private var contentPagingHandlers: ContentPagingHandlers {
+        ContentPagingHandlers(
+            allows: { point, touch in contentPagingAllows(point, touch) },
+            canBegin: { contentPagingCanBegin() },
+            changed: { contentPaged($0) },
+            ended: { translation, velocity in contentPageEnded(translation: translation, velocity: velocity) },
+            cancelled: { contentPageCancelled() })
+    }
+
+    /// The tabs a page swipe moves through: the strip's (every pane's, in its order) without the
+    /// New Tab chip, or every tab with the address bar.
+    private var contentPagingPages: [TabsKitTab] {
+        guard showsStrip else { return tabs }
+        return stripEntries.compactMap { if case .tab(let tab) = $0 { tab } else { nil } }
+    }
+
+    /// A page swipe may start now: the switch is on, the page is settled and nothing else is
+    /// moving it or covering it, and there is a tab to move to.
+    private func contentPagingCanBegin() -> Bool {
+        TabsKitDevSwitch.isOn(contentPagingSwitch) && zoomState.phase == .page && activeTab != nil
+            && !chrome.editing && !chrome.menuOpen && !chrome.swiping && drawerChip == nil
+            && quickSlide.phase == .idle && !zoomPinchActive && barSwipe == nil && stripTapTarget == nil
+            && !newTabMenuOpen && !parkedOnNewTab && contentPagingPages.count > 1
+    }
+
+    /// A finger went down at `point`: not on the bar (the strip's and the bar's own drags), not in
+    /// the leading edge strip (the back swipe's), not on the quick slide's rail, and where the
+    /// source lets the page go.
+    private func contentPagingAllows(_ point: CGPoint, _ touch: UITouch) -> Bool {
+        guard contentPagingCanBegin(), let tab = activeTab else { return false }
+        let m = theme.metrics
+        let bar = ToolbarLayout.barInset(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom)
+        if ContentPaging.onBar(y: point.y, height: size.height, barInset: bar, barAtTop: m.barEdge == .top) { return false }
+        if ContentPaging.inLeadingEdge(x: point.x, width: size.width, rightToLeft: layoutDirection == .rightToLeft,
+                                       reserve: m.pageSwipeEdge) { return false }
+        if let quick = quickSlideContext, quick.mode == .rail, quick.geometry.railFrame.contains(point) { return false }
+        let onAccessory = paging.accessoryFrames[tab.viewID]?.contains(point) ?? false
+        return source.allowsContentPaging(TabsKitPagingTouch(tab: tab, location: touch.location(in: touch.window), window: touch.window,
+                                                             view: touch.view, isOnAccessory: onAccessory))
+    }
+
+    /// The finger moved `dx` from where it went down: the page follows it 1:1 toward the tab
+    /// beside it (rubber-banding where there is none), the strip follows the page
+    /// (`stripFollow`), and the tab it heads to starts its content.
+    private func contentPaged(_ dx: CGFloat) {
+        if !chrome.contentPagingActive {
+            // Its first move: the tabs and the one it starts on, fixed for the swipe.
+            let pages = contentPagingPages
+            guard !chrome.swiping, let index = pages.firstIndex(where: { $0.id == activeID }) else { return }
+            paging.pages = pages
+            paging.index = index
+            StripProbe.note { log, _ in log.swipeBegan() }
+            // In one update: the page never stops taking input for a frame.
+            chrome.contentPaging = true
+            chrome.swiping = true
+        }
+        let pages = paging.pages
+        chrome.swipeOffset = ContentPaging.offset(translation: dx, index: paging.index, count: pages.count, width: size.width)
+        if let next = ContentPaging.neighbour(of: paging.index, count: pages.count, translation: dx), chrome.swipeWarmed != pages[next].id {
+            chrome.swipeWarmed = pages[next].id
+            source.warmAhead(pages[next].id)
+        }
+    }
+
+    /// The finger lifted `translation` from where it went down: on to the tab beside it, or back
+    /// (`ContentPaging.target`). The page is first put where the finger lifted, which can be past its
+    /// last move (UIKit delivers the lift with its own location; a busy main thread coalesces the
+    /// moves before it).
+    private func contentPageEnded(translation: CGFloat, velocity: CGFloat) {
+        guard chrome.contentPagingActive, stripTapTarget == nil else { return }
+        let pages = paging.pages
+        chrome.swipeOffset = ContentPaging.offset(translation: translation, index: paging.index, count: pages.count, width: size.width)
+        let target = ContentPaging.target(index: paging.index, count: pages.count, offset: chrome.swipeOffset, velocity: velocity,
+                                          width: size.width)
+        settleContentPage(on: pages.indices.contains(target) ? pages[target].id : activeID, velocity: velocity)
+    }
+
+    /// The system took the touch: back to the tab it started on.
+    private func contentPageCancelled() {
+        guard chrome.contentPagingActive, stripTapTarget == nil else { return }
+        settleContentPage(on: activeID, velocity: 0)
+    }
+
+    /// Runs the page (and the strip following it) to `id` on the swipe spring, leaving the
+    /// finger's speed, then makes it the active tab through the strip's own landing
+    /// (`stripReleased`): the selection a strip swipe or a chip makes, so the title, the strip
+    /// and the keyboard rule (`TabSwitchKeyboard`) follow as they do for those.
+    private func settleContentPage(on id: TabsKitTab.ID?, velocity: CGFloat) {
+        let width = size.width
+        if showsStrip {
+            let active = stripActiveIndex
+            let target = stripEntries.firstIndex { $0.id == id } ?? active
+            let end = CGFloat(active - target) * width
+            stripReleased(target, animation: contentPageSpring(velocity: velocity, to: end))
+            return
+        }
+        // The address bar: the neighbour slides in as its card (`swipeNeighbor`), a gap away.
+        let index = activeIndex ?? 0
+        let target = tabs.firstIndex { $0.id == id } ?? index
+        let pitch = width + 12
+        let end: CGFloat = target == index ? 0 : (target > index ? -pitch : pitch)
+        let destination = target == index ? nil : id
+        withAnimation(theme.motion.resolve(contentPageSpring(velocity: velocity, to: end))) {
+            chrome.swipeOffset = end
+        } completion: {
+            if let destination, source.tabs.contains(where: { $0.id == destination }) { source.activate(destination) }
+            endStripSwipe()
+            chrome.swipeWarmed = nil
+        }
+    }
+
+    /// The swipe spring (0.40 / 0.9, `TabsKitTheme.Motion.swipe`) starting at the finger's speed.
+    private func contentPageSpring(velocity: CGFloat, to end: CGFloat) -> Animation {
+        let unit = ContentPaging.unitVelocity(velocity: velocity, from: chrome.swipeOffset, to: end)
+        guard unit > 0 else { return theme.motion.swipe }
+        return .interpolatingSpring(Spring(response: 0.40, dampingRatio: 0.9), initialVelocity: unit)
+    }
+
+    /// Where the strip's row is while a page swipe moves the page: the fractional page it shows.
+    private var stripFollow: CGFloat? {
+        guard chrome.contentPagingActive else { return nil }
+        return ContentPaging.position(index: stripActiveIndex, offset: chrome.swipeOffset, width: size.width)
+    }
+
+    /// VoiceOver's three-finger swipe: the tab beside it, as a page swipe goes there, said aloud.
+    private func accessibilityPage(_ edge: Edge) {
+        guard contentPagingCanBegin() else { return }
+        let pages = contentPagingPages
+        guard let index = pages.firstIndex(where: { $0.id == activeID }) else { return }
+        let trailing: Bool? = switch edge {
+        case .trailing: true
+        case .leading: false
+        default: nil
+        }
+        guard let target = ContentPaging.accessibilityTarget(trailing: trailing, index: index, count: pages.count) else { return }
+        paging.pages = pages
+        paging.index = index
+        chrome.contentPaging = true
+        chrome.swiping = true
+        settleContentPage(on: pages[target].id, velocity: 0)
+        let tab = pages[target]
+        UIAccessibility.post(notification: .pageScrolled,
+                             argument: String(localized: "\(tab.title), tab \(target + 1) of \(pages.count)",
+                                              comment: "VoiceOver, after a three-finger swipe moved to another tab"))
+    }
+
+    #if DEBUG
+    /// A recording's scripted page swipe (`TabsKitDemo.pageSwipe`): a finger's path of `dx` points
+    /// over `duration` seconds through the handlers a real swipe calls, a frame at a time and
+    /// easing out as a hand does, then let go.
+    private func demoPageSwipe(_ dx: CGFloat, duration: Double) {
+        guard contentPagingCanBegin() else { return }
+        let frames = max(1, Int(duration * 60))
+        Task { @MainActor in
+            for frame in 1...frames {
+                let t = Double(frame) / Double(frames)
+                contentPaged(dx * CGFloat(1 - (1 - t) * (1 - t)))
+                // One display frame between the finger's moves (the recording's pacing, not a wait on state).
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            contentPageEnded(translation: dx, velocity: 0)
+        }
+    }
+    #endif
+}
+
+/// A page swipe's bookkeeping (`ContentPaging`): a plain reference, so writing it never re-runs
+/// the screen.
+@MainActor
+final class ContentPagingBox {
+    /// The tabs the swipe moves through and the one it started on, fixed when it began.
+    var pages: [TabsKitTab] = []
+    var index = 0
+    /// Each live tab's row above the toolbar in the screen's coordinates, by view identity.
+    var accessoryFrames: [String: CGRect] = [:]
 }
 /// Holds back updates from the parent while the grid is hidden: two dormant
 /// values compare equal, so SwiftUI keeps the grid as it was instead of
