@@ -96,7 +96,7 @@ struct CloudMove {
         }
         // An unresolved move finishes on the machine it started on.
         if let machineID = left?.machineID, invocation["machine"] == nil { invocation.arguments["machine"] = .string(machineID) }
-        let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
+        let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout); if invocation["machine"] == nil { CloudStartChat.warmSpare(services) } // a create comes next and claims the spare: warmed now, as a start warms before its create, so the platform resumes it beside this move's folder read and create, not after the claim (machine stage 15.7-20.4 s, 2026-12-04)
         perform(tab: tab, invocation: invocation, session: session) { [invocation] progress in
             try await Self.updatingFirst(invocation) { invocation in
                 try await run(tab: tab, in: pane, record: record, session: session, cli: cli, invocation: invocation, progress: progress)
@@ -226,7 +226,7 @@ struct CloudMove {
             throw Failure(message: CloudMoveStrings.notConnected(name), retry: again)
         }
         let owner = await Self.ownerAnswer(machine) // first, the machine's refusal before any update, copy or freeze (Leo's 40+ s, 2026-12-03)
-        if let refusal = await cli.refusalBeforeMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, vmKind: owner.vmKind) { throw Failure(message: CloudMoveStrings.moveFailed(refusal)) }
+        let harness = try await cli.askBeforeMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, vmKind: owner.vmKind).check(services.agentTabs.cloudCredentials, machine: machine.machineID, harness: services.agentTabs.harness(ofTab: tab.id, machine: services.machines.daemon(forTab: tab).machineID) ?? record.harness)
         // Only the person's move updates the machine first: their "Update Machine", or a too-old machine (``updatingFirst(_:_:)``).
         if CloudMachineUpdate.requested(invocation) {
             // No update toast: the move's state shows in Session Info only (``perform``).
@@ -241,7 +241,7 @@ struct CloudMove {
         try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
         let credentials = services.agentTabs.cloudCredentials
         let credential: CloudAgentCredential?
-        do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }
+        do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: harness) }
         catch CloudAgentCredentials.Failure.refused(reason: "connections.move_unsupported") { throw Failure(message: CloudMoveStrings.loginUnsupported, retry: again) }
         catch { throw Failure(message: CloudMoveStrings.loginFailed(name, CloudStrings.errorText(error)), retry: again) }
         progress.enter(.agent, name: name)
@@ -263,13 +263,13 @@ struct CloudMove {
         if credential?.kind == "claude-token" || credential?.kind == "api-key" { credentials?.credentialConnectionsChanged() }
         if let host = AgentTabStore.registryHost(of: machine.daemon) {
             let local = folder.subpath.isEmpty ? folder.root : folder.root + "/" + folder.subpath
-            services.cloud.movedChats.record(CloudMovedChats.Entry(machineID: machine.machineID, host: host, session: movedSession, harness: record.harness,
+            services.cloud.movedChats.record(CloudMovedChats.Entry(machineID: machine.machineID, host: host, session: movedSession, harness: harness,
                                                                    localRoot: folder.root, localChat: local, remoteFolder: remote.folder,
                                                                    remoteChat: remote.chat, name: Self.movedName(workspace, folder: chat)))
             services.cloud.place.forgetMachine(of: session) // the ledger names its machine now
             services.cloud.accessAsks.start(services: services)
         }
-        let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
+        let shown = CloudMoveRetries.Shown(session: movedSession, harness: harness, machineID: machine.machineID, folder: remote.chat,
                                            name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
         services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub
         try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
@@ -365,6 +365,7 @@ struct CloudMove {
         // No machine named: a new one, never one of the person's others (an old paused one may run an image the
         // carrier refuses, 409 cloud.carrier.image_unsupported, and its resume alone takes about 70 s).
         progress?.reaching(nil)
+        try CloudService.refuseV1Chat() // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         let created: CloudMachineSession
         do {
             created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, askedBy: invocation.callerAgentSession,

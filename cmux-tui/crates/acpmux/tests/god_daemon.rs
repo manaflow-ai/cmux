@@ -532,6 +532,8 @@ struct Proxy {
 type Gate = tokio::sync::watch::Receiver<bool>;
 
 impl Proxy {
+    /// Only the Linux-only tests start an open proxy.
+    #[cfg(target_os = "linux")]
     async fn start(backend: u16) -> Self {
         Self::gated(backend, tokio::sync::watch::channel(true).1).await
     }

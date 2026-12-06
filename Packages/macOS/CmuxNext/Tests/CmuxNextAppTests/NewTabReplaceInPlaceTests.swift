@@ -63,7 +63,7 @@ import Testing
         let pageFrame = try #require(strip.cells[TabID(page.id)]?.layer.frame, "the page's tab is not in the strip")
 
         // The page opens a terminal (NewTabPage.replace): it reads the page's slot first...
-        let placed = NewTabSlot.placing(replacing: page.id, onMachine: MachineRegistry.localID, services: services, then: nil)
+        let placed = NewTabSlot.placing(replacing: page.id, onMachine: MachineRegistry.localID, services: services, then: nil as (@MainActor (SurfaceID) -> Void)?)
         // ...the daemon makes the terminal at the end of the pane, and the app selects it.
         store.apply(snapshot: Self.tree([1, 2, 3, 4]))
         let made = SurfaceID(rawValue: 4)
@@ -155,6 +155,92 @@ import Testing
                     && zip(shown, shown.dropFirst()).allSatisfy { $1.width >= $0.width - 1 },
                 "the store's tab did not take the provisional tab's cell (x=\(Int(cell.minX)) w=\(Int(cell.width))): \(frames)")
         #expect(!frames.contains { $0.new != nil && $0.page != nil }, "the provisional tab stayed beside the store's tab: \(frames)")
+    }
+
+    /// Switch to Chat (Toggle Terminal and Chat): the chat's tab takes its terminal's cell. An agent chat opens as a
+    /// provisional tab, which the store's tab then replaces under another id while the terminal is still listed (it
+    /// closes once the chat's tab is there). The strip pairs a stand-in with its tab only when one tab arrives and one
+    /// leaves in an update. The terminal, listed with no cell since its cell went to the stand-in, counted as a second
+    /// arrival: the store's tab grew in from nothing beside the stand-in (measured in the app: a narrower cell for
+    /// about 190 ms). The cell keeps its place and its width through both steps.
+    @Test func aChatsTabTakesItsTerminalsCellThroughItsStandIn() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let store = services.daemon.store
+        store.connectionState = .connected(try Self.connected())
+        store.apply(snapshot: Self.tree([1, 2, 3]))
+        let model = try #require(store.workspaces.first?.screens.first?.panes.first)
+        let terminal = try #require(store.tab(surface: SurfaceID(rawValue: 2)))
+        let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8))
+        let state = WindowState(record: record)
+        let pane = PaneController(pane: model, daemon: services.daemon, layoutPaneID: LayoutPaneID(model.id), services: services, state: state)
+        defer { pane.teardown() }
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 300), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        pane.view.frame = NSRect(x: 0, y: 0, width: 900, height: 300)
+        window.contentView = pane.view
+        window.orderFrontRegardless()
+        state.selection.select(terminal.id, in: pane.paneKey)
+        pane.syncStripFromStore()
+        pane.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(400))
+        let strip = pane.view.stripView
+        let cell = try #require(strip.cells[TabID(terminal.id)]?.layer.frame, "the terminal's tab is not in the strip")
+
+        // Switch to Chat: the chat's tab replaces the terminal's (TerminalChatHandOff `takeOver`)...
+        let placed = NewTabSlot.placing(replacing: terminal.id, onMachine: MachineRegistry.localID, services: services,
+                                        then: nil as (@MainActor (String) -> Void)?)
+        // ...and opens as a provisional tab, selected now (AgentTabStore.open).
+        let provisional = ProvisionalTab()
+        var chat = TabSnapshot(surface: provisional.surface, tabResourceID: ResourceID(rawValue: provisional.id),
+                               kind: .conversation, title: "about:blank", browserRenderer: "frontend")
+        chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "install:test", session: nil, harness: nil))
+        let transaction = ClientTransactionID.generate()
+        store.intend(.createTab(pane: model.handle, provisional: chat), transaction: transaction)
+        pane.selectWhenReported(surface: provisional.surface)
+
+        // `new`: the chat's cell (its stand-in's, then the store's tab's); `page`: the terminal's.
+        var frames: [Frame] = [], real: TabModel?
+        func sample() {
+            let shown = real.flatMap { strip.cells[TabID($0.id)] } ?? strip.cells[TabID(provisional.id)]
+            frames.append(Frame(new: shown?.layer.frame, page: strip.cells[TabID(terminal.id)]?.layer.frame))
+        }
+        sample()
+        let start = ContinuousClock.now
+        var answered = false, closed = false, moved = false
+        while ContinuousClock.now < start.advanced(by: .milliseconds(500)) {
+            try await Task.sleep(for: .milliseconds(4))
+            let elapsed = ContinuousClock.now - start
+            // The store answers: its tab replaces the stand-in, at the end of the pane, and the terminal is still listed.
+            if !answered, elapsed > .milliseconds(40) {
+                let made = SurfaceID(rawValue: 4)
+                ProvisionalTab.created(transaction, surface: made, in: store)
+                store.apply(snapshot: Self.tree([1, 2, 3, 4]))
+                real = store.tab(surface: made)
+                pane.selectWhenReported(surface: made)
+                if let real { placed?(real.id) }
+                answered = true
+            }
+            // Then the terminal's tab closes, and the move into its slot lands after a daemon round trip.
+            if answered, !closed, elapsed > .milliseconds(60) {
+                store.apply(snapshot: Self.tree([1, 3, 4]))
+                closed = true
+            }
+            if closed, !moved, elapsed > .milliseconds(140) {
+                store.apply(snapshot: Self.tree([1, 4, 3]))
+                moved = true
+            }
+            sample()
+        }
+
+        let shown = frames.compactMap(\.new)
+        #expect(real != nil, "the store never listed the chat's tab")
+        #expect(frames.first?.new != nil, "the chat's stand-in did not show when it was selected: \(frames.prefix(3))")
+        #expect(shown.allSatisfy { abs($0.minX - cell.minX) <= 1 && abs($0.width - cell.width) <= 1 },
+                "the chat's tab did not keep the terminal's cell (x=\(Int(cell.minX)) w=\(Int(cell.width))): \(frames)")
+        #expect(!frames.contains { $0.new != nil && $0.page != nil }, "the terminal's tab stayed beside the chat's: \(frames)")
     }
 
     /// New Tab to the Right: the daemon makes the tab at the end of the pane and it moved into its

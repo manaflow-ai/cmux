@@ -952,6 +952,7 @@ test("the connection card offers the preserved send on This Mac", async () => {
     ),
   );
   const buttons = [...container.querySelectorAll("button")];
+  // The card's one way in is Settings > Cloud > Cloud models (cloudSetup.ts `cloudSetupAction`), whatever the family.
   expect(buttons.map((button) => button.dataset.action)).toEqual(["openSettings", "run-here", "dismiss"]);
   expect(buttons[1]?.textContent).toBe("Run on This Mac");
   expect(container.textContent).toContain(task);
