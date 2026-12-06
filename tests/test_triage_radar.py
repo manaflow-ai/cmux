@@ -1,5 +1,7 @@
 import importlib.util
+import io
 import pathlib
+import urllib.error
 import unittest
 from unittest import mock
 
@@ -143,6 +145,60 @@ class MainSafetyTests(unittest.TestCase):
         ):
             self.assertEqual(MODULE.main(), 1)
         api.update_issue_body.assert_not_called()
+
+
+class FakeResponse(io.BytesIO):
+    status = 200
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://api.github.com/x", code, "err", {}, io.BytesIO(b'{"message": "boom"}'))
+
+
+class TransientRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.github = MODULE.GitHub("token", "manaflow-ai/cmux")
+        patcher = mock.patch.object(MODULE.time, "sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_server_error_is_asked_again(self):
+        with mock.patch.object(
+            MODULE.urllib.request,
+            "urlopen",
+            side_effect=[http_error(502), FakeResponse(b'{"items": [1]}')],
+        ) as urlopen:
+            self.assertEqual(self.github.search("q", sort="created"), [1])
+        self.assertEqual(urlopen.call_count, 2)
+        self.sleep.assert_called_once_with(MODULE.RETRY_DELAYS[0])
+
+    def test_timeout_on_patch_is_asked_again(self):
+        with mock.patch.object(
+            MODULE.urllib.request,
+            "urlopen",
+            side_effect=[TimeoutError("read timed out"), FakeResponse(b"{}")],
+        ) as urlopen:
+            self.github.update_issue_body(13512, "body")
+        self.assertEqual(urlopen.call_count, 2)
+
+    def test_persistent_network_failure_fails_after_bounded_attempts(self):
+        with mock.patch.object(
+            MODULE.urllib.request,
+            "urlopen",
+            side_effect=urllib.error.URLError("connection reset"),
+        ) as urlopen:
+            with self.assertRaisesRegex(RuntimeError, "connection reset"):
+                self.github.issue(13512)
+        self.assertEqual(urlopen.call_count, len(MODULE.RETRY_DELAYS) + 1)
+
+    def test_client_error_is_not_retried(self):
+        with mock.patch.object(
+            MODULE.urllib.request, "urlopen", side_effect=http_error(404)
+        ) as urlopen:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+                self.github.issue(13512)
+        self.assertEqual(urlopen.call_count, 1)
+        self.sleep.assert_not_called()
 
 
 class WorkflowSafetyTests(unittest.TestCase):
