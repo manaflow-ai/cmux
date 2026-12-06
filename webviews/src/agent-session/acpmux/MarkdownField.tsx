@@ -1125,10 +1125,12 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // blank lines (Shift+Enter in an empty prompt) is not empty: the placeholder stayed on the first
   // line while the caret went down (Leo 2026-11-22: "the caret gets shot down past the composer as it
   // goes"). More than one block hides it too.
-  const showPlaceholder = (markdown: string) => {
+  const showPlaceholder = (markdown: string, compositionOverride?: boolean) => {
     const doc = view.current?.state.doc;
     const hide =
-      markdown !== "" || (doc !== undefined && (doc.childCount > 1 || (doc.firstChild?.content.size ?? 0) > 0));
+      (compositionOverride ?? (composing.current || view.current?.composing === true)) ||
+      markdown !== "" ||
+      (doc !== undefined && (doc.childCount > 1 || (doc.firstChild?.content.size ?? 0) > 0));
     if (empty.current && empty.current.hidden !== hide) empty.current.hidden = hide;
   };
 
@@ -1476,6 +1478,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 compositionstart: (_view, event) => {
                   compositionActiveAt = event.timeStamp;
                   composing.current = true;
+                  showPlaceholder(known.current);
                   latest.current.onCompositionChange?.(true);
                   return false;
                 },
@@ -1486,6 +1489,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 compositionend: (_view, event) => {
                   compositionEndedAt = event.timeStamp;
                   composing.current = false;
+                  showPlaceholder(known.current, false);
                   latest.current.onCompositionChange?.(false);
                   tellSlash(_view.state);
                   tellEmoji(_view.state);
