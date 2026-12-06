@@ -1342,7 +1342,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   gets `_acpmux/session_changed` (`kind: "created"`) and then `{sessionId}`; a
   refused or timed-out start closes the empty tab. The Mac shows the same tab, since it lives
   in the machine's own store.
-- `file`: `{"path"}` read-only stream of a file inside a workspace root, for artifact preview.
+- `file`: `{"path"}` read-only stream of a file inside a workspace root, for artifact preview,
+  or of a movie in the Mac's home folder or /tmp (an agent's recording: movies only, by name and first
+  bytes, through no credential folder; SECURITY.md `file`).
   Any size: data frames until `eof`, up to the size the file had when it was opened. A host
   before 2026-10-28 refuses a file over 64 MiB with `too_large`.
 - `file-preview`: `{"path"}` uses the same authorization and confinement as `file`.

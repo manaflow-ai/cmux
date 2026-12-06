@@ -1524,19 +1524,33 @@ pub fn confine(roots: &[PathBuf], requested: &Path) -> Result<PathBuf, Refusal> 
     Ok(resolved)
 }
 
-/// The open file's real path (`F_GETPATH`) must still be inside a root.
+/// Where the open descriptor really points (`F_GETPATH`); None when it cannot be read.
 #[cfg(target_vendor = "apple")]
-fn confine_open(roots: &[PathBuf], file: &tokio::fs::File) -> Result<(), Refusal> {
+fn opened_path(file: &tokio::fs::File) -> Option<PathBuf> {
     use std::os::fd::AsRawFd;
     let mut buffer = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: the descriptor is open for the duration of the call and the buffer
     // holds PATH_MAX bytes, as F_GETPATH requires.
     let ok = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } != -1;
     if !ok {
-        return Err(Refusal::new("forbidden", "cannot check the opened file"));
+        return None;
     }
     let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-    let opened = PathBuf::from(String::from_utf8_lossy(&buffer[..end]).into_owned());
+    Some(PathBuf::from(String::from_utf8_lossy(&buffer[..end]).into_owned()))
+}
+
+/// Elsewhere hostd does not run (it serves Macs): the path checks before the open stand alone.
+#[cfg(not(target_vendor = "apple"))]
+fn opened_path(_file: &tokio::fs::File) -> Option<PathBuf> {
+    None
+}
+
+/// The open file's real path (`F_GETPATH`) must still be inside a root.
+#[cfg(target_vendor = "apple")]
+fn confine_open(roots: &[PathBuf], file: &tokio::fs::File) -> Result<(), Refusal> {
+    let Some(opened) = opened_path(file) else {
+        return Err(Refusal::new("forbidden", "cannot check the opened file"));
+    };
     let inside = roots
         .iter()
         .filter_map(|root| std::fs::canonicalize(root).ok())
@@ -1622,8 +1636,10 @@ async fn file(
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::new("bad_request", "missing path"))?;
-    let (resolved, roots) = match confine(&config.file_roots, Path::new(requested)) {
-        Ok(resolved) => (resolved, config.file_roots.clone()),
+    // `video`: served only as a movie from a video root (`local_video.rs`): its first bytes are checked
+    // below, before the size header, and its open descriptor's real path passes that rule again.
+    let (resolved, roots, video) = match confine(&config.file_roots, Path::new(requested)) {
+        Ok(resolved) => (resolved, config.file_roots.clone(), None),
         Err(refusal) if refusal.code == "forbidden" => {
             // No home folder or no daemon answer: only the Chat Folders (the refusal stands).
             let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from) else {
@@ -1631,7 +1647,19 @@ async fn file(
             };
             let folders = daemon_folders(config).await.unwrap_or_default();
             let roots = shared_file_roots(&config.file_roots, folders, &home);
-            (confine(&roots, Path::new(requested))?, roots)
+            match confine(&roots, Path::new(requested)) {
+                Ok(resolved) => (resolved, roots, None),
+                // Outside every shared folder: a movie in the home folder or /tmp (an agent's recording).
+                Err(refusal) if refusal.code == "forbidden" => {
+                    let Some((resolved, video_roots)) =
+                        crate::local_video::resolve(Path::new(requested), &config.video_roots, &home)
+                    else {
+                        return Err(refusal);
+                    };
+                    (resolved, video_roots.clone(), Some((video_roots, home)))
+                }
+                Err(refusal) => return Err(refusal),
+            }
         }
         Err(refusal) => return Err(refusal),
     };
@@ -1649,6 +1677,29 @@ async fn file(
     let metadata = file.metadata().await.map_err(|_| Refusal::new("not_found", "cannot stat"))?;
     if !metadata.is_file() {
         return Err(Refusal::new("bad_request", "not a regular file"));
+    }
+    let mut file = file;
+    if let Some((video_roots, home)) = &video {
+        // Where the descriptor really points must still be a movie's path in a video root, and its first
+        // bytes a movie's: a key or a page renamed `.mp4` is never served. Both before the size header.
+        let home = stored_spelling(home).unwrap_or_else(|| home.clone());
+        if opened_path(&file).is_some_and(|opened| !crate::local_video::allowed(&opened, video_roots, &home)) {
+            return Err(Refusal::new("forbidden", "path is outside the workspace roots"));
+        }
+        let mut head = [0u8; 12];
+        let mut filled = 0;
+        while filled < head.len() {
+            let read = file.read(&mut head[filled..]).await.map_err(|e| Refusal::new("io", e.to_string()))?;
+            if read == 0 {
+                break;
+            }
+            filled += read;
+        }
+        if !crate::local_video::movie_bytes(&head[..filled]) {
+            return Err(Refusal::new("forbidden", "not a movie"));
+        }
+        use tokio::io::AsyncSeekExt;
+        file.seek(std::io::SeekFrom::Start(0)).await.map_err(|e| Refusal::new("io", e.to_string()))?;
     }
     // A distinct service keeps old hosts' raw file bytes from being mistaken for
     // metadata. Read the size from this descriptor, after all confinement checks,
