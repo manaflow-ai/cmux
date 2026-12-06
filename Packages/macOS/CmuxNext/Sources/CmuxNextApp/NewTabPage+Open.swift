@@ -173,31 +173,28 @@ extension NewTabPage {
         if !keep, !request.inPlace, !request.navigatesInPlace, Self.opensBeside(key, in: pane, kind: request.kind) { return Self.openBeside(key, with: request, cwd: cwd, from: pane) }
         let closePage = keep ? close : NewTabSlot.placing(replacing: key, onMachine: pane.daemon.machineID, services: services, then: close) ?? close // the page's slot
         if let surface = request.surface {
-            let folderPath = cwd ?? ViewerService.folder(of: pane) ?? NSHomeDirectory()
+            guard services.agentTabs.isNewTabPage(key, machine: pane.daemon.machineID) else { return }
+            let folderPath = cwd ?? ViewerService.folder(of: pane) ?? (pane.daemon.isLocal ? NSHomeDirectory() : nil)
             switch surface {
             case "files":
-                let folder = URL(fileURLWithPath: folderPath, isDirectory: true)
-                let link = services.agentGit.link(for: pane.daemon)
-                services.viewers.fileTrees.openInPane(folder: folder, in: pane, link: link,
-                                                      machine: pane.daemon.isLocal ? nil : pane.daemon,
-                                                      created: closePage)
-                return
+                guard let folderPath else { return services.viewers.showRefusal(FileTreeStrings.noFolder) }
+                services.viewers.fileTrees.openInPane(folder: URL(fileURLWithPath: folderPath, isDirectory: true), in: pane, link: services.agentGit.link(for: pane.daemon), machine: pane.daemon.isLocal ? nil : pane.daemon, created: closePage, fallbackClose: keep ? nil : closingPage(key, in: pane))
             case "diff":
-                Task { @MainActor in
-                    try? await services.viewers.openDiff(folderPath, turn: nil, showTurn: false, in: pane, focus: true,
-                                                         onPaneMachine: true, created: closePage, failed: { _ in })
+                guard let folderPath else { return services.viewers.showRefusal(FileTreeStrings.noFolder) }
+                // main-hop-allow: user clicked split diff surface pill; single bounded openDiff call
+                Task { @MainActor [weak services, weak pane] in
+                    guard let services, let pane else { return }
+                    do { try await services.viewers.openDiff(folderPath, turn: nil, showTurn: false, in: pane, focus: true, onPaneMachine: true, created: closePage, failed: { [weak services] err in if let err { services?.viewers.showRefusal(ViewerService.reason(err)) } }) }
+                    catch { if !Task.isCancelled { services.viewers.showRefusal(ViewerService.reason(error)) } }
                 }
-                return
             case "history", "bookmarks", "tasks":
                 let pageID: InternalPageID = surface == "history" ? .history : surface == "bookmarks" ? .bookmarks : .tasks
-                if let window = services.windowController(showing: pane),
-                   services.pages.openStoreTab(pageID, in: pane, window: window, focus: true, created: closePage) != nil {
-                    return
-                }
-                return
-            default:
-                break
+                if let window = services.windowController(showing: pane), services.pages.openStoreTab(pageID, in: pane, window: window, focus: true, created: closePage) != nil { return }
+                services.pages.open(pageID, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: services.windowController(showing: pane))
+                pane.apply(pane.snapshot()); if !keep { closingPage(key, in: pane)() }
+            default: break
             }
+            return
         }
         switch request.kind {
         case .terminal where !request.run:

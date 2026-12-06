@@ -6,7 +6,6 @@ import {
   type FileEntry,
   type FileReadResult,
   type FileSaveResult,
-  type GitBadge,
   type Listing,
   type RootInfo,
 } from "./types";
@@ -15,51 +14,25 @@ import {
 export type MockTree = { [name: string]: MockTree | null };
 
 export const sampleTree: MockTree = {
-  "color-playground": { "tokens.css": null },
+  ".github": { workflows: { "ci.yml": null } },
   docs: { "architecture.md": null, "setup.md": null },
   src: {
-    "app.ts": null,
-    "imports.go": null,
-    "only-imports.py": null,
+    components: { "Button.tsx": null, "Tree.tsx": null },
+    "main.ts": null,
+    "store.ts": null,
   },
-  "feature.md": null,
-  "indent.py": null,
-  "logo.png": null,
-  "long.txt": null,
-  "new-file.txt": null,
-  "notes.txt": null,
-  "page.html": null,
+  ".gitignore": null,
+  "package.json": null,
   "README.md": null,
-  "wide.txt": null,
-};
-
-const sampleGit: Record<string, GitBadge> = {
-  "src/app.ts": "M",
-  "src/imports.go": "M",
-  "src/only-imports.py": "M",
-  "indent.py": "M",
-  "logo.png": "M",
-  "long.txt": "M",
-  "new-file.txt": "U",
-  "notes.txt": "M",
-  "page.html": "M",
-  "README.md": "M",
-  "wide.txt": "M",
+  "tsconfig.json": null,
 };
 
 const sampleContents: Record<string, string> = {
-  "feature.md": `Feature notes.\n\nThis file only exists on the feature branch.\n`,
   "README.md": `# cmux File Viewer\n\nRight-side file tree with **Monaco Editor** and **Markdown Viewer**.\n\n## Features\n\n- Collapsible right-hand file explorer with folder hover actions.\n- Back/forward navigation history and quick search.\n- Instant Preview / Source switch for Markdown files.\n`,
-  "indent.py": `def greet(name):\n    if name:\n        return "hi " + name\n    return "hi"\n`,
-  "src/app.ts": `export function boot(root: HTMLElement): void {\n  root.dataset.ready = "true";\n}\n`,
-  "new-file.txt": `Draft notes for split surface exploration.\n`,
+  "docs/architecture.md": `# Architecture\n\nFiles open through \`FileTreePageProvider\` with path containment checks.\n`,
+  "src/main.ts": `export function boot(root: HTMLElement): void {\n  root.dataset.ready = "true";\n}\n`,
+  "src/components/Button.tsx": `export function Button({ label, onClick }: { label: string; onClick(): void }) {\n  return <button type="button" onClick={onClick}>{label}</button>;\n}\n`,
 };
-
-const samplePngDataUrl =
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#3da35d"/></svg>',
-  );
 
 export class MockFilesProvider implements PageClient {
   readonly opened: string[] = [];
@@ -69,7 +42,7 @@ export class MockFilesProvider implements PageClient {
 
   constructor(
     private readonly tree: MockTree = sampleTree,
-    private readonly root: RootInfo = { folder: "/Users/you/code/cmux-diff-test", name: "cmux-diff-test" },
+    private readonly root: RootInfo = { folder: "/Users/you/code/app", name: "app" },
     private readonly failure?: { code: string; message: string },
   ) {}
 
@@ -106,15 +79,10 @@ export class MockFilesProvider implements PageClient {
     let node: MockTree | null | undefined = this.tree;
     for (const part of path ? path.split("/") : []) node = node?.[part];
     if (!node) throw pageError("cmux.files.not_found", path);
-    const entries: FileEntry[] = Object.entries(node).map(([name, child]) => {
-      const full = path ? `${path}/${name}` : name;
-      const git = sampleGit[full];
-      return {
-        name,
-        kind: child ? "directory" : "file",
-        ...(git ? { git } : {}),
-      };
-    });
+    const entries: FileEntry[] = Object.entries(node).map(([name, child]) => ({
+      name,
+      kind: child ? "directory" : "file",
+    }));
     entries.sort(
       (a, b) =>
         Number(b.kind === "directory") - Number(a.kind === "directory") ||
@@ -125,19 +93,6 @@ export class MockFilesProvider implements PageClient {
 
   private read(path: string): FileReadResult {
     const name = path.split("/").pop() ?? path;
-    if (path.endsWith(".png")) {
-      return {
-        path,
-        name,
-        text: "",
-        hash: "mock-png",
-        size: 1420,
-        binary: true,
-        readOnly: true,
-        readOnlyReason: "binary",
-        dataUrl: samplePngDataUrl,
-      };
-    }
     const text = this.contents.get(path) ?? `// ${path}\n`;
     return {
       path,

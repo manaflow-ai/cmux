@@ -43,6 +43,8 @@ export interface ActiveFileState {
   text: string;
   savedText: string;
   hash: string;
+  /** Incremented only on disk loads (`readFile`), never on `saveActive`, so saves keep editor state. */
+  loadSeq: number;
   size: number;
   binary: boolean;
   readOnly: boolean;
@@ -86,6 +88,8 @@ export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastI
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 const MAX_RECENTS = 8;
+const MAX_DRAFTS = 20;
+const MAX_HISTORY = 50;
 
 function readStoredRecents(folder: string): string[] {
   try {
@@ -122,6 +126,7 @@ export class FilesStore {
   private recents: string[] = [];
   private history: (string | null)[] = [null];
   private historyIndex = 0;
+  private drafts = new Map<string, { text: string; baseHash: string }>();
   private prefetchedSearch = false;
   private selectionEpoch = 0;
   private openAttempt = 0;
@@ -212,10 +217,16 @@ export class FilesStore {
   openFile(path: string, { pushHistory = true }: { pushHistory?: boolean } = {}): void {
     const clean = path.replace(/^\/+/, "");
     if (!clean) return;
+    if (this.activeFile?.path === clean && !this.activeFile.error) {
+      this.setSelection(clean);
+      this.emit();
+      return;
+    }
+    this.stashActiveDraft();
     this.setSelection(clean);
     this.expandAncestors(clean);
     if (pushHistory && this.history[this.historyIndex] !== clean) {
-      this.history = [...this.history.slice(0, this.historyIndex + 1), clean];
+      this.history = [...this.history.slice(0, this.historyIndex + 1), clean].slice(-MAX_HISTORY);
       this.historyIndex = this.history.length - 1;
     }
     this.recordRecent(clean);
@@ -224,10 +235,11 @@ export class FilesStore {
   }
 
   goHome({ pushHistory = true }: { pushHistory?: boolean } = {}): void {
+    this.stashActiveDraft();
     this.readSeq++;
     this.activeFile = null;
     if (pushHistory && this.history[this.historyIndex] !== null) {
-      this.history = [...this.history.slice(0, this.historyIndex + 1), null];
+      this.history = [...this.history.slice(0, this.historyIndex + 1), null].slice(-MAX_HISTORY);
       this.historyIndex = this.history.length - 1;
     }
     this.emit();
@@ -251,7 +263,7 @@ export class FilesStore {
 
   async createFile(folder: string, rawName: string): Promise<boolean> {
     const name = rawName.trim().replace(/^\/+|\/+$/g, "");
-    if (!name || name.includes("..") || !this.client) return false;
+    if (!name || name.includes("/") || name.includes("..") || !this.client) return false;
     const targetPath = joinPath(folder, name);
     this.notice = undefined;
     try {
@@ -290,6 +302,7 @@ export class FilesStore {
     const targetPath = file.path;
     const textToSave = file.text;
     const baseHash = file.hash;
+    const seq = this.readSeq;
     this.activeFile = { ...file, saving: true, error: undefined };
     this.emit();
     try {
@@ -298,8 +311,10 @@ export class FilesStore {
         text: textToSave,
         baseHash,
       });
-      if (this.activeFile?.path !== targetPath) return;
+      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
       const stillDirty = this.activeFile.text !== textToSave;
+      if (!stillDirty) this.drafts.delete(targetPath);
+      this.notice = undefined;
       this.activeFile = {
         ...this.activeFile,
         hash: saved.hash,
@@ -310,11 +325,11 @@ export class FilesStore {
       };
       this.emit();
     } catch (error) {
-      if (this.activeFile?.path !== targetPath) return;
+      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
+      this.notice = userMessage(error, SENTENCES);
       this.activeFile = {
         ...this.activeFile,
         saving: false,
-        error: userMessage(error, SENTENCES),
       };
       this.emit();
     }
@@ -403,6 +418,22 @@ export class FilesStore {
     if (this.root) writeStoredRecents(this.root.folder, this.recents);
   }
 
+  private stashActiveDraft(): void {
+    const file = this.activeFile;
+    if (!file || file.loading || file.readOnly) return;
+    if (!file.dirty) {
+      this.drafts.delete(file.path);
+      return;
+    }
+    this.drafts.delete(file.path);
+    this.drafts.set(file.path, { text: file.text, baseHash: file.hash });
+    while (this.drafts.size > MAX_DRAFTS) {
+      const oldest = this.drafts.keys().next().value;
+      if (oldest === undefined) break;
+      this.drafts.delete(oldest);
+    }
+  }
+
   private async readFile(path: string, name: string): Promise<void> {
     if (!this.client) return;
     const seq = ++this.readSeq;
@@ -412,6 +443,7 @@ export class FilesStore {
       text: "",
       savedText: "",
       hash: "",
+      loadSeq: seq,
       size: 0,
       binary: false,
       readOnly: true,
@@ -423,12 +455,16 @@ export class FilesStore {
     try {
       const result = await this.client.call<FileReadResult>(FilesOps.read, { path });
       if (this.readSeq !== seq) return;
+      const resolvedPath = result.path || path;
+      const stashed = !result.binary && !result.readOnly ? this.drafts.get(resolvedPath) : undefined;
+      const restored = stashed && stashed.baseHash === result.hash ? stashed.text : undefined;
       this.activeFile = {
-        path: result.path || path,
+        path: resolvedPath,
         name: result.name || name,
-        text: result.text,
+        text: restored ?? result.text,
         savedText: result.text,
         hash: result.hash,
+        loadSeq: seq,
         size: result.size,
         binary: result.binary,
         readOnly: result.readOnly,
@@ -436,7 +472,7 @@ export class FilesStore {
         ...(result.dataUrl ? { dataUrl: result.dataUrl } : {}),
         loading: false,
         saving: false,
-        dirty: false,
+        dirty: restored !== undefined && restored !== result.text,
       };
       this.emit();
     } catch (error) {
@@ -447,6 +483,7 @@ export class FilesStore {
         text: "",
         savedText: "",
         hash: "",
+        loadSeq: seq,
         size: 0,
         binary: false,
         readOnly: true,

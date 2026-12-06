@@ -44,6 +44,13 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Split surface pill id (`"files"`, `"diff"`, `"history"`, `"bookmarks"`, `"tasks"`) that replaces this New Tab in place.
     public var surface: String?
 
+    /// Validates an optional `tab.open` `surface` param; `.some(nil)` means absent, `nil` means invalid.
+    static func decodeSurface(_ raw: Any?) -> String?? {
+        guard let raw else { return .some(nil) }
+        guard let value = raw as? String, ["files", "diff", "history", "bookmarks", "tasks"].contains(value) else { return nil }
+        return .some(value)
+    }
+
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
         self.picked = picked

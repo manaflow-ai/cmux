@@ -2,7 +2,7 @@
 
 export function ArrowLeftIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M12.5 8H3.5M7.25 4.25L3.5 8l3.75 3.75"
         stroke="currentColor"
@@ -16,7 +16,7 @@ export function ArrowLeftIcon() {
 
 export function ArrowRightIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M3.5 8h9M8.75 4.25L12.5 8l-3.75 3.75"
         stroke="currentColor"
@@ -30,7 +30,7 @@ export function ArrowRightIcon() {
 
 export function DotsIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <circle cx="3.25" cy="8" r="1.15" />
       <circle cx="8" cy="8" r="1.15" />
       <circle cx="12.75" cy="8" r="1.15" />
@@ -38,7 +38,7 @@ export function DotsIcon() {
   );
 }
 
-export function SearchIcon({ size = 15 }: { size?: number }) {
+export function SearchIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" strokeWidth="1.35" />
@@ -87,7 +87,7 @@ export function FileOutlineIcon() {
   );
 }
 
-export function FilePlusIcon({ size = 15 }: { size?: number }) {
+export function FilePlusIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
@@ -103,7 +103,7 @@ export function FilePlusIcon({ size = 15 }: { size?: number }) {
   );
 }
 
-export function FolderPlusIcon({ size = 15 }: { size?: number }) {
+export function FolderPlusIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
@@ -187,7 +187,7 @@ export function ChevronIcon({ open }: { open: boolean }) {
 
 export function ZoomOutIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" strokeWidth="1.3" />
       <path d="M5.25 7.25h4M10.75 10.75L13.75 13.75" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
     </svg>
@@ -196,7 +196,7 @@ export function ZoomOutIcon() {
 
 export function ZoomInIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" strokeWidth="1.3" />
       <path
         d="M5.25 7.25h4M7.25 5.25v4M10.75 10.75L13.75 13.75"

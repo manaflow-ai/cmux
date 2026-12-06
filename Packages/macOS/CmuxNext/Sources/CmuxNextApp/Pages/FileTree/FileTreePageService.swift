@@ -1,9 +1,13 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import typealias CmuxNextBridge.StripTabID
 import typealias CmuxNextDaemon.SurfaceID
 import CmuxNextIcons
 import CmuxNextPages
+import CmuxNextSettings
+
+typealias FileTreePageProvider = CmuxNextPages.FileTreePageProvider
 
 extension InternalPageID {
     /// The Files tree beside a chat (cx-p4rt).
@@ -61,18 +65,13 @@ final class FileTreePageService: InternalPageProvider {
     }
 
     /// Opens a Files tab on `folder` in place inside `pane` (replacing a split's New Tab surface).
-    func openInPane(folder: URL, in pane: PaneController, link: AgentPaneGitLink?, machine: DaemonService? = nil,
-                    created: (@MainActor (SurfaceID) -> Void)? = nil) {
+    func openInPane(folder: URL, in pane: PaneController, link: AgentPaneGitLink?, machine: DaemonService? = nil, created: (@MainActor (SurfaceID) -> Void)? = nil, fallbackClose: (@MainActor () -> Void)? = nil) {
         guard let services else { return }
         let key = LocalPageTab.makeKey(.files)
         tabs[key] = Tab(folder: folder, link: link, machine: machine.flatMap { $0.isLocal ? nil : $0 })
-        if let window = services.windowController(showing: pane),
-           services.pages.openStoreTab(.files, in: pane, window: window, focus: true, key: key, created: created) != nil {
-            return
-        }
-        services.pages.open(.files, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
-                            window: services.windowController(showing: pane), key: key)
-        pane.apply(pane.snapshot())
+        if let window = services.windowController(showing: pane), services.pages.openStoreTab(.files, in: pane, window: window, focus: true, key: key, created: created) != nil { return }
+        services.pages.open(.files, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: services.windowController(showing: pane), key: key)
+        pane.apply(pane.snapshot()); fallbackClose?()
     }
 
     /// The pane of any window whose strip holds tab `id`.
@@ -89,8 +88,17 @@ final class FileTreePageService: InternalPageProvider {
     func makeView(for key: String, in window: WindowController?) -> NSView {
         guard let services else { return NSView() }
         var tab = tabs[key] ?? Tab()
-        let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine)
-        let provider = FileTreePageProvider(folder: tab.folder, link: tab.link, onMachine: tab.machine != nil, files: fileAccess) { [weak self] file in
+        let link = tab.link, onMachine = tab.machine != nil
+        let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine, noFollow: onMachine)
+        let provider = FileTreePageProvider(
+            folder: tab.folder, onMachine: onMachine, files: fileAccess,
+            noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
+            listRemote: link.map { git in { dir in
+                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
+                catch is AgentPaneGitFailure { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
+            } },
+            reachesThroughLink: link.map { git in { path in await git.reachesThroughLink(path) } }
+        ) { [weak self] file in
             guard let self else { return FileTreeStrings.unavailable }
             return await self.open(file, from: key)
         }

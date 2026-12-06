@@ -34,7 +34,12 @@ const MAX_DASHES = 46;
 
 let markdownModule: Promise<typeof import("../markdown/editor")> | null = null;
 function loadMarkdown() {
-  markdownModule ??= import("../markdown/editor");
+  if (!markdownModule) {
+    markdownModule = import("../markdown/editor").catch((error) => {
+      markdownModule = null;
+      throw error;
+    });
+  }
   return markdownModule;
 }
 
@@ -244,34 +249,42 @@ export function MarkdownFilePane({
     if (!el) return;
     let cancelled = false;
 
-    void loadMarkdown().then(async ({ MarkdownEditor }) => {
-      if (cancelled || !hostRef.current) return;
-      const initial = initialFileRef.current;
-      const editor = new MarkdownEditor({
-        root: hostRef.current,
-        readOnly: initial.readOnly,
-        host: {
-          openLink: () => undefined,
-          imageURL: (src) => src,
-          label: (key) => DEFAULT_LABELS[key],
-        },
-        onUserEdit: () => {
-          callbacksRef.current.onChange(editor.snapshot().text);
-        },
-        onOutline: (next) => {
-          setHeadings(next);
-          setActiveHeading((cur) => (cur >= next.length ? 0 : cur));
-        },
+    void loadMarkdown()
+      .then(async ({ MarkdownEditor }) => {
+        if (cancelled || !hostRef.current) return;
+        const initial = initialFileRef.current;
+        const editor = new MarkdownEditor({
+          root: hostRef.current,
+          readOnly: initial.readOnly,
+          host: {
+            openLink: () => undefined,
+            imageURL: () => "",
+            label: (key) => DEFAULT_LABELS[key],
+          },
+          onUserEdit: () => {
+            queueMicrotask(() => {
+              if (!cancelled && editorRef.current === editor) {
+                callbacksRef.current.onChange(editor.snapshot().text);
+              }
+            });
+          },
+          onOutline: (next) => {
+            setHeadings(next);
+            setActiveHeading((cur) => (cur >= next.length ? 0 : cur));
+          },
+        });
+        await editor.create();
+        if (cancelled) {
+          await editor.destroy();
+          return;
+        }
+        editorRef.current = editor;
+        loadedKeyRef.current = `${initial.path}::${initial.loadSeq}`;
+        editor.load(initial.text);
+      })
+      .catch(() => {
+        // Transient chunk/init failure already cleared markdownModule for the next mount.
       });
-      await editor.create();
-      if (cancelled) {
-        await editor.destroy();
-        return;
-      }
-      editorRef.current = editor;
-      loadedKeyRef.current = `${initial.path}::${initial.hash}`;
-      editor.load(initial.text);
-    });
 
     return () => {
       cancelled = true;
@@ -285,13 +298,13 @@ export function MarkdownFilePane({
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor || file.loading) return;
-    const key = `${file.path}::${file.hash}`;
+    const key = `${file.path}::${file.loadSeq}`;
     if (loadedKeyRef.current === key) return;
     loadedKeyRef.current = key;
     editor.setReadOnly(file.readOnly);
     editor.load(file.text);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [file.path, file.hash, file.text, file.readOnly, file.loading]);
+  }, [file.path, file.loadSeq, file.text, file.readOnly, file.loading]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -307,18 +320,26 @@ export function MarkdownFilePane({
   useEffect(() => {
     const scrollEl = scrollRef.current;
     if (!scrollEl || headings.length < 2) return;
+    let frame = 0;
     const onScroll = () => {
-      const bodyTop = bodyRef.current?.getBoundingClientRect().top ?? 0;
-      const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
-      if (!nodes?.length) return;
-      let current = 0;
-      nodes.forEach((node, idx) => {
-        if (node.getBoundingClientRect().top - bodyTop <= 110) current = idx;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const bodyTop = bodyRef.current?.getBoundingClientRect().top ?? 0;
+        const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
+        if (!nodes?.length) return;
+        let current = 0;
+        nodes.forEach((node, idx) => {
+          if (node.getBoundingClientRect().top - bodyTop <= 110) current = idx;
+        });
+        setActiveHeading(current);
       });
-      setActiveHeading(current);
     };
     scrollEl.addEventListener("scroll", onScroll, { passive: true });
-    return () => scrollEl.removeEventListener("scroll", onScroll);
+    return () => {
+      scrollEl.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [headings.length]);
 
   const jumpToHeading = useCallback((index: number) => {
@@ -327,7 +348,8 @@ export function MarkdownFilePane({
     const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
     const target = nodes?.[index] as HTMLElement | undefined;
     if (target && scrollEl) {
-      scrollEl.scrollTo({ top: Math.max(0, target.offsetTop - 24), behavior: "smooth" });
+      const delta = target.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior: "smooth" });
     }
   }, []);
 

@@ -1,10 +1,12 @@
 // Virtualized, memoized right-sidebar File Explorer: renders only visible rows via
 // @tanstack/react-virtual so large directories stay smooth and editor typing never re-renders rows.
+// Supports full keyboard navigation (Up/Down/Left/Right/Home/End/Enter/typeahead).
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileIcon } from "../../file-icons";
+import { focusRoute } from "../../ui/focusRoute";
 import { ChevronIcon, FilePlusIcon, FolderIcon, FolderPlusIcon, RefreshIcon } from "./FilesIcons";
-import type { FolderState, Row } from "./store";
+import { parentPath, type FolderState, type Row } from "./store";
 import type { RootInfo } from "./types";
 
 const ROW_HEIGHT = 29;
@@ -21,12 +23,14 @@ type TreeDisplayItem =
 
 const FileTreeRow = memo(function FileTreeRow({
   row,
+  isSelected,
   isActive,
   onToggle,
   onOpenFile,
   onStartCreate,
 }: {
   row: Row;
+  isSelected: boolean;
   isActive: boolean;
   onToggle(path: string): void;
   onOpenFile(path: string): void;
@@ -41,18 +45,12 @@ const FileTreeRow = memo(function FileTreeRow({
   return (
     <div
       role="treeitem"
-      aria-selected={isActive}
+      tabIndex={-1}
+      aria-selected={isSelected || isActive}
       aria-expanded={isDir ? row.expanded : undefined}
-      tabIndex={0}
-      className={`fv-tree-row${isDir ? " is-dir" : ""}${isActive ? " is-active" : ""}`}
+      className={`fv-tree-row${isDir ? " is-dir" : ""}${isActive ? " is-active" : isSelected ? " is-selected" : ""}`}
       style={{ paddingLeft: `${8 + row.depth * 16}px` }}
       onClick={activate}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          activate();
-        }
-      }}
     >
       <span className="fv-tree-ico">
         {isDir ? (
@@ -119,7 +117,7 @@ function InlineCreatorRow({
   const doneRef = useRef(false);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    focusRoute(inputRef.current, "person", "focus inline new-file input in file tree");
   }, []);
 
   const finish = (cancelled: boolean) => {
@@ -157,15 +155,104 @@ function InlineCreatorRow({
   );
 }
 
+function handleTreeKeyNavigation(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  rows: readonly Row[],
+  selectedPath: string | undefined,
+  callbacks: {
+    onSelect(path: string): void;
+    onExpand(path: string): void;
+    onCollapse(path: string): void;
+    onToggle(path: string): void;
+    onOpenFile(path: string): void;
+    scrollToPath(path: string): void;
+  },
+): void {
+  if (!rows.length || event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) return;
+
+  const curIndex = selectedPath ? rows.findIndex((r) => r.path === selectedPath) : -1;
+  const current = curIndex >= 0 ? rows[curIndex] : undefined;
+  const pick = (row: Row | undefined) => {
+    if (!row) return;
+    callbacks.onSelect(row.path);
+    callbacks.scrollToPath(row.path);
+  };
+
+  switch (event.key) {
+    case "ArrowDown":
+      event.preventDefault();
+      pick(rows[Math.min(rows.length - 1, curIndex + 1)] ?? rows[0]);
+      return;
+    case "ArrowUp":
+      event.preventDefault();
+      pick(rows[curIndex <= 0 ? 0 : curIndex - 1]);
+      return;
+    case "Home":
+      event.preventDefault();
+      pick(rows[0]);
+      return;
+    case "End":
+      event.preventDefault();
+      pick(rows[rows.length - 1]);
+      return;
+    case "ArrowRight":
+      if (!current || current.kind !== "directory") return;
+      event.preventDefault();
+      if (!current.expanded) {
+        callbacks.onExpand(current.path);
+      } else {
+        const next = rows[curIndex + 1];
+        if (next && next.depth > current.depth) pick(next);
+      }
+      return;
+    case "ArrowLeft": {
+      if (!current) return;
+      event.preventDefault();
+      if (current.kind === "directory" && current.expanded) {
+        callbacks.onCollapse(current.path);
+      } else {
+        const parent = parentPath(current.path);
+        if (parent) pick(rows.find((r) => r.path === parent));
+      }
+      return;
+    }
+    case "Enter":
+    case " ":
+      if (!current) return;
+      event.preventDefault();
+      if (current.kind === "directory") callbacks.onToggle(current.path);
+      else callbacks.onOpenFile(current.path);
+      return;
+    default:
+      if (event.key.length === 1 && !event.key.startsWith(" ")) {
+        const prefix = event.key.toLowerCase();
+        const start = curIndex >= 0 ? curIndex + 1 : 0;
+        const match =
+          rows.slice(start).find((r) => r.name.toLowerCase().startsWith(prefix)) ??
+          rows.slice(0, start).find((r) => r.name.toLowerCase().startsWith(prefix));
+        if (match) {
+          event.preventDefault();
+          pick(match);
+        }
+      }
+  }
+}
+
 export const FileSidebar = memo(function FileSidebar({
   root,
   rows,
   rootState,
+  selectedPath,
   activePath,
   width,
   creatingIn,
   onResizeWidth,
   onRefresh,
+  onSelectPath,
+  onExpandDir,
+  onCollapseDir,
   onToggleDir,
   onOpenFile,
   onStartCreate,
@@ -175,11 +262,15 @@ export const FileSidebar = memo(function FileSidebar({
   root: RootInfo;
   rows: readonly Row[];
   rootState: FolderState | undefined;
+  selectedPath: string | undefined;
   activePath: string | undefined;
   width: number;
   creatingIn: CreateTarget | null;
   onResizeWidth(next: number): void;
   onRefresh(): void;
+  onSelectPath(path: string): void;
+  onExpandDir(path: string): void;
+  onCollapseDir(path: string): void;
   onToggleDir(path: string): void;
   onOpenFile(path: string): void;
   onStartCreate(folder: string, kind: "file" | "folder"): void;
@@ -217,21 +308,43 @@ export const FileSidebar = memo(function FileSidebar({
     overscan: OVERSCAN,
   });
 
+  const scrollToPath = useCallback(
+    (path: string) => {
+      const idx = items.findIndex((item) => item.type === "row" && item.row.path === path);
+      if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "auto" });
+    },
+    [items, virtualizer],
+  );
+
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
   const startResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       event.preventDefault();
+      resizeCleanupRef.current?.();
       const startX = event.clientX;
       const startWidth = width;
       const onMove = (moveEvent: PointerEvent) => {
         const next = Math.min(420, Math.max(185, startWidth + (startX - moveEvent.clientX)));
         onResizeWidth(next);
       };
-      const onUp = () => {
+      const cleanup = () => {
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointerup", cleanup);
+        window.removeEventListener("pointercancel", cleanup);
+        resizeCleanupRef.current = null;
       };
+      resizeCleanupRef.current = cleanup;
       window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointerup", cleanup);
+      window.addEventListener("pointercancel", cleanup);
     },
     [width, onResizeWidth],
   );
@@ -270,7 +383,23 @@ export const FileSidebar = memo(function FileSidebar({
         </div>
       </div>
 
-      <div className="fv-tree" ref={scrollRef} role="tree" aria-label={root.name}>
+      <div
+        className="fv-tree"
+        ref={scrollRef}
+        role="tree"
+        tabIndex={0}
+        aria-label={root.name}
+        onKeyDown={(event) =>
+          handleTreeKeyNavigation(event, rows, selectedPath ?? activePath, {
+            onSelect: onSelectPath,
+            onExpand: onExpandDir,
+            onCollapse: onCollapseDir,
+            onToggle: onToggleDir,
+            onOpenFile,
+            scrollToPath,
+          })
+        }
+      >
         {rootState?.loading && items.length === 0 ? (
           <div className="fv-tree-note">Loading…</div>
         ) : rootState?.failed ? (
@@ -298,6 +427,7 @@ export const FileSidebar = memo(function FileSidebar({
                   ) : (
                     <FileTreeRow
                       row={item.row}
+                      isSelected={selectedPath === item.row.path}
                       isActive={activePath === item.row.path}
                       onToggle={onToggleDir}
                       onOpenFile={onOpenFile}

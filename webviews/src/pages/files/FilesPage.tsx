@@ -2,6 +2,7 @@
 // virtualized collapsible File Tree sidebar on the right.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FileIcon } from "../../file-icons";
+import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
 import { ZoomInIcon, ZoomOutIcon } from "./FilesIcons";
 import { FilesHome } from "./FilesHome";
@@ -14,11 +15,7 @@ import { formatByteSize, isImagePath, isMarkdownPath } from "./types";
 
 function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab(): void }) {
   const [zoom, setZoom] = useState(1);
-  const src =
-    file.dataUrl ??
-    (!file.binary && file.path.toLowerCase().endsWith(".svg")
-      ? `data:image/svg+xml;utf8,${encodeURIComponent(file.text)}`
-      : undefined);
+  const src = file.dataUrl;
 
   if (!src) {
     return (
@@ -90,15 +87,18 @@ function FileStageViewer({
 }) {
   if (file.loading) return <div className="fv-empty-pane">Loading {file.name}…</div>;
   if (file.error) return <div className="fv-empty-pane is-error">{file.error}</div>;
-  if (isImagePath(file.path)) {
+  if (isImagePath(file.path) && (file.dataUrl || file.binary)) {
     return <ImageViewerPane key={file.path} file={file} onOpenTab={onOpenTab} />;
   }
   if (file.binary) {
+    const label = file.readOnlyReason === "too_large" ? "Large file" : "Binary file";
     return (
       <div className="fv-binary">
         <FileIcon path={file.name} />
         <strong>{file.name}</strong>
-        <span>Binary file · {formatByteSize(file.size)}</span>
+        <span>
+          {label} · {formatByteSize(file.size)}
+        </span>
         <button type="button" className="fv-btn" onClick={onOpenTab}>
           Open in Tab
         </button>
@@ -134,7 +134,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
         event.preventDefault();
         store.prefetchForSearch();
         if (!hasActiveFile) {
-          homeSearchRef.current?.focus();
+          focusRoute(homeSearchRef.current, "person", "Cmd+P focuses Files Home search");
         } else {
           setQuickOpen((open) => !open);
           setSearchIndex(0);
@@ -163,7 +163,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     (target: CreateTarget, name: string) => {
       setCreatingIn(null);
       if (target.kind === "folder") {
-        store.showNotice("New Folder requires the upcoming host update. Create nested files with folder/name.");
+        store.showNotice("New Folder is not available yet.");
         return;
       }
       void store.createFile(target.folder, name);
@@ -172,6 +172,9 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   );
 
   const handleCancelCreate = useCallback(() => setCreatingIn(null), []);
+  const handleSelectPath = useCallback((path: string) => store.select(path), [store]);
+  const handleExpandDir = useCallback((path: string) => store.expand(path), [store]);
+  const handleCollapseDir = useCallback((path: string) => store.collapse(path), [store]);
   const handleToggleDir = useCallback((path: string) => store.toggle(path), [store]);
   const handleOpenFile = useCallback((path: string) => store.openFile(path), [store]);
   const handleRefresh = useCallback(() => void store.refresh(), [store]);
@@ -188,7 +191,10 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   const handleToggleWordWrap = useCallback(() => setWordWrap((w) => !w), []);
   const handleToggleMinimap = useCallback(() => setMinimap((m) => !m), []);
   const handleCloseQuickOpen = useCallback(() => setQuickOpen(false), []);
-  const handleFocusHomeSearch = useCallback(() => homeSearchRef.current?.focus(), []);
+  const handleFocusHomeSearch = useCallback(
+    () => focusRoute(homeSearchRef.current, "person", "search button focuses Files Home search"),
+    [],
+  );
   const handleToggleQuickOpen = useCallback(() => {
     store.prefetchForSearch();
     setQuickOpen((open) => !open);
@@ -217,23 +223,27 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
 
   const handleSearchKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>) => {
-      if (!searchHits.length) return;
+      if (event.key === "Escape") {
+        setSearchQuery("");
+        setQuickOpen(false);
+        return;
+      }
+      const visibleCount = quickOpen ? Math.min(searchHits.length, 12) : searchHits.length;
+      if (!visibleCount) return;
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        setSearchIndex((i) => Math.min(searchHits.length - 1, i + 1));
+        setSearchIndex((i) => Math.min(visibleCount - 1, i + 1));
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         setSearchIndex((i) => Math.max(0, i - 1));
       } else if (event.key === "Enter") {
         event.preventDefault();
-        const hit = searchHits[searchIndex] ?? searchHits[0];
+        const clamped = Math.min(searchIndex, visibleCount - 1);
+        const hit = searchHits[clamped] ?? searchHits[0];
         if (hit) handleSearchPick(hit);
-      } else if (event.key === "Escape") {
-        setSearchQuery("");
-        setQuickOpen(false);
       }
     },
-    [searchHits, searchIndex, handleSearchPick],
+    [quickOpen, searchHits, searchIndex, handleSearchPick],
   );
 
   const activePath = activeFile?.path;
@@ -329,11 +339,15 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
             root={root}
             rows={rows}
             rootState={folders.get("")}
+            selectedPath={snapshot.selected}
             activePath={activePath}
             width={sidebarWidth}
             creatingIn={creatingIn}
             onResizeWidth={setSidebarWidth}
             onRefresh={handleRefresh}
+            onSelectPath={handleSelectPath}
+            onExpandDir={handleExpandDir}
+            onCollapseDir={handleCollapseDir}
             onToggleDir={handleToggleDir}
             onOpenFile={handleOpenFile}
             onStartCreate={handleStartCreate}

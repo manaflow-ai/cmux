@@ -66,7 +66,7 @@ export const FilesHome = memo(function FilesHome({
       <div className="fv-home-inner">
         <label className="fv-search-box">
           <span className="fv-search-ico">
-            <SearchIcon size={15} />
+            <SearchIcon size={14} />
           </span>
           <input
             ref={searchInputRef}

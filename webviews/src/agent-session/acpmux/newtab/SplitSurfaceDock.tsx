@@ -75,7 +75,7 @@ export function SplitSurfaceDock({
             </svg>
           </button>
           {moreOpen ? (
-            <div className="ui-glass ui-popup nt-surface-menu" role="menu">
+            <div className="ui-glass ui-popup nt-surface-menu" data-host-glass="menu" role="menu">
               <button
                 type="button"
                 role="menuitem"

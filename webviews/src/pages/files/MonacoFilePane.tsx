@@ -6,20 +6,35 @@ import type { ActiveFileState } from "./store";
 
 let monacoPromise: Promise<typeof Monaco> | null = null;
 function loadMonaco(): Promise<typeof Monaco> {
-  monacoPromise ??= (async () => {
-    const scope = globalThis as typeof globalThis & { MonacoEnvironment?: Monaco.Environment };
-    if (!scope.MonacoEnvironment) {
-      scope.MonacoEnvironment = {
-        getWorker: () =>
-          new Worker(URL.createObjectURL(new Blob(["self.onmessage=()=>{}"], { type: "text/javascript" }))),
-      };
-    }
-    const mod = await import("monaco-editor/editor/editor.api.js");
-    await import("monaco-editor/features/register.all.js");
-    await import("monaco-editor/basic-languages/monaco.contribution.js");
-    defineCmuxThemes(mod);
-    return mod;
-  })();
+  if (!monacoPromise) {
+    monacoPromise = (async () => {
+      const scope = globalThis as typeof globalThis & { MonacoEnvironment?: Monaco.Environment };
+      if (!scope.MonacoEnvironment) {
+        scope.MonacoEnvironment = {
+          getWorker: () =>
+            ({
+              postMessage() {},
+              terminate() {},
+              addEventListener() {},
+              removeEventListener() {},
+              dispatchEvent() {
+                return false;
+              },
+              onmessage: null,
+              onerror: null,
+            }) as unknown as Worker,
+        };
+      }
+      const mod = await import("monaco-editor/editor/editor.api.js");
+      await import("monaco-editor/features/register.all.js");
+      await import("monaco-editor/basic-languages/monaco.contribution.js");
+      defineCmuxThemes(mod);
+      return mod;
+    })().catch((error) => {
+      monacoPromise = null;
+      throw error;
+    });
+  }
   return monacoPromise;
 }
 
@@ -32,14 +47,14 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
     inherit: true,
     rules: [],
     colors: {
-      "editor.background": "#00000000",
-      "editorGutter.background": "#00000000",
-      "editorLineNumber.foreground": "#ffffff4d",
-      "editorLineNumber.activeForeground": "#ffffffcc",
-      "editor.lineHighlightBackground": "#ffffff0c",
-      "editorIndentGuide.background1": "#ffffff18",
-      "editorIndentGuide.activeBackground1": "#ffffff33",
-      "minimap.background": "#00000000",
+      "editor.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorGutter.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorLineNumber.foreground": "#ffffff4d", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorLineNumber.activeForeground": "#ffffffcc", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editor.lineHighlightBackground": "#ffffff0c", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorIndentGuide.background1": "#ffffff18", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorIndentGuide.activeBackground1": "#ffffff33", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
     },
   });
   monaco.editor.defineTheme(LIGHT_THEME, {
@@ -47,14 +62,14 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
     inherit: true,
     rules: [],
     colors: {
-      "editor.background": "#00000000",
-      "editorGutter.background": "#00000000",
-      "editorLineNumber.foreground": "#0000004d",
-      "editorLineNumber.activeForeground": "#000000cc",
-      "editor.lineHighlightBackground": "#00000009",
-      "editorIndentGuide.background1": "#00000018",
-      "editorIndentGuide.activeBackground1": "#00000033",
-      "minimap.background": "#00000000",
+      "editor.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorGutter.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorLineNumber.foreground": "#0000004d", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorLineNumber.activeForeground": "#000000cc", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editor.lineHighlightBackground": "#00000009", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorIndentGuide.background1": "#00000018", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "editorIndentGuide.activeBackground1": "#00000033", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
+      "minimap.background": "#00000000", // colour-allow: Monaco defineTheme requires literal #RRGGBBAA hex
     },
   });
 }
@@ -62,7 +77,13 @@ function defineCmuxThemes(monaco: typeof Monaco): void {
 function currentTheme(): string {
   const scheme = getComputedStyle(document.documentElement).colorScheme.trim();
   const dark =
-    scheme === "dark" ? true : scheme === "light" ? false : matchMedia("(prefers-color-scheme: dark)").matches;
+    scheme === "dark"
+      ? true
+      : scheme === "light"
+        ? false
+        : typeof window.matchMedia === "function"
+          ? window.matchMedia("(prefers-color-scheme: dark)").matches
+          : true;
   return dark ? DARK_THEME : LIGHT_THEME;
 }
 
@@ -143,54 +164,61 @@ export function MonacoFilePane({
     let cancelled = false;
     const disposables: Monaco.IDisposable[] = [];
 
-    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    const scheme = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     const syncTheme = () => monacoRef.current?.editor.setTheme(currentTheme());
-    scheme.addEventListener("change", syncTheme);
-    const observer = new MutationObserver(syncTheme);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
-
-    void loadMonaco().then((monaco) => {
-      if (cancelled || !hostRef.current) return;
-      monacoRef.current = monaco;
-      const snapshot = initialRef.current;
-      const model = monaco.editor.createModel(snapshot.file.text, languageForPath(snapshot.file.path));
-      const editor = monaco.editor.create(hostRef.current, {
-        model,
-        theme: currentTheme(),
-        readOnly: snapshot.file.readOnly,
-        automaticLayout: true,
-        fontSize: 13,
-        lineHeight: 21,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, "SF Mono", monospace',
-        wordWrap: snapshot.wordWrap ? "on" : "off",
-        minimap: { enabled: snapshot.minimap },
-        scrollBeyondLastLine: false,
-        renderLineHighlight: "line",
-        guides: { indentation: true, highlightActiveIndentation: true },
-        padding: { top: 8, bottom: 24 },
-        overviewRulerLanes: 0,
-        overviewRulerBorder: false,
-        hideCursorInOverviewRuler: true,
-        scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
-      });
-      editorRef.current = editor;
-      loadedKeyRef.current = `${snapshot.file.path}::${snapshot.file.hash}`;
-
-      disposables.push(
-        editor.onDidChangeModelContent(() => {
-          if (applyingRef.current) return;
-          callbacksRef.current.onChange(editor.getValue());
-        }),
-      );
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-        callbacksRef.current.onSave();
-      });
+    scheme?.addEventListener("change", syncTheme);
+    const observer = typeof MutationObserver === "function" ? new MutationObserver(syncTheme) : null;
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "class", "data-theme"],
     });
+
+    void loadMonaco()
+      .then((monaco) => {
+        if (cancelled || !hostRef.current) return;
+        monacoRef.current = monaco;
+        const snapshot = initialRef.current;
+        const model = monaco.editor.createModel(snapshot.file.text, languageForPath(snapshot.file.path));
+        const editor = monaco.editor.create(hostRef.current, {
+          model,
+          theme: currentTheme(),
+          readOnly: snapshot.file.readOnly,
+          automaticLayout: true,
+          fontSize: 13,
+          lineHeight: 21,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, "SF Mono", monospace',
+          wordWrap: snapshot.wordWrap ? "on" : "off",
+          minimap: { enabled: snapshot.minimap },
+          scrollBeyondLastLine: false,
+          renderLineHighlight: "line",
+          guides: { indentation: true, highlightActiveIndentation: true },
+          padding: { top: 8, bottom: 24 },
+          overviewRulerLanes: 0,
+          overviewRulerBorder: false,
+          hideCursorInOverviewRuler: true,
+          scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+        });
+        editorRef.current = editor;
+        loadedKeyRef.current = `${snapshot.file.path}::${snapshot.file.loadSeq}`;
+
+        disposables.push(
+          editor.onDidChangeModelContent(() => {
+            if (applyingRef.current) return;
+            callbacksRef.current.onChange(editor.getValue());
+          }),
+        );
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+          callbacksRef.current.onSave();
+        });
+      })
+      .catch(() => {
+        // Transient chunk/init failure already cleared monacoPromise for the next mount.
+      });
 
     return () => {
       cancelled = true;
-      scheme.removeEventListener("change", syncTheme);
-      observer.disconnect();
+      scheme?.removeEventListener("change", syncTheme);
+      observer?.disconnect();
       for (const d of disposables) d.dispose();
       const editor = editorRef.current;
       const model = editor?.getModel();
@@ -205,7 +233,7 @@ export function MonacoFilePane({
     const editor = editorRef.current;
     const monaco = monacoRef.current;
     if (!editor || !monaco || file.loading) return;
-    const key = `${file.path}::${file.hash}`;
+    const key = `${file.path}::${file.loadSeq}`;
     if (loadedKeyRef.current === key) return;
     loadedKeyRef.current = key;
     const prev = editor.getModel();
@@ -215,7 +243,7 @@ export function MonacoFilePane({
     editor.updateOptions({ readOnly: file.readOnly });
     applyingRef.current = false;
     prev?.dispose();
-  }, [file.path, file.hash, file.text, file.readOnly, file.loading]);
+  }, [file.path, file.loadSeq, file.text, file.readOnly, file.loading]);
 
   useEffect(() => {
     editorRef.current?.updateOptions({

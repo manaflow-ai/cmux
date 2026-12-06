@@ -2025,7 +2025,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   transition: background-color 90ms ease-out, color 90ms ease-out, transform 100ms ease-out;
 }
 .nt-surface-pill:active {
-  transform: scale(0.96);
+  background: color-mix(in srgb, var(--agent-text, currentColor) 14%, transparent);
 }
 .nt-surface-ico {
   flex: none;
@@ -2076,7 +2076,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 28px;
   padding: 0 9px;
   border: 0;

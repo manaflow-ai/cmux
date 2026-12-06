@@ -46,7 +46,7 @@ html[data-cmux-page="files"] body {
   height: 28px;
   flex: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--page-text-2);
   display: inline-flex;
@@ -111,7 +111,7 @@ html[data-cmux-page="files"] body {
   height: 26px;
   padding: 0 11px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--page-text-2);
   font-size: 13px;
@@ -298,7 +298,7 @@ html[data-cmux-page="files"] body {
   bottom: 0;
   width: 5px;
   cursor: col-resize;
-  z-index: 5;
+  z-index: var(--layer-raised, 5);
 }
 
 .fv-sb-head {
@@ -341,7 +341,7 @@ html[data-cmux-page="files"] body {
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--page-text-2);
   display: inline-flex;
@@ -401,6 +401,10 @@ html[data-cmux-page="files"] body {
 }
 .fv-tree-row:focus-visible {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--page-text) 28%, transparent);
+}
+.fv-tree-row.is-selected {
+  background: var(--page-hover);
+  color: var(--page-text);
 }
 .fv-tree-row.is-active {
   background: var(--page-selection);
@@ -468,7 +472,7 @@ html[data-cmux-page="files"] body {
   font-variant-numeric: tabular-nums;
 }
 .fv-git-badge.is-m { color: #e5b567; }
-.fv-git-badge.is-u { color: #60a5fa; }
+.fv-git-badge.is-u { color: var(--page-accent, currentColor); }
 .fv-git-badge.is-a { color: #6bbf7b; }
 .fv-git-badge.is-d { color: #e06c75; }
 .fv-git-badge.is-r { color: #c084fc; }
@@ -492,6 +496,9 @@ html[data-cmux-page="files"] body {
   color: var(--page-text);
   font: 12.5px/1.2 var(--font-ui);
   outline: none;
+}
+.fv-tree-input:focus-visible {
+  border-color: color-mix(in srgb, var(--page-text) 48%, transparent);
 }
 
 /* Monaco host (full-bleed edge-to-edge) */
@@ -518,7 +525,7 @@ html[data-cmux-page="files"] body {
     0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005,
     1.004, 1.003, 1.002, 1.001, 1.001, 1
   );
-  --fv-outline-spring-duration: 270ms;
+  --fv-outline-spring-duration: 270ms; /* motion-allow: Linear fitted spring curve settles in 270ms (k 1369, c 60.7) */
 }
 .fv-md-body {
   flex: 1;
@@ -528,6 +535,7 @@ html[data-cmux-page="files"] body {
   overflow: hidden;
 }
 .fv-md-scroll {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow-y: auto;
@@ -742,7 +750,7 @@ html[data-cmux-page="files"] body {
   width: 26px;
   height: 26px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 999px; /* radius-allow: circular icon button inside capsule zoom pill */
   background: transparent;
   color: var(--page-text-2);
   display: inline-flex;
@@ -801,7 +809,7 @@ html[data-cmux-page="files"] body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
   cursor: default;
 }
@@ -837,7 +845,7 @@ html[data-cmux-page="files"] body {
 }
 .fv-rs-row button {
   height: 24px;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-control);
   border: 1px solid var(--page-separator);
   background: transparent;
   color: var(--page-text-2);
@@ -894,7 +902,7 @@ html[data-cmux-page="files"] body {
 .fv-btn {
   height: 26px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-control);
   border: 1px solid var(--page-separator);
   background: transparent;
   color: var(--page-text);

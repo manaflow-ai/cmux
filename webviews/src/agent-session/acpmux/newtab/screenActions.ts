@@ -259,8 +259,6 @@ export function newTabScreenActions(deps: {
           surface,
           text: "",
           inPlace: true,
-          pick: true,
-          ...(cwd ? { cwd } : {}),
         }),
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),

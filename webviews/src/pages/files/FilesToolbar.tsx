@@ -2,6 +2,7 @@
 // Preview|Source toggle, overflow menu, quick-open search popover, and right-sidebar toggle.
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { FileIcon } from "../../file-icons";
+import { focusRoute } from "../../ui/focusRoute";
 import { SearchHitRow } from "./FilesHome";
 import { ArrowLeftIcon, ArrowRightIcon, DotsIcon, SearchIcon, SidebarToggleIcon } from "./FilesIcons";
 import type { ReadingPrefs } from "./MarkdownFilePane";
@@ -227,7 +228,9 @@ function ToolbarQuickOpen({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    const id = requestAnimationFrame(() =>
+      focusRoute(inputRef.current, "person", "quick open popover focuses search input"),
+    );
     return () => cancelAnimationFrame(id);
   }, []);
 
@@ -492,7 +495,7 @@ export function FilesToolbar({
               else onToggleQuickOpen();
             }}
           >
-            <SearchIcon size={15} />
+            <SearchIcon size={14} />
           </button>
           {quickOpen ? (
             <ToolbarQuickOpen

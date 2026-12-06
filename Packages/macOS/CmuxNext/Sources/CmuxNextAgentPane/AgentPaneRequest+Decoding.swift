@@ -209,11 +209,11 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "tab.open":
-            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
+            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent,
+               let surface = AgentPaneOpenTab.decodeSurface(params?["surface"]) {
                 let text = params?["text"] as? String ?? ""
-                let surface = (params?["surface"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(40)) }
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
-                var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: (kind == .terminal || surface != nil) ? cwd : nil,
+                var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
                                             search: kind == .browser && params?["search"] as? Bool == true,
                                             run: kind != .terminal || params?["run"] as? Bool != false,
                                             keep: params?["keep"] as? Bool == true,
