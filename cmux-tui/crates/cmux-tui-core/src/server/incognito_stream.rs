@@ -97,7 +97,9 @@ impl StreamFilter {
             self.revision = revision;
         }
         let hidden = self.hidden.as_mut()?;
-        if self.live {
+        // A fail-closed view (`all`) already hides every row: learning from it would keep a
+        // normal workspace's objects hidden once the registry answers again.
+        if self.live && !hidden.all {
             learn(hidden, item);
         }
         Some(&*hidden)

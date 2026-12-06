@@ -305,19 +305,32 @@ fn for_client(mux: &Mux, client: u64) -> Option<Hidden> {
     hidden(mux)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test makes this thread's reads of the ephemeral workspaces fail, as a registry
+    /// error does.
+    pub(super) static FAIL_EPHEMERAL_READ_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The objects of the live ephemeral workspaces, or None when there are none.
 pub(super) fn hidden(mux: &Mux) -> Option<Hidden> {
     // The registry lock is released before the state lock is taken.
-    let ephemeral: HashSet<String> =
-        match mux.read_registry_state(crate::state::store::ephemeral_workspaces) {
-            Ok(ephemeral) => ephemeral.into_iter().collect(),
-            Err(error) => {
-                eprintln!(
-                    "cmux-tui: could not list incognito workspaces for a remote device: {error:#}"
-                );
-                return Some(Hidden { all: true, current_hidden: true, ..Hidden::default() });
-            }
-        };
+    let read = mux.read_registry_state(crate::state::store::ephemeral_workspaces);
+    #[cfg(test)]
+    let read = read.and_then(|ephemeral| {
+        anyhow::ensure!(!FAIL_EPHEMERAL_READ_FOR_TEST.get(), "a failed read (test)");
+        Ok(ephemeral)
+    });
+    let ephemeral: HashSet<String> = match read {
+        Ok(ephemeral) => ephemeral.into_iter().collect(),
+        Err(error) => {
+            eprintln!(
+                "cmux-tui: could not list incognito workspaces for a remote device: {error:#}"
+            );
+            return Some(Hidden { all: true, current_hidden: true, ..Hidden::default() });
+        }
+    };
     let saved = crate::state::store::incognito_saved();
     if ephemeral.is_empty() && saved.is_empty() {
         return None;
