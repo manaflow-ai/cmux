@@ -89,7 +89,7 @@
 74302  # Shift-Return after composition
 74358  # Cmd-Return steers queued prompts
 74357  # front matter table
-74828  # videos in chat
+74828  # inline video in agent chats (a1470, head 931e90d)
 74960  # hover actions stay in reach
 74977  # remove repo tour
 75005  # New Tab ranking
