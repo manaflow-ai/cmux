@@ -80,7 +80,7 @@ struct CloudGuestURLRoutingTests {
             #expect(workspaceID == workspace)
             #expect(panelID == panel)
             return container
-        }, externalOpen: { external.append($0); return true }, deferOperation: { _ in
+        }, externalOpen: { external.append($0); return true }, reportsOutsideOpenResult: true, deferOperation: { _ in
             Issue.record("A guest opener must report real synchronous pane creation, not a deferred success")
         })
         let url = "https://github.com/login/device?state=AbC%2f"

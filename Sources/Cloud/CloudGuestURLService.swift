@@ -109,7 +109,11 @@ final class CloudGuestURLService {
         var opened = false
         if let current = resolve(request.terminalID), current.sourceWorkspaceId == initial.sourceWorkspaceId {
             var externalURL: URL?
-            let coordinator = TerminalLinkOpenCoordinator(externalOpen: { externalURL = $0; return true }, recordsDiagnostics: false)
+            let coordinator = TerminalLinkOpenCoordinator(
+                externalOpen: { externalURL = $0; return true },
+                recordsDiagnostics: false,
+                reportsOutsideOpenResult: true
+            )
             var context = current
             context = TerminalLinkOpenRequest(rawValue: request.url, sourceWorkspaceId: context.sourceWorkspaceId,
                                               sourcePanelId: context.sourcePanelId, workingDirectory: nil, focus: false,
