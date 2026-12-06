@@ -188,7 +188,8 @@ enum RowDraw {
 
     /// Everything a row draws. `windowY = .nan` leaves the outgoing bubble
     /// fill to the cell's gradient layer.
-    static func drawStatic(_ spec: RowSpec, _ ctx: CGContext, windowY: CGFloat, highlight: Bool = false) {
+    /// cmux: `visible`, the rows of the context a viewer can reach soon (a long text draws only its lines there).
+    static func drawStatic(_ spec: RowSpec, _ ctx: CGContext, windowY: CGFloat, highlight: Bool = false, visible: ClosedRange<CGFloat>? = nil) {
         let top = margin
         let m = spec.metrics
         switch spec.kind {
@@ -225,7 +226,11 @@ enum RowDraw {
         case let .part(p):
             let x = p.cmuxBodyX(rightEdge: m.rightEdge) // cmux: group indent
             let body = CGRect(x: x, y: margin, width: p.size.width, height: p.bodySize.height)
-            PartRenderer.draw(ctx, row: p, body: body, windowY: windowY, highlight: highlight)
+            // cmux (CMUX-2276): a long text's lines and band. A live cell shows them as tiles (TiledBody); a copy drawn
+            // here (the thread view's row) drew the balloon only, a tall bubble with no text. Under the highlight and the
+            // tapbacks, as the live cell's layers.
+            let whole: (() -> Void)? = TiledBubble.applies(spec) ? { TiledBubble.drawWhole(spec, row: p, body: body, in: ctx, visible: visible) } : nil
+            PartRenderer.draw(ctx, row: p, body: body, windowY: windowY, highlight: highlight, whole: whole)
             // cmux: a group chat's sender avatar beside the last bubble of their run.
             if !p.outgoing, let avatar = p.cmuxAvatar { avatar.draw(in: ctx, rect: SenderAvatar.rect(beside: body)) }
         case let .senderName(name):
@@ -302,7 +307,8 @@ enum RowDraw {
 
 /// Drawing for every part type.
 enum PartRenderer {
-    static func draw(_ ctx: CGContext, row p: PartRow, body: CGRect, windowY: CGFloat, highlight: Bool) {
+    /// cmux: `whole`, a long text's drawing (`TiledBubble.drawWhole`), over its balloon.
+    static func draw(_ ctx: CGContext, row p: PartRow, body: CGRect, windowY: CGFloat, highlight: Bool, whole: (() -> Void)? = nil) {
         switch p.part {
         case .text:
             let lines = p.text.map { tl in tl.lines.map { _ in "" } } ?? []
@@ -322,6 +328,7 @@ enum PartRenderer {
                 // complete); a live cell masks the bitmap under its overlays (MarkdownOverlay).
                 MarkdownDraw.draw(ctx, md, body: body, outgoing: p.outgoing, offsets: MarkdownScroll.all(md.identity))
             } else if let tl = p.text { drawText(ctx, tl, in: body, outgoing: p.outgoing) }
+            whole?()
         case let .link(url, title, site, image, _) where Sizing.linkPending(title: title, site: site, image: image):
             // Messages' loading card: a grey rounded square, an activity spinner
             // and the domain under it (link-url-and-text take, t+0.6-1.9 s).
