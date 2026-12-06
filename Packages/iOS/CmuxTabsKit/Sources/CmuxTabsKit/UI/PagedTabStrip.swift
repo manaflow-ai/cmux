@@ -479,9 +479,11 @@ struct PagedTabStrip: View {
                 touchNote = "down"
                 let buttonTook = Date().timeIntervalSince(buttonActedAt) < Self.buttonHolds
                 stripTouchAt = Date()
+                // While the row follows a page swipe's settle (`follow`) no chip is the current tab's
+                // yet: a tap on the tab the swipe left goes back to it, not to its menu.
                 tapDown = stripIndex(at: v.startLocation.x)
                     .flatMap { shown.indices.contains($0) ? $0 : nil }
-                    .map { ($0, shown[$0].id == activeID, buttonTook) }
+                    .map { ($0, shown[$0].id == activeID && follow == nil, buttonTook) }
             }
             .onEnded { v in
                 let began = tapStart ?? v.time

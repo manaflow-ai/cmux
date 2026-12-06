@@ -881,6 +881,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// Tabs button: page -> grid, or reverse a zoom that is heading to the page.
     private func openOverview() {
         if chrome.editing { endEditing() }
+        // A + tapped while the page settled waits for no landing now: the grid is opening.
+        newTabAfterLanding = nil
         if parkedOnNewTab { leaveNewTabPage() }
         if zoomState.phase == .page {
             zoomTabId = activeID
@@ -1371,15 +1373,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard entries.indices.contains(index) else { return }
         let active = stripActiveIndex
         let toChip = newTabIsPage && entries[index].isNewTab
-        // The + while the page still settles on another tab (a swipe on the page or the strip let
-        // go toward it): that tab lands, then the chip's menu opens over it. Taken as the page's
-        // new target, the tap turned the page back to the tab the swipe left, and the swipe was lost.
-        if toChip, let landing = stripTapTarget, landing != active, entries.indices.contains(landing),
-           !entries[landing].isNewTab {
+        // The + while the page still settles on a tab (a swipe on the page or the strip let go
+        // toward it, or springing back): that tab lands, then the chip's menu opens over it. Taken
+        // as the page's new target, the tap turned the page back to the tab the swipe left, and the
+        // swipe was lost.
+        if toChip, let landing = stripTapTarget, entries.indices.contains(landing), !entries[landing].isNewTab {
             newTabAfterLanding = landing
             return
         }
         newTabAfterLanding = nil
+        // Already heading there: a second spring to the same place would complete at once and snap
+        // the page from mid-flight.
+        if stripTapTarget == index { return }
         StripProbe.note { log, now in log.released(at: now) }
         stripTapTarget = index
         chrome.swiping = true
@@ -1407,9 +1412,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     chrome.contentPaging = false
                 }
                 chrome.swipeWarmed = nil
-                if thenNewTab, newTabIsPage {
-                    // The + was tapped on the way here: the strip rolls on to its chip, whose menu
-                    // opens over this tab.
+                // The + was tapped on the way here: the strip rolls on to its chip, whose menu opens
+                // over this tab (if it became active: a tab closed on the way does not).
+                if thenNewTab, newTabIsPage, activeID == tab.id, zoomState.phase == .page {
                     parkOnNewTab(over: tab.id)
                 }
             case .newTab where newTabIsPage:
