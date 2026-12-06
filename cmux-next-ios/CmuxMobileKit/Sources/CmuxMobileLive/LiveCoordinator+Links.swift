@@ -169,6 +169,12 @@ extension LiveCoordinator {
             ])
         }
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
+        // The Mac closed a tab or workspace: noted before the list without it, so a screen on it
+        // lands at once and says so (`ClosedLedger`), where a list merely missing it is held.
+        session.workspaces.onClosed = { [weak self, weak session] closes, exited in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            self.store.noteClosed(macID: session.macID, tabs: closes.tabs, workspaces: closes.workspaces, exited: exited)
+        }
         // cmux on the Mac is still starting (the cold Mac app, T16): the list says so and waits.
         session.workspaces.onMacStarting = { [weak self, weak session] starting in
             guard let self, let session else { return }
@@ -1011,10 +1017,21 @@ extension LiveCoordinator {
         sessions.values.filter { $0.link.target != nil }.map(\.macID)
     }
 
-    /// Pull to refresh on the Workspaces list: every linked Mac lists again.
+    /// Pull to refresh on the Workspaces list: every linked Mac lists again, all at once. Each Mac's
+    /// rows show as its list answers (`WorkspaceSync.onTree`), so a slow or asleep Mac never holds
+    /// another's back. A Mac whose list is already out joins it (`refresh(joining:)`). The pull waits
+    /// for each Mac at most ``workspacesPullWait``; a list still out then carries on and shows when it
+    /// answers. Before, the Macs listed one after another, each waiting for the last: a Mac that never
+    /// answered held the others' rows and the pull for its whole list deadline (2026-12-05).
     public func refreshWorkspaces() async {
-        for session in sessions.values where session.workspaces.daemon != nil {
-            await session.workspaces.refresh()
+        let syncs = sessions.values.map(\.workspaces).filter { $0.daemon != nil }
+        let wait = workspacesPullWait
+        let clock = clock
+        await withTaskGroup(of: Void.self) { group in
+            for sync in syncs {
+                // `race` stops waiting at `wait` without a group of its own; the list goes on.
+                group.addTask { _ = await LinkController.race(timeout: wait, clock: clock) { await sync.refresh(joining: true) } }
+            }
         }
     }
 
