@@ -59,7 +59,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
 """
 SCHEMA_SOURCE = """{"lists": [{"rows": [
   {"key": "sidebar.showSearchButton", "kind": "bool", "default": true},
-  {"key": "sidebar.workspaceRow.statusPlacement", "kind": "enum", "default": "trailing"}
+  {"key": "sidebar.workspaceRow.statusPlacement", "kind": "enum", "default": "trailing"},
+  {"key": "sidebar.look", "kind": "enum", "default": "cmux"},
+  {"key": "sidebar.groupHeader.memberCount", "kind": "bool", "default": false}
 ]}]}
 """
 NATIVE = """# header
@@ -67,6 +69,8 @@ NATIVE = """# header
 sidebar.showSearchButton = true
 sidebar.minimalMode = off
 sidebar.workspaceRow = WorkspaceRowPreferences(statusPlacement: trailing)
+sidebar.look = quiet
+sidebar.groupHeaderMemberCount = false
 ## looks and arms (toggle and choice tunables)
 tunable sidebar.look = .plain
 tunable sidebar.taskProgress = true
@@ -214,6 +218,38 @@ class DefaultRenderGuard(unittest.TestCase):
         (self.repo / BASELINE).unlink()
         self.edit(TUNABLES, "default: .plain", "default: .glass")
         self.passed()
+
+    # Review of #75495: a gate that refuses what regenerating cannot fix holds a pull request for good.
+    def test_a_revert_to_the_value_native_txt_already_draws_passes(self):
+        self.edit(TUNABLES, "default: true,", "default: false,")
+        self.base = self.commit("a default moved without its line (the stale baseline #75400 fixed)")
+        self.edit(TUNABLES, "default: false,", "default: true,")
+        self.passed()
+
+    def test_a_setting_that_shares_a_line_name_but_not_its_value_passes(self):
+        # The `sidebar.look` setting ("cmux") is not the `look` preference (`sidebar.sectionLook`, drawn `quiet`).
+        self.edit(SCHEMA, '"default": "cmux"', '"default": "classic"')
+        self.passed()
+
+    def test_a_nested_setting_drawn_in_camel_case_is_refused(self):
+        self.edit(SCHEMA, '"kind": "bool", "default": false', '"kind": "bool", "default": true')
+        self.refused("setting sidebar.groupHeader.memberCount: its default moves from false to true",
+                     "`sidebar.groupHeaderMemberCount = false`")
+
+    def test_a_preference_literal_default_that_moves_without_its_line_is_refused(self):
+        self.edit(PREFERENCES, "public var showSearchButton = true", "public var showSearchButton = false")
+        self.refused("the default of sidebar preference showSearchButton moves from true to false")
+
+    def test_a_new_let_preference_without_its_line_is_refused(self):
+        self.edit(PREFERENCES, "    public init() {}", "    public let maxRows = 5\n    public init() {}")
+        self.refused("new sidebar preference maxRows")
+
+    def test_a_new_tunable_whose_key_is_only_a_string_elsewhere_is_refused(self):
+        self.write("Packages/macOS/CmuxNext/Sources/CmuxNextApp/Keys.swift", 'let key = "sidebar.lanes"\n')
+        self.base = self.commit("the key as a plain string")
+        self.edit(TUNABLES, "    static let width", '    static let lanes = Tunable<Bool>.toggle("sidebar.lanes", '
+                  '.sidebar, "Lanes", default: false, code: "w")\n    static let width')
+        self.refused("new tunable sidebar.lanes")
 
     def test_the_fast_gates_run_it_against_the_merge(self):
         gates = (ROOT / "scripts/ci/cmux_next_fast_gates.py").read_text(encoding="utf-8")
