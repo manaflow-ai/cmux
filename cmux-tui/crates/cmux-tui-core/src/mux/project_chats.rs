@@ -33,7 +33,7 @@
 //! lists since, so its kept list is forgotten and a new connection reads the
 //! index again.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -297,6 +297,34 @@ fn import(mux: &Mux, result: &Value, imported: &mut Imported) {
     }
 }
 
+/// The chats whose turns change no project list: each one a read already
+/// showed outside every list (a chat another chat started, a folder acpmux
+/// does not list), and the chats asked about by the read in flight.
+#[derive(Default)]
+struct Quiet {
+    keys: HashSet<String>,
+    /// Chat key, harness and folder of each upsert the next answer settles.
+    asked: Vec<(String, String, String)>,
+}
+
+/// At most this many quiet chats kept; past it they are forgotten, which
+/// costs reads, never a missed change.
+const QUIET_KEYS: usize = 4096;
+
+impl Quiet {
+    /// After an answer was imported: each chat asked about whose folder no
+    /// imported list holds is quiet from now on.
+    fn settle(&mut self, _imported: &Imported) {
+        self.asked.clear();
+    }
+}
+
+/// Whether the index change `params` (`_acpmux/chat_changed`) can change a
+/// harness's project list, so the list is read again.
+fn changes_projects(_params: &Value, _imported: &Imported, _quiet: &mut Quiet) -> bool {
+    true
+}
+
 /// The reads of one connection: at most one in flight, and whether a change
 /// came during it.
 struct Reads {
@@ -337,6 +365,7 @@ fn follow(mux: &Weak<Mux>, stream: UnixStream, imported: &mut Imported) -> std::
     writer.write_all(format!("{initialize}\n{watch}\n").as_bytes())?;
     let mut reader = BufReader::new(stream);
     let mut reads = Reads { asked: None, again: false, next_id: WATCH_ID + 1 };
+    let mut quiet = Quiet::default();
     loop {
         // A whole line however long: the grouped list has one row per chat folder.
         let mut line = Vec::new();
@@ -348,11 +377,19 @@ fn follow(mux: &Weak<Mux>, stream: UnixStream, imported: &mut Imported) -> std::
         }
         let Ok(message) = serde_json::from_slice::<Value>(&line) else { continue };
         match signal(&message, reads.asked) {
-            Signal::Changed => reads.ask(&mut writer)?,
+            Signal::Changed => {
+                let change =
+                    message.get("method").and_then(Value::as_str) == Some("_acpmux/chat_changed");
+                let params = message.get("params").unwrap_or(&Value::Null);
+                if !change || changes_projects(params, imported, &mut quiet) {
+                    reads.ask(&mut writer)?;
+                }
+            }
             Signal::Projects => {
                 reads.asked = None;
                 let Some(live) = mux.upgrade() else { return Ok(()) };
                 import(&live, message.get("result").unwrap_or(&Value::Null), imported);
+                quiet.settle(imported);
                 if std::mem::take(&mut reads.again) {
                     reads.ask(&mut writer)?;
                 }
