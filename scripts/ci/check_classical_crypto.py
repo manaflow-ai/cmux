@@ -40,17 +40,32 @@ EXEMPT = re.compile(
 # One alternation per algorithm family; the count is the number of matches in a file.
 PATTERNS = {
     "ed25519": r"Curve25519\.Signing|ring::signature::ED25519|\bED25519\b|ed25519_dalek|Ed25519(Private|Public)Key"
-               r"|Ed25519KeyPair|[\"']Ed25519[\"']|[\"']EdDSA[\"']|-algorithm\s+ed25519|crypto/ed25519",
+               r"|Ed25519KeyPair|[\"']Ed25519[\"']|[\"']EdDSA[\"']|-algorithm\s+ed25519|crypto/ed25519"
+               r"|generateKeyPair(?:Sync)?\(\s*[\"']ed25519[\"']|ssh-keygen\b[^#\n]*-t\s+ed25519\b",
     "ecdsa": r"P(256|384|521)\.Signing|ECDSA_P(256|384|521)|p(256|384|521)::ecdsa|[\"']ES(256|384|512)[\"']"
              r"|namedCurve:\s*[\"']P-(256|384|521)[\"']|kSecAttrKeyTypeECSECPrimeRandom"
-             r"|SECP(256|384|521)R1|secp(256|384|521)r1|prime256v1|ecdsa\.Sign|elliptic\.P(256|384|521)",
-    "x25519": r"Curve25519\.KeyAgreement|x25519_dalek|[\"']X25519[\"']|X25519PrivateKey"
-              r"|crypto/ecdh|ecdh\.X25519|-algorithm\s+X25519\b",
-    "ecdh": r"P(256|384|521)\.KeyAgreement|p(256|384|521)::ecdh|[\"']ECDH[\"']|ring::agreement|-algorithm\s+EC\b",
+             r"|SECP(256|384|521)R1|secp(256|384|521)r1|prime256v1|ecdsa\.Sign|elliptic\.P(256|384|521)"
+             r"|SecKey(?:Create|Verify)Signature|ecdsaSignatureMessageX962|crypto/ecdsa"
+             r"|generateKeyPair(?:Sync)?\(\s*[\"']ec[\"']|ssh-keygen\b[^#\n]*-t\s+ecdsa\b|openssl\s+ecparam\b",
+    "x25519": r"Curve25519\.KeyAgreement|x25519_dalek|[\"']X25519[\"']|X25519(?:Private|Public)Key"
+              r"|crypto/ecdh|ecdh\.X25519|-algorithm\s+X25519\b|generateKeyPair(?:Sync)?\(\s*[\"']x25519[\"']",
+    "ecdh": r"P(256|384|521)\.KeyAgreement|p(256|384|521)::ecdh|[\"']ECDH[\"']|ring::agreement|-algorithm\s+EC\b"
+            r"|ecdhKeyExchange",
     "noise-hpke": r"\bsnow::|\bhpke::|boringtun|Noise_\w+_25519",
-    "rsa": r"RSASSA-PKCS1|[\"'](RS|PS)(256|384|512)[\"']|rsa::|RsaPrivateKey|-algorithm\s+RSA\b",
+    "rsa": r"RSASSA-PKCS1|RSA-PSS|RSA-OAEP|[\"'](RS|PS)(256|384|512)[\"']|rsa::|RsaPrivateKey|-algorithm\s+RSA\b"
+           r"|ring::signature::RSA_(?:PKCS1|PSS)|rsaSignatureMessage|kSecAttrKeyTypeRSA|crypto/rsa"
+           r"|generateKeyPair(?:Sync)?\(\s*[\"']rsa[\"']|ssh-keygen\b[^#\n]*-t\s+rsa\b|openssl\s+genrsa\b",
 }
 COMPILED = re.compile("|".join(f"(?P<{name.replace('-', '_')}>{p})" for name, p in PATTERNS.items()))
+# Exact literal superset of every branch in PATTERNS: C-level substring check skips non-matching files fast.
+FAST_TOKENS = (
+    "25519", "ED25519", "EdDSA", "P256", "P384", "P521", "ECDSA", "ecdsa", "::ec",
+    "ES256", "ES384", "ES512", "P-256", "P-384", "P-521", "SecKey", "SecAttrKeyType",
+    "SECP", "secp", "prime256v1", "elliptic.P", "KeyAgreement", "ECDH", "ecdh",
+    "ring::agreement", "-algorithm", "snow::", "hpke::", "boringtun", "RSA", "rsa",
+    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "RsaPrivateKey",
+    "generateKeyPair", "ssh-keygen", "openssl",
+)
 
 
 def counts(root: Path = ROOT) -> dict[str, int]:
@@ -65,6 +80,8 @@ def counts(root: Path = ROOT) -> dict[str, int]:
         try:
             text = path.read_text(errors="replace")
         except FileNotFoundError:
+            continue
+        if not any(tok in text for tok in FAST_TOKENS):
             continue
         n = sum(1 for _ in COMPILED.finditer(text))
         if n:

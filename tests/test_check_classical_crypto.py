@@ -42,6 +42,18 @@ class ClassicalCryptoTest(unittest.TestCase):
         found = check.counts(root)
         self.assertEqual(found, {"a.swift": 3, "b.rs": 3, "c.ts": 4, "d.py": 1, "e.go": 1, "f.sh": 2})
 
+    def test_apple_seckey_node_rsa_and_cli_keygen_blind_spots_are_caught(self) -> None:
+        root = repo({
+            "sec.swift": "SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, data, &err)\nlet t = kSecAttrKeyTypeRSA\n",
+            "node.ts": 'crypto.generateKeyPairSync("ed25519", opts)\nawait subtle.sign({ name: "RSA-PSS" }, k, d)\n',
+            "ring_rsa.rs": "let alg = &ring::signature::RSA_PSS_2048_8192_SHA256;\n",
+            "gen.sh": "ssh-keygen -t ed25519 -f out\nopenssl genrsa -out k.pem 2048\nopenssl ecparam -name P-256\n",
+            "go_rsa.go": 'import (\n\t"crypto/rsa"\n\t"crypto/ecdsa"\n)\n',
+            "py_x.py": "from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey\n",
+        })
+        found = check.counts(root)
+        self.assertEqual(found, {"sec.swift": 3, "node.ts": 2, "ring_rsa.rs": 1, "gen.sh": 3, "go_rsa.go": 2, "py_x.py": 1})
+
     def test_invalid_allowlist_entries_are_rejected(self) -> None:
         self.assertTrue(check.validate_allowlist({"a.rs": {"count": 0, "reason": "ok", "deadline": "2027-12-31"}}))
         self.assertTrue(check.validate_allowlist({"a.rs": {"count": 1, "reason": "  ", "deadline": "2027-12-31"}}))
