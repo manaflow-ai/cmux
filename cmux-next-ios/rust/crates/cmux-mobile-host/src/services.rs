@@ -1331,6 +1331,12 @@ async fn acpmux(
                     let Some(text) = message.push(&bytes)? else { continue };
                     let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
                     let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
+                        // RIG-ONLY SCRATCH (verify #74771 run 18): the refused request's method and params' keys.
+                        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                            let method = v.get("method").and_then(Value::as_str).unwrap_or("-").to_owned();
+                            let keys = v.get("params").and_then(Value::as_object).map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default();
+                            tracing::warn!(method = %method, keys = %keys, hidden, "refused request (verify-74771)");
+                        }
                         tracing::warn!("acpmux request refused: its session could not be resolved");
                         let answer = unresolved_reply(&text);
                         let _ = sender.send(Bytes::from(answer)).await;
@@ -1459,26 +1465,70 @@ fn unresolved_reply(text: &str) -> String {
 /// phone's first agent chat never attached, and its first prompt was never sent (#74771's
 /// runs 9 and 11, 2026-12-06). A frame other than text (a ping) is skipped, not an end.
 async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Value) -> Option<Value> {
+    // RIG-ONLY SCRATCH (verify #74771 run 18, never merged): every step of the side query logged.
+    let started = std::time::Instant::now();
     let query = async {
-        let mut socket = connect_dashboard(target).await.ok()?;
+        let mut socket = match connect_dashboard(target).await {
+            Ok(socket) => socket,
+            Err(e) => {
+                tracing::warn!(method, code = e.code, reason = %e.reason, ms = started.elapsed().as_millis() as u64, "side query: connect failed (verify-74771)");
+                return None;
+            }
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-        socket.send(Message::Text(request.to_string().into())).await.ok()?;
+        if let Err(e) = socket.send(Message::Text(request.to_string().into())).await {
+            tracing::warn!(method, error = %e, "side query: send failed (verify-74771)");
+            return None;
+        }
         while let Some(frame) = socket.next().await {
             let text = match frame {
                 Ok(Message::Text(text)) => text,
-                Ok(Message::Close(_)) | Err(_) => break,
+                Ok(Message::Close(close)) => {
+                    tracing::warn!(method, close = ?close, ms = started.elapsed().as_millis() as u64, "side query: closed (verify-74771)");
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!(method, error = %e, ms = started.elapsed().as_millis() as u64, "side query: read error (verify-74771)");
+                    break;
+                }
                 Ok(_) => continue,
             };
-            let Ok(reply) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(reply) = serde_json::from_str::<Value>(&text) else {
+                tracing::warn!(method, text = %text.chars().take(300).collect::<String>(), "side query: text not JSON (verify-74771)");
+                continue;
+            };
             if reply.get("id").and_then(Value::as_str) != Some(&id) {
+                tracing::info!(method, other = %text.chars().take(300).collect::<String>(), "side query: other frame (verify-74771)");
                 continue;
             }
-            return reply.get("result").cloned();
+            let result = reply.get("result").cloned();
+            let keys = result
+                .as_ref()
+                .and_then(Value::as_object)
+                .map(|o| o.keys().take(12).cloned().collect::<Vec<_>>().join(","))
+                .unwrap_or_default();
+            let session =
+                result.as_ref().and_then(|r| r.get("sessionId")).map(|v| v.to_string()).unwrap_or_default();
+            let error = reply
+                .get("error")
+                .map(|e| e.to_string().chars().take(600).collect::<String>())
+                .unwrap_or_default();
+            tracing::info!(method, has_result = result.is_some(), session = %session, keys = %keys, error = %error, ms = started.elapsed().as_millis() as u64, "side query: reply (verify-74771)");
+            return result;
         }
+        tracing::warn!(
+            method,
+            ms = started.elapsed().as_millis() as u64,
+            "side query: socket ended with no reply (verify-74771)"
+        );
         None
     };
-    tokio::time::timeout(std::time::Duration::from_secs(5), query).await.ok().flatten()
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), query).await;
+    if answer.is_err() {
+        tracing::warn!(method, "side query: timed out after 5 s (verify-74771)");
+    }
+    answer.ok().flatten()
 }
 
 async fn canonical_session(target: &AcpmuxTarget, session: &str) -> Option<String> {
