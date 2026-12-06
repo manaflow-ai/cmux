@@ -170,6 +170,17 @@ pub(super) fn pick_idle(rng: &mut Rng, busy: &[bool]) -> Option<usize> {
     busy.iter().enumerate().filter(|(_, b)| !**b).nth(nth).map(|(i, _)| i)
 }
 
+/// Which of `sessions` the state file still lists (`listed`): a chat `clear` ended, or one a new
+/// seed replaced, is no longer driven.
+pub(super) fn still_listed(sessions: &[String], listed: &[String]) -> Vec<bool> {
+    sessions.iter().map(|s| listed.contains(s)).collect()
+}
+
+/// The seats a turn may start on: idle and still listed.
+pub(super) fn closed_or_busy(busy: &[bool], listed: &[bool]) -> Vec<bool> {
+    busy.iter().zip(listed).map(|(b, l)| *b || !*l).collect()
+}
+
 /// How long to wait before the next turn starts for `rate` turns a second, jittered by up to half
 /// either way so starts do not tick.
 pub(super) fn gap_ms(rng: &mut Rng, rate: f64) -> u64 {

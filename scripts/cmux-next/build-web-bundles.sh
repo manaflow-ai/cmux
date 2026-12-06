@@ -136,6 +136,22 @@ if [ -z "$OUT_ROOT" ] && [ -n "$STORE_SYNC" ]; then
   "$STORE_SYNC" --store
 fi
 
+# The Cloud v2 bridge (build-cloud-v2-bridge.sh) is built here too, in-tree only, so every app
+# build path has it before the Xcode phase that bundles it (bundle-acpmux.sh), whose PATH may
+# lack bun. It has its own key, so it is checked on every run, whether or not the web bundles
+# are current or restored. No bun here: the web build below reports that; the phase then says
+# the app has no Cloud.
+BRIDGE_BUILD="$ROOT/scripts/cmux-next/build-cloud-v2-bridge.sh"
+if [ -z "$OUT_ROOT" ] && [ -x "$BRIDGE_BUILD" ] && [ -f "$ROOT/cloud-ts/apps/cmux-bridge/src/main.ts" ]; then
+  if "$BRIDGE_BUILD" --verify >/dev/null 2>&1; then
+    :
+  elif command -v bun >/dev/null 2>&1; then
+    if [ "$MODE" = force ]; then "$BRIDGE_BUILD" --force; else "$BRIDGE_BUILD"; fi
+  else
+    echo "warning: no bun on PATH: the Cloud v2 bridge is not built (scripts/cmux-next/build-cloud-v2-bridge.sh)" >&2
+  fi
+fi
+
 # A tree built elsewhere for this source key (cmux-next.yml's Linux web-bundles job caches
 # `--out-root` builds by `web-bundle-key.py --source`): check it is complete, install it
 # and stamp it, so the build below and every later build path skip. The caller restores

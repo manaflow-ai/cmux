@@ -129,8 +129,7 @@ struct CloudChatsScreen: View {
     /// The existing place to pair a Mac: Settings → Devices (its Macs and Scan QR on your Mac).
     private func openDevices() {
         shell.cloudChats = nil
-        shell.tab = .settings
-        shell.settingsPath = [.devices]
+        shell.navigate([.tab(.settings), .settings([.devices])])
     }
 }
 
@@ -166,7 +165,7 @@ struct CloudChatsConnecting: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"))
+            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"), role: .connecting)
             // The text is "Up to 40 s" for the first 5 s: no redraw until it counts.
             TimelineView(ElapsedTextSchedule(since: since, quietSeconds: 5)) { context in
                 let elapsed = Int(context.date.timeIntervalSince(since))

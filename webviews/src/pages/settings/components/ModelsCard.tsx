@@ -17,6 +17,7 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
@@ -39,7 +40,14 @@ type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
 const skeletonRows = [0, 1, 2];
 
 export function ModelsCard({ focus }: { focus: string | null }) {
-  return <ModelConnectionsCard focus={focus} cloud={false} />;
+  return (
+    <>
+      {/* What the plan already covers comes first: a person with no login of their own needs nothing below. It
+          lives with the models, not under Cloud: the plan's models are not a Cloud-only thing (Austin, 2026-12-05). */}
+      <IncludedModelsSection />
+      <ModelConnectionsCard focus={focus} cloud={false} />
+    </>
+  );
 }
 
 export function CloudModelsCard({ focus, reveal }: { focus: string | null; reveal: boolean }) {

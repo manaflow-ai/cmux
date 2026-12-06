@@ -154,8 +154,50 @@ fn clear_empties_the_log() {
 fn a_burst_to_one_key_is_one_record() {
     let dir = tempfile::tempdir().unwrap();
     let (contents, file, len) = open(dir.path()).unwrap();
-    let mut writer = Writer { dir: dir.path().to_path_buf(), file, len, contents };
+    let mut writer = Writer { dir: dir.path().to_path_buf(), file, len, contents, rewrite: false };
     let before = writer.len;
     writer.write((1..=50).map(|v| put("a", v, b"x")).collect()).unwrap();
     assert_eq!(writer.len - before, put("a", 50, b"x").size());
+}
+
+#[test]
+fn a_failed_append_leaves_no_hole_for_later_records() {
+    // Review finding: an append that failed partway (a full disk) left torn
+    // bytes that every later record landed behind, and the next launch cut
+    // them all off.
+    let dir = tempfile::tempdir().unwrap();
+    let (contents, file, len) = open(dir.path()).unwrap();
+    let mut writer = Writer { dir: dir.path().to_path_buf(), file, len, contents, rewrite: false };
+    writer.write(vec![put("a", 1, b"one")]).unwrap();
+    let path = dir.path().join(LOG);
+    // The failed append's torn bytes, then a handle that refuses the write.
+    OpenOptions::new().append(true).open(&path).unwrap().write_all(&[7; 10]).unwrap();
+    writer.file = File::open(&path).unwrap();
+    assert!(writer.write(vec![put("b", 2, b"two")]).is_err());
+    // The next pass rewrites the log: the failed batch and the new one land.
+    writer.write(vec![put("c", 3, b"three")]).unwrap();
+    writer.write(vec![put("d", 4, b"four")]).unwrap();
+    let read = read(dir.path()).unwrap();
+    for (key, version) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
+        assert_eq!(read.get(key).map(|(v, _)| v), Some(version), "{key}");
+    }
+    let (reopened, _, _) = open(dir.path()).unwrap();
+    assert_eq!(reopened, read);
+}
+
+#[test]
+fn a_record_too_large_to_read_back_is_written_as_a_removal() {
+    // Review finding: the reader takes a body over MAX_BODY for a torn tail
+    // and cut every record after it.
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let disk = writer(dir.path());
+        disk.write(vec![put("big", 1, b"small")]);
+        disk.flush();
+        disk.write(vec![put("big", 2, &vec![0; (MAX_BODY as usize) + 1])]);
+        disk.write(vec![put("after", 3, b"x")]);
+    }
+    let read = read(dir.path()).unwrap();
+    assert_eq!(read.get("big"), None, "never the older value in its place");
+    assert_eq!(read.get("after").map(|(v, _)| v), Some(3));
 }

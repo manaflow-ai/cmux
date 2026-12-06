@@ -72,7 +72,7 @@ async fn full_access_survives_an_agent_that_offers_no_auto() {
     let last = sent(&hub, &s, "session/set_mode").last().cloned().unwrap();
     assert_eq!(last["modeId"], "accept-edits", "Full access runs on Accept edits without Auto");
     // The picker still offers it.
-    let ids: Vec<String> = s.read_meta(|m| super::super::start_mode::offered_ids(m));
+    let ids: Vec<String> = s.read_meta(super::super::start_mode::offered_ids);
     assert!(ids.iter().any(|m| m == "full-access"), "{ids:?}");
 }
 

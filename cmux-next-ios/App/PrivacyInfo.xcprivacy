@@ -14,8 +14,7 @@
 	     conversation: its messages and the photos attached to them
 	     (ChiefCloudBackend, /v1/home/attachments). Messages, terminal bytes,
 	     photos and audio for an agent on the user's own Mac go over the
-	     end-to-end encrypted link and are not collected. Voice notes become
-	     text on the phone. Connectivity records stay in an on-device journal
+	     end-to-end encrypted link and are not collected. Connectivity records stay in an on-device journal
 	     (sent only by Copy Logs). No crash or analytics SDK.
 	     Keep in lockstep with the App Store Connect privacy label. -->
 	<key>NSPrivacyCollectedDataTypes</key>
@@ -104,6 +103,8 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+				<!-- 1C8F.1: the push preferences in the App Group defaults, shared with the notification extensions. -->
+				<string>1C8F.1</string>
 			</array>
 		</dict>
 		<dict>

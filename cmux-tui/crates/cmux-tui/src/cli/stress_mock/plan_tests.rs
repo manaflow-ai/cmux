@@ -94,3 +94,19 @@ fn the_other_workspaces_mix_busy_terminals_and_live_pages_over_the_groups() {
     assert_eq!(groups.len(), 9, "all 8 groups and loose rows: {groups:?}");
     assert!(extras(0, 0, 8).is_empty());
 }
+
+#[test]
+fn a_chat_clear_ended_is_never_picked_again() {
+    let sessions: Vec<String> = ["a", "b", "c"].iter().map(|s| (*s).to_owned()).collect();
+    // `clear` ended b; c is mid-turn.
+    let listed = still_listed(&sessions, &["a".to_owned(), "c".to_owned()]);
+    assert_eq!(listed, vec![true, false, true]);
+    let blocked = closed_or_busy(&[false, false, true], &listed);
+    let mut rng = Rng::new(7);
+    for _ in 0..200 {
+        assert_eq!(pick_idle(&mut rng, &blocked), Some(0));
+    }
+    // After `clear` the state file is gone: nothing is listed, nothing is picked.
+    let none = still_listed(&sessions, &[]);
+    assert_eq!(pick_idle(&mut rng, &closed_or_busy(&[false; 3], &none)), None);
+}
