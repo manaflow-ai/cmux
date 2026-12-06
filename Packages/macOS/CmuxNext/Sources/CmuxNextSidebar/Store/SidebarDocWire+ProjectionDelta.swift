@@ -5,6 +5,8 @@ import Foundation
 extension SidebarDocWire {
     /// `project`: `since` the generation the app holds (absent: none), `live` absent when it is the last request's.
     nonisolated struct DeltaRequest: Encodable {
+        /// Asks for `{gen, delta}` or `{gen, full}`; without it the mirror answers the bare projection.
+        var delta = true
         var since: UInt64?
         var live: [SidebarDocWorkspaceRef]?
         var filter: String?

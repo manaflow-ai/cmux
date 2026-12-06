@@ -150,7 +150,8 @@ uint8_t cmux_pane_edge_split_axis(uint8_t edge);
  *   view(request)        {live, window, filter?, collapsed?} -> [row]
  *                        row = {key, kind, section, parent?, depth, item?, dimmed, ref?, collapsed?}
  *   drag_begin(items)    {items:[id]} -> {row_key:{before,into,after,refusal?}}
- *   project(request)     view's request, plus since? (the generation held; live may then be left out)
+ *   project(request)     view's request -> the projection below, bare; with delta: true, plus since?
+ *                        (the generation held; live may then be left out)
  *                        -> {gen, delta} (what changed since `since`)
  *                        | {gen, full: {sections, machines, items, machine_sections, machine_order,
  *                        unplaced, band_groups, host_groups, archived, group_sorts, pinned_in_group,

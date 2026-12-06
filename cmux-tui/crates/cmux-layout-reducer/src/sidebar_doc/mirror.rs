@@ -27,10 +27,11 @@
 //!   view.
 //! - `project`: a view request's rows on the shown document as the sections
 //!   the app's list draws (`sidebar_doc::project`); its rows become the last
-//!   view's, as `view`'s do. The answer is `{gen, delta}`: what changed since
+//!   view's, as `view`'s do. With `delta: true` the answer is `{gen, delta}`: what changed since
 //!   the projection of generation `since`, the last one this mirror answered
 //!   (`sidebar_doc::project_delta`), or `{gen, full}` when `since` is not that
 //!   generation. `live` may be left out to reuse the last answer's live set.
+//!   Without `delta` it is the bare projection, as before.
 //! - `plan`: the ops of New Subgroup or of a remote group on the shown
 //!   document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}` or
 //!   `{"refusal":"<code>"}`.
@@ -53,6 +54,12 @@ use std::collections::BTreeMap;
 /// `project`'s input: a view request, and the generation the caller holds.
 #[derive(Deserialize)]
 struct ProjectRequest {
+    /// The caller reads `{gen, delta}` or `{gen, full}`. Without it the answer is
+    /// the bare projection, as before RFD 0226 piece 4: the pinned app FFI and the
+    /// Swift that reads it move in separate steps, so the Swift on the base keeps
+    /// working against this library until the Swift that sends it lands.
+    #[serde(default)]
+    delta: bool,
     #[serde(default)]
     since: Option<u64>,
     #[serde(default)]
@@ -372,6 +379,21 @@ impl Mirror {
             Ok(request) => request,
             Err(e) => return error(e),
         };
+        if !request.delta {
+            // The bare projection; it is no delta base.
+            self.projected = None;
+            let Some(live) = request.live else {
+                return error("a project without delta needs live");
+            };
+            let view = ViewRequest {
+                live,
+                window: request.window,
+                filter: request.filter,
+                collapsed: request.collapsed,
+            };
+            self.rows = view::view(&self.shown, &view);
+            return json!(project::project(&self.shown, &self.rows));
+        }
         let base = self.projected.take().filter(|_| request.since == Some(self.generation));
         let live = match (request.live, &base) {
             (Some(live), _) => live,

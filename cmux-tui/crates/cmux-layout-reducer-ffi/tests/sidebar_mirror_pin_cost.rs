@@ -79,6 +79,7 @@ fn pin_cost(workspaces: usize) -> PinCost {
     })
     .expect("request");
     // The window's first draw; not part of the pin.
+    first["delta"] = json!(true);
     let drawn = mirror.project(&serde_json::to_vec(&first).expect("first"));
     let generation = drawn["gen"].as_u64().expect("a delta reply carries its generation");
     let mut shown: Projection = serde_json::from_value(drawn["full"].clone()).expect("full");
@@ -89,8 +90,8 @@ fn pin_cost(workspaces: usize) -> PinCost {
         "ops": [{"op": "pin", "items": [target]}],
     }))
     .expect("intent");
-    let request =
-        serde_json::to_vec(&json!({"since": generation, "collapsed": []})).expect("request");
+    let request = serde_json::to_vec(&json!({"delta": true, "since": generation, "collapsed": []}))
+        .expect("request");
     let started = Instant::now();
     let reply = serde_json::to_vec(&mirror.apply_intent(&intent)).expect("reply");
     let redraw = mirror.project(&request);
@@ -105,7 +106,8 @@ fn pin_cost(workspaces: usize) -> PinCost {
     let delta: Delta = serde_json::from_value(redraw["delta"].clone()).expect("delta");
     assert!(project_delta::apply(&mut shown, &delta));
     let fresh = mirror.project(&full_request);
-    let fresh: Projection = serde_json::from_value(fresh["full"].clone()).expect("fresh");
+    let fresh: Projection =
+        serde_json::from_value(fresh).expect("a request without delta answers the bare projection");
     assert_eq!(project_delta::normalized(&shown), project_delta::normalized(&fresh));
     let full_bytes = intent.len()
         + reply.len()
