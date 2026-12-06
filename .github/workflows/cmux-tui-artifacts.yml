@@ -2140,8 +2140,8 @@ jobs:
   build-linux-retry:
     if: ${{ !cancelled() && needs.linux-retry-plan.outputs.target_set != '' }}
     needs: [tree-preflight, linux-retry-plan]
-    # Bounded at 2x the workflow p95 (29 min over 20 runs): a hung build leg stops here, not at the default 6 h.
-    timeout-minutes: 60
+    # No timeout-minutes here: a job that calls a reusable workflow with uses: cannot set it (invalid workflow).
+    # The called workflow bounds its build job (90 or 120 min).
     concurrency:
       group: cmux-tui-build-linux-retry-${{ github.run_id }}
       cancel-in-progress: false
@@ -3004,25 +3004,10 @@ jobs:
         run: |
           bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
-      # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502):
-      # install-zig-ci.sh uses it only when it matches the pinned SHA-256.
-      - name: Cache the verified Zig tarball
-        if: ${{ (steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cmux-zig-tarballs
-          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
-
-      - name: Cache the verified Zig tarball (restore only off base branches)
-        if: ${{ (steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/cmux-zig-tarballs
-          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
-
-      # The owned fleet keeps Zig installed, so it never saves the actions/cache entry above, and a fresh
-      # Freestyle runner downloaded Zig from third-party mirrors: job 137551791655 spent its whole 480 s
-      # budget there and failed. The bucket's copy (seeded by cmux-next-fast-tier-seed.yml) fills the miss;
+      # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502). It comes from the CI cache
+      # bucket alone: the actions/cache copy this job also saved (113 MB) was never restored. A fresh runner
+      # that downloaded Zig from third-party mirrors spent job 137551791655's whole 480 s budget there and
+      # failed. The bucket's copy (seeded by cmux-next-fast-tier-seed.yml) fills the miss;
       # install-zig-ci.sh still checks it against scripts/ci/zig-tarballs.sha256.
       - name: Restore the Zig tarball from the CI cache bucket
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'

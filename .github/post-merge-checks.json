@@ -104,6 +104,10 @@
       "kind": "publish",
       "why": "request-file probes of live staging and development machines, not checks of the change"
     },
+    "cloud-selftest.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only Cloud self-test, so a dispatch of it does not answer 404; its job skips a push"
+    },
     "cloud-staging-test-sweep.yml": {
       "kind": "publish",
       "why": "deletes the staging test account's leftover machines, not a check of the change"

@@ -1176,6 +1176,13 @@ channel its own SCTP stream:
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
   Output, attach streams, `acpmux` and `file` stay bulk.
+- **Probe.** A side that asks whether the link is alive (the app's
+  heartbeat, `Link::probe`) pings on the main stream. When that pong is
+  500 ms late (a quarter of a shorter timeout) and the link has the lane, it
+  pings on the lane too, and the lane's pong, like any frame from the peer,
+  answers the probe: a ping behind what the main stream's transport already
+  took (an upload through a narrow relay) is not a dead link. No wire
+  change: each side already answers a ping on the stream it arrived on.
 
 ### Media session (`webrtc-media`; added 2026-10-19, backward compatible)
 

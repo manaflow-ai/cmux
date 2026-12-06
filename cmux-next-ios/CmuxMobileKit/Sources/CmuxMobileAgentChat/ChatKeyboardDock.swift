@@ -1555,6 +1555,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             #if DEBUG
             noteMotion("scroll", detail: String(format: "to=%.2f distance=%.1f cut=%d", target.y, distance, abs(distance) > screen * 1.5 ? 1 : 0))
             #endif
+            // A target at the newest row means the newest row, wherever the cut's layout pass puts it.
+            let toBottom = target.y >= bottomOffset.y - 0.5
             if abs(distance) > screen * 1.5 {
                 // The cut lands with no implicit animations, and the transcript stays hidden
                 // for the frame SwiftUI needs to draw the new rows (a tile was drawn over the
@@ -1565,7 +1567,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 scrollView.layoutIfNeeded()
                 CATransaction.commit()
             }
-            UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = target }
+            // The cut's layout pass measures the rows near the target and can move the content's end:
+            // 43066 -> 43052 pt in a 120-turn chat, so the spring ran 15 pt past the newest row and
+            // the list then put it back. The spring lands where the content ends now.
+            let end = max(-pinnedTop, bottomOffset.y)
+            let landing = CGPoint(x: target.x, y: toBottom ? end : min(target.y, end))
+            UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = landing }
         } else {
             scrollView.contentOffset = target
         }

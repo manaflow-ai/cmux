@@ -548,6 +548,7 @@ tests/test_ci_github_egress_direct.sh
 tests/test_ci_guard_check_isolation.py
 tests/test_ci_homebrew_cask_macos_dependency.sh
 tests/test_ci_init_submodule.sh
+tests/test_ci_macos_xcode_selection.py
 tests/test_ci_member_tests_oom_rerun.sh
 tests/test_ci_nightly_prune_python_compat.sh
 tests/test_ci_nightly_xcode_selection.sh
