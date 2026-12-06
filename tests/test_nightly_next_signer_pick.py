@@ -247,7 +247,7 @@ class ReservedHostTests(unittest.TestCase):
     """NIGHTLY_NEXT_SIGNER_EXCLUDE: a reserved host is never picked and never hedges, even with signer runners online."""
 
     def test_host_set_drops_malformed_names(self):
-        self.assertEqual(pick_mod.host_set(" cmux30 , ,Bad Name,ultra1"), frozenset({"spare-mac", "ultra1"}))
+        self.assertEqual(pick_mod.host_set(" spare-mac , ,Bad Name,ultra1"), frozenset({"spare-mac", "ultra1"}))
         self.assertEqual(pick_mod.host_set(None), frozenset())
 
     def test_a_reserved_host_is_never_picked_or_hedged(self):
