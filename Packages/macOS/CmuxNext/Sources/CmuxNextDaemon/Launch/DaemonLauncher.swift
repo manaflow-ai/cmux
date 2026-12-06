@@ -299,9 +299,18 @@ public struct DaemonLauncher: Sendable {
         if let resources = bundle.resourceURL {
             let bundled = resources.appendingPathComponent("bin/cmux-tui")
             searched.append(bundled.path)
+            // A copy Sparkle unpacked to install from is deleted after the install: a daemon started
+            // from it keeps running a stale binary no `cmux app try` can name. The installed app,
+            // relaunched by the updater, starts the daemon from its own bin.
+            if isUpdaterStagingPath(bundled.path) { throw DaemonError.binaryNotFound(searched: searched) }
             if fileManager.isExecutableFile(atPath: bundled.path) { return bundled }
         }
         throw DaemonError.binaryNotFound(searched: searched)
+    }
+
+    /// True when `path` is inside Sparkle's installer staging folder (`org.sparkle-project.Sparkle`).
+    public static func isUpdaterStagingPath(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).pathComponents.contains("org.sparkle-project.Sparkle")
     }
 
     /// True when `binary` is `bundle`'s `Contents/Resources/bin/cmux-tui`.
