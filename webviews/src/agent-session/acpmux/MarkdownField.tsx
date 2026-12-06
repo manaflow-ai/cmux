@@ -1021,7 +1021,10 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const showPlaceholder = (markdown: string) => {
     const doc = view.current?.state.doc;
     const hide =
-      markdown !== "" || (doc !== undefined && (doc.childCount > 1 || (doc.firstChild?.content.size ?? 0) > 0));
+      composing.current ||
+      view.current?.composing === true ||
+      markdown !== "" ||
+      (doc !== undefined && (doc.childCount > 1 || (doc.firstChild?.content.size ?? 0) > 0));
     if (empty.current && empty.current.hidden !== hide) empty.current.hidden = hide;
   };
 
@@ -1371,6 +1374,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 compositionstart: (_view, event) => {
                   compositionActiveAt = event.timeStamp;
                   composing.current = true;
+                  showPlaceholder(known.current);
                   latest.current.onCompositionChange?.(true);
                   return false;
                 },
@@ -1381,6 +1385,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 compositionend: (_view, event) => {
                   compositionEndedAt = event.timeStamp;
                   composing.current = false;
+                  showPlaceholder(known.current);
                   latest.current.onCompositionChange?.(false);
                   tellSlash(_view.state);
                   tellEmoji(_view.state);
