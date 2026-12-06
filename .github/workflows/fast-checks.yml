@@ -565,7 +565,10 @@ jobs:
           ref: ${{ github.sha }}
           path: .fast-checks-cargo-tools
           persist-credentials: false
-          sparse-checkout: scripts/ci/cargo_package_workspace_check.py
+          sparse-checkout: |
+            scripts/ci/cargo_package_workspace_check.py
+            scripts/ci/cargo-mem-clamp.sh
+            scripts/ci/cargo-disk-room.py
           sparse-checkout-cone-mode: false
 
       # FAST_CHECKS_OUT is an empty directory the command may write files to (screenshots,
@@ -642,6 +645,11 @@ jobs:
                       run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
                   write_receipt(result)
                   raise SystemExit(refused)
+          # Free the cargo target dir's disk before a command that builds: a slot's disk is small and an earlier job's
+          # debug target fills it. Prunes incremental state first, the whole target when that is not enough.
+          room = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-disk-room.py')
+          if sys.platform == 'linux' and room.is_file() and 'cargo' in command_text:
+              subprocess.run(['python3', str(room)], check=False)
           started_at = time.time()
           start = time.monotonic()
           def child_env():
@@ -658,6 +666,19 @@ jobs:
                       mem = 0
                   opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
               env['NODE_OPTIONS'] = opts
+              # A CARGO_BUILD_JOBS the command exports beats the pool's memory-sized cargo config; a `cargo` first on
+              # PATH lowers it to what the slot's memory holds (run 47659653256: four rustc in 8 GiB, SIGKILL).
+              clamp = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-mem-clamp.sh')
+              if sys.platform == 'linux' and clamp.is_file():
+                  shim = pathlib.Path(os.environ['RUNNER_TEMP'], 'cargo-mem-clamp-bin')
+                  shim.mkdir(exist_ok=True)
+                  link = shim / 'cargo'
+                  if not link.exists():
+                      link.symlink_to(clamp.resolve())
+                  env['PATH'] = str(shim) + os.pathsep + env.get('PATH', '')
+              # A debug build writes incremental state a cold CI build never reuses; it filled a slot's disk ("No space
+              # left on device", runs 47678376512 and 47680304968, at -j2). A command that sets it keeps its value.
+              env.setdefault('CARGO_INCREMENTAL', '0')
               return env
 
           command = subprocess.Popen(
