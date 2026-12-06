@@ -358,9 +358,8 @@ class Wiring(unittest.TestCase):
         # (tests/test_nightly_one_mini.py), so it never waits longer than decide would.
         self.assertEqual(runs_on, workflow_jobs.single_runs_on(self.JOBS["decide"]))
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
-        # 3 minutes with the one-mini mode off; on, glaeda's capacity wait gets 120 more
-        # (tests/test_nightly_mini_gate_timeouts.py).
-        self.assertEqual(job["timeout-minutes"], "${{ vars.CI_NIGHTLY_MINI != '' && 123 || 3 }}")
+        # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
+        self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
@@ -372,9 +371,10 @@ class Wiring(unittest.TestCase):
         self.assertEqual(step_env["NIGHTLY_SCHEDULE"], "${{ github.event.schedule }}")
 
     def test_the_judged_labels_match_decides_route(self) -> None:
-        self.assertIn("vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || "
-                      f"'{preflight.DEDICATED}'", workflow_jobs.single_runs_on(self.JOBS["decide"]))
-        self.assertIn("vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI_BUILDER", workflow_jobs.single_runs_on(self.JOBS["build-nightly-app"]))
+        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
+        self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
+                      workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
 
 
 if __name__ == "__main__":
