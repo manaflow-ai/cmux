@@ -30,7 +30,7 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
 
     /// The mode in use. With VoiceOver on, an indicator that is not the list's own gives way to
     /// the list's own: VoiceOver reads and adjusts that one.
-    static var current: Self {
+    @MainActor static var current: Self {
         let mode = chosen
         if UIAccessibility.isVoiceOverRunning, mode == .app || mode == .proxy { return .system }
         return mode

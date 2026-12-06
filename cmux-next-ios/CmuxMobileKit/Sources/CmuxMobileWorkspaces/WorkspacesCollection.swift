@@ -227,9 +227,10 @@ final class WorkspacesCollectionView: UICollectionView {
     private(set) var isLayingOut = false
 
     override func layoutSubviews() {
+        // Through `didLayout` too: an offset it sets is still inside this pass.
         isLayingOut = true
+        defer { isLayingOut = false }
         super.layoutSubviews()
-        isLayingOut = false
         didLayout?()
     }
 
@@ -584,7 +585,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
             // The room for the rows of the pages not held (`WorkspacesListLength`): none unless
             // the list is as long as all its rows.
-            let room: (top: CGFloat, bottom: CGFloat) = MainActor.assumeIsolated { self?.length.room(forSection: index) } ?? (0, 0)
+            let room: (top: CGFloat, bottom: CGFloat) = MainActor.assumeIsolated { self?.length.room(forSection: index) } ?? (top: 0, bottom: 0)
             // The gap SwiftUI's plain List drew between sections (`listSectionSpacing(4)`).
             section.contentInsets = NSDirectionalEdgeInsets(top: (index == 0 ? 0 : Self.sectionSpacing) + room.top, leading: 0,
                                                             bottom: room.bottom, trailing: 0)
@@ -2064,7 +2065,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let row = Int(middle / max(1, length.row))
         let page = max(0, actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size)
         let wanted = max(0, page - 1)..<(page + 2)
-        guard wanted != pages else { return }
+        // Pages the list does not hold. (Pages count workspaces, and a collapsed group's draw no
+        // row: when the pages around the screen are held and room still shows, the list's own
+        // asks bring the next page, one a turn. Narrowing to these three then would undo each.)
+        guard wanted.lowerBound < pages.lowerBound || wanted.upperBound > pages.upperBound else { return }
         filling = true
         defer { filling = false }
         showNow(wanted, jump: over.noRows)
@@ -2139,12 +2143,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         guard let view = collectionView, view.window != nil, view.bounds.height > 0 else { return nil }
         var drawn: (y: CGFloat, h: CGFloat, a: CGFloat)?
         if indicatorMode == .app {
-            drawn = knob.drawn.map { ($0.y - view.bounds.minY, $0.length, $0.alpha) }
+            drawn = knob.drawn.map { (y: $0.y - view.bounds.minY, h: $0.length, a: $0.alpha) }
         } else if indicatorMode == .proxy {
-            drawn = proxy.drawn.map { ($0.y, $0.length, $0.alpha) }
+            drawn = proxy.drawn.map { (y: $0.y, h: $0.length, a: $0.alpha) }
         } else {
             for sub in view.subviews where sub.bounds.height > sub.bounds.width && String(describing: type(of: sub)).contains("ScrollIndicator") {
-                drawn = (sub.frame.minY - view.bounds.minY, sub.frame.height, sub.alpha)
+                drawn = (y: sub.frame.minY - view.bounds.minY, h: sub.frame.height, a: sub.alpha)
             }
         }
         guard let drawn else { return nil }
