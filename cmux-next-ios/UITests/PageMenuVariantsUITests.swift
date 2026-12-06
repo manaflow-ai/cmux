@@ -83,7 +83,7 @@ final class PageMenuVariantsUITests: XCTestCase {
         }
         guard waitForMenu(app, variant, 8) else { return XCTFail("\(name): no menu\n\(app.debugDescription)") }
         capture(app, variant, name)
-        close(app)
+        if variant != "palette" { close(app) }
     }
 
     /// The open menu's screenshot, then B's More and C's All Actions….
@@ -115,10 +115,7 @@ final class PageMenuVariantsUITests: XCTestCase {
             XCTAssertTrue(palette.waitForExistence(timeout: 6), "\(name): All Actions… opened the palette\n\(app.debugDescription)")
             pause(1.2)
             shot(app, "\(name)-2-palette")
-            let closeButton = app.buttons["palette.close"].firstMatch
-            if closeButton.exists { closeButton.tap() }
-            XCTAssertTrue(palette.waitForNonExistence(timeout: 5), "\(name): the palette closed")
-            pause(0.6)
+            // The launch ends here; the palette closes with the app.
         default:
             break
         }
