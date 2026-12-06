@@ -949,12 +949,13 @@ app_cache_xcode() {
   echo "$v"
 }
 # app_cache_sha REF: the commit an `up` at REF builds, with no checkout: a full sha as it is, the tip of $branch from
-# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer: that `up` builds as before.
+# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer (git says why on stderr):
+# that `up` builds as before.
 app_cache_sha() {
   local s=""
   if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; return 0; fi
   [[ "$1" == "origin/$branch" ]] || return 0
-  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || s=""
+  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" || s=""
   [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s"
   return 0
 }
@@ -1571,6 +1572,72 @@ os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.execvp(sys.argv[2], sys.argv[2:])' "$@"
 }
 
+# root_security_session: this shell runs in the root Security session, as a Tailscale SSH login does (tailscaled starts
+# /usr/bin/login; reach to cmux25 and cmux28 lands there, while cmux12s and cmux13s answer with macOS sshd). The Security
+# framework then reads the system preference domain: its default keychain is /Library/Keychains/System.keychain, and the
+# user search list a run sets (pair-e2e's RigKeychain, `security ... -d user`) never reaches the run's Mac app. Every
+# Keychain write of that app goes to System.keychain and gets errSecWrPerm (-61): "paired phones not saved:
+# keychainRefused", so the phone is never trusted past hostd's auth channel (cmux28/2, run 20261205T231944Z-13980).
+# IOS_LIVE_TEST_SESSION=gui or here forces the answer.
+root_security_session() {
+  case "${IOS_LIVE_TEST_SESSION:-}" in gui) return 0 ;; here) return 1 ;; esac
+  [[ "$(security default-keychain 2>/dev/null)" == *'"/Library/Keychains/System.keychain"'* ]]
+}
+
+# test_gui_job TDIR SELF: the test run (SELF _test-run TDIR) as a one-shot launchd job in the user's GUI domain, so it
+# runs in the user's Security session (root_security_session) whatever session called it. It answers once the run has
+# written TDIR/pid, as test-start's own fork does. The job gets the caller's environment (its plist, 0600, is deleted
+# once launchd has it); it stays loaded after it ends, until test_reap_jobs boots it out.
+test_gui_job() {
+  python3 -I -c 'import os, plistlib, subprocess, sys, time
+tdir, me = sys.argv[1], sys.argv[2]
+domain = "gui/%d" % os.getuid()
+label = "com.cmux.ios-live.test." + os.path.basename(tdir)
+drop = ("TERM", "TERM_PROGRAM", "SHLVL", "_", "PWD", "OLDPWD", "SECURITYSESSIONID", "LaunchInstanceID", "TMUX")
+env = {k: v for k, v in os.environ.items()
+       if k not in drop and not k.startswith(("SSH_", "XPC_", "__CF"))}
+script = "echo $$ >\"$1/pid\" || exit 1; exec bash \"$2\" _test-run \"$1\" </dev/null >>\"$1/run.log\" 2>&1"
+job = {"Label": label, "ProgramArguments": ["/bin/bash", "-c", script, "ios-live-test", tdir, me],
+       "EnvironmentVariables": env, "WorkingDirectory": os.path.expanduser("~"), "RunAtLoad": True,
+       "ProcessType": "Standard"}
+path = os.path.join(tdir, "launchd.plist")
+with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+    plistlib.dump(job, f)
+with open(os.path.join(tdir, "launchd-label"), "w") as f:
+    f.write(label + "\n")
+r = subprocess.run(["launchctl", "bootstrap", domain, path], capture_output=True, text=True)
+os.unlink(path)  # it held the caller environment; launchd keeps its own copy
+if r.returncode != 0:
+    sys.stderr.write("ios-live: launchctl bootstrap %s failed (%d): %s\n" % (domain, r.returncode, r.stderr.strip()))
+    sys.exit(1)
+end = time.time() + 30
+while time.time() < end:
+    try:
+        if open(os.path.join(tdir, "pid")).read().strip().isdigit():
+            sys.exit(0)
+    except OSError:
+        pass
+    time.sleep(0.2)
+subprocess.run(["launchctl", "bootout", domain + "/" + label], capture_output=True)
+sys.stderr.write("ios-live: the test run did not start in %s in 30 s\n" % domain)
+sys.exit(1)' "$@"
+}
+
+# test_reap_jobs: boots out the launchd jobs of this slot's test runs that have ended (test_gui_job): a one-shot job
+# stays loaded after its run.
+test_reap_jobs() {
+  local f t pid label
+  for f in "$root"/tests/*/launchd-label; do
+    [[ -f "$f" ]] || continue
+    t="${f%/launchd-label}"
+    pid="$(tr -d '[:space:]' <"$t/pid" 2>/dev/null)" || pid=""
+    if [[ ! -f "$t/rc" ]] && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then continue; fi
+    label="$(cat "$f")"
+    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
+    rm -f "$f"
+  done
+}
+
 # disk_cap_tick: the holds, and a trim under the mark (floor + one cold slot), at most one start per 10 min.
 disk_cap_tick() {
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" && "$min_free" != 0 ]] || return 0
@@ -1970,8 +2037,15 @@ except Exception: print(0)' "$root/state.json")" ;;
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
     # The run's end, written now while there is room (test_run_end rewrites it in place on a full disk).
     printf '%-15s\n' died >"$tdir/rc.pending"
-    # Runs older than a day go (their evidence was fetched or is not wanted).
+    # Runs older than a day go (their evidence was fetched or is not wanted), after their launchd jobs.
+    test_reap_jobs
     find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+    # In the root Security session (a Tailscale SSH login, root_security_session) the run starts in the user's GUI
+    # session instead, so pair-e2e's Mac app saves its paired phones in the run's keychain.
+    if root_security_session && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+      echo "ios-live: this login's Security session is the root one (its default keychain is System.keychain): the run starts in gui/$(id -u)" >>"$tdir/run.log"
+      test_gui_job "$tdir" "$self" || die "the test run could not start in $(id -un)'s GUI session"
+    else
     # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it. The run
     # writes its pid (the same through with_lock's execs) to TDIR/pid before this answers, so test-status can tell a
     # run that is gone from one still running.
@@ -1993,6 +2067,7 @@ fd = os.open(tdir + "/run.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.closerange(3, 1024)  # no descriptor of the caller (the reach session pipes) stays open for as long as the run
 os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
+    fi
     echo "$id" ;;
   _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
     # Its compiles take build slots through the shims first on its PATH (build_shims); its FFI uses the host's cache.
@@ -2046,6 +2121,7 @@ json.dump({"wait_s": round((t[1]-t[0]+b)/1000,1), "run_s": round((end-t[1]-b)/10
     # the run ended with no exit code from its step (rc says died, or there is no rc and the run's process is gone;
     # LINE is run.log's last line)
     tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
+    [[ ! -f "$tdir/launchd-label" || ! -f "$tdir/rc" ]] || test_reap_jobs
     # rc is read again after the pid: a run that wrote it and exited between the two reads is done, not died.
     if [[ ! -f "$tdir/rc" ]] && ! test_run_alive "$tdir" && [[ ! -f "$tdir/rc" ]]; then
       echo "died $(test_run_last_line "$tdir")"
