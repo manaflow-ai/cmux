@@ -181,3 +181,107 @@ fn the_archive_digest_is_its_size_and_sha256() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+mod hybrid_envelope {
+    use super::*;
+    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
+    use base64::Engine as _;
+    use ring::rand::SystemRandom;
+    use ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    struct Keys {
+        ed: Ed25519KeyPair,
+        pq: PqdsaKeyPair,
+    }
+
+    fn b64() -> base64::engine::GeneralPurpose {
+        base64::engine::general_purpose::STANDARD
+    }
+
+    impl Keys {
+        fn new() -> Self {
+            let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+            Self {
+                ed: Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap(),
+                pq: PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap(),
+            }
+        }
+
+        fn ed_id(&self) -> String {
+            cmux_signed_envelope::key_id(&self.ed.public_key().as_ref().try_into().unwrap())
+        }
+
+        fn pq_id(&self) -> String {
+            cmux_signed_envelope::hybrid::key_id(self.pq.public_key().as_ref())
+        }
+
+        /// The app's keys file, with the ML-DSA-87 partner when `required` is set.
+        fn file(&self, required: Option<bool>) -> String {
+            let mut entry =
+                json!({"id": self.ed_id(), "ed25519": b64().encode(self.ed.public_key().as_ref())});
+            if let Some(required) = required {
+                entry["ml_dsa_87"] = json!({
+                    "id": self.pq_id(), "key": b64().encode(self.pq.public_key().as_ref()), "required": required,
+                });
+            }
+            json!({"keys": [entry]}).to_string()
+        }
+
+        fn envelope(&self, with_pq: bool) -> String {
+            let payload = SCRIPT_PAYLOAD.as_bytes();
+            let mut signatures = vec![
+                json!({"key_id": self.ed_id(), "sig": b64().encode(self.ed.sign(payload).as_ref())}),
+            ];
+            if with_pq {
+                let mut sig = vec![0; 4627];
+                let n = self.pq.sign(payload, &mut sig).unwrap();
+                signatures.push(json!({"key_id": self.pq_id(), "alg": "ml-dsa-87", "sig": b64().encode(&sig[..n])}));
+            }
+            json!({"schema": 1, "payload": b64().encode(payload), "signatures": signatures})
+                .to_string()
+        }
+    }
+
+    #[test]
+    fn a_hybrid_pointer_opens() {
+        let keys = Keys::new();
+        let answer = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(true), "keys": keys.file(Some(true))}),
+        );
+        assert_eq!(answer.unwrap(), json!({"ok": true}));
+    }
+
+    #[test]
+    fn a_pointer_without_its_required_ml_dsa_signature_is_refused() {
+        let keys = Keys::new();
+        let answer = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(false), "keys": keys.file(Some(true))}),
+        )
+        .unwrap();
+        assert_eq!(answer["refusal"]["kind"], json!("unsigned"), "{answer}");
+    }
+
+    #[test]
+    fn a_classical_keys_file_opens_classical_pointers_as_before() {
+        let keys = Keys::new();
+        let answer = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(false), "keys": keys.file(None)}),
+        );
+        assert_eq!(answer.unwrap(), json!({"ok": true}));
+    }
+
+    #[test]
+    fn an_untrusted_key_is_refused() {
+        let keys = Keys::new();
+        let other = Keys::new();
+        let answer = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(true), "keys": other.file(Some(false))}),
+        )
+        .unwrap();
+        assert_eq!(answer["refusal"]["kind"], json!("unsigned"));
+    }
+}

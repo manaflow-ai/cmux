@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -86,6 +87,20 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
             return key.isValidSignature(bytes, for: payload)
         }
         guard signed else { throw .unsigned }
+        // The hybrid rule (cmux-signed-envelope hybrid.rs): the ML-DSA-87 partner's signature, when
+        // the keys file names one and it is required or the ratchet has armed, must check too.
+        // A library without the op (older than this Swift) cannot check a partner: with none named the
+        // classical result stands (the rule adds nothing), with one named the pointer is refused.
+        if keys.checksPartners {
+            guard let envelopeText = String(data: data, encoding: .utf8), let keysText = String(data: keys.json, encoding: .utf8)
+            else { throw .malformed("not a pointer envelope") }
+            var open: [String: Any] = ["envelope": envelopeText, "keys": keysText]
+            if let ratchet = keys.ratchet { open["ratchet"] = ratchet.path(percentEncoded: false) }
+            let opened = UpdaterRust.call(WebUpdateKeys.openOp, open) as? [String: Any]
+            guard opened?["ok"] as? Bool == true else { throw WebUpdateRefusal(rust: opened?["refusal"]) }
+        } else if keys.namesPartner {
+            throw .unsigned
+        }
         guard let text = String(data: payload, encoding: .utf8) else { throw .malformed("not a pointer payload") }
         let reply = UpdaterRust.call("web_updates.read_pointer", ["payload": text, "channel": channel]) as? [String: Any]
         guard let body = reply?["pointer"], let data = try? JSONSerialization.data(withJSONObject: body),
@@ -128,10 +143,25 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
 /// the same file CI's verify step reads.
 nonisolated public struct WebUpdateKeys: Sendable {
     var keys: [String: Curve25519.Signing.PublicKey]
+    /// The keys file itself: Rust reads its `ml_dsa_87` partners (`web_updates.open_envelope`).
+    var json: Data
+    /// Where the one-way ML-DSA-87 ratchet is kept across launches; nil keeps it in memory.
+    var ratchet: URL?
+    /// Whether a key names an ML-DSA-87 partner (`ml_dsa_87`).
+    var namesPartner: Bool
+    /// Whether the linked library checks the hybrid rule (``openOp``); a test sets it to stand for an older library.
+    var checksPartners = Self.libraryChecksPartners
+
+    static let openOp = "web_updates.open_envelope"
+    static let libraryChecksPartners = UpdaterRust.knows(openOp)
 
     /// The keys in `data`; an entry whose id is not the first 16 hex digits of its key's SHA-256
     /// is dropped.
-    public init(json data: Data) {
+    public init(json data: Data, ratchet: URL? = nil) {
+        self.json = data
+        self.ratchet = ratchet
+        let entries = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["keys"] as? [[String: Any]]
+        self.namesPartner = entries?.contains { entry in entry["ml_dsa_87"].map { !($0 is NSNull) } ?? false } ?? false
         nonisolated struct File: Decodable {
             nonisolated struct Key: Decodable { var id: String; var ed25519: String }
             var keys: [Key]
@@ -154,7 +184,13 @@ nonisolated public struct WebUpdateKeys: Sendable {
     /// The keys this build trusts.
     public static let bundled: WebUpdateKeys = {
         let url = Bundle.module.url(forResource: "web-update-keys", withExtension: "json")
-        return WebUpdateKeys(json: url.flatMap { try? Data(contentsOf: $0) } ?? Data())
+        // Beside the web update store, in this build's own Application Support (BuildStatePaths): a dev
+        // build's ratchet never touches nightly's. Only inside an app bundle: a test host keeps it in memory.
+        let inApp = Bundle.main.bundleURL.pathExtension == "app"
+        let ratchet = !inApp ? nil : BuildStatePaths.current.applicationSupport
+            .appending(path: Bundle.main.bundleIdentifier ?? "cmux-next", directoryHint: .isDirectory)
+            .appending(path: "web-updates/pq-ratchet.json", directoryHint: .notDirectory)
+        return WebUpdateKeys(json: url.flatMap { try? Data(contentsOf: $0) } ?? Data(), ratchet: ratchet)
     }()
 }
 
@@ -187,6 +223,7 @@ nonisolated public enum WebUpdateRefusal: Error, Equatable, Sendable {
         case "integrity": self = .integrity(detail)
         case "malformed": self = .malformed(detail)
         case "staged": self = .staged(detail)
+        case "unsigned": self = .unsigned
         default: self = .malformed("the updater library did not answer")
         }
     }
