@@ -37,7 +37,9 @@ struct Limits {
     small: usize,
 }
 
-/// One daemon socket connection: newline-delimited JSON-RPC both ways.
+/// One daemon socket connection: newline-delimited JSON-RPC both ways. Unix sockets serve through
+/// [`serve_stream_from`] (`unix_serve.rs`); Windows pipes and tests through this.
+#[cfg(any(test, windows))]
 pub(super) async fn serve_stream(
     hub: Arc<Hub>,
     stream: crate::local_stream::Stream,
@@ -410,7 +412,8 @@ fn http_request_line(line: &str) -> bool {
 /// so a client that reads nothing cannot hold it), and `wr` is dropped, which closes the write half. The client then
 /// reads the end of the connection even while request handlers still hold the queue's sender. A
 /// reader that ends without one (the client closed its side) leaves the replies still owed to go
-/// out.
+/// out. Served connections write through [`write_lines_fenced`]; tests drive this.
+#[cfg(test)]
 async fn write_lines<W: AsyncWrite + Unpin>(
     wr: W,
     out_rx: mpsc::Receiver<String>,
