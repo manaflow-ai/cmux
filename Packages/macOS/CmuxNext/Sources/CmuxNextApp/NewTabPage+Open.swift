@@ -181,7 +181,7 @@ extension NewTabPage {
             pane.newTerminalTab(cwd: cwd, typingAhead: key, then: closePage)
         case .terminal:
             guard let command = command(request.text) else { return }
-            pane.newTerminalTab(cwd: cwd, typing: command, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: (machine: pane.daemon.machineID, key: key), then: closePage))
+            pane.newTerminalTab(cwd: cwd, typing: command, running: request.cloudProgram, named: request.cloudTerminal, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: (machine: pane.daemon.machineID, key: key), then: closePage))
         case .browser:
             let url = browserURL(request, services: services)
             let engine = BrowserEngineTag.engine(for: url)
@@ -226,7 +226,7 @@ extension NewTabPage {
                 return true
             case .terminal:
                 guard let command = command(request.text) else { return false }
-                target.newTerminalTab(cwd: cwd, typing: command, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: chat, then: landed))
+                target.newTerminalTab(cwd: cwd, typing: command, running: request.cloudProgram, named: request.cloudTerminal, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: chat, then: landed))
                 return true
             case .browser:
                 let url = browserURL(request, services: services)

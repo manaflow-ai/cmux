@@ -343,6 +343,29 @@ test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named,
     id: "cloud",
     name: "Cloud",
   });
+  // The bridge's argv rides with the machine: the App runs it as the tab's program and types nothing.
+  const meta = cloudV2Meta({
+    "cmux.cloud": {
+      backend: "v2",
+      machineId: "m_1",
+      terminal: "env A='b c' /bridge term --clear --thread th_1",
+      terminalArgv: ["/usr/bin/env", "A=b c", "/bridge", "term", "--thread", "th_1"],
+    },
+  });
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: meta }, "machine-9")).toEqual({
+    kind: "terminal",
+    text: "clear; exec env A='b c' /bridge term --clear --thread th_1",
+    run: true,
+    machine: {
+      id: "m_1",
+      name: "machine-9",
+      argv: ["/usr/bin/env", "A=b c", "/bridge", "term", "--thread", "th_1"],
+    },
+  });
+  // An argv that is not a list of strings is dropped: the typed command still opens the terminal.
+  expect(
+    cloudV2Meta({ "cmux.cloud": { backend: "v2", terminal: "t", terminalArgv: ["/bridge", 1] } })?.terminalArgv,
+  ).toBeUndefined();
   // No shell to open yet, or not a v2 chat: nothing.
   expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
   expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();

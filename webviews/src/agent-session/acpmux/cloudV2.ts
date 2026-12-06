@@ -208,6 +208,9 @@ export type CloudV2Meta = {
   size?: CloudV2Size;
   /// The command that opens the machine's shell in a terminal (`cmux-cloud-v2 term --session ID`).
   terminal?: string;
+  /// The same terminal as a program and its arguments: an App that knows it runs it as the tab's own program, so
+  /// nothing is typed into a shell (no launch line on the screen or as the tab's name).
+  terminalArgv?: string[];
   /// The Cloud browser's route: the proxy on this computer that reaches the machine's localhost
   /// (cloud-ts/apps/cmux-bridge/src/browser.ts), once the thread has a machine.
   browser?: CloudV2Browser;
@@ -341,6 +344,9 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
     const value = from[key];
     if (typeof value === "string" && value) out[key] = value;
   }
+  const argv = from.terminalArgv;
+  if (Array.isArray(argv) && argv.length > 0 && argv.length <= 64 && argv.every((arg) => typeof arg === "string"))
+    out.terminalArgv = argv as string[];
   const browser = browserRoute(from.browser);
   if (browser) out.browser = browser;
   const size = machineSize(from.size);
@@ -632,9 +638,11 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 
 /// A v2 chat's machine shell, as `tab.open`'s params: a terminal on the chat's right that runs the bridge's command
 /// (`cloudV2Terminal`) and names its machine, so the tab wears the cloud as a Cloud machine's terminal does
-/// (AgentPaneOpenTab `cloudTerminal`). The local shell clears its login lines and becomes the command (`exec`): the
-/// screen shows only the machine's prompt, and leaving the machine's shell ends the tab. Undefined for any other chat
-/// and for a v2 chat whose machine has no shell to open yet.
+/// (AgentPaneOpenTab `cloudTerminal`). With the bridge's `terminalArgv` the App starts the tab on that program: no
+/// shell of this computer runs first, so no launch line shows, the tab is named after the machine, and it ends with
+/// the machine's shell. `text` is the same for an App that knows no `argv` (it types it: the local shell clears its
+/// login lines and becomes the command). Undefined for any other chat and for a v2 chat whose machine has no shell
+/// to open yet.
 export function cloudV2TerminalOpen(
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
@@ -643,16 +651,17 @@ export function cloudV2TerminalOpen(
       kind: "terminal";
       text: string;
       run: true;
-      machine: { id: string; name: string };
+      machine: { id: string; name: string; argv?: string[] };
     }
   | undefined {
   const command = cloudV2Terminal(summary);
   if (!command) return undefined;
+  const argv = summary?.cloudV2?.terminalArgv;
   return {
     kind: "terminal",
     text: `clear; exec ${command}`,
     run: true,
-    machine: { id: summary?.cloudV2?.machineId || "cloud", name: machineName },
+    machine: { id: summary?.cloudV2?.machineId || "cloud", name: machineName, ...(argv?.length ? { argv } : {}) },
   };
 }
 

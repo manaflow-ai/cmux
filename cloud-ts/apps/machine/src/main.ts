@@ -534,7 +534,8 @@ async function handle(m: ToMachine) {
     case "term.resize":
       return terms.get(m.termId)?.proc.terminal?.resize(m.cols, m.rows);
     case "term.close":
-      return terms.get(m.termId)?.proc.kill();
+      // The hangup a closed terminal sends: an interactive shell ignores SIGTERM, and stayed on the machine for good.
+      return terms.get(m.termId)?.proc.kill("SIGHUP");
     case "ext": {
       const e = exts.get(m.ns);
       if (!e) return m.id ? api.reply(m, { error: `no machine extension ${m.ns}` }) : undefined;

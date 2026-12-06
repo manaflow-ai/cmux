@@ -47,4 +47,14 @@ public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
         let name = (machine["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
         return name ?? "Cloud"
     }
+
+    /// The program a terminal open names for its machine (`machine: {id, argv: [program, argument...]}`): an absolute
+    /// path and its arguments, at most 64 of at most 4096 bytes each. Nil for anything else, and for an open that
+    /// names no machine; the open then types its `text`.
+    public static func terminalProgram(params: [String: Any]?) -> [String]? {
+        guard terminalName(params: params) != nil, let machine = params?["machine"] as? [String: Any],
+              let argv = machine["argv"] as? [String], (1...64).contains(argv.count), argv[0].hasPrefix("/"),
+              argv.allSatisfy({ $0.utf8.count <= 4096 && !$0.unicodeScalars.contains("\u{0}") }) else { return nil }
+        return argv
+    }
 }
