@@ -148,6 +148,7 @@ final class WorkspacesScrollKnob: NSObject {
         list.addSubview(view)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = Self.hold
+        press.delegate = self
         view.addGestureRecognizer(press)
         self.press = press
         refreshMode()
@@ -287,6 +288,11 @@ final class WorkspacesScrollKnob: NSObject {
             stay()
             // A coast ends under the finger, as it does anywhere on the list.
             list.setContentOffset(list.contentOffset, animated: false)
+            // The list's own drag runs beside the hold (`shouldRecognizeSimultaneouslyWith`); it
+            // ends here, begun (a finger that caught the coast) or not, so the indicator alone
+            // follows this finger.
+            list.panGestureRecognizer.isEnabled = false
+            list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
             UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
@@ -360,6 +366,17 @@ final class WorkspacesScrollKnob: NSObject {
         let y = min(max(geometry.scrolled(at: place) + lowest, lowest), highest)
         // A plain offset: no scroll animation, and no end callbacks of one.
         if abs(y - list.contentOffset.y) > 0.25 { list.contentOffset.y = y }
+    }
+}
+
+extension WorkspacesScrollKnob: UIGestureRecognizerDelegate {
+    /// A finger that lands on the indicator while the list coasts catches the list, and the list's
+    /// drag begins at once; alone it would keep the hold from ever taking the indicator (the finger
+    /// then scrolled the list, or the row under it opened its menu). The hold runs beside it, and
+    /// ends it when it takes the indicator (`pressed`).
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        other === list?.panGestureRecognizer
     }
 }
 #endif
