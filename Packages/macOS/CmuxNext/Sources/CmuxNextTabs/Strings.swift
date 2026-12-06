@@ -48,6 +48,7 @@ enum Strings {
     static var hoverNotResponding: String { String(localized: "tabs.hoverCard.notResponding", defaultValue: "Not responding", bundle: .localizedModule) }
     static var hoverAnswering: String { String(localized: "tabs.hoverCard.answering", defaultValue: "Answering", bundle: .localizedModule) }
     static var hoverPlaying: String { String(localized: "tabs.hoverCard.playing", defaultValue: "Playing", bundle: .localizedModule) }
+    // retry-prompt-ok: a hung page's Reload ends its renderer and loses the page's state; waiting may be right, so the person chooses.
     static var hoverReload: String { String(localized: "tabs.hoverCard.reload", defaultValue: "Reload", bundle: .localizedModule) }
     static var hoverSleep: String { String(localized: "tabs.hoverCard.sleep", defaultValue: "Sleep", bundle: .localizedModule) }
     static var hoverHibernated: String { String(localized: "tabs.hoverCard.hibernated", defaultValue: "Hibernated", bundle: .localizedModule) }
