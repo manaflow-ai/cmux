@@ -197,6 +197,15 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     },
   });
   await sent;
+  // What the start could not do and went on without (an environment's secrets the vault would not grant, say): the
+  // chat's own start steps say it, and a caller that reads only this answer is told too.
+  if (a.wait === true && typeof out.thread_id === "string") {
+    const notes = startNotes(out.thread_id, await c.client.events(out.thread_id).catch(() => []));
+    if (notes.length) {
+      out.notes = notes;
+      for (const n of notes) c.log(`note: ${n.title}: ${n.detail}`);
+    }
+  }
   // Which names went with the start, never a value.
   if (login) out.model_login = Object.keys(login.env);
   if (folder && folderPath) {
@@ -214,6 +223,19 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     };
   }
   return out;
+}
+
+/**
+ * The start's own steps that failed while the chat went on, in their words: the control plane writes them as tool
+ * rows named after the thread (`env-<thread>`, `repo-<thread>`), which no agent's tool call is.
+ */
+export function startNotes(threadId: string, events: readonly { ev: { t: string; id?: string; title?: string; status?: string; detail?: string } }[]): { title: string; detail: string }[] {
+  const last = new Map<string, { title: string; detail: string } | null>();
+  for (const { ev } of events) {
+    if (ev.t !== "tool" || typeof ev.id !== "string" || !ev.id.endsWith(threadId)) continue;
+    last.set(ev.id, ev.status === "failed" && ev.detail ? { title: ev.title ?? "", detail: ev.detail } : null);
+  }
+  return [...last.values()].filter((n) => n !== null);
 }
 
 async function doctor(c: CloudContext, a: Json): Promise<Json> {
@@ -439,7 +461,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     tool: "cloud_machine_delete",
     cli: [["machines", "delete"], ["delete-machine"]],
     summary: "Delete a machine and everything on it.",
-    props: { machine },
+    props: { machine, yes: b("Accepted and not needed: the command asks nothing.", { flags: ["y", "force"] }) },
     required: ["machine"],
     positional: ["machine"],
     kind: "destroy",
