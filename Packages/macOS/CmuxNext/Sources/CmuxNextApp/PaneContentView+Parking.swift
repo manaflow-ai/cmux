@@ -159,8 +159,9 @@ extension PaneContentView {
         prunePark(live: { live.contains(ObjectIdentifier($0)) }, keeps: keepsClosedPage) // only a closed tab's page is kept
     }
 
-    /// Takes every parked view out of the pane (the pane goes away).
-    func dropParked() {
-        prunePark { _ in false }
+    /// Takes every parked view out of the pane (the pane goes away). When `keepsClosed` is true,
+    /// untouched New Tab pages stay in the window's spare parking so the pool can recycle them.
+    func dropParked(keepsClosed: Bool = false) {
+        prunePark(live: { _ in false }, keeps: keepsClosed ? keepsClosedPage : nil)
     }
 }

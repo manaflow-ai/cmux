@@ -77,13 +77,17 @@ export type TranscriptShellDeps = {
   promptCount: MinimapProps["promptCount"];
   loadThrough: MinimapProps["loadThrough"];
   loadPromptIndex: MinimapProps["loadPromptIndex"];
-  loadTurnPreview: MinimapProps["loadTurnPreview"];
+  /// Optional like the prop it forwards: a list that cannot read a reply (the anchored list) omits it.
+  loadTurnPreview?: MinimapProps["loadTurnPreview"];
   sessionId: string | undefined;
   room: number;
   railBox: { height: number; foot: number; live: number };
   paneWidth: number;
   width: number;
   minimapPlaced: MinimapProps["placed"];
+  /// The list's own mover for the rail's jumps, when the list writes its scroll offset itself (the
+  /// anchored list). Not given: the rail moves the scroller, as on the shipped list.
+  mover?: MinimapProps["mover"];
   endReserve: number;
   find: ChatFind | undefined;
   countReveal: React.ContextType<typeof FindReveal> | undefined;
@@ -158,6 +162,7 @@ export function drawTranscriptShell({
   paneWidth,
   width,
   minimapPlaced,
+  mover,
   endReserve,
   find,
   countReveal,
@@ -255,6 +260,7 @@ export function drawTranscriptShell({
                 width={paneWidth}
                 columnWidth={width}
                 placed={minimapPlaced}
+                mover={mover}
                 topInset={topInset}
               />
             )}

@@ -1,4 +1,6 @@
 import CmuxConversationCore
+import struct CmuxMobileModel.MacOfflineCopy
+import enum CmuxMobileModel.MacOfflineReason
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -252,6 +254,21 @@ public enum HomeListNote: Equatable, Sendable {
         if homeMacID != nil { return .connecting }
         return macsMayExist ? .loading : .none
     }
+
+    /// How long "Connecting to …" or "Loading conversations…" spins before Home says the list
+    /// couldn't load, with Retry (I37, Aziz 2026-12-03: "After 10 s turn it into the
+    /// Couldn't-load empty state with Retry"). Retry waits this long again.
+    public static let stallAfter: Duration = .seconds(10)
+
+    /// The note spins while a list is on its way.
+    public var spins: Bool { self == .connecting || self == .loading }
+
+    /// What Home shows once this note has spun for ``stallAfter``: the Couldn't-load empty state
+    /// (``HomeConnectionStatus/Kind/failed``'s words), with Retry. nil for a note that doesn't spin.
+    public func stalled(macName: String?) -> HomeConnectionStatus.Empty? {
+        guard spins else { return nil }
+        return HomeConnectionStatus.make(linkDown: false, macOnline: true, failed: true, retrying: false, macName: macName)?.empty
+    }
 }
 
 /// What Home says while its Mac's list is not live (CMUX-489), in the Workspaces tab's words
@@ -277,6 +294,18 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         public let message: String
         /// Offers Retry (not for an offline Mac: there is nothing to dial, as on Workspaces).
         public let canRetry: Bool
+
+        init(symbol: String, title: String, message: String, canRetry: Bool) {
+            self.symbol = symbol
+            self.title = title
+            self.message = message
+            self.canRetry = canRetry
+        }
+
+        /// An offline Mac: the copy and symbol Workspaces shows (the reason's, when the Mac gave one), and no Retry.
+        init(offline copy: MacOfflineCopy) {
+            self.init(symbol: copy.symbol, title: copy.title, message: copy.message, canRetry: false)
+        }
     }
 
     public let kind: Kind
@@ -289,9 +318,10 @@ public struct HomeConnectionStatus: Equatable, Sendable {
 
     /// Home's status, or nil while the list is live. `linkDown`: the Home Mac's link is neither
     /// connected nor connecting. `macOnline`: the account's presence for the Mac (nil: unknown).
-    /// `failed`: the last read failed. `retrying`: a retry runs.
+    /// `failed`: the last read failed. `retrying`: a retry runs. `macOfflineReason`: why the Mac
+    /// said it went offline (``MacOfflineReason``), for the offline Mac's words.
     public static func make(linkDown: Bool, macOnline: Bool?, failed: Bool, retrying: Bool,
-                            macName: String?) -> HomeConnectionStatus? {
+                            macName: String?, macOfflineReason: MacOfflineReason? = nil) -> HomeConnectionStatus? {
         // The Mac's name, or "your Mac" ("Your Mac" where it starts a sentence).
         let mac = macName ?? String(localized: "your Mac")
         let macAtStart = macName ?? String(localized: "Your Mac")
@@ -314,14 +344,14 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         }
         let empty: Empty? = switch kind {
         case .macOffline:
-            Empty(symbol: "moon.zzz", title: String(localized: "\(macAtStart) is offline"),
-                  message: String(localized: "Open cmux on it to see its conversations."), canRetry: false)
+            // Workspaces' words for the same Mac (``MacOfflineCopy``).
+            Empty(offline: MacOfflineCopy(macName: macAtStart, shows: .conversations, reason: macOfflineReason))
         case .unreachable:
             Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Can't connect to \(mac)"),
                   message: String(localized: "\(macAtStart) is online, but this iPhone can't reach it."), canRetry: true)
         case .failed:
             Empty(symbol: "desktopcomputer.trianglebadge.exclamationmark", title: String(localized: "Couldn't load conversations"),
-                  message: String(localized: "Can't reach \(macAtStart) right now. It reconnects on its own."), canRetry: true)
+                  message: String(localized: "Can't reach \(mac) right now. It reconnects on its own."), canRetry: true)
         case .connecting:
             nil
         }
@@ -331,6 +361,43 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     /// The connecting line when no rows show and no empty state applies.
     public static func connectingTitle(macName: String?) -> String {
         String(localized: "Connecting to \(macName ?? String(localized: "your Mac"))…")
+    }
+}
+
+/// The connection toast over Home's kept rows (``ConversationsHome``), in the states Workspaces'
+/// toast uses: nil shows none. With no rows kept, the empty state says it instead.
+///
+/// A pull to refresh shows its own wheel while its retry runs, so that retry adds no toast (Aziz,
+/// 2026-12-04, a pull on his iPhone: "pull tk refresh causes a duplicate reconnection spinner. when
+/// pull to refresh is specifcially used we must let it be the mechanism for indicsting connectinv
+/// rather then showing a new toast."). The toast keeps what it said before the pull: nothing over a
+/// live list, Offline over a dropped link, until the read answers. Every other retry (Retry on the
+/// toast, arriving at Home while it is not live) still says it reconnects.
+public enum HomeToast: Equatable, Sendable {
+    case reconnecting
+    case macOffline
+    case unreachable
+    case refreshFailed
+    /// The kept rows show while the Mac's list is on its way (``HomeListNote/updating``), and have
+    /// for ``QuietStatusGate/threshold``: "Updating…", in this same toast (Aziz, 2026-12-05: "the
+    /// updating chip below is redundant ui", the capsule that floated over the tab bar). It has
+    /// nothing to tap, so a quick read shows nothing; a connection toast wins over it (one toast at
+    /// a time: "Reconnecting…" says more than "Updating…"), and a pull's wheel replaces it.
+    case updating
+
+    /// `updating`: the kept rows' update has run for ``QuietStatusGate/threshold`` (Home's gate).
+    public static func make(status: HomeConnectionStatus?, keptRowsShow: Bool, pulling: Bool, updating: Bool = false) -> HomeToast? {
+        guard keptRowsShow else { return nil }
+        guard let status else { return updating && !pulling ? .updating : nil }
+        if status.isRetrying, !pulling { return .reconnecting }
+        switch status.kind {
+        case .macOffline: return .macOffline
+        case .unreachable: return .unreachable
+        case .failed: return .refreshFailed
+        // Only a retry over a live list reads `connecting` (``HomeConnectionStatus/make``): a pull's
+        // wheel is all it shows; a retry the link's return started still says it reconnects.
+        case .connecting: return pulling ? nil : .reconnecting
+        }
     }
 }
 
@@ -455,12 +522,27 @@ public final class MacHomeFeed {
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }
 
+    /// The `updating-home` demo: `count` rows kept from an earlier read show while the Mac's list
+    /// is on its way (``isShowingKeptRows``), until ``answerKeptRowsForDemo()``.
+    public func seedKeptRowsForDemo(count: Int, macID: String) {
+        seedStressRows(count: count, macID: macID)
+        isShowingKeptRows = true
+    }
+
+    /// The Mac's list answered: the rows on screen are its own now.
+    public func answerKeptRowsForDemo() { isShowingKeptRows = false }
+
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
-    public func seedNewMessageRows(macID: String, macChief: String? = nil) {
+    /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
+    public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
         let chiefRow = macChief ?? "conv-mac-chief"
         let stamp = ISO8601DateFormatter()
-        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = [
+        let more = (0..<moreChiefs).map { index in
+            (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
+             minutes: Double(120 + index * 37), preview: "Standing by.")
+        }
+        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = more + [
             (chiefRow, "chief", "Chief", "agent_mux", 4, "The nightly is green. Two flaky tests were retried."),
             ("conv-builder", "chief", "Builder", "agent_builder", 52, "I opened the release branch and bumped the version."),
             ("conv-reviewer", "chief", "Reviewer", "agent_reviewer", 60 * 26, "Three PRs are waiting for your review."),

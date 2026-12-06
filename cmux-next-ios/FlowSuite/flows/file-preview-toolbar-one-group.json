@@ -1,0 +1,17 @@
+{
+  "id": "file-preview-toolbar-one-group",
+  "title": "A file preview's top right is one toolbar group: Preview, Source and More share one glass background, with no segmented control drawing a second glass capsule inside it; the shown mode is the selected item, for Preview and Source, at rest and scrolled under the bar, light and dark",
+  "source": [
+    "regression:file-preview-toolbar-one-group"
+  ],
+  "kit": [],
+  "ui": [
+    "FilePreviewToolbarUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactPreview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/FilePreview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+FilePreview.swift",
+    "cmux-next-ios/UITests/FilePreviewToolbarUITests.swift"
+  ]
+}

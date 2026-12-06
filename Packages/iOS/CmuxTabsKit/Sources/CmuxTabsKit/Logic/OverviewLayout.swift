@@ -15,9 +15,6 @@ struct OverviewLayout: Equatable, Sendable {
     /// The first `pinned` items are pinned: Safari shows them as capsules
     /// (177 x 30, two per row, 16 pt apart) above the grid.
     var pinned: Int = 0
-    /// The grid's New and Done sit in its top row (`TabsKitTheme.Metrics.controlsEdge`): no
-    /// bottom bar, so the cards scroll down to the home indicator.
-    var controlsAtTop = false
 
     static let pinnedHeight: CGFloat = 30
 
@@ -63,20 +60,7 @@ struct OverviewLayout: Equatable, Sendable {
         let bottom = size.height - max(safeBottom, 20) - 4
         return CGRect(x: 0, y: bottom - Self.control, width: size.width, height: Self.control)
     }
-    /// The grid's top row with the controls there (`controlsAtTop`): the 48 pt row 4 pt under the safe
-    /// area, as the host's Back and title.
-    var topRowY: CGFloat { safeTop + 4 }
-    /// The trailing group (New, Done) in the top row: two 48 pt circles 8 pt apart, 20 pt from the edge.
-    var topTrailingRect: CGRect {
-        let w = 2 * Self.control + 8
-        return CGRect(x: size.width - 20 - w, y: topRowY, width: w, height: Self.control)
-    }
-    /// What the zooming page must not cover: the bottom bar, or the top row's trailing group.
-    var controlsRect: CGRect { controlsAtTop ? topTrailingRect : barRect }
-    var bottomPadding: CGFloat { size.height - bottomLimit + 12 }
-    /// The lowest screen y a card's title row may reach and still count as fully shown: the
-    /// bottom bar's top, or the bottom safe area with no bottom bar.
-    var bottomLimit: CGFloat { controlsAtTop ? size.height - max(safeBottom, 20) : barRect.minY }
+    var bottomPadding: CGFloat { size.height - barRect.minY + 12 }
     var rows: Int { (count - pinned + 1) / 2 }
     var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap + bottomPadding }
     var maxOffset: CGFloat { max(0, contentHeight - size.height) }
@@ -140,12 +124,49 @@ struct OverviewLayout: Equatable, Sendable {
                       width: rect.width * k, height: rect.height * k)
     }
 
+    // MARK: The bars' edges
+
+    /// The top band the grid scrolls under: the status bar and the top row (Back, the title,
+    /// More), down to where the first row starts. The grid's scroll view takes it as a bar
+    /// (`safeAreaBar`), so the system's scroll edge effect softens the cards under it, as
+    /// Safari's overview does; nothing is drawn there and nothing is cut at its edge.
+    var topEdgeBand: CGFloat { pinnedTop }
+    /// The bottom band: the bar ((+), the count, Done) from 12 pt above it to the screen's
+    /// bottom, where the last row stops.
+    var bottomEdgeBand: CGFloat { bottomPadding }
+
+    /// Points over which the live page (the active card on the grid, drawn above the grid)
+    /// fades into a band, as the scroll edge softens the cards drawn in the grid.
+    static let edgeFade: CGFloat = 20
+
+    /// How much of the live page shows at screen `y` with the grid `shown` (0 page, 1 grid):
+    /// all of it on the page; on the grid it fades out over `edgeFade` points into the top band
+    /// (gone under the top row) and into the bottom bar (gone under its controls), so a card
+    /// scrolled under a bar goes soft like its neighbours instead of being cut at a line.
+    func pageAlpha(atY y: CGFloat, shown: Double) -> CGFloat {
+        let s = CGFloat(min(1, max(0, shown)))
+        let topEnd = topEdgeBand, topStart = topEnd - Self.edgeFade
+        let bottomStart = size.height - bottomEdgeBand, bottomEnd = bottomStart + Self.edgeFade
+        let top = y >= topEnd ? 1 : y <= topStart ? 0 : (y - topStart) / Self.edgeFade
+        let bottom = y <= bottomStart ? 1 : y >= bottomEnd ? 0 : (bottomEnd - y) / Self.edgeFade
+        return 1 - s * (1 - min(top, bottom))
+    }
+
+    /// `pageAlpha` as gradient stops down the screen (locations 0...1), for a mask.
+    func pageFadeStops(shown: Double) -> [(location: CGFloat, alpha: CGFloat)] {
+        guard size.height > 0 else { return [(0, 1), (1, 1)] }
+        let topEnd = topEdgeBand, bottomStart = size.height - bottomEdgeBand
+        let ys = [0, topEnd - Self.edgeFade, topEnd, bottomStart, bottomStart + Self.edgeFade, size.height]
+            .map { min(size.height, max(0, $0)) }
+        return ys.map { (location: $0 / size.height, alpha: pageAlpha(atY: $0, shown: shown)) }
+    }
+
     /// Whether the card and its title row are fully on screen between the
     /// top controls and the bottom bar.
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {
         let r = screenFrame(index, offset: offset)
         // Below the top controls: 4 pt under the safe area, one bar control tall.
-        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= bottomLimit
+        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= barRect.minY
     }
 
     /// Scroll offset before zooming a page into card `index` (page -> grid,

@@ -1,4 +1,5 @@
 public import CmuxNextCloud
+public import CmuxNextDaemon
 import CmuxNextCompat
 import Foundation
 
@@ -90,6 +91,19 @@ public struct CloudFrontedChatAvailability {
         if !signedIn && !restoring { return .signedOut }
         if listLoaded && !listed { return .machineDeleted }
         return .connecting(machine: machineName)
+    }
+
+    /// Whether a fronted Cloud chat's page may be made now: its machine's link is up and its live tab list loaded and lists
+    /// the chat. Before that, the tab's record on that machine is only the last copy this Mac kept (a paused machine keeps it
+    /// for hours), with no session: a page made from it was a blank New Tab composer (folder picker, This Mac, plain Mode)
+    /// under the chat's title, and as the tab's page it hid the paused machine's Resume notice for good.
+    public static func pageReady(connected: Bool, liveTabListLoaded: Bool, chatListed: Bool) -> Bool {
+        connected && liveTabListLoaded && chatListed
+    }
+
+    /// ``pageReady(connected:liveTabListLoaded:chatListed:)`` of Cloud tab `tab` in its machine's `store`.
+    public static func pageReady(connected: Bool, store: DaemonStore, tab: String) -> Bool {
+        pageReady(connected: connected, liveTabListLoaded: store.liveTabListRevision != nil, chatListed: store.liveTreeLists(tab: tab) == true)
     }
 
     /// Builds the notice view for `state`. `sight`: the machine's ended link connects again on its own while a notice of it is

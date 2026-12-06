@@ -176,8 +176,23 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// Rows from a Mac's last-known list (not the Mac's live answer): dimmed,
     /// and their agent state is not shown (it may be stale).
     public var stale: Set<String>
-    /// Scope is All and every Mac is offline.
-    public var allAsleep: Bool
+    /// Where the page says every Mac is offline (scope All, every Mac offline, no search), or nil
+    /// when it doesn't. The inbox alone decides it, so the page says it once: the list's note over
+    /// the rows it kept, or the page's empty state when it kept none. Both drew with nothing kept
+    /// (Aziz, TestFlight, 2026-12-04: "the banner is duplicated twice").
+    public var asleepNote: AsleepNote?
+    /// The one Mac in scope while ``asleepNote`` shows and it is the only one: the page says its
+    /// own reason for being offline (``MacOfflineCopy``). Nil with several Macs, each fold then
+    /// saying its own.
+    public var onlyOfflineMac: MacDevice?
+
+    /// Where ``asleepNote`` shows.
+    public enum AsleepNote: Hashable, Sendable {
+        /// The list's first item, over the offline Macs' kept rows (their folds, open).
+        case overRows
+        /// Nothing kept: the page's empty state, in its middle.
+        case emptyPage
+    }
     /// Every listed row by id (rows, pinned, needs-you and folded): the row
     /// menu finds its workspace without scanning the list.
     var rowsByID: [String: Workspace]
@@ -246,7 +261,6 @@ public struct WorkspaceInbox: Hashable, Sendable {
         moveRuns = runs
         let online = scoped.filter(\.isOnline)
         let asleep = scope == .all && !scoped.isEmpty && online.isEmpty
-        allAsleep = asleep
         let searching = !query.isEmpty
         let folds = scoped.compactMap { mac -> Fold? in
             if !mac.isOnline {
@@ -264,6 +278,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
             }
         }
         self.folds = folds
+        let nothingShown = needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && folds.isEmpty
+        asleepNote = (!asleep || searching) ? nil : (nothingShown ? .emptyPage : .overRows)
+        onlyOfflineMac = asleepNote != nil && scoped.count == 1 ? scoped.first : nil
         isUpdating = online.contains { mac in
             switch context.listState(mac.id) {
             case .loading, .cached(updating: true): return true
@@ -296,6 +313,21 @@ public struct WorkspaceInbox: Hashable, Sendable {
         switch context.listState(macID) {
         case .live, .cached: return true
         case .loading, .failed, .notConnected: return context.pending.contains(ws.id)
+        }
+    }
+
+    /// Whether a row before and after a change sorts alike (`isNewer`, `newestFirst`), its position
+    /// aside: a row in its Mac's sidebar order sorts by its place there and not by its time, so a
+    /// busy agent's new activity time (every title spinner tick) keeps it where it is.
+    /// Its group too: the Mac's order shows a row in its group's run, under that group's header.
+    static func sortsAlike(_ a: Workspace, _ b: Workspace) -> Bool {
+        guard a.group == b.group else { return false }
+        switch (a.sidebarIndex, b.sidebarIndex) {
+        case let (x?, y?): return x == y && a.macID == b.macID
+        case (nil, nil):
+            return a.hasActivityTime == b.hasActivityTime && (!a.hasActivityTime || a.lastActivityAt == b.lastActivityAt)
+                && a.focusOrder == b.focusOrder
+        default: return false
         }
     }
 
@@ -378,7 +410,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// `old` (the store's in-place change), on the same Mac. O(changed rows) apart from moving a
     /// row inside its list: a busy Mac changes a few rows a frame, and a whole build ran for each.
     /// False (and `self` part-changed: patch a copy) when a change needs a whole build: a row of
-    /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order.
+    /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order, a
+    /// change of a row's workspace group (its fold, name or color too).
     /// `order`: each workspace's first position in the list, by id, as `init` reads it.
     /// What an update did beyond changing rows in place.
     struct PatchResult: Equatable {
@@ -403,7 +436,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
             // Not in scope: in no list before or after.
             guard scope.macID == nil || scope.macID == ws.macID, let mac = byID[ws.macID] else { continue }
             guard mac.isOnline else { return nil }
-            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group?.id != ws.group?.id { return nil }
+            // Any change of the row's group (another group, or its fold, name or color) builds whole:
+            // the group's header and the rows it shows read the section's group, not the rows', and
+            // a fold hides or shows rows. Swapping only the member rows left a tapped header on its
+            // old fold, so Collapse / Expand Workspace Group did nothing (2026-12-03).
+            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group != ws.group { return nil }
             let oldStatus = statuses[id]
             let matches = Self.matches(ws, macName: mac.name, query)
             var newStatus: WorkspaceStatus?
@@ -424,9 +461,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 let samePlace: Bool
                 switch to {
                 case .pinned: samePlace = was.pinIndex == ws.pinIndex
-                case .needsYou, .recent:
-                    samePlace = was.sidebarIndex == ws.sidebarIndex && was.hasActivityTime == ws.hasActivityTime
-                        && was.lastActivityAt == ws.lastActivityAt && was.focusOrder == ws.focusOrder
+                case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws)
                 }
                 if samePlace {
                     replace(ws, in: to)
@@ -434,8 +469,10 @@ public struct WorkspaceInbox: Hashable, Sendable {
                     continue
                 }
             }
-            // It leaves its list, joins another, or moves within one.
-            if isMacOrder, from == .recent || to == .recent { return nil }
+            // It leaves its list, joins another, or moves within one. A move in the Mac's own order
+            // (a row it places) builds whole; a row the Mac does not place sorts by its time after
+            // those, and moves like a row of a newest-first list (the sections are made again below).
+            if isMacOrder, from == .recent || to == .recent, ws.sidebarIndex != nil { return nil }
             if to == .recent, ws.sidebarIndex != nil { return nil }
             if let from { remove(id, from: from) }
             if let to {
@@ -449,6 +486,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
         }
         if !isMacOrder {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
+        } else if moved {
+            recentSections = RecentSection.runs(recent)
         }
         var result = PatchResult(moved: moved, membership: membership)
         if moved {

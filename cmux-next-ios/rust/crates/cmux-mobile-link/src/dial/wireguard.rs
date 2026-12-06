@@ -399,10 +399,71 @@ fn host_endpoints(port: u16, options: &DialOptions) -> Vec<SocketAddr> {
     if options.include_loopback {
         endpoints.push(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
     }
-    for ip in host_ips(primary_local_ip(), &interface_ips(), options) {
+    let ips = host_ips(primary_local_ip(), &interface_ips(), options);
+    let networks = cmux_transport::local_networks();
+    let prefix_of =
+        |ip: IpAddr| networks.iter().find(|network| network.address == ip).map(|network| network.prefix);
+    for ip in one_per_subnet(ips, prefix_of, kernel_source_toward) {
         endpoints.push(SocketAddr::new(ip, port));
     }
     endpoints
+}
+
+/// The address this machine's kernel sends from toward `target` (a route lookup:
+/// a connected UDP socket sends nothing).
+fn kernel_source_toward(target: IpAddr) -> Option<IpAddr> {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    probe.connect(SocketAddr::new(target, 9)).ok()?;
+    probe.local_addr().ok().map(|addr| addr.ip()).filter(|ip| !ip.is_unspecified())
+}
+
+/// One host address per subnet. The tunnel's one wildcard socket answers from
+/// the address the kernel routes a subnet through, whichever of this machine's
+/// addresses the peer sent to: a Mac on its office Wi-Fi and wired into the same
+/// /22 (I29: .225 on Wi-Fi, .222 wired) offered both, and a phone that probed the
+/// Wi-Fi address got its answers from the wired one, a reply from an address it
+/// never sent to (asymmetric, which some access points drop). Of the addresses
+/// on one subnet only the one the kernel sends from toward that subnet
+/// (`source_toward`, asked for another address in it) is kept, so the phone sends
+/// to the address the answers come from; the order is kept. `prefix_of` gives an
+/// address's prefix length on its interface. An address with no known subnet, or
+/// a subnet whose source the kernel will not say, keeps all.
+fn one_per_subnet(
+    ips: Vec<IpAddr>,
+    prefix_of: impl Fn(IpAddr) -> Option<u8>,
+    source_toward: impl Fn(IpAddr) -> Option<IpAddr>,
+) -> Vec<IpAddr> {
+    let subnet = |ip: &IpAddr| -> Option<(u32, u8)> {
+        let IpAddr::V4(v4) = ip else { return None };
+        let prefix = prefix_of(*ip)?.min(32);
+        if prefix >= 31 {
+            return None;
+        }
+        let mask = u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
+        Some((u32::from(*v4) & mask, prefix))
+    };
+    let mut keep = vec![true; ips.len()];
+    for (index, ip) in ips.iter().enumerate() {
+        let Some(own) = subnet(ip) else { continue };
+        let siblings: Vec<usize> = (0..ips.len()).filter(|other| subnet(&ips[*other]) == Some(own)).collect();
+        if siblings.len() < 2 || siblings[0] != index {
+            continue;
+        }
+        // Another address in the subnet, none of ours: the route lookup's target.
+        let (base, prefix) = own;
+        let size = 1u32.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
+        let target = (1..size.saturating_sub(1))
+            .map(|offset| IpAddr::V4(Ipv4Addr::from(base.wrapping_add(offset))))
+            .find(|candidate| !ips.contains(candidate));
+        let Some(source) = target.and_then(&source_toward) else { continue };
+        if !siblings.iter().any(|sibling| ips[*sibling] == source) {
+            continue;
+        }
+        for sibling in siblings {
+            keep[sibling] = ips[sibling] == source;
+        }
+    }
+    ips.into_iter().zip(keep).filter_map(|(ip, keep)| keep.then_some(ip)).collect()
 }
 
 /// The IPv4 addresses of the STUN servers in `options`.
@@ -642,6 +703,42 @@ fn path_of(route: Option<Route>, labels: &Labels, own: Option<TurnTransport>) ->
     }
 }
 
+/// The candidate types of a route, as the person's link report names them: this side's TURN
+/// allocation is a local relay candidate, a peer's relayed address a remote one, and a plain UDP
+/// peer address is its host, tailnet or reflexive address by where it is. This side's own end of
+/// plain UDP is its host address on a LAN or a tailnet and its NAT mapping across the internet.
+/// cmux's HTTPS relay is no ICE candidate: both ends unnamed.
+fn candidates_of(route: Option<Route>, labels: &Labels) -> crate::link_report::CandidatePair {
+    use crate::link_report::{CandidateKind, CandidatePair, kind_of_peer_addr};
+    match route {
+        Some(Route { carrier: Carrier::Udp, addr }) if labels.peer_relayed.contains(&addr) => {
+            CandidatePair { local: Some(kind_of_peer_addr_local(addr)), remote: Some(CandidateKind::Relay) }
+        }
+        Some(Route { carrier: Carrier::Udp, addr }) => {
+            let remote = kind_of_peer_addr(addr.ip());
+            CandidatePair { local: Some(remote), remote: Some(remote) }
+        }
+        Some(Route { carrier: Carrier::Turn, addr }) => CandidatePair {
+            local: Some(CandidateKind::Relay),
+            remote: Some(if labels.peer_relayed.contains(&addr) {
+                CandidateKind::Relay
+            } else {
+                kind_of_peer_addr(addr.ip())
+            }),
+        },
+        Some(Route { carrier: Carrier::Relay, .. }) | None => CandidatePair::default(),
+    }
+}
+
+/// This side's end of plain UDP to a peer's relayed address: its NAT mapping (the TURN server is
+/// on the internet), or its host address when the TURN server is on this network.
+fn kind_of_peer_addr_local(relayed: SocketAddr) -> crate::link_report::CandidateKind {
+    match crate::link_report::kind_of_peer_addr(relayed.ip()) {
+        crate::link_report::CandidateKind::Host => crate::link_report::CandidateKind::Host,
+        _ => crate::link_report::CandidateKind::ServerReflexive,
+    }
+}
+
 /// How long after a roam (this side's or the peer's) every datagram also
 /// goes to the peer's plain UDP candidates, so a new NAT mapping opens on
 /// both sides while the route settles.
@@ -789,6 +886,8 @@ struct HybridUnderlay {
     path: watch::Sender<LinkPath>,
     /// The direct path's peer address, beside `path` ([`super::peer_scope`]).
     peer: watch::Sender<Option<IpAddr>>,
+    /// The route's candidate types, beside `path` ([`crate::link_report`]).
+    route_kinds: watch::Sender<crate::link_report::CandidatePair>,
     control: mpsc::UnboundedReceiver<Control>,
     /// STUN transactions of the current socket still unanswered, and where
     /// the reflexive addresses go.
@@ -905,6 +1004,7 @@ impl HybridUnderlay {
             last_relayed_arrival: None,
             path: spec.path,
             peer: watch::channel(None).0,
+            route_kinds: watch::channel(crate::link_report::CandidatePair::default()).0,
             control: spec.control,
             stun: Vec::new(),
             reflexive: None,
@@ -1619,6 +1719,8 @@ impl HybridUnderlay {
         );
         let peer = self.direct.filter(|_| path == LinkPath::Direct).map(|route| route.addr.ip());
         self.peer.send_if_modified(|current| std::mem::replace(current, peer) != peer);
+        let kinds = candidates_of(self.direct, &self.labels);
+        self.route_kinds.send_if_modified(|current| std::mem::replace(current, kinds) != kinds);
     }
 
     fn demote(&mut self, why: &str) {
@@ -2094,6 +2196,7 @@ struct Tunnel {
     session: Arc<Session>,
     path: watch::Receiver<LinkPath>,
     peer: super::PeerAddr,
+    route: crate::link_report::RouteWatch,
 }
 
 /// What a side knows when it starts its tunnel.
@@ -2199,6 +2302,7 @@ fn start_tunnel(
         ultra: ultra_for_dial(options.ultra),
     };
     let peer = underlay.peer.subscribe();
+    let route = underlay.route_kinds.subscribe();
     let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
@@ -2222,7 +2326,7 @@ fn start_tunnel(
         path_rx.clone(),
         if spec.dialer { roam::SILENT_TUNNEL_DIALER } else { roam::SILENT_TUNNEL_ANSWER },
     );
-    Ok(Tunnel { session, path: path_rx, peer })
+    Ok(Tunnel { session, path: path_rx, peer, route })
 }
 
 /// The running tunnel, unless `bye` already dropped it.
@@ -2450,6 +2554,7 @@ impl Dialer for WireGuardDialer {
                 stream: Box::new(stream),
                 path: tunnel.path,
                 peer: tunnel.peer,
+                route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
                 media,
@@ -2620,6 +2725,7 @@ impl Dialer for WireGuardDialer {
                 stream: Box::new(stream),
                 path: tunnel.path,
                 peer: tunnel.peer,
+                route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
                 webrtc_media,
@@ -2867,6 +2973,54 @@ mod tests {
         // (no default route) still offers the others.
         let no_cgnat = DialOptions { exclude_cgnat: true, ..DialOptions::default() };
         assert_eq!(host_ips(None, &interfaces, &no_cgnat), vec![ip("10.88.184.154"), ip("172.20.21.166")]);
+    }
+
+    /// I29: a Mac on the office Wi-Fi and wired into the same /22 offers only
+    /// the address its kernel answers that subnet from, so the phone never
+    /// probes an address whose answers come from the other one.
+    #[test]
+    fn a_dual_homed_mac_offers_one_address_per_subnet_the_one_it_answers_from() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        // Wired en10 .222/22, Wi-Fi en0 .225/22, a tailnet utun /32, another LAN /24.
+        let networks = [("172.20.20.222", 22u8), ("172.20.20.225", 22), ("100.70.1.2", 32), ("10.0.0.4", 24)];
+        let networks =
+            |target: IpAddr| networks.iter().find(|(address, _)| ip(address) == target).map(|(_, p)| *p);
+        let ips = vec![ip("172.20.20.222"), ip("172.20.20.225"), ip("100.70.1.2"), ip("10.0.0.4")];
+        // The kernel routes the /22 through the wired interface.
+        let wired = |target: IpAddr| match target {
+            IpAddr::V4(v4) if v4.octets()[..2] == [172, 20] => Some(ip("172.20.20.222")),
+            _ => None,
+        };
+        assert_eq!(
+            one_per_subnet(ips.clone(), networks, wired),
+            vec![ip("172.20.20.222"), ip("100.70.1.2"), ip("10.0.0.4")],
+        );
+        // Through the Wi-Fi: that one, in its place.
+        let wifi = |_: IpAddr| Some(ip("172.20.20.225"));
+        assert_eq!(
+            one_per_subnet(ips.clone(), networks, wifi),
+            vec![ip("172.20.20.225"), ip("100.70.1.2"), ip("10.0.0.4")],
+        );
+        // The kernel will not say, or names an address not on the subnet: all stay.
+        assert_eq!(one_per_subnet(ips.clone(), networks, |_| None), ips);
+        assert_eq!(one_per_subnet(ips.clone(), networks, |_| Some(ip("10.0.0.4"))), ips);
+        // The lookup aims at another address in the subnet, never one of ours.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let _ = one_per_subnet(ips.clone(), networks, |target| {
+            asked.borrow_mut().push(target);
+            None
+        });
+        let asked = asked.into_inner();
+        assert_eq!(asked.len(), 1);
+        assert!(!ips.contains(&asked[0]) && asked[0].to_string().starts_with("172.20."));
+    }
+
+    /// The one wildcard socket answers a peer from the address the kernel picks
+    /// toward it, which is what `kernel_source_toward` reports.
+    #[test]
+    fn the_kernel_source_toward_loopback_is_loopback() {
+        let loopback: IpAddr = Ipv4Addr::LOCALHOST.into();
+        assert_eq!(kernel_source_toward(loopback), Some(loopback));
     }
 
     /// The answering Mac's first handshake initiation goes out when its tunnel
