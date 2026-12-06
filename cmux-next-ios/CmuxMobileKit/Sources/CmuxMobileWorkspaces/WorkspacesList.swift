@@ -1478,6 +1478,16 @@ struct WorkspaceRowModel: Equatable {
     var compact = false
     /// Open beside the list (``WorkspacesList/selectedWorkspaceID``).
     var isSelected = false
+
+    /// Whether a row drawn from `other` shows what one drawn from this would: every value equal
+    /// but the workspace's place in its Mac's order (`Workspace.sidebarIndex`), which no row draws
+    /// (whether Move Up and Move Down apply are values of their own here).
+    func looksLike(_ other: WorkspaceRowModel) -> Bool {
+        if workspace.sidebarIndex == other.workspace.sidebarIndex { return self == other }
+        var placed = other
+        placed.workspace.sidebarIndex = workspace.sidebarIndex
+        return self == placed
+    }
 }
 
 /// One Workspaces row and what it carries: the tap, the press fill, the
@@ -1495,15 +1505,19 @@ struct WorkspaceListRow: View, Equatable {
         #endif
         let ws = model.workspace
         let host = host
+        // The workspace as the list has it when an action runs. The row is not drawn again when
+        // only the workspace's place in its Mac's order changed (`looksLike`), so the value it
+        // was drawn from can be behind in that; Move Up and Down read the place.
+        let current = { host.inbox.workspace(ws.id) ?? ws }
         Button {
-            host.openWorkspace(ws, status: model.status)
+            host.openWorkspace(current(), status: model.status)
         } label: {
             WorkspaceRow(workspace: ws, status: model.status, macName: model.macName, offlineMacName: model.offlineMacName,
                          compact: model.compact)
         }
         // Not the List's cell highlight: it stuck on as a gray pill while a
         // swipe was under way. A press fill that ends when the touch moves.
-        .buttonStyle(RowPressStyle(isSelected: model.isSelected) { host.rowPressBegan(ws, status: model.status) })
+        .buttonStyle(RowPressStyle(isSelected: model.isSelected) { host.rowPressBegan(current(), status: model.status) })
         .accessibilityAddTraits(model.isSelected ? .isSelected : [])
         // Last-known rows (live mode), dimmed until the Mac answers on this link.
         .opacity(model.isStale ? 0.55 : 1)
@@ -1524,17 +1538,23 @@ struct WorkspaceListRow: View, Equatable {
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
-                    Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(ws, !ws.isPinned) }
+                    Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(current(), !ws.isPinned) }
                     if model.canMoveUp {
-                        Button("Move Workspace Up") { host.creator.move(ws, by: -1, among: host.inbox.macOrder(of: ws)) }
+                        Button("Move Workspace Up") {
+                            let ws = current()
+                            host.creator.move(ws, by: -1, among: host.inbox.macOrder(of: ws))
+                        }
                     }
                     if model.canMoveDown {
-                        Button("Move Workspace Down") { host.creator.move(ws, by: 1, among: host.inbox.macOrder(of: ws)) }
+                        Button("Move Workspace Down") {
+                            let ws = current()
+                            host.creator.move(ws, by: 1, among: host.inbox.macOrder(of: ws))
+                        }
                     }
                 }
-                Button("Rename") { host.startRename(ws) }
-                if model.canDuplicate { Button(WorkspaceCreator.duplicateTitle) { host.creator.duplicate(ws) } }
-                Button("Close") { host.confirmClose(ws) }
+                Button("Rename") { host.startRename(current()) }
+                if model.canDuplicate { Button(WorkspaceCreator.duplicateTitle) { host.creator.duplicate(current()) } }
+                Button("Close") { host.confirmClose(current()) }
             }
         }
         .accessibilityIdentifier("workspace.row.\(ws.id)")
