@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","workspaces-scoped-connecting"]
+    static let focus: Set<String>? = nil
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -168,10 +168,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                     },
                 ])
             }, hold: 0),
-            Scene(id: "banner-pairing", args: Self.list, faults: "live=on,pair=pending", reach: { [unowned self] _ in
-                for n in [1, 2, 3, 4] { C.pause(n == 1 ? 1.5 : 4); self.extraShot("banner-pairing", "probe-\(n)") }
-                return nil
-            }, expect: "Approve this iPhone", timeout: 25),
+            Scene(id: "banner-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 25),
             Scene(id: "banner-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 25),
             Scene(id: "banner-pairing-denied", args: Self.list, faults: "live=on,pair=denied", expect: "did not allow", timeout: 25),
             Scene(id: "banner-pairing-failed", args: Self.list, faults: "live=on,pair=timeout", expect: "Pairing failed", timeout: 25),
