@@ -71,14 +71,14 @@ pub(super) async fn serve_stream_from(
     let (in_tx, in_rx) = mpsc::channel::<String>(INBOUND_LINES);
     let (out_tx, out_rx) = mpsc::channel::<String>(4096);
     // A restored connection's replies to the replay never reach the client (`conn_capture.rs`).
-    let out_tx = match restored.as_ref().and_then(|state| super::conn_capture::replay(state)) {
+    let out_tx = match restored.as_ref().and_then(super::conn_capture::replay) {
         Some(replay) => {
             for line in replay.lines {
-                // As the reader would have seen it: the replay's `initialize` makes the
-                // connection no longer plain, so the next take-over captures it again rather
-                // than handing it bare with a request in flight (`conn_handover.rs`).
+                // The replay's `initialize` makes the connection no longer plain, so the next
+                // take-over captures it again rather than handing it bare with a request in
+                // flight (`conn_handover.rs`).
                 if let Some(movable) = &movable {
-                    movable.saw(Some(&line));
+                    movable.replayed(&line);
                 }
                 let _ = in_tx.try_send(line);
             }

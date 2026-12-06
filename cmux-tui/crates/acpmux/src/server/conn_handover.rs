@@ -154,6 +154,15 @@ fn plain_request(line: &str) -> bool {
 
 impl Movable {
     /// The reader read `line` (None: one it does not give the server as a request).
+    /// A line the restore replays (`conn_capture::replay`): one that is not a plain request
+    /// makes the connection no longer plain. A plain one is not counted: its reply is the
+    /// replay's, which never reaches the client, so [`Self::settled`] would wait for it.
+    pub(crate) fn replayed(&self, line: &str) {
+        if !plain_request(line) {
+            self.plain.store(false, Ordering::SeqCst);
+        }
+    }
+
     pub(crate) fn saw(&self, line: Option<&str>) {
         if !self.plain.load(Ordering::Relaxed) {
             return;
