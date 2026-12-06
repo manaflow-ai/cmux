@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47596499632",
+  "recorded_at": "2026-12-06T02:22:06Z",
+  "reason": "cmux-tui e6fd170466a7 changes the image's cmux-tui (pinned cb5ea5b50f11)",
+  "dry_run": false,
+  "cmux_tui": "e6fd170466a7b5721e860a65dcee3298c627d31e",
+  "fixes": [
+    {
+      "sha": "d4ec9510ba6a567fc357b541edd76942e6e70209",
+      "mergedAt": "2026-12-05T16:30:06-08:00",
+      "subject": "acpmux: Codex chats as threads of one shared app-server, unloaded when idle (#74745)"
+    },
+    {
+      "sha": "8e7100959d012be6d8491d91bcd39df7e3946212",
+      "mergedAt": "2026-12-06T00:21:17Z",
+      "subject": "test(acpmux): handoff-gap baseline for an initialized client (RFD 0082 path 3) (#75093)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-06T02:22:06Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
