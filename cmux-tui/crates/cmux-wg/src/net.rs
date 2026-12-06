@@ -1014,8 +1014,8 @@ impl Driver {
         // Both are taken every pass, so neither carries over.
         let roamed = self.underlay.take_path_change();
         if std::mem::take(&mut self.resumed) | roamed {
-            self.stack.path_changed();
-            self.pacer.path_changed();
+            self.stack.path_changed(roamed);
+            self.pacer.path_changed(roamed);
         }
         let path_rtt = self.path_rtt();
         self.stack.set_path_rtt(path_rtt);
