@@ -391,6 +391,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         // A sideways swipe on the page moves to the tab beside it (`ContentPaging`).
         .background { ContentPagingInstaller(handlers: contentPagingHandlers) }
+        // The rect the dock copies the tab on screen from (`QuickSlidePreviewStore.captureActive`).
+        .background { QuickSlideScreenAnchor(store: quickPreviews) }
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
@@ -1255,7 +1257,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
-        quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
+        quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout,
+                           capturable: { source.capturesLivePage(for: $0) }) { tab in
             // The page at its full size, as the swipe's neighbours draw it; the still scales it into
             // the card (`TabsKitStill`), so nothing in it is laid out at the card's size.
             AnyView(source.card(for: tab)
