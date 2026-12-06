@@ -134,13 +134,31 @@ import SwiftUI
         #expect(returned == nil)
         #expect(source.pendingTabTitle == option.title)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        // A second + while one is pending does nothing.
+        // A second + while one is pending opens nothing and says so (full verify D8).
         #expect(await source.createTab(option) == nil)
+        #expect(source.toastText == "Still opening New Agent Chat. Try again once it's open.")
         for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(source.pendingTabTitle == nil)
         #expect(source.openedTab == nil)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        // No toast (Aziz, I37: no raw "cwd is refused…" line, no card, alert or toast).
+        // No toast (Aziz, I37: no raw "cwd is refused…" line, no card, alert or toast), and the "Still
+        // opening" one is gone with the request it was about: the tab will not open.
+        #expect(source.toastText == nil)
+    }
+
+    /// The "Still opening" toast lasts as long as what it says: once the pending tab opens, it is gone
+    /// with the request, not left over the new tab for the rest of its lifetime.
+    @Test func aPendingTabThatOpensTakesItsStillOpeningToastWithIt() async {
+        let (_, source) = make(backend: MockWorkspaceCreationBackend(latency: .milliseconds(50)))
+        // The waiting path (Horizontal Tabs or `tabs.newTabNow` off), as above.
+        source.newTabNowOn = { false }
+        let option = source.newTabOptions.first { $0.id == "terminal" }!
+        #expect(await source.createTab(option) == nil)
+        #expect(await source.createTab(option) == nil)
+        #expect(source.toastText == "Still opening New Terminal. Try again once it's open.")
+        for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(source.pendingTabTitle == nil)
+        #expect(source.openedTab != nil)
         #expect(source.toastText == nil)
     }
 
@@ -167,7 +185,10 @@ import SwiftUI
         #expect(source.tabs.count == count)
         let catalog = try? await source.agentCatalog()
         #expect(catalog?.defaultChoice?.id == "claude")
-        #expect(catalog?.harness("codex")?.unavailableReason == AgentCatalog.refusedReason)
+        // T45: Codex starts from the phone too, with every mode it reports.
+        #expect(catalog?.harness("codex")?.canStart == true)
+        #expect(catalog?.harness("codex")?.modes.map(\.id).contains("agent-full-access") == true)
+        #expect(catalog?.harness("claude")?.modes.map(\.id).contains("bypassPermissions") == true)
         // Start Chat with another model: one chat, its harness and model in the request.
         let start = AgentChatStart(harness: "claude", model: "sonnet")
         #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))
@@ -841,7 +862,9 @@ import SwiftUI
         #expect(tabs["t-zsh"]?.kind == .terminal)
         #expect(tabs["t-zsh"]?.statusBarStyle == .lightContent)
         #expect(tabs["t-docs"]?.kind == .web)
-        #expect(tabs["t-docs"]?.features == .web)
+        // A web page's controls, and its ‹ › in the horizontal tabs' bottom row (`BrowserBottomRow`) instead of
+        // the Thumb Dock (#73937).
+        #expect(tabs["t-docs"]?.features == [.web, .accessoryHistory])
         if case .url(let display, _, _)? = tabs["t-docs"]?.address {
             #expect(display == "developer.apple.com")
         } else {
