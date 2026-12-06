@@ -152,7 +152,7 @@ pub(super) fn hand_listener(mux: &Mux) -> bool {
             true
         }
         Err(error) => {
-            tracing::warn!(%error, target = %target.display(), "takeover: listener not handed");
+            eprintln!("cmux-tui: takeover: listener not handed to {}: {error}", target.display());
             false
         }
     }
@@ -226,7 +226,7 @@ pub(super) fn spawn_side_loop(
         loop {
             match descriptor::receive(&side, TAG_LEN) {
                 Ok((tag, Some(fd))) if tag == CONNECTION_TAG => {
-                    if let Ok(stream) = transport::Listener::stream_from_fd(fd)
+                    if let Ok(stream) = transport::stream_from_fd(fd)
                         && let Some((session, stream)) = slot.route(stream)
                     {
                         session.serve(stream);
@@ -248,6 +248,7 @@ pub(super) fn spawn_side_loop(
 /// caller binds the socket itself once that owner is gone.
 pub(super) fn receive_listener(
     path: &Path,
+    is_derived: bool,
     from: &TakeOver,
 ) -> anyhow::Result<Option<(transport::Listener, UnixStream)>> {
     let dir = path.parent().ok_or_else(|| anyhow::anyhow!("socket path has no directory"))?;
@@ -258,7 +259,7 @@ pub(super) fn receive_listener(
     crate::platform::restrict_file(&side_path)?;
     side_listener.set_nonblocking(true)?;
 
-    let mut control = super::connect_session_socket(path)?;
+    let mut control = super::connect_session_socket(path, is_derived)?;
     control.set_read_timeout(Some(Duration::from_secs(30)))?;
     let request = serde_json::json!({
         "id": 1,

@@ -569,7 +569,7 @@ pub fn take_over_session_socket(
         Some(path) => path,
         None => try_default_socket_path(session)?,
     };
-    match super::takeover::receive_listener(&socket, from) {
+    match super::takeover::receive_listener(&socket, path.is_none(), from) {
         Ok(Some((listener, side))) => {
             return Ok(BoundSocket {
                 listener,
@@ -580,7 +580,7 @@ pub fn take_over_session_socket(
         }
         Ok(None) => {}
         Err(error) => {
-            tracing::warn!(error = %format!("{error:#}"), "takeover: binding the socket instead");
+            eprintln!("cmux-tui: takeover failed, binding the socket instead: {error:#}");
         }
     }
     super::takeover::wait_gone(from.pid, super::takeover::RELEASE_WITHIN);
