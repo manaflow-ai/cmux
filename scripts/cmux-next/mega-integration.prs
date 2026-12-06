@@ -22,6 +22,9 @@
 # 73293  # left out: CI pin only, conflicts with base: CI Claude Code workflow pins 2.1.335
 
 # --- daemons and agents
+75100  # host budget: warn before launchd's Mach port table fills
+75088  # agy tabs resume after a power loss (draft)
+75272  # cloud exec --timeout-ms up to 5 minutes
 74327  # hook events trimmed
 74158  # acpmux: no CMUX_CALLER_HOME_CHAT to agents
 74492  # acpmux: no compaction loop on 429
@@ -58,8 +61,8 @@
 
 # --- browser
 74406  # browser host after relaunch
-74452  # agent tab prompts go to the agent
-74472  # app_links_unclaimed rule
+74452  # agent tab, popup and JS-dialog prompts go to the agent
+74472  # app_links_unclaimed rule (merge decision waits for a1459's scale-fixture report)
 74056  # agent tab takeover
 75041  # agent tab groups, hung-page way out
 74140  # shift-drag link into split
@@ -77,6 +80,8 @@
 74230  # memory pressure toast
 
 # --- chat and composer
+74669  # agent chat links: real-click regression test and automation
+75104  # Home: a long message shows its text in its thread view (draft)
 74194  # model menu search speed
 74904  # model picker: no catalog work per render
 74976  # shared list search (stacked on #74904)
@@ -92,6 +97,8 @@
 74801  # extensions effect.sparks (draft)
 
 # --- CLI, vault, iOS Chief
+75207  # post-quantum hybrid signed envelopes (before #75225)
+75225  # post-quantum TLS for cmux-tui clients (stacked on #75207)
 # 74830  # left out: base now has its own `cmux feedback` verb (#74825, Austin); the two clash in cli/feedback.rs, its owner must fold it in: cmux feedback CLI
 74948  # vault post-quantum wraps
 74909  # Chief chat page loads in 1 ms
