@@ -1,12 +1,11 @@
 import { memo, useEffect, useMemo, lazy, Suspense } from "react";
 import { categoryById, shownCategories, sidebarSections, type Category, type CategoryGroup } from "../categories";
 import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
-import type { SettingsState } from "../store";
+import { valueOfRows, type SettingsState } from "../store";
 import type { DevicesJoinState } from "../ops";
 import { Icon } from "../icons";
 import { CLOUD_MODELS_FOCUS, sectionHref } from "../router";
 import { filterRows, filterPages, modelSettingsMatches, filterPlaces, joinConsentPlaces, narrows } from "../search";
-import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { CHIEF_PET_ROWS } from "../cardRows";
 import { AskCmuxRow } from "./AskCmuxRow";
@@ -234,11 +233,7 @@ function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: nu
       : undefined;
   const matches = filterRows({
     query,
-    // valueOf (store.ts) as it reads `state.rows`: the owner's value, else the schema's default.
-    valueOf: (key) => {
-      const row = rows.get(key);
-      return row ? row.value : rowsByKey.get(key)?.default;
-    },
+    valueOf: (key) => valueOfRows(rows, key),
     devBuild,
     scope: "user",
     revision,

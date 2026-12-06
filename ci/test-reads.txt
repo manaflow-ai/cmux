@@ -84,7 +84,6 @@
 .github/workflows/cas-replay.yml
 .github/workflows/changed-tests.yml
 .github/workflows/chief-evals.yml
-.github/workflows/ci-cloud-overflow-probe.yml
 .github/workflows/ci-compile-attribution.yml
 .github/workflows/ci-guards.yml
 .github/workflows/ci-health-report.yml
@@ -92,7 +91,6 @@
 .github/workflows/ci-owned-pool-rescue.yml
 .github/workflows/ci-pr-superseded-cancel.yml
 .github/workflows/ci-queue-janitor.yml
-.github/workflows/ci-stale-run-janitor.yml
 .github/workflows/ci-web.yml
 .github/workflows/ci.yml
 .github/workflows/classic-api-guard.yml
@@ -243,7 +241,6 @@
 .github/workflows/remote-daemon.yml
 .github/workflows/repro-capsule-journey.yml
 .github/workflows/required-checks-drift.yml
-.github/workflows/resolve-runners.yml
 .github/workflows/rfd0135-gates.yml
 .github/workflows/risk-tier-tests.yml
 .github/workflows/rust-workspaces.yml
@@ -417,7 +414,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefSettingsView.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/PageCallDeadline.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/LayoutModel.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/CmuxRemote/CmuxRemoteService.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/**
 Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteContentView.swift
