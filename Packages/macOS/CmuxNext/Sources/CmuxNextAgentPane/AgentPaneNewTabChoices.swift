@@ -41,6 +41,8 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// line shows on the screen or as the tab's name, and the tab ends with the machine's shell. Nil when the page
     /// names none (an older bridge): `text` is typed, as before.
     public var cloudProgram: [String]?
+    /// Split surface pill id (`"files"`, `"diff"`, `"history"`, `"bookmarks"`, `"tasks"`) that replaces this New Tab in place.
+    public var surface: String?
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {

@@ -166,12 +166,39 @@ extension NewTabPage {
         // A page in the chat dock, the main pane: the pick opens in the strip beside it, whatever else the dock
         // holds (Leo 2026-10-30: "not to open it up in the main pane"). A setup action's `keep`
         // (Log In, Update, Open in Terminal) goes there too and leaves the page or chat in place.
-        if ChatColumnPlacement.pagePick(from: pane) != nil,
+        if request.surface == nil, ChatColumnPlacement.pagePick(from: pane) != nil,
            case .beside(let closesPage) = ChatColumnPlacement.DockPick.resolve(hasStrip: true, keep: keep) {
             return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: closesPage)
         }
         if !keep, !request.inPlace, !request.navigatesInPlace, Self.opensBeside(key, in: pane, kind: request.kind) { return Self.openBeside(key, with: request, cwd: cwd, from: pane) }
         let closePage = keep ? close : NewTabSlot.placing(replacing: key, onMachine: pane.daemon.machineID, services: services, then: close) ?? close // the page's slot
+        if let surface = request.surface {
+            let folderPath = cwd ?? ViewerService.folder(of: pane) ?? NSHomeDirectory()
+            switch surface {
+            case "files":
+                let folder = URL(fileURLWithPath: folderPath, isDirectory: true)
+                let link = services.agentGit.link(for: pane.daemon)
+                services.viewers.fileTrees.openInPane(folder: folder, in: pane, link: link,
+                                                      machine: pane.daemon.isLocal ? nil : pane.daemon,
+                                                      created: closePage)
+                return
+            case "diff":
+                Task { @MainActor in
+                    try? await services.viewers.openDiff(folderPath, turn: nil, showTurn: false, in: pane, focus: true,
+                                                         onPaneMachine: true, created: closePage, failed: { _ in })
+                }
+                return
+            case "history", "bookmarks", "tasks":
+                let pageID: InternalPageID = surface == "history" ? .history : surface == "bookmarks" ? .bookmarks : .tasks
+                if let window = services.windowController(showing: pane),
+                   services.pages.openStoreTab(pageID, in: pane, window: window, focus: true, created: closePage) != nil {
+                    return
+                }
+                return
+            default:
+                break
+            }
+        }
         switch request.kind {
         case .terminal where !request.run:
             // `!` on the screen: type, never run; keys typed while the

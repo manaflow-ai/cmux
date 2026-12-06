@@ -60,6 +60,21 @@ final class FileTreePageService: InternalPageProvider {
         pane.apply(pane.snapshot())
     }
 
+    /// Opens a Files tab on `folder` in place inside `pane` (replacing a split's New Tab surface).
+    func openInPane(folder: URL, in pane: PaneController, link: AgentPaneGitLink?, machine: DaemonService? = nil,
+                    created: (@MainActor (SurfaceID) -> Void)? = nil) {
+        guard let services else { return }
+        let key = LocalPageTab.makeKey(.files)
+        tabs[key] = Tab(folder: folder, link: link, machine: machine.flatMap { $0.isLocal ? nil : $0 })
+        if let window = services.windowController(showing: pane),
+           services.pages.openStoreTab(.files, in: pane, window: window, focus: true, key: key, created: created) != nil {
+            return
+        }
+        services.pages.open(.files, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
+                            window: services.windowController(showing: pane), key: key)
+        pane.apply(pane.snapshot())
+    }
+
     /// The pane of any window whose strip holds tab `id`.
     private func pane(showing id: String) -> PaneController? {
         guard let services else { return nil }
@@ -74,7 +89,11 @@ final class FileTreePageService: InternalPageProvider {
     func makeView(for key: String, in window: WindowController?) -> NSView {
         guard let services else { return NSView() }
         var tab = tabs[key] ?? Tab()
-        let provider = FileTreePageProvider(folder: tab.folder, link: tab.link, onMachine: tab.machine != nil) { [weak self] file in guard let self else { return FileTreeStrings.unavailable }; return await self.open(file, from: key) }
+        let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine)
+        let provider = FileTreePageProvider(folder: tab.folder, link: tab.link, onMachine: tab.machine != nil, files: fileAccess) { [weak self] file in
+            guard let self else { return FileTreeStrings.unavailable }
+            return await self.open(file, from: key)
+        }
         let native = AppPageNativeProvider(services: services, page: .files)
         let routes = [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
         guard let page = PageWebView(descriptor: .files, routes: routes) else { return NSView() }
