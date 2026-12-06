@@ -247,17 +247,17 @@ class ReservedHostTests(unittest.TestCase):
     """NIGHTLY_NEXT_SIGNER_EXCLUDE: a reserved host is never picked and never hedges, even with signer runners online."""
 
     def test_host_set_drops_malformed_names(self):
-        self.assertEqual(pick_mod.host_set(" cmux30 , ,Bad Name,ultra1"), frozenset({"cmux30", "ultra1"}))
+        self.assertEqual(pick_mod.host_set(" cmux30 , ,Bad Name,ultra1"), frozenset({"spare-mac", "ultra1"}))
         self.assertEqual(pick_mod.host_set(None), frozenset())
 
     def test_a_reserved_host_is_never_picked_or_hedged(self):
-        runners = fleet(**{"cmux30_glaeda": runner("cmux30-glaeda")})
-        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"cmux30", "cmux15"})):
-            self.assertNotIn("cmux30", pick_mod.signers(runners))
+        runners = fleet(**{"spare_mac_glaeda": runner("spare-mac-glaeda")})
+        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"spare-mac", "cmux15"})):
+            self.assertNotIn("spare-mac", pick_mod.signers(runners))
             self.assertNotIn("cmux15", pick_mod.signers(runners))
             host, pin, _ = pick_mod.pick(runners, [])
             self.assertEqual(host, "ultra1")
-            self.assertNotIn("cmux30", pin)
+            self.assertNotIn("spare-mac", pin)
             self.assertEqual(pick_mod.hedge(runners, [], "ultra1")[0], "")
 
     def test_workflow_passes_the_variable(self):
