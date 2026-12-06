@@ -139,12 +139,12 @@ import Testing
 
         // PageInfoSite classifies Safe Browsing and HTTPS-First errors (never secure padlock).
         var sbState = BrowserTabState()
-        sbState.loadError = BrowserLoadError.safeBrowsing(threat: .malware, failingURL: URL(string: "https://evil.example/"))
+        sbState.phase = .failed(BrowserLoadError.safeBrowsing(threat: .malware, failingURL: URL(string: "https://evil.example/")))
         #expect(PageInfoSite.omnibarSecurity(for: sbState) == .dangerous)
         #expect(PageInfoSite(state: sbState).connection == .dangerous)
 
         var httpState = BrowserTabState()
-        httpState.loadError = BrowserLoadError.httpsFirstWarning(for: URL(string: "http://legacy.example/")!)
+        httpState.phase = .failed(BrowserLoadError.httpsFirstWarning(for: URL(string: "http://legacy.example/")!))
         #expect(PageInfoSite.omnibarSecurity(for: httpState) == .insecure)
         #expect(PageInfoSite(state: httpState).connection == .insecure)
     }
@@ -177,7 +177,7 @@ import Testing
         var delivered: [BrowserDownload] = []
         downloads.deliver = { _, item in delivered.append(item) }
 
-        downloads.handle(.started(id: 42, browser: 1, url: evilURL.absoluteString, suggestedName: "dropper.pkg", total: 100))
+        downloads.handle(.started(id: 42, browser: 1, url: evilURL.absoluteString, suggestedName: "dropper.pkg", totalBytes: 100))
         for _ in 0..<40 where answeredPath == nil {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
