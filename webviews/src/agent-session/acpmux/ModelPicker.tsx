@@ -94,12 +94,16 @@ type ModelChoice = {
   release?: string;
   /** The plan's included model on Cloud: its note ("Included with your plan · zero data retention"); it leads. */
   included?: string;
+  /** That note in full, its tooltip. */
+  includedTitle?: string;
   /** Compact menu's one row for a model several providers serve: each provider's row. */
   offers?: (ModelChoice & { provider: string })[];
   /** The provider the row lands ("OpenRouter"), for a harness routing to several. */
   provider?: string;
   /** A bracketed note the model's name carried ("New"). */
   tag?: string;
+  /** The tag in full, its tooltip (a short note's long form). */
+  tagTitle?: string;
   /** Prime Agent has no ACP model API; its default entry is informational only. */
   defaultChoice?: boolean;
 };
@@ -135,7 +139,11 @@ function quickSections(
   const led = includedFirst(sections.shown, sections.more);
   // The compact row has one line: the note rides as the row's tag.
   return {
-    shown: led.shown.map((choice) => (choice.included && !choice.tag ? { ...choice, tag: choice.included } : choice)),
+    shown: led.shown.map((choice) =>
+      choice.included && !choice.tag
+        ? { ...choice, tag: choice.included, ...(choice.includedTitle ? { tagTitle: choice.includedTitle } : {}) }
+        : choice,
+    ),
     more: led.more,
   };
 }
@@ -192,6 +200,7 @@ function sectionsFor(
         ...(model.fast !== undefined ? { fast: model.fast } : {}),
         ...(model.release ? { release: model.release } : {}),
         ...(model.included ? { included: model.included } : {}),
+        ...(model.includedTitle ? { includedTitle: model.includedTitle } : {}),
       },
     ];
   });
@@ -253,6 +262,7 @@ function quickRow(family: string, model: ModelChoice): QuickModel {
     ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
     ...(model.fast ? { canFast: true } : {}),
     ...(model.tag ? { tag: model.tag } : {}),
+    ...(model.tagTitle ? { tagTitle: model.tagTitle } : {}),
     ...(model.provider ? { provider: model.provider } : {}),
     ...(model.offers
       ? {
@@ -1492,6 +1502,7 @@ export function ModelPicker(given: ModelPickerProps) {
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
         ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
+        ...(entry.accountName ? { accountName: entry.accountName } : {}),
         models: shown.map(tabRow),
         more: more.map(tabRow),
         ...(unavailable ? { unavailable: true } : {}),
