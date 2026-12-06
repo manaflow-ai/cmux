@@ -192,32 +192,21 @@ newer_marked() {
   echo none
 }
 if [[ -n "${IN_SLOT:-}" ]]; then
-  # Already promoted: the newer push's run builds it.
+  # Already promoted: the newer push's run builds it (one read, in the job's first minute).
   current="$(poll_head)"
   moved "$current" && leave "$current"
-  newer="$(newer_marked)"
-  [[ -z "$newer" ]] || echo "newer buildable commits: $newer"
-  # Main's tick, now: it counts this run as building nothing (LEAVE_ONE_STEP) and promotes the newest buildable commit.
+  # A run that reached the signer builds (2026-12-06). It used to leave here for a newer commit on feat-cmux-next
+  # that nightly-next had not taken yet: run 47630050893 of 51c9810f3 read "waited 54 min at the slot" on its
+  # rerun (resolve's end came from attempt 1, which had built, signed and notarized), left the free signing Mac at
+  # 09:51 and a retry started the build over. With NIGHTLY_NEXT_SLOTS signer slots the newer commit builds beside
+  # this one, so leaving frees a Mac nothing waits for and costs a whole build. Main's tick is still asked at once,
+  # so the newest buildable commit is promoted and builds in another slot meanwhile.
   if gh_bounded workflow run nightly-next-tick.yml --repo "$REPOSITORY" --ref main; then
     echo "asked main's nightly-next tick to promote the newest buildable commit"
   else
     echo "::warning::could not ask main's nightly-next tick; wake-nightly-next-tick asks again when this job ends"
   fi
-  if [[ "$newer" == none ]]; then
-    echo "$stale, and feat-cmux-next is at $tip, but no commit after $TIP_SHA has a published tree: the tick has nothing newer to promote, so building $TIP_SHA now"
-    echo "superseded=false" >> "$GITHUB_OUTPUT"
-    exit 0
-  fi
-  tries=0
-  if [[ "${LOOP_RETRY:-}" =~ ^[0-9]+$ ]]; then tries="$LOOP_RETRY"; fi
-  if (( tries < 2 )); then
-    echo "superseded=true" >> "$GITHUB_OUTPUT"
-    echo "pending=true" >> "$GITHUB_OUTPUT"
-    echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
-    echo "::notice title=Left the slot::$stale, and feat-cmux-next is at $tip: the signing Mac is free now. Main's tick promotes the newest buildable commit; wake-nightly-next-tick retries $TIP_SHA (retry $(( tries + 1 )) of 2) unless nightly-next moves"
-    exit 0
-  fi
-  echo "$stale, and feat-cmux-next is at $tip, but this is the loop's last retry: building $TIP_SHA now"
+  echo "$stale, and feat-cmux-next is at $tip; nightly-next has not moved past $TIP_SHA: building it now (a run at the signer never leaves for an unpromoted commit)"
   echo "superseded=false" >> "$GITHUB_OUTPUT"
   exit 0
 fi
