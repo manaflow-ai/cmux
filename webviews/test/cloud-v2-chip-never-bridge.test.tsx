@@ -297,3 +297,23 @@ test("an opened v2 chat names its Cloud setup-token account instead of this Mac'
   expect(text).not.toContain("CLI login");
   neverBridge();
 });
+
+test("a v2 chat waiting for its model names the same agent and Cloud account as its remembered pill", async () => {
+  const { rememberCloudV2Model } = await import("../src/agent-session/acpmux/cloudV2");
+  rememberCloudV2Model(OPUS);
+  await mountBridgeChat(
+    { sessionId: "s-pending-account" },
+    {},
+    {
+      runnableFamilies: ["claude", "codex"],
+      families: { claude: true },
+      accounts: { claude: { id: "work-token", label: "Work setup token", kind: "claude-token" } },
+    },
+  );
+  expect(chip()).toContain("Opus 5.5");
+  await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+  expect(dom.window.document.querySelector(".acpmux-cols-profile")?.getAttribute("aria-label")).toBe(
+    "Claude Code · Account: Work setup token",
+  );
+  neverBridge();
+});

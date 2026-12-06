@@ -276,7 +276,9 @@ export function ComposerPickers({
   // (cloudV2.ts `cloudV2PickerEntries`): its name, mark and models, none of the bridge's or another agent's.
   const v2Session = snapshot.summary?.sessionId || undefined;
   const v2Agent = isCloudV2Chat(snapshot.summary)
-    ? (cloudV2Agent(snapshot.summary?.model) ?? cloudV2Agent(loadChatChips(v2Session)?.model))
+    ? (cloudV2Agent(snapshot.summary?.model) ??
+      cloudV2Agent(loadChatChips(v2Session)?.model) ??
+      cloudV2Agent(cloudV2LastModel()))
     : undefined;
   // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
   const pickerCatalog = useMemo(

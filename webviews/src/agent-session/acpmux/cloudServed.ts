@@ -292,14 +292,16 @@ export const CloudServedContext = createContext<
   | undefined
 >(undefined);
 
-
 /** Account metadata and its Settings action for a v2 picker. It never gates a v2 start using the
  * retired gateway's readiness, nor changes the chosen agent after Settings returns. */
 export function useCloudAccountSetup(call: Native, active: boolean) {
   const setup = useCloudServed(call, active);
-  return useMemo(() => ({
-    ...(setup.served ? { served: setup.served } : {}),
-    refresh: setup.refresh,
-    openSettings: (family: string) => setup.openSettings(family, () => undefined),
-  }), [setup]);
+  return useMemo(
+    () => ({
+      ...(setup.served ? { served: setup.served } : {}),
+      refresh: setup.refresh,
+      openSettings: (family: string) => setup.openSettings(family, () => undefined),
+    }),
+    [setup],
+  );
 }
