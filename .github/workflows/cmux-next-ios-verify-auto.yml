@@ -97,6 +97,7 @@ env:
 
 jobs:
   request:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request cmux ios verify
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
@@ -108,7 +109,7 @@ jobs:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -268,7 +269,7 @@ jobs:
       actions: read
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
     steps:
       - name: Record the job's deadline
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
@@ -572,6 +573,7 @@ jobs:
   # failed request of each pull request from the last hours on the bot App's own hour (hq
   # docs/handbook/cron-dispatch-on-job-token.md). Three attempts a run at most, so no request loops.
   catch-up:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: rerun refused ios verify requests
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     runs-on: cmux-linux
@@ -580,7 +582,7 @@ jobs:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-catch-up
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
     steps:
       - name: Mint the cmux-bot rerun token
         id: bot-token

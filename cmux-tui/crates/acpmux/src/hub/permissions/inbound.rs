@@ -192,7 +192,9 @@ impl Hub {
                     // of its own.
                     let ask = (m == method::SESSION_REQUEST_PERMISSION)
                         .then(|| super::permission_groups::AskInFlight::new(&session));
-                    if m == method::SESSION_REQUEST_PERMISSION {
+                    if m == method::SESSION_REQUEST_PERMISSION
+                        || m == super::super::elicitation::METHOD
+                    {
                         hub.register_agent_request(&s, &id, host_incarnation.as_deref());
                     }
                     let request_id = id.clone();
@@ -500,7 +502,8 @@ impl Hub {
                 // Evaluated and applied atomically under `meta`'s lock in
                 // `write_mode_state_settling` (`ModeWrite::HarnessCurrentMode`), so synthetic
                 // stand-in echoes cannot race with `session/set_mode` or `replay_config`.
-                mode_write = update.get("currentModeId").cloned().map(ModeWrite::HarnessCurrentMode);
+                mode_write =
+                    update.get("currentModeId").cloned().map(ModeWrite::HarnessCurrentMode);
             }
             "config_option_update" => {
                 mode_write = update.get("configOptions").cloned().map(ModeWrite::ConfigOptions);

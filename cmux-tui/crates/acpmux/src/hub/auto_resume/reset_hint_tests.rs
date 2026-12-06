@@ -1,4 +1,17 @@
 use super::*;
+
+/// 2026-12-02, word for word: Antigravity's two quota errors name their reset as a
+/// wait. Before, neither was read and the chat retried on its 60 s backoff until it parked.
+#[test]
+fn parses_antigravity_resets_in() {
+    let claude = "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h25m5s.";
+    assert_eq!(reset_at(claude, None, 1000), Some(1000 + (4 * 3600 + 25 * 60 + 5) * 1000));
+    let gemini = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 11m24s.";
+    assert_eq!(reset_at(gemini, None, 1000), Some(1000 + (11 * 60 + 24) * 1000));
+    assert_eq!(reset_at("quota reached. Resets in 2 hours, 5 minutes", None, 0), Some(7_500_000));
+    assert_eq!(reset_at("quota reached. Resets in a while", None, 0), None);
+    assert_eq!(reset_at("quota reached. Resets in 99999d", None, 0), None);
+}
 #[test]
 fn parses_router_claude_and_http_hints() {
     assert_eq!(reset_at("503 retry after 2401s", None, 1000), Some(2_402_000));

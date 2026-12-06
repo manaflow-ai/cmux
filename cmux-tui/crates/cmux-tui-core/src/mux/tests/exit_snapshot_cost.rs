@@ -54,8 +54,7 @@ fn exit_snapshot_cost_does_not_grow_with_other_workspaces() {
         "one terminal's exit snapshot reads the whole topology: {alone} -> {crowded} VM \
          steps with {OTHERS} more workspaces"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -126,7 +125,6 @@ fn startup_prefetch_covers_every_page_a_terminal_end_writes() {
     );
     let missing = written.iter().filter(|key| !keys.contains(key)).collect::<Vec<_>>();
     assert!(missing.is_empty(), "the end writes pages the prefetch never reads: {missing:?}");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }

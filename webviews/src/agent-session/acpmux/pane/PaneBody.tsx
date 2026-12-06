@@ -113,7 +113,6 @@ import { openOfferChat } from "../rows/rowActions";
 import { VirtualTranscript } from "../VirtualTranscript";
 import { SpareRehearsal } from "../spareRehearsal";
 import { LiveTreePill } from "../header/LiveTreePill";
-import { readFolderStatus } from "./hostBindings";
 import { chatMenuHasRows } from "./chatMenu";
 import { NewTabComposerChips } from "./ComposerChips";
 import type { AcpmuxSnapshot, paneHeader } from "../model";
@@ -350,7 +349,6 @@ export type PaneBodyDeps = NewTabShown &
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
-      promptCoach: React.NamedExoticComponent<RowProps>;
       presetApproval: React.NamedExoticComponent<RowProps>;
     };
     toggleActivity: (id: string, covers?: readonly string[]) => void;
@@ -977,6 +975,7 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
+                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}
@@ -1169,6 +1168,7 @@ export function drawPaneBody({
                       {...(newTab.startedProject ? { startedProject: newTab.startedProject } : {})}
                       {...(newTab.cloudStartedProject ? { cloudStartedProject: newTab.cloudStartedProject } : {})}
                       {...(newTab.startsRemote ? { startsRemote: true } : {})}
+                      {...(newTab.startAs ? { startAs: newTab.startAs } : {})}
                       knownProjects={newTabKnownProjects}
                       // The field takes keys from its first render (the host's buffer hands them over at
                       // once); only a submit waits for acpmux (`whenHandshaken`).
@@ -1480,32 +1480,7 @@ export function drawPaneBody({
                       tabTools={!quick}
                       menuHasRows={chatMenuHasRows(quick, snapshot.sessionId)}
                       pullRequestChip={!readOnlySubagent}
-                      // A new chat's picked folder too: New Worktree names its branch before the first prompt.
-                      folder={localCwd ?? (remoteChat ? undefined : startFolder)}
-                      readStatus={readFolderStatus}
-                      statusKey={snapshot.isWorking}
                       working={snapshot.isWorking === true}
-                      // Apply brings a worktree chat's work to its main checkout (cx-lyqio.4); a new chat has none yet.
-                      onApplyWorktree={
-                        snapshot.sessionId && localCwd
-                          ? (key: string) =>
-                              callNative("git.worktree.apply", {
-                                session_id: snapshot.sessionId,
-                                idempotency_key: key,
-                              })
-                          : undefined
-                      }
-                      // Remove cleans the worktree up (cx-lyqio.5); discard only on "Remove anyway".
-                      onRemoveWorktree={
-                        snapshot.sessionId && localCwd
-                          ? (key: string, discard: boolean) =>
-                              callNative("git.worktree.remove", {
-                                session_id: snapshot.sessionId,
-                                idempotency_key: key,
-                                ...(discard ? { discard: true } : {}),
-                              })
-                          : undefined
-                      }
                       // Fix checks and Address review: Rust reads the displayed chat's PR, then the prompt goes to that chat.
                       onPullRequestAction={
                         localCwd && snapshot.sessionId
@@ -1670,8 +1645,14 @@ export function drawPaneBody({
                     <WatchBanner
                       family={snapshot.summary.watching}
                       bridged={snapshot.summary.bridged === true}
+                      held={snapshot.summary.held === true}
                       onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
-                      onContinue={() => void directClient.current?.continueWatched().catch(() => undefined)}
+                      // A conversation a terminal holds is this chat's own: it comes back, nothing forks from it.
+                      onContinue={
+                        snapshot.summary.held === true
+                          ? undefined
+                          : () => void directClient.current?.continueWatched().catch(() => undefined)
+                      }
                     />
                   )}
                 {underHeader.watching && snapshot.liveTakeOver && (

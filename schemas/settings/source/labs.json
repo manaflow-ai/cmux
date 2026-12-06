@@ -378,6 +378,29 @@
           ]
         },
         {
+          "key": "labs.autoCloud",
+          "name": "autoCloud",
+          "note": "Launch gate for AutoCloud (2026-12-03: not ready for launch). Off, AutoCloud is gone from every surface: a started chat's composer draws no place chip (Local / Cloud / Auto) and no machine chip, other place controls offer Local and Cloud only, `cloud.autoCloud` and `cloud.autoCloudEnroll` read as off, the Move to AutoCloud card and the Settings rows hide, agents are not told about it, and `cmux chat move --on auto` / move_chat on=auto refuse. On, AutoCloud behaves as before. Off by default.",
+          "title": {
+            "key": "settings.labs.autoCloud",
+            "text": "AutoCloud"
+          },
+          "help": {
+            "key": "settings.labs.autoCloud.help",
+            "text": "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "autocloud",
+            "auto",
+            "cloud",
+            "place",
+            "move"
+          ]
+        },
+        {
           "key": "labs.teamCompute",
           "name": "teamCompute",
           "note": "Opt-in Settings > Cloud > Compute card (webviews ComputeCard, Ledger layout): the team's monthly Cloud allotment and each member's use this month, read from the Cloud app server's cloud.allotment.get through `cmux.settings.cloud.allotment.get`. Read-only: the app does not serve cloud.allotment.set yet. Off by default; off, the card draws nothing and the page asks for nothing.",

@@ -135,8 +135,8 @@ export function newTabScreenActions(deps: {
           // The switch's queue holds the prompt as the chat's first row, "Starting Claude Code…"
           // (harnessSwitch.ts), and hands it back to the chat's composer if the start fails. So the
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
-          // and a half to give a harness session (Leo 2026-10-30: "I TSHOULDN'T FUCKING MATTER IF
-          // MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN CHATS").
+          // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
+          // my computer is loaded" / "I should be always able to satrt new chats").
           if (asks) deps.leave();
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
@@ -252,7 +252,15 @@ export function newTabScreenActions(deps: {
             : { kind, text: "", inPlace: true, pick: true },
         ),
       ),
+    onOpenSurface: (surface) =>
+      ignore(
+        callNative("tab.open", {
+          kind: "browser",
+          surface,
+          text: "",
+          inPlace: true,
+        }),
+      ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
-    onToolbarMenu: (button, rect) => ignore(callNative("newTab.toolbarMenu", { button, ...rect })),
   };
 }

@@ -48,11 +48,10 @@ enum CEFThumbnail {
 }
 
 extension CEFTab {
-    /// An in-tree page draws only while it shows: `Page.captureScreenshot` holds a hidden capturer
-    /// (`IncrementCapturerCount(stay_hidden)`) and waits for a frame drawn after the ask (`GetSnapshotFromBrowser`
-    /// forces a redraw), which the page, once its view leaves the window, draws only at its next show. Until then
-    /// Chromium counts it hidden but painting. A child-window page draws while hidden for the capture, and answers.
-    public var picturesAtHide: Bool { !host.hostView.inTree.isInTree }
+    /// Chromium's `Page.captureScreenshot` JPEG-encodes on Chromium's UI thread (the app's main thread, ~20–35 ms),
+    /// stalling live tab switches, and in-tree hides can also leave a capturer open (`stay_awake`). Hover cards capture
+    /// on demand while shown (`TabContentCache.previewImage`), and window-resign / quit capture off the switch path.
+    public var picturesAtHide: Bool { false }
 
     public func snapshot() async throws -> CGImage { try await CEFThumbnail.start(self, CEFThumbnail.png, evenHidden: true).image() }
     public func thumbnail() async throws -> CGImage { try await beginThumbnail().image() }

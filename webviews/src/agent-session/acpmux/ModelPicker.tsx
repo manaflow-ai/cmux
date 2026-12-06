@@ -41,7 +41,16 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { effortWords, fitsQuery, matchingModels, modelEffort, parseQuery, type ParsedQuery } from "./modelQuery";
+import {
+  effortWords,
+  fitsQuery,
+  matchingModels,
+  modelEffort,
+  parseQuery,
+  settledWords,
+  type ParsedQuery,
+} from "./modelQuery";
+import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
@@ -72,6 +81,7 @@ import { CLAUDE_STDIO_KIND, type HarnessChoice, uniqueHarnesses, withoutVendor }
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 import { CloudServedContext, cloudPickerState, cloudPickerFamily, cloudPickerReason } from "./cloudServed";
+import { includedFirst } from "./cloudV2Inference";
 import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from "./modelPickerLayout";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
@@ -89,6 +99,8 @@ type ModelChoice = {
   fast?: boolean;
   /** The catalog release an alias row stands for, named by the curated list. */
   release?: string;
+  /** The plan's included model on Cloud: its note ("Included with your plan · zero data retention"); it leads. */
+  included?: string;
   /** Compact menu's one row for a model several providers serve: each provider's row. */
   offers?: (ModelChoice & { provider: string })[];
   /** The provider the row lands ("OpenRouter"), for a harness routing to several. */
@@ -125,8 +137,20 @@ function quickSections(
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
-  return relevantModelSections(all, entry?.top, model);
+  // The harness's lines in its order, each line's bigger version first (relevantModels.ts).
+  const sections = relevantModelSections(all, entry?.top, model);
+  const led = includedFirst(sections.shown, sections.more);
+  // The compact row has one line: the note rides as the row's tag.
+  return {
+    shown: led.shown.map((choice) => (choice.included && !choice.tag ? { ...choice, tag: choice.included } : choice)),
+    more: led.more,
+  };
 }
+
+const choiceName = (choice: { name: string }) => choice.name;
+/// Rows the picker's order never moves: the agent's Default and models the person can't pick.
+const fixedChoice = (choice: ModelChoice) =>
+  !!choice.unavailable || !!choice.defaultChoice || !!choice.included || isDefaultChoice(choice);
 
 /// A harness's models, each once: curated top models, else each family's newest (`latest`), then
 /// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
@@ -172,10 +196,17 @@ function sectionsFor(
         ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
         ...(model.fast !== undefined ? { fast: model.fast } : {}),
         ...(model.release ? { release: model.release } : {}),
+        ...(model.included ? { included: model.included } : {}),
       },
     ];
   });
-  const sections = curatedSections(modelSections(choices, entry.name), entry.top);
+  const curated = curatedSections(modelSections(choices, entry.name), entry.top);
+  // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
+  const placed = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
+    fixed: fixedChoice,
+  });
+  const { shown: latest, more: older } = includedFirst(placed.shown, placed.more);
+  const sections = { latest, older };
   choiceCache.set(entry, { lang, sections });
   return sections;
 }
@@ -191,7 +222,8 @@ function shownSections(
   const runs = sections.older.find((choice) => choice.id === model);
   if (!runs) return sections;
   return {
-    latest: [...sections.latest, runs],
+    // The running older model joins its line's places, newest first (modelRank.ts).
+    latest: [...newestFirst([...sections.latest, runs], choiceName, undefined, fixedChoice)],
     older: sections.older.filter((choice) => choice !== runs),
   };
 }
@@ -417,6 +449,8 @@ type ModelRowProps = {
   mark?: string;
   /** Searched effort and fast mode the pick lands with ("High · Fast"). */
   combo?: string;
+  /** The plan's included model: what it costs and its data tier, beside the name. */
+  note?: string;
   unavailable?: string;
   /** Why the row is disabled, its tooltip. */
   reason?: string;
@@ -447,6 +481,7 @@ const ModelRow = memo(function ModelRow({
   showMark,
   mark,
   combo,
+  note,
   unavailable,
   reason,
   update,
@@ -480,6 +515,11 @@ const ModelRow = memo(function ModelRow({
         <span className="acpmux-menu-label min-w-0 truncate">{name}</span>
         {used && <UsedMark look={used} />}
         <span className="flex-1" />
+        {note && (
+          <span className="min-w-0 shrink truncate text-detail text-dim" data-included-note="">
+            {note}
+          </span>
+        )}
         {combo !== undefined && <span className="acpmux-mp-combo flex-none text-detail text-dim">{combo}</span>}
         {unavailable && !update && <span className="flex-none text-detail text-dim">{unavailable}</span>}
       </PickerOption>
@@ -739,7 +779,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const newTab = useContext(OnNewTab);
   /// The chat's agent CLI has an update (hq#2569 #12): a row in the menu and the picker and a line
   /// in the chip's tooltip, never a banner over the chat. Never a dot on the chip: drawn between the
-  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "WE FUCKING HATE THE DOT").
+  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "We hate the dot").
   const update = useUpdateOffer();
   /// Every agent CLI with an update (Leo 2026-11-12, ask-3fdf0982ec): drawn where `update` was.
   const updates = useHarnessUpdates();
@@ -1298,6 +1338,12 @@ export function ModelPicker(props: ModelPickerProps) {
     // Harnesses set up here first, then those a pick signs in first.
     const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
     const found = searchModels(searchable, typed, lang);
+    // The words the matches were found by: all of them, unless none fit and an effort still being
+    // typed waited (matchingModels).
+    const words =
+      typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
+        ? settledWords(typed)
+        : typed.words;
     // A model several providers serve is one match, at its best-ranked provider's row.
     const groupOf = new Map<ModelChoice, ModelChoice>();
     for (const entry of new Set(found.map((match) => match.entry))) {
@@ -1310,7 +1356,7 @@ export function ModelPicker(props: ModelPickerProps) {
           );
     }
     const seen = new Set<ModelChoice>();
-    return found.flatMap(({ model: match, entry }) => {
+    const rows = found.flatMap(({ model: match, entry }) => {
       const model = groupOf.get(match) ?? match;
       if (seen.has(model)) return [];
       seen.add(model);
@@ -1328,9 +1374,19 @@ export function ModelPicker(props: ModelPickerProps) {
           ...(setup ? { setupNote: setup } : {}),
           ...(effort ? { effort } : {}),
           ...(typed.fast ? { fast: true } : {}),
+          match: matchStrength(model.name, words),
         },
       ];
     });
+    // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
+    return [
+      ...newestFirstBySection(
+        rows,
+        (row) => row.family,
+        choiceName,
+        (row) => row.match,
+      ),
+    ];
   };
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
@@ -1367,9 +1423,15 @@ export function ModelPicker(props: ModelPickerProps) {
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
+      // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
+      // default, start_defaults.rs), else the catalog's.
+      const startEffort = cloudServed
+        ? undefined
+        : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
       list.push({
         id: entry.id,
         name: entry.name,
+        ...(startEffort ? { startEffort } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
         ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
@@ -2512,6 +2574,7 @@ export function ModelPicker(props: ModelPickerProps) {
                                   .join(" · ")
                               : undefined
                           }
+                          {...(model.included ? { note: model.included } : {})}
                           unavailable={model.unavailable ? unavailableText : undefined}
                           reason={model.unavailable}
                           update={

@@ -192,6 +192,22 @@ impl Hub {
             self.respond_answer(&session, &child, id, result, again).await;
             return;
         }
+        // ACP form elicitation (Antigravity's ask_question, MCP forms): asked
+        // through the same permission path (`hub/elicitation.rs`).
+        if m == super::elicitation::METHOD {
+            let result = self
+                .handle_elicitation_create(
+                    &session,
+                    params.unwrap_or(Value::Null),
+                    epoch,
+                    turn_id,
+                    Some(&id),
+                    host_incarnation.as_deref(),
+                )
+                .await;
+            self.respond_answer(&session, &child, id, result, again).await;
+            return;
+        }
         // acpmux's Claude Code backend asks whether its PreToolUse gate lets a tool call run
         // (`policy_gate.rs`).
         if m == crate::claude_stdio::TOOL_GATE {
@@ -221,6 +237,35 @@ impl Hub {
                 )
                 .await;
             self.respond_answer(&session, &child, id, Ok(result), again).await;
+            return;
+        }
+        // The Cloud v2 bridge asks which connections this Mac has and for one's credential, to
+        // send it with a Cloud start as the Mac app does for the first Cloud
+        // (`agent_credentials.rs`; cloud-ts/apps/cmux-bridge/src/model-login.ts). Only the bridge
+        // that ships beside this binary, on its own pipe, is answered: every other harness, and
+        // the socket short of the person's proof (`server/connections.rs` `reads_token`), is not.
+        if m == method::MUX_CONNECTIONS || m == method::MUX_CONNECTIONS_CREDENTIAL {
+            let harness = session.read_meta(|meta| meta.harness.clone());
+            let bundled = harness == crate::config::CLOUD_V2_PROFILE
+                && self
+                    .config
+                    .read()
+                    .await
+                    .harnesses
+                    .get(&harness)
+                    .is_some_and(|profile| crate::config::bundled_cloud_v2(&profile.argv));
+            let result = if bundled {
+                crate::server::connections::handle(
+                    &self,
+                    crate::server::Origin::Local,
+                    &m,
+                    &params.unwrap_or(Value::Null),
+                )
+                .await
+            } else {
+                Err(RpcError::method_not_found(&m))
+            };
+            let _ = child.respond(id, result).await;
             return;
         }
         // ACP file-system methods: the harness delegates reads and writes to
@@ -1032,7 +1077,7 @@ impl Hub {
                 // (`acp.trust.set` is refused for it too, `remote_guard.rs`).
                 if control == Control::Web
                     && !is_reject
-                    && super::questions::trust_cwd(&p.request).is_some()
+                    && super::questions::person_card(&p.request)
                 {
                     return Err(RpcError::invalid_params(
                         "trust.web_cannot_answer: trust the folder in the app or the CLI",
@@ -1083,7 +1128,7 @@ impl Hub {
                     && answered_by.is_some()
                     && answers.is_some()
                     && p.ancestor_may_answer
-                    && super::questions::trust_cwd(&p.request).is_none()
+                    && !super::questions::person_card(&p.request)
                     && option_id.as_deref().is_some_and(|o| {
                         option_kind(p.request["options"].as_array().map_or(&[], Vec::as_slice), o)
                             == Some("allow_once")

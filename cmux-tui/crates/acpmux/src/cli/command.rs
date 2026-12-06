@@ -282,7 +282,7 @@ pub enum Command {
     /// Send a local brief to another harness on a machine (or the least-loaded
     /// allowed machine with `--machine auto`) and record its identity.
     Dispatch(DispatchArgs),
-    /// Start and inspect background tasks owned by this agent session.
+    /// Start, list, read and stop the background tasks this agent session started.
     #[command(subcommand)]
     Bg(crate::cli::bg::BgCmd),
     /// Read the current session's inbox notices and message threads.
@@ -729,15 +729,19 @@ pub enum Command {
         #[arg(long)]
         plain: bool,
     },
-    /// Run a Claude Code or Codex chat's conversation in this terminal: shows the chat's turn
-    /// as it runs, then, once the chat is idle, the chat stops its agent and watches this
-    /// terminal, which runs the agent's own resume command (`claude --resume ID`, `codex
-    /// resume ID`). Toggle Terminal and Chat types it. Never cuts a turn off.
+    /// Run a chat's conversation in this terminal (Claude Code, Codex, Antigravity): shows the
+    /// chat's turn as it runs, then, once the chat is idle, the chat stops its agent and watches
+    /// this terminal, which runs the agent's own resume command (`claude --resume ID`, `agy
+    /// --conversation ID`). Toggle Terminal and Chat types it. Never cuts a turn off.
     ResumeHere {
         session: String,
         /// Print the resume command (with --json: `{argv, cwd, env}`) instead of running it.
         #[arg(long)]
         print: bool,
+        /// End the work the chat's agent runs in the background (a process it started, a
+        /// subagent) with the agent. Without it, the hand-off waits until that work is done.
+        #[arg(long)]
+        stop_background: bool,
     },
     /// Be an ACP agent on stdin/stdout for an editor (Zed: `"command": "cmux",
     /// "args": ["acp", "stdio", "-m", "claude"]`). Relays to the daemon;
@@ -834,6 +838,10 @@ pub enum Command {
     /// The old spellings `host`, `hosts` and `peer` still work.
     #[command(subcommand, name = "machine", aliases = aliases::MACHINE)]
     Host(PeerCmd),
+    /// Folders on this Mac your other machines may read: `grants` lists them and the asks
+    /// waiting in the cmux app, `revoke ID` stops one.
+    #[command(subcommand)]
+    Mac(crate::cli::mac_read_grants::MacCmd),
     /// Bring your own harness: list, add, doctor and reload harness profile
     /// files (~/.config/cmux-next/harnesses/<id>.toml). Also `cmux harness …`.
     #[command(subcommand)]
@@ -1211,6 +1219,8 @@ pub enum Command {
         on: String,
         #[arg(long)]
         reason: Option<String>,
+        #[arg(long)]
+        wait: bool,
     },
     #[command(hide = true)]
     Export {
@@ -1640,7 +1650,9 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Deny { session } => Command::Deny { session },
             SessionCmd::Answer { session, answer } => Command::Answer { session, answer },
-            SessionCmd::Place { session, on, reason } => Command::Place { session, on, reason },
+            SessionCmd::Place { session, on, reason, wait } => {
+                Command::Place { session, on, reason, wait }
+            }
             SessionCmd::Export { session, dest } => Command::Export { session, dest },
             SessionCmd::Import { path, name } => Command::Import { path, name },
             SessionCmd::Transfer { session, to, cwd, name, interrupt, after_turn } => {

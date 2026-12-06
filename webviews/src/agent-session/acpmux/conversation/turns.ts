@@ -101,7 +101,6 @@ import { currentLanguage, translatorFor } from "../i18n";
 import { writeCall } from "./writeLabelModel";
 import { oneRowPerCall } from "./oneRowPerCall.experiment";
 import { MEMORY_OFFER } from "./memoryInbox";
-import { PROMPT_COACH } from "./promptCoach";
 import { PRESET_APPROVAL } from "./presetApproval";
 import { githubConnectNeed } from "./githubConnect";
 
@@ -239,13 +238,21 @@ const footerSays = (row: AcpmuxRow) =>
 /// Its "Worked for" label is the time's tooltip (TurnRows.tsx TurnFooter), so it takes no line (conversation.css `.cv-turn-actions--empty`, model.ts fallbackRowHeight); on hover its controls show over the turn gap, so nothing moves.
 ///
 /// A finished turn that spoke then ended on work, with no reply after its last call, is not empty, prompt after it or not: its Copy row (whole turn, turnCopy.ts) stays, as ChatGPT's does (Leo, 2026-11-02: "the latest copy buttons auto showing when the turn is done like chatgpt"). Keeping it only for the chat's last turn (`retryable`) made the row vanish and the transcript jump when the next prompt went; a turn paged in without its prompt drew none (Leo, 2026-11-14: "the copy sometimes disappears entirely? which causes big shifts. it happens often when scrolling up and stuff loads"). A turn of only calls is not empty either: its row copies them (turnCopy.ts) (G04: it ended on a bare "Worked for", no Copy or done mark). An empty footer never carries Retry; the prompt keeps it (`retryPlacement`).
+///
+/// A failed turn whose error card expired (`recovered`: the chat went on and a later turn finished)
+/// is history: its footer is no longer the failure's always-shown line. One that gave no answer takes
+/// no line, its Copy (the tool lines), Fork and Pin over the gap on hover, so no Fork is left standing
+/// where the card was (Leo, 2026-12-01, ask-0242614a7c: "the space reserved for them and the fork
+/// buttons shold also leav eif they expired").
 export const isEmptyFooter = (row: AcpmuxRow) =>
   row.kind === "turnSummary" &&
-  row.status !== "failed" &&
-  row.status !== "error" &&
   !row.text &&
   !row.githubConnect &&
-  !endsOnWork(row);
+  (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
+
+/// A failed turn whose card is gone for good (markRecovered): it draws as history, not a live failure.
+const failureExpired = (row: AcpmuxRow) =>
+  (row.status === "failed" || row.status === "error") && row.recovered === true;
 
 /// The footer offering the person's last prompt again (TurnRows.tsx TurnFooter's Retry): the chat's last turn, or the last prompt-opened turn when later turns came from a notice or reminder (`retryTarget`). transcriptGrid.ts rowMark and model.ts isBlankFooter repeat it inline.
 /// An attachment-only prompt's footer has an empty `prompt` (attachments resend via `retryRowId`), so a defined `prompt` is what offers it.
@@ -1226,7 +1233,7 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
   // The answer a prompt before card `index` gave its decision: the newest that picks one of its
   // answers. Leo, 2026-11-29 02:03Z, clicked "Approve ... · d-7ba2b722d3"; the turn that click
   // started asked d-7ba2b722d3 again ("Still waiting on you: ..."), and that card stayed a waiting
-  // "Needs your input" card: "why the fuck is this showing up still". A prompt that only mentions
+  // "Needs your input" card: "why is this showing up still". A prompt that only mentions
   // the id, picking none of its answers, leaves it waiting.
   const earlierAnswer = (ask: NextStepAsk, id: string, at: number): string | undefined => {
     const before = named.get(id) ?? [];
@@ -1512,7 +1519,7 @@ function shapedTurn(
   // a new prompt just stopped is not a Stop: the turn continues, so it neither ends nor times it. Likewise while it is
   // the last summary before the steer's own record, else it would read "You stopped after" briefly.
   // The person's in-flight steer (the pane's row, before acpmux's record) draws where sent, as the record will: rows
-  // that came in after the send draw under it, never over it (Leo, 2026-11-22: "WHY DID IT FUCKING DISPLAY NOTHING THEN COPY BUTTONS THEN YOU SENT SHIT THEN MY
+  // that came in after the send draw under it, never over it (Leo, 2026-11-22: "Why did it display nothing then copy buttons then you sent stuff then my
   // STEER WENT UNDER IT"). Held after the body, it sat under every earlier row.
   const sentHere = (row: AcpmuxRow) => live && sentSteer(row);
   const kept = source.filter(
@@ -1889,7 +1896,7 @@ function answerAt(rows: readonly AcpmuxRow[]): number {
 /// started no new call (it came while finishing) draws under all the work and over the answer, the turn's
 /// last word (Leo, 2026-11-25: "there are situations in which i steer RIGHT before you finish a turn but your
 /// completed sent message goes above mine bc your turn started before and there's some folding
-/// shit... worked for above my message and then yours and then boom that's it"). Work after it folds into the
+/// stuff... worked for above my message and then yours and then boom that's it"). Work after it folds into the
 /// Worked for above at the turn's end (Leo, ~09:20Z:
 /// "the final ultra fold simply... takes it all away"); steer and answer never fold. A steer the agent kept
 /// working after keeps its place (RFD 0085). While running, rows draw as they came. Only the turn's own rows
@@ -2357,7 +2364,7 @@ function shapeTurn(
   turnStartedAtMs?: number,
   // The conclusion is knowable before `turn_result`: the final answer is marked and the summary is the
   // provisional one below. Rows only an ended turn draws are drawn now, in place, so the end swaps
-  // nothing under the reader (Leo, 2026-11-22: "STOP ADDING FUCKING DINGLEBERRIES OF TOOL CALLS AND BULLSHIT THAT SHIFTS POORLY").
+  // nothing under the reader (Leo, 2026-11-22: "Stop adding dingleberries of tool calls and nonsense that shifts poorly").
   concluding = false,
   // The pass is already noted as the running turn's shape (`notedLiveShape`): note no other.
   noted = false,
@@ -2565,9 +2572,17 @@ function shapeTurn(
   const lastWords = answer
     ? undefined
     : [...body].reverse().find((row) => replies.has(row.id) && row.inBackground === undefined);
+  // Under every arm, the fold never hides a reply the person is meant to read (`answerProse`): Lawrence's
+  // "everything but final assistant message" is the narration and work around it, not an answer written
+  // before a call (Leo: "bro the text getting overly hidden bug is here again", over a closed "Worked for
+  // 16s" that hid a bulleted answer sent on by SendMessage, only its one-line receipt beside it).
   const keptByArm: ReadonlySet<string> =
     repliesArm === "answer"
-      ? new Set([...(cutOff ? [cutOff.reply.id] : []), ...(lastWords ? [lastWords.id] : [])])
+      ? new Set([
+          ...(cutOff ? [cutOff.reply.id] : []),
+          ...(lastWords ? [lastWords.id] : []),
+          ...answerProse(body, answer),
+        ])
       : replies;
   const allSteerDialogue = steerDialogueIn(body);
   // The `stacked` and `inline` arms (turnFoldSteered.experiment.ts) fold the whole turn under one
@@ -2960,7 +2975,9 @@ function shapeTurn(
   const noticeStarted = user.incoming?.kind === "notice" || user.incoming?.kind === "inbox";
   // acpmux's next attempt of a failed prompt is `P~resume-n` (hub/auto_resume.rs SUFFIX); one that
   // failed too says so on its card (cmux#34369).
-  const failedAgain = isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? "");
+  // A chat.rows turn end carries it from the daemon (rows/adapter.ts `turnSummary`); only a turn end
+  // folded from v1 records on the page is still worked out here.
+  const failedAgain = summary.failedAgain === true || (isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? ""));
   const continuable =
     offers && lastSummary < 0 && isFailed(summary) && (noticeStarted || body.some((row) => row.kind !== "user"));
   // The hint renders only for a settled retry target; skip scanning the body per live token.
@@ -3060,7 +3077,7 @@ function shapeTurn(
   }
   // Its clock runs from the running turn's first row, after the last self-ended turn, never from the
   // prompt's turn end: a chat that woke itself all night read "Thinking 11h" (Leo, 2026-10-29: "why
-  // the fuck are you still depicted as thinking for 11 hours?").
+  // are you still depicted as thinking for 11 hours?").
   const ended = tail[lastSummary]?.at ?? summary.at;
   const since = Math.max(ended, tail[lastSummary + 1]?.at ?? ended);
   // Each self-started turn ends like a prompt's: its reply's footer is a row with the reply to copy,
@@ -3511,14 +3528,14 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "permission" ||
   // A move to the fallback harness changes who answers; folded, nobody would see it.
   row.kind === "failover" ||
+  // A machine / Cloud handoff divider marks where execution moved; never fold it into a turn.
+  row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
   // So is where the person left off (SinceDivider.tsx).
   row.kind === SINCE_DIVIDER ||
   // A memory offer awaits Accept or Dismiss (MemoryOfferCard.tsx).
   row.kind === MEMORY_OFFER ||
-  // A prompt coach card is about the chat's first prompt (PromptCoachCard.tsx).
-  row.kind === PROMPT_COACH ||
   // A preset approval awaits Approve or Not now (PresetApprovalCard.tsx).
   row.kind === PRESET_APPROVAL ||
   // A policy the harness cannot keep: the agent runs without the asks the person chose.
@@ -4598,7 +4615,7 @@ export { AFTER_SEND };
 /// the note, never back in its run above it. In Leo's chat (coord-tool-burst, +48 s) a `task-wait`
 /// that Claude Code moved to the background left the line for its run above an earlier task's note,
 /// and the run grew a line: every row above the note moved 22 px (Leo, 2026-11-22: "the content
-/// within neeeds to be fucking settling fucking night instantly without extraneous movement").
+/// within neeeds to be settling night instantly without extraneous movement").
 /// Only that one command moves: every other call going then is drawn in its run already, and taking
 /// it out would move the rows above as much.
 export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
@@ -5140,6 +5157,59 @@ export function isTakeaway(row: AcpmuxRow): boolean {
     /\?|```|~~~|\n\s*\n|^\s*(?:[-*+]|\d+[.)])\s|\]\(|https?:\/\//m.test(text) ||
     !isWorkNarration(text)
   );
+}
+
+/// A reply a person is meant to read, which no closed fold hides: structured markdown (a heading, a
+/// list, a table, a code block), a second paragraph, or more than about two lines, unless it is
+/// recognizable progress narration ("Let me check the logs."). Stricter than `isTakeaway`: a one-line
+/// note still folds with the work under the `answer` arm (Lawrence, 2026-11-19), but an answer written
+/// before a call never does, whatever phase the harness gave it (#42279; regressed by #47642).
+export function isSubstantiveReply(row: AcpmuxRow): boolean {
+  if (!isReply(row) || row.incoming || row.inBackground !== undefined) return false;
+  const text = (row.text ?? "").trim();
+  if (isWorkNarration(text)) return false;
+  return (
+    text.length > 2 * SHORT_NOTE_CHARS ||
+    /^\s{0,3}#{1,6}\s|^\s*(?:[-*+]|\d+[.)])\s|^\s*\|.*\|\s*$|```|~~~/m.test(text) ||
+    (/\n\s*\n/.test(text) && text.length > SHORT_NOTE_CHARS)
+  );
+}
+
+/// A step whose every call sends a message to another agent or session (SendMessage, a send group):
+/// delivering words already written, not work that makes the reply before it narration.
+function onlySends(row: AcpmuxRow): boolean {
+  if (row.kind !== "activity" || !row.items?.length) return false;
+  const calls = row.items.filter((item) => item.tool).length;
+  return calls > 0 && sentMessages(row.items) >= calls;
+}
+
+/// The replies in a finished turn's body that stay beside its closed fold besides its answer: each
+/// substantive one (`isSubstantiveReply`), and a reply followed only by message sends before the
+/// turn's last reply, which is the answer those sends carry (the last reply being their receipt).
+function answerProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined): string[] {
+  const kept: string[] = [];
+  for (const row of body) if (row !== answer && isSubstantiveReply(row)) kept.push(row.id);
+  let last = body.length - 1;
+  while (last >= 0 && !(isReply(body[last]!) && body[last]!.inBackground === undefined)) last -= 1;
+  let at = last - 1;
+  let sends = 0;
+  for (; at >= 0; at -= 1) {
+    const row = body[at]!;
+    if (onlySends(row)) sends += 1;
+    // A step of thinking alone sits between too; anything else is the work the reply narrated.
+    else if (!(row.kind === "activity" && !isWork(row))) break;
+  }
+  const before = body[at];
+  if (
+    sends > 0 &&
+    before &&
+    before !== answer &&
+    isReply(before) &&
+    !before.incoming &&
+    before.inBackground === undefined
+  )
+    kept.push(before.id);
+  return kept;
 }
 
 /// Only recognizable short progress narration belongs to the work. Unknown prose can be a brief

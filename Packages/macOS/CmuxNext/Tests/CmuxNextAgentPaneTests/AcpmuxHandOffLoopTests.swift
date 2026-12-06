@@ -170,13 +170,21 @@ struct AcpmuxHandOffLoopTests {
         let fixture = try Fixture()
         let daemons = AcpmuxLocalDaemons()
         var started = 0
-        var refusal: (any Error)?
-        for _ in 1...11 {
-            do {
-                try await AcpmuxHost(daemons: daemons, environment: fixture.environment).prewarm()
-            } catch {
-                refusal = error
-                break
+        var refusal: AcpmuxFailureCause?
+        var others: [String] = []
+        rounds: for _ in 1...11 {
+            // A lookup that meets the killed daemon still exiting fails on its own; the pane asks
+            // again, and so does this test (a few times), until a daemon answers or the cap refuses.
+            for _ in 1...5 {
+                do {
+                    try await AcpmuxHost(daemons: daemons, environment: fixture.environment).prewarm()
+                    break
+                } catch AgentPaneHostError.daemonFailed(_, let cause) where Self.isRefused(cause) {
+                    refusal = cause
+                    break rounds
+                } catch {
+                    others.append(String(describing: error))
+                }
             }
             guard let pid = await fixture.servingPid() else { break }
             started += 1
@@ -186,8 +194,13 @@ struct AcpmuxHandOffLoopTests {
         let serving = await fixture.servingPid()
         let log = fixture.log()
         await fixture.remove()
-        #expect(started == 10, "this launch started the home's daemon \(started) times in a row\n--- daemon.log\n\(log)")
-        #expect(refusal != nil, "the eleventh lookup started a daemon too\n--- daemon.log\n\(log)")
+        #expect(started == 10, "this launch started the home's daemon \(started) times in a row; other failures: \(others)\n--- daemon.log\n\(log)")
+        #expect(refusal != nil, "the eleventh lookup started a daemon too; other failures: \(others)\n--- daemon.log\n\(log)")
         #expect(serving == nil, "a daemon runs after the refused lookup: \(String(describing: serving))")
+    }
+
+    private static func isRefused(_ cause: AcpmuxFailureCause) -> Bool {
+        if case .refused = cause { return true }
+        return false
     }
 }

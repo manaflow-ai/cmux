@@ -1156,6 +1156,25 @@ export async function runE2E(
           const journal = await deps.run(asHost(["journalctl", "--user", "-u", "cmux-screen-host.service", "-o", "cat", "--no-pager", "-n", "60"]), { env: childEnv, timeoutMs: 15_000 })
           childText.push(journal.stdout, journal.stderr)
           for (const line of journal.stdout.split("\n").filter((l) => l.trim()).slice(-40)) shareLog.push(`host: ${cleanLine(line)}`)
+          // The unit as the user manager runs it: its files (base unit and drop-ins, the build space and config
+          // directory enable pinned), its resolved environment, and the manager's own CMUX/XDG variables. A dev
+          // build space's host answered "device hub 401 bad_signature: unknown device" (runs 46717996638,
+          // 46839896162) while the same join's daemon registered the device in that space: which space the host
+          // calls in is here. No secret: a unit holds paths and the space name.
+          const unit = await deps.run(asHost(["systemctl", "--user", "cat", "cmux-screen-host.service"]), { env: childEnv, timeoutMs: 15_000 })
+          childText.push(unit.stdout, unit.stderr)
+          for (const line of unit.stdout.split("\n").filter((l) => l.trim()).slice(0, 60)) shareLog.push(`host unit: ${cleanLine(line)}`)
+          const shown = await deps.run(
+            asHost(["systemctl", "--user", "show", "cmux-screen-host.service", "-p", "Environment", "-p", "FragmentPath", "-p", "DropInPaths", "-p", "MainPID"]),
+            { env: childEnv, timeoutMs: 15_000 }
+          )
+          childText.push(shown.stdout, shown.stderr)
+          for (const line of shown.stdout.split("\n").filter((l) => l.trim())) shareLog.push(`host unit: ${cleanLine(line)}`)
+          const managerEnv = await deps.run(asHost(["systemctl", "--user", "show-environment"]), { env: childEnv, timeoutMs: 15_000 })
+          childText.push(managerEnv.stdout, managerEnv.stderr)
+          for (const line of managerEnv.stdout.split("\n").filter((l) => /^(CMUX_|XDG_|HOME=)/.test(l))) shareLog.push(`host manager env: ${cleanLine(line)}`)
+          const passwd = await deps.run(asHost(["getent", "passwd", opts.user]), { env: childEnv, timeoutMs: 5_000 })
+          shareLog.push(`host user: ${cleanLine(passwd.stdout.trim().split(":").slice(5, 6).join(""))} (passwd home), ${opts.home} (the join's HOME)`)
         } catch {
           // Only a log.
         }

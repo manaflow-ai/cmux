@@ -134,8 +134,6 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; its walk visits at most 50 commits once each; only when none resolves it waits for the tip's active publisher (files.cmux.com every 30 s, one run read every 300 s, at most 3000 s)",
     'storage-maintenance.yml: Prune Actions artifacts':
         'hourly: paces artifact deletes 0.4 s apart (at most 150 a minute) and stops at 50 calls left',
-    'ci-cloud-overflow-probe.yml: Probe and switch':
-        'every 10 min: watches its probe job, one jobs read every 15 s for at most CI_CLOUD_PROBE_MINUTES + 5 (7 to 25 min); a candidate for an App token',
     'cmux-next-hot-verify.yml: Dispatch the look':
         'retry only (#45104): a look dispatch that failed for a reason other than a rate limit is tried again, at '
         'most 3 tries, 30 s doubling; a rate limit moves to the cmux-bot spare pool (gh_budget_wait.sh) at once and '
@@ -203,9 +201,6 @@ ALLOWED: dict[str, str] = {
     "cmux-next.yml: Wait for this commit's cmux-tui tree":
         "the DEV compile's wait for its cmux-tui tree: one pin-cmux-tui.sh probe every 60 s, up to 55 min; the probe "
         "runs through a path in a variable ($probe), which the reader cannot follow",
-    "gateway-e2e.yml: Install this commit's published cmux-tui client":
-        "pin-cmux-tui.sh resolve-exact waits up to 30 min for this commit's tree; its GitHub reads retry only after a "
-        "rate-limit answer (rate_limit_wait)",
     'nightly.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",
@@ -225,9 +220,10 @@ ALLOWED: dict[str, str] = {
         "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
     'cmux-tui-artifacts.yml: Request nightly-next promotion on main':
         "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
-    'nightly-next-tick.yml: Request nightly-next promotion on main':
-        "a walk, not a wait: at most 120 first-parent commits, request-nightly-next.sh once each, no sleep; it stops "
-        "at the first requested or already-promoted build",
+    'nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running':
+        "bounded: one jobs read for each of at most 5 in-progress nightly-next runs (no sleep), at most 12 run-id lookups "
+        "5 s apart after the dispatch, then gh run watch of the promote run at a 20 s interval; "
+        "the job's 30-minute timeout ends it",
     'auto-resume-nightly-notarization.yml: Generate one from-version delta and revised appcast':
         "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
@@ -238,8 +234,8 @@ ALLOWED: dict[str, str] = {
         "every token is refused for the rate limit does it wait for the soonest reset (rate_limit reads are free, at "
         "least 30 s apart), within POST_WAIT_SECONDS (14 min) and the job's deadline (#57936)",
     'cmux-next-ios-verify-auto.yml: Check the pull request':
-        "retry only: one pull request read on each token in turn (github.token, the CI pool's, the cmux-bot spare), "
-        "at most IOS_VERIFY_READ_TRIES (3) rounds while no token got an answer, sleeping 20/40/60 s after each; then at "
+        "bounded: one pull request read on each token in turn (github.token, the CI pool's, the cmux-bot spare), "
+        "at most IOS_VERIFY_READ_TRIES (3) rounds while no token got a well-formed answer, sleeping 20/40/60 s after each; then at "
         "most one wait for the soonest reset (rate_limit reads are free), at most 15 min",
     'cmux-tui-artifacts.yml: Back off before the second attestation try':
         "retry only: gh_budget_wait.sh --backoff-probe reads the attestation's probe only while GitHub refuses it for "
@@ -272,16 +268,17 @@ ALLOWED: dict[str, str] = {
         "retry only: linux-release-sign.sh runs gh run download only when actions/download-artifact left "
         "LINUX_RELEASE_ARTIFACTS empty, retried after a failure, at most 4 tries, 60/120/180 s apart",
     'ios-review-gate.yml: Screen diff':
-        "retry only: ios_gate_screen_diff.py _api tries a listing again only after a rate limit or a 5xx, at most 2 "
+        "retry only: ios_gate_screen_diff.py _api tries a listing again only after a 403, 429 or 5xx, at most 2 "
         "more tries, each wait at most API_RETRY_CAP_S (20 s), inside the listings' one deadline",
     'cmux-tui-build-package.yml: Build the macOS binaries on Linux (no Apple SDK)':
         "the scan reads every loop of a script the step runs; macos-cross.sh's target loops run cargo and its own "
         "helpers through `$repo_root` paths, call no GitHub API and never sleep; a command the reader cannot read "
         "counts as both (fail closed)",
     'nightly.yml: Leave the build slot to a newer nightly-next push':
-        "a walk, not a wait: resolve-leave-build-slot.sh newer_marked checks each commit after the tip once (at most "
-        "NEWER_CHECK_MAX, 60) inside NEWER_CHECK_SECONDS (90 s), with no sleep; tree-commit-marker.sh runs through a "
-        "path in a variable, which the reader counts as both a call and a sleep (fail closed)",
+        "the scan reads every loop of a script the step runs; this step runs resolve-leave-build-slot.sh without "
+        "IN_SLOT, so it makes at most a few single reads and never reaches newer_marked, the one loop (each newer "
+        "commit checked once, at most NEWER_CHECK_MAX (60) inside NEWER_CHECK_SECONDS (90 s), no sleep), where "
+        "tree-commit-marker.sh runs through a path in a variable the reader counts as both a call and a sleep (fail closed)",
     'release.yml: Generate Sparkle appcast':
         "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",

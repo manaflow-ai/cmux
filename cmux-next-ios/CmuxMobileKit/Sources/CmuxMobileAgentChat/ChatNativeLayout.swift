@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import UIKit
 
 /// What a native transcript row is laid out for: its width, the text size and the
@@ -66,8 +67,6 @@ struct ChatNativeLayout: @unchecked Sendable {
         var file: Int?
         /// The region is a disclosure ("collapsed" until opened).
         var isDisclosure = false
-        /// The identifier UI tests find the region by.
-        var identifier: String?
     }
 
     /// Text runs, SF symbols, boxes, separators and tap regions, positioned in the row.
@@ -426,7 +425,11 @@ enum ChatInlineText {
                 if intent.contains(.code) {
                     mono = true
                     attributes[.backgroundColor] = UIColor.cmuxMobileFill
-                    if link == nil, let path = MarkdownFilePath(text)?.url { link = path }
+                    if link == nil, let path = MarkdownFilePath(text)?.url {
+                        link = path
+                    } else if link == nil, let url = URL(string: text), CmuxLink(url: url) != nil {
+                        link = url
+                    }
                 }
             }
             var runFont = font

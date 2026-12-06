@@ -113,10 +113,13 @@ enum TabGroupHandlers {
             let controller = ctx.services.paneController(for: pane)
             let workspace = ctx.services.workspaceKey(of: pane)
             guard let connection = connection(for: pane, ctx) else { return }
-            let logger = ctx.services.daemon(for: pane).logger
+            let daemon = ctx.services.daemon(for: pane)
+            let logger = daemon.logger
             Task {
                 do {
-                    let created = try await connection.newTab(in: handle, options: SpawnOptions(cwd: cwd, workspace: workspace))
+                    let target = try await daemon.store.daemonTarget(handle)
+                    let size = controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(ctx.services)
+                    let created = try await connection.newTab(in: target, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace))
                     _ = try await connection.addTabs([created.surface], toGroup: group)
                     if let controller {
                         controller.selectWhenReported(surface: created.surface)
@@ -192,7 +195,8 @@ enum TabGroupHandlers {
             // selected tab immediately; otherwise the pane keeps presenting a
             // tab that is already on its way out until the tree delta lands.
             if let controller = ctx.services.paneController(for: pane), let next = controller.stripModel.selectionAfterClosing(group: CmuxNextTabs.TabGroupID(group.rawValue)) { controller.state?.selection.closeRule.closeSelects(next.rawValue, in: controller.paneKey); controller.select(next) }
-            let close = { run("close-tab-group", pane: pane, ctx) { c, t in _ = try await c.closeTabGroup(group, transaction: t) } }
+            let daemon = ctx.services.daemon(for: pane), closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: ctx.services.paneController(for: pane)?.workspace?.layoutModel)
+            let close = { LayoutSizingCoordinator.closeTabGroup(group, on: daemon, closeSizing: closeSizing, coordinator: ctx.services.machines.reopenCoordinator, registry: ctx.services.registry) { ctx.services.paneController(for: pane)?.resyncStrip() } }
             guard CloseUndoToasts.isUserClose, let undo = ctx.services.closedTabs?.undoToasts else { return close() }
             // One undo toast for the group (REOPEN-CLOSED), decided before the close ends its terminals (cx-lb4al).
             let tabs = pane.tabs.filter { $0.tabGroup == group }, window = ctx.services.windows.active?.window

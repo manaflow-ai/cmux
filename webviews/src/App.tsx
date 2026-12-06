@@ -112,6 +112,8 @@ import { DiffPill, Toolbar } from "./diff-viewer/Toolbar";
 import { WorkerRenderOptionsSync } from "./diff-viewer/WorkerRenderOptionsSync";
 import { useKindOrder, type KindOrderHandlers } from "./diff-viewer/useKindOrder";
 import { useSyncedRef } from "./diff-viewer/useSyncedRef";
+import { DiffChatAnnotations, type DiffAnnotationHost } from "./diff-viewer/DiffChatAnnotations";
+import { diffAnnotate } from "./diff-viewer/diffAnnotationStore";
 import { useViewedFilesBootstrap, useViewerPrefsBootstrap } from "./diff-viewer/bootstrap";
 import {
   closeFileSearch,
@@ -385,6 +387,29 @@ export function App({ config, initialStatus }: ConfigProps) {
     [canPreview, state.options.richPreview, visibleItems],
   );
   const itemsById = useMemo(() => new Map(visibleItems.map((item) => [item.id, item])), [visibleItems]);
+  // Selected code annotates the chat that owns the tab (DiffChatAnnotations.tsx); the review
+  // comments in the gutter stay as they are.
+  const annotationRoot = useSyncedRef(payload.commentsSend === true ? commentRepoRoot : null);
+  const annotationItems = useSyncedRef(itemsById);
+  const annotationHost = useMemo<DiffAnnotationHost>(
+    () => ({
+      root: () => annotationRoot.current ?? null,
+      files: () =>
+        (codeViewRef.current?.getInstance()?.getRenderedItems() ?? []).flatMap((rendered) =>
+          rendered.type === "diff"
+            ? [
+                {
+                  element: rendered.element,
+                  item: annotationItems.current.get(rendered.id) ?? (rendered.item as DiffItem),
+                },
+              ]
+            : [],
+        ),
+      scroller: () => codeViewRef.current?.getInstance()?.getContainerElement() ?? null,
+      annotate: diffAnnotate(diffPageClient()),
+    }),
+    [annotationItems, annotationRoot],
+  );
   const filteredTreeSource = useMemo(
     () => filteredFileTreeSource(state.treeSource, state.fileFilter, treeItems),
     [state.fileFilter, state.treeSource, treeItems],
@@ -1229,6 +1254,14 @@ export function App({ config, initialStatus }: ConfigProps) {
                       renderCommentAnnotation(annotation as CommentAnnotation, item as DiffItem)
                     )
                   }
+                />
+              ) : null}
+              {state.items.length > 0 ? (
+                <DiffChatAnnotations
+                  page={diffPageClient()}
+                  root={payload.commentsSend === true ? (commentRepoRoot ?? null) : null}
+                  host={annotationHost}
+                  label={label}
                 />
               ) : null}
               {/* Over the code view, which stays as it was beneath: Open in diff lands on its hunk. */}

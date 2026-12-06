@@ -392,7 +392,7 @@ stapled_app_deadline_passed() {
   echo "Stapled-app DMG clock ($mode) for $STAPLED_DMG_NAME: $verdict (limit ${STAPLED_APP_FALLBACK_SECONDS}s)"
   case "$verdict" in
     passed\ *)
-      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' <<<"$verdict")"
+      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' < <(printf '%s\n' "$verdict"))"
       [ "$STAPLED_APP_FALLBACK_ID" != - ] || STAPLED_APP_FALLBACK_ID="unknown"
       return 0 ;;
   esac
@@ -582,7 +582,7 @@ fi
 for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
   if [ -e "$unstapled_helper/Contents/MacOS/cmux-screen-sharing" ] && ! "$XCRUN_TOOL" stapler validate "$unstapled_helper" >/dev/null 2>&1; then
     helper_ticket_log="$NOTARY_DIR/dmg-ticket.json"
-    [ -s "$helper_ticket_log" ] || "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" > "$helper_ticket_log"
+    [ -s "$helper_ticket_log" ] || notary_log_retry "$DMG_SUBMIT_ID" "$helper_ticket_log"
     if ! verify_ticket_contents_cover_slices "$helper_ticket_log" "$unstapled_helper"; then
       echo "The DMG ticket does not cover the unstapled Screen Sharing helper; refusing to staple" >&2
       exit 1
