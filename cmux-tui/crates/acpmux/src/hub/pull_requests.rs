@@ -531,6 +531,15 @@ fn embedded_urls(output: &str) -> Vec<String> {
         let rejected = line.contains("already exists") || previous.contains("already exists");
         if !rejected {
             for matched in pattern.find_iter(line) {
+                let next = line.as_bytes().get(matched.end()).copied();
+                if next.is_some_and(|byte| {
+                    matches!(
+                        byte,
+                        b'/' | b'.' | b'-' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z'
+                    )
+                }) {
+                    continue;
+                }
                 if let Some(url) = normalize_pull_url(matched.as_str())
                     && !urls.iter().any(|u| u == &url)
                 {

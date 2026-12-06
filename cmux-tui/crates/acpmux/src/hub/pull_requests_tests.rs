@@ -302,4 +302,8 @@ fn printed_url_is_the_last_line_that_is_only_a_pull_url() {
         created_url("a pull request already exists: https://github.com/o/r/pull/16"),
         None
     );
+    assert_eq!(
+        created_url("see https://github.com/o/r/pull/17/files for details"),
+        None
+    );
 }
