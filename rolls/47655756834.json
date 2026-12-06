@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47655756834",
+  "recorded_at": "2026-12-06T13:41:52Z",
+  "reason": "cmux-tui a2b944ff6825 changes the image's cmux-tui (pinned 464251af2b06)",
+  "dry_run": false,
+  "cmux_tui": "a2b944ff6825e7fe42ae11886773a2426142b7e6",
+  "fixes": [
+    {
+      "sha": "3bafda96b92189b9ea3c4fb06ab110dcec79b1ec",
+      "mergedAt": "2026-12-06T04:15:00-08:00",
+      "subject": "acpmux: the Codex pool's processes are cmux_process children (spawn-owner base red) (#75448)"
+    },
+    {
+      "sha": "e17971269783609945fa738941a33e124ac71178",
+      "mergedAt": "2026-12-06T11:45:46Z",
+      "subject": "acpmux: handoff-gap-path5 baseline, the hub carrier across daemon take-overs (RFD 0082 path 5) (#75353)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T13:41:52Z",
+    "snapshot_id": "sh-ff9397b3e76540f694da48da87b7fa82",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47655756834): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "83b1dc28558074ad0d699a71cd520cda31776c9f",
+    "image": "cloud-native-auto-a2b944ff-47655756834-1",
+    "revision": "ci-47655756834-1",
+    "at": "2026-12-06T13:41:52Z"
+  },
+  "rolled_back": false
+}
