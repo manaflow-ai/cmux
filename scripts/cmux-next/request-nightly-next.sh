@@ -5,7 +5,7 @@
 #      it: pin-cmux-tui.sh resolve-newest-published, limited to one commit), and
 #   2. it is a feat-cmux-next push (a cmux-next.yml push run exists for it).
 #      From 2026-10-26 to 2026-11-25 its Release compile was not awaited (Leo:
-#      "SKIP THE OLD FUCKING NIGHTLY BUILDS THEN WE'RE JSUT BUILDING FROM THE
+#      "Skip the old nightly builds then we're jsut building from the
 #      TIP"), so a tip that did not compile went through the whole nightly.
 #      Since 2026-11-25 the build fleet's tip check must have compiled it (or an
 #      ancestor with the same app) in Release: the precheck (precheck() below)

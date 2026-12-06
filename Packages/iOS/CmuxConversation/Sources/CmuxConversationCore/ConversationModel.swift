@@ -262,9 +262,17 @@ public enum ConversationDelivery: Sendable, Hashable, Codable {
     case delivered
     case read(Date?)
     case failed(String)
+    /// Not out yet: the link to the other side dropped and the send waits for it to come back
+    /// (``ConversationSendOutbox``). The text is what the row says ("Waiting for Studio…").
+    case waiting(String)
 
     public var isFailed: Bool {
         if case .failed = self { return true }
+        return false
+    }
+
+    public var isWaiting: Bool {
+        if case .waiting = self { return true }
         return false
     }
 }

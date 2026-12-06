@@ -80,9 +80,16 @@ export function monogramColors(hue: number, dark: boolean): { background: string
     : { background: `hsl(${hue} 55% 46%)`, color: "#fff" };
 }
 
+const CLOUD_BRIDGE = "cloud-v2";
+
 // Replaced, never mutated, on each change: the map is the useSyncExternalStore snapshot, so a
 // compiled (memoized) component that reads it re-renders when an icon changes.
-let icons: ReadonlyMap<string, HarnessIconSpec> = new Map();
+// Marks the page knows before any list: a model provider with a picker entry of its own and no artwork in
+// design/agent-icons yet draws a monogram (Particle, the Cloud plan's included models: cloudV2Inference.ts).
+const BUILT_IN: readonly (readonly [string, HarnessIconSpec])[] = [
+  ["particle", { kind: "monogram", text: "P", hue: 258, source: "default" }],
+];
+let icons: ReadonlyMap<string, HarnessIconSpec> = new Map(BUILT_IN);
 const listeners = new Set<() => void>();
 
 const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
@@ -96,6 +103,9 @@ const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
 export function rememberHarnessIcons(entries: readonly { id: string; iconSpec?: HarnessIconSpec }[]): void {
   let next: Map<string, HarnessIconSpec> | undefined;
   for (const { id, iconSpec } of entries) {
+    // cmux's Cloud bridge (`cloud-v2`) is no agent the person picked: the monogram acpmux makes of its profile
+    // name ("CV") is drawn nowhere. A chat on it draws its agent's mark where one is known, else no mark.
+    if (id === CLOUD_BRIDGE) continue;
     if (!iconSpec || same(icons.get(id), iconSpec)) continue;
     next ??= new Map(icons);
     next.set(id, iconSpec);

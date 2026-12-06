@@ -1,7 +1,7 @@
 import XCTest
 
-/// A tap on the active tab's chip in the top bar opens that tab's menu, a native menu, for every tab
-/// kind; on a web page it never opens the address field (Aziz, 2026-12-03: "on browser view on iOS,
+/// A tap on the active tab's chip in the top bar opens that tab's menu, the drawer that grows out of
+/// the chip (`TabDrawer`; Aziz, 2026-12-04), for every tab kind; on a web page it never opens the address field (Aziz, 2026-12-03: "on browser view on iOS,
 /// clicking the tab item of the browser in the top toolbar shouldn't open the omnibar; it should show
 /// the context menu for the tab"). Each tab is reached the way a person does it: a tap on the chip next
 /// to the current one pages to it, and a second tap, on the now current chip, opens its menu. With the
@@ -62,16 +62,16 @@ final class ChipTabMenuUITests: XCTestCase {
             XCTAssertTrue(chip.isSelected, "\(a) \(kind): \(id) is the active chip")
             // The chip sits in the middle of the screen once active.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
-            // The tab's menu, a native menu hanging from the chip. Every kind's menu has the tab's
-            // own rows (Command Palette…, Panes, Copy Tab ID…); a long menu scrolls, so its last rows
-            // (Close Tab) are not loaded and are no check. The app's hidden Command Palette key has
+            // The tab's menu, the drawer out of the chip. Every kind's menu has the tab's own rows
+            // (Command Palette…, Panes, Copy Tab ID…). The app's hidden Command Palette key has
             // no size.
             let opened = waitFor(4) { self.menuRow(app) != nil }
-            // The strip's trace says whether the tap ran and how the menu came up ("menu native" or "menu fallback").
+            // The strip's trace says whether the tap ran ("menu drawer").
             print("CMUX_CHIP_MENU \(a) \(kind): after tap strip=\(strip.value as? String ?? "-") rows=\(menuRows(app))")
             XCTAssertTrue(opened, "\(a) \(kind): the tab's menu opened (strip: \(strip.value as? String ?? "-"))\n\(app.debugDescription)")
-            // The native menu from the chip, not the kit's fallback.
-            XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu native"), "\(a) \(kind): a native menu (strip: \(strip.value as? String ?? "-"))")
+            // The drawer, with its close button.
+            XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu drawer"), "\(a) \(kind): the drawer (strip: \(strip.value as? String ?? "-"))")
+            XCTAssertTrue(app.buttons["tabs.tabDrawer.close"].exists, "\(a) \(kind): the drawer's close button")
             // Never the address field.
             XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field (keyboard)")
             XCTAssertFalse(app.textFields.matching(NSPredicate(format: "value CONTAINS[c] 'developer.apple.com'")).firstMatch.exists,
@@ -79,10 +79,11 @@ final class ChipTabMenuUITests: XCTestCase {
             print("CMUX_CHIP_MENU \(a) \(kind): menu=\(menuRow(app) != nil) keyboard=\(app.keyboards.firstMatch.exists) strip=\(strip.value as? String ?? "-")")
             pause(0.6)
             shot(app, "\(a)-\(kind)-2-menu")
-            // Away: a tap outside the menu closes it and the page is as it was.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            // Away: its close button runs it back into the chip and the page is as it was. (A long
+            // menu's drawer reaches the bottom of the screen, so there is no outside to tap.)
+            app.buttons["tabs.tabDrawer.close"].firstMatch.tap()
             pause(0.8)
-            XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): a tap outside closes the menu")
+            XCTAssertTrue(waitFor(3) { self.menuRow(app) == nil }, "\(a) \(kind): the close button closes the drawer")
         }
 
         // The web page's own search field (bottom) still opens the address editor.
