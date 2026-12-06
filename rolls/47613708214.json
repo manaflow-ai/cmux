@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47613708214",
+  "recorded_at": "2026-12-06T07:40:52Z",
+  "reason": "cmux-tui 00a3fca27030 changes the image's cmux-tui (pinned a96279bc5a9d)",
+  "dry_run": false,
+  "cmux_tui": "00a3fca27030b171cfc8ab1e6dfed6126aa039ab",
+  "fixes": [
+    {
+      "sha": "8aa9ed3ebd05f5229f9bb9f3959efd60a69bf734",
+      "mergedAt": "2026-12-05T20:30:59-08:00",
+      "subject": "cmux vm ls|exec|pause|...: say the app's error, not \"no API key\", when the app cannot list and the VM API has no key (#75389)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T07:40:52Z",
+    "snapshot_id": "sh-850fdc76782144b2afd7f0c0093265c3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47613708214): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "82fbe08c4ebfda3854e86570645e68999f1a30ad",
+    "image": "cloud-native-auto-00a3fca2-47613708214-1",
+    "revision": "ci-47613708214-1",
+    "at": "2026-12-06T07:40:52Z"
+  },
+  "rolled_back": false
+}
