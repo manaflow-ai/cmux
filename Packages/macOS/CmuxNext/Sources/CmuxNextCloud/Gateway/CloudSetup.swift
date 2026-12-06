@@ -444,9 +444,8 @@ public final class CloudSetup {
         await launchReadiness(harness: harness, model: model, account: account).choice
     }
 
-    /// Selects the credential used by a Cloud launch and supplies the setup refusal when needed.
-    public func launchReadiness(harness: String?, model: String?, account: String? = nil, readyClaude: Bool = false) async -> (choice: Choice, refusal: Refusal?) {
-        let snapshot = routed(await read?() ?? .init(personal: nil, organization: nil))
+    var lastRead: (snapshot: Snapshot, at: Date)?; var readBehind: Task<Void, Never>? // cmux#73990 (CloudSetup+ReadReuse.swift)
+    func launchReadiness(_ snapshot: Snapshot, harness: String?, model: String?, account: String?, readyClaude: Bool) async -> (choice: Choice, refusal: Refusal?) {
         let normalized = (harness ?? "claude").lowercased()
         let isEndpointProfile = snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true
         if isEndpointProfile || normalized == "openrouter" {
@@ -491,6 +490,17 @@ public final class CloudSetup {
             try Task.checkCancellation()
             return try await start(.own)
         }
+    }
+
+    /// Whether a home chat with no pick (the default harness and model) would launch on this Mac's own connection
+    /// credential (``Choice/connection(id:family:credentialInstance:)``), from the same read a start makes. A spare's
+    /// home warm (acpmux `warm-home`, `CloudSpareReadiness`) carries no credential, and acpmux's pool hands an agent
+    /// only to a `session/new` with the same credential (`hub/pool/mod.rs` `pool_spec_for`): for such a person the
+    /// warmed agent is never taken, and on a fresh lease's two cores it only competed with the first chat's start
+    /// (2026-11-30: load 7 on 2 cores while the chat waited ~40 s for its `session/new`). False when unread.
+    public func homeChatCarriesConnection() async -> Bool {
+        guard let read, let family = Self.family(of: nil) else { return false }
+        return routed(await read()).choice(family: family, model: nil, account: nil).connectionID != nil
     }
 
     /// The credential requirements of the chosen connection.
@@ -551,7 +561,7 @@ public final class CloudSetup {
     }
 
     /// `snapshot` without the organization families a start found unrouted.
-    private func routed(_ snapshot: Snapshot) -> Snapshot {
+    func routed(_ snapshot: Snapshot) -> Snapshot {
         var snapshot = snapshot
         snapshot.personal?.removeAll { $0.kind.map { Self.localOnlyPlanKinds.contains($0) } == true }
         snapshot.organization?.subtract(unroutedOrganization)
@@ -562,8 +572,8 @@ public final class CloudSetup {
     /// makes (``Snapshot/serves(_:)``, without unrouted organization keys). A family the read could not decide is
     /// left out: "not served" needs both this Mac's connections and the team's keys read (a team key read that was
     /// still loading must not show Connect for a family the team serves). With no reader the answer is empty, and
-    /// the picker shows nothing (`cloud.setup.state`).
-    public func served(machine: String? = nil, environment: String? = nil) async -> Readiness {
+    /// the picker shows nothing (`cloud.setup.state`). `machineLogins` (``serving()``): any machine's Claude login counts.
+    public func served(machine: String? = nil, environment: String? = nil, machineLogins: Bool = false) async -> Readiness {
         var initial = Readiness()
         if let machine, let environment {
             await loadCloudMachines?()
@@ -572,7 +582,7 @@ public final class CloudSetup {
         }
         guard let read else { return initial }
         let snapshot = routed(await read())
-        let nativeClaude = machine != nil && snapshot.serves("claude") != true
+        let nativeClaude = (machine != nil || machineLogins) && snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
         var nativeGoogleLogins: Set<String> = []
         for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
@@ -677,11 +687,12 @@ public final class CloudSetup {
     /// a Claude login on one of the person's machines or the team's gateway counts here as it does there.
     public func serving() async -> [String: Bool]? {
         guard read != nil else { return nil }
-        return await served().families.filter { Self.families.contains($0.key) }
+        return await served(machineLogins: true).families.filter { Self.families.contains($0.key) }
     }
 
     /// The connections changed: every wait checks again.
     public func connectionsChanged() {
+        lastRead = nil
         changes += 1
         let woken = waiters
         waiters = [:]

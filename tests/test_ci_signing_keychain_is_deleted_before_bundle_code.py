@@ -112,6 +112,8 @@ BUNDLE_CODE = [
     # The cmux NEXT fresh-home launch smoke (nightly.yml's pre-publish gate and its harness).
     re.compile(r"launch-smoke-gate\.sh"),
     re.compile(r"fresh_home_launch_smoke\.py"),
+    # The cmux NEXT macOS VM matrix gate: it opens the DMG on the host and runs the app in VMs.
+    re.compile(r"macos-matrix-gate\.sh"),
 ]
 # Run blocks moved out of a workflow into their own script (inline_step_scripts).
 STEP_SCRIPT = re.compile(r"scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh")
@@ -773,12 +775,18 @@ def step_level_fixture_failures(documents: dict[str, dict]) -> list[str]:
 
 
 def inline_keychain_fixture_failures(documents: dict[str, dict]) -> list[str]:
-    """INLINE_DEVELOPER_ID_KEYCHAINS (an exemption, guarded): a copy of the listed job under a new id."""
+    """INLINE_DEVELOPER_ID_KEYCHAINS (an exemption, guarded): a copy of the listed job under a new id, or, with the
+    list empty (#56767), a job that reads the certificate by bracket and runs `security import`, so the trait is
+    still checked."""
     problems = []
-    if not INLINE_DEVELOPER_ID_KEYCHAINS:
-        return problems
-    workflow, job_name = sorted(INLINE_DEVELOPER_ID_KEYCHAINS)[0]
-    base = workflow_jobs.copy_job(bracketed(documents[workflow]["jobs"][job_name]), {"environment": workflow_jobs.DROP})
+    if INLINE_DEVELOPER_ID_KEYCHAINS:
+        workflow, job_name = sorted(INLINE_DEVELOPER_ID_KEYCHAINS)[0]
+        base = workflow_jobs.copy_job(bracketed(documents[workflow]["jobs"][job_name]),
+                                      {"environment": workflow_jobs.DROP})
+    else:
+        workflow = "release.yml"
+        base = {"runs-on": "blacksmith-6vcpu-macos-26",
+                "steps": [{**CERTIFICATE_STEP, "run": 'security import "$RUNNER_TEMP/cert.p12" -k build.keychain'}]}
     fixture = with_job(documents, workflow, "inline-keychain-fixture", base)
     label = f"{workflow} inline-keychain-fixture"
     found = inline_keychain_classification(fixture)
@@ -1107,7 +1115,7 @@ def check_scripts(failures: list[str]) -> None:
         failures.append("scripts/ci/signing-keychain.sh: the default idle lock must be 600 seconds or less")
 
     dmg = read_lines("scripts/ci/notarize-nightly-dmg.sh", failures)
-    last_sign = index_of(dmg, '"$CODESIGN_TOOL" --force', last=True)
+    last_sign = index_of(dmg, '"$CODESIGN_RETRY_TOOL" --force', last=True)
     delete = index_of(dmg, '"$SIGNING_KEYCHAIN_TOOL" delete')
     first_smoke = index_of(dmg, 'launch_smokes "$APP_PATH"')
     if not (0 <= last_sign < delete < first_smoke):

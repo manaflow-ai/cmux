@@ -284,10 +284,32 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.current = current;
   }
 
+  /// Rows drawing in `frame` give it up and draw in their own (``adoptFrames``'s rule: two rows never share a frame).
+  private releaseFrame(frame: string): void {
+    for (const [holder, held] of this.frames) {
+      if (held !== frame) continue;
+      this.frames.delete(holder);
+      const row = this.get(holder);
+      if (row?.frame !== frame) continue;
+      // Written outside any event: the row keeps its place and last write.
+      const current = this.current;
+      this.current = undefined;
+      try {
+        this.set(holder, { ...row, frame: undefined }, false);
+      } finally {
+        this.current = current;
+      }
+    }
+  }
+
   // Producers identify stream progress from the event, even when its row retains settled tools.
   override set(id: string, row: AcpmuxRow, summaryChanged = !row.streaming): this {
     const adopted = this.frames.get(id);
     if (adopted !== undefined && row.frame !== adopted) row = { ...row, frame: adopted };
+    // A row coming back under the id another row adopted as its frame (a second load replaying the
+    // original records) takes its frame back: two rows sharing a React key leave orphaned rows
+    // drawn over the transcript.
+    if (this.frames.size > 0 && !this.has(id)) this.releaseFrame(id);
     const read = this.readAtOpen?.get(id);
     if (row.readAtOpen !== read) {
       if (read === undefined) {
@@ -781,7 +803,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// A steer's row, once its record (at the event being reduced) arrives, keeps the place the person
   /// sent it at (`sentPlaces`): rows that came in after the send stay under it and no row above moves
-  /// (Leo, 2026-11-22: "THEN YOU SENT SHIT THEN MY STEER
+  /// (Leo, 2026-11-22: "Then you sent stuff then my steer
   /// WENT UNDER IT"). The record's own place is where acpmux heard it, after whatever the agent wrote
   /// meanwhile, so sorting there sank the steer under rows drawn at send. Only within the turn it went
   /// into: if a turn ended or a prompt opened one between send and record, the record's place stands.

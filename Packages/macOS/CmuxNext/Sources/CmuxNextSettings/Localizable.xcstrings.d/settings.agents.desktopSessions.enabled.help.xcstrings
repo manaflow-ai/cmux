@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agents.desktopSessions.enabled.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يعرض المحادثات المفتوحة في تطبيقَي Claude و Codex لسطح المكتب على هذا الـ Mac بجانب محادثاتك. كل محادثة تستقبل الرسائل باسمها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Prikazuje razgovore otvorene u desktop aplikacijama Claude i Codex na ovom Macu pored vaših. Svaki prima poruke pod svojim imenom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Viser de chats, der er åbne i Claude- og Codex-skrivebordsappene på denne Mac, ved siden af dine egne. Hver modtager beskeder under sit eget navn."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Listet die Chats, die in den Desktop-Apps von Claude und Codex auf diesem Mac geöffnet sind, neben deinen eigenen auf. Jeder nimmt Nachrichten unter seinem eigenen Namen an."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Muestra los chats abiertos en las apps de escritorio de Claude y Codex en este Mac junto a los tuyos. Cada uno recibe mensajes con su propio nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Affiche les discussions ouvertes dans les apps de bureau Claude et Codex sur ce Mac à côté des vôtres. Chacune reçoit des messages sous son propre nom."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Elenca le chat aperte nelle app desktop di Claude e Codex su questo Mac accanto alle tue. Ognuna riceve messaggi con il proprio nome."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "この Mac の Claude と Codex のデスクトップアプリで開いているチャットを、自分のチャットと並べて表示します。各チャットは自分の名前でメッセージを受け取れます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "បង្ហាញការជជែកដែលបើកក្នុងកម្មវិធី Claude និង Codex លើផ្ទៃតុនៅលើ Mac នេះ ក្បែរការជជែករបស់អ្នក។ ការជជែកនីមួយៗទទួលសារតាមឈ្មោះរបស់វា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 Mac의 Claude 및 Codex 데스크톱 앱에 열려 있는 채팅을 내 채팅과 함께 표시합니다. 각 채팅은 자기 이름으로 메시지를 받습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Viser chattene som er åpne i Claude- og Codex-skrivebordsappene på denne Macen, ved siden av dine egne. Hver tar imot meldinger under sitt eget navn."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pokazuje czaty otwarte w aplikacjach komputerowych Claude i Codex na tym Macu obok Twoich. Każdy przyjmuje wiadomości pod własną nazwą."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lista as conversas abertas nos apps de desktop do Claude e do Codex neste Mac ao lado das suas. Cada uma recebe mensagens pelo próprio nome."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Показывает чаты, открытые в настольных приложениях Claude и Codex на этом Mac, рядом с вашими. Каждый принимает сообщения под своим именем."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "แสดงแชตที่เปิดอยู่ในแอปเดสก์ท็อป Claude และ Codex บน Mac เครื่องนี้ไว้ข้างแชตของคุณ แต่ละแชตรับข้อความด้วยชื่อของตัวเอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu Mac’teki Claude ve Codex masaüstü uygulamalarında açık olan sohbetleri kendi sohbetlerinizin yanında listeler. Her biri kendi adıyla mesaj alır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Показує чати, відкриті в настільних програмах Claude і Codex на цьому Mac, поруч із вашими. Кожен приймає повідомлення під власним іменем."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Liệt kê các cuộc trò chuyện đang mở trong ứng dụng máy tính Claude và Codex trên máy Mac này bên cạnh các cuộc trò chuyện của bạn. Mỗi cuộc trò chuyện nhận tin nhắn theo tên riêng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在你自己的对话旁列出这台 Mac 上 Claude 和 Codex 桌面应用中打开的对话。每个对话都以自己的名称接收消息。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在你自己的對話旁列出這台 Mac 上 Claude 和 Codex 桌面 App 中開啟的對話。每個對話都以自己的名稱接收訊息。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

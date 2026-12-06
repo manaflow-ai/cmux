@@ -195,6 +195,12 @@ fn new_tab_and_jump() {
         json!({"case": "newTabInputReady", "token": "t"})
     );
     refused("newTab.inputReady", json!({"token": "t".repeat(129)}));
+    assert_eq!(
+        ask("newTab.viewShown", json!({"shown": false})),
+        json!({"case": "newTabViewShown", "shown": false})
+    );
+    refused("newTab.viewShown", json!({"shown": "no"}));
+    refused("newTab.viewShown", json!({}));
     for (method, name) in [
         ("newTab.touched", "touched"),
         ("newTab.context", "newTabContext"),
@@ -434,6 +440,16 @@ fn run_action_refuses_a_present_key_it_cannot_pass_on() {
         (json!("auto"), json!(3), json!(true))
     );
     assert_eq!(place["sessions"], json!(["s"]));
+    // A chat asks for its conversation back from the terminal that holds it: `chat`, on the toggle alone.
+    assert_eq!(
+        ask(
+            "action.run",
+            json!({"id": "palette.toggleTerminalChat", "session": "s", "mode": "chat"})
+        )["mode"],
+        "chat"
+    );
+    refused("action.run", json!({"id": "palette.toggleTerminalChat", "mode": "terminal"}));
+    refused("action.run", json!({"id": "x", "mode": "chat"}));
     refused("action.run", json!({"id": "chatPlace.set", "sessions": ["s"], "session": "t"}));
     refused("action.run", json!({"id": "chatPlace.set", "sessions": ["a,b"]}));
     refused("action.run", json!({"id": "chatPlace.set", "queued": 100_001}));

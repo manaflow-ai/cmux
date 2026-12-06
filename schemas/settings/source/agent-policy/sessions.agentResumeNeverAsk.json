@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Whether cmux asks to change an agent's own hook files is the person's call."
+}

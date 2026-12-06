@@ -1,0 +1,43 @@
+{
+  "data": [
+    {
+      "type": "subscriptionGroups",
+      "id": "22433557",
+      "attributes": {
+        "referenceName": "cmux Plans"
+      },
+      "relationships": {
+        "subscriptions": {
+          "links": {
+            "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/relationships/subscriptions",
+            "related": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/subscriptions"
+          }
+        },
+        "subscriptionGroupLocalizations": {
+          "links": {
+            "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/relationships/subscriptionGroupLocalizations",
+            "related": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/subscriptionGroupLocalizations"
+          }
+        },
+        "versions": {
+          "links": {
+            "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/relationships/versions",
+            "related": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557/versions"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionGroups/22433557"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/apps/6783338052/subscriptionGroups?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 1,
+      "limit": 200
+    }
+  }
+}

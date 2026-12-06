@@ -78,6 +78,8 @@ const COMMANDS: &[&str] = &[
     "agent-transfer-commit",
     "agent-transfer-abort",
     "agent-transfer-source",
+    "agent-transfer-info",
+    "agent-transfer-preflight",
     "agent-inventory",
     "agent-inventory-refresh",
     "agent-inventory-watch",
@@ -149,6 +151,9 @@ const CAPABILITIES: &[&str] = &[
     // Both ride commands this carrier already admits (`set-divider-visible`, `split`).
     crate::mux::SPLIT_DIVIDER_VISIBILITY_CAPABILITY,
     split_kind::SPLIT_AROUND_CAPABILITY,
+    crate::SPLIT_SIZING_POLICY_CAPABILITY,
+    crate::CLOSE_SIZING_POLICY_CAPABILITY,
+    crate::LAYOUT_REVISION_FENCE_CAPABILITY,
     SESSION_IDENTITY_CAPABILITY,
     TERMINAL_ENV_CAPABILITY,
     TERMINAL_PLACEMENT_ENV_CAPABILITY,
@@ -173,6 +178,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::CREDENTIAL_WITHDRAWAL_CAPABILITY,
     agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY,
     agent_session_attach::agent_session_start::CLAUDE_TEAM_ROUTE_CAPABILITY,
+    agent_session_attach::agent_session_start::HOSTED_MCP_CAPABILITY,
     // A start with no folder (`agent-session-start`, already admitted): the machine makes
     // `~/chats/<id>`. Without it here the app refuses a no-folder start before sending it.
     AGENT_SESSION_START_NO_CWD_CAPABILITY,

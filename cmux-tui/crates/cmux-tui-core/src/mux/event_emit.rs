@@ -3,6 +3,14 @@
 use super::*;
 use crate::mux::resource_content::collect_screen_split_ids;
 
+/// Runs once, at the next committed workspace delta of session `.0`'s mux, after its commit
+/// and before its event, with the registry lock still held: a test reads the committed rows
+/// there, as a stream on its own reader can. By session: tests share the process.
+#[cfg(test)]
+type CommittedHook = (String, Box<dyn FnOnce() + Send>);
+#[cfg(test)]
+static COMMITTED_BEFORE_EMIT_FOR_TEST: Mutex<Option<CommittedHook>> = Mutex::new(None);
+
 impl Mux {
     /// The revision of what `list-workspaces` shows (`list-workspaces-known-v1`,
     /// mux/tree_revision.rs). Read it before reading the tree.
@@ -216,6 +224,16 @@ impl Mux {
         }
     }
 
+    /// Set the hook [`COMMITTED_BEFORE_EMIT_FOR_TEST`] runs for this mux.
+    #[cfg(test)]
+    pub(crate) fn set_workspace_committed_hook_for_test(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *COMMITTED_BEFORE_EMIT_FOR_TEST.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((self.session.clone(), Box::new(hook)));
+    }
+
     pub(super) fn emit_committed_workspace_delta(
         &self,
         registry: &WorkspaceRegistry,
@@ -223,6 +241,14 @@ impl Mux {
         selection_resync: bool,
     ) {
         debug_assert!(delta.workspace_revision.is_some());
+        #[cfg(test)]
+        if let Some((_, hook)) = COMMITTED_BEFORE_EMIT_FOR_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|(session, _)| *session == self.session)
+        {
+            hook();
+        }
         // One read per delta, here, instead of one per subscriber in
         // `tree_delta_json`. A failed read leaves the fields out, as before.
         delta.mutation = delta

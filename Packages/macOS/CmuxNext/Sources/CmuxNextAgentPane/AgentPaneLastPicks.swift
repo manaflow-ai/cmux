@@ -105,12 +105,17 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         return harnesses.last(where: { $0.harness == harness })?.model
     }
 
-    /// Records `pick` for every folder and for `folder`.
-    public mutating func record(_ pick: Pick, folder: String?) {
-        global = pick
+    /// Records `pick` as its harness's own last choice: the newest of ``harnesses``.
+    public mutating func recordHarness(_ pick: Pick) {
         harnesses.removeAll { $0.harness == pick.harness }
         harnesses.append(Pick(harness: pick.harness, model: pick.model))
         if harnesses.count > Self.maxHarnesses { harnesses.removeFirst(harnesses.count - Self.maxHarnesses) }
+    }
+
+    /// Records `pick` for every folder and for `folder`.
+    public mutating func record(_ pick: Pick, folder: String?) {
+        global = pick
+        recordHarness(pick)
         guard let folder else { return }
         folders.removeAll { $0.folder == folder }
         folders.append(FolderPick(folder: folder, harness: pick.harness, model: pick.model))
@@ -132,6 +137,9 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// The person started a Cloud chat in this folder of this Mac or GitHub repository (`cloudStarted`,
     /// `github:owner/name`): later pages with Cloud picked default to it (cmux#53226).
     public var cloudStarted: String?
+    /// The pick is its harness's own last choice only (`scope: "harness"`, a started chat's): it updates
+    /// ``AgentPaneLastPicks/harnesses`` and leaves the New Tab's agent and picks as they were (cmux#74125).
+    public var harnessOnly = false
     /// The agent pick is for a Cloud machine (`place: "cloud"`): it is Cloud's last pick
     /// (``AgentPaneLastPicks/cloud``), never this Mac's.
     public var forCloud = false
