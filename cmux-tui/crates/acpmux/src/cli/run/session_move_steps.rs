@@ -343,11 +343,12 @@ pub(super) async fn move_steps(
                 destination_top.pop();
             }
         }
-        // Explicit folder overrides preserve their established behavior. Shared checkout
-        // bytes stay until its last local session moves.
+        // same_folder describes a complete copy for namespace rebinding, not physical
+        // path identity. Only a complete copy can retire its source. Explicit folder
+        // overrides retain their source, as do checkouts another local session uses.
         let retire_source = args.cwd.is_none()
             && !args.leave_dirty
-            && !same_folder
+            && same_folder
             && cleanup::exclusive(src, &id, &source_top).await?;
         if retire_source {
             let stage = std::time::Instant::now();
