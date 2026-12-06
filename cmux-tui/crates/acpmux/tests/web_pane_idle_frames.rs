@@ -25,6 +25,10 @@ use std::time::Duration;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+/// Claude Code's own model list (`hub/live_models.rs`): the live-list half of a probe batch.
+const FAKE_LIVE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_live_claude.py");
+/// A model only the fake's live list has, so a test sees the live probe answered.
+const LIVE_ONLY_MODEL: &str = "claude-fable-5-2";
 const PANE: &str = "cmux-agent://pane";
 /// After the startup's replies and pushes: what follows a start is not idle traffic.
 const SETTLE: Duration = Duration::from_secs(5);
@@ -46,7 +50,10 @@ impl Daemon {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
             home.join("config.json"),
-            json!({"harnesses": {"fake": {"argv": ["python3", FAKE]}}, "defaultHarness": "fake",
+            json!({"harnesses": {"fake": {"argv": ["python3", FAKE]},
+                    "liveclaude": {"argv": ["python3", FAKE_LIVE_CLAUDE], "kind": "claude-stdio",
+                        "env": {"CLAUDE_CONFIG_DIR": home.join("claude-home")}}},
+                "defaultHarness": "fake",
                 "permissionPolicy": "approve-all", "pool": {"debounceMs": 0}})
             .to_string(),
         )
@@ -195,12 +202,19 @@ async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
 
 /// The startup probe batch tells the page once that its lists changed: before, each harness's
 /// probe announced on its own, 3 `harnesses_changed` in 40 ms, 65 s after the start (rbx,
-/// 2026-12-06), each one a wake and a model-list read of every watching page.
+/// 2026-12-06), each one a wake and a model-list read of every watching page; and the live-list
+/// probes (Claude Code, Codex) ran in sub-tasks outside the batch and announced apart again.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "100 s: run with --ignored"]
 async fn the_startup_probe_batch_announces_once() {
     let (_d, mut ws) = app_pane("probe").await;
     let seen = frames_in(&mut ws, PAST_STARTUP_PROBE).await;
+    // The batch covered both halves: the ACP probes and Claude Code's live list (its own sub-tasks).
+    let models = call(&mut ws, 90, "_acpmux/models", json!({})).await;
+    assert!(
+        models.to_string().contains(LIVE_ONLY_MODEL),
+        "the live list never answered, so its path went untested: {models}"
+    );
     let announces = seen.get("_acpmux/harnesses_changed").copied().unwrap_or(0);
     assert!(announces <= 1, "the startup probe batch announced {announces} times: {seen:?}");
 }
