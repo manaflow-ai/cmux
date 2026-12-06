@@ -8,7 +8,7 @@ import os
 /// a text field whose `contentType` is `.oneTimeCode` (`displayOTPAutoFillRelativeToRect:ofView:
 /// completionHandler:`, then `dismissAutoFill`). ``SystemOneTimeCodeList`` holds one; tests pass a fake.
 struct SystemOneTimeCodeService {
-    /// Shows the list at `rect` (in `view`'s coordinates); `picked` gets the code the person picks.
+    /// Shows the list under `rect`, in the coordinates of `view`'s window; `picked` gets the code the person picks.
     var show: @MainActor (_ rect: CGRect, _ view: NSView, _ picked: @escaping @MainActor @Sendable (String) -> Void) -> Void
     /// Hides the list.
     var dismiss: @MainActor () -> Void

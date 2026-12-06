@@ -99,7 +99,9 @@ final class SystemOneTimeCodeList {
             guard !tab.isAgentDriven, let window = view.window, window.isVisible, appIsActive(),
                   let rect = Self.fieldRect(anchor, in: view) else { return }
             shownOver = view
-            service.show(rect, view) { [weak tab, weak self, weak view] code in
+            // The service places its list under a rect in the window's coordinates, whatever view it
+            // is given (measured on macOS 27 with a real code: a view rect showed at the window's corner).
+            service.show(view.convert(rect, to: nil), view) { [weak tab, weak self, weak view] code in
                 if let self, let view, self.shownOver === view { self.shownOver = nil }
                 guard let tab else { return }
                 Task { _ = await tab.fillVerificationCode(code) }

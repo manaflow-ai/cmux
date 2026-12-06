@@ -213,15 +213,34 @@ import WebKit
         list.update(.focused(VerificationFieldAnchor(rect: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.1))), in: tab, page: page)
         let shown = try #require(fake.shown.first)
         #expect(shown.view === page)
-        // Top-left viewport fractions become the view's own coordinates.
-        let expected = page.isFlipped ? CGRect(x: 100, y: 150, width: 200, height: 30) : CGRect(x: 100, y: 120, width: 200, height: 30)
-        #expect(shown.rect == expected)
+        // Top-left viewport fractions become the window's coordinates (origin at the bottom left):
+        // the system service places its list under a rect in the window's coordinates.
+        #expect(shown.rect == CGRect(x: 100, y: 120, width: 200, height: 30))
         #expect(list.isShown)
 
         fake.pick?("482913")
         #expect(!list.isShown)
         let filled = try await until { tab.commands.contains(.evaluate(VerificationPageScripts.fillScript(code: "482913"))) }
         #expect(filled, "the picked code was not typed into the page")
+    }
+
+    /// A page that does not fill its window: the rect is the field's place in the window, not in the page.
+    @Test func theListIsPlacedInTheWindowsCoordinates() throws {
+        let fake = FakeService()
+        let list = SystemOneTimeCodeList(service: fake.service, appIsActive: { true })
+        let tab = MockBrowserEngine().makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        tab.contentView.frame = NSRect(x: 200, y: 100, width: 400, height: 300)
+        root.addSubview(tab.contentView)
+        window.contentView = root
+        window.orderFrontRegardless()
+        defer { window.close() }
+
+        list.update(.focused(VerificationFieldAnchor(rect: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.1))), in: tab, page: tab.contentView)
+        let shown = try #require(fake.shown.first)
+        #expect(shown.rect == CGRect(x: 300, y: 220, width: 200, height: 30))
     }
 
     /// The system has one list for the app: a page that left its field hides it only while it is
