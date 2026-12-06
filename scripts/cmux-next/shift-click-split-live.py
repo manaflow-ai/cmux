@@ -99,14 +99,23 @@ def others():
     return [pane for pane in panes() if pane is not terminal and pane.get("id") != (terminal or {}).get("id")]
 
 
-def shift_click(row):
-    """Shift-hover (the link filter answers), then a Shift-click on column 4 of viewport row `row`."""
+def row_of(text):
+    """The viewport row whose line is `text`, read now: a split narrows the terminal and the shell redraws its
+    prompt, so the printed lines move down after the first Shift-click."""
+    rows = terminal_text().split("\n")
+    return next((i for i, line in enumerate(rows) if line.strip() == text), None)
+
+
+def shift_click(text):
+    """Shift-hover (the link filter answers), then a Shift-click on column 4 of the row that shows `text`."""
+    row = row_of(text)
+    check(row is not None, f"the terminal shows {text!r}")
     rpc("debug.terminal.links", {"clear": True})
     for _ in range(2):
         rpc("debug.terminal.links", {"tab": TERMINAL, "hover": [4, row], "keys": ["shift"]})
         time.sleep(0.5)  # test harness: the filter's off-main answer and the pointer sent again
     reply = rpc("debug.terminal.links", {"tab": TERMINAL, "click": [4, row], "keys": ["shift"]})
-    safe_print(f"shift-click row {row}: hovered={reply.get('hovered')!r}", flush=True)
+    safe_print(f"shift-click row {row} ({text}): hovered={reply.get('hovered')!r}", flush=True)
     time.sleep(1.5)  # sleep-ok: observation window; the open runs after the click returns
     return rpc("debug.terminal.links").get("opened") or []
 
@@ -182,7 +191,7 @@ try:
 
     snap("0-start")
     # 1. Shift-click on a link: a new split on the right shows it.
-    opened = shift_click(0)
+    opened = shift_click(LINK_A)
     check(f"browser-split:{LINK_A}" in opened, f"Shift-click on a link asks for the split on the right ({opened})")
     right = quiet_wait(lambda: next((p for p in others() if any(LINK_A in u for u in browser_urls(p))), None), 15)
     check(bool(right), f"the link shows in a new pane beside the terminal ({json.dumps(panes())[:600]})")
@@ -190,7 +199,7 @@ try:
     snap("1-first-shift-click")
 
     # 2. A second Shift-click reuses that split: a tab there, no third pane.
-    opened = shift_click(1)
+    opened = shift_click(LINK_B)
     check(f"browser-split:{LINK_B}" in opened, f"the second Shift-click asks for the split on the right ({opened})")
     reused = quiet_wait(lambda: next((p for p in others() if any(LINK_B in u for u in browser_urls(p))), None), 15)
     check(bool(reused) and right and reused.get("id") == right.get("id"), "the second link is a tab in the same right pane")
@@ -198,7 +207,7 @@ try:
     snap("2-second-shift-click")
 
     # 3. Shift-click on plain text opens nothing.
-    opened = shift_click(2)
+    opened = shift_click("plain words here")
     check(opened == [], f"Shift-click on plain text opens nothing ({opened})")
     check(len(panes()) == 2, f"plain text adds no pane ({len(panes())})")
     snap("3-plain-text")
