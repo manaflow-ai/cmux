@@ -153,3 +153,65 @@ test("signed out: one plain line asks to sign in, with no buttons", async () => 
   expect(element.querySelector("button")).toBeNull();
   page.unmount();
 });
+
+test("Inference & credits: quotas as a share used with the server's multiple and estimate, wallets, and packs to buy", async () => {
+  const page = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.inferenceCredits)),
+  });
+  const element = card(page.container)!;
+  expect(element.querySelector("[data-billing-inference]")!.textContent).toBe("Inference & Credits");
+  // Model bars only (machine minutes stay the card's own meter), each a percentage, never dollars.
+  const bars = [...element.querySelectorAll<HTMLElement>("[data-inference-bar]")];
+  expect(bars.map((bar) => `${bar.dataset.inferenceBar}:${bar.dataset.inferenceWindow}`)).toEqual([
+    "inference_zdr:month",
+    "inference_zdr:5",
+    "inference_retained:month",
+  ]);
+  expect(bars[0]!.querySelector("[data-inference-figure]")!.textContent).toBe("40% used");
+  expect(bars[0]!.querySelector("[data-inference-note]")!.textContent).toContain("about 160 agent prompts a month");
+  expect(bars[1]!.querySelector("[data-inference-figure]")!.textContent).toBe("100% used");
+  expect(bars[1]!.querySelector("[data-inference-note]")!.textContent).toBe("Frees up as older usage ages out");
+  expect(bars[2]!.querySelector("[data-inference-note]")!.textContent).toContain("about 800 agent prompts a month");
+  expect(bars.map((bar) => bar.textContent).join(" ")).not.toContain("$");
+  // The multiple is the answer's.
+  const shared = element.querySelector<HTMLElement>("[data-inference-shared]")!;
+  expect(shared.dataset.inferenceShared).toBe("off");
+  expect(shared.textContent).toContain("5× more included usage, free");
+  // Wallets and packs.
+  const models = element.querySelector<HTMLElement>('[data-credits="inference"]')!;
+  expect(models.querySelector("[data-credits-balance]")!.textContent).toBe("640 credits");
+  expect([...models.querySelectorAll<HTMLElement>("[data-credits-pack]")].map((b) => b.textContent)).toEqual([
+    "Buy $10 · 1,000 credits",
+    "Buy $25 · 2,500 credits",
+    "Buy $100 · 10,000 credits",
+  ]);
+  expect(element.querySelector<HTMLElement>("[data-auto-top-up]")!.dataset.autoTopUp).toBe("off");
+  // Nothing ran until a click; then exactly the pack and kind clicked.
+  expect(page.provider.actionsRun).toEqual([]);
+  const machines = element.querySelector<HTMLElement>('[data-credits="machine_minutes"]')!;
+  await act(async () => machines.querySelector<HTMLElement>('[data-credits-pack="pack_25"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun[0]).toEqual({
+    action: "billing.openPortal",
+    args: { credits: "machine_minutes", pack: "pack_25", source: "settings" },
+  });
+  await act(async () => shared.querySelector<HTMLElement>('[data-billing-action="shared-data"]')!.click());
+  expect(window.location.hash).toBe("#/settings/cloud");
+  expect(page.provider.actionsRun.length).toBe(1);
+  page.unmount();
+});
+
+test("a backend with no account usage, or with no packs, sells nothing", async () => {
+  const none = await renderCard(<BillingCard />);
+  expect(card(none.container)!.querySelector("[data-billing-inference]")).toBeNull();
+  none.unmount();
+  const fixture = structuredClone(mockBilling.inferenceCredits);
+  fixture.account_usage!.packs = [];
+  fixture.account_usage!.retained.available = false;
+  const page = await renderCard(<BillingCard />, { setup: (provider) => void (provider.billing = fixture) });
+  const element = card(page.container)!;
+  expect(element.querySelector("[data-credits-pack]")).toBeNull();
+  expect(element.querySelectorAll("[data-credits-unavailable]").length).toBe(2);
+  expect(element.querySelector("[data-inference-shared]")).toBeNull();
+  page.unmount();
+});

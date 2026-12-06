@@ -785,6 +785,56 @@ export interface BillingSummary {
   test_mode: boolean;
   /** Reads that failed: "usage", "machines", "models". */
   missing: string[];
+  /** The account's model quotas, credits and packs (`GET /v1/account/usage`); absent where the backend has none. */
+  account_usage?: AccountUsage | null;
+}
+
+/** Mirrors cloud-ts/packages/protocol/src/ext/pricing.ts (`AccountUsage`, `UsageBar`, `CreditBalance`, `CreditPack`). */
+export type AccountCreditKind = "inference" | "machine_minutes";
+export interface AccountUsageBar {
+  kind:
+    | "inference_zdr"
+    | "inference_retained"
+    | "machine_minutes"
+    | "machines"
+    | "saved_machines"
+    | "size"
+    | "spend_cap";
+  scope: "person" | "team";
+  unit: "usd" | "minutes" | "machines";
+  used: number;
+  limit: number;
+  /** A rolling window's length; absent: the month. */
+  window_hours?: number;
+  /** Unix milliseconds; null for a rolling window. */
+  resets_at: number | null;
+}
+export interface AccountUsage {
+  version: string;
+  plan: { id: string | null; label: string | null; price_usd: number | null; upgrade_to: string | null };
+  bars: AccountUsageBar[];
+  credits: { kind: AccountCreditKind; balance: number; granted: number; spent: number; expires_at: number | null }[];
+  retained: {
+    available: boolean;
+    providers: string[];
+    agreed_at: number | null;
+    team_required: boolean;
+    team_enabled: boolean;
+    can_manage_team: boolean;
+    active: boolean;
+  };
+  retained_multiplier: number | null;
+  estimated_prompts: { zdr: number | null; retained: number | null };
+  auto_top_up: {
+    available: boolean;
+    enabled: boolean;
+    cap_usd: number;
+    default_cap_usd: number;
+    max_cap_usd: number;
+    used_usd: number;
+  };
+  packs: { id: string; price_usd: number; credits: number }[];
+  can_grant: boolean;
 }
 
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */

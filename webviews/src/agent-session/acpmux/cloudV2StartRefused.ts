@@ -1,5 +1,6 @@
 import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta } from "./cloudV2";
+import { cloudLimit, type CloudLimit } from "./cloudLimit";
 import { cloudSetupName } from "./cloudSetup";
 import { translate } from "./i18n";
 import { isAgentHome } from "./sessionList";
@@ -76,7 +77,8 @@ export function cloudV2RefusalCarded(
 
 /// A refusal on a later turn of a v2 chat (the model login expired mid-chat, a limit reached since): no start card
 /// (the chat stays), a line above the composer instead. `setUp`: the refusal is one Set up Cloud answers.
-export type CloudV2TurnRefusal = { key: string; message: string; setUp: boolean };
+/// `limit`: the refusal is a plan limit (cloudLimit.ts): the line draws the same ways past it as the start card.
+export type CloudV2TurnRefusal = { key: string; message: string; setUp: boolean; limit?: CloudLimit };
 
 export function cloudV2TurnRefusal(
   sessionId: string | undefined,
@@ -86,10 +88,12 @@ export function cloudV2TurnRefusal(
 ): CloudV2TurnRefusal | undefined {
   const refusal = isCloudV2Chat(summary) ? summary?.cloudV2?.refusal : undefined;
   if (!sessionId || !refusal || prompts < 2 || working) return undefined;
+  const limit = cloudLimit(refusal.code, refusal.details);
   return {
     key: `${sessionId}:${prompts}:${refusal.code}`,
     message: refusal.message ?? refusal.code,
     setUp: refusal.code === "cloud_setup_required",
+    ...(limit ? { limit } : {}),
   };
 }
 

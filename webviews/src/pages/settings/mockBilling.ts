@@ -3,7 +3,7 @@
 // mock host's default. The numbers are fixture values matching the NEXT plan tiers (the page never
 // has a plan's numbers of its own: every limit is the server's); plan names are the app's
 // (`BillingStrings.planName`); no price comes from here.
-import type { BillingMeter, BillingSummary } from "./ops";
+import type { AccountUsage, BillingMeter, BillingSummary } from "./ops";
 
 const END = Date.UTC(2027, 0, 1);
 
@@ -15,7 +15,14 @@ function meter(id: BillingMeter["id"], unit: BillingMeter["unit"], used: number,
   return { id, unit, used, limit, left: Math.max(limit - used, 0), fraction, state };
 }
 
-export type MockBillingState = "noPlan" | "planNoCard" | "zeroUsage" | "midUsage" | "overLimit" | "includedModels";
+export type MockBillingState =
+  | "noPlan"
+  | "planNoCard"
+  | "zeroUsage"
+  | "midUsage"
+  | "overLimit"
+  | "includedModels"
+  | "inferenceCredits";
 
 export const mockBilling: Record<MockBillingState, BillingSummary> = {
   noPlan: {
@@ -116,5 +123,58 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     payment: { attached: true, brand: "visa", last4: "4242" },
     test_mode: false,
     missing: [],
+  },
+  // NEXT Plus with the account's model quotas, credits and packs (`GET /v1/account/usage`): fixture numbers in
+  // the answer's shape; the page reads every one of them from the answer.
+  inferenceCredits: {
+    plan_id: "next_plus",
+    plan_name: "cmux NEXT Plus",
+    has_plan: true,
+    upgrade_plan: "next_pro",
+    period_end_ms: END,
+    meters: [meter("machine_hours", "hours", 20, 100), meter("machines_running", "machines", 1, 8)],
+    payment: { attached: true, brand: "visa", last4: "4242" },
+    test_mode: true,
+    missing: [],
+    account_usage: {
+      version: "fixture",
+      plan: { id: "next_plus", label: "cmux NEXT Plus", price_usd: 20, upgrade_to: "next_pro" },
+      bars: [
+        { kind: "inference_zdr", scope: "person", unit: "usd", used: 3.2, limit: 8, resets_at: END },
+        {
+          kind: "inference_zdr",
+          scope: "person",
+          unit: "usd",
+          used: 1.5,
+          limit: 1.5,
+          window_hours: 5,
+          resets_at: null,
+        },
+        { kind: "inference_retained", scope: "person", unit: "usd", used: 0, limit: 40, resets_at: END },
+        { kind: "machine_minutes", scope: "team", unit: "minutes", used: 1200, limit: 6000, resets_at: END },
+      ],
+      credits: [
+        { kind: "inference", balance: 640, granted: 1000, spent: 360, expires_at: Date.UTC(2027, 11, 1) },
+        { kind: "machine_minutes", balance: 0, granted: 0, spent: 0, expires_at: null },
+      ],
+      retained: {
+        available: true,
+        providers: ["particle"],
+        agreed_at: null,
+        team_required: false,
+        team_enabled: false,
+        can_manage_team: false,
+        active: false,
+      },
+      retained_multiplier: 5,
+      estimated_prompts: { zdr: 160, retained: 800 },
+      auto_top_up: { available: true, enabled: false, cap_usd: 0, default_cap_usd: 10, max_cap_usd: 100, used_usd: 0 },
+      packs: [
+        { id: "pack_10", price_usd: 10, credits: 1000 },
+        { id: "pack_25", price_usd: 25, credits: 2500 },
+        { id: "pack_100", price_usd: 100, credits: 10000 },
+      ],
+      can_grant: false,
+    } satisfies AccountUsage,
   },
 };
