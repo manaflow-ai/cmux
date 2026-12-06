@@ -19,6 +19,7 @@ async fn pull_requests_lists_each_url_gh_pr_create_printed_once() {
     let opened = json!([
         "https://github.com/manaflow-ai/cmux/pull/7",
         "https://github.com/manaflow-ai/cmux-tui/pull/8",
+        "https://github.com/manaflow-ai/cmux/pull/13",
     ]);
     assert_eq!(hub.session_summary(&session)["pullRequests"], opened);
     let meta = serde_json::to_value(session.meta()).unwrap();
