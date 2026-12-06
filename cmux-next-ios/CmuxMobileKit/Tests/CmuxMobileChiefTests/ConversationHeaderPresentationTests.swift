@@ -63,6 +63,12 @@ struct ConversationHeaderPresentationTests {
     @Test func headerUsesOnlyTheNativeScrollEdgeEffect() {
         let controller = makeController()
         defer { controller.store.stop() }
+        // Over a conversation background, where the transcript used to be masked under the header.
+        var info = ConversationInfo(id: "demo", title: "Chief", kind: .group, participants: [])
+        info.background = ConversationBackground(id: "bg", kind: .color, colors: ["#20304A"], luminance: 0.03)
+        controller.store.apply(.conversationChanged(info))
+        controller.applyBackground(animated: false)
+        #expect(controller.store.background != nil)
         controller.additionalSafeAreaInsets.top = 62
         controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         controller.view.layoutIfNeeded()

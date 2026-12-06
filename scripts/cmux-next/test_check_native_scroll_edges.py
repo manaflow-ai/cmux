@@ -18,7 +18,7 @@ MAC = "Packages/macOS/CmuxNext/Sources/Feature/"
 
 
 class NativeScrollEdges(unittest.TestCase):
-    def check(self, files: dict[str, str], baseline: str = "") -> list[str]:
+    def check(self, files: dict[str, str], baseline: str = "", strict: bool = False) -> list[str]:
         root = Path(tempfile.mkdtemp())
         for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -28,7 +28,7 @@ class NativeScrollEdges(unittest.TestCase):
             (root / edges.BASELINE).write_text(baseline)
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-        return edges.check(root)
+        return edges.check(root, strict=strict)
 
     def rules(self, files: dict[str, str], baseline: str = "") -> list[str]:
         return sorted({failure.split(": ")[1] for failure in self.check(files, baseline) if not failure.startswith(edges.BASELINE)})
@@ -101,12 +101,36 @@ class NativeScrollEdges(unittest.TestCase):
     # The baseline.
 
     def test_a_reviewed_row_passes_and_a_stale_one_fails(self):
-        row = f"{MAC}Fade.swift\tfade-type\ttab strip ends, horizontal\n"
+        row = f"{MAC}Fade.swift\tfade-type\t1\ttab strip ends, horizontal\n"
         files = {MAC + "Fade.swift": "final class TabEdgeFade {}\n"}
         self.assertEqual(self.check(files, row), [])
         stale = self.check({MAC + "Fade.swift": "final class Tab {}\n"}, row)
         self.assertEqual(len(stale), 1)
-        self.assertIn("stale row", stale[0])
+        self.assertIn("delete the row", stale[0])
+
+    def test_a_listed_file_cannot_add_another_fake_under_its_rule(self):
+        # The review of #PR: keyed by path and rule alone, a listed file could bring back any fake of that rule.
+        row = f"{IOS}Grid.swift\tscroll-gradient\t1\tthe grid's background\n"
+        one = "func f() { _ = s.contentOffset }\nlet bg = LinearGradient(colors: [], startPoint: .top, endPoint: .bottom)\n"
+        self.assertEqual(self.check({IOS + "Grid.swift": one}, row), [])
+        two = one + "let fade = LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)\n"
+        self.assertEqual(self.rules({IOS + "Grid.swift": two}, row), ["scroll-gradient"])
+
+    def test_a_row_for_a_file_not_in_the_tree_is_judged_only_when_strict(self):
+        # The pre-push gate's trees hold only changed files; CI's whole tree runs --strict.
+        row = f"{MAC}Gone.swift\tfade-type\t1\tgone\n"
+        files = {MAC + "Other.swift": "let x = 1\n"}
+        self.assertEqual(self.check(files, row), [])
+        self.assertEqual(len(self.check(files, row, strict=True)), 1)
+
+    def test_other_spellings_of_a_fake_fail(self):
+        self.assertEqual(self.rules({IOS + "A.swift": "list.safeAreaInset(edge: .bottom) { bar }\n"
+                                                      "var bar: some View { Text(\"a\").background { Rectangle().fill(.bar) } }\n"}),
+                         ["material-strip"])
+        self.assertEqual(self.rules({IOS + "B.swift": "func f() { _ = s.contentOffset }\n"
+                                                      "let s = Rectangle().fill(.linearGradient(colors: [], startPoint: .top, endPoint: .bottom))\n"}),
+                         ["scroll-gradient"])
+        self.assertEqual(self.rules({MAC + "C.swift": "var body: some View { content.scrollEdgeFade() }\n"}), ["fade-use"])
 
     def test_the_tree_is_clean(self):
         root = Path(__file__).resolve().parents[2]

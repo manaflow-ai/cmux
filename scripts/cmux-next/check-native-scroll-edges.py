@@ -40,12 +40,17 @@ Rules (Swift under the scopes below, test sources excluded, comment lines ignore
                   a bar's edge. `.safeAreaBar` gives the scroll view the system's edge under the same
                   content.
 
-Baseline: scripts/cmux-next/native-scroll-edges-baseline.tsv, one `path<TAB>rule<TAB>why` row per
-reviewed exception (a horizontal fade, a truncation fade, a Mac list with no native route yet). It
-only shrinks: a row no finding matches is stale and fails, so a fixed file leaves the list (a row whose
-file is not in the tree, as in the pre-push gate's trees of changed files, is not judged).
+Baseline: scripts/cmux-next/native-scroll-edges-baseline.tsv, one `path<TAB>rule<TAB>hits<TAB>why` row per
+reviewed exception (a horizontal fade, a truncation fade, a Mac list with no native route yet). A file may
+have at most `hits` findings of the rule, so a listed file cannot add another fake under the same rule. It
+only shrinks: a row above the file's findings must be lowered (or deleted at 0). The pre-push gate keeps
+each tree at the pushed copy's lower rows (RATCHET_BASELINES), and judges only the files a push changed: a
+row whose file is not in the tree is not judged there; `--strict` (CI, the whole tree) judges it.
 
-Usage: check-native-scroll-edges.py [repo-root]
+Every push runs it (the pre-push gate); CI runs it in the checks job's background pool, which a pull request
+touching only cmux-next-ios/ does not start, so for those the hook is the gate.
+
+Usage: check-native-scroll-edges.py [--strict] [repo-root]
 """
 from __future__ import annotations
 
@@ -72,10 +77,10 @@ FADE_NAME = re.compile(
 )
 # A hand-drawn edge's type built or applied elsewhere (`ScrollEdgeFadeView(scrollView:)`, `.scrollEdgeFade()`).
 FADE_USE = re.compile(
-    r"(?<![\w.])(?:\.)?((?:[A-Z]\w*)?(?:TopFade|BottomFade|ScrollFade|EdgeFade|ScrollEdgeFade|EdgeScrim|StatusScrim|EdgeVeil|StuckVeil)\w*)\s*\(",
+    r"(?:\.|(?<![\w.]))((?:[A-Z]\w*)?(?:TopFade|BottomFade|ScrollFade|EdgeFade|ScrollEdgeFade|EdgeScrim|StatusScrim|EdgeVeil|StuckVeil)\w*)\s*\(",
     re.IGNORECASE,
 )
-GRADIENT = re.compile(r"\bCAGradientLayer\b|\bLinearGradient\s*\(|\bNSGradient\s*\(|\bdrawLinearGradient\s*\(")
+GRADIENT = re.compile(r"\bCAGradientLayer\b|\bLinearGradient\s*\(|\.linearGradient\s*\(|\bNSGradient\s*\(|\bdrawLinearGradient\s*\(")
 SCROLL_READ = re.compile(
     r"\bcontentOffset\b|\bonScrollGeometryChange\b|\bboundsDidChangeNotification\b|\bscrollViewDidScroll\b|\bdocumentVisibleRect\b"
 )
@@ -85,7 +90,7 @@ HIDES_NATIVE = re.compile(
     r"|\.scrollEdgeEffectHidden\(\s*(?:true\s*)?\)"
 )
 MATERIAL = re.compile(
-    r"\.background\(\s*\.(?:bar|ultraThinMaterial|thinMaterial|regularMaterial|thickMaterial|ultraThickMaterial)\b"
+    r"\.(?:background|fill)\(\s*\.(?:bar|ultraThinMaterial|thinMaterial|regularMaterial|thickMaterial|ultraThickMaterial)\b"
     r"|\bUIVisualEffectView\b|\bNSVisualEffectView\b|\bUIBlurEffect\b"
 )
 INSET = re.compile(r"\.safeAreaInset\(\s*edge:\s*\.(?:top|bottom)\b")
@@ -93,7 +98,7 @@ MASK = re.compile(r"\.mask\s*[({]")
 VERTICAL = re.compile(r"startPoint:\s*\.(?:top|bottom)\b|endPoint:\s*\.(?:top|bottom)\b")
 SCROLLER = re.compile(r"\bScrollView\s*[({]|\bList\s*[({]")
 # How far after `.mask` its gradient may sit.
-MASK_WINDOW = 4
+MASK_WINDOW = 8
 
 
 def code_lines(text: str) -> list[str]:
@@ -131,12 +136,13 @@ def findings_for(path: str, text: str) -> list[tuple[str, int, str]]:
     gradient = GRADIENT.search(code)
     scroll = SCROLL_READ.search(code)
     if gradient and scroll:
-        found.append(("scroll-gradient", line_of(gradient),
-                      f"{gradient.group(0).strip('( ')} with {scroll.group(0)} (line {line_of(scroll)})"))
-    hides = HIDES_NATIVE.search(code)
+        for match in GRADIENT.finditer(code):
+            found.append(("scroll-gradient", line_of(match),
+                          f"{match.group(0).strip('( ')} with {scroll.group(0)} (line {line_of(scroll)})"))
     drawn = gradient or MATERIAL.search(code)
-    if hides and drawn:
-        found.append(("hidden-native", line_of(hides), f"{hides.group(0).strip()} beside a drawn edge"))
+    if drawn:
+        for match in HIDES_NATIVE.finditer(code):
+            found.append(("hidden-native", line_of(match), f"{match.group(0).strip()} beside a drawn edge"))
     if SCROLLER.search(code):
         for index, line in enumerate(lines):
             if not MASK.search(line):
@@ -144,12 +150,11 @@ def findings_for(path: str, text: str) -> list[tuple[str, int, str]]:
             window = "\n".join(lines[index:index + MASK_WINDOW])
             if "LinearGradient" in window and VERTICAL.search(window):
                 found.append(("scroll-mask", index + 1, "a vertical gradient mask beside a ScrollView or List"))
-                break
-    inset = INSET.search(code)
     backing = MATERIAL.search(code)
-    if inset and backing:
-        found.append(("material-strip", line_of(inset), f"safeAreaInset in a file backed by {backing.group(0).strip()} "
-                                                        f"(line {line_of(backing)})"))
+    if backing:
+        for inset in INSET.finditer(code):
+            found.append(("material-strip", line_of(inset), f"safeAreaInset in a file backed by {backing.group(0).strip()} "
+                                                            f"(line {line_of(backing)})"))
     return found
 
 
@@ -163,8 +168,8 @@ def tracked_swift(root: Path) -> list[str]:
     return sorted({p for p in out.decode().split("\0") if p and not EXCLUDED.search(p)})
 
 
-def load_baseline(root: Path) -> dict[tuple[str, str], str]:
-    rows: dict[tuple[str, str], str] = {}
+def load_baseline(root: Path) -> dict[tuple[str, str], int]:
+    rows: dict[tuple[str, str], int] = {}
     path = root / BASELINE
     if not path.exists():
         return rows
@@ -172,40 +177,53 @@ def load_baseline(root: Path) -> dict[tuple[str, str], str]:
         if not raw.strip() or raw.startswith("#"):
             continue
         parts = raw.split("\t")
-        if len(parts) != 3 or parts[1] not in RULES or not parts[2].strip():
-            sys.exit(f"check-native-scroll-edges: {BASELINE}:{number}: want `path<TAB>rule<TAB>why` with a rule of "
-                     f"{', '.join(RULES)} and a reason: {raw!r}")
-        rows[(parts[0], parts[1])] = parts[2]
+        if len(parts) != 4 or parts[1] not in RULES or not parts[2].isdigit() or not parts[3].strip():
+            sys.exit(f"check-native-scroll-edges: {BASELINE}:{number}: want `path<TAB>rule<TAB>hits<TAB>why` with a rule of "
+                     f"{', '.join(RULES)}, a count and a reason: {raw!r}")
+        rows[(parts[0], parts[1])] = int(parts[2])
     return rows
 
 
-def check(root: Path, files: list[str] | None = None) -> list[str]:
-    """Failure lines; empty when clean."""
+def check(root: Path, files: list[str] | None = None, strict: bool = False) -> list[str]:
+    """Failure lines; empty when clean. STRICT judges rows whose file the tree lacks (CI's whole tree)."""
     files = tracked_swift(root) if files is None else files
     baseline = load_baseline(root)
-    used: set[tuple[str, str]] = set()
+    counts: dict[tuple[str, str], int] = {}
     failures: list[str] = []
     for rel in files:
         try:
             text = (root / rel).read_text(errors="replace")
         except OSError:
             continue
+        by_rule: dict[str, list[tuple[int, str]]] = {}
         for rule, line, detail in findings_for(rel, text):
-            if (rel, rule) in baseline:
-                used.add((rel, rule))
+            by_rule.setdefault(rule, []).append((line, detail))
+        for rule, hits in by_rule.items():
+            allowed = baseline.get((rel, rule), 0)
+            counts[(rel, rule)] = len(hits)
+            if len(hits) <= allowed:
                 continue
-            failures.append(f"{rel}:{line}: {rule}: {detail}")
-    for key in sorted(set(baseline) - used):
-        # The pre-push gate's trees hold only the files a push changed: a row for a file not in the tree is not judged.
-        if not (root / key[0]).exists():
+            extra = f" ({len(hits)} found, the baseline allows {allowed})" if allowed else ""
+            for line, detail in sorted(hits):
+                failures.append(f"{rel}:{line}: {rule}: {detail}{extra}")
+    for key, allowed in sorted(baseline.items()):
+        found = counts.get(key, 0)
+        if found >= allowed:
             continue
-        failures.append(f"{BASELINE}: stale row `{key[0]}\t{key[1]}`: nothing matches it now; delete the row")
+        # The pre-push gate's trees hold only the files a push changed: a row for a file not in the tree is not judged.
+        if not strict and not (root / key[0]).exists():
+            continue
+        action = f"lower it to {found}" if found else "delete the row"
+        failures.append(f"{BASELINE}: row `{key[0]}\t{key[1]}\t{allowed}` is above the {found} finding(s) now: {action}")
     return failures
 
 
 def main(argv: list[str]) -> int:
-    root = Path(argv[1] if len(argv) > 1 else Path(__file__).resolve().parents[2])
-    failures = check(root)
+    args = argv[1:]
+    strict = "--strict" in args
+    args = [a for a in args if a != "--strict"]
+    root = Path(args[0] if args else Path(__file__).resolve().parents[2])
+    failures = check(root, strict=strict)
     if failures:
         print("check-native-scroll-edges: a scroll edge drawn by hand. Use the system's edge instead:")
         print("  UIKit: scrollView.topEdgeEffect / bottomEdgeEffect + UIScrollEdgeElementContainerInteraction on the bar")

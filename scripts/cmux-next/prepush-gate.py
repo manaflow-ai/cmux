@@ -608,6 +608,8 @@ RATCHET_BASELINES = {
     "app-id-special-cases-baseline.tsv": ((0,), 1),
     "swift-type-scale-baseline.tsv": ((0, 1), 2),
     "visible-only-baseline.tsv": ((0, 1), 2),
+    # check-native-scroll-edges.py: path, rule, hits (Aziz 2026-12-05: no hand-drawn scroll edges).
+    "native-scroll-edges-baseline.tsv": ((0, 1), 2),
 }
 
 

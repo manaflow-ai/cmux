@@ -103,7 +103,8 @@ public struct DiffFileScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
         // The file's header and find bar are the code's top bar: the code scrolls under them into
-        // the system's hard scroll edge (`.scrollEdgeEffectStyle(.hard, for: .top)` on both lists),
+        // the system's hard scroll edge (`.scrollEdgeEffectStyle(.hard, for: .top)` on the Viewed note,
+        // `topEdgeEffect.style = .hard` on DiffCodeList's collection view),
         // with no material strip or divider drawn by hand.
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
