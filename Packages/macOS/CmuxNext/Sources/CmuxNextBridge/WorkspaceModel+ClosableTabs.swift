@@ -4,13 +4,23 @@ public import CmuxNextTabs
 
 extension WorkspaceModel {
     /// The tabs a person's close can close: every tab but a pinned dock's first (Home's Chief, which the
-    /// strip keeps: `PaneIntentRules.stripChrome` `keepsFirstTab`). The close-key rule counts them
+    /// strip keeps: `PaneIntentRules.stripChrome` `keepsFirstTab`) and Home's page tab wherever it is (a
+    /// window Home before its dock move holds it as its pane's only tab). The close-key rule counts them
     /// (cmux-window-rules `close_key`).
     public var closableTabCount: Int {
         screens.reduce(0) { count, screen in
             let pinned = Set(screen.columns.filter { $0.dock.map { LayoutMapping.dock($0).isPinned } == true }.flatMap(\.layout.paneIDs))
-            return screen.panes.reduce(count) { $0 + max(0, $1.tabs.count - (pinned.contains($1.handle) ? 1 : 0)) }
+            return screen.panes.reduce(count) { count, pane in
+                count + pane.tabs.indices.count { index in
+                    !(index == 0 && pinned.contains(pane.handle)) && pane.tabs[index].page != Self.homeDockPage
+                }
+            }
         }
+    }
+
+    /// Home's page tabs (``homeDockPage``), which no close closes.
+    public var homePageTabIDs: Set<String> {
+        Set(screens.flatMap { $0.panes.flatMap { $0.tabs.filter { $0.page == Self.homeDockPage }.map(\.id) } })
     }
 }
 
@@ -29,7 +39,9 @@ public struct CloseKeyCounts: Equatable, Sendable {
     ///   - focused: The focused pane's strip; nil while a top page shows or no pane has the focus.
     @MainActor
     public init(shown: WorkspaceModel, others: [WorkspaceModel?], strips: [TabStripModel], focused: TabStripModel?) {
-        shownTabs = max(shown.closableTabCount, strips.reduce(0) { $0 + $1.orderedTabs.count(where: \.isClosable) })
+        let homePages = shown.homePageTabIDs
+        shownTabs = max(shown.closableTabCount,
+                        strips.reduce(0) { $0 + $1.orderedTabs.count { $0.isClosable && !homePages.contains($0.id.rawValue) } })
         if let focused, let selected = focused.selectedID {
             if let several = focused.keyboardCloseSelection(selected) { tabsThisKeyCloses = several.count }
             else if focused.keyboardClose(selected) == .close { tabsThisKeyCloses = 1 }

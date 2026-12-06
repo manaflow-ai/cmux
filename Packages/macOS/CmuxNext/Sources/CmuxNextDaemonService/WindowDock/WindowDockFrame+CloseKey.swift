@@ -1,6 +1,9 @@
 public import CmuxNextActions
 public import CmuxNextBridge
 import CmuxNextWindowRules
+import os
+
+private let closeKeyLog = Logger(subsystem: "com.cmuxterm.app.next", category: "close-key")
 
 // Cmd-W and Shift-Cmd-W naming no object in a main window: the one close-key rule (cmux-window-rules `close_key`,
 // plans/cmux-next/close-keys.md). The key window table asks it before the action's handler (`WindowKeyTable.install`),
@@ -21,7 +24,9 @@ extension WindowDockFrame {
         (facts.settling, facts.topPage, facts.shownIsHome) = (settling, topPage, shownIsHome)
         (facts.shownTabs, facts.tabsThisKeyCloses) = (counts.shownTabs, counts.tabsThisKeyCloses)
         (facts.otherWorkspaces, facts.otherHomeTabs) = (counts.otherWorkspaces, counts.otherHomeTabs)
-        switch WindowRules().closeKey(facts) {
+        let decision = WindowRules().closeKey(facts)
+        closeKeyLog.debug("close key \(id.rawValue, privacy: .public): \(String(describing: facts), privacy: .public) -> \(decision.rawValue, privacy: .public)")
+        switch decision {
         case .run: return nil
         case .hideChiefPanel: return .run { [weak self] in self?.hideChiefPanel() }
         case .closeWindow: return .run(closeWindow)
