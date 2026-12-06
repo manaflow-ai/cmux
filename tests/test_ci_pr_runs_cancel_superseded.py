@@ -775,12 +775,9 @@ RELEASE_NAME = re.compile(r"nightly|release|promot|stable|dev-daily|appcast|nota
 RELEASE_BRANCHES = ("nightly-next", "rc/", "stable-next", "release/")
 RELEASE_EVENTS = ("schedule", "workflow_dispatch", "workflow_run", "repository_dispatch")
 
-# Release-named workflows whose cancelled run publishes nothing, and why.
-RELEASE_CANCEL_ALLOWED = {
-    "release-rails.yml": "tests the release rails on fakes; it deploys and publishes nothing",
-    "cmux-browser-host-release.yml": "a feat-cmux-next push only builds and packages; its tag push publishes, and "
-    "keeps cancel-in-progress false (github.ref_type == 'tag')",
-}
+# Release-named workflows whose cancelled run publishes nothing, and why. Empty since #75068: release-rails.yml and
+# cmux-browser-host-release.yml no longer cancel a push run (`github.event_name != 'push'`), so neither needs it.
+RELEASE_CANCEL_ALLOWED: dict[str, str] = {}
 
 
 def release_context(workflow: dict, event: str, ref: str, run: int, inputs: dict[str, Any] | None = None) -> dict:
