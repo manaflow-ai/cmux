@@ -291,7 +291,8 @@ struct TabsToolbar: View {
                                   if features.contains(.pageMenu) { onTabDrawer(capsule) }
                               }, hidesActive: chrome.drawerOpen,
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick,
+                              follow: strip.follow)
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -862,6 +863,8 @@ struct ToolbarStrip {
     var onRelease: (Int) -> Void
     /// The quick slide (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
+    /// A page swipe's position for the row to follow (`PagedTabStrip.follow`); nil: none.
+    var follow: CGFloat? = nil
 }
 
 extension ToolbarLayout {

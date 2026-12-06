@@ -86,6 +86,10 @@ struct PagedTabStrip: View {
     var onNewTabMenuDismiss: () -> Void = {}
     /// The quick slide that jumps many tabs at once (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
+    /// A swipe on the page itself is moving it (`ContentPaging`): the fractional page the row
+    /// shows, following the page 1:1 and settling with it on the same spring (nil: the row rests
+    /// on the active chip, or follows its own drag).
+    var follow: CGFloat? = nil
 
     @Environment(\.tabsKitTheme) private var theme
     /// The entries on screen: `entries`, taken over on the swipe spring when the Mac's list
@@ -142,7 +146,7 @@ struct PagedTabStrip: View {
          onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping (CGRect) -> Void,
          hidesActive: Bool = false, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
-         quick: QuickSlideContext? = nil) {
+         quick: QuickSlideContext? = nil, follow: CGFloat? = nil) {
         self.entries = entries
         self.activeID = activeID
         self.restToken = restToken
@@ -157,6 +161,7 @@ struct PagedTabStrip: View {
         self.onNewTabPick = onNewTabPick
         self.onNewTabMenuDismiss = onNewTabMenuDismiss
         self.quick = quick
+        self.follow = follow
         _shown = State(initialValue: entries)
     }
 
@@ -198,10 +203,12 @@ struct PagedTabStrip: View {
 
     var body: some View {
         let p = paging
-        let at = p.position(offset: x)
+        // Where the row is drawn: following a page swipe, or at its own offset.
+        let rowX = rowOffset(p)
+        let at = p.position(offset: rowX)
         // The chips in view, and a screen's width either side: a page turn or a live change
         // never brings in a chip that was not already laid out.
-        let low = min(x, sliding?.lowerBound ?? x), high = max(x, sliding?.upperBound ?? x)
+        let low = min(rowX, sliding?.lowerBound ?? rowX), high = max(rowX, sliding?.upperBound ?? rowX)
         let newTab = newTabIndex
         // The New Tab chip is drawn on its own, held at the trailing edge (below).
         let drawn = p.chips(from: low - frame.width, to: high + 2 * frame.width).filter { $0 != newTab }
@@ -227,12 +234,12 @@ struct PagedTabStrip: View {
                         .layoutValue(key: StripRowX.self, value: p.starts[slot.index])
                 }
             }
-            .offset(x: -x)
+            .offset(x: -rowX)
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             // The tabs slide under the held New Tab chip, gone before its "+".
             .mask(alignment: .leading) {
                 if newTab != nil {
-                    NewTabHold(part: .cut, paging: p, offset: x, peek: Self.newTabPeek,
+                    NewTabHold(part: .cut, paging: p, offset: rowX, peek: Self.newTabPeek,
                                inset: newTabCut, fade: Self.underNewTabFade, height: frame.height) {
                         Color.black
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
@@ -246,7 +253,7 @@ struct PagedTabStrip: View {
             if let newTab {
                 // Held at the trailing edge with its "+" in view until the row brings it in, then in
                 // its place in the row; frame by frame, as the row springs (`NewTabHold`).
-                NewTabHold(part: .chip, paging: p, offset: x, peek: Self.newTabPeek, height: frame.height) {
+                NewTabHold(part: .chip, paging: p, offset: rowX, peek: Self.newTabPeek, height: frame.height) {
                     chip(shown[newTab], index: newTab, width: p.widths[newTab],
                          emphasis: max(0, 1 - abs(CGFloat(newTab) - at)),
                          titleFade: NewTabTitleFade(paging: p, offset: x, peek: Self.newTabPeek,
@@ -298,6 +305,12 @@ struct PagedTabStrip: View {
             }
         }
         .onChange(of: entries) { _, next in take(next) }
+        // The row's own offset keeps up with a page swipe it follows, so it rests where the
+        // swipe left it when the follow ends (the landed tab's chip, or back on the active one).
+        .onChange(of: follow) { _, position in
+            guard let position, dragBase == nil else { return }
+            x = paging.offset(atPosition: position)
+        }
         .onChange(of: activeID) { old, new in
             // The active tab and the list changed together: `take` moves the row.
             guard dragBase == nil, shown.map(\.viewID) == entries.map(\.viewID) else { return }
@@ -340,9 +353,16 @@ struct PagedTabStrip: View {
         // The last drag or tap, and where the row rests: `centered` when its offset puts the active
         // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2),
         // and the active tab's pane.
-        .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex) of \(shown.count)"
+        .accessibilityValue("\(trace); \(abs(rowX - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex) of \(shown.count)"
                             + "; in \(activePane)"
                             + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
+    }
+
+    /// The offset the row is drawn at: the page swipe's position while one moves the page and the
+    /// finger is not on the strip itself, else the row's own.
+    private func rowOffset(_ p: StripPaging) -> CGFloat {
+        guard let follow, dragBase == nil else { return x }
+        return p.offset(atPosition: follow)
     }
 
     /// The row rests on the active chip (not gliding to it, nor about to): the New Tab chip's menu

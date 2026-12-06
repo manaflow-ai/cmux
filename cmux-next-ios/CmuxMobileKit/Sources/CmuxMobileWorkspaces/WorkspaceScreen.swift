@@ -131,6 +131,8 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
         }
+        // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
+        theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
         return theme
     }
 

@@ -162,6 +162,13 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
     /// stands between two panes). Default: all of `tabs`.
     func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab]
+    /// Whether a sideways drag that starts at `touch` may swipe the page to the tab beside it
+    /// (`devswitch.tabs.contentPaging`). The kit already leaves alone the leading edge (the back
+    /// swipe's, `TabsKitTheme.Metrics.pageSwipeEdge`), the bar, text being edited, a press held
+    /// before it moved, and a scroll view that can still scroll that way. Return false where the
+    /// page keeps its own sideways drags the kit cannot see: a web page (its carousels, maps and
+    /// sliders), a screen streamed from elsewhere, a key row. Default true.
+    func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -215,6 +222,31 @@ extension TabsDataSource {
     public var notice: String? { nil }
     public func clearNotice() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
+    public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
+}
+
+/// A finger that may start a page swipe to the tab beside it (`TabsDataSource.allowsContentPaging`).
+@MainActor
+public struct TabsKitPagingTouch {
+    /// The tab on screen.
+    public var tab: TabsKitTab
+    /// Where the finger went down, in the window's coordinates.
+    public var location: CGPoint
+    /// The window the finger is in.
+    public weak var window: UIWindow?
+    /// The view under the finger.
+    public weak var view: UIView?
+    /// The finger is on the tab's row above the toolbar (`accessory(for:context:)`, a web page's
+    /// address row), not on its page.
+    public var isOnAccessory: Bool
+
+    public init(tab: TabsKitTab, location: CGPoint, window: UIWindow?, view: UIView?, isOnAccessory: Bool) {
+        self.tab = tab
+        self.location = location
+        self.window = window
+        self.view = view
+        self.isOnAccessory = isOnAccessory
+    }
 }
 
 extension EnvironmentValues {
