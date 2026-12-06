@@ -173,11 +173,12 @@ extension DemoDriver {
             WorkspaceDemoDirector.shared.post(.close("t-strip-solo"))
             closedStep("closed here")
         case "closed-agent-home":
-            // An agent chat opened from Home (not inside its workspace), a reply drafted (the UI
-            // test types it meanwhile); its tab closes.
+            // An agent chat opened over the Chief tab's root (not inside its workspace; Home's list
+            // until the first tab became Chief, 2026-12-06), a reply drafted (the UI test types it
+            // meanwhile); its tab closes.
             useMockChats(waiting: false)
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
             await closeAfterState()
             macCloses(tabs: ["t-claude"], in: "ws-cmux")
         default:
