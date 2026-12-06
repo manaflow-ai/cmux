@@ -3558,7 +3558,7 @@
       "tagline": "Veri terminali Ghostty. Vere schede Chromium, con le tue estensioni di Chrome. Un'unica app nativa per Mac.",
       "subtitle": "Disponili come vuoi tu: spazi di lavoro lungo la barra laterale, schede in ogni riquadro, colonne che scorrono di lato e righe che scorrono in basso, schermate e spazi. I riquadri si illuminano quando un agente ha bisogno di te, e una CLI, un'API socket e un server MCP controllano ogni parte dell'app.",
       "requirements": "Apple silicon · macOS 14 o successivo · Funziona accanto a cmux",
-      "heroAlt": "cmux NEXT: terminali Ghostty e una scheda browser Chromium affiancati in colonne scorrevoli",
+      "heroAlt": "cmux NEXT: Colonne di terminale Ghostty in una fascia che scorre in orizzontale, con gruppi di workspace colorati nella barra laterale",
       "docsLink": "Leggi la documentazione",
       "engines": {
         "title": "Motori veri",
@@ -3622,7 +3622,7 @@
       "demos": {
         "columns": {
           "caption": "Le colonne scorrono di lato; ognuna mantiene la sua larghezza.",
-          "alt": "Tre colonne di terminali Ghostty e una scheda del browser in una striscia scorrevole"
+          "alt": "Colonne di terminale Ghostty in una fascia che scorre in orizzontale, con gruppi di workspace colorati nella barra laterale"
         },
         "browser": {
           "caption": "Una scheda Chromium con le sue estensioni, accanto al terminale.",
@@ -3638,11 +3638,19 @@
         },
         "rings": {
           "caption": "Un anello mostra quale riquadro ha bisogno di te.",
-          "alt": "Un riquadro del terminale con un anello di notifica blu e pallini di non letto nella barra laterale"
+          "alt": "Un pannello del terminale con un anello di notifica e pallini di non letto sulla sua scheda e sui suoi workspace nella barra laterale"
         },
         "spaces": {
           "caption": "Gli spazi tengono separati i lavori diversi.",
-          "alt": "Il selettore degli spazi in cima alla barra laterale con due spazi colorati"
+          "alt": "La barra laterale con il selettore degli spazi in basso: due spazi colorati, Lavoro e Personale"
+        },
+        "palette": {
+          "caption": "⌘⇧P esegue qualsiasi azione per nome.",
+          "alt": "La palette dei comandi aperta sopra una conversazione"
+        },
+        "docked": {
+          "caption": "Chief ancorato accanto a uno spazio di lavoro.",
+          "alt": "Chief ancorato a destra di uno spazio di lavoro del terminale"
         }
       },
       "rings": {

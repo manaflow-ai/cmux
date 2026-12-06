@@ -3557,7 +3557,7 @@
       "tagline": "真正的 Ghostty 終端機。真正的 Chromium 分頁，支援你的 Chrome 擴充功能。一個原生 Mac App。",
       "subtitle": "照你的方式排列：工作區沿側邊欄縱向排列，每個窗格都有橫向分頁，欄可以橫向捲動，列可以向下捲動，還有畫面和空間。有代理需要你時，窗格會亮起；CLI、Socket API 和 MCP 伺服器可以操控每個部分。",
       "requirements": "Apple silicon · macOS 14 或更新版本 · 可與 cmux 並行執行",
-      "heroAlt": "cmux NEXT：Ghostty 終端機和 Chromium 瀏覽器分頁並排在捲動欄中",
+      "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
       "engines": {
         "title": "真正的引擎",
@@ -3621,7 +3621,7 @@
       "demos": {
         "columns": {
           "caption": "欄可橫向捲動，每欄保持自己的寬度。",
-          "alt": "捲動排列中的三欄 Ghostty 終端機和一個瀏覽器分頁"
+          "alt": "可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組"
         },
         "browser": {
           "caption": "帶有擴充功能的 Chromium 分頁，就在終端機旁邊。",
@@ -3637,11 +3637,19 @@
         },
         "rings": {
           "caption": "光圈標示哪個窗格需要你。",
-          "alt": "帶有藍色通知光圈的終端機窗格，側邊欄中有未讀圓點"
+          "alt": "帶有通知光環的終端機窗格，其分頁與側邊欄中的工作區顯示未讀圓點"
         },
         "spaces": {
           "caption": "用空間區隔不同的工作。",
-          "alt": "側邊欄頂端的空間切換器，有兩個不同顏色的空間"
+          "alt": "側邊欄底部的空間切換器，顯示兩個不同顏色的空間：工作與個人"
+        },
+        "palette": {
+          "caption": "⌘⇧P 依名稱執行任何動作。",
+          "alt": "在對話上方開啟的命令面板"
+        },
+        "docked": {
+          "caption": "停靠在工作區旁邊的 Chief。",
+          "alt": "停靠在終端機工作區右側的 Chief"
         }
       },
       "rings": {

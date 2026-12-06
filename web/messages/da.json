@@ -3555,7 +3555,7 @@
       "tagline": "Rigtige Ghostty-terminaler. Rigtige Chromium-faner med dine Chrome-udvidelser. Én indbygget Mac-app.",
       "subtitle": "Sæt dem op på din måde: arbejdsområder ned ad sidebjælken, faner hen over hver rude, kolonner der ruller sidelæns og rækker der ruller nedad, skærme og rum. Ruder lyser op, når en agent har brug for dig, og en CLI, en socket-API og en MCP-server styrer hver eneste del.",
       "requirements": "Apple silicon · macOS 14 eller nyere · Kører ved siden af cmux",
-      "heroAlt": "cmux NEXT: Ghostty-terminaler og en Chromium-browserfane side om side i rullende kolonner",
+      "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "engines": {
         "title": "Rigtige motorer",
@@ -3619,7 +3619,7 @@
       "demos": {
         "columns": {
           "caption": "Kolonner ruller sidelæns; hver beholder sin bredde.",
-          "alt": "Tre kolonner med Ghostty-terminaler og en browserfane i en rullende stribe"
+          "alt": "Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken"
         },
         "browser": {
           "caption": "En Chromium-fane med sine udvidelser, ved siden af terminalen.",
@@ -3635,11 +3635,19 @@
         },
         "rings": {
           "caption": "En ring viser, hvilken rude der har brug for dig.",
-          "alt": "En terminalrude med en blå notifikationsring og ulæste prikker i sidebjælken"
+          "alt": "En terminalrude med en notifikationsring og prikker for ulæste beskeder på fanen og på arbejdsområderne i sidebjælken"
         },
         "spaces": {
           "caption": "Rum holder adskilt arbejde adskilt.",
-          "alt": "Rumvælgeren øverst i sidebjælken med to farvede rum"
+          "alt": "Sidepanelet med space-vælgeren nederst: to farvede spaces, Arbejde og Privat"
+        },
+        "palette": {
+          "caption": "⌘⇧P kører enhver handling ved navn.",
+          "alt": "Kommandopaletten åben over en samtale"
+        },
+        "docked": {
+          "caption": "Chief dokket ved siden af et arbejdsområde.",
+          "alt": "Chief dokket til højre for et terminalarbejdsområde"
         }
       },
       "rings": {

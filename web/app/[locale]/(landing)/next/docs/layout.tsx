@@ -1,15 +1,14 @@
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
 import { pruneClientMessages } from "@/i18n/client-messages";
+import { nextEditionLaunched } from "@/app/lib/next-edition";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { nextDocPage } from "@/data/next-docs/pages";
 import { nextDocSections, nextEditionDocHref } from "@/data/next-docs/sections";
 import { NextDocsSidebar, type NextDocsSidebarSection } from "./next-docs-sidebar";
 
 // The cmux NEXT copy of the site stays out of search until it ships (app/lib/next-edition.ts).
-export const metadata = {
-  robots: { index: false, follow: true },
-};
+export const metadata = nextEditionLaunched ? {} : { robots: { index: false, follow: true } };
 
 const sections: NextDocsSidebarSection[] = nextDocSections.map((section) => ({
   title: section.title,
@@ -31,7 +30,7 @@ export default async function NextDocsLayout({ children }: { children: React.Rea
     <NextIntlClientProvider messages={messages}>
       <div className="min-h-screen">
         <SiteHeader section="NEXT docs" edition="next" wide />
-        <div className="mx-auto flex w-full max-w-6xl gap-10 px-6 pb-16 pt-6 lg:pt-10">
+        <div className="mx-auto flex w-full max-w-6xl flex-col px-6 pb-16 pt-6 lg:flex-row lg:gap-10 lg:pt-10">
           <NextDocsSidebar sections={sections} />
           <main className="min-w-0 flex-1">
             <div className="docs-content max-w-3xl text-[15px]" lang="en" dir="ltr">

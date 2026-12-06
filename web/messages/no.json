@@ -3555,7 +3555,7 @@
       "tagline": "Ekte Ghostty-terminaler. Ekte Chromium-faner, med Chrome-utvidelsene dine. Én innebygd Mac-app.",
       "subtitle": "Ordne dem slik du vil: arbeidsområder nedover sidefeltet, faner bortover hver rute, kolonner som ruller sidelengs og rader som ruller nedover, skjermer og rom. Ruter lyser opp når en agent trenger deg, og en CLI, et socket-API og en MCP-server styrer alt.",
       "requirements": "Apple silicon · macOS 14 eller nyere · Kjører ved siden av cmux",
-      "heroAlt": "cmux NEXT: Ghostty-terminaler og en Chromium-nettleserfane side om side i rullende kolonner",
+      "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet",
       "docsLink": "Les dokumentasjonen",
       "engines": {
         "title": "Ekte motorer",
@@ -3603,7 +3603,7 @@
           },
           "groups": {
             "title": "Grupper og farger",
-            "body": "Grupper arbeidsområder (⇧⌘G), faner og skjermer. Gi en gruppe et navn, en farge og et ikon, slå den sammen eller fest den."
+            "body": "Grupper arbeidsområder (⇧⌘G), faner og skjermer. Gi en gruppe et navn, en farge og et ikon, fell den sammen eller fest den."
           },
           "docks": {
             "title": "Forankrede kolonner",
@@ -3619,7 +3619,7 @@
       "demos": {
         "columns": {
           "caption": "Kolonner ruller sidelengs; hver beholder bredden sin.",
-          "alt": "Tre kolonner med Ghostty-terminaler og en nettleserfane i en rullende stripe"
+          "alt": "Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet"
         },
         "browser": {
           "caption": "En Chromium-fane med utvidelsene sine, ved siden av terminalen.",
@@ -3635,11 +3635,19 @@
         },
         "rings": {
           "caption": "En ring viser hvilken rute som trenger deg.",
-          "alt": "En terminalrute med en blå varslingsring og uleste prikker i sidefeltet"
+          "alt": "Et terminalpanel med en varslingsring, og uleste-prikker på fanen og på arbeidsområdene i sidefeltet"
         },
         "spaces": {
           "caption": "Rom holder adskilt arbeid adskilt.",
-          "alt": "Rombytteren øverst i sidefeltet med to fargede rom"
+          "alt": "Sidepanelet med områdeveksleren nederst: to fargede områder, Arbeid og Personlig"
+        },
+        "palette": {
+          "caption": "⌘⇧P kjører en hvilken som helst handling ved navn.",
+          "alt": "Kommandopaletten åpen over en samtale"
+        },
+        "docked": {
+          "caption": "Chief festet ved siden av et arbeidsområde.",
+          "alt": "Chief festet til høyre for et terminalarbeidsområde"
         }
       },
       "rings": {

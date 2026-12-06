@@ -3560,7 +3560,7 @@
       "tagline": "De vrais terminaux Ghostty. De vrais onglets Chromium, avec vos extensions Chrome. Une seule app Mac native.",
       "subtitle": "Disposez-les à votre façon : espaces de travail dans la barre latérale, onglets dans chaque panneau, colonnes qui défilent sur le côté et lignes qui défilent vers le bas, écrans et spaces. Les panneaux s'allument quand un agent a besoin de vous, et une CLI, une API socket et un serveur MCP pilotent chaque élément.",
       "requirements": "Apple silicon · macOS 14 ou version ultérieure · Fonctionne à côté de cmux",
-      "heroAlt": "cmux NEXT : des terminaux Ghostty et un onglet de navigateur Chromium côte à côte dans des colonnes défilantes",
+      "heroAlt": "cmux NEXT: Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale",
       "docsLink": "Lire la documentation",
       "engines": {
         "title": "De vrais moteurs",
@@ -3624,7 +3624,7 @@
       "demos": {
         "columns": {
           "caption": "Les colonnes défilent sur le côté ; chacune garde sa largeur.",
-          "alt": "Trois colonnes de terminaux Ghostty et un onglet de navigateur dans une bande défilante"
+          "alt": "Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale"
         },
         "browser": {
           "caption": "Un onglet Chromium avec ses extensions, à côté du terminal.",
@@ -3640,11 +3640,19 @@
         },
         "rings": {
           "caption": "Un anneau montre quel panneau a besoin de vous.",
-          "alt": "Un panneau de terminal avec un anneau de notification bleu et des pastilles non lues dans la barre latérale"
+          "alt": "Un panneau de terminal avec un anneau de notification, et des points non lus sur son onglet et sur ses espaces de travail dans la barre latérale"
         },
         "spaces": {
           "caption": "Les spaces séparent les différents travaux.",
-          "alt": "Le sélecteur de spaces en haut de la barre latérale avec deux spaces colorés"
+          "alt": "La barre latérale avec son sélecteur d’espaces en bas : deux espaces colorés, Travail et Personnel"
+        },
+        "palette": {
+          "caption": "⌘⇧P lance n'importe quelle action par son nom.",
+          "alt": "La palette de commandes ouverte au-dessus d'une conversation"
+        },
+        "docked": {
+          "caption": "Chief ancré à côté d'un espace de travail.",
+          "alt": "Chief ancré à droite d'un espace de travail de terminal"
         }
       },
       "rings": {

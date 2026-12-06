@@ -410,7 +410,7 @@ export const nextDocPages: NextDocPage[] = [
         "Mark Tab Read/Unread (Opt+Cmd+U) keeps a tab marked for later.",
       ] },
       { h2: "What sends one" },
-      { p: "Any program in a terminal can: cmux reads the standard terminal notification escape codes (OSC 9, OSC 99, and OSC 777). Agents send them from their hooks. Scripts use cmux notify, and cmux attention marks a tab as needing you." },
+      { p: "Any program in a terminal can: cmux reads the standard terminal notification escape codes (OSC 9, OSC 99, and OSC 777). Agents send them from their hooks. Scripts use cmux notify, and cmux attention request marks a tab as needing you until it is cleared." },
       { code: "cmux notify --title \"Build done\" --body \"All tests pass\"\ncmux notify --clear", lang: "bash" },
       { h2: "When a ring clears" },
       { p: "By default a ring clears when you click the pane, type in it, open it from a banner, or look at it while cmux is in front (notifications.dismissal). Choose another rule from the command palette or the CLI." },

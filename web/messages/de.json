@@ -3558,7 +3558,7 @@
       "tagline": "Echte Ghostty-Terminals. Echte Chromium-Tabs, mit Ihren Chrome-Erweiterungen. Eine native Mac-App.",
       "subtitle": "Ordnen Sie alles an, wie Sie wollen: Workspaces untereinander in der Seitenleiste, Tabs in jedem Pane, Spalten, die seitwärts scrollen, Zeilen, die nach unten scrollen, dazu Screens und Bereiche. Panes leuchten auf, wenn ein Agent Sie braucht, und eine CLI, eine Socket-API und ein MCP-Server steuern jeden Teil davon.",
       "requirements": "Apple silicon · macOS 14 oder neuer · Läuft neben cmux",
-      "heroAlt": "cmux NEXT: Ghostty-Terminals und ein Chromium-Browser-Tab nebeneinander in scrollenden Spalten",
+      "heroAlt": "cmux NEXT: Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste",
       "docsLink": "Dokumentation lesen",
       "engines": {
         "title": "Echte Engines",
@@ -3622,7 +3622,7 @@
       "demos": {
         "columns": {
           "caption": "Spalten scrollen seitwärts; jede behält ihre Breite.",
-          "alt": "Drei Spalten mit Ghostty-Terminals und einem Browser-Tab in einer scrollenden Leiste"
+          "alt": "Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste"
         },
         "browser": {
           "caption": "Ein Chromium-Tab mit seinen Erweiterungen, neben dem Terminal.",
@@ -3638,11 +3638,19 @@
         },
         "rings": {
           "caption": "Ein Ring zeigt, welches Pane Sie braucht.",
-          "alt": "Ein Terminal-Pane mit blauem Benachrichtigungsring und Punkten für Ungelesenes in der Seitenleiste"
+          "alt": "Ein Terminalbereich mit Benachrichtigungsring sowie Punkten für Ungelesenes auf seinem Tab und auf seinen Workspaces in der Seitenleiste"
         },
         "spaces": {
           "caption": "Bereiche halten getrennte Arbeit auseinander.",
-          "alt": "Der Bereichswechsler oben in der Seitenleiste mit zwei farbigen Bereichen"
+          "alt": "Die Seitenleiste mit dem Space-Umschalter unten: zwei farbige Spaces, Arbeit und Privat"
+        },
+        "palette": {
+          "caption": "⌘⇧P führt jede Aktion per Name aus.",
+          "alt": "Die Befehlspalette über einem Gespräch"
+        },
+        "docked": {
+          "caption": "Chief neben einem Workspace angedockt.",
+          "alt": "Chief rechts neben einem Terminal-Workspace angedockt"
         }
       },
       "rings": {

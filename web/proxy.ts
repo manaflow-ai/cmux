@@ -212,7 +212,13 @@ function handleHostAndMachineRoutes(
   // The public site only routes docs traffic to the release/nightly origins.
   // Locale handling belongs to those origins; rewriting it here first causes
   // the origin to normalize the path back through the router in a loop.
-  if (!isDocsZoneDeployment() && isDocsPathname(pathname)) {
+  // After cmux NEXT launches, its own docs serve from this deployment
+  // (handleNextEditionRoutes), not from the release docs origin.
+  if (
+    !isDocsZoneDeployment() &&
+    isDocsPathname(pathname) &&
+    nextEditionRoute(pathname, routing.locales, routing.defaultLocale).kind !== "rewrite"
+  ) {
     // A docs link that shipped in What's New but has no page goes to the
     // nearest live page (docs-link-fallbacks.ts says why it never shadows one).
     const fallback = docsLinkFallback(pathname);

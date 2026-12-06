@@ -3558,7 +3558,7 @@
       "tagline": "Terminais Ghostty de verdade. Abas Chromium de verdade, com suas extensões do Chrome. Um app nativo para Mac.",
       "subtitle": "Organize do seu jeito: espaços de trabalho na barra lateral, abas em cada painel, colunas que rolam para o lado e linhas que rolam para baixo, telas e espaços. Os painéis acendem quando um agente precisa de você, e uma CLI, uma API de socket e um servidor MCP controlam cada parte do app.",
       "requirements": "Apple silicon · macOS 14 ou posterior · Roda junto com o cmux",
-      "heroAlt": "cmux NEXT: terminais Ghostty e uma aba de navegador Chromium lado a lado em colunas com rolagem",
+      "heroAlt": "cmux NEXT: Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral",
       "docsLink": "Leia a documentação",
       "engines": {
         "title": "Motores de verdade",
@@ -3622,7 +3622,7 @@
       "demos": {
         "columns": {
           "caption": "As colunas rolam para o lado; cada uma mantém sua largura.",
-          "alt": "Três colunas de terminais Ghostty e uma aba de navegador em uma faixa com rolagem"
+          "alt": "Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral"
         },
         "browser": {
           "caption": "Uma aba Chromium com suas extensões, ao lado do terminal.",
@@ -3638,11 +3638,19 @@
         },
         "rings": {
           "caption": "Um anel mostra qual painel precisa de você.",
-          "alt": "Um painel de terminal com um anel de notificação azul e indicadores de não lido na barra lateral"
+          "alt": "Um painel de terminal com um anel de notificação e pontos de não lido na aba e nos workspaces da barra lateral"
         },
         "spaces": {
           "caption": "Os espaços mantêm trabalhos diferentes separados.",
-          "alt": "O seletor de espaços no topo da barra lateral com dois espaços coloridos"
+          "alt": "A barra lateral com o seletor de espaços na parte inferior: dois espaços coloridos, Trabalho e Pessoal"
+        },
+        "palette": {
+          "caption": "⌘⇧P executa qualquer ação pelo nome.",
+          "alt": "A paleta de comandos aberta sobre uma conversa"
+        },
+        "docked": {
+          "caption": "Chief acoplado ao lado de um espaço de trabalho.",
+          "alt": "Chief acoplado à direita de um espaço de trabalho de terminal"
         }
       },
       "rings": {

@@ -3558,7 +3558,7 @@
       "tagline": "Pravi Ghostty terminali. Prave Chromium kartice, s vašim Chrome ekstenzijama. Jedna izvorna Mac aplikacija.",
       "subtitle": "Rasporedite ih kako želite: radni prostori niz bočnu traku, kartice u svakom panelu, kolone koje se skrolaju u stranu i redovi koji se skrolaju nadolje, ekrani i prostori. Paneli zasvijetle kad vas agent treba, a CLI, socket API i MCP server upravljaju svakim dijelom aplikacije.",
       "requirements": "Apple silicon · macOS 14 ili noviji · Radi uz cmux",
-      "heroAlt": "cmux NEXT: Ghostty terminali i Chromium kartica preglednika jedno pored drugog u kolonama koje se skrolaju",
+      "heroAlt": "cmux NEXT: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
       "engines": {
         "title": "Pravi pokretači",
@@ -3622,7 +3622,7 @@
       "demos": {
         "columns": {
           "caption": "Kolone se skrolaju u stranu; svaka zadržava svoju širinu.",
-          "alt": "Tri kolone Ghostty terminala i kartica preglednika u traci koja se skrola"
+          "alt": "Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci"
         },
         "browser": {
           "caption": "Chromium kartica s ekstenzijama, pored terminala.",
@@ -3638,11 +3638,19 @@
         },
         "rings": {
           "caption": "Prsten pokazuje koji panel vas treba.",
-          "alt": "Panel terminala s plavim prstenom obavijesti i tačkama nepročitanog u bočnoj traci"
+          "alt": "Okno terminala s prstenom obavijesti i tačkama za nepročitano na njegovoj kartici i na njegovim radnim prostorima u bočnoj traci"
         },
         "spaces": {
           "caption": "Prostori drže odvojeni posao odvojeno.",
-          "alt": "Birač prostora na vrhu bočne trake s dva obojena prostora"
+          "alt": "Bočna traka s prebacivačem prostora na dnu: dva obojena prostora, Posao i Lično"
+        },
+        "palette": {
+          "caption": "⌘⇧P pokreće bilo koju radnju po imenu.",
+          "alt": "Paleta komandi otvorena iznad razgovora"
+        },
+        "docked": {
+          "caption": "Chief usidren pored radnog prostora.",
+          "alt": "Chief usidren desno od radnog prostora s terminalom"
         }
       },
       "rings": {

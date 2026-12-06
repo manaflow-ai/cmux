@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
-import { nextEditionHref } from "@/app/lib/next-edition";
+import { nextEditionHref, nextEditionLaunched } from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
@@ -23,7 +23,7 @@ export async function generateMetadata({
 }) {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "next" });
-  const alternates = buildAlternates(locale, "/next");
+  const alternates = buildAlternates(locale, nextEditionHref("/"));
   const title = t("metaTitle");
   const description = t("metaDescription");
   return {
@@ -42,7 +42,7 @@ export async function generateMetadata({
     twitter: twitterSummary(locale, title, description),
     // The cmux NEXT copy of the site stays out of search until it ships
     // (app/lib/next-edition.ts).
-    robots: { index: false, follow: true },
+    ...(nextEditionLaunched ? {} : { robots: { index: false, follow: true } }),
   };
 }
 
@@ -74,15 +74,15 @@ const MORE = [
   "phone",
 ] as const;
 
-// Each demo is a real capture of cmux NEXT (light and dark); `shot` is the
-// file stem under /public/next.
+// Each demo is a real capture of cmux NEXT NIGHTLY (light and dark) from the
+// fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
-  { key: "columns", shot: "columns" },
-  { key: "browser", shot: "browser" },
   { key: "screens", shot: "screens" },
   { key: "groups", shot: "groups" },
-  { key: "rings", shot: "rings" },
   { key: "spaces", shot: "spaces" },
+  { key: "rings", shot: "rings" },
+  { key: "docked", shot: "docked" },
+  { key: "palette", shot: "palette" },
 ] as const;
 
 const FAQ = [

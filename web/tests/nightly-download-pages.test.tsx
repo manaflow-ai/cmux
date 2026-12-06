@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createTranslator } from "use-intl/core";
 import { locales, type Locale } from "../i18n/routing";
@@ -120,6 +121,15 @@ describe("nightly download pages", () => {
     expect(html).toContain('href="/next/docs"');
     expect(html).toContain('href="/next/docs/layout"');
     expect(html).toContain('"@type":"FAQPage"');
+  });
+
+  test("/next only shows captures that ship with the site", () => {
+    const html = render(NextNightlyPage, "en");
+    const files = [...new Set(html.match(/\/next\/[\w-]+\.webp/g) ?? [])];
+    expect(files.length).toBeGreaterThan(10);
+    for (const file of files) {
+      expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
+    }
   });
 
   test("/next never calls cmux lightweight", () => {

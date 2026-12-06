@@ -3556,7 +3556,7 @@
       "tagline": "Gerçek Ghostty terminalleri. Chrome uzantılarınızla gerçek Chromium sekmeleri. Tek bir yerel Mac uygulaması.",
       "subtitle": "İstediğiniz gibi düzenleyin: kenar çubuğunda alt alta çalışma alanları, her bölmede yan yana sekmeler, yana kayan sütunlar ve aşağı kayan satırlar, ekranlar ve alanlar. Bir ajan size ihtiyaç duyduğunda bölmesi yanar. CLI, soket API'si ve MCP sunucusu uygulamanın her parçasını yönetir.",
       "requirements": "Apple silicon · macOS 14 veya üzeri · cmux ile yan yana çalışır",
-      "heroAlt": "cmux NEXT: kayan sütunlarda yan yana Ghostty terminalleri ve bir Chromium tarayıcı sekmesi",
+      "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
       "engines": {
         "title": "Gerçek motorlar",
@@ -3620,7 +3620,7 @@
       "demos": {
         "columns": {
           "caption": "Sütunlar yana kayar; her biri genişliğini korur.",
-          "alt": "Kayan bir şeritte üç Ghostty terminali sütunu ve bir tarayıcı sekmesi"
+          "alt": "Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları"
         },
         "browser": {
           "caption": "Terminalin yanında, uzantılarıyla bir Chromium sekmesi.",
@@ -3636,11 +3636,19 @@
         },
         "rings": {
           "caption": "Halka, hangi bölmenin size ihtiyaç duyduğunu gösterir.",
-          "alt": "Mavi bildirim halkalı bir terminal bölmesi ve kenar çubuğunda okunmamış noktaları"
+          "alt": "Bildirim halkalı bir terminal bölmesi; sekmesinde ve kenar çubuğundaki çalışma alanlarında okunmamış noktaları"
         },
         "spaces": {
           "caption": "Alanlar ayrı işleri birbirinden ayırır.",
-          "alt": "Kenar çubuğunun üstünde iki renkli alan içeren alan değiştirici"
+          "alt": "Altta alan değiştiricinin yer aldığı kenar çubuğu: Work ve Personal adlı iki renkli alan"
+        },
+        "palette": {
+          "caption": "⌘⇧P, herhangi bir eylemi adıyla çalıştırır.",
+          "alt": "Bir konuşmanın üzerinde açık komut paleti"
+        },
+        "docked": {
+          "caption": "Chief, bir çalışma alanının yanına sabitlenmiş.",
+          "alt": "Chief, bir terminal çalışma alanının sağına sabitlenmiş"
         }
       },
       "rings": {

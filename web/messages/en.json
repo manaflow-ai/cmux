@@ -5295,7 +5295,7 @@
       "tagline": "Real Ghostty terminals. Real Chromium tabs, with your Chrome extensions. One native Mac app.",
       "subtitle": "Lay them out your way: workspaces down the sidebar, tabs across each pane, columns that scroll sideways and rows that scroll down, screens and spaces. Panes light up when an agent needs you, and a CLI, socket API and MCP server drive every part of it.",
       "requirements": "Apple silicon · macOS 14 or later · Runs alongside cmux",
-      "heroAlt": "cmux NEXT: Ghostty terminals and a Chromium browser tab side by side in scrolling columns",
+      "heroAlt": "cmux NEXT: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",
       "engines": {
         "title": "Real engines",
@@ -5359,7 +5359,7 @@
       "demos": {
         "columns": {
           "caption": "Columns scroll sideways; each keeps its width.",
-          "alt": "Three columns of Ghostty terminals and a browser tab in a scrolling strip"
+          "alt": "Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar"
         },
         "browser": {
           "caption": "A Chromium tab with its extensions, beside the terminal.",
@@ -5375,11 +5375,19 @@
         },
         "rings": {
           "caption": "A ring shows which pane needs you.",
-          "alt": "A terminal pane with a blue notification ring and unread dots in the sidebar"
+          "alt": "A terminal pane with a notification ring, and unread dots on its tab and on its workspaces in the sidebar"
         },
         "spaces": {
           "caption": "Spaces keep separate work apart.",
-          "alt": "The space switcher at the top of the sidebar with two colored spaces"
+          "alt": "The sidebar with its space switcher at the bottom: two colored spaces, Work and Personal"
+        },
+        "palette": {
+          "caption": "⌘⇧P runs any action by name.",
+          "alt": "The Command Palette open over a conversation"
+        },
+        "docked": {
+          "caption": "Chief docked beside a workspace.",
+          "alt": "Chief docked to the right of a terminal workspace"
         }
       },
       "rings": {
