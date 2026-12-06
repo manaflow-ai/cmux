@@ -16,7 +16,9 @@ use tokio::runtime::Runtime;
 
 mod browser;
 mod classic_leftovers;
+mod close_landing;
 mod link_side;
+mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
 mod vnc;
@@ -24,7 +26,11 @@ mod workspaces_list;
 
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
+pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use send_outbox::{
+    OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
+};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };

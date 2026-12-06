@@ -111,6 +111,11 @@ public protocol BrowserStreamOpening: Sendable {
     /// Opens one connection to `port` on the Mac's loopback (`localhost` service,
     /// PROTOCOL.md): a native browser tab's request to `localhost:<port>`.
     func openLocalhost(port: UInt16) async throws -> any LinkChannel
+    /// Opens the Mac's one-shot hand-off of a browser tab's cookies and local storage for the
+    /// tab's own site (`site-data` service, PROTOCOL.md): only after the person allowed it on this
+    /// iPhone, only when the Mac lists `site-data-handoff-v1`. `trigger`: `open_on_iphone` or
+    /// `allowed_on_iphone`.
+    func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel
 }
 
 extension BrowserStreamOpening {
@@ -122,5 +127,9 @@ extension BrowserStreamOpening {
 
     public func openLocalhost(port: UInt16) async throws -> any LinkChannel {
         throw LinkError(code: "unknown_service", message: "This Mac does not forward localhost")
+    }
+
+    public func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel {
+        throw LinkError(code: "unknown_service", message: "This Mac does not hand over sign-ins")
     }
 }

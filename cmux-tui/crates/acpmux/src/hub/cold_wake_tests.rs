@@ -359,3 +359,24 @@ fn a_gather_send_is_refused_what_a_batch_cannot_wait_for() {
         assert!(gather_refusal(true, class, false, false).is_none(), "{class:?} joins the window");
     }
 }
+
+/// A surge digest is the daemon's own prompt: a failed turn's hold lets it go in by itself, and
+/// it never waits for the person's Resume, however many retries it has spent. Held as the
+/// person's prompt, one sat 19 hours on a coordinator's "queue paused" (ask-1d895460d9).
+#[test]
+fn a_held_surge_digest_never_waits_for_resume() {
+    let mut digest = queued("surge-digest-x", None);
+    let run = Arc::make_mut(&mut digest.run);
+    run.provenance = Some(json!({"kind": super::super::surge_triage::PROVENANCE_KIND,
+        "digestId": "surge-digest-x", "promptIds": ["p-a"]}));
+    digest.held = true;
+    digest.retries = super::super::queue::PERSON_RETRIES;
+    assert!(digest.goes_in_by_itself());
+    assert!(!digest.waits_for_resume(false), "no Resume for the daemon's own digest");
+    assert!(digest.waits_for_resume(true), "a person's Stop still holds it");
+
+    let mut mine = queued("p-me", None);
+    mine.retries = super::super::queue::PERSON_RETRIES;
+    assert!(!mine.goes_in_by_itself());
+    assert!(mine.waits_for_resume(false), "the person's prompt still waits after its retries");
+}
