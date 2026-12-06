@@ -10144,6 +10144,10 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
     return called_push_check(repo, base, file, name, github)
 
 
+# GitHub's answer to a dispatch of a workflow with no workflow_dispatch trigger (base_dispatch).
+NO_DISPATCH_TRIGGER = re.compile(r"does not have 'workflow_dispatch' trigger")
+
+
 def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None,
                   stale: bool = False) -> str | None:
     """For RUN's workflow in BASE_DISPATCH: the state of its base dispatch, starting one when none is running and
@@ -10151,7 +10155,16 @@ def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now
     any other workflow, base or repo, unless STALE: the base's newest verdict for it is older than the PR's
     merge-base (before_merge_base), which only a new base run can fix, so any repo's workflow is dispatched on the
     base tip (cmux-platform#3449 waited 2.3 h on a path-filtered 'backend gateway checks' that main had not run).
-    A workflow without a workflow_dispatch trigger refuses the dispatch, and that reads as the Refused below."""
+    A workflow without a workflow_dispatch trigger refuses the dispatch (HTTP 422), and that reads as the refusal below.
+
+    The dispatch is a write that may start a base verdict, never evidence: whatever it raises leaves the judgement's
+    verdict as it was. Under judge()'s rate_limit_aware a failed `gh api -X POST` is main's RequestFailed (an Unread),
+    re-raised as UnreadRead, which is not a Refused: before 2026-12-06 it escaped this function and main() exited 3,
+    "not judged: a read that never happened", so land-judge retried a judgement whose every read had happened and
+    would hit the same 422 forever. cmuxterm-hq#49916 at 119856df (run 47695430584, 'Skills tests'): its newest main
+    verdicts predated the merge-base (96 of main's 100 newest skills-tests.yml runs cancelled), and skills-tests.yml
+    has no workflow_dispatch trigger. Detector: tests/test_base_red_excuse.py
+    BaseDispatchForPullRequestOnlyWorkflows.test_a_dispatch_github_refuses_never_unjudges_the_red."""
     file = workflow_file(run)
     if file is None or (not stale and repo != HOME_REPO):
         return None
@@ -10167,7 +10180,10 @@ def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now
                 f"starts after {(started + BASE_DISPATCH_EVERY).strftime('%H:%MZ')}")
     try:
         started_run = github.dispatch(repo, file, base)
-    except Refused as why:
+    except (Refused, UnreadRead, RateLimitedRead, BrokerRefusedRead) as why:
+        if NO_DISPATCH_TRIGGER.search(str(why)):
+            return (f"{file} has no workflow_dispatch trigger, so no {base} run of it can be started for a verdict; "
+                    f"re-check once a {base} run of it finishes the job")
         return (f"no {base} dispatch of {file} could start from this host ({str(why)[:200]}); a check from a host "
                 "whose gh may dispatch starts it")
     named = f" run {started_run}" if started_run is not None else ""

@@ -5126,6 +5126,28 @@ class BaseDispatchForPullRequestOnlyWorkflows(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "could start from this host .*broker refuses POST"):
             self.judge(gh)
 
+    def test_a_dispatch_github_refuses_never_unjudges_the_red(self):
+        # cmuxterm-hq#49916 at 119856df, 2026-12-06: the real reader raises RequestFailed (an Unread) for the 422, and
+        # judge()'s rate_limit_aware re-raises it as UnreadRead, not a Refused: main() exited 3 ("not judged") on every
+        # retry. The dispatch is no read: the judgement still refuses, naming the missing trigger.
+        gh = SignedHostGitHub()
+        said = ("gh: Workflow does not have 'workflow_dispatch' trigger (HTTP 422)")
+
+        def refuse(repo, workflow, ref):
+            raise excuse._evidence.RequestFailed(
+                ["api", "-X", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches"], said)
+
+        gh.dispatch = refuse
+        with self.assertRaisesRegex(excuse.Refused, f"{SIGNED_HOST_FILE} has no workflow_dispatch trigger"):
+            self.judge(gh)
+
+        def time_out(repo, workflow, ref):
+            raise excuse._evidence.Unread("GitHub evidence request exceeded 90 seconds: gh api -X POST")
+
+        gh.dispatch = time_out
+        with self.assertRaisesRegex(excuse.Refused, "could start from this host .*exceeded 90 seconds"):
+            self.judge(gh)
+
     def test_the_same_red_on_the_dispatched_base_run_is_excused(self):
         gh = SignedHostGitHub()
         gh.base_runs = [{"id": 20, "event": "workflow_dispatch", "head_branch": "feat-cmux-next",
