@@ -1276,7 +1276,7 @@ jobs:
     # leave the steps before it their time. At 70 it was the bound that ended the compile: cmux#75859 run 47697346686
     # job 146255479273 spent 32 min before the compile (15 of them reading the controller's verdict) and the job
     # was cancelled 38 min into a compile bounded at more, so the head got no verdict. 110 = about 35 min of setup
-    # measured on a busy owned host, the step's 60 min, and room for the -j1 finish to start.
+    # measured on a busy shared host, the step's 60 min, and room for the -j1 finish to start.
     timeout-minutes: 110
     permissions:
       contents: read
