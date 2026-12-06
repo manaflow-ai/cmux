@@ -116,7 +116,11 @@ final class CodePasteUITests: XCTestCase {
         let field = try codeField(app)
         let button = pasteButton(app)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty boxes show a Paste button\n\(app.debugDescription)")
-        if !button.isHittable { app.swipeUp() }
+        if !button.isHittable {
+            // A held drag, no fling: a tap while the step still scrolls only stops the scroll.
+            RowFrames.drag(app, by: -app.frame.height * 0.3)
+            _ = RowFrames.settled(app) { $0.identifier == "codeBoxes.paste" ? $0.identifier : nil }
+        }
         assertDrawn(button, app)
         try assertNoPastePrompt(app)
         shoot(app, "button-\(name)-01-empty")
