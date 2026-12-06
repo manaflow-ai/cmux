@@ -19,49 +19,6 @@ impl ModelReport {
     }
 }
 
-/// One probe batch (`probe_models_with`: the startup probe, a refresh). Each harness's probe that
-/// changes what pickers show used to announce `_acpmux/harnesses_changed` on its own, so a batch
-/// woke every watching page once per harness within a few ms (3 frames in 40 ms, 65 s after a
-/// start: tests/web_pane_idle_frames.rs). Inside a batch an announce only marks it changed; the
-/// batch announces once when its last probe ends, and not at all when nothing changed.
-#[derive(Default)]
-pub(super) struct ProbeBatch {
-    changed: std::sync::atomic::AtomicBool,
-}
-
-tokio::task_local! {
-    /// The batch the running probe belongs to (`announce_harnesses` reads it).
-    pub(super) static PROBE_BATCH: std::sync::Arc<ProbeBatch>;
-}
-
-impl ProbeBatch {
-    /// The batch the caller runs in, to hand to its sub-tasks (`spawn_in`).
-    pub(super) fn current() -> Option<std::sync::Arc<ProbeBatch>> {
-        PROBE_BATCH.try_with(std::sync::Arc::clone).ok()
-    }
-
-    /// Spawns `task` inside `batch` when there is one, so its announces mark the batch too.
-    pub(super) fn spawn_in<F>(
-        batch: Option<std::sync::Arc<ProbeBatch>>,
-        task: F,
-    ) -> tokio::task::JoinHandle<()>
-    where
-        F: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match batch {
-            Some(batch) => tokio::spawn(PROBE_BATCH.scope(batch, task)),
-            None => tokio::spawn(task),
-        }
-    }
-
-    /// Marks the batch changed when the caller runs inside one; false outside a batch.
-    pub(super) fn mark() -> bool {
-        PROBE_BATCH
-            .try_with(|b| b.changed.store(true, std::sync::atomic::Ordering::Relaxed))
-            .is_ok()
-    }
-}
-
 impl Hub {
     /// Every model id a profile can run: declared in config, then reported
     /// (Claude's static list for the stdio backend).
@@ -358,20 +315,15 @@ impl Hub {
                 .collect()
         };
         // Claude Code's and Codex's own lists, beside the ACP probes.
-        // One announce for the whole batch (`ProbeBatch`): the probes' own announces only mark it.
-        let batch = std::sync::Arc::new(ProbeBatch::default());
         let live = {
             let hub = self.clone();
             let only = only.clone();
-            tokio::spawn(
-                PROBE_BATCH
-                    .scope(batch.clone(), async move { hub.probe_live_models(wait, only).await }),
-            )
+            tokio::spawn(async move { hub.probe_live_models(wait, only).await })
         };
         let mut handles = vec![live];
         for (name, profile) in agents {
             let hub = self.clone();
-            handles.push(tokio::spawn(PROBE_BATCH.scope(batch.clone(), async move {
+            handles.push(tokio::spawn(async move {
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
                 // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
@@ -407,19 +359,12 @@ impl Hub {
                         hub.record_probe_error(&name, reason).await;
                     }
                 }
-            })));
+            }));
         }
-        let hub = self.clone();
-        let end = async move {
+        if wait {
             for h in handles {
                 let _ = h.await;
             }
-            hub.end_probe_batch(&batch).await;
-        };
-        if wait {
-            end.await;
-        } else {
-            tokio::spawn(end);
         }
     }
 
@@ -894,15 +839,6 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
-
-impl Hub {
-    /// The batch's one announce, when any of its probes changed what pickers show.
-    pub(super) async fn end_probe_batch(&self, batch: &ProbeBatch) {
-        if batch.changed.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            self.announce_harnesses().await;
-        }
-    }
-}
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
