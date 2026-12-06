@@ -115,6 +115,15 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("branches: [feat-cmux-next]", workflow)
         self.assertIn("statuses: write", workflow)
 
+    def test_marked_commits_get_a_golden_compile_in_their_own_queue(self):
+        workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
+        self.assertIn("'-marked'", workflow)
+        artifacts = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text()
+        start = artifacts.index("  mark-tree-commits:")
+        head = artifacts[start : artifacts.index("Write the tree-commit markers", start)]
+        self.assertIn("actions: write", head)
+        self.assertIn("gh workflow run nightly-golden-compile.yml", artifacts[start:])
+
 
 if __name__ == "__main__":
     unittest.main()

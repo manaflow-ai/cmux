@@ -29,7 +29,11 @@ on:
 concurrency:
   # A dispatch from another branch (proof of a fix to this workflow) queues apart, so it never supersedes the pending
   # feat-cmux-next compile; it records nothing (the last step below).
-  group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}
+  # A dispatch for a commit whose cmux-tui tree is marked (cmux-tui-artifacts.yml mark-tree-commits) queues apart
+  # too: in the push group a push a minute replaced it as the pending run, and the promote needs the tree marker,
+  # the published tree and the golden status on one commit (2026-12-06: 148 commits refused, nightly-next 7 h
+  # behind; the 3 marked commits had no golden compile, the golden ones no tree).
+  group: nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}${{ github.event_name == 'workflow_dispatch' && inputs.sha != '' && github.ref == 'refs/heads/feat-cmux-next' && '-marked' || '' }}
   cancel-in-progress: false
 
 permissions:

@@ -6422,6 +6422,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: write # dispatch nightly-golden-compile.yml for the marked commit
+      statuses: read
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -6477,6 +6479,31 @@ jobs:
         # --unpromoted-from: also every commit nightly-next does not hold yet, so a commit whose tree was
         # published late (more than 40 commits behind the tip by then) is marked by the next run.
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
+
+      # The promote takes a commit only with its tree marker, its published tree and its own golden Release compile
+      # (request-nightly-next.sh golden_compiled). The golden compile runs on pushes and skips a burst's middle
+      # commits, and the tree builds once per coalesce window, so the two rarely hit one commit: on 2026-12-06
+      # nightly-next sat 7 h behind (148 commits refused: no marker, no tree, or no golden compile). Ask the golden
+      # compile for this run's commit once its marker is written, in its own queue (nightly-golden-compile.yml).
+      - name: Ask the golden compile for the marked commit
+        if: github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          if ! curl -fsS -o /dev/null --max-time 20 "https://files.cmux.com/cmux-tui/tree-commits/$SHA.json"; then
+            echo "${SHA:0:12} has no tree-commit marker; no golden compile asked"
+            exit 0
+          fi
+          state="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" --jq '[.[] | select(.context == "nightly-golden/compile")][0].state // ""' 2>/dev/null || true)"
+          if [ -n "$state" ]; then
+            echo "${SHA:0:12} already has a golden compile status ($state)"
+            exit 0
+          fi
+          gh workflow run nightly-golden-compile.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f sha="$SHA" \
+            || echo "::warning::could not ask the golden compile for ${SHA:0:12}; the next marked push asks again"
 
       # Commits that share a published tree and built nothing (their run adopted an earlier commit's tree)
       # get a signed cmux-tui/<sha>/release.json: an alias of tree/<key>/release.json, which the run that
