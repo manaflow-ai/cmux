@@ -4,7 +4,8 @@ import { codeFontFamily } from "../../appearance";
 import { configureThemeSlots } from "../../slots/registry";
 import { AGENT_THEME_VARIABLES } from "./themeVariables";
 
-const cssVariables = AGENT_THEME_VARIABLES;
+/** Each AgentSessionTheme key's CSS variable (null: not a variable); a gallery panel themes a subtree with it. */
+export const agentThemeVariables = AGENT_THEME_VARIABLES;
 
 const motionVariables = {
   hover: "--agent-motion-hover",
@@ -50,7 +51,9 @@ export function applyAgentTheme(theme: AgentSessionTheme): void {
   // The theme's slot choices (schemas/theme/slots.json): each slot draws the variant the look names;
   // a look without `slots` (every host today) leaves every slot on its default.
   configureThemeSlots(theme.slots);
-  for (const [key, variable] of Object.entries(cssVariables) as Array<[keyof AgentSessionTheme, string | null]>) {
+  for (const [key, variable] of Object.entries(agentThemeVariables) as Array<
+    [keyof AgentSessionTheme, string | null]
+  >) {
     if (!variable) {
       continue;
     }
