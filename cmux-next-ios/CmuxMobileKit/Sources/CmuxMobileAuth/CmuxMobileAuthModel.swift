@@ -360,10 +360,11 @@ public final class CmuxMobileAuthModel {
         guard let stack else { return }
         do {
             guard let account = try await stack.getUser(or: .returnNull) else { return }
-            var list: [AppStore.AccountTeam] = []
+            var listed: [(id: String, name: String, vmPersonalTenant: Bool)] = []
             for team in try await account.listTeams() {
-                list.append(AppStore.AccountTeam(id: team.id, name: await team.displayName))
+                listed.append((team.id, await team.displayName, await team.cmuxVmPersonalTenant))
             }
+            let list = Self.accountTeams(listed)
             guard teamsUserID == user.id else { return }
             fetchedTeams.fetched(list)
         } catch {
@@ -371,6 +372,15 @@ public final class CmuxMobileAuthModel {
             authModelLog.error("team list failed: \(String(describing: type(of: error)), privacy: .public)")
             fetchedTeams.failed("Couldn't load your teams.")
         }
+    }
+
+    /// The person's teams as Stack lists them, without the cmux VM personal tenants (CMUX-380): the
+    /// auth coordinator's list skips them too, and `teamList` shows this fetch until that list
+    /// arrives and again whenever it is cleared (a session transition). With the tenants in, the
+    /// phone's team count went 4, 2, 4, 2 on an account with two VM tenants, and each change
+    /// re-applied the teams to live discovery.
+    nonisolated static func accountTeams(_ listed: [(id: String, name: String, vmPersonalTenant: Bool)]) -> [AppStore.AccountTeam] {
+        listed.filter { !$0.vmPersonalTenant }.map { AppStore.AccountTeam(id: $0.id, name: $0.name) }
     }
 
     /// A team's members from Stack (`GET /team-member-profiles?team_id=`,
