@@ -101,14 +101,19 @@ public final class ChiefTeleportModel {
             let first = !hasRead
             hasRead = true
             // The first read on a home already marked moved still starts the engine's watch (onMoved).
-            guard first || self.marks != marks else { return }
-            let moved = marks.whereabouts != self.whereabouts
-            if !first, let event = ChiefTeleportAnnouncement(from: self.marks, to: marks) {
-            announcement = event
-            announcedAt = newestSeq?() ?? 0
-        }
+            let event = first ? nil : ChiefTeleportAnnouncement(from: self.marks, to: marks)
+            let step: RefreshStep = chiefEngineRule(
+                "teleportRefresh",
+                RefreshInput(first: first, unchanged: self.marks == marks, moved: marks.whereabouts != self.whereabouts,
+                             hasEvent: event != nil, away: marks.whereabouts.location != .thisMac),
+                fallback: RefreshStep(apply: first || self.marks != marks, announce: false, watch: false))
+            guard step.apply else { return }
+            if step.announce, let event {
+                announcement = event
+                announcedAt = newestSeq?() ?? 0
+            }
             self.marks = marks
-            if moved, marks.whereabouts.location != .thisMac { onMoved(marks.whereabouts) }
+            if step.watch { onMoved(marks.whereabouts) }
         }
         reading = task
         return task
@@ -170,4 +175,18 @@ public final class ChiefTeleportModel {
         let held = destinations.first { $0.holds(location) && $0.isAvailable }
         return ChiefTeleportChip.placeTitle(location, current: held?.title)
     }
+}
+
+private nonisolated struct RefreshInput: Encodable {
+    var first: Bool
+    var unchanged: Bool
+    var moved: Bool
+    var hasEvent: Bool
+    var away: Bool
+}
+
+private nonisolated struct RefreshStep: Decodable {
+    var apply: Bool
+    var announce: Bool
+    var watch: Bool
 }

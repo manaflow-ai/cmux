@@ -92,27 +92,31 @@ public struct ChiefTeleportRunner {
                                  targetHome: ChiefMovePlan.targetHome(home: sourceHome, userHome: userHome), tokenFile: token?.file.path)
         let report = await run(cli, plan.dryRun, .seconds(180))
         guard report.ok else { return fail(title, report.text, mayHaveApplied: false) }
-        if interactive {
-            guard await confirm(ChiefTeleportStrings.confirmTitle(title), report.text, ChiefTeleportStrings.move, "cmux.dialog.chief.move") else {
-                model.phase = .idle
-                return nil
-            }
+        let confirmed = interactive
+            ? await confirm(ChiefTeleportStrings.confirmTitle(title), report.text, ChiefTeleportStrings.move, "cmux.dialog.chief.move")
+            : false
+        let next: String = chiefEngineRule("teleportDryRun", DryRunInput(ok: report.ok, interactive: interactive, confirmed: confirmed), fallback: "declined")
+        guard next == "move" else {
+            model.phase = .idle
+            return nil
         }
         model.phase = .moving(title)
         let moved = await run(cli, plan.move, .seconds(1800))
         model.refresh()  // a failed move may still have marked the home moved
         guard moved.ok else { return fail(title, moved.text, mayHaveApplied: true) }
-        var summary = moved.text
+        var reach: String?
         switch plan.reach {
         case .cli(let arguments):
             model.phase = .verifying(title)
-            summary += "\n\n" + (await run(cli, arguments, .seconds(120))).text
+            reach = (await run(cli, arguments, .seconds(120))).text
         case .remote(let command):
             model.phase = .verifying(title)
-            summary += "\n\n" + (await run(URL(fileURLWithPath: "/usr/bin/env"), command, .seconds(120))).text
+            reach = (await run(URL(fileURLWithPath: "/usr/bin/env"), command, .seconds(120))).text
         case .none:
             break
         }
+        let summary: String = chiefEngineRule("teleportSummary", SummaryInput(moved: moved.text, reach: reach),
+                                              fallback: moved.text + (reach.map { "\n\n" + $0 } ?? ""))
         model.phase = .done(title)
         if interactive { show(ChiefTeleportStrings.doneTitle(title), summary) }
         return nil
@@ -176,11 +180,28 @@ public struct ChiefTeleportRunner {
         do {
             let result = try await ProcessRunner.run(executable: executable, arguments: arguments, environment: nil,
                                                      timeout: timeout, clock: ContinuousClock())
-            let text = [result.stdout, result.stderr].map { String(decoding: $0, as: UTF8.self) }
-                .filter { !$0.isEmpty }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let text: String = chiefEngineRule("teleportOutputText",
+                                               OutputInput(stdout: String(decoding: result.stdout, as: UTF8.self), stderr: String(decoding: result.stderr, as: UTF8.self)),
+                                               fallback: String(decoding: result.stdout, as: UTF8.self))
             return Output(ok: result.status == 0, text: text)
         } catch {
             return Output(ok: false, text: String(describing: error))
         }
     }
+}
+
+private nonisolated struct OutputInput: Encodable {
+    var stdout: String
+    var stderr: String
+}
+
+private nonisolated struct DryRunInput: Encodable {
+    var ok: Bool
+    var interactive: Bool
+    var confirmed: Bool
+}
+
+private nonisolated struct SummaryInput: Encodable {
+    var moved: String
+    var reach: String?
 }
