@@ -46,6 +46,12 @@ import Testing
         try await base.eventually("the Mac to say it is starting") { rig.store.macStartingNow("m1") != nil }
         #expect(rig.store.macStartingNow("m1") == MacStarting(step: .restoring, waitedMs: 5_000))
         let channel = try #require(rig.dialer.channels(on: link).last)
+        // Moved before the Mac's word armed its deadline (`armWorkspacesDeadline`, a task of its own), the
+        // clock would pass the list's 10 s with nothing sleeping, and the checks below would test nothing.
+        let deadline = rig.clock.now.advanced(by: LiveCoordinator.macStartingDeadline)
+        try await base.eventually("the list's deadline to wait \(LiveCoordinator.macStartingDeadline) from the Mac's word") {
+            rig.clock.isSleeping(until: deadline)
+        }
 
         rig.clock.advance(by: WorkspacesChannelLostTests.deadline + .seconds(5))
         try await base.letWokenTasksRun()
