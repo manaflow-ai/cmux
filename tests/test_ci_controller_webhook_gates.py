@@ -76,47 +76,6 @@ class ControllerWebhookGatesTest(unittest.TestCase):
         self.assertTrue(docs_test.gate_runs(large, "1"))
         self.assertTrue(docs_test.gate_runs(labeled, "1"))
 
-    def test_ci_changes_and_cmux_next_path_route_skip_cheap_tier_when_controller_active(self) -> None:
-        for wf, job_id in (
-            ("ci.yml", "changes"),
-            ("cmux-next.yml", "pure-checks-coalesce"),
-            ("cmux-next.yml", "path_route"),
-        ):
-            cond = _job_if(wf, job_id)
-            with self.subTest(workflow=wf, job=job_id):
-                # Default (unset): Actions fallback runs cheap-tier PR pushes.
-                self.assertTrue(expr.condition(cond, _pr_context()))
-                # Controller active: cheap-tier same-repo feat-cmux-next push skips.
-                self.assertFalse(expr.condition(cond, _pr_context(vars_map={"CI_CONTROLLER_PR_GATES": "1"})))
-                # Still runs for ready-to-land, full-ci, dev-build, forks, non-next bases, and when land tier is off.
-                self.assertTrue(expr.condition(cond, _pr_context(labels=["ready-to-land"], vars_map={"CI_CONTROLLER_PR_GATES": "1"})))
-                self.assertTrue(expr.condition(cond, _pr_context(action="labeled", label="full-ci", labels=["full-ci"], vars_map={"CI_CONTROLLER_PR_GATES": "1"})))
-                self.assertTrue(expr.condition(cond, _pr_context(head_repo="fork/cmux", vars_map={"CI_CONTROLLER_PR_GATES": "1"})))
-                self.assertTrue(expr.condition(cond, _pr_context(base="main", vars_map={"CI_CONTROLLER_PR_GATES": "1"})))
-                self.assertTrue(expr.condition(cond, _pr_context(vars_map={"CI_CONTROLLER_PR_GATES": "1", "CI_LAND_TIER": "0"})))
-
-    def test_ci_ghosttykit_only_dispatch_runs_only_release_check(self) -> None:
-        doc = yaml.load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        inputs = doc["on"]["workflow_dispatch"]["inputs"]
-        self.assertIn("ghosttykit_only", inputs)
-        ctx = {
-            "github": {
-                "repository": "manaflow-ai/cmux",
-                "repository_owner": "manaflow-ai",
-                "event_name": "workflow_dispatch",
-                "run_id": "999",
-                "event": {},
-            },
-            "vars": {},
-            "inputs": {"ghosttykit_only": True},
-            "needs": {"changes": {"result": "skipped", "outputs": {}}},
-        }
-        self.assertFalse(expr.condition(str(doc["jobs"]["changes"]["if"]), ctx))
-        self.assertFalse(expr.condition(str(doc["jobs"]["fast-guards"]["if"]), ctx))
-        self.assertFalse(expr.condition(str(doc["jobs"]["static-preflight"]["if"]), ctx))
-        self.assertFalse(expr.condition(str(doc["jobs"]["ci-status"]["if"]), ctx))
-        self.assertTrue(expr.condition(str(doc["jobs"]["ghosttykit-release-check"]["if"]), ctx))
-
 
 if __name__ == "__main__":
     unittest.main()

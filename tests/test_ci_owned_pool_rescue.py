@@ -2509,32 +2509,6 @@ class Workflow(unittest.TestCase):
             ['${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || \'cmux-gcp-queue-jit-x64\' }}'],
         )
 
-    def test_marker_steps_never_fail_the_changes_job(self):
-        steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["changes"]["steps"]
-        for name in ("Mark a run on a persistent macOS pool", "Upload the persistent pool marker"):
-            step = next(step for step in steps if step.get("name") == name)
-            self.assertIs(step.get("continue-on-error"), True, name)
-
-    def test_pickers_mark_the_runs_the_sweeper_watches(self):
-        # No source workflow dispatches a watch or holds actions: write for it.
-        for path in (".github/workflows/ci.yml", ".github/workflows/test-ios.yml"):
-            text = (ROOT / path).read_text(encoding="utf-8")
-            self.assertNotIn("owned-pool-watch", yaml.safe_load(text)["jobs"], path)
-            self.assertNotIn("gh workflow run ci-owned-pool-rescue.yml", text, path)
-        for path, job, marker, name in (
-                (".github/workflows/ci.yml", "changes", "steps.macos-pool-marker.outputs.path", rescue.WATCH_MARKER),
-                (".github/workflows/test-ios.yml", "runner", "steps.marker.outputs.path", rescue.WATCH_MARKER),
-                (".github/workflows/ci-macos.yml", "late-placement", "steps.place.outputs.runners",
-                 rescue.LATE_WATCH_MARKER)):
-            steps = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["jobs"][job]["steps"]
-            upload = next(step for step in steps if (step.get("with") or {}).get("name") == name)
-            self.assertIn(marker, upload["if"], path)
-            # Fail-safe: a missing marker only means the run is not watched.
-            self.assertIs(upload.get("continue-on-error"), True, path)
-            self.assertIn("actions/upload-artifact@", upload["uses"], path)
-            if path in (".github/workflows/ci.yml", ".github/workflows/ci-macos.yml"):
-                # The others' marker step already runs on attempt 1 only.
-                self.assertIn("github.run_attempt == 1", upload["if"], path)
 
     def test_job_timeout_covers_the_watch_and_the_cancel_wait(self):
         timeout = self.doc["jobs"]["rescue"]["timeout-minutes"] * 60

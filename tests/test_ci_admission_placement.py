@@ -185,13 +185,6 @@ class Workflow(unittest.TestCase):
                       "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner)",
                       "\n".join(cells))
 
-    def test_the_picker_hands_the_warm_names_through(self):
-        ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
-        self.assertEqual(ci["changes"]["outputs"]["macos_pr_admission_warm"],
-                         "${{ steps.macos-pool.outputs.admission_warm }}")
-        self.assertEqual(ci["macos"]["with"]["pr_admission_warm"],
-                         "${{ needs.changes.outputs.macos_pr_admission_warm }}")
-
 
 if __name__ == "__main__":
     unittest.main()

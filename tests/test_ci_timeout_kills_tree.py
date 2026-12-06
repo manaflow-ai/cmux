@@ -56,7 +56,6 @@ ALLOWED = frozenset({
     "cmux_tui_tree_key.py:make_tree:run",
     "cmux_tui_tree_key.py:tree_objects:run",
     "cmux_tui_tree_key.py:tree_key:run",
-    "delta_since_green.py:_git:run",
     "dev_landing_place.py:git:run",
     "dev_release_product_reuse.py:download:run",
     "find_admitted_build.py:gh_api:run",

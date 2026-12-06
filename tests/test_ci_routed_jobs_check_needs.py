@@ -15,9 +15,7 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
-RESULT_CHECKED = {"ci.yml": ("guards", "ghosttykit-release-check", "browser", "remote-daemon", "web",
-                             "dogfood-build"),
-                  "cmux-next.yml": ("web-bundles", "request-nightly-next")}
+RESULT_CHECKED = {"cmux-next.yml": ("web-bundles", "request-nightly-next")}
 
 
 def jobs(name: str) -> dict:

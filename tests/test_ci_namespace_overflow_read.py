@@ -32,7 +32,6 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*vars\.CI_OVE
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
     "ci-pr-superseded-cancel.yml": ("cancel",),
-    "ci.yml": ("changes",),
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks"),
     "cmux-next.yml": ("path_route",),
     "docs-only-fallback.yml": ("gate",),

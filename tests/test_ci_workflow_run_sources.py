@@ -52,12 +52,6 @@ PINNED_JOB_NAMES = (
         ".github/workflows/nightly.yml",
         "prepare-nightly-variant",
     ),
-    # The persistent-pool rescue waits for the job that runs the pool picker.
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/ci.yml",
-        "changes",
-    ),
     # ... and, for an iOS dispatch, the job that runs ios_runner_pool.py.
     (
         "scripts/ci/owned_pool_rescue.py",

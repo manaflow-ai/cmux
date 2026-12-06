@@ -1300,8 +1300,7 @@ SETUP_STEPS = frozenset({"Set up job", "Set up runner"})
 # red only when a web job under it is red, and was refused as "no failing test or error line to match" on every PR
 # whose web shard red the base shares (2026-11-09, cmux#39559, hq#8503). ios-e2e.yml's ios-e2e-status is red when
 # its backend or mac-ios-e2e job is (2026-11-15, cmux#41892: refused as "a summary red"; other_pr_setup_verdict).
-RUN_ROLLUPS = (("ci.yml", "ci-status"), ("ci-web.yml", "web-status", ("ci.yml", "web")),
-               ("ios-e2e.yml", "ios-e2e-status"))
+RUN_ROLLUPS = (("ci-web.yml", "web-status", ("cmux-next-web.yml", "web")), ("ios-e2e.yml", "ios-e2e-status"))
 ROUTED_ROLLUPS = (("ci-guards.yml", "guard-status"),)  # also reports each needed job's route (validate_guard_routes)
 ROLLUPS_FILE = Path(__file__).with_name("base_red_rollups.json")
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -1370,7 +1369,7 @@ BASE_CHECK_FOR = {
 # `push: feat-cmux-next`, so its own base runs go stale and every red on a PR was refused as having no verdict at or
 # after its merge-base. batch_check maps a PR's red job to its batch check from the manifest alone, so a new suite is
 # covered by its entry, with no change here: a run of the suite's own workflow (J is 'J' on the PR, 'S / J' on the
-# base), or of a pull-request caller whose job calls the suite's workflow (ci.yml's `web` calls ci-web.yml: 'web / J'
+# base), or of a pull-request caller whose job calls the suite's workflow (cmux-next-web.yml's `web` calls ci-web.yml: 'web / J'
 # on the PR, 'S / J' on the base). Read before BASE_WORKFLOW_FOR, and like it only when the PR's own workflow has no
 # verdict at or after the merge-base. A suite skipped in the newest batch run has no verdict there (base_verdicts
 # passes it over for the previous batch run where it ran). The manifest is the one beside this script, else the

@@ -163,8 +163,7 @@ class RouterFailureSkipsOnPullRequests(unittest.TestCase):
                                   "needs.R.result == 'skipped') to:\n" + "\n".join(bad))
         named = {(wf, job) for wf, job, _, _ in readers}
         # The sites cmux#58001 named, so a parser change that finds nothing cannot pass.
-        for site in [("cmux-next.yml", "fast-tier-cargo"), ("ci.yml", "linux-preflight"),
-                     ("cmux-next-guards.yml", "ci-guard-group"), ("cmux-next-guards.yml", "own-change-checks"),
+        for site in [("cmux-next.yml", "fast-tier-cargo"), ("cmux-next-guards.yml", "ci-guard-group"), ("cmux-next-guards.yml", "own-change-checks"),
                      ("cmux-tui-spec.yml", "acpmux-tests"), ("cmux-tui-sdks.yml", "conformance")]:
             self.assertIn(site, named)
 
