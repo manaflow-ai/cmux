@@ -1539,21 +1539,40 @@ public final class ConversationViewController: UIViewController {
         let anchor = captureAnchor()
         #if DEBUG
         let benchBefore = benchUpdateObserver == nil ? nil : benchBubbleTops()
+        var benchLandsInPlace = false
         defer {
             if let benchBefore {
-                benchReport(change, before: benchBefore, followsBottom: wasAtBottom || sentByMeChange(change), start: benchStart)
+                benchReport(change, before: benchBefore, followsBottom: wasAtBottom || sentByMeChange(change), landsInPlace: benchLandsInPlace, start: benchStart)
             }
         }
         #endif
         if sentByMeChange(change) { isPinnedToBottom = true }
         // Scroll-to-bottom applies only to a new row I just sent from here.
         let sentByMe = sentByMeChange(change)
-        let animateLive: Bool = {
-            switch change {
-            case .live, .typing: return true
-            default: return false
-            }
-        }()
+        let isLive = isLiveOrTyping(change)
+        // Live traffic moves only as far as the eye can follow (`ConversationArrivalMotion`):
+        // a burst taller than the screen, or a change wholly below a reader in history, lands
+        // in place. My own send always springs.
+        let motion: ConversationArrivalMotion
+        if !isLive {
+            motion = .none
+        } else if sentByMe {
+            motion = .spring
+        } else {
+            let viewport = collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom
+            let changed: [Int] = [deleted, inserted, updated].compactMap { paths in paths.map(\.item).min() }
+            motion = ConversationArrivalMotion.motion(
+                followsBottom: wasAtBottom,
+                arrivingHeight: wasAtBottom ? arrivingHeight(newRows, inserted: inserted, past: viewport) : 0,
+                viewportHeight: viewport,
+                firstChangedIndex: changed.min(),
+                lastVisibleIndex: collectionView.indexPathsForVisibleItems.map(\.item).max()
+            )
+        }
+        let animateLive = isLive && motion != .none
+        #if DEBUG
+        benchLandsInPlace = isLive && wasAtBottom && motion == .none
+        #endif
 
         for indexPath in inserted {
             let id = newIDs[indexPath.item]
@@ -1562,9 +1581,9 @@ public final class ConversationViewController: UIViewController {
             case let .message(model) where model.isOutgoing && pendingFlightRowIDs.contains(id):
                 appearances[id] = .sent
                 flyingRowIDs.insert(id)
-            case let .message(model) where !model.isOutgoing && animateLive && model.message.effect != nil:
+            case let .message(model) where !model.isOutgoing && isLive && model.message.effect != nil:
                 // A bubble effect is the row's entrance; screen effects keep the pop.
-                if !queueArrivalEffect(model) { arrivingRowIDs.append(model.rowID) }
+                if !queueArrivalEffect(model), animateLive { arrivingRowIDs.append(model.rowID) }
             case let .message(model) where !model.isOutgoing && animateLive: arrivingRowIDs.append(model.rowID)
             case .typing: arrivingRowIDs.append(id)
             case .loadingOlder, .notice, .systemEvent, .unavailability: appearances[id] = .fade
@@ -1594,7 +1613,7 @@ public final class ConversationViewController: UIViewController {
         }
         // Non-animated changes (a page landing) can regroup visible rows
         // (spacing, tail, sender name); rows that move a few points glide.
-        let screenBefore = animateLive ? [:] : visibleScreenTops()
+        let screenBefore = isLive ? [:] : visibleScreenTops()
 
         // Undo Send: the bubble dissolves where it stood while its notice fades in.
         if animateLive {
@@ -1635,7 +1654,7 @@ public final class ConversationViewController: UIViewController {
         // deceleration fill is told after (see `ConversationDecelerationFill`).
         let offsetBefore = collectionView.contentOffset.y
         let probeBatch = probeClock()
-        if animateLive, sentByMe, !wasAtBottom {
+        if isLive, sentByMe, !wasAtBottom {
             // Far from the bottom, jump there first so the send never animates
             // through unloaded history (which would flash blank frames).
             UIView.performWithoutAnimation {
@@ -1644,9 +1663,9 @@ public final class ConversationViewController: UIViewController {
             }
         }
         #if DEBUG
-        if animateLive { transcriptDynamics?.reset() }
+        if isLive { transcriptDynamics?.reset() }
         #endif
-        if animateLive, wasAtBottom || sentByMe {
+        if motion == .spring {
             // A flight still in the air rides with its row (a rapid second send).
             let flightTops = flightScreenTops()
             // Pinned: insertions and the scroll to the new bottom share one
@@ -1659,7 +1678,7 @@ public final class ConversationViewController: UIViewController {
                 self.collectionView.contentOffset = self.bottomOffset
                 self.moveFlights(from: flightTops)
             }
-        } else if animateLive {
+        } else if motion == .inPlace {
             // Away from bottom: animate in place, keep the reader's anchor fixed.
             UIView.animateUnlessReduceMotion(withDuration: 0.3, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                 self.collectionView.performBatchUpdates(updates)
@@ -1668,7 +1687,7 @@ public final class ConversationViewController: UIViewController {
                 self.restore(anchor)
             }
         } else {
-            if isScrollingToTop {
+            if isScrollingToTop, !isLive {
                 // Stop a running scroll-to-top so it cannot carry the reader
                 // past the anchor into the page that just landed.
                 collectionView.setContentOffset(collectionView.contentOffset, animated: false)
@@ -1677,21 +1696,41 @@ public final class ConversationViewController: UIViewController {
             UIView.performWithoutAnimation {
                 self.collectionView.performBatchUpdates(updates)
                 if structural, !updated.isEmpty { self.collectionView.reconfigureItems(at: updated) }
-                // The batch already prepared the new layout, so the anchor is
-                // restored first: laying out at the stale offset would build
+                // The batch already prepared the new layout, so the offset is
+                // written first: laying out at the stale offset would build
                 // a screenful of cells (a page landing above shifts every
-                // row) only to throw them away.
-                self.restore(anchor)
+                // row) only to throw them away. A burst under a reader at the
+                // bottom ends on the newest message; anything else keeps the
+                // reader's anchor.
+                if isLive, wasAtBottom {
+                    self.collectionView.contentOffset = self.bottomOffset
+                } else {
+                    self.restore(anchor)
+                }
                 self.collectionView.layoutIfNeeded()
             }
-            glideRegrouped(from: screenBefore)
+            if !isLive { glideRegrouped(from: screenBefore) }
         }
         probeSection(.batch, since: probeBatch)
         decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore)
         appearances = appearances.filter { flyingRowIDs.contains($0.key) }
         popArrivals()
-        announceArrivals(newRows, inserted: inserted, isLive: animateLive)
+        announceArrivals(newRows, inserted: inserted, isLive: isLive)
         playQueuedEffects()
+    }
+
+    /// The height of the message rows a change inserts, counted from the newest up and no
+    /// further than just past `limit` (the caller only asks whether they fit on screen, and
+    /// the rows counted are the ones that show).
+    private func arrivingHeight(_ newRows: [ConversationRow], inserted: [IndexPath], past limit: CGFloat) -> CGFloat {
+        let width = collectionView.bounds.width
+        var height: CGFloat = 0
+        for indexPath in inserted.reversed() {
+            guard case let .message(model) = newRows[indexPath.item] else { continue }
+            height += layoutCache.layout(for: model, width: width, margin: layoutMargin).height
+            if height > limit { break }
+        }
+        return height
     }
 
     /// Leaves spare cells in the reuse queues (`ConversationCellPoolWarmUp`):

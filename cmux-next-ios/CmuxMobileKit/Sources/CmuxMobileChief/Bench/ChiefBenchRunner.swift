@@ -77,8 +77,15 @@ public final class ChiefBenchRunner {
         case "end":
             await drain()
             guard var phase = recorder.end() else { return }
-            if let head = await backend?.head(), let newest = phase.newestSeqEnd { phase.behindAtEnd = max(0, head - newest) }
+            // Behind: only when the window ends at the conversation's newest message. A reader far
+            // up in history holds an older stretch on purpose (the newest side left memory).
+            if controller?.benchIsAtNewest != false, let head = await backend?.head(), let newest = phase.newestSeqEnd {
+                phase.behindAtEnd = max(0, head - newest)
+            }
             phases.append(phase)
+            if let channel, !recorder.stacks.isEmpty {
+                try? recorder.stacks.write(toFile: "\(channel).\(phase.name).stacks.txt", atomically: true, encoding: .utf8)
+            }
             if let channel, !recorder.trace.isEmpty {
                 try? recorder.trace.joined(separator: "\n").write(toFile: "\(channel).\(phase.name).trace.jsonl", atomically: true, encoding: .utf8)
             }

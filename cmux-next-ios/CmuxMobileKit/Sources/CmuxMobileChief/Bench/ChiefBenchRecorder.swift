@@ -47,6 +47,9 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var readerShifts = 0
     /// Updates that moved a following reader's rows by more than 0.5 pt in one frame (no animation).
     public var followJumps = 0
+    /// Arrivals taller than the screen under a following reader: they land with the newest
+    /// message at rest and no motion, and are not follow jumps.
+    public var screenLandings = 0
     public var followJumpMax = 0.0
 
     // Per frame, from presentation layers.
@@ -116,6 +119,10 @@ final class ChiefBenchRecorder {
     var scriptedScrollUntil: CFTimeInterval = 0
     /// Each frame as a JSON line, when the phase asked for a trace.
     private(set) var trace: [String] = []
+    /// Where the main thread was while the last phase recorded: folded call stacks, one per
+    /// line with its sample count (``ChiefBenchStackSampler``).
+    private(set) var stacks = ""
+    private var sampler: ChiefBenchStackSampler?
     var kept: () -> Int = { 0 }
     private var sectionSeconds: [String: Double] = [:]
     private var sectionCalls: [String: Int] = [:]
@@ -157,10 +164,14 @@ final class ChiefBenchRecorder {
             self?.sectionCalls[name, default: 0] += 1
         }
         token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) }
+        stacks = ""
+        if sampler == nil { sampler = ChiefBenchStackSampler() }
+        sampler?.start()
     }
 
     func end() -> ChiefBenchPhase? {
         guard let open else { return nil }
+        stacks = sampler?.stop() ?? ""
         if let token { FrameClock.shared.unsubscribe(token) }
         token = nil
         self.open = nil
@@ -241,7 +252,9 @@ final class ChiefBenchRecorder {
         open.phase.updates += 1
         let moved = Double(update.moved)
         if update.followsBottom, !open.phase.still {
-            if moved > 0.5, !update.animated {
+            if update.landsInPlace {
+                open.phase.screenLandings += 1
+            } else if moved > 0.5, !update.animated {
                 open.phase.followJumps += 1
                 open.phase.followJumpMax = max(open.phase.followJumpMax, moved)
             }

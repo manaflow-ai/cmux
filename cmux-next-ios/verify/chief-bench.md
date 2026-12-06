@@ -78,6 +78,8 @@ Per phase:
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).
   - `followJumps`: updates that moved a following reader's rows without an animation.
+    `screenLandings` are counted apart: arrivals taller than the screen, which land with the newest
+    message at rest and no motion by design (`ConversationArrivalMotion`).
 - **Streaming reply**: `liveCoverMax`, `liveCoverFrames` of `liveFrames`: how far, and for how many
   frames, the streaming reply (drawn over the end of the transcript) covered the newest row on screen.
 - **History edge**: `edgeFrames` (frames that showed the loading row: the reader out-ran the window) and
@@ -95,6 +97,14 @@ Per phase:
 
 A phase can also write every frame as a JSON line (`trace`): the attachment
 `chief-bench-trace-<scenario>-<phase>`.
+
+Every phase also leaves the main thread's call stacks, sampled every 2 ms while it was busy
+(`ChiefBenchStackSampler`, arm64): the attachment `chief-bench-stacks-<scenario>-<phase>`, folded stacks
+with a sample count each. `chief-bench.py --stacks FOLDER` prints, per phase, the functions most often on
+the stack and the ones the samples ended in. It answers what the sections cannot: time in a layout pass, a
+Core Animation commit or a SwiftUI update that follows a transcript update. The simulator step's
+`profile` option records every process for the whole run, and its trace of a bench run could not be
+exported (2026-12-06), so the bench carries its own sampler.
 
 ## Targets
 

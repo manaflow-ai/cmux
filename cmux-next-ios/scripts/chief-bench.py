@@ -2,6 +2,7 @@
 """Summarize Chief conversation bench runs (cmux-next-ios/verify/chief-bench.md).
 
     chief-bench.py [--check] [--sections] [--json OUT] [--markdown OUT] LABEL=PATH [LABEL=PATH ...]
+    chief-bench.py --stacks FOLDER [--stacks-top N] [--stacks-phase NAME]
 
 PATH is a file or a folder holding what `ChiefBenchUITests` left: a console log with
 `CMUX_CHIEF_BENCH_JSON {...}` lines, or exported `chief-bench-<scenario>` attachments. Give the
@@ -9,11 +10,15 @@ same LABEL more than once (or a folder of several runs) to pool runs: timings ar
 runs, shifts and counts the worst seen. With two labels the table shows both, first to second
 (before, after). `--check` holds the last label to the targets below and exits 1 on a miss.
 `--sections` prints where each phase's main-thread time went (the recorder's sections).
+`--stacks FOLDER` reads the `chief-bench-stacks-<scenario>-<phase>` attachments (the main thread's
+call stacks, sampled every 2 ms while it was busy) and prints, per phase, the functions most often
+on the stack and the functions the samples ended in.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import statistics
 import sys
@@ -33,7 +38,7 @@ OPEN_BAR_MS = 400.0
 # Worst-of-runs metrics; the rest are medians.
 WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
-    "readerShifts", "followJumps", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
+    "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
     "liveCoverMax", "liveCoverFrames", "behindAtEnd", "offscreenShiftMax",
 }
@@ -153,6 +158,7 @@ COLUMNS = [
     ("rigidShiftMax", "rigid pt", 2),
     ("flightJumpMax", "flight jump pt", 2),
     ("followJumps", "follow jumps", 0),
+    ("screenLandings", "screen landings", 0),
     ("behindAtEnd", "behind at end", 0),
     ("edgeFrames", "edge frames", 0),
     ("liveCoverMax", "reply covers row pt", 1),
@@ -203,14 +209,65 @@ def sections(labels: list[str], pooled: dict[str, dict], top: int = 8) -> str:
     return "\n".join(lines) + "\n"
 
 
+SAMPLE_MS = 2.0
+
+
+def stacks(folder: Path, top: int = 25, only: str | None = None) -> str:
+    """Per phase, where the main thread's busy samples were (folded stacks: `a;b;c count`)."""
+    lines: list[str] = []
+    for file in sorted(folder.glob("chief-bench-stacks-*.txt")):
+        phase = file.stem[len("chief-bench-stacks-"):]
+        if only and only not in phase:
+            continue
+        total = 0
+        on_stack: collections.Counter[str] = collections.Counter()
+        ended: collections.Counter[str] = collections.Counter()
+        for line in file.read_text(errors="replace").splitlines():
+            stack, _, count = line.rpartition(" ")
+            if not stack or not count.isdigit():
+                continue
+            frames = stack.split(";")
+            total += int(count)
+            ended[frames[-1]] += int(count)
+            for name in set(frames):
+                on_stack[name] += int(count)
+        if not total:
+            continue
+        lines.append(f"## {phase}: {total} busy samples, about {total * SAMPLE_MS:.0f} ms of main thread")
+        lines.append("on the stack (ms, share):")
+        shown = 0
+        for name, count in on_stack.most_common():
+            # The run loop and the app's entry are under every sample: they say nothing.
+            if count >= total * 0.97:
+                continue
+            lines.append(f"  {count * SAMPLE_MS:7.0f}  {100 * count / total:4.0f}%  {name}")
+            shown += 1
+            if shown == top:
+                break
+        lines.append("ended in (ms, share):")
+        for name, count in ended.most_common(max(5, top // 2)):
+            lines.append(f"  {count * SAMPLE_MS:7.0f}  {100 * count / total:4.0f}%  {name}")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("inputs", nargs="+", metavar="LABEL=PATH")
+    parser.add_argument("inputs", nargs="*", metavar="LABEL=PATH")
+    parser.add_argument("--stacks", metavar="FOLDER", help="print where each phase's main-thread samples were")
+    parser.add_argument("--stacks-top", type=int, default=25, help="functions listed per phase (default 25)")
+    parser.add_argument("--stacks-phase", help="only phases whose name contains this")
     parser.add_argument("--check", action="store_true", help="hold the last label to the targets")
     parser.add_argument("--sections", action="store_true", help="print where each phase's main-thread time went")
     parser.add_argument("--json", help="write the pooled numbers here")
     parser.add_argument("--markdown", help="write the table here")
     args = parser.parse_args()
+    if args.stacks:
+        print(stacks(Path(args.stacks), args.stacks_top, args.stacks_phase))
+        if not args.inputs:
+            return 0
+    elif not args.inputs:
+        parser.error("give LABEL=PATH, or --stacks FOLDER")
 
     labels: list[str] = []
     runs: dict[str, list[dict]] = {}

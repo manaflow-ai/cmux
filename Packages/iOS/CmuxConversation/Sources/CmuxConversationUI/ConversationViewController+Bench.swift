@@ -58,6 +58,9 @@ public struct ConversationBenchUpdate: Sendable {
     public var moved: CGFloat
     /// That movement runs as an animation (false: it happened in one frame).
     public var animated: Bool
+    /// An arrival taller than the screen under a following reader: it lands with the newest
+    /// message at rest and no motion (`ConversationArrivalMotion`), by design.
+    public var landsInPlace: Bool
     /// The time the update took on the main thread (ms).
     public var milliseconds: Double
 }
@@ -78,7 +81,7 @@ extension ConversationViewController {
 
     /// Reports an update to the bench: called at the end of `apply`, with the bubbles' places
     /// from before it.
-    func benchReport(_ change: ConversationStoreChange, before: [String: CGFloat], followsBottom: Bool, start: CFTimeInterval) {
+    func benchReport(_ change: ConversationStoreChange, before: [String: CGFloat], followsBottom: Bool, landsInPlace: Bool, start: CFTimeInterval) {
         guard let observer = benchUpdateObserver else { return }
         let after = benchBubbleTops()
         var moved: CGFloat = 0
@@ -98,7 +101,7 @@ extension ConversationViewController {
         case .older: name = "older"
         default: name = "other"
         }
-        observer(ConversationBenchUpdate(change: name, followsBottom: followsBottom, moved: moved, animated: animated,
+        observer(ConversationBenchUpdate(change: name, followsBottom: followsBottom, moved: moved, animated: animated, landsInPlace: landsInPlace,
                                          milliseconds: (CACurrentMediaTime() - start) * 1000))
     }
 
@@ -106,13 +109,21 @@ extension ConversationViewController {
     public func benchFrame() -> ConversationBenchFrame {
         var frame = ConversationBenchFrame()
         guard isViewLoaded else { return frame }
-        let drawn = collectionView.layer.presentation()?.bounds ?? collectionView.bounds
+        // What the next frame shows. An animated layer is drawn where its presentation layer
+        // is; any other is drawn where the model puts it. (A presentation layer still holds the
+        // last frame's values inside the turn that changed them: read after a page landed, it
+        // gave the old scroll offset with the new rows, a 10,000 pt "jump" nobody saw.)
+        func drawnFrame(_ layer: CALayer) -> CGRect {
+            layer.animationKeys()?.isEmpty == false ? layer.presentation()?.frame ?? layer.frame : layer.frame
+        }
+        let scroll = collectionView.layer
+        let drawn = scroll.animationKeys()?.isEmpty == false ? scroll.presentation()?.bounds ?? scroll.bounds : scroll.bounds
         let width = collectionView.bounds.width
         frame.offsetY = drawn.minY
         frame.contentHeight = collectionView.contentSize.height
         frame.gapToBottom = bottomOffset.y - drawn.minY
         frame.topGap = drawn.minY + collectionView.adjustedContentInset.top
-        frame.composerTop = composerContainer.layer.presentation()?.frame.minY ?? composerContainer.frame.minY
+        frame.composerTop = drawnFrame(composerContainer.layer).minY
         frame.isTracking = collectionView.isTracking
         frame.isDecelerating = collectionView.isDecelerating
         frame.isPinnedToBottom = isPinnedToBottom
@@ -145,12 +156,12 @@ extension ConversationViewController {
         }
         for cell in collectionView.visibleCells {
             if cell is LoadingCell {
-                let place = cell.layer.presentation()?.frame ?? cell.frame
+                let place = drawnFrame(cell.layer)
                 if place.maxY - drawn.minY > 0 { frame.showsLoadingRow = true }
                 continue
             }
             guard let cell = cell as? MessageCell, let model = cell.model else { continue }
-            let place = cell.layer.presentation()?.frame ?? cell.frame
+            let place = drawnFrame(cell.layer)
             let content = layoutCache.layout(for: model, width: width, margin: layoutMargin).contentFrame
             // Where the bubble is drawn: its row's frame, the scroll, and any offset on top of
             // the layout (a glide's transform, a dynamics lag).

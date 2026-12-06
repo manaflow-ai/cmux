@@ -465,6 +465,14 @@ class ChiefBenchCase: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        // Where the main thread was in each phase: folded call stacks (`chief-bench.py --stacks`).
+        for file in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where file.hasPrefix(prefix) && file.hasSuffix(".stacks.txt") {
+            guard let stacks = FileManager.default.contents(atPath: folder + "/" + file) else { continue }
+            let attachment = XCTAttachment(data: stacks, uniformTypeIdentifier: "public.plain-text")
+            attachment.name = "chief-bench-stacks-\(scenario)-\(file.dropFirst(prefix.count).dropLast(".stacks.txt".count))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
         return result
     }
 
