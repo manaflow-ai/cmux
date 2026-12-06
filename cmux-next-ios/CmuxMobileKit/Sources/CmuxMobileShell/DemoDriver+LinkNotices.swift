@@ -135,7 +135,7 @@ final class DemoAcpmuxChannel: LinkChannel, @unchecked Sendable {
                                      outcome: "finished"), reply: "Noted.")
             + turn("t3", prompt: end("bg-ci-1", "Run the Swift tests", "Background command finished: cmux-ci test -- swift test (exit 1)",
                                      outcome: "failed"),
-                   reply: "Two tests fail in `LinkErrorLineTests`: the offline line lost its capital. I'm fixing `displayLine` now.")
+                   reply: "Two tests fail in `LinkErrorLineTests`: a line lost its capital. I'm fixing `displayLine` now.")
             + turn("t4", prompt: end("bg-ui-3", "Run the simulator UI tests",
                                      "Background command finished: cmux-ci test -- xcodebuild test | tee ui.log (exit 0; this command's exit may not be its own)",
                                      outcome: "unverified"), reply: "Noted.")
