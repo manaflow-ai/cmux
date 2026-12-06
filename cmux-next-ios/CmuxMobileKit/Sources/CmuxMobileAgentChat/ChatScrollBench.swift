@@ -23,7 +23,11 @@ import UIKit
 ///
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
-/// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`; `longstream` is a reader beside one long fast answer).
+/// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`; `longstream` is a reader beside one long fast answer;
+/// `toptap` is a tap on the status bar, from the newest row, from the middle of the history and while a
+/// turn streams: its `jump` says whether the tap reached the list's first row (`landed`), how often the
+/// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
+/// own scroll to the top, as before the fix).
 @MainActor
 final class ChatScrollBench: NSObject {
     /// The transcript the bench drives (`ChatTranscriptController.benchPort`).
@@ -40,6 +44,9 @@ final class ChatScrollBench: NSObject {
         var jump: (_ toTop: Bool) -> Void
         /// The slot simulators run with Reduce Motion on: the jumps animate anyway.
         var animateJumps: () -> Void
+        /// A tap on the status bar, as UIKit handles one; returns the route it took (`uikit`: UIKit's
+        /// own scroll to the top; `list`: the transcript took the tap itself).
+        var statusBarTap: () -> String
     }
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
@@ -69,6 +76,8 @@ final class ChatScrollBench: NSObject {
         case zigzag
         /// Jump to top or bottom (tapped while the step before it still flings, when that step keeps its momentum).
         case jump(toTop: Bool)
+        /// A tap on the status bar (the system's scroll to the top).
+        case statusBar
         /// The stress Mac streams turns into the chat (or stops): waits for the first one.
         case stream(on: Bool)
         /// The stress Mac streams one long answer after another (`StressCodexMac.Stream.long`).
@@ -136,6 +145,14 @@ final class ChatScrollBench: NSObject {
         var stalled = false
         var landMs: Double?
         var landedOnFirstTurn: Bool?
+        /// After a jump or a status-bar tap, by the rows as drawn (a row on screen in two frames running):
+        /// frames they moved, how far in all, the times they turned back, frames with no row in common
+        /// (a cut), and when they last moved.
+        var moveFrames = 0, movedPt = 0.0, turns = 0, cuts = 0, lastMoveMs = 0.0
+        /// Where the step ended: the offset's distance from the top, and whether the chat follows.
+        var endFromTopPt: Double?
+        var endFollowing: Bool?
+        var tapRoute: String?
         var measureMs = 0.0, heldPt = 0.0
         var counts: [String: Double] = [:]
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
@@ -207,6 +224,10 @@ final class ChatScrollBench: NSObject {
     private var zigzagLegStart: CFTimeInterval = 0
     private var jumped = false
     private var jumpAt: CFTimeInterval = 0
+    /// Each row's place on screen last frame, and the rows' last move (`noteRowMotion`).
+    private var drawnBefore: [String: CGFloat] = [:]
+    private var lastRowMove: CGFloat = 0
+    private var stillFrames = 0
     private var gauges: [String: Double] = [:]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
@@ -324,6 +345,29 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "swayBesideFastStream", drive: .sway, seconds: 14),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
                 ]
+                continue
+            }
+            if name == "toptap" {
+                // A tap on the status bar (Aziz on a phone, 2026-12-05: the list bounced again and again
+                // instead of landing on the first row): from the newest row with the chat following, from
+                // the middle of the history, and both again while a turn streams.
+                func toBottom() -> [Step] {
+                    [Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                     Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true)]
+                }
+                func up() -> Step { Step(pass: name, name: "flingUp", drive: .fling(velocity: -speed), seconds: 1.2, quiet: true) }
+                if index > 0 { steps += toBottom() }
+                steps.append(Step(pass: name, name: "tapTopFromNewest", drive: .statusBar, seconds: 20))
+                steps += toBottom() + [up()]
+                steps.append(Step(pass: name, name: "tapTopFromMiddle", drive: .statusBar, seconds: 20))
+                steps.append(Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true))
+                steps += toBottom()
+                steps.append(Step(pass: name, name: "tapTopFromNewestStreaming", drive: .statusBar, seconds: 20))
+                steps += toBottom() + [up()]
+                steps.append(Step(pass: name, name: "tapTopFromMiddleStreaming", drive: .statusBar, seconds: 20))
+                steps += toBottom() + [up()]
+                steps.append(Step(pass: name, name: "jumpToTopStreaming", drive: .jump(toTop: true), seconds: 12))
+                steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true))
                 continue
             }
             let streams = name == "stream"
@@ -565,6 +609,7 @@ final class ChatScrollBench: NSObject {
             } else {
                 if lastDelta != 0, (offset - lastOffset) * lastDelta < 0, abs(offset - lastOffset) > 0.5 { stats.reversals += 1 }
                 if abs(offset - lastOffset) > 0.01 { lastDelta = offset - lastOffset }
+                noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
                 let landed = toTop
                     ? firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
                     // A streaming answer grows under the reader, and the follow rises to it over a few
@@ -583,12 +628,42 @@ final class ChatScrollBench: NSObject {
                     done = true
                 }
             }
+        case .statusBar:
+            checksAnchors = false
+            if !jumped {
+                jumped = true
+                jumpAt = now
+                landRun = 0
+                landAt = nil
+                stillFrames = 0
+                scrollView.benchTracking = false
+                scrollView.benchDecelerating = false
+                stats.tapRoute = port.statusBarTap()
+            } else {
+                if lastDelta != 0, (offset - lastOffset) * lastDelta < 0, abs(offset - lastOffset) > 0.5 { stats.reversals += 1 }
+                if abs(offset - lastOffset) > 0.01 { lastDelta = offset - lastOffset }
+                let moved = noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
+                stillFrames = moved ? 0 : stillFrames + 1
+                // The list's first row came on screen under the header: the tap reached the top of what was
+                // loaded (older pages that go in above it after that, held, move nothing).
+                if stats.landMs == nil, firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom) {
+                    stats.landMs = (now - jumpAt) * 1000
+                    stats.landedOnFirstTurn = !store.hasEarlierHistory && store.turnsOnDisk == 0
+                }
+                // Done once the rows have stood still for a second and a half (or the step's time is up:
+                // they never did).
+                if stillFrames >= 90 { done = true }
+            }
         case .stream(let on):
             checksAnchors = false
             if stepFrames == 0 {
                 NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": on])
             }
             if on, store.isRunning, elapsed > 1 { done = true }
+        }
+        if done {
+            stats.endFromTopPt = Double(offset - minOffset)
+            stats.endFollowing = surface.following
         }
         lastOffset = offset
 
@@ -618,6 +693,31 @@ final class ChatScrollBench: NSObject {
     }
 
     private var lastOffset: CGFloat = 0
+
+    /// How the rows as drawn moved since the last frame (a row on screen in both): counted in the step's
+    /// `moveFrames`, and a move against the one before it is a turn back. Whether they moved.
+    @discardableResult
+    private func noteRowMotion(_ rows: [VisibleRow], offset: CGFloat, elapsedMs: Double) -> Bool {
+        var drawn: [String: CGFloat] = [:]
+        for row in rows { drawn[row.id] = row.frame.minY - offset }
+        defer { drawnBefore = drawn }
+        guard !drawnBefore.isEmpty else { return false }
+        // The topmost row both frames have: rows above a growing one do not move with it.
+        guard let common = drawn.filter({ drawnBefore[$0.key] != nil }).min(by: { $0.value < $1.value }),
+              let before = drawnBefore[common.key] else {
+            stats.cuts += 1
+            stats.lastMoveMs = elapsedMs
+            return true
+        }
+        let move = common.value - before
+        guard abs(move) > 0.5 else { return false }
+        stats.moveFrames += 1
+        stats.movedPt += Double(abs(move))
+        stats.lastMoveMs = elapsedMs
+        if lastRowMove * move < 0 { stats.turns += 1 }
+        lastRowMove = move
+        return true
+    }
 
     /// The stress Mac's stream switch (CmuxMobileLive `StressCodexMac.streamNotification`).
     private static let streamNotification = Notification.Name("cmux.stress.stream")
@@ -660,6 +760,9 @@ final class ChatScrollBench: NSObject {
         edgeWaitRun = 0
         jumped = false
         lastDelta = 0
+        drawnBefore = [:]
+        lastRowMove = 0
+        stillFrames = 0
         pass = steps[stepIndex].pass
         if !steps[stepIndex].quiet { ChatPerfSignal.event("chat.bench", "\(pass) \(steps[stepIndex].name)") }
     }
@@ -824,10 +927,20 @@ final class ChatScrollBench: NSObject {
                                        "waitMs": num(stats.edgeWaitMs, 0), "longestWaitMs": num(stats.edgeWaitLongestMs, 0)]
             line["edge"] = edge
         }
-        if case .jump(let toTop) = step.drive {
-            var jump: [String: Any] = ["landed": stats.landMs != nil, "reversals": stats.reversals]
+        var toTop: Bool?
+        if case .jump(let top) = step.drive { toTop = top }
+        if case .statusBar = step.drive { toTop = true }
+        if let toTop {
+            var jump: [String: Any] = ["landed": stats.landMs != nil, "reversals": stats.reversals, "turns": stats.turns,
+                                       "moveFrames": stats.moveFrames, "movedPt": num(stats.movedPt, 0), "cuts": stats.cuts,
+                                       "lastMoveMs": num(stats.lastMoveMs, 0)]
             if let ms = stats.landMs { jump["landMs"] = num(ms, 0) }
             if toTop, let first = stats.landedOnFirstTurn { jump["firstTurn"] = first }
+            if let end = stats.endFromTopPt { jump["endFromTopPt"] = num(end, 0) }
+            if let following = stats.endFollowing { jump["endFollowing"] = following }
+            if let route = stats.tapRoute { jump["route"] = route }
+            // What was still to come when the step ended (a jump that rests short of the chat's first turn).
+            jump["more"] = ["earlier": store.hasEarlierHistory, "loading": store.isLoadingEarlier, "waiting": list.steadyWaitingTurns] as [String: Any]
             line["jump"] = jump
         }
         if case .zigzag = step.drive { line["reversals"] = stats.reversals }
@@ -873,7 +986,7 @@ final class ChatScrollBench: NSObject {
                 let jump = lines.first { $0["phase"] as? String == phase }?["jump"] as? [String: Any]
                 return jump?["landMs"] ?? NSNull()
             }
-            let totals: [String: Any] = [
+            var totals: [String: Any] = [
                 "frames": lines.reduce(0) { $0 + ($1["frames"] as? Int ?? 0) },
                 "shiftFrames": sum("shift", "frames"), "shiftWorstPt": num(most("shift", "worstPt"), 1),
                 "resizeFrames": sum("resize", "frames"),
@@ -885,6 +998,16 @@ final class ChatScrollBench: NSObject {
                 "jumpToTopMs": land("jumpToTop"), "jumpToBottomMs": land("jumpToBottom"),
                 "jumpToBottomMidFlingMs": land("jumpToBottomMidFling"),
             ]
+            if name == "toptap" {
+                // Each tap: whether it came to rest on the list's first row, and the times the rows turned back.
+                var taps: [String: Any] = [:]
+                for line in lines {
+                    guard let phase = line["phase"] as? String, let jump = line["jump"] as? [String: Any] else { continue }
+                    taps[phase] = ["landed": jump["landed"] ?? false, "turns": jump["turns"] ?? 0, "lastMoveMs": jump["lastMoveMs"] ?? 0,
+                                   "endFollowing": jump["endFollowing"] ?? false]
+                }
+                totals["taps"] = taps
+            }
             summary[name] = totals
         }
         let worst: [[String: Any]] = allShifts.map { $0.json }
