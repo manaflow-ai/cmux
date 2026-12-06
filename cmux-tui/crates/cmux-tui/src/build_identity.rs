@@ -74,6 +74,16 @@ pub fn commit() -> Option<&'static str> {
 }
 
 /// The stamps as compiled into this crate (see `compiled_in`).
+/// Runs the folded `cmux-browser-host` (argv0), which reports the commit its
+/// own binary would: `CMUX_BUILD_SHA`, else `CMUX_TUI_BUILD_COMMIT`. Here, not
+/// in main.rs, which the huge-file rule holds at its size.
+#[cfg(unix)]
+pub fn run_browser_host(args: Vec<String>) -> i32 {
+    let stamps = stamps();
+    cmux_browser_host::cli::install_build(stamps.build_sha.or(stamps.tui_commit));
+    cmux_browser_host::cli::run(args)
+}
+
 #[cfg(any(test, feature = "hotpatch", feature = "windows-thin-exe"))]
 fn compiled_in_stamps() -> Stamps {
     Stamps {

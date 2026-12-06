@@ -1978,12 +1978,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     }
     let args = || std::env::args().skip(1).collect::<Vec<_>>();
     Some(match name {
-        "cmux-browser-host" => {
-            // As the host's own binary: CMUX_BUILD_SHA, else CMUX_TUI_BUILD_COMMIT.
-            let stamps = crate::build_identity::stamps();
-            cmux_browser_host::cli::install_build(stamps.build_sha.or(stamps.tui_commit));
-            low_byte(cmux_browser_host::cli::run(args()))
-        }
+        "cmux-browser-host" => low_byte(build_identity::run_browser_host(args())),
         "cmux-app-host" => low_byte(cmux_app_host::entry::run(&args())),
         // A panic in the plugin still ends its process here, where panics
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
