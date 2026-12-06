@@ -1363,7 +1363,7 @@ const TAKE_OVER_RELEASE_WITHIN: std::time::Duration = std::time::Duration::from_
 /// `--take-over-from` so it never goes missing (RFD 0082 path 4).
 fn bind_or_take_over(
     session: &str,
-    socket: Option<std::path::PathBuf>,
+    socket: Option<PathBuf>,
     take_over_from: Option<&str>,
 ) -> anyhow::Result<cmux_tui_core::server::BoundSocket> {
     #[cfg(not(unix))]
