@@ -123,7 +123,7 @@ final class InternalPageTabStore {
     /// route names (restored, not shown yet); a path route never reads as the viewer's kind ("Markdown").
     private func tabTitle(_ provider: (any InternalPageProvider)?, key: String?, route: String? = nil, local: Bool = false, page: InternalPageID?) -> String {
         let named = { (title: String?) in title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } }
-        if let key, let title = named(provider?.title(for: key)), title != provider?.title || route == nil { return title } // a remote file tab shows no file here
+        if key != nil || route == nil, let title = named(provider?.title(for: key ?? "")), title != provider?.title || route == nil { return title } // no key, no route: a page that names itself
         if let route, let title = named(provider?.title(forRoute: route, local: local)) ?? (route.hasPrefix("/") ? DocumentTitleRule.fileName(route) : nil) { return title }
         if let title = named(provider?.title) { return title }
         guard let page, !page.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Strings.untitledBrowser }
