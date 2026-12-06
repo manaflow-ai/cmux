@@ -184,7 +184,24 @@ fn with_tools(params: &Value) -> Result<bool, RpcError> {
 /// census in its own order (`orderBy`), holds at most `limit` rows and at most
 /// [`LIST_PAGE_BYTES`], and builds only those rows ([`page`]): no reply here is too large to
 /// send, and none costs every chat for a few.
-pub(super) async fn sessions(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+///
+/// `usage: true` (`ls --wide`, `--json`): each chat's usage as its harness recorded it
+/// (`hub/usage_view.rs` `read_usage_for_list`); else rows carry the last pass's. With
+/// `usageOnly` (the app's trigger on each connect) it is the read alone, no rows: it read the
+/// whole list a second time for the numbers (31-38 MB at 10,790 chats). That reply waits for
+/// nothing: the numbers come as each row's change.
+pub(super) async fn sessions(
+    hub: &Arc<Hub>,
+    conn: &Conn,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    if params.get("usage") == Some(&Value::Bool(true)) {
+        if params.get("usageOnly") == Some(&Value::Bool(true)) {
+            drop(hub.read_usage_and_tell());
+            return Ok(json!({"sessions": []}));
+        }
+        hub.read_usage_for_list().await;
+    }
     list(hub, conn, params, None).await
 }
 

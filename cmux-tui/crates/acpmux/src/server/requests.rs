@@ -2578,14 +2578,7 @@ async fn dispatch_method(
             }
             crate::perf_watch::handle(&params).await
         }
-        method::MUX_SESSIONS => {
-            // `usage: true` (`ls --wide`, `--json`): each chat's usage as its harness recorded it
-            // (`hub/usage_view.rs` `read_usage_for_list`); else rows carry the last pass's.
-            if params.get("usage") == Some(&Value::Bool(true)) {
-                hub.read_usage_for_list().await;
-            }
-            super::list_reply::sessions(hub, conn, &params).await
-        }
+        method::MUX_SESSIONS => super::list_reply::sessions(hub, conn, &params).await,
         method::MUX_USAGE => {
             // The same usage read `_acpmux/sessions {usage: true}` makes (the cached stats at once,
             // a pass behind them), then only the stats (`hub/usage_answer.rs`).

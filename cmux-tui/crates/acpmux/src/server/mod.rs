@@ -265,6 +265,9 @@ mod stream_cursor_tests;
 #[path = "stream_prev_tests.rs"]
 mod stream_prev_tests;
 mod subsessions;
+#[cfg(test)]
+#[path = "summary_bytes_tests.rs"]
+mod summary_bytes_tests;
 mod surgery;
 /// The stable tailnet node's front on the embedded node (`tailnet.stableNode.enabled`).
 #[cfg(all(unix, feature = "tailnet"))]
