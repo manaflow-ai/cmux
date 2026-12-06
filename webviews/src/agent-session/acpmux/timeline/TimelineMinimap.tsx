@@ -39,6 +39,7 @@ import {
   jumpToMinimapEntry,
   prefetchMinimapPreview,
   requestPromptIndexOnce,
+  useMinimapPointerHandlers,
 } from "./timelineMinimapActions";
 import {
   INITIAL_MINIMAP_UI,
@@ -46,7 +47,6 @@ import {
   buildMinimapModel,
   buildMinimapSlots,
   buildVirtualRowTops,
-  createMinimapPointerHandlers,
   jumpToVirtualTurn,
   minimapUiReducer,
   readMinimapExperiments,
@@ -199,12 +199,6 @@ export function TimelineMinimap({
     dispatch,
   });
 
-  if (
-    shouldHideMinimap({ readOnly, arm, count, viewportHeight, height, minPrompts: MIN_PROMPTS, rowPitch: ROW_PITCH })
-  ) {
-    return null;
-  }
-
   const warmIndexOnce = () => requestPromptIndexOnce(loadPromptIndex, entries.pendingCount, getController(), sessionId);
 
   const jumpToTick = (index: number) =>
@@ -227,19 +221,25 @@ export function TimelineMinimap({
       onLoaded: (key, blocks) => setPreviews((prev) => (prev[key] ? prev : { ...prev, [key]: blocks })),
     });
 
-  const pointerHandlers = createMinimapPointerHandlers({
+  const pointerHandlers = useMinimapPointerHandlers({
     count,
     entries,
     scrubbing: ui.scrubbing,
     railRef,
     listRef,
     cardRef,
-    getController,
+    controllerRef,
     dispatch,
     warmIndexOnce,
     jumpToTick,
     maybeLoadPreview,
   });
+
+  if (
+    shouldHideMinimap({ readOnly, arm, count, viewportHeight, height, minPrompts: MIN_PROMPTS, rowPitch: ROW_PITCH })
+  ) {
+    return null;
+  }
 
   const cardState = deriveMinimapCardState({ entries, ui, previews, boxTop, foot, viewportHeight });
   const ranges = tickRanges(count, ui.listScrollTop, height, [ui.hovered, ui.focused], ROW_PITCH);
