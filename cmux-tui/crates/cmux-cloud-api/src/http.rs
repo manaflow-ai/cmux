@@ -219,6 +219,12 @@ impl Http {
         })
     }
 
+    /// The call's own credential: the bearer, which `owner.account` also hands on in its account
+    /// token header ([`crate::account`]).
+    pub(crate) fn credential(&self) -> &str {
+        &self.credential
+    }
+
     /// `base` and `segments` (each one percent-encoded, `/` included) with `query`.
     pub(crate) fn url(&self, segments: &[&str], query: &[(&str, String)]) -> reqwest::Url {
         let mut url = self.base.clone();
@@ -319,7 +325,10 @@ impl Http {
             // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret) and the keyed
             // start's x-cmux-acpmux-restart (the word `never`; owner.rs RESTART_HEADER). The
             // Worker's invocation log records every other header and the URL, so no other
-            // header, no query and no path part that could hold a key is ever added.
+            // header, no query and no path part that could hold a key is ever added. One
+            // exception, kept from the app's Swift: `owner.account`'s x-cmux-account-token is
+            // the same token as Authorization, which the control plane's model route requires
+            // on those four routes (cloud-ts MODEL_ROUTE_ACCOUNT_HEADER; account.rs).
             Auth::Owner | Auth::Worker => {
                 if let Some(team) = &self.team {
                     builder = builder.header(crate::session::TEAM_HEADER, team);
