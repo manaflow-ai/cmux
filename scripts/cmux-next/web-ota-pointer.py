@@ -241,11 +241,14 @@ def make_payload(args):
         fail(f"bad commit {args.commit!r}")
     if not isinstance(abi, int) or abi < 1:
         fail(f"{args.abi_file}: abi must be a positive integer")
+    now = int(time.time())
     payload = {
         "schema": SCHEMA, "channel": args.channel, "key": manifest["key"], "archive": manifest["archive"],
         "sha256": manifest["sha256"], "size": int(manifest["size"]), "outputs": manifest["outputs"], "abi": abi,
-        "commit": args.commit, "committed_at": int(args.committed_at), "published_at": int(time.time()),
+        "commit": args.commit, "committed_at": int(args.committed_at), "published_at": now,
     }
+    if args.expires_days > 0:
+        payload["expires_at"] = now + args.expires_days * 86400
     if args.cas:
         payload["cas"] = cas_field(args.cas)
     # RFD 0224's staged rollout: the share of apps that take this pointer, bucketed by the Mac and
@@ -746,6 +749,8 @@ def main(argv):
         p.add_argument(name, required=True)
     p.add_argument("--cas", help="cas.json from cas-publish: add the cas/1 manifest and pack (RFD 0166)")
     p.add_argument("--rollout-pct", type=int, help="staged rollout: the share of apps, 0..100, that take it (RFD 0224)")
+    p.add_argument("--expires-days", type=int, default=30,
+                   help="days until expires_at on the pointer payload (default 30; 0 omits expires_at)")
     s = sub.add_parser("sign")
     for name in ("--payload", "--key", "--keys", "--out"):
         s.add_argument(name, required=True)

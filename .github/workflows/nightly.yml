@@ -8016,6 +8016,7 @@ jobs:
       - name: Build and sign the release notes
         env:
           CONTENT_SIGNING_ED25519_PEM: ${{ secrets.CONTENT_SIGNING_ED25519_PEM }}
+          CONTENT_SIGNING_PQ_PEM: ${{ secrets.CONTENT_SIGNING_PQ_PEM }}
           SPAN_SINCE: ${{ steps.span.outputs.since }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/release-notes-sign.sh
