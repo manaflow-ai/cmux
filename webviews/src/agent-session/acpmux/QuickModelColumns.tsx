@@ -1016,7 +1016,8 @@ function Columns({
     if (model.disabled) return;
     const base = withoutChoice(model);
     const pick: Pending = {
-      model: { ...base, ...(choice.effort ? { effort: choice.effort } : {}), ...(choice.fast ? { fast: true } : {}) },
+      // Fast off is named too: a chat with no session holds the Fast the column showed (ComposerPickers `combo`).
+      model: { ...base, ...(choice.effort ? { effort: choice.effort } : {}), ...(choice.fast !== undefined ? { fast: choice.fast } : {}) },
       viaSearch: !!query,
     };
     setPending(pick);

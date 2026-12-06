@@ -304,7 +304,11 @@ test("a New Tab holding Opus 5.5 at Medium: \"opus ultracode\" shows and holds E
   expect(shown).not.toContain("Ultracode");
   expect(shown).toContain("Extra High=true");
   await press("Enter");
-  expect(app.calls).toEqual([["option", "effort", "xhigh"]]);
+  // Before a session the pick holds the Fast the column showed too (off here).
+  expect(app.calls).toEqual([
+    ["option", "effort", "xhigh"],
+    ["option", "fast-mode", "off"],
+  ]);
   await open();
   expect(column()).toContain("Extra High=true");
 });
@@ -334,4 +338,137 @@ test("a started Codex chat: \"opus ultracode\" switches to Claude Code and turns
     ["harness", "claude", "claude-opus-5-5", { effort: "ultracode" }],
     ["option", "effort", "ultracode"],
   ]);
+});
+
+/// The New Tab as the app runs it: the page's harness switch (HarnessSwitch, `applySwitch`) holds every
+/// pick before the chat has a session, the page's start (`newTabStart`, `newTabChipSnapshot`) names the
+/// held agent and model, and the chips' handlers are ComposerChips' (`start` sends `chat.new` deferred;
+/// `chat.model`, `chat.effort` and `chat.new` go to the switch as paneSnapshot.ts sends them). The
+/// harness's last session (`harnessProfiles`) reported a level and Fast, as on a Mac that ran it.
+async function mountPage(harness: string, model: string, profile: object[]) {
+  const { createRoot } = await import("react-dom/client");
+  const React = await import("react");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
+  const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
+  const { OnNewTab } = await import("../src/agent-session/acpmux/newTabComposer");
+  const { HarnessSwitch, applySwitch, lastOfferedModel } = await import("../src/agent-session/acpmux/harnessSwitch");
+  const { pickEffort } = await import("../src/agent-session/acpmux/configurationActions");
+  const { harnessProfiles } = await import("../src/agent-session/acpmux/harnessProfiles");
+  const { newTabStart, newTabChipSnapshot } = await import("../src/agent-session/acpmux/newtab/chipDefaults");
+  const catalog = await bundled();
+  harnessProfiles.observe({ sessionId: "earlier", turnCount: 1, harness, model, configOptions: profile } as never);
+  const store = new HarnessSwitch();
+  store.setHandlers({ notice: () => undefined } as never);
+  const calls: Call[] = [];
+  const raw = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "test",
+    isWorking: false,
+    queue: [],
+    canLoadOlder: false,
+    catalog,
+  } as unknown as Snapshot;
+  let page: Snapshot = raw;
+  function Host() {
+    const view = React.useSyncExternalStore(store.subscribe, store.view);
+    page = applySwitch(raw, view, catalog);
+    const started = newTabStart(page, page.catalog, harness, undefined, { harness, model }, true).snapshot;
+    const picker = usePickerCatalog(started.catalog, { harness: started.summary?.harness }, started.sessions);
+    const shown = newTabChipSnapshot(started, picker.catalog);
+    const start = () => {
+      if (page.summary?.sessionId || view.intent) return;
+      const asked = lastOfferedModel(started.summary!.harness!, catalog);
+      void store.switchTo(started.summary!.harness!, undefined, { deferred: true, ...(asked ? { model: asked } : {}) });
+    };
+    return (
+      <OnNewTab.Provider value>
+        <ComposerPickers
+          snapshot={shown}
+          pickerCatalog={picker.catalog}
+          startsChat
+          holdsModePick={page.switching !== undefined || !!shown.summary?.harness}
+          onModel={(picked) => {
+            calls.push(["model", picked]);
+            start();
+            void store.pickModel(picked, undefined);
+          }}
+          onMode={() => undefined}
+          onEffort={(configId, value) => {
+            calls.push(["option", configId, value]);
+            start();
+            void pickEffort(
+              { configId, value },
+              { summary: page.summary, switch: store, setConfig: async () => undefined },
+            ).catch(() => undefined);
+          }}
+          onHarness={(picked, pickedModel, options) => {
+            calls.push(["harness", picked, pickedModel, options]);
+            void store.switchTo(picked, undefined, {
+              deferred: true,
+              ...(pickedModel ? { model: pickedModel } : {}),
+              ...(options ? { options } : {}),
+            });
+          }}
+          showPlan={false}
+        />
+      </OnNewTab.Provider>
+    );
+  }
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Host />
+      </QueryClientProvider>,
+    ),
+  );
+  return { calls, held: () => (store.view().intent as { config?: unknown } | undefined) };
+}
+
+test("the New Tab page: \"opus 5.5 fast\" over Opus 5.5 at Medium holds Fast, and the reopened menu shows it", async () => {
+  const app = await mountPage("claude", "claude-opus-5-5", [EFFORT("medium"), FAST]);
+  await open();
+  await search("opus 5.5 fast");
+  expect(highlighted()).toBe("Opus 5.5");
+  expect(column()).toContain("Fast=true");
+  await press("Enter");
+  await settle();
+  await open();
+  expect(column(), JSON.stringify(app.calls)).toContain("Fast=true");
+});
+
+test("the New Tab page: the Fast switch, then \"opus 5.5 high\": High lands and Fast stays on", async () => {
+  const app = await mountPage("claude", "claude-opus-5-5", [EFFORT("medium"), FAST]);
+  await open();
+  await click(doc().querySelector<HTMLElement>(".acpmux-cols-tune [role=switch]")!);
+  await press("Escape");
+  if (menu()) await open();
+  await open();
+  expect(column(), JSON.stringify(app.calls)).toContain("Fast=true");
+  await search("opus 5.5 high");
+  expect(column()).toContain("High=true");
+  expect(column()).toContain("Fast=true");
+  await press("Enter");
+  await settle();
+  await open();
+  const shown = column();
+  expect(shown, JSON.stringify(app.calls)).toContain("High=true");
+  expect(shown, JSON.stringify(app.calls)).toContain("Fast=true");
+});
+
+test("the New Tab page: \"gpt 6.2 sol fast\" over GPT-6.2 Sol at High holds Fast at High", async () => {
+  const app = await mountPage("codex", "gpt-6.2-sol", [EFFORT("high"), FAST]);
+  await open();
+  await search("gpt 6.2 sol fast");
+  expect(column()).toContain("Fast=true");
+  await press("Enter");
+  await settle();
+  await open();
+  const shown = column();
+  expect(shown, JSON.stringify(app.calls)).toContain("High=true");
+  expect(shown, JSON.stringify(app.calls)).toContain("Fast=true");
 });
