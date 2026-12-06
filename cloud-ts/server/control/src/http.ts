@@ -114,6 +114,13 @@ export function coreRoutes(control: Control): Routes {
       control.cancel(t.id);
       return json({ ok: true });
     },
+    // Removes the chat and its log; its machine stays. A chat that is starting or running is stopped first.
+    "DELETE /v1/threads/:id": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      if (control.deleteThread(t.id) === "running") return json({ error: "the chat is running; stop it first", code: "chat_running" }, 409);
+      return json({ ok: true });
+    },
   };
 }
 
