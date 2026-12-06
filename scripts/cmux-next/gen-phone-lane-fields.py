@@ -46,6 +46,10 @@ REVIEWED_TYPES = {
     "TabPlace": ("the place of a new tab in its pane's strip: a tab id (after, before), the name of an "
                  "earlier creation of the connection (after_creation), start and joins; the daemon resolves "
                  "it in its own strip", "5ef1786df79791a6"),
+    # `close_sizing` on close commands (close-sizing-policy-v1): two booleans (even, fit_columns) that
+    # govern atomic post-close equalization; names no program, directory, or environment.
+    "CloseSizingPolicy": ("two booleans (even, fit_columns) requesting atomic post-close split/column "
+                          "equalization in the daemon commit", "dc9fffc579d12df6"),
 }
 REVIEWED_FIELDS = {
     # The same browser tab new-frontend-browser-tab makes (a URL, an engine name and display strings),
@@ -70,10 +74,10 @@ REVIEWED_FIELDS = {
                                                 "tab shows (host, session, harness, host_name); the daemon "
                                                 "only records them and starts nothing",
                                                 "db5f27c4f0aa2ac2"),
-    ("new-conversation-tab", "split"): ("ConversationTabSplit: a side, caller-minted pane_/split_ ids and "
-                                        "an existing split's numeric id (around) for placing the tab in a "
-                                        "new pane",
-                                        "d7e4b99608f964b9"),
+    ("new-conversation-tab", "split"): ("ConversationTabSplit: a side, caller-minted pane_/split_ ids, "
+                                        "an existing split's numeric id (around), and an optional split sizing "
+                                        "policy (even|halve) for placing the tab in a new pane",
+                                        "9e943fd63ca23ee8"),
 }
 
 

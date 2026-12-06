@@ -51,14 +51,14 @@ final class UnsentKeysClock {
 
         /// The link drops: the session is detached.
         func dropLink() async throws {
-            await channels.last?.close(code: "link_closed", reason: "outage")
-            try await UnsentKeysNoticeTests.waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "outage")
             #expect(!session.isAttached)
         }
 
         /// The outage outlasts the hold limit, then the link is back.
         func reattachAfterTheHold() async throws {
             clock.now += DaemonTerminalSession.inputHoldLimit + 1
+            channels.restoreLink()
             session.reconnect()
             try await UnsentKeysNoticeTests.waitUntil { session.isAttached }
             #expect(session.isAttached)
@@ -78,9 +78,9 @@ final class UnsentKeysClock {
     static let deadline: Double = 30
 
     static func waitUntil(_ seconds: Double = deadline, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10)) // test: polls the screen until a deadline
+        var deadline = AwakeDeadline(.milliseconds(Int(seconds * 1000)))
+        while !condition(), deadline.hasTimeLeft() {
+            try await Task.sleep(for: .milliseconds(10)) // test: polls the screen until a deadline of awake time
         }
     }
 
@@ -92,16 +92,14 @@ final class UnsentKeysClock {
         daemon.afterAttach = "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1004h\u{1B}[?2033h\u{1B}[?2048hTUI"
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             // The first attach lands after the size claimer's 1 s delay, as
             // it does in the kit-test job, where every suite starts at once
             // and the attach waits seconds for the main actor.
             if channels.last == nil {
                 try await Task.sleep(for: .seconds(2)) // test: a slow first attach
             }
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            return DaemonClient(channel: try await channels.open(on: link))
         }
         let clock = UnsentKeysClock()
         session.now = { clock.now }

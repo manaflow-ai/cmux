@@ -30,7 +30,8 @@ export type ClientOpts = {
  * upgrade: `?token=`, `?team=` and `?space=` (the hosted backend reads exactly these).
  */
 export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space">, path = "/v1/live"): URL {
-  const u = new URL(path, o.baseUrl.replace(/^http/, "ws"));
+  // Appended, never resolved: the base may be an origin with a path before `/v1` (the hosted backend's mount).
+  const u = new URL(`${o.baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}${path}`);
   if (o.token) u.searchParams.set("token", o.token);
   if (o.team) u.searchParams.set("team", o.team);
   if (o.space) u.searchParams.set("space", o.space);
@@ -48,11 +49,11 @@ export class CloudClient {
     return h;
   }
 
-  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. Throws on a non-2xx answer. */
-  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. `extra`: headers for this call only. Throws on a non-2xx answer. */
+  async call<T = unknown>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, {
       method,
-      headers: this.headers(),
+      headers: extra ? { ...this.headers(), ...extra } : this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const j = (await r.json().catch(() => null)) as (T & { error?: string; code?: unknown; details?: unknown }) | null;
@@ -104,6 +105,10 @@ export class CloudClient {
   }
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
+  }
+  /** Removes a chat and its log for good (its machine stays). Refused while it starts or runs. */
+  deleteThread(id: string) {
+    return this.call("DELETE", `/v1/threads/${id}`);
   }
   /** Every harness with its pickers (models, efforts, modes) and slash commands, as machines report them. */
   harnesses(machineId?: string) {
