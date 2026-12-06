@@ -79,6 +79,14 @@ pub(crate) struct Servers {
 /// The most the idle pass waits for the configs to be read, or for `ps`.
 pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// The most the idle pass waits for its own census: the process table (`ps -axww`), the servers
+/// its harness was given, and a retry of the configs its start could not read in time. A start
+/// waits [`CENSUS_BUDGET`]; the idle pass holds up no person, so it waits longer. On a heavily
+/// loaded Mac one `ps -axww` can take several seconds: past 3 s every census sharing that reading
+/// came back unknown ("its MCP servers or the processes under it are not known"), each of those
+/// harnesses stayed up another idle period, and the harnesses kept up kept the load up.
+pub(crate) const IDLE_CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Interpreters that run a server as a script (its `#!` line): `node /usr/local/bin/npx`.
 const INTERPRETERS: &[&str] =
     &["node", "nodejs", "bun", "deno", "python", "ruby", "perl", "sh", "bash", "zsh", "dash"];
@@ -175,7 +183,7 @@ impl LaunchServers {
         family: String,
         kind: crate::config::HarnessKind,
     ) -> Self {
-        Self::read_marked(launch, family, kind, Default::default()).await
+        Self::read_marked(launch, family, kind, Default::default(), CENSUS_BUDGET).await
     }
 
     /// `read`, with `running` set until its blocking task ends.
@@ -184,6 +192,7 @@ impl LaunchServers {
         family: String,
         kind: crate::config::HarnessKind,
         running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        budget: std::time::Duration,
     ) -> Self {
         running.store(true, std::sync::atomic::Ordering::Release);
         let marker = ReadRunning(running.clone());
@@ -195,7 +204,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(CENSUS_BUDGET, read).await {
+        match tokio::time::timeout(budget, read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -216,7 +225,10 @@ impl LaunchServers {
             return None;
         }
         let running = read.running.clone();
-        match Self::read_marked(&read.launch, read.family.clone(), read.kind, running).await {
+        // The idle pass waits on nobody: the same read gets the idle census's budget. With a
+        // start's 3 s, a loaded Mac missed it at every pass and the harness never slept.
+        let (launch, family) = (&read.launch, read.family.clone());
+        match Self::read_marked(launch, family, read.kind, running, IDLE_CENSUS_BUDGET).await {
             known @ Self::Known { .. } => Some(known),
             Self::Unknown(_) => None,
         }

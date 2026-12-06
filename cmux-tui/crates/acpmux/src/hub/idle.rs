@@ -4,7 +4,7 @@
 //! stopped: after about 25 sessions, 36 adapters, 187 processes and 9.4 GB,
 //! with switches slowing as they piled up. A session is idle when no turn
 //! runs or waits, nothing is queued, no permission or question is pending, no
-//! start holds its spawn lock, no background command or subagent runs, and
+//! person types into it, no start holds its spawn lock, no background command or subagent runs, and
 //! nothing was logged for `idle_child` (2 min, `IDLE_CHILD`;
 //! `ACPMUX_IDLE_CHILD_SECS`; 30 s for background work while the sr2 model pool sheds,
 //! `pool_pressure.rs`). A client attached to it, the open chat on screen
@@ -254,6 +254,9 @@ impl Hub {
                     queue.len() as u64 == session.queued() && queue.iter().all(|q| q.aside())
                 }))
             && session.pending_permissions().is_empty()
+            // Nor one a person types into now (`_acpmux/typing`): each `on` starts the period
+            // again (`wake_for`), and this keeps a draft typed across the deadline from ending it.
+            && !self.presence.typing_in(&session.id)
             && !self.idle_holds_work(session, shells)
             // Nor one whose agent waits on a request of its own (a permission not shown yet).
             && session.agent_requests.load(Ordering::SeqCst) == 0

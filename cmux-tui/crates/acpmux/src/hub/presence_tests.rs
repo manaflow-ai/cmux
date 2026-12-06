@@ -401,3 +401,25 @@ fn cost_per_update_does_not_grow_with_unrelated_rooms() {
     }
     assert_eq!(visited, vec![2, 2], "subscribers visited for two changes");
 }
+
+/// The idle pass reads `typing_in` (`hub/idle.rs`): a chat someone types into never hibernates.
+/// True from an `on` until its `off`, its connection's close or the 8 s expiry.
+#[tokio::test(start_paused = true)]
+async fn typing_in_holds_from_on_until_off_close_or_expiry() {
+    let presence = Presence::default();
+    assert!(!presence.typing_in("c"));
+    presence.view("c", "conn", &ana(), true).unwrap();
+    assert!(!presence.typing_in("c"), "viewing alone is not typing");
+    presence.typing("c", "conn", &ana(), true).unwrap();
+    assert!(presence.typing_in("c"));
+    assert!(!presence.typing_in("other"));
+    presence.typing("c", "conn", &ana(), false).unwrap();
+    assert!(!presence.typing_in("c"));
+    presence.typing("c", "two", &ana(), true).unwrap();
+    presence.close("two");
+    assert!(!presence.typing_in("c"));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    presence.typing("c", "three", &ana(), true).unwrap();
+    tokio::time::sleep(Duration::from_millis(8001)).await;
+    assert!(!presence.typing_in("c"), "an on expires");
+}

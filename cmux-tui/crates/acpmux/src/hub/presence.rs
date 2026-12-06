@@ -655,6 +655,13 @@ impl Presence {
         })
     }
 
+    /// Whether someone types in `chat` now: an `on` from `_acpmux/typing` not yet stopped or
+    /// expired ([`TYPING_EXPIRY`]). The idle pass never ends such a chat's agent (`hub/idle.rs`).
+    pub fn typing_in(&self, chat: &str) -> bool {
+        let state = self.inner.state.lock_or_recover();
+        state.chats.get(chat).is_some_and(|entries| entries.values().any(|e| e.typing))
+    }
+
     /// The newest active cutover for a reader across its visible connections.
     pub fn active_cutover(&self, chat: &str, reader: &str) -> Option<u64> {
         let state = self.inner.state.lock_or_recover();

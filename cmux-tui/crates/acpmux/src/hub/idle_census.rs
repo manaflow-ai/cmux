@@ -6,7 +6,7 @@
 use super::*;
 pub(crate) use crate::sidecar_census::Census;
 pub(crate) use crate::sidecar_census::LaunchServers;
-use crate::sidecar_census::{CENSUS_BUDGET, Servers, from_json, launch_only, resolved};
+use crate::sidecar_census::{IDLE_CENSUS_BUDGET, Servers, from_json, launch_only, resolved};
 pub use crate::sidecar_census::{Sidecar, StoredLaunch};
 #[cfg(unix)]
 use crate::sidecar_census::{classify, unknowns};
@@ -16,7 +16,7 @@ const REFUSAL_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(60
 
 impl Hub {
     /// Lists what runs under `pid`, the session's harness, against `sidecars`, within
-    /// [`CENSUS_BUDGET`].
+    /// [`IDLE_CENSUS_BUDGET`].
     /// `handing`: the harness's running shells are waits handed to the daemon
     /// (`wait_handoff.rs`): a process under it that can be part of one counts as reported.
     pub(super) async fn idle_census(
@@ -42,7 +42,7 @@ impl Hub {
                     None => Census::Clear,
                 })
             });
-            return match tokio::time::timeout(CENSUS_BUDGET, census).await {
+            return match tokio::time::timeout(IDLE_CENSUS_BUDGET, census).await {
                 Ok(Ok(Some(census))) => census,
                 _ => Census::Unknown,
             };
@@ -107,7 +107,7 @@ impl Hub {
             servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
             Servers { list: servers, path: Some(path) }
         });
-        tokio::time::timeout(CENSUS_BUDGET, read).await.ok()?.ok()
+        tokio::time::timeout(IDLE_CENSUS_BUDGET, read).await.ok()?.ok()
     }
 }
 
