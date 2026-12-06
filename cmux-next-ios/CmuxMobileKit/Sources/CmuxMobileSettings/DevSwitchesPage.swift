@@ -44,6 +44,15 @@ struct DevSwitchesPage: View {
                 }
             }
             Section {
+                // Every spinner style side by side and in the app's places; the Spinner switch picks the app's.
+                NavigationLink {
+                    SpinnerLab().navigationTitle(Text(verbatim: "Spinner Lab"))
+                } label: {
+                    SettingsLabel(verbatim: "Spinner Lab", symbol: "circle.dotted")
+                }
+                .accessibilityIdentifier("settings.devswitch.spinnerLab")
+            }
+            Section {
                 Button(role: .destructive) {
                     DevSwitches.apply(.resetAll)
                 } label: {

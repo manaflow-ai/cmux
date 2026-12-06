@@ -37,6 +37,11 @@ public struct ConversationPresentationOptions {
 public final class ConversationViewController: UIViewController {
     public let store: ConversationStore
     public var onBack: (() -> Void)?
+    /// Asked before anything the person made is sent: typed text from the Send button,
+    /// the keyboard's Return key or the effect picker, a voice message, a poll, a
+    /// scheduled message sent now. False holds the send; `retry` sends it after all.
+    /// Chief asks for AI sharing consent here (App Review 5.1.2(i), ChiefAIConsent).
+    public var sendGate: ((_ retry: @escaping () -> Void) -> Bool)?
     /// Room a host keeps under the header for its own pinned row (Chief's
     /// question bar, upstream request U8), as Messages pins a business
     /// chat's request under its navigation bar: the transcript starts this
@@ -59,6 +64,12 @@ public final class ConversationViewController: UIViewController {
     /// Where content may start under the header and a host's pinned row:
     /// the reply thread and a full composer field stop here.
     var contentTop: CGFloat { headerAccessoryRoom > 0 ? headerMaxY + headerAccessoryRoom : header.frame.maxY }
+    /// Where the scroll indicator starts: under the header and a host's pinned row, or under the
+    /// host's own chrome when the header is hidden (New Message's To: field).
+    var indicatorChromeBottom: CGFloat { showsHeader ? contentTop : embeddedTopInset }
+    /// Where the scroll indicator ends: the field's top edge, which sits 4 pt into the composer's
+    /// container (`fieldBottom` below, the 16.71 pt rest in `updateInsets`).
+    var indicatorComposerTop: CGFloat { composerContainer.frame.minY + 4 }
     /// Replaces the details page when the name or avatar is activated.
     public var onHeaderInfo: (() -> Void)?
     /// Runs only in the normal header state. Reply/edit/select still dismiss
@@ -118,7 +129,7 @@ public final class ConversationViewController: UIViewController {
     var pendingFlightRowIDs: Set<String> = []
     var composerBottomConstraint: NSLayoutConstraint?
     /// Shown until the newest page arrives (slow links can take seconds).
-    let initialSpinner = CmuxSpinnerView(side: 20)
+    let initialSpinner = CmuxSpinnerView(side: 20, role: .page)
     lazy var cameraDelegate: ConversationMediaDelegate = {
         let delegate = ConversationMediaDelegate()
         delegate.controller = self
@@ -294,6 +305,8 @@ public final class ConversationViewController: UIViewController {
         layout.dataSource = self
         collectionView.backgroundColor = ConversationTheme.background
         collectionView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`updateInsets`): no safe area on top.
+        collectionView.automaticallyAdjustsScrollIndicatorInsets = false
         collectionView.keyboardDismissMode = .interactive
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
@@ -442,10 +455,11 @@ public final class ConversationViewController: UIViewController {
         header.isHidden = !showsHeader
         topEdgeFade.isHidden = !showsHeader
         if #available(iOS 26.0, *), !showsHeader {
-            // Shown under another screen's field (New Message's To:): the system's soft edge
-            // effect at the top, as under a navigation bar, instead of the header's own fade.
+            // Shown under another screen's field (New Message's To:): the system's edge effect at
+            // the top, as under a navigation bar, instead of the header's own fade; the style New
+            // Message's list takes under the same field (ConversationComposeViewController.edgeStyle).
             collectionView.topEdgeEffect.isHidden = false
-            collectionView.topEdgeEffect.style = .soft
+            collectionView.topEdgeEffect.style = ConversationComposeViewController.edgeStyle
         }
         updateInsets()
     }
@@ -614,6 +628,11 @@ public final class ConversationViewController: UIViewController {
         // lands it there on iOS 26 and 27): the field sits 4 pt into the
         // container and the content ends 6 pt below the last row.
         let bottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve
+        // The scroll indicator runs from the header's bottom edge to the field's top edge
+        // (`ScrollIndicatorEdges`, T28): the spacing under the header and the 16.71 pt the last
+        // body rests above the field are the content's own. Every pass, before the content's
+        // guard: the field moves with the keyboard and its own growth.
+        collectionView.runVerticalIndicator(chromeBottom: indicatorChromeBottom, composerTop: indicatorComposerTop)
         let old = collectionView.contentInset
         guard old.top != top || old.bottom != bottom else { return }
         // Resting on the newest message counts as following it, whatever the
@@ -622,25 +641,35 @@ public final class ConversationViewController: UIViewController {
         if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, isNearBottom(tolerance: 2) {
             isPinnedToBottom = true
         }
-        // A reader pinned to the bottom stays pinned as the keyboard, drawer or
-        // composer changes the inset; a reader scrolled up stays where they are.
+        // Wherever the reader is, what sits right above the composer stays
+        // right above it as the keyboard, drawer or composer changes the inset
+        // (`ChatBottomPin`): pinned to the bottom it stays there, scrolled up
+        // the content moves with the composer's top edge.
         collectionView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         collectionView.edgeBottomInset = bottom
-        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         if old.top != top { layout.invalidateLayout() }
         let offsetBefore = collectionView.contentOffset.y
         defer { decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore) }
-        if !collectionView.isTracking, hasPositionedInitially {
-            if isPinnedToBottom {
+        // The keyboard's own hide after a finger let go of it (a flick down the transcript, or a
+        // release partway): UIKit starts that animation before it ends the pan, so the transcript
+        // still reads as tracking in this pass, yet the finger no longer moves the keyboard. The
+        // content rides the composer in that animation, from where the finger left it (as the
+        // agent chat's `ChatKeyboardDock` does); a drag's own frames come with no animation.
+        let keyboardLetGo = collectionView.isTracking && UIView.inheritedAnimationDuration > 0 && bottom != old.bottom
+        if !collectionView.isTracking || keyboardLetGo, hasPositionedInitially {
+            if isPinnedToBottom, !keyboardLetGo {
                 // Inside the keyboard's animation, so the newest message
                 // rides the keyboard with the composer, frame by frame.
                 collectionView.contentOffset = bottomOffset
             } else {
+                // Inside the keyboard's (or the composer's) animation too, so
+                // the content rides the composer's top edge frame by frame.
                 var offset = collectionView.contentOffset
+                offset.y = ChatBottomPin.offset(offset.y, insetDelta: bottom - old.bottom,
+                                                minOffset: -top, maxOffset: bottomOffset.y)
                 if let id = revealRowID, let index = rowIndex[id], let frame = layout.frame(at: index) {
-                    offset.y = max(offset.y, frame.maxY + bottom - collectionView.bounds.height)
+                    offset.y = min(max(offset.y, frame.maxY + bottom - collectionView.bounds.height), bottomOffset.y)
                 }
-                offset.y = min(max(-top, offset.y), bottomOffset.y)
                 collectionView.contentOffset = offset
             }
         }
