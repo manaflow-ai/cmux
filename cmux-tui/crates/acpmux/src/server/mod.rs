@@ -42,7 +42,6 @@ mod acp_list_tests;
 mod agent_home;
 mod agent_login;
 mod agent_messages;
-mod announce_gate;
 mod app_assets;
 mod app_reply;
 #[cfg(test)]
@@ -623,8 +622,6 @@ pub struct Conn {
     in_flight: in_flight::InFlight,
     /// Its windows over the chat index (`chat_windows.rs`).
     chat_windows: chat_windows::ConnWindows,
-    /// What it was last told by each `*_changed` announce: a repeat is dropped (`announce_gate.rs`).
-    announces: announce_gate::AnnounceGate,
     /// A WebSocket's compression, which its `initialize` turns on (`frame_compress.rs`); None
     /// on a transport whose writer does not compress.
     wire: Option<Arc<crate::frame_compress::Wire>>,
@@ -1126,12 +1123,6 @@ impl Conn {
     }
 
     fn send_as(&self, msg: &Message, reply_to: Option<&str>, row: outbound::Row, in_order: bool) {
-        // The one choke point of every `*_changed` announce: a repeat never leaves (`announce_gate.rs`).
-        if let Message::Notification { method, params } = msg
-            && !self.announces.fresh(method, params.as_ref())
-        {
-            return;
-        }
         self.raise_gate();
         let redacted = if self.origin == Origin::Peer && message_has_hosts(msg) {
             let mut copy = msg.clone();

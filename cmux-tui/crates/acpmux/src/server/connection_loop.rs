@@ -116,7 +116,6 @@ pub(super) async fn serve_connection_from(
         client_requests: Default::default(),
         in_flight: in_flight::InFlight::counted(hub.requests_in_flight.clone()),
         chat_windows: Default::default(),
-        announces: Default::default(),
         wire,
         dual_principal,
         list_stream: link_v2.is_some(),

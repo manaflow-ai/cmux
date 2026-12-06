@@ -265,20 +265,10 @@ impl Hub {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
-            self.health_round().await;
-        }
-    }
-
-    /// One periodic health check, then the auto-updates it allows.
-    pub(super) async fn health_round(self: &Arc<Self>) {
-        let before = self.health.rows();
-        // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-        let after = self.health.check_in_background(self.health_subjects().await).await;
-        // Only a real change is news to the watching pages: each announce wakes them and has
-        // them read the model lists again.
-        if !crate::harness_health::same_observations(&before, &after) {
+            // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
+            self.health.check_in_background(self.health_subjects().await).await;
             self.announce_harnesses().await;
+            self.auto_update_harnesses().await;
         }
-        self.auto_update_harnesses().await;
     }
 }

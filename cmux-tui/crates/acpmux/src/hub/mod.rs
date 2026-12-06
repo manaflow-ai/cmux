@@ -158,8 +158,6 @@ pub(crate) mod harness_magic;
 mod harness_sandbox;
 mod harness_view;
 mod harness_watch;
-#[cfg(test)]
-mod health_round_tests;
 mod health_view;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
