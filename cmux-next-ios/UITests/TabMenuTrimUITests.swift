@@ -119,13 +119,20 @@ final class TabMenuTrimUITests: XCTestCase {
                 pause(1.0)
                 shot(app, "\(a)-3-card-menu")
                 checkGone(app, "\(a) card menu")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+                // Away: a tap on the dimmed grid beside the menu closes it (the status bar doesn't).
+                let rename = menuItem(app, "Rename Tab")
+                for spot in [CGVector(dx: 0.85, dy: 0.15), CGVector(dx: 0.9, dy: 0.5)] where rename.exists {
+                    app.coordinate(withNormalizedOffset: spot).tap()
+                    _ = rename.waitForNonExistence(timeout: 3)
+                }
                 pause(0.8)
             } else {
                 XCTFail("\(a): no card in the tab grid\n\(app.debugDescription)")
             }
+            // Back to the strip: Done (by its spot, so a menu still up can't stop the walk).
             let done = app.buttons["tabs.overview.done"].firstMatch
-            if done.exists, done.isHittable { done.tap() } else if card.exists { card.tap() }
+            if done.exists { done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            _ = strip.waitForExistence(timeout: 5)
             pause(1.2)
         } else {
             print("CMUX_MENU_TRIM \(a): SKIPPED card menu (no Tabs button)")
