@@ -492,16 +492,14 @@ function parseCredentialLease(value: unknown): ModelPoolCredentialLease {
   if (
     !isString(leaseId) ||
     !isString(accountId) ||
-    (provider !== "codex" && provider !== "claude") ||
-    (authMode !== "oauth" && authMode !== "apikey") ||
+    !isLeaseProvider(provider) ||
+    !isLeaseAuthMode(authMode) ||
     !isString(token) ||
     !isString(label) ||
     typeof credentialGeneration !== "number" ||
     !isString(issuedAt) ||
     !isString(expiresAt) ||
-    (providerAccountId !== undefined && typeof providerAccountId !== "string") ||
-    (email !== undefined && typeof email !== "string") ||
-    (credentialExpiresAt !== undefined && typeof credentialExpiresAt !== "string")
+    !optionalStrings(providerAccountId, email, credentialExpiresAt)
   ) {
     throw new HostedModelPoolError("invalid credential lease", 502);
   }
@@ -519,6 +517,19 @@ function parseCredentialLease(value: unknown): ModelPoolCredentialLease {
     expiresAt,
     ...(credentialExpiresAt ? { credentialExpiresAt } : {}),
   };
+}
+
+function isLeaseProvider(value: unknown): value is "codex" | "claude" {
+  return value === "codex" || value === "claude";
+}
+
+function isLeaseAuthMode(value: unknown): value is "oauth" | "apikey" {
+  return value === "oauth" || value === "apikey";
+}
+
+/** Whether every value is absent (undefined) or a string. */
+function optionalStrings(...values: unknown[]): boolean {
+  return values.every((value) => value === undefined || typeof value === "string");
 }
 
 function parseHealth(
