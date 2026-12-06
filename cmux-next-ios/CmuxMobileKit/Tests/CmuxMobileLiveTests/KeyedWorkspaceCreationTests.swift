@@ -166,7 +166,7 @@ import Testing
             set { lock.withLock { isSilent = newValue } }
         }
         func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
-            while held { try await Task.sleep(for: .milliseconds(10)) }
+            while held { try await Task.sleep(for: .milliseconds(10)) } // test: holds the dial until the test releases it (polls the flag)
             return QuietLink(MockMacLink(transport: transport), dialer: self)
         }
     }
@@ -186,7 +186,7 @@ import Testing
             try await base.openChannel(service: service, args: args)
         }
         func ping() async throws -> UInt32 {
-            while dialer.silent { try await Task.sleep(for: .milliseconds(10)) }
+            while dialer.silent { try await Task.sleep(for: .milliseconds(10)) } // test: a quiet relay that holds the ping until the test releases it (polls the flag)
             return try await base.ping()
         }
         func close() async { await base.close() }
@@ -311,7 +311,7 @@ import Testing
         _ = try? await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(300))
         #expect(daemon.created.count == 1)
         await sync.bind(FakeChannel(id: 11, daemon: daemon), macID: "m", owner: MockMacLink())
-        for _ in 0..<500 where !daemon.created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the empty workspace closed") { daemon.created.isEmpty }
         #expect(daemon.created.isEmpty)
         #expect(daemon.sent("close-workspace").first?["key"] as? String == asked.creationKey)
     }
@@ -353,7 +353,7 @@ import Testing
         }
         #expect(failure.kind == .macBusy)
         #expect(failure.retrySafe)
-        for _ in 0..<500 where !daemon.created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the empty workspace closed") { daemon.created.isEmpty }
         #expect(daemon.created.isEmpty)
         #expect(daemon.sent("close-workspace").first?["key"] as? String == asked.creationKey)
     }
@@ -387,7 +387,7 @@ import Testing
         _ = try? await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .milliseconds(300))
         // The link comes back and the empty workspace of the first try is closed.
         await sync.bind(FakeChannel(id: 13, daemon: daemon), macID: "m", owner: MockMacLink())
-        for _ in 0..<500 where !daemon.created.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the empty workspace closed") { daemon.created.isEmpty }
         #expect(daemon.created.isEmpty)
         // Retry 1: the replay finds that workspace gone, so a new one is made with its tab; the
         // list after it (its second) drops the link.
@@ -450,7 +450,7 @@ import Testing
         let asked = request()
         let creating = Task { try await backend.create(asked, placeholder: placeholder(asked), deadline: .now + .seconds(5)) }
         // The answer times out while the link is down.
-        try await Task.sleep(for: .milliseconds(700))
+        try await Task.sleep(for: .milliseconds(700)) // test: a window 400 ms past the 300 ms reply deadline; load only lengthens it
         #expect(!link.phase.isConnected)
         // The same link answers again (the standby is promoted, its channels as they were); the
         // redial never comes back, so no new channel comes.

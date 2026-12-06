@@ -268,6 +268,24 @@ test("thinking, a tool call and a permission card reach cmux, and the answer rea
   b.stop();
 }, 30_000);
 
+test("a backend with Cloud switched off, or an API that does not carry it, says Cloud is not available, with no address", async () => {
+  for (const body of [{ error: "cloud v2 is off", code: "cloud_v2.off" }, { code: "route.not_found", message: "no route" }, { error: { code: "route.not_found", message: "no route" } }]) {
+    const api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json(body, { status: 404 }) });
+    const b = bridge({ CMUX_CLOUD_V2_URL: `http://127.0.0.1:${api.port}/v1/cloud/v2` });
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    const said = await prompt(b, sessionId, "hi").then(
+      (r) => JSON.stringify(r) + JSON.stringify(b.updates),
+      (e: Error) => e.message,
+    );
+    expect(said, JSON.stringify(body)).toContain("Cloud is not available right now");
+    expect(said).not.toMatch(/127\.0\.0\.1|cloud v2|cloud_v2|no route/i);
+    expect(said).toContain('"code":"cloud_start_failed"');
+    b.stop();
+    api.stop(true);
+  }
+}, 30_000);
+
 test("a control plane that is not there fails the prompt in words, and the chat can try again", async () => {
   const b = bridge({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:1" });
   await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
