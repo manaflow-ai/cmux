@@ -40,11 +40,27 @@ class UIStateCaptureCase: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// Captures every scene in both looks; misses are reported, never fatal.
+    /// A scene's time bound from launch, its demo frames' clock added. In a full UI run (2026-12-06)
+    /// the slowest scene took 57 s and the average 29 s; one whose app stopped idling took 390 s, every
+    /// XCUI action waiting out its 60 s idle wait, and the suite ran on for over an hour that way.
+    static let sceneBudget: Double = 90
+    /// Scenes in a row past their budget before the rest of the suite is skipped (and the test fails):
+    /// the app is not idling any more, and every later scene would pay the same 60 s per action.
+    static let overBudgetLimit = 2
+    /// The running scene's deadline; `steps` stops at it.
+    @MainActor static var sceneDeadline: Date?
+
+    /// Captures every scene in both looks; misses are reported, never fatal. A stall is: once
+    /// `overBudgetLimit` scenes in a row run past `sceneBudget`, the rest are reported skipped.
     @MainActor
     func capture(_ scenes: [Scene]) {
+        var overBudget = 0
         for scene in scenes {
             for look in scene.looks {
+                if overBudget >= Self.overBudgetLimit {
+                    print("UISTATE-MISS \(scene.group)|\(scene.id)|\(look.rawValue) skipped: \(overBudget) scenes in a row ran past the \(Int(Self.sceneBudget)) s scene budget")
+                    continue
+                }
                 XCUIDevice.shared.appearance = look.device
                 XCUIDevice.shared.orientation = .portrait
                 let app = XCUIApplication()
@@ -61,6 +77,9 @@ class UIStateCaptureCase: XCTestCase {
                 app.launchArguments += scene.args
                 for (key, value) in scene.env { app.launchEnvironment[key] = value }
                 app.launch()
+                let deadline = Date().addingTimeInterval(Self.sceneBudget + (scene.frames.last?.1 ?? 0))
+                Self.sceneDeadline = deadline
+                defer { Self.sceneDeadline = nil }
                 // Scene-level settle: demo drivers pace themselves with no signal to wait on.
                 _ = app.wait(for: .runningForeground, timeout: 20)
                 Self.pause(scene.settle)
@@ -74,14 +93,29 @@ class UIStateCaptureCase: XCTestCase {
                         attachShot(group: scene.group, id: state, look: look, miss: miss)
                     }
                     app.terminate()
+                    overBudget = Self.overran(deadline, scene, look, overBudget)
                     continue
                 }
                 let miss = scene.reach(app)
                 Self.pause(0.8)
                 attachShot(group: scene.group, id: scene.id, look: look, miss: miss)
                 app.terminate()
+                overBudget = Self.overran(deadline, scene, look, overBudget)
             }
         }
+    }
+
+    /// The count of scenes in a row past their deadline, this one included; fails the test once it
+    /// reaches `overBudgetLimit` (the later scenes are skipped).
+    @MainActor
+    private static func overran(_ deadline: Date, _ scene: Scene, _ look: Look, _ count: Int) -> Int {
+        guard Date() > deadline else { return 0 }
+        let next = count + 1
+        print("UISTATE-OVER \(scene.group)|\(scene.id)|\(look.rawValue) ran past the \(Int(sceneBudget)) s scene budget")
+        if next >= overBudgetLimit {
+            XCTFail("\(next) scenes in a row ran past the \(Int(sceneBudget)) s scene budget (last \(scene.group)|\(scene.id)|\(look.rawValue)): the app stopped idling; the rest of the scenes are skipped")
+        }
+        return next
     }
 
     @MainActor
@@ -153,10 +187,13 @@ class UIStateCaptureCase: XCTestCase {
         tap(app.tabBars.buttons[name].firstMatch, "tab bar \(name)")
     }
 
-    /// Chains steps, stopping at the first one that misses.
+    /// Chains steps, stopping at the first one that misses or at the scene's deadline.
     @MainActor
     static func steps(_ list: [@MainActor () -> String?]) -> String? {
-        for step in list { if let miss = step() { return miss } }
+        for step in list {
+            if let deadline = sceneDeadline, Date() > deadline { return "over the \(Int(sceneBudget)) s scene budget" }
+            if let miss = step() { return miss }
+        }
         return nil
     }
 
