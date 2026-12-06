@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 4;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -339,7 +339,6 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::MemoryResolveParams>(method::MUX_MEMORY_RESOLVE, Request),
         keyed::<params::AgentHomeParams>(method::MUX_AGENT_HOME, Request),
         keyed::<params::AgentHomeResolveParams>(method::MUX_AGENT_HOME_RESOLVE, Request),
-        keyed::<params::PromptCoachParams>(method::MUX_PROMPT_COACH, Request),
         keyed::<params::PullRequestActionParams>(method::MUX_PULL_REQUEST_ACTION, Request),
         untyped(method::MUX_PROMPT_WITHDRAW, Request),
         untyped(method::MUX_INBOX_DIGEST, Request),

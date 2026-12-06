@@ -832,11 +832,21 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         endHistory()
     }
 
+    /// Why the turns this chat shows can't be caught up from (the kept copy is "too old", or the
+    /// Mac's log "rewound" past them), while the newest page is read to take their place. They stay
+    /// on screen until that page is here (``dropKept(because:)`` then runs in the turn that applies
+    /// it): dropped when the gap was found, the rebuilt chat had nothing to draw and said
+    /// "Loading chat…" for the length of that read, over a transcript already drawn (a launch,
+    /// 2026-12-04).
+    private var staleKept: String?
+
     /// The kept copy is too old to catch up from (or the Mac's log went back past it): this source
     /// forgets it and everything it applied, its readers stop (a store showing the kept turns would
-    /// otherwise get the newest page on top of them), the chat's store is rebuilt, and the next read
-    /// is a first attach.
+    /// otherwise get the newest page on top of them) and the chat's store is rebuilt. Called with the
+    /// newest page in hand (``staleKept``), which the caller applies next in the same turn, so the
+    /// rebuilt store opens on it.
     private func dropKept(because why: String = "too old") {
+        staleKept = nil
         log.info("kept copy of \(self.sessionID, privacy: .public) \(why, privacy: .public) at \(self.lastSeq, privacy: .public): opening on the newest page")
         keptRestored = false
         gapTask?.cancel()
@@ -1983,6 +1993,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func nextRead(_ generation: Int) -> CatchUpRead? {
         guard generation == self.generation else { return nil }
         refillPending = false
+        // What the chat shows is being replaced: the newest page, read as a first attach.
+        if staleKept != nil { return CatchUpRead(sessionID: sessionID, after: 0) }
         return CatchUpRead(sessionID: sessionID, after: lastSeq, allowGap: gapFill == nil,
                            fromKept: keptRestored)
     }
@@ -2143,9 +2155,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func caughtUp(_ pages: CatchUpPages, _ read: CatchUpRead, _ generation: Int) -> Bool {
         guard generation == self.generation else { return false }
         if pages.keptTooOld {
-            dropKept()
+            // The kept turns stay until the newest page is read (`staleKept`).
+            staleKept = "too old"
             return true
         }
+        // The newest page that replaces what the chat shows is here: the old turns go and it is
+        // applied in this turn. A failed read keeps them, and the retry reads the page again.
+        if let why = staleKept, read.firstAttach, pages.failure == nil { dropKept(because: why) }
         // The Mac's log now ends before records this chat applied: its machine came back from a
         // hard stop on what it had synced (a Cloud machine's power loss, a disk restored on
         // resume), and its new records reuse the seqs of the lost ones. Every record up to
@@ -2154,7 +2170,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // on (direct.ts, "the journal of ... went back to").
         if !read.firstAttach, pages.failure == nil, let end = pages.result["lastSeq"]?.numberValue, Int(end) < read.after {
             log.info("attach \(self.sessionID, privacy: .public): the log ends at \(Int(end), privacy: .public), before \(read.after, privacy: .public) applied")
-            dropKept(because: "rewound")
+            staleKept = "rewound"
             return true
         }
         guard apply(pages, read) else {
