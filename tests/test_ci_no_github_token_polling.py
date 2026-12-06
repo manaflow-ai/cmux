@@ -134,8 +134,6 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; its walk visits at most 50 commits once each; only when none resolves it waits for the tip's active publisher (files.cmux.com every 30 s, one run read every 300 s, at most 3000 s)",
     'storage-maintenance.yml: Prune Actions artifacts':
         'hourly: paces artifact deletes 0.4 s apart (at most 150 a minute) and stops at 50 calls left',
-    'ci-cloud-overflow-probe.yml: Probe and switch':
-        'every 10 min: watches its probe job, one jobs read every 15 s for at most CI_CLOUD_PROBE_MINUTES + 5 (7 to 25 min); a candidate for an App token',
     'cmux-next-hot-verify.yml: Dispatch the look':
         'retry only (#45104): a look dispatch that failed for a reason other than a rate limit is tried again, at '
         'most 3 tries, 30 s doubling; a rate limit moves to the cmux-bot spare pool (gh_budget_wait.sh) at once and '

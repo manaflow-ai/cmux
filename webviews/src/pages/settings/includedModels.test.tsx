@@ -1,4 +1,4 @@
-// Settings > Cloud > Included models (components/IncludedModelsSection.tsx): drawn only from the backend's answer
+// Settings > Models > Included models (components/IncludedModelsSection.tsx): drawn only from the backend's answer
 // (`cmux.settings.cloud.inference.get`), hidden where the host has none; the model under the backend's own name
 // with its tier; a "Zero data retention" switch, on by default, that turns off only through the warning sheet (the
 // multiple is the backend's `retained_multiplier`) and back on at once; a team member whose admin has not allowed
@@ -151,4 +151,20 @@ test("a change the backend refuses says so and leaves the switch as it was", asy
   await settle();
   expect(section(rendered)!.querySelector("[data-included-failed]")).not.toBeNull();
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
+});
+
+test("the section is on the Models page, above the connections, and not on Cloud's", async () => {
+  const { renderPage } = await import("./testing");
+  const setup = (provider: Rendered["provider"]) => void (provider.inference = status());
+  page = await renderPage({ path: "/settings/models", setup });
+  await settle();
+  const here = section(page);
+  expect(here).not.toBeNull();
+  const connections = page.container.querySelector<HTMLElement>('[data-card="models"]');
+  expect(connections).not.toBeNull();
+  expect(here!.compareDocumentPosition(connections!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  page.unmount();
+  page = await renderPage({ path: "/settings/cloud", setup });
+  await settle();
+  expect(section(page)).toBeNull();
 });
