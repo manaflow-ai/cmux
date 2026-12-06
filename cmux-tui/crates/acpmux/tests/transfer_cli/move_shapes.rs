@@ -8,7 +8,7 @@
 //!
 //! - `plain`: a small folder that is no git checkout (its files go as a pack);
 //! - `dirty`: a clone of a repository with an origin, with an uncommitted edit and two untracked
-//!   files (`--carry-changes`);
+//!   files (carried by default);
 //! - `no-origin`: a repository with commits and no origin, dirty the same way (its branches go as
 //!   a bundle).
 //!
@@ -28,7 +28,8 @@ use std::time::Instant;
 const GITHUB: &str = "https://github.com/shapes/project.git";
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = Command::new("nice")
+        .args(["-n", "19", "git"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
         .args(args)
         .current_dir(dir)
@@ -74,6 +75,7 @@ fn expected(shape: &str) -> Vec<(&'static str, &'static str)> {
             ("README.md", "base\nedited, not committed\n"),
             ("new-a.txt", "untracked a\n"),
             ("new-b.txt", "untracked b\n"),
+            ("target/nested/sentinel", "registered lane data\n"),
         ],
     }
 }
@@ -111,6 +113,12 @@ fn folder(shape: &str, home: &Path, scratch: &Path, mb: usize) -> PathBuf {
             dirty(&cwd);
         }
         other => panic!("no shape {other}"),
+    }
+    if shape != "plain" {
+        std::fs::create_dir_all(cwd.join(".cmux")).unwrap();
+        std::fs::create_dir_all(cwd.join("target/nested")).unwrap();
+        std::fs::write(cwd.join(".cmux/lane-data.json"), br#"["target"]"#).unwrap();
+        std::fs::write(cwd.join("target/nested/sentinel"), "registered lane data\n").unwrap();
     }
     cwd
 }
@@ -183,11 +191,12 @@ struct Hop {
 }
 
 async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, shape: &str) -> Hop {
+    let mut rpc = Rpc::connect(&from.socket).await;
+    let before = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
+    let source_cwd = PathBuf::from(before["cwd"].as_str().expect("source cwd"));
+    drop(rpc);
     let mut command = daemon_env::tokio_command(&from.home, daemon_env::Agents::Deny);
     command.args(["--json", "session", "move", id, "--machine", "target"]);
-    if shape != "plain" {
-        command.arg("--carry-changes");
-    }
     command
         .env(
             "PATH",
@@ -223,6 +232,17 @@ async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, shape: &str) 
         .or_else(|| serde_json::from_str::<Value>(&stdout).ok())
         .unwrap_or(Value::Null);
     let row = receipt["moves"][0].clone();
+    if row["moved"] == true {
+        assert_eq!(row["receipt"]["schema"], "move-receipt/1", "{row}");
+        assert_eq!(row["receipt"]["outcome"], "moved", "{row}");
+        assert_eq!(row["receipt"]["source_retained"], false, "{row}");
+        assert!(!source_cwd.exists(), "source checkout remains: {}: {row}", source_cwd.display());
+        assert!(row["receipt"]["readback"].is_object(), "{row}");
+        if shape != "plain" {
+            assert!(row["receipt"]["bytes_copied"].as_u64().unwrap() > 0, "{row}");
+            assert_eq!(row["receipt"]["lane_data"], json!(["target"]));
+        }
+    }
     let error = if out.status.success() && row["moved"] == true {
         None
     } else {
