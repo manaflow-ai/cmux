@@ -497,6 +497,9 @@ def main() -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--app")
     src.add_argument("--dmg")
+    # An app on a volume this run did not attach (the job's one mount of the final DMG): its bin folder is copied
+    # out as from --dmg, and the volume is left attached.
+    src.add_argument("--mounted-app")
     src.add_argument("--acpmux")
     ap.add_argument("--out", default="acpmux-soak")
     ap.add_argument("--chats", type=int, default=8)
@@ -511,6 +514,18 @@ def main() -> int:
             print(f"acpmux-soak: no acpmux at {binary}", file=sys.stderr)
             return 3
         return soak(str(binary), out, a.chats, a.rounds, a.load, a.call_seconds)
+    if a.mounted_app:
+        copy = Path(tempfile.mkdtemp(prefix="acpmux-soak-app-"))
+        try:
+            bin_dir = copy / "bin"
+            try:
+                shutil.copytree(Path(a.mounted_app) / "Contents/Resources/bin", bin_dir, symlinks=True)
+            except OSError as error:
+                print(f"acpmux-soak: cannot copy the bin folder of {a.mounted_app}: {error}", file=sys.stderr)
+                return 3
+            return soak(str(bin_dir / "acpmux"), out, a.chats, a.rounds, a.load, a.call_seconds)
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
     mount = Path(tempfile.mkdtemp(prefix="acpmux-soak-dmg-"))
     copy = Path(tempfile.mkdtemp(prefix="acpmux-soak-app-"))
     try:

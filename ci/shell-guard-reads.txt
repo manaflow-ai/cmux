@@ -236,6 +236,7 @@ scripts/ci/nightly-sparkle-key.sh
 scripts/ci/nightly-steps/app-build-release.sh
 scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 scripts/ci/nightly-steps/app-host-build-root.sh
+scripts/ci/nightly-steps/final-dmg-mount.sh
 scripts/ci/nightly-steps/install-create-dmg.sh
 scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh

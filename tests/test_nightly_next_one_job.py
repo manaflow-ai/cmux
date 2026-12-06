@@ -273,8 +273,25 @@ class NightlyNextOneJobTests(unittest.TestCase):
         "Verify version surfaces", "Verify bundled CLI commands run from the bundle alone",
         "Verify signed diff sidecar protocol contract", "Verify signed app entitlements",
         "Run bundled Ghostty theme picker helper regression", "Verify signed app SSH daemon contract",
-        "Verify final DMG artifact", "Launch smoke from a fresh home",
+        "Verify final DMG artifact", "Finish verifying the final DMG", "Launch smoke from a fresh home",
     )
+
+    def test_the_final_dmg_is_verified_beside_its_upload_and_before_the_smoke(self) -> None:
+        # One attach of the final DMG (final-dmg-mount.sh) serves the verify, the smoke, the soak and the size
+        # budget; the verify runs while the DMG uploads and is joined before the smoke reads the same mount.
+        steps = self.job.get("steps") or []
+        names = [str(s.get("name") or "") for s in steps]
+        start, hand, join, smoke, deltas = (names.index(n) for n in (
+            "Verify final DMG artifact", "Hand the final DMG to the macOS matrix job",
+            "Finish verifying the final DMG", "Launch smoke from a fresh home",
+            "Wait for the nearest deltas and the notes fetch"))
+        self.assertLess(start, hand)
+        self.assertLess(hand, join)
+        self.assertLess(join, smoke)
+        self.assertLess(smoke, deltas)
+        self.assertIn("one-job.sh\" final-dmg-verify-start", steps[start]["run"])
+        self.assertIn("one-job.sh\" final-dmg-verify-join", steps[join]["run"])
+        self.assertNotIn("continue-on-error", steps[join])
 
     def test_stray_processes_are_refused_before_each_set_of_secrets(self) -> None:
         steps = self.job.get("steps") or []
