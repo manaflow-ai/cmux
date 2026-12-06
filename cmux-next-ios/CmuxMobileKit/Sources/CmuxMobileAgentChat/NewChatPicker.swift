@@ -19,7 +19,6 @@ public final class NewChatPicker {
     public typealias Read = @MainActor () -> (kept: AgentNewChatChoices?, answers: AsyncStream<AgentNewChatChoices?>)
 
     private let read: Read
-    private let fullAccess: @MainActor () -> Bool
     /// The Mac's choices (nil until it answered or a kept copy showed, or when it lists none).
     public private(set) var choices: AgentNewChatChoices?
     /// Nothing kept and the Mac has not answered yet: the picker says it loads.
@@ -35,11 +34,8 @@ public final class NewChatPicker {
     /// Mac's later answer keeps it.
     private var switchedHarness: String?
 
-    /// `fullAccess`: this phone's Full-access setting on the Mac covers it (acpmux `initialize`),
-    /// so the Mode menu offers the harness's Full access mode, as a started chat's does.
-    public init(read: @escaping Read, fullAccess: @escaping @MainActor () -> Bool = { false }) {
+    public init(read: @escaping Read) {
         self.read = read
-        self.fullAccess = fullAccess
     }
 
     isolated deinit {
@@ -123,8 +119,6 @@ public final class NewChatPicker {
             .newChatPicker(harness: choices.harness.id, loading: false),
             // The Mac's other agents, listed below the chat's own.
             .harnessChoices(choices.harnesses),
-            // Before the modes: the chat offers Full access by this phone's setting.
-            .fullAccess(fullAccess()),
         ]
         let model = choices.model(picks)
         let models = choices.models(picks)
