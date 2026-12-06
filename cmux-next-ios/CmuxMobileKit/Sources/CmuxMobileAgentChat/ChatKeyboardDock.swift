@@ -69,13 +69,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// drawn over the page, and this strip under it shapes the system's edge to the bar
     /// (`TopBarEdgeShelf`).
     private let topShelf = TopBarEdgeShelf()
-    /// From the bottom stack's top to the page's bottom: the bottom scroll edge's container, so the
-    /// rows read up the transcript take UIKit's own soft edge under the composer or the approval
-    /// panel, as they do under the clock and under the terminal's composer. Without an edge the rows
-    /// showed sharp in the strip under the stack, and the stack looked like it floated over the chat
-    /// (I25, 2026-12-04). The stack is SwiftUI in its own host, 640 pt tall, so its glass is not the
-    /// container: an edge shaped to that host covered most of the page (722 pt on a 17 Pro).
-    private let bottomShelf = TopBarEdgeShelf(edge: .bottom)
+    /// From the bottom stack's top to the page's bottom: the rows read up the transcript fade into
+    /// the page under the composer or the approval panel, as they do under the clock and under the
+    /// terminal's composer. Without it the rows showed sharp in the strip under the stack, and the
+    /// stack looked like it floated over the chat (I25, 2026-12-04).
+    ///
+    /// Drawn by hand: iOS 27.2 has no system bottom edge for this stack. The stack is SwiftUI in its
+    /// own host (640 pt tall), so its glass cannot be the edge's container (an edge shaped to that
+    /// host covered 722 pt of a 17 Pro), and a container here draws no edge for a stand-in element:
+    /// an empty label, a clear label with text and an empty button drew none (rows stayed sharp under
+    /// the composer), and a glass view drew a glass panel with a hard top line, not the edge
+    /// (2026-12-06, NativeScrollEdgeParityUITests and ChatBottomEdgeUITests). Listed in
+    /// `scripts/cmux-next/native-scroll-edges-baseline.tsv` with this reason.
+    private let bottomFade = EdgeFadeView(edge: .bottom)
     let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
@@ -274,13 +280,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The Mac's chat look (``CmuxMobileChatLook``), or nil for the stock chat: the transcript is
     /// clear over the chat's backdrop (`CmuxMobileChatBackdrop`, which the host draws behind it),
-    /// its rows take the theme's light or dark style.
+    /// its rows take the theme's light or dark style and the bottom fade its ground.
     func applyChatLook(_ look: CmuxMobileChatLook?) {
         loadViewIfNeeded()
         let background: UIColor = look == nil ? .cmuxMobileBackground : .clear
         if scrollView.backgroundColor != background { scrollView.backgroundColor = background }
         let style = look?.interfaceStyle ?? .unspecified
         if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
+        bottomFade.ground = look?.groundColor
     }
 
     override func viewDidLoad() {
@@ -328,18 +335,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             view.addSubview(topShelf)
         }
 
-        // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it. The
-        // edge shows only while rows are under the stack (`updateBottomEdge`).
-        scrollView.bottomEdgeEffect.style = .soft
+        // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
+        // The system's bottom edge stays off, so it never stacks on the fade.
         scrollView.bottomEdgeEffect.isHidden = true
-        bottomShelf.scrollView = scrollView
-        bottomShelf.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bottomShelf)
+        bottomFade.isUserInteractionEnabled = false
+        bottomFade.isAccessibilityElement = false
+        bottomFade.alpha = 0
+        bottomFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomFade)
         NSLayoutConstraint.activate([
-            bottomShelf.topAnchor.constraint(equalTo: dockGuide.topAnchor),
-            bottomShelf.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomShelf.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomShelf.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomFade.topAnchor.constraint(equalTo: dockGuide.topAnchor),
+            bottomFade.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
 
         for host in [emptyHost] + [dockHost, jumpHost].compactMap({ $0 }) {
@@ -1284,7 +1292,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func updateBottomEdge() {
         let resting = surface.following && !scrollView.isTracking
         let under = !isEmpty && !resting && scrollView.contentOffset.y < bottomOffset.y - 1
-        if scrollView.bottomEdgeEffect.isHidden == under { scrollView.bottomEdgeEffect.isHidden = !under }
+        let alpha: CGFloat = under ? 1 : 0
+        if bottomFade.alpha != alpha { bottomFade.alpha = alpha }
     }
 
     /// Shows the jump button only for a real scroll away from the newest
@@ -1792,3 +1801,46 @@ final class ChatKeyboardTrace {
 #endif
 #endif
 
+#if os(iOS)
+/// Clear at the stack's top, then solid to the page's bottom (`bottomFade`). The top is the
+/// system's edge (`TopBarEdgeShelf`).
+@MainActor
+private final class EdgeFadeView: UIView {
+    private static let tail: CGFloat = 18
+    private let edge: UIRectEdge
+
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    private var gradient: CAGradientLayer { layer as! CAGradientLayer }
+
+    init(edge: UIRectEdge) {
+        self.edge = edge
+        super.init(frame: .zero)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: EdgeFadeView, _: UITraitCollection) in
+            view.updateColors()
+        }
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let height = max(bounds.height, 1)
+        let turn = edge == .bottom ? min(bounds.height, Self.tail) / height : max(0, bounds.height - Self.tail) / height
+        gradient.locations = [0, NSNumber(value: Double(turn)), 1]
+    }
+
+    /// The chat look's ground while the chat follows the Mac (``CmuxMobileChatLook/groundColor``).
+    var ground: UIColor? {
+        didSet { if ground != oldValue { updateColors() } }
+    }
+
+    private func updateColors() {
+        let color = (ground ?? UIColor(Color.cmuxMobileBackground)).resolvedColor(with: traitCollection)
+        let solid = color.cgColor, clear = color.withAlphaComponent(0).cgColor
+        gradient.colors = edge == .bottom ? [clear, solid, solid] : [solid, solid, clear]
+    }
+}
+#endif

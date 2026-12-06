@@ -39,6 +39,27 @@ struct EdgeBand: View {
     }
 }
 
+/// The grid's fade into the bottom bar: clear `lead` points above the bar's band, then the
+/// grid's own background, three quarters at the bar's controls and whole at the screen's edge.
+/// Drawn by hand: iOS 27.2 draws no bottom scroll edge for this band, with or without a stand-in
+/// element in it (`EdgeBandElement`; TabGridEdgesUITests measured the cards sharp under the bar,
+/// 2026-12-06), and the bar's glass controls cannot sit in it. Listed in
+/// `scripts/cmux-next/native-scroll-edges-baseline.tsv` with this reason.
+struct BottomEdgeFade: View {
+    static let lead: CGFloat = 24
+    var color: Color
+    var height: CGFloat
+    var body: some View {
+        LinearGradient(stops: [.init(color: color.opacity(0), location: 0),
+                               .init(color: color.opacity(0.75), location: height > 0 ? min(1, Self.lead * 2 / height) : 0),
+                               .init(color: color, location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: max(0, height))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The bar's stand-in element: a label that draws nothing, spanning the band. UIKit shapes a scroll
 /// edge effect to the elements in its container ("labels, images, glass views, and controls",
 /// UIScrollEdgeElementContainerInteraction.h), and iOS 27.2 drew no bottom edge at all for a bar with
@@ -293,11 +314,17 @@ struct TabOverview<Source: TabsDataSource>: View {
             // (Aziz, 2026-12-05: "The safari grid is affected by top and bottom boundaries"; a
             // drawn band stopped at the top row and the bottom bar had none). The bars are the
             // bands the controls sit in, holding only a stand-in element (`EdgeBand`): the controls
-            // are drawn above the grid. Both edges are the system's soft scroll edge.
+            // are drawn above the grid. At the top the system's soft scroll edge does it.
             .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
             .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom) }
             .scrollEdgeEffectStyle(.soft, for: .vertical)
             .ignoresSafeArea()
+            // At the bottom the grid fades into its own background under the controls
+            // (`BottomEdgeFade`: iOS 27.2 draws no edge there).
+            .overlay(alignment: .bottom) {
+                BottomEdgeFade(color: theme.colors.overviewBottom, height: edges.bottom + BottomEdgeFade.lead)
+                    .ignoresSafeArea()
+            }
             .scaleEffect(transition.gridScale(shown: shown))
             .blur(radius: transition.gridBlur(shown: shown))
             .allowsHitTesting(gridInteractive || swipeInteractive)

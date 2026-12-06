@@ -30,17 +30,16 @@ import UIKit
 /// pages' iOS 26 gradient fallbacks are gone, so the container carries the element there too (the fleet's
 /// simulators and the team's phones run iOS 27, so the iOS 26 shape is unverified).
 ///
-/// `edge: .bottom` is the same strip for a stack the page floats over its bottom (a chat's composer or
-/// approval panel, drawn in another layer): UIKit made no bottom edge effect for a container with no
-/// elements in it (iOS 27.2), and one on the stack's own SwiftUI host took the host's full height.
+/// Top only: at a bottom edge iOS 27.2 drew no edge for this stand-in element (nor for a clear label
+/// with text or an empty button), so the agent chat keeps its drawn bottom fade (`ChatKeyboardDock`).
 public final class TopBarEdgeShelf: UIView {
     private let edge = UIScrollEdgeElementContainerInteraction()
 
-    public init(scrollView: UIScrollView? = nil, edge rectEdge: UIRectEdge = .top) {
+    public init(scrollView: UIScrollView? = nil) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        edge.edge = rectEdge
+        edge.edge = .top
         addInteraction(edge)
         let element = UILabel(frame: bounds)
         // A space: the label draws nothing.
@@ -54,14 +53,13 @@ public final class TopBarEdgeShelf: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The scroll view whose edge this strip shapes. On iOS 27 a top edge takes the automatic style
-    /// when it is set (after the page's own setup, which asks for `.soft` for iOS 26); a bottom edge
-    /// keeps the page's style.
+    /// The scroll view whose top edge this strip shapes. On iOS 27 its top edge takes the automatic
+    /// style when it is set (after the page's own setup, which asks for `.soft` for iOS 26).
     public var scrollView: UIScrollView? {
         get { edge.scrollView }
         set {
             edge.scrollView = newValue
-            if #available(iOS 27, *), edge.edge == .top { newValue?.topEdgeEffect.style = .automatic }
+            if #available(iOS 27, *) { newValue?.topEdgeEffect.style = .automatic }
         }
     }
 }
