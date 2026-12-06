@@ -859,7 +859,9 @@ import SwiftUI
         #expect(tabs["t-zsh"]?.kind == .terminal)
         #expect(tabs["t-zsh"]?.statusBarStyle == .lightContent)
         #expect(tabs["t-docs"]?.kind == .web)
-        #expect(tabs["t-docs"]?.features == .web)
+        // A web page's controls, and its ‹ › in the horizontal tabs' bottom row (`BrowserBottomRow`) instead of
+        // the Thumb Dock (#73937).
+        #expect(tabs["t-docs"]?.features == [.web, .accessoryHistory])
         if case .url(let display, _, _)? = tabs["t-docs"]?.address {
             #expect(display == "developer.apple.com")
         } else {
