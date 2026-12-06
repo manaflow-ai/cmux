@@ -7032,13 +7032,13 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-05-shadow-release-publisher.md
   shadow-release-publisher:
-    needs: [decide, nightly-next-one]
+    needs: [decide, nightly-next-one, publish-nightly]
     if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next'
     environment:
       name: ${{ needs.decide.outputs.environment }}
       deployment: false
     runs-on: cmux-linux
-    timeout-minutes: 5
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -7048,6 +7048,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 60
+          filter: blob:none
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
@@ -7056,6 +7057,7 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           RUN_ID: ${{ github.run_id }}
           SHADOW_DEPTH: "40"
+          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
         run: python3 scripts/ci/shadow_release_publisher.py
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild.md
