@@ -171,6 +171,12 @@ final class PerfMonitor: NSObject {
                 : "status bar tap from another page: the first page came back at its top, with no scroll (Reduce Motion, or a list shorter than its screen)")
         }
 
+        // The scroll indicator dragged to rows the list did not hold: how long they took to show.
+        ListApplyProbe.shared.onSeek = { [weak self] list, ms in
+            guard list == "workspaces" else { return }
+            self?.event("seek", value: ms.rounded(), detail: "the scroll indicator went outside the pages held: the rows there showed \(Int(ms.rounded())) ms later")
+        }
+
         // What the main thread was running each time it was held (`PerfStallSampler`).
         PerfStallSampler.shared.start { [weak self] ms, stack, cause in self?.noteHold(ms, stack: stack, cause: cause) }
 
@@ -205,6 +211,7 @@ final class PerfMonitor: NSObject {
         ListApplyProbe.shared.onPageShift = nil
         ListApplyProbe.shared.onPageWall = nil
         ListApplyProbe.shared.onTopJump = nil
+        ListApplyProbe.shared.onSeek = nil
         lastMemMB = nil
         watch?.stop()
         watch = nil
