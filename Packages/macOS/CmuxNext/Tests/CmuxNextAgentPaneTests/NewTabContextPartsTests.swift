@@ -44,6 +44,7 @@ struct NewTabContextPartsTests {
         page.privateChatLists = true
         page.allChats = true
         page.start = AgentPaneNewTabStart(cwd: "/project", chooseFolder: true)
+        page.startAs = AgentChatStartPick(harness: "harness", model: "model", effort: "high", place: .cloud)
         return page
     }
 

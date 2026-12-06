@@ -185,7 +185,7 @@ final class AppResourceSource: ResourceSampleSource {
             case .conversation where tab.agentSession != nil:
                 // An agent chat's page (its acpmux agent runs apart); none while it hibernates.
                 let view = services.madeAgentTabs.flatMap { $0.views[$0.tabKey(of: tab)] }
-                let pid = view.flatMap { WebContentProcess.identifier(of: $0.webView) }
+                let pid = view.flatMap { $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:)) }
                 let page = pid.map { [ProcessKey(pid: $0)] } ?? []
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .webkit,
                                                         processes: page, available: pid != nil, ownedByApp: Set(page)))

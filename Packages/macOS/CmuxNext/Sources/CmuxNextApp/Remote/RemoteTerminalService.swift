@@ -95,7 +95,11 @@ final class RemoteTerminalService {
         guard let ref = tab.remote else { return .placeholder(placeholder(for: tab, home: home, ref: nil)) }
         if isAvailable(ref.sessionID), let daemon = services.machines.daemon(session: ref.sessionID) {
             if let resource = resource(for: ref, on: daemon) {
-                if let entry = services.cache.remoteTerminal(for: tab, ref: ref, resource: resource, daemon: daemon, size: tab.size) {
+                let pane = services.windows.controllers.compactMap { $0.content?.panes.values.first { $0.pane.tabs.contains { $0.id == tab.id } } }.first
+                let targetFrame = pane.flatMap { paneTargetTerminalContentSize($0, addingTab: false) }.map { NSRect(origin: .zero, size: $0) }
+                if let entry = services.cache.remoteTerminal(for: tab, ref: ref, resource: resource, daemon: daemon, size: tab.size,
+                                                             targetSize: pane?.existingTerminalSize ?? servicesSinglePaneTerminalSize(services),
+                                                             initialFrame: targetFrame, initialScale: pane?.view.targetBackingScale) {
                     live[tab.id] = (ref, home)
                     placeholders[tab.id] = nil
                     followTitle(of: entry, tab: tab, home: home)
