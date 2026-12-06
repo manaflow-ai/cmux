@@ -90,14 +90,14 @@ final class FileTreePageService: InternalPageProvider {
         var tab = tabs[key] ?? Tab()
         let link = tab.link, onMachine = tab.machine != nil
         let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine, noFollow: onMachine)
-        let provider = FileTreePageProvider(
-            folder: tab.folder, onMachine: onMachine, files: fileAccess,
-            noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
-            listRemote: link.map { git in { dir in
+        let listRemote: @MainActor (URL) async throws -> Data? = { dir in guard let git = link else { return nil }
                 do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
-                catch is AgentPaneGitFailure { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
-            } },
-            reachesThroughLink: link.map { git in { path in await git.reachesThroughLink(path) } }
+                catch { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
+            }
+        let reaches: @MainActor (String) async -> Bool = { path in await link?.reachesThroughLink(path) ?? true }
+        let provider = FileTreePageProvider(
+            folder: tab.folder, onMachine: onMachine, files: fileAccess, noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
+            listRemote: link == nil ? nil : listRemote, reachesThroughLink: link == nil ? nil : reaches
         ) { [weak self] file in
             guard let self else { return FileTreeStrings.unavailable }
             return await self.open(file, from: key)
