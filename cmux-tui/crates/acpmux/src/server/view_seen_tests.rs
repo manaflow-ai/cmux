@@ -213,7 +213,11 @@ async fn a_view_that_shows_the_chat_answers_the_persons_cursor() {
     let idle = json!({"sessionId": id, "visible": true, "attending": false});
     assert_eq!(desk.ok(method::MUX_VIEW, idle).await.get("readThrough"), None, "nobody looks");
     let back = json!({"sessionId": id, "visible": true, "attending": true});
-    assert_eq!(desk.ok(method::MUX_VIEW, back).await["readThrough"], json!(last), "the phone's read");
+    assert_eq!(
+        desk.ok(method::MUX_VIEW, back).await["readThrough"],
+        json!(last),
+        "the phone's read"
+    );
     drop((desk, phone, s));
     hub.shutdown_all().await;
 }
