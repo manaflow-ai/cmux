@@ -519,6 +519,14 @@ final class TerminalSurfaceView: UIView {
         return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
     }
 
+    /// The grid the terminal itself has now (`ghostty_surface_grid`): the grid its bytes are
+    /// parsed at. ``grid`` is the size the surface was last given, which can differ from it.
+    var terminalGrid: (columns: Int, rows: Int) {
+        guard let surface else { return (0, 0) }
+        let grid = ghostty_surface_grid(surface)
+        return (Int(grid.columns), Int(grid.rows))
+    }
+
     /// Columns and rows of the local grid.
     var grid: (columns: Int, rows: Int) {
         guard let surface else { return (0, 0) }

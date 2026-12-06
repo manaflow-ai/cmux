@@ -12,8 +12,8 @@ import Foundation
 /// 40 columns while any counting view is that wide. A claim ends with its release, its
 /// 8 s lease, or its channel. A grid change reaches every attached phone as `resized`
 /// with a replay, as the daemon sends it, and a full-screen app (Claude Code's layout:
-/// a transcript, a rule, the prompt, a rule, the mode line) redraws at the grid every
-/// 0.8 s. `-cmux-mobile-mock-mac-script "SECONDS:pane=COLSxROWS;SECONDS:other=none;..."`
+/// a transcript, a rule, the prompt, a rule, the mode line) redraws only when its grid
+/// changes, as an idle agent does. `-cmux-mobile-mock-mac-script "SECONDS:pane=COLSxROWS;SECONDS:other=none;..."`
 /// changes the Mac's pane (`none`: not on screen) or a second phone's claim (`other`, the
 /// foldable's narrow outer display) that many seconds after the first attach.
 ///
@@ -21,6 +21,9 @@ import Foundation
 /// `-cmux-mobile-mock-mac-latency-ms` later (120 ms by default), in order. A resize reaches
 /// the app as a real one does: the `resized` replay is the screen the app drew at the old
 /// grid, and the app draws its new frame at the new grid 80 ms later.
+///
+/// `-cmux-mobile-mock-mac-theme dark|light`: the Mac sends its terminal theme, as a real
+/// Mac does on every link (each terminal surface then applies it as it is made).
 ///
 /// With `-cmux-edge-probe`, the PTY's grid of the terminal a phone claimed last is `macPTY`
 /// and each surface's is `macPTY<surface>` (EdgeSwipeProbe).
@@ -79,6 +82,15 @@ final class MockMacPane: @unchecked Sendable {
             let change = parts[1].split(separator: "=")
             guard change.count == 2 else { continue }
             script.append((at, String(change[0]), Grid.parse(String(change[1]))))
+        }
+        if let look = defaults.string(forKey: "cmux-mobile-mock-mac-theme") {
+            let dark = look != "light"
+            let background = dark ? "#1e1e1e" : "#fdf6e3", foreground = dark ? "#d4d4d4" : "#586e75"
+            let appearance = CmuxMobileMacAppearance(
+                theme: .init(background: background, foreground: foreground, palette: (0..<8).map { _ in foreground }),
+                terminal: ["background = \(background)", "foreground = \(foreground)"])
+            // Every mock workspace is on "mac-studio" (MockData).
+            DispatchQueue.main.async { MainActor.assumeIsolated { CmuxMobileTerminalThemes.shared.apply(appearance, macID: "mac-studio") } }
         }
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + 0.8, repeating: 0.8)

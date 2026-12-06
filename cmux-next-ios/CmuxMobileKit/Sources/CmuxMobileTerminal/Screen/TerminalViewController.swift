@@ -2519,7 +2519,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     #if DEBUG
     /// `-cmux-edge-probe`: the grids of the page on screen (TerminalNarrowGridUITests): the
-    /// mirror's columns (`termMirror`, Ghostty's own `termGhostty`), the phone's grid
+    /// mirror's columns (`termMirror`, the size Ghostty was given `termGhostty`, the grid its
+    /// terminal parses at `termGrid`), the phone's grid
     /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`), the
     /// mirror's share of the page's width in percent (`termWidthPct`), a held still over the
     /// screen (`termFreeze`), the grid the screen's last frame says it was laid out at
@@ -2546,6 +2547,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let layout = hostLayout
         EdgeSwipeProbe.set("termMirror", "\(layout.columns)")
         EdgeSwipeProbe.set("termGhostty", "\(surface.grid.columns)x\(surface.grid.rows)")
+        EdgeSwipeProbe.set("termGrid", "\(surface.terminalGrid.columns)x\(surface.terminalGrid.rows)")
         EdgeSwipeProbe.set("termPhone", "\(layout.phoneColumns)x\(tuiRows)")
         EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
         EdgeSwipeProbe.set("termSent", sentGrid.map { "\($0.columns)x\($0.rows)" } ?? "-")

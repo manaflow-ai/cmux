@@ -110,6 +110,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
         func good(_ probe: [String: String]) -> Bool {
             guard let phone = probe["termPhone"]?.split(separator: "x").first.flatMap({ Int($0) }),
                   let mirror = Int(probe["termMirror"] ?? ""), let ghostty = probe["termGhostty"]?.split(separator: "x").first.flatMap({ Int($0) }),
+                  let parsing = probe["termGrid"], parsing == probe["termGhostty"],
                   let pty = probe["macPTY"]?.split(separator: "x").first.flatMap({ Int($0) }),
                   let content = probe["termContent"]?.split(separator: "x").first.flatMap({ Int($0) }),
                   let pct = Int(probe["termWidthPct"] ?? "") else { return false }
@@ -245,7 +246,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-tabs",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
-                                "-cmux-mobile-mock-mac-script", script,
+                                "-cmux-mobile-mock-mac-script", script, "-cmux-mobile-mock-mac-theme", look,
                                 "-cmux-edge-probe", "-cmux-mobile-term-no-intro", "-cmux-mobile-no-restore"]
         app.launch()
         XCTAssertTrue(tabsButton(app).waitForExistence(timeout: 30), "the terminal page\n\(app.debugDescription)")
@@ -273,7 +274,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
     }
 
     private func record(_ step: String, _ probe: [String: String], _ ok: Bool) {
-        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termContent", "termRules", "termFreeze", "termWidthPct", "macPTY", "macScript"]
+        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termGrid", "termContent", "termRules", "termFreeze", "termWidthPct", "macPTY", "macScript"]
         print("CMUX_NARROW_GRID \(step) \(keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")): \(ok ? "ok" : "FAIL")")
     }
 
