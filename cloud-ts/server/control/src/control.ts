@@ -380,6 +380,9 @@ export class Control {
     const now = Date.now();
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || this.links.has(m.id) || !(m.state === "ready" || m.state === "booting" || m.state === "busy")) continue;
+      // A machine that has linked and whose provider pauses by itself is asleep, not lost: writing its boot would
+      // wake it every two minutes, for nobody. It is woken when something needs it (`waitLink`).
+      if (this.o.driver.capabilities.pausesIdle && !m.pooled && m.state !== "booting") continue;
       const since = Math.max(this.unlinkedSince.get(m.id) ?? this.startedAt, m.createdAt);
       if (m.pooled && now - since > 5 * 60_000) {
         // A spare nobody uses that has not dialed in for minutes will not: make a new one.
@@ -457,7 +460,14 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
-    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    try {
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    } catch (e) {
+      // Not woken (the provider refused, or did not say in time): it is still paused, and the next request that
+      // needs it asks again. Left as "resuming" it was never asked again, and every request waited for a link.
+      if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "paused" });
+      throw e;
+    }
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
@@ -607,10 +617,45 @@ export class Control {
       l.close?.();
     }
     const woken = Date.now();
-    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
+    const wake = (async () => this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)))();
+    const held = wake.then(
+      () => {},
+      () => {},
+    );
+    this.waking.set(machineId, held);
+    void held.then(() => {
+      if (this.waking.get(machineId) === held) this.waking.delete(machineId);
+    });
+    await wake;
     const link = await this.waitLink(machineId);
     this.log(`machine ${machineId} woke and linked in ${Date.now() - woken} ms`);
     return link;
+  }
+
+  private waking = new Map<string, Promise<void>>();
+  /**
+   * Wakes a machine that is up as far as this plane knows and has no link, where the provider pauses machines by
+   * itself: one wake at a time for each machine. Its agent dials in when it runs again, which is what the
+   * caller waits for. A wake that fails is only written down: the caller's own wait says so to whoever asked.
+   */
+  private wakeUnlinked(machineId: string) {
+    const m = this.machines.get(machineId);
+    if (!this.o.driver.capabilities.pausesIdle || !m?.providerId || !(m.state === "ready" || m.state === "busy")) return;
+    if (this.waking.has(machineId)) return;
+    const asked = Date.now();
+    this.log(`machine ${machineId} has no link: waking it`);
+    const wake = (async () => {
+      try {
+        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+        this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
+      } catch (e) {
+        this.log(`machine ${machineId}: not woken: ${(e as Error).message}`);
+      } finally {
+        this.waking.delete(machineId);
+      }
+    })();
+    this.waking.set(machineId, wake);
   }
 
   waitLink(machineId: string): Promise<Link> {
@@ -618,6 +663,9 @@ export class Control {
     if (l) return this.linkQuiet(machineId, l) ? this.probed(machineId, l) : Promise.resolve(l);
     // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
     if (!this.machines.has(machineId)) return Promise.reject(machineDeleted());
+    // A machine its provider paused closed its link before it froze: nothing on the machine will dial in until
+    // it is woken, so whoever needs it wakes it.
+    this.wakeUnlinked(machineId);
     return new Promise((res, rej) => {
       const arr = this.linkWaiters.get(machineId) ?? [];
       arr.push({ res, rej });
