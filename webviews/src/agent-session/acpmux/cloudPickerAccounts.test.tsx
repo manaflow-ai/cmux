@@ -235,3 +235,45 @@ test("a new Cloud chat lists the plan's included models under Particle's own ent
   // On this Mac nothing routes the included models: no Particle entry, first or anywhere.
   expect(await render(onParticle(false))).not.toContain("particle");
 });
+
+test("a new Cloud chat on an included model offers that model's own reasoning levels before it starts", async () => {
+  // The offer carries the levels (no agent's catalog lists the model): the chip names the offer's default one,
+  // which it only can when the picker's Reasoning column has the offer's levels to list.
+  const levelled = {
+    ...INCLUDED,
+    offer: INCLUDED.offer.map((entry) => ({
+      ...entry,
+      efforts: ["none", "low", "medium", "high"],
+      default_effort: "medium",
+    })),
+  };
+  await teardown();
+  chipProbe.last = null;
+  root = createRoot(installDom());
+  cloudInference.hear({ "cmux.cloud": { inference: levelled } });
+  await act(async () => {
+    root!.render(
+      <ComposerPickers
+        snapshot={{
+          ...chat(true),
+          catalog: [...CATALOG, V2],
+          summary: {
+            sessionId: "",
+            harness: "claude",
+            model: "particle-ai/particle-1",
+            turnCount: 0,
+            cwd: "/Users/test/p",
+          },
+        }}
+        harnessesListed
+        onModel={() => undefined}
+        onMode={() => undefined}
+        onEffort={() => undefined}
+        showPlan
+      />,
+    );
+  });
+  const chip = dom!.window.document.querySelector(".acpmux-chips")!;
+  expect(chip.textContent).toContain("Particle-1");
+  expect(chip.textContent).toContain("Medium");
+});

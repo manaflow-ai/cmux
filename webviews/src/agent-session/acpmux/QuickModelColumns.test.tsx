@@ -1773,3 +1773,42 @@ test("harness install/setup strip sits in the models column, not above the left 
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
 });
+
+// The Cloud plan's included models (cloudV2Inference.ts): an entry of the provider's own whose rows carry a note.
+// Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside a note that never shrank and a
+// rail tooltip that read "Particle · CLI login".
+const particle: QuickFamily = {
+  id: "particle",
+  name: "Particle",
+  mark: "provider:particle",
+  accountName: "Included with your plan",
+  models: [
+    { ...model("particle", "Particle-1"), tag: "Included · ZDR" },
+    { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+  ],
+  more: [],
+};
+
+test("a row with a note is marked for the one-line layout and its note names itself whole", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const tagged = row("DeepSeek V4.1 Flash");
+  expect(tagged.hasAttribute("data-tagged")).toBe(true);
+  const note = tagged.querySelector<HTMLElement>(".acpmux-cols-tag")!;
+  expect(note.textContent).toBe("Included · ZDR");
+  // Cut by a narrow menu, the note's tooltip says it whole.
+  expect(note.getAttribute("title")).toBe("Included · ZDR");
+  // The name comes first, then the note, then the check: the check never sits inside the note.
+  const order = [...tagged.children].map((child) => child.className.split(" ")[0]);
+  expect(order.indexOf("acpmux-cols-name")).toBeLessThan(order.indexOf("acpmux-cols-tag"));
+  expect(order.indexOf("acpmux-cols-tag")).toBeLessThan(order.indexOf("acpmux-cols-check"));
+  // A plain row is untouched.
+  await click(tab("Claude"));
+  expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
+});
+
+test("an entry the plan includes names that in its account corner, never CLI login", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
+  expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
+  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+});

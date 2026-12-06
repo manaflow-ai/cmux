@@ -73,6 +73,7 @@ pub(super) const LOOKUP: &[(&str, Option<&str>)] = &[
     ("opencode-v2", Some("opencode")),
     ("opencode2", Some("opencode")),
     ("openrouter", Some("openrouter")),
+    ("particle", Some("particle")),
     ("pi", Some("pi")),
     ("pi-acp", Some("pi")),
     ("pi-agent", Some("pi")),

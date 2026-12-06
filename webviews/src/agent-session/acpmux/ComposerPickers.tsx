@@ -382,8 +382,21 @@ export function ComposerPickers({
   const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedAll : NO_INCLUDED;
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier, more) =>
-          more ? t("cloudIncluded.noteSharedMore", { times: more }) : t(includedNoteKey(tier)),
+      ? withIncludedEntries(
+          cloudPickerEntries(v2Entries),
+          included,
+          // Short beside the name ("Included · ZDR"), whole in its tooltip.
+          (tier, more) =>
+            more
+              ? {
+                  text: t("cloudIncluded.noteSharedMore", { times: more }),
+                  title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
+                }
+              : {
+                  text: t(includedNoteKey(tier)),
+                  title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
+                },
+          t("cloudIncluded.account"),
         )
       : v2Entries
     : legacyCloud
@@ -1185,9 +1198,14 @@ export function ComposerPickers({
   const reported = effort !== undefined && efforts.length > 1;
   const heldOption =
     !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+  // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
+  // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
     !reported && effortAwaited
-      ? (catalogModel ??
+      ? ((includedShown?.efforts?.length
+          ? { efforts: includedShown.efforts, defaultEffort: includedShown.defaultEffort }
+          : undefined) ??
+        catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
           shown ?? listedModel ?? predictedId,
