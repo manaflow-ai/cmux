@@ -243,6 +243,7 @@ mod platform {
             cpu_busy: cpu_busy_since_last(),
             thermal_pressure_level: thermal_level(),
             hid_idle_seconds: hid_idle(),
+            launchd_ports: crate::launchd_ports::current(),
             ..Sample::default()
         }
     }

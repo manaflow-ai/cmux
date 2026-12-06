@@ -14,7 +14,9 @@ public enum HostPressureLevel: Int, Comparable, Sendable, CaseIterable {
 ///   pressure warn, swap growing at the budget's rate), or the load reached
 ///   `loadWarnFraction` of its limit, before acpmux would warn;
 /// - critical: memory pressure is critical, or two parts are over at once
-///   (a busy CPU alone is a busy Mac, not a freeze; Leo: "just limit it nicer").
+///   (a busy CPU alone is a busy Mac, not a freeze; Leo: "just limit it nicer"),
+///   or acpmux says launchd is near the Mach port count at which macOS panics
+///   (`launchdPortsCritical`).
 ///
 /// A level rises on the first verdict that reaches it and falls only after
 /// `calmSamples` verdicts in a row below it; a load warning also holds until
@@ -37,7 +39,7 @@ public struct HostPressureTracker: Sendable {
 
     /// The level `verdict` alone calls for while the tracker holds `current`.
     public static func level(for verdict: HostBudgetVerdict, holding current: HostPressureLevel) -> HostPressureLevel {
-        if verdict.pressure == .critical || verdict.over.count >= 2 { return .critical }
+        if verdict.pressure == .critical || verdict.over.count >= 2 || verdict.launchdPortsCritical == true { return .critical }
         if !verdict.over.isEmpty { return .warning }
         let line = loadWarnFraction - (current > .normal ? loadReleaseFraction : 0)
         return (verdict.load1 ?? 0) >= verdict.loadLimit * line ? .warning : .normal

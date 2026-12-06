@@ -263,3 +263,47 @@ fn the_verdict_carries_the_contract_keys() {
         ]
     );
 }
+
+#[test]
+fn launchds_port_count_is_judged_before_macos_panics() {
+    let budget = Budget::default();
+    // A healthy launchd after the Dec 5 reboot: within budget, and the verdict says the count.
+    let healthy = evaluate("h", &Sample { launchd_ports: Some(5_891), ..calm() }, None, &budget);
+    assert!(healthy.ok, "{:?}", healthy.over);
+    assert_eq!(healthy.launchd_ports, Some(5_891));
+    // 01:00 PT on Dec 5, 2 h 13 min before the panic: over, with the cap in the phrase.
+    let leaking = evaluate("h", &Sample { launchd_ports: Some(86_000), ..calm() }, None, &budget);
+    assert_eq!(leaking.over, [launchd_ports::reason(86_000)]);
+    assert!(leaking.warning.as_deref().is_some_and(|w| w.contains("launchd Mach ports 86000")));
+    // No reading (Linux, or before the first read ends): nothing judged, no key.
+    let unread = evaluate("h", &calm(), None, &budget);
+    assert!(unread.ok);
+    assert!(serde_json::to_value(&unread).unwrap().get("launchd_ports").is_none());
+}
+
+#[test]
+fn launchd_ports_is_just_under_and_at_the_line() {
+    let at = |ports| {
+        evaluate("h", &Sample { launchd_ports: Some(ports), ..calm() }, None, &Budget::default()).ok
+    };
+    assert!(at(launchd_ports::OVER - 1));
+    assert!(!at(launchd_ports::OVER));
+}
+
+#[test]
+fn a_given_sample_carries_launchd_ports() {
+    let sample: Sample =
+        serde_json::from_str(r#"{"logical_cpus": 8, "launchd_ports": 302795}"#).unwrap();
+    assert_eq!(sample.launchd_ports, Some(302_795));
+}
+
+#[test]
+fn the_verdict_says_when_launchd_is_critical_so_the_app_keeps_no_copy_of_the_line() {
+    let json = |ports| {
+        let sample = Sample { launchd_ports: Some(ports), ..calm() };
+        serde_json::to_value(evaluate("h", &sample, None, &Budget::default())).unwrap()
+    };
+    assert_eq!(json(launchd_ports::CRITICAL)["launchd_ports_critical"], true);
+    assert!(json(launchd_ports::CRITICAL - 1).get("launchd_ports_critical").is_none());
+    assert!(json(5_891).get("launchd_ports_critical").is_none());
+}

@@ -2479,6 +2479,7 @@ dependencies = [
 name = "cmux-host-budget"
 version = "0.1.0"
 dependencies = [
+ "cmux-process",
  "dirs",
  "libc",
  "serde",
