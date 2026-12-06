@@ -26441,7 +26441,15 @@ struct CMUXCLI {
     }
 
     private func tmuxWorkspaceItems(client: SocketClient) throws -> [[String: Any]] {
-        let payload = try client.sendV2(method: "workspace.list")
+        // List the caller's own cmux window, like tmux lists the current session.
+        // With no selector the app answers for the frontmost window, which misses
+        // a caller whose workspace sits in another window (#72961). A relay already
+        // scopes this list to its owner workspace and refuses foreign selectors.
+        var params: [String: Any] = [:]
+        if !client.isRelayBacked, let callerWorkspace = tmuxCallerWorkspaceHandle(), isUUID(callerWorkspace) {
+            params["workspace_id"] = callerWorkspace
+        }
+        let payload = try client.sendV2(method: "workspace.list", params: params)
         return payload["workspaces"] as? [[String: Any]] ?? []
     }
 
