@@ -132,9 +132,9 @@
       "kind": "publish",
       "why": "publishes the pinned file blobs to the download mirror"
     },
-    "platform-fleet-inventory.yml": {
+    "prod-reads.yml": {
       "kind": "publish",
-      "why": "posts the fleet's GCE and Freestyle VM lists to cmux-platform-production's inventory route; its push trigger only registers the workflow (#56642), a publication and not a verdict on a change"
+      "why": "production read jobs: the cmux-api and mobile-link log windows, the pairing machine join probe of the live Workers' secrets and logs, and the fleet inventory post to cmux-platform-production; a push of its own file runs the probe and the post, a dispatch the read it names. Publications and probes, no verdict about a change"
     },
     "cloud-vm-image-graduate.yml": {
       "kind": "publish",
@@ -291,10 +291,6 @@
     "mobile-worker-prod-deploy.yml": {
       "kind": "publish",
       "why": "deploys the mobile Worker to production on a request file"
-    },
-    "pair-machine-join-check.yml": {
-      "kind": "publish",
-      "why": "a probe of the live production Workers' secrets and logs with Cloudflare credentials, started by an edit of its own file or a dispatch; no verdict about a change"
     },
     "platform-billing-test-secrets.yml": {
       "kind": "publish",

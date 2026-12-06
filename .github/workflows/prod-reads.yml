@@ -1,0 +1,412 @@
+name: Production reads
+
+# One dispatch for the production read jobs that were a workflow each (ci-v2 row 3: "the highest priority is just
+# finishing up ci"). Pick the read with `read`; each job keeps its own inputs, environment, concurrency group and
+# credentials, and checks its inputs as before. A push of this file runs the two jobs a push of their own file ran.
+#   gh workflow run prod-reads.yml --ref feat-cmux-next -f read=cmux-api-prod-logs -f account=... -f needles=...
+#
+# == cmux-api-prod-logs (was .github/workflows/cmux-api-prod-logs.yml)
+# Why did production refuse that? cmux-api (production) persists its Workers Logs; this reads one UTC window of
+# them (Workers observability telemetry query). The public log and summary contain only row_count and a private
+# HQ comment pointer, never row bodies or a public Actions artifact. Rows are comments on the UTC day's one store
+# issue, filed closed (readable at the pointer, out of HQ's open list; no issue per run). Before querying, the reader verifies that HQ is private. Even the private payload keeps exact account scoping and typed default-deny projection.
+# Prod 2026-11-11: `cmux auth token` refused the app's own team as "not a member", and no agent could read the
+# Worker's log lines without a person's dashboard login.
+# Dispatch only, from feat-cmux-next. Existing credentials only: Cloudflare read and the HQ-only issues-write
+# App token used by cmux-next-quality-report.yml. A mint, privacy-check or upload failure has no public fallback.
+#
+# == cmux-mobile-link-stats (was .github/workflows/cmux-mobile-link-stats.yml)
+# Which path does a phone's link to its Mac take, and how fast is it? Each phone reports its link (transport,
+# path, RTT, lost pings, setup time) on its signaling socket and its hub writes one `link_stat` line to the
+# mobile Worker's persisted Workers Logs (cmux-next-ios/PROTOCOL.md "Link stats"). This reads one UTC window
+# of them and prints RTT p50/p95/p99, loss, setup and path share per (transport, path, continent, hub colo).
+# The lines carry no user, device or address, and the output is aggregates only: per continent, never per
+# country, and a group fewer than 5 links came up in folds into "*" with no row of its own.
+# Dispatch only, from feat-cmux-next. Existing credentials only: the Cloudflare read token.
+#
+# == pair-machine-join-check (was .github/workflows/pair-machine-join-check.yml)
+# Why a code-paired box got no machine credential in production (cmux#36687: cmux-api mints the box's join token on
+# cmux-platform-production over the PLATFORM binding with INTERNAL_TOKEN; any refusal pairs the box without one).
+# 1. Names only: is INTERNAL_TOKEN set on cmux-api (production) and on cmux-platform-production? A Worker secret's
+#    value cannot be read back, so this says present or absent, never a value.
+# 2. Tails cmux-api (production) for tail_minutes and prints only its `pair.machine_join.*` log lines (msg and
+#    status, never a header, body or token): dispatch the pairing probe meanwhile and the line says which it is
+#    (no_platform_token: the secret is missing; refused 401: it differs from the platform's; 403: role; 404:
+#    no join registry).
+# Dispatch from feat-cmux-next. The push trigger (this file only) registers the workflow, since a dispatch needs it on
+# the default branch or already known (as platform-prod-secrets.yml did, #32470), and runs it once with the default
+# tail. Reads only the Cloudflare secrets, in cmux-next-production as platform-prod-secrets.yml does.
+#
+# == platform-fleet-inventory (was .github/workflows/platform-fleet-inventory.yml)
+# Posts the fleet's VM listing to the platform's inventory route: a listing only, never a machine row. The ops
+# tooling dispatches it; the design notes are in the private ops docs. Public logs print only counts and the route's
+# answer status, never a name. A one-time token is placed for the post and deleted in an always() step.
+#
+# The push trigger is how GitHub learns this workflow exists: a workflow only on feat-cmux-next, not on the default
+# branch, is unknown to the Actions API until it has run once.
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/prod-reads.yml]
+  workflow_dispatch:
+    inputs:
+      read:
+        description: "Which production read to run"
+        type: choice
+        required: true
+        options: [cmux-api-prod-logs, cmux-mobile-link-stats, pair-machine-join-check, platform-fleet-inventory]
+      service:
+        description: "Worker to read: cmux-api (production) or cmux-api-staging"
+        type: "choice"
+        options: [cmux-api, cmux-api-staging]
+        default: "cmux-api"
+      account:
+        description: "Exact parsed team/account id. Missing or conflicting identities are never published. (required for cmux-api-prod-logs)"
+        required: false
+      start:
+        description: "UTC window start, e.g. 2026-11-11T13:20:00Z (empty: 30 minutes ago)"
+        required: false
+        default: ""
+      minutes:
+        description: "window length in minutes (1-60); cmux-mobile-link-stats: window length in minutes (1-10080) (empty: each read's default)"
+        required: false
+        default: ""
+      needles:
+        description: "Required comma-separated search terms within the exact account scope; printed hashed (required for cmux-api-prod-logs)"
+        required: false
+        default: ""
+      env:
+        description: "prod or dev"
+        required: false
+        default: "prod"
+      tail_minutes:
+        description: "minutes to tail cmux-api production (1-20)"
+        required: false
+        default: "8"
+
+permissions:
+  contents: read
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  cmux-api-prod-logs:
+    name: cmux-api production logs
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.read == 'cmux-api-prod-logs'
+    concurrency:
+      group: cmux-api-prod-logs-${{ github.run_id }}
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    environment: cmux-next-production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            scripts/cmux-next/cmux-api-prod-logs.py
+            .gitmodules
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Mint the private HQ issue store token
+        id: hq-token
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: cmuxterm-hq
+          permission-issues: write
+      - name: Query the window
+        # Account and needles come from the event file, not env: step env is echoed into the public log.
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          HQ_GH_TOKEN: ${{ steps.hq-token.outputs.token }}
+          FROM: ${{ inputs.start }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          set -euo pipefail
+          from="${FROM:-}"
+          [ -n "$from" ] || from="$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:00Z)"
+          printf '%s\n' "$CLOUDFLARE_API_TOKEN" | python3 -I scripts/cmux-next/cmux-api-prod-logs.py \
+            --from "$from" --minutes "${MINUTES:-30}" --needles-from-event "$GITHUB_EVENT_PATH" | tee "$RUNNER_TEMP/log-pointer.json"
+          cat "$RUNNER_TEMP/log-pointer.json" >> "$GITHUB_STEP_SUMMARY"
+
+  cmux-mobile-link-stats:
+    name: cmux mobile link stats
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.read == 'cmux-mobile-link-stats'
+    concurrency:
+      group: cmux-mobile-link-stats-${{ github.run_id }}
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    environment: cmux-next-production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            scripts/cmux-next/link-stats.py
+            .gitmodules
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Query the window
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ENV_NAME: ${{ inputs.env }}
+          FROM: ${{ inputs.start }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          set -euo pipefail
+          case "${ENV_NAME:-prod}" in prod|dev) ;; *) echo "env must be prod or dev" >&2; exit 2 ;; esac
+          case "${MINUTES:-1440}" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 2 ;; esac
+          args=(--env "${ENV_NAME:-prod}" --minutes "${MINUTES:-1440}")
+          if [ -n "${FROM:-}" ]; then
+            [[ "$FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "start must be YYYY-MM-DDTHH:MM:SSZ" >&2; exit 2; }
+            args+=(--from "$FROM")
+          fi
+          printf '%s\n' "$CLOUDFLARE_API_TOKEN" | python3 -I scripts/cmux-next/link-stats.py "${args[@]}" | tee "$RUNNER_TEMP/link-stats.md"
+          { echo '```json'; head -1 "$RUNNER_TEMP/link-stats.md"; echo '```'; tail -n +2 "$RUNNER_TEMP/link-stats.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+  pair-machine-join-check:
+    name: Pairing machine join check
+    if: (github.ref == 'refs/heads/feat-cmux-next') && (github.event_name == 'push' || inputs.read == 'pair-machine-join-check')
+    concurrency:
+      group: pair-machine-join-check
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    environment: cmux-next-production
+    timeout-minutes: 25
+    steps:
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .build/node-pin/.node-version
+      - name: INTERNAL_TOKEN on both Workers (names only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          WR="npx -y wrangler@4.156.0"
+          for w in cmux-api cmux-platform-production; do
+            out="$($WR secret list --name "$w" --format json)" || { echo "::error::wrangler secret list failed for $w"; exit 1; }
+            has="$(printf '%s' "$out" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const l=JSON.parse(d);console.log(Array.isArray(l)&&l.some(s=>s.name==="INTERNAL_TOKEN")?"present":"ABSENT")})')"
+            echo "$w INTERNAL_TOKEN: $has"
+            echo "- \`$w\` INTERNAL_TOKEN: $has" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Tail cmux-api production for pair.machine_join lines
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+          MINUTES: ${{ inputs.tail_minutes }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          minutes="${MINUTES:-8}"
+          case "$minutes" in ''|*[!0-9]*) minutes=8 ;; esac
+          [ "$minutes" -ge 1 ] || minutes=1
+          [ "$minutes" -le 20 ] || minutes=20
+          echo "tailing cmux-api production for ${minutes}m"
+          # Only a log line whose JSON msg starts with pair.machine_join is printed, and only its msg and status.
+          status=0
+          timeout "${minutes}m" npx -y wrangler@4.156.0 tail cmux-api --format json 2> "$RUNNER_TEMP/tail.err" | node -e '
+            const rl = require("readline").createInterface({ input: process.stdin })
+            let buf = ""
+            const take = (ev) => {
+              for (const l of ev.logs ?? []) for (const m of l.message ?? []) {
+                let j; try { j = typeof m === "string" ? JSON.parse(m) : m } catch { continue }
+                if (j && typeof j.msg === "string" && j.msg.startsWith("pair.machine_join")) {
+                  const line = `${new Date(ev.eventTimestamp ?? Date.now()).toISOString()} ${j.msg}${typeof j.status === "number" ? ` status ${j.status}` : ""}`
+                  console.log(line)
+                  require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${line}\n`)
+                }
+              }
+            }
+            rl.on("line", (s) => { buf += s; try { const ev = JSON.parse(buf); buf = ""; take(ev) } catch {} })
+          ' || status=$?
+          echo "tail ended"
+          [ "$status" = 0 ] || [ "$status" = 124 ] || exit "$status"
+
+  platform-fleet-inventory:
+    name: Platform fleet inventory
+    if: (github.ref == 'refs/heads/feat-cmux-next') && (github.event_name == 'push' || inputs.read == 'platform-fleet-inventory')
+    concurrency:
+      group: platform-fleet-inventory
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    environment: cmux-next-production
+    timeout-minutes: 30
+    steps:
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .build/node-pin/.node-version
+      - name: Mint the cmuxterm-hq read token
+        id: hq-token
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: cmuxterm-hq
+          permission-contents: read
+      - name: Read NOW's provider lists
+        id: lists
+        env:
+          HQ_TOKEN: ${{ steps.hq-token.outputs.token }}
+        run: |
+          set +x
+          set -euo pipefail
+          now="$RUNNER_TEMP/now.json"
+          curl -sSf --max-time 120 -o "$now" -H 'accept: application/vnd.github.raw' \
+            -H @<(printf 'authorization: Bearer %s\n' "$HQ_TOKEN") \
+            "https://api.github.com/repos/manaflow-ai/cmuxterm-hq/contents/now.json?ref=reconciler-state/now"
+          python3 - "$now" "$RUNNER_TEMP" <<'PY'
+          import json, os, sys
+          now, out = sys.argv[1:]
+          table = json.load(open(now)).get("machines_table") or {}
+          inv = table.get("inventory") or {}
+          # The platform refuses a list under half of what it holds (fleet_inventory.shrink) unless sent with
+          # shrink: true. NOW says a drop is proven when every held name the list leaves out is in the provider's own
+          # removal ledger (cmuxterm-hq now_machines_table.inventory_shrink); only then is shrink sent, so a cut list
+          # is still refused. 2026-12-04 05:35Z on: every run red at 99-103 GCE listed against 215 held after the CI
+          # pools drained, all 117 missing names in the ledger.
+          shrink = table.get("inventory_shrink") or {}
+          wrote = 0
+          for provider in ("gce", "freestyle"):
+              machines = inv.get(provider) or []
+              if not machines:
+                  print(f"{provider}: NOW lists none (its snapshot unusable?): the platform keeps its last list")
+                  continue
+              # The census team: cmux-platform's MACHINE_TABLE_CENSUS_TEAM default (the production team).
+              body = {"team": "team_a104498f37e7f4a3327d", "provider": provider, "complete": True, "machines": machines}
+              proof = shrink.get(provider) or {}
+              if proof.get("confirmed") is True:
+                  body["shrink"] = True
+              json.dump(body, open(os.path.join(out, f"inventory-{provider}.json"), "w"))
+              print(f"{provider}: {len(machines)} listed" + (
+                  f"; {proof.get('missing')} of {proof.get('held')} held are gone by the provider's removal ledger: "
+                  "sent with shrink: true" if body.get("shrink") else ""))
+              wrote += 1
+          # No list at all is NOW's gap, not this route's: the platform keeps its last lists and the run skips the
+          # token and the write. A warning, not a red (runs 46600140545, 46611589230 were red only for this).
+          if not wrote:
+              print("::warning::NOW lists no provider (its inventory snapshot is unusable): nothing written this run")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"wrote={wrote}\n")
+          PY
+      - name: Place the one-time token
+        if: steps.lists.outputs.wrote != '0'
+        timeout-minutes: 12
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+        run: |
+          set +x
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          token=$(openssl rand -hex 32)
+          echo "::add-mask::$token"
+          # The value stays in the runner's temp directory (removed with the job), never in an output.
+          printf '%s' "$token" > "$RUNNER_TEMP/fleet-token"
+          # While a cmux-platform deploy is in flight (a version uploaded, not yet deployed), Cloudflare refuses secret
+          # edits with "the latest version of your Worker isn't currently deployed" (run 46286442520). That clears once
+          # the deploy lands, so only that answer is retried, for up to ~10 min (~4 min was too short: runs
+          # 46571919711, 46622417979 gave up while the next hourly run went through); any other failure fails at once.
+          for try in $(seq 20); do
+            if printf '%s' "$token" | npx -y wrangler@4.156.0 secret put FLEET_INVENTORY_TOKEN --name cmux-platform-production >"$RUNNER_TEMP/wrangler-put.log" 2>&1; then
+              exit 0
+            fi
+            grep -q "isn't currently deployed" "$RUNNER_TEMP/wrangler-put.log" || { grep -v -F "$token" "$RUNNER_TEMP/wrangler-put.log" | tail -n 20; exit 1; }
+            echo "secret put try $try: a cmux-platform deploy is in flight; retrying in 30 s"
+            sleep 30
+          done
+          echo "::error::the cmux-platform-production deploy did not land within ~10 min; secret put refused"
+          exit 1
+      - name: Write the fleet inventory
+        if: steps.lists.outputs.wrote != '0'
+        timeout-minutes: 3
+        run: |
+          set +x
+          set -euo pipefail
+          token=$(cat "$RUNNER_TEMP/fleet-token")
+          echo "::add-mask::$token"
+          failed=0
+          for provider in gce freestyle; do
+            body="$RUNNER_TEMP/inventory-$provider.json"
+            [ -f "$body" ] || continue
+            # A fresh secret takes a few seconds to reach every edge: 401 or no answer is retried.
+            for _ in 1 2 3 4 5 6 7 8; do
+              code=$(curl -sS -o "$RUNNER_TEMP/inventory-answer.json" -w '%{http_code}' -X POST \
+                -H 'content-type: application/json' -H @<(printf 'authorization: Bearer %s\n' "$token") \
+                --data @"$body" "https://cmux-platform-production.debussy.workers.dev/v1/internal/fleet-inventory") || code=000
+              [ "$code" != 401 ] && [ "$code" != 000 ] && break
+              sleep 10
+            done
+            # The answer carries counts and an error code only (worker.ts), no machine name.
+            echo "$provider: HTTP $code $(head -c 400 "$RUNNER_TEMP/inventory-answer.json")"
+            # NOW's list is complete and moving machines off a provider shrinks it for good: the platform's
+            # shrink guard refuses a list under half of what it holds, so resend that list once with shrink on.
+            if [ "$code" = 409 ] && grep -q fleet_inventory.shrink "$RUNNER_TEMP/inventory-answer.json"; then
+              python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); b["shrink"]=True; json.dump(b,open(sys.argv[1],"w"))' "$body"
+              code=$(curl -sS -o "$RUNNER_TEMP/inventory-answer.json" -w '%{http_code}' -X POST \
+                -H 'content-type: application/json' -H @<(printf 'authorization: Bearer %s\n' "$token") \
+                --data @"$body" "https://cmux-platform-production.debussy.workers.dev/v1/internal/fleet-inventory") || code=000
+              echo "$provider (shrink accepted): HTTP $code $(head -c 400 "$RUNNER_TEMP/inventory-answer.json")"
+            fi
+            [ "$code" = 200 ] || failed=1
+          done
+          exit "$failed"
+      - name: Delete the one-time token
+        # Runs on failure and cancel too; the token file exists from just before the secret put.
+        if: always()
+        timeout-minutes: 12
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+        run: |
+          [ -f "$RUNNER_TEMP/fleet-token" ] || exit 0
+          rm -f "$RUNNER_TEMP/fleet-token"
+          cd "$RUNNER_TEMP"
+          # Same in-flight deploy retry as the put. A secret that is not there (the put itself was refused) is
+          # already the state this step wants, not a failure.
+          for try in $(seq 20); do
+            if npx -y wrangler@4.156.0 secret delete FLEET_INVENTORY_TOKEN --name cmux-platform-production </dev/null >"$RUNNER_TEMP/wrangler-del.log" 2>&1; then
+              exit 0
+            fi
+            if grep -qiE "not found|does not exist|10056" "$RUNNER_TEMP/wrangler-del.log"; then
+              echo "FLEET_INVENTORY_TOKEN was not on cmux-platform-production: nothing to delete"
+              exit 0
+            fi
+            grep -q "isn't currently deployed" "$RUNNER_TEMP/wrangler-del.log" || break
+            echo "secret delete try $try: a cmux-platform deploy is in flight; retrying in 30 s"
+            sleep 30
+          done
+          tail -n 20 "$RUNNER_TEMP/wrangler-del.log"
+          echo "::error::FLEET_INVENTORY_TOKEN was not deleted from cmux-platform-production; delete it by hand or rerun this workflow"
+          exit 1
