@@ -51,10 +51,20 @@ poll_head() {
   fi
 }
 moved() { [[ "$1" =~ ^[0-9a-f]{40}$ && "$1" != "$TIP_SHA" ]]; }
+# The run of the commit nightly-next moved to, so a yielded run names what built instead of reading as a plain success.
+newer_run_url() {
+  gh_bounded run list --repo "$REPOSITORY" --workflow nightly.yml --branch nightly-next --limit 20 --json headSha,url \
+    --jq ".[] | select(.headSha == \"$1\") | .url" 2>/dev/null | head -n 1 || true
+}
 leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
-  echo "::notice title=Superseded::nightly-next moved from $TIP_SHA to $1; the newer push's run builds it"
+  yielded_to="$(newer_run_url "$1")"
+  {
+    echo "### Yielded, built nothing"
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the newer push's run}); nothing from this run is published."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the newer push's run}"
   exit 0
 }
 current="$(next_head)"

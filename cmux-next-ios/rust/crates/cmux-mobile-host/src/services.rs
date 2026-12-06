@@ -1233,7 +1233,10 @@ pub(crate) async fn connect_acpmux_as(
     let (socket, _) = cmux_egress::ws::connect_async_with_config(
         request,
         Some(limits),
-        false,
+        // Nagle off: requests are small frames, and one written before the
+        // frame ahead of it was acknowledged (a key after a key, a cancel
+        // after a prompt) would be held until that ACK came.
+        true,
         "cmux_mobile_host::services::acpmux",
     )
     .await
