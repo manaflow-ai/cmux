@@ -673,6 +673,10 @@ public final class ChiefSession {
             source.liveFeed.observe { [weak self] live in
                 Task { @MainActor [weak self] in
                     guard let self, self.store === store, self.live != live else { return }
+                    #if DEBUG
+                    let benchStart = ConversationBenchSections.begin()
+                    defer { ConversationBenchSections.end("chief live frame", since: benchStart) }
+                    #endif
                     self.acceptLive(live)
                 }
             }

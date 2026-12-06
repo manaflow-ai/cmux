@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Summarize Chief conversation bench runs (cmux-next-ios/verify/chief-bench.md).
 
-    chief-bench.py [--check] [--json OUT] [--markdown OUT] LABEL=PATH [LABEL=PATH ...]
+    chief-bench.py [--check] [--sections] [--json OUT] [--markdown OUT] LABEL=PATH [LABEL=PATH ...]
 
 PATH is a file or a folder holding what `ChiefBenchUITests` left: a console log with
 `CMUX_CHIEF_BENCH_JSON {...}` lines, or exported `chief-bench-<scenario>` attachments. Give the
 same LABEL more than once (or a folder of several runs) to pool runs: timings are medians across
 runs, shifts and counts the worst seen. With two labels the table shows both, first to second
 (before, after). `--check` holds the last label to the targets below and exits 1 on a miss.
+`--sections` prints where each phase's main-thread time went (the recorder's sections).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "liveCoverMax", "liveCoverFrames",
+    "liveCoverMax", "liveCoverFrames", "behindAtEnd", "offscreenShiftMax",
 }
 
 
@@ -87,6 +88,14 @@ def pool(results: list[dict]) -> dict:
             for name, value in phase.items():
                 if isinstance(value, bool) or name in {"name"}:
                     continue
+                # Only a phase that opens the conversation has an open time (results before
+                # schema 2 carried the last open's into every later phase).
+                if name == "openMs" and not phase["name"].startswith("open"):
+                    continue
+                if name == "sectionsMs" and isinstance(value, dict):
+                    for section, ms in value.items():
+                        samples[key].setdefault("section:" + section, []).append(float(ms))
+                    continue
                 if name == "pageLandMs":
                     if value:
                         samples[key].setdefault("pageLandP50Ms", []).append(statistics.median(value))
@@ -123,6 +132,8 @@ def check(pooled: dict) -> list[str]:
             misses.append(f"{where}: kept-history cache held {int(m['keptMax'])} messages in memory (cap {kept_cap})")
         if m.get("cpuLate60MsPerSecond", 0) > LATE_BAR:
             misses.append(f"{where}: main thread late {m['cpuLate60MsPerSecond']:.1f} ms/s at 60 Hz (target {LATE_BAR})")
+        if m.get("behindAtEnd", 0) > 0 and phase in STILL:
+            misses.append(f"{where}: the transcript was {int(m['behindAtEnd'])} messages behind at rest")
         if "openMs" in m and m["openMs"] > OPEN_BAR_MS:
             misses.append(f"{where}: open took {m['openMs']:.0f} ms (target {OPEN_BAR_MS:.0f})")
     return misses
@@ -137,10 +148,12 @@ COLUMNS = [
     ("cpuMaxMs", "main max ms", 1),
     ("updateMaxMs", "update max ms", 1),
     ("stillShiftMax", "still shift pt", 2),
+    ("offscreenShiftMax", "before on screen pt", 2),
     ("readerShiftMax", "reader shift pt", 2),
     ("rigidShiftMax", "rigid pt", 2),
     ("flightJumpMax", "flight jump pt", 2),
     ("followJumps", "follow jumps", 0),
+    ("behindAtEnd", "behind at end", 0),
     ("edgeFrames", "edge frames", 0),
     ("liveCoverMax", "reply covers row pt", 1),
     ("liveCoverFrames", "frames", 0),
@@ -174,10 +187,27 @@ def markdown(labels: list[str], pooled: dict[str, dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def sections(labels: list[str], pooled: dict[str, dict], top: int = 8) -> str:
+    """Per phase, the sections that took the most main-thread time (ms over the phase)."""
+    lines = []
+    for label in labels:
+        lines.append(f"## {label}: main-thread time by section (ms in the phase; sections nest)")
+        for key in pooled[label]["order"]:
+            m = pooled[label]["phases"][key]
+            found = sorted(((v, k[len("section:"):]) for k, v in m.items() if k.startswith("section:")), reverse=True)
+            if not found:
+                continue
+            seconds = m.get("seconds", 0)
+            lines.append(f"- {key[0]} / {key[1]} ({seconds:.1f} s, {int(m.get('updates', 0))} updates): "
+                         + "; ".join(f"{name} {ms:.0f}" for ms, name in found[:top]))
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("inputs", nargs="+", metavar="LABEL=PATH")
     parser.add_argument("--check", action="store_true", help="hold the last label to the targets")
+    parser.add_argument("--sections", action="store_true", help="print where each phase's main-thread time went")
     parser.add_argument("--json", help="write the pooled numbers here")
     parser.add_argument("--markdown", help="write the table here")
     args = parser.parse_args()
@@ -200,6 +230,8 @@ def main() -> int:
     table = markdown(labels, pooled)
     print(" → ".join(labels))
     print(table)
+    if args.sections:
+        print(sections(labels, pooled))
     if args.markdown:
         Path(args.markdown).write_text(table)
     if args.json:

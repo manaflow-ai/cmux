@@ -62,6 +62,9 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// its place shows here), away from the edges and from dropped frames.
     public var flightJumpMax = 0.0
     public var flightJumpFrames = 0
+    /// The largest movement in one frame while the screen was still outside the window (the
+    /// first frames of a push): counted apart from `stillShiftMax`, which is what a reader sees.
+    public var offscreenShiftMax = 0.0
     /// Frames that showed the loading row: the reader reached the end of what is loaded.
     public var edgeFrames = 0
     /// The streaming reply overlay against the newest row on screen: frames the overlay showed,
@@ -89,8 +92,16 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var oldestSeqEnd: Int?
     public var newestSeqEnd: Int?
 
-    /// From the push to the first frame with rows in place (open phases).
+    /// From the push to the first frame with rows in place (phases that open the conversation).
     public var openMs: Double?
+    /// Messages the bench Chief had sent that the store did not hold yet when the phase ended:
+    /// how far behind the transcript was.
+    public var behindAtEnd = 0
+    /// Where the main thread's time went (`ConversationBenchSections`): milliseconds and calls
+    /// per section. Sections nest (a store event holds its observers, the transcript observer
+    /// its rebuild, build, diff, apply and batch).
+    public var sectionsMs: [String: Double] = [:]
+    public var sectionCalls: [String: Int] = [:]
 }
 
 /// Records phases for ``ChiefBenchRunner``: one display-link listener while a phase is open.
@@ -106,6 +117,8 @@ final class ChiefBenchRecorder {
     /// Each frame as a JSON line, when the phase asked for a trace.
     private(set) var trace: [String] = []
     var kept: () -> Int = { 0 }
+    private var sectionSeconds: [String: Double] = [:]
+    private var sectionCalls: [String: Int] = [:]
 
     private struct Open {
         var phase: ChiefBenchPhase
@@ -118,6 +131,7 @@ final class ChiefBenchRecorder {
         var expected = 1.0 / 60
         var previous: [String: CGFloat] = [:]
         var previousOffset: CGFloat = 0
+        var previousVisible: CGFloat = 1
         var updateMs: [Double] = []
         var updatedThisFrame = false
         /// The last two frames' common movement while coasting (nil: not a clean coasting frame).
@@ -136,6 +150,12 @@ final class ChiefBenchRecorder {
         phase.memoryPeakMB = phase.memoryStartMB
         open = Open(phase: phase, traced: traced)
         trace = []
+        sectionSeconds = [:]
+        sectionCalls = [:]
+        ConversationBenchSections.record = { [weak self] name, seconds in
+            self?.sectionSeconds[name, default: 0] += seconds
+            self?.sectionCalls[name, default: 0] += 1
+        }
         token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) }
     }
 
@@ -146,7 +166,10 @@ final class ChiefBenchRecorder {
         self.open = nil
         observed?.benchOnUpdate = nil
         observed = nil
+        ConversationBenchSections.record = nil
         var phase = open.phase
+        phase.sectionsMs = sectionSeconds.mapValues { Self.round($0 * 1000) }
+        phase.sectionCalls = sectionCalls
         phase.seconds = Self.round(CACurrentMediaTime() - open.started, 3)
         let stats = FrameIntervalStats(label: phase.name, intervals: open.intervals, expected: open.expected)
         phase.frames = stats.frames
@@ -253,7 +276,7 @@ final class ChiefBenchRecorder {
         observe(controller)
         let frame = controller.benchFrame()
         if open.frameIndex % 15 == 0 { sample(frame, controller, into: &open.phase) }
-        if !open.openSeen, frame.hasPositioned, !frame.rows.isEmpty, let requested = openRequestedAt {
+        if !open.openSeen, frame.hasPositioned, !frame.rows.isEmpty, let requested = openRequestedAt, requested >= open.started {
             open.openSeen = true
             open.phase.openMs = Self.round((tick.timestamp - requested) * 1000)
         }
@@ -292,7 +315,10 @@ final class ChiefBenchRecorder {
         if !deltas.isEmpty {
             let largest = Double(max(abs(low), abs(high)))
             let reading = !frame.isPinnedToBottom && !touched && !scripted
-            if open.phase.still || reading {
+            if (open.phase.still || reading), min(frame.visibleFraction, open.previousVisible) < 0.05 {
+                // The screen is still outside the window (a push's first frames).
+                open.phase.offscreenShiftMax = max(open.phase.offscreenShiftMax, Self.round(largest))
+            } else if open.phase.still || reading {
                 open.phase.stillShiftMax = max(open.phase.stillShiftMax, largest)
                 open.phase.stillShiftSum += largest
                 if largest > 0.5 { open.phase.stillShiftFrames += 1 }
@@ -318,6 +344,7 @@ final class ChiefBenchRecorder {
         open.coast = [open.coast[1], step]
         open.previous = tops
         open.previousOffset = frame.offsetY
+        open.previousVisible = frame.visibleFraction
 
         if open.traced {
             let first = frame.rows.first, last = frame.rows.last
@@ -329,7 +356,7 @@ final class ChiefBenchRecorder {
                 + "\"decel\":\(frame.isDecelerating),\"upd\":\(open.updatedThisFrame),\"n\":\(frame.rows.count),\"msgs\":\(frame.messageCount),"
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
                 + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
-                + "\"liveTop\":\(live.map { f($0.minY) } ?? "null"),\"liveBottom\":\(live.map { f($0.maxY) } ?? "null"),"
+                + "\"vis\":\(f(frame.visibleFraction)),\"liveTop\":\(live.map { f($0.minY) } ?? "null"),\"liveBottom\":\(live.map { f($0.maxY) } ?? "null"),"
                 + "\"common\":\(common.map { f($0) } ?? "null")}")
         }
         open.updatedThisFrame = false

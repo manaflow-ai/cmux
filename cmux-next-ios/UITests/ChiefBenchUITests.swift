@@ -367,6 +367,9 @@ class ChiefBenchCase: XCTestCase {
                 XCTAssertLessThanOrEqual(number("readerShiftMax"), shiftBar, "\(name): an update moved a row \(number("readerShiftMax")) pt for a reader not at the bottom")
                 XCTAssertLessThanOrEqual(number("rigidShiftMax"), shiftBar, "\(name): rows moved \(number("rigidShiftMax")) pt against each other")
             }
+            if still.contains(name) {
+                XCTAssertEqual(number("behindAtEnd"), 0, "\(name): at rest the transcript was \(Int(number("behindAtEnd"))) messages behind what Chief had sent")
+            }
             if following.contains(name) {
                 // The rows settle for a few frames as the reply lands; resting under the
                 // streaming reply (every frame of it, before the transcript kept room) fails.
@@ -487,7 +490,8 @@ class ChiefBenchCase: XCTestCase {
         let (from, to): (CGFloat, CGFloat) = towardOlder ? (0.3, 0.72) : (0.72, 0.3)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
-        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        // A hard flick (points a second): the coast covers screens, as a thumb's does.
+        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: 4500), thenHoldForDuration: 0)
     }
 
     @MainActor

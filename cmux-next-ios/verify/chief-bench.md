@@ -72,6 +72,8 @@ Per phase:
     following the bottom. Read from the layout before and after the update, so it is exact.
   - `stillShiftMax`, `stillShiftSum`: movement between two frames while nothing may move (the reader is
     in history with no finger down and no scroll in flight, or the phase is an open or a rest).
+    `offscreenShiftMax` is the same while less than 5% of the screen is inside the window (the first
+    frames of a push), which no reader sees.
   - `rigidShiftMax`: rows moving against each other in one frame.
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).
@@ -84,6 +86,11 @@ Per phase:
   held (`messagesMax`), rows, measured layouts, and messages the kept-history cache holds in memory
   (`keptMax`).
 - **Open**: from the push to the first frame with rows in place (`openMs`).
+- **Behind**: `behindAtEnd`, the messages the bench Chief had sent that the store did not hold yet when
+  the phase ended. A transcript that keeps up ends every rest at 0.
+- **Where the time went**: `sectionsMs` and `sectionCalls`, the main thread's time per section (a store
+  event, each store observer by the line that added it, the transcript's rebuild, build, diff, apply and
+  batch, the kept-history save, a live frame). `chief-bench.py --sections` prints them.
 
 A phase can also write every frame as a JSON line (`trace`): the attachment
 `chief-bench-trace-<scenario>-<phase>`.

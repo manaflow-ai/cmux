@@ -96,9 +96,14 @@ public final class ConversationStore {
     /// Additional listeners (a sidebar preview, a window title) beside `onChange`.
     /// Returns a token for ``removeObserver(_:)``.
     @discardableResult
-    public func addObserver(_ observer: @escaping @MainActor (ConversationStoreChange) -> Void) -> Int {
+    public func addObserver(file: StaticString = #fileID, line: UInt = #line,
+                            _ observer: @escaping @MainActor (ConversationStoreChange) -> Void) -> Int {
         nextObserverID += 1
         observers.append((nextObserverID, observer))
+        #if DEBUG
+        // Where each listener was added, for the bench's breakdown of a change's cost.
+        observerSites[nextObserverID] = "observer \("\(file)".split(separator: "/").last ?? ""):\(line)"
+        #endif
         return nextObserverID
     }
 
@@ -132,9 +137,22 @@ public final class ConversationStore {
     }
 
     func notify(_ change: ConversationStoreChange) {
+        #if DEBUG
+        if ConversationBenchSections.record != nil {
+            ConversationBenchSections.measure("observer transcript") { primaryObserver?(change) }
+            for observer in observers {
+                ConversationBenchSections.measure(observerSites[observer.id] ?? "observer") { observer.observe(change) }
+            }
+            return
+        }
+        #endif
         primaryObserver?(change)
         for observer in observers { observer.observe(change) }
     }
+
+    #if DEBUG
+    private var observerSites: [Int: String] = [:]
+    #endif
 
     // MARK: Transcript journal
 
@@ -255,6 +273,10 @@ public final class ConversationStore {
     /// Keeps the newest messages now (also called when the app leaves the foreground).
     public func saveTranscript() {
         guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest else { return }
+        #if DEBUG
+        let benchStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("store saveTranscript", since: benchStart) }
+        #endif
         // Only the messages a change since the last save may have touched are compared.
         let unchanged = transcriptSavedRevision.map { unchangedMessagePrefix(since: $0) } ?? 0
         transcriptSavedRevision = transcriptRevision
@@ -375,6 +397,10 @@ public final class ConversationStore {
                     // Stopped while the message was readied.
                     if Task.isCancelled { return }
                 }
+                #if DEBUG
+                let benchStart = ConversationBenchSections.begin()
+                defer { ConversationBenchSections.end("store event", since: benchStart) }
+                #endif
                 self.apply(event)
             }
         }

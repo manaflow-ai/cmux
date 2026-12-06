@@ -76,7 +76,8 @@ public final class ChiefBenchRunner {
             recorder.begin(command["name"] as? String ?? "phase", still: flag("still"), traced: flag("trace"))
         case "end":
             await drain()
-            guard let phase = recorder.end() else { return }
+            guard var phase = recorder.end() else { return }
+            if let head = await backend?.head(), let newest = phase.newestSeqEnd { phase.behindAtEnd = max(0, head - newest) }
             phases.append(phase)
             if let channel, !recorder.trace.isEmpty {
                 try? recorder.trace.joined(separator: "\n").write(toFile: "\(channel).\(phase.name).trace.jsonl", atomically: true, encoding: .utf8)
@@ -148,22 +149,24 @@ public final class ChiefBenchRunner {
     }
 
     /// Reads `pages` pages into history as fast as they land: to the loaded window's edge, wait
-    /// for the page, again. `newer`: back toward the newest message the same way.
+    /// until the transcript shows the page, again. `newer`: back toward the newest message the
+    /// same way. Ends early at the conversation's first or newest message.
     private func deep(pages: Int, newer: Bool) async {
         for _ in 0..<pages {
             guard let controller else { return }
             let before = controller.benchFrame()
-            recorder.scriptedScrollUntil = CACurrentMediaTime() + 0.05
-            controller.benchScroll(byScreens: newer ? 1_000_000 : -1_000_000, animated: false)
-            // The page lands when the window's edge moves; an edge that stays is the end.
+            if newer ? controller.benchIsAtNewest && before.gapToBottom < 1 : before.rowsOldestSeq == 1 { return }
+            // The page is in the store before its measured rows are applied, and a scroll made
+            // while they are measured asks for nothing: scroll to the edge until the rows move.
             let deadline = CACurrentMediaTime() + 3
             var moved = false
             while !moved, CACurrentMediaTime() < deadline {
+                recorder.scriptedScrollUntil = CACurrentMediaTime() + 0.05
+                controller.benchScroll(byScreens: newer ? 1_000_000 : -1_000_000, animated: false)
                 try? await Task.sleep(for: .milliseconds(16))
                 let now = controller.benchFrame()
-                moved = !now.olderLoading && (newer ? now.newestSeq != before.newestSeq : now.oldestSeq != before.oldestSeq)
-                // A trim that follows a landing moves the other edge a turn later.
-                if moved { try? await Task.sleep(for: .milliseconds(16)) }
+                moved = newer ? now.rowsNewestSeq != before.rowsNewestSeq : now.rowsOldestSeq != before.rowsOldestSeq
+                if newer, controller.benchIsAtNewest, now.gapToBottom < 1 { break }
             }
             if !moved { return }
         }
@@ -189,7 +192,7 @@ public final class ChiefBenchRunner {
     }
 
     private struct Result: Encodable {
-        var schema = 1
+        var schema = 2
         var config: [String: Int]
         var device: [String: String]
         var limits: [String: Int]
