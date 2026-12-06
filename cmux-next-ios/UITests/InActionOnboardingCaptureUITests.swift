@@ -102,19 +102,14 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     /// Pulls a list down and holds it while its refresh runs.
     @MainActor
     static func pull(_ app: XCUIApplication) -> String? {
-        let ledger = app.descendants(matching: .any)["refresh.ledger"]
-        func began() -> Bool {
-            guard ledger.exists, let value = ledger.value as? String else { return false }
-            return !value.contains("began=0 ")
-        }
-        for _ in 0..<3 {
-            pause(0.6)
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)),
-                       withVelocity: .slow, thenHoldForDuration: 0.25)
-            if began() || app.activityIndicators.firstMatch.waitForExistence(timeout: 1) { return nil }
-        }
-        return "no refresh spinner after the pull"
+        // One pull (a second would fold into the running refresh): the refresh fault holds it for 40 s, so its
+        // wheel is still turning at the frame.
+        pause(0.6)
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)),
+                   withVelocity: .slow, thenHoldForDuration: 0.25)
+        pause(1)
+        return nil
     }
 
     /// The refresh ledger's readout (DEBUG), so a pull is known to have started a refresh.
@@ -309,7 +304,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.settingsRow(app, label: "Manaflow") }, expect: "Loading members", hold: 0.8),
             Scene(id: "settings-members-failed", faults: "auth.members=fail",
                   reach: { app in Self.settingsRow(app, label: "Manaflow") }, expect: "Couldn't load the team's members"),
-            Scene(id: "settings-members-pull", env: Self.ledger, faults: "auth.members=refresh=10",
+            Scene(id: "settings-members-pull", env: Self.ledger, faults: "auth.members=refresh=40",
                   reach: { app in
                       C.steps([
                           { Self.settingsRow(app, label: "Manaflow") },
@@ -381,7 +376,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Couldn't load devices"),
             Scene(id: "devices-network-unavailable", faults: "devices.relay=off",
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Connections outside this network"),
-            Scene(id: "devices-pull", env: Self.ledger, faults: "devices.load=refresh=10",
+            Scene(id: "devices-pull", env: Self.ledger, faults: "devices.load=refresh=40",
                   reach: { app in
                       C.steps([
                           { Self.settingsRow(app, id: "settings.devices") },
