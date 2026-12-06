@@ -37,12 +37,14 @@ import {
 } from "./rowNavigation";
 import { estimateRowHeight } from "./rowSpacing";
 import {
-  buildTimelineViewportAttrs,
-  deriveTimelineChrome,
   TimelineJumpControls,
   TimelineProviders,
   TimelineShellTopChrome,
   TimelineViewportChrome,
+} from "./timelineChrome";
+import {
+  buildTimelineViewportAttrs,
+  deriveTimelineChrome,
   useStableRowHandlers,
   useTurnHoverReveal,
 } from "./timelineHelpers";
