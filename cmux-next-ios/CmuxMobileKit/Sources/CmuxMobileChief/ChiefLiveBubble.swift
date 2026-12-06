@@ -90,6 +90,14 @@ struct ChiefLiveReplyText: View {
                 .font(.body)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
+                // New words replace the old at once, also while the bubble animates (a step
+                // starting or ending, the details opening). Text that changes inside an
+                // animation is otherwise cross-faded from its old glyphs to its new ones: both
+                // drawn and blended on the main thread for every frame of the fade, and the
+                // text changes again each frame while a reply streams. In the Chief bench's
+                // samples of a reader flinging through history under streaming replies that
+                // was half of the main thread's busy time (1.5 s of 3.0 s).
+                .contentTransition(.identity)
             // Measure SwiftUI's actual eight-line height in this environment.
             // Scaling UIKit's lineHeight can cut through the first visible row.
             Text("Ag\nAg\nAg\nAg\nAg\nAg\nAg\nAg")
@@ -309,6 +317,10 @@ final class ChiefLiveHitArea {
 /// all others fall through to the transcript under it.
 final class ChiefLivePassthroughView: UIView {
     let hitArea: ChiefLiveHitArea
+    /// Told the overlay's height whenever it changes (0 while nothing runs): the screen keeps
+    /// that much of the transcript's end clear, so the overlay never covers a message.
+    var onHeight: ((CGFloat) -> Void)?
+    private var reportedHeight: CGFloat = 0
 
     init(hitArea: ChiefLiveHitArea) {
         self.hitArea = hitArea
@@ -318,6 +330,13 @@ final class ChiefLivePassthroughView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.height - reportedHeight) > 0.01 else { return }
+        reportedHeight = bounds.height
+        onHeight?(bounds.height)
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard !hitArea.rect.isNull else { return false }

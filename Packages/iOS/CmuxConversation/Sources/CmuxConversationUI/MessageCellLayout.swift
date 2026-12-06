@@ -100,6 +100,9 @@ final class MessageLayoutCache {
     private var cache: [String: (Key, MessageCellLayout)] = [:]
     private var attributed: [String: (ConversationBubbleInputs, NSAttributedString)] = [:]
 
+    /// How many rows hold a measured layout or a built text (memory the transcript keeps per row).
+    var entryCount: Int { cache.count + attributed.count }
+
     func layout(for model: MessageRowModel, width: CGFloat, margins: ConversationSideInsets) -> MessageCellLayout {
         let key = Key(model: model, width: width, margins: margins)
         if let (cachedKey, layout) = cache[model.rowID], cachedKey == key {

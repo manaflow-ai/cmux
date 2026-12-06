@@ -1,0 +1,429 @@
+#if os(iOS) && DEBUG
+import CmuxConversationCore
+import CmuxConversationUI
+import CmuxMobileDesign
+import Darwin
+import Foundation
+import QuartzCore
+import UIKit
+
+/// One measured stretch of the conversation bench (`cmux-next-ios/verify/chief-bench.md`): what
+/// the display did, what moved, and what the conversation held in memory.
+public struct ChiefBenchPhase: Codable, Sendable {
+    public var name: String
+    /// Every movement of a row counts as a shift (an open, a wait): nothing is meant to move.
+    public var still: Bool
+    public var seconds = 0.0
+
+    // Frames (the display link's intervals) and the main thread's CPU time in each.
+    public var frames = 0
+    public var expectedMs = 0.0
+    public var p50Ms = 0.0
+    public var p95Ms = 0.0
+    public var p99Ms = 0.0
+    public var maxMs = 0.0
+    public var hitches = 0
+    /// Time spent late per second (ms/s), Apple's hitch time ratio. On a simulator it swings
+    /// with the Mac's load; `cpuLate*` below does not.
+    public var hitchMsPerSecond = 0.0
+    public var cpuP50Ms = 0.0
+    public var cpuP95Ms = 0.0
+    public var cpuP99Ms = 0.0
+    public var cpuMaxMs = 0.0
+    /// Main-thread time past the frame's budget, per second (ms/s): the hitch time the app's own
+    /// work would cause at 60 Hz (16.7 ms) and at 120 Hz (8.3 ms), whatever the host renders.
+    public var cpuLate60MsPerSecond = 0.0
+    public var cpuLate120MsPerSecond = 0.0
+    /// Main-thread time per second (ms/s) spent drawing SwiftUI content in software: a view
+    /// SwiftUI could not hand to the render server as layers (text cross-fading inside an
+    /// animation, a masked or blended group) is drawn again in the app for each of its frames.
+    /// From the phase's stack samples.
+    public var softwareDrawMsPerSecond = 0.0
+    public var cpuOver60Frames = 0
+    public var cpuOver120Frames = 0
+
+    // Transcript updates (`ConversationViewController.apply`).
+    public var updates = 0
+    public var updateP95Ms = 0.0
+    public var updateMaxMs = 0.0
+    /// The largest distance an update moved a bubble for a reader who was not following the
+    /// bottom (model layers, exact), and how many updates moved one by more than 0.5 pt.
+    public var readerShiftMax = 0.0
+    public var readerShifts = 0
+    /// Updates that moved a following reader's rows by more than 0.5 pt in one frame (no animation).
+    public var followJumps = 0
+    /// Arrivals taller than the screen under a following reader: they land with the newest
+    /// message at rest and no motion, and are not follow jumps.
+    public var screenLandings = 0
+    public var followJumpMax = 0.0
+
+    // Per frame, from presentation layers.
+    /// Movement while nothing may move: the reader is in history with no finger down and no
+    /// scroll in flight (or the phase is `still`). Largest step, the sum, frames over 0.5 pt.
+    public var stillShiftMax = 0.0
+    public var stillShiftSum = 0.0
+    public var stillShiftFrames = 0
+    /// Rows moving against each other in one frame while the reader is in history.
+    public var rigidShiftMax = 0.0
+    public var rigidShiftFrames = 0
+    /// A step in a coasting scroll that neither neighbouring frame explains (a page landing off
+    /// its place shows here), away from the edges and from dropped frames.
+    public var flightJumpMax = 0.0
+    public var flightJumpFrames = 0
+    /// The largest movement in one frame while the screen was still outside the window (the
+    /// first frames of a push): counted apart from `stillShiftMax`, which is what a reader sees.
+    public var offscreenShiftMax = 0.0
+    /// Frames that showed the loading row: the reader reached the end of what is loaded.
+    public var edgeFrames = 0
+    /// The streaming reply overlay against the newest row on screen: frames the overlay showed,
+    /// frames it covered that row by more than 0.5 pt, and the most it covered (pt).
+    public var liveFrames = 0
+    public var liveCoverFrames = 0
+    public var liveCoverMax = 0.0
+    /// How long each older or newer page took to land (ms).
+    public var pageLandMs: [Double] = []
+    /// The distance from the bottom rest when the phase ended.
+    public var gapAtEnd = 0.0
+
+    // Memory.
+    public var memoryStartMB = 0.0
+    public var memoryPeakMB = 0.0
+    public var memoryEndMB = 0.0
+    /// Messages in the store's window, rows built from them, measured layouts, and messages the
+    /// kept-history cache holds in memory: the most seen and the count at the end.
+    public var messagesMax = 0
+    public var messagesEnd = 0
+    public var rowsMax = 0
+    public var layoutsMax = 0
+    public var keptMax = 0
+    public var keptEnd = 0
+    public var oldestSeqEnd: Int?
+    public var newestSeqEnd: Int?
+
+    /// From the push to the first frame with rows in place (phases that open the conversation).
+    public var openMs: Double?
+    /// Messages the bench Chief had sent that the store did not hold yet when the phase ended:
+    /// how far behind the transcript was.
+    public var behindAtEnd = 0
+    /// Where the main thread's time went (`ConversationBenchSections`): milliseconds and calls
+    /// per section. Sections nest (a store event holds its observers, the transcript observer
+    /// its rebuild, build, diff, apply and batch).
+    public var sectionsMs: [String: Double] = [:]
+    public var sectionCalls: [String: Int] = [:]
+}
+
+/// Records phases for ``ChiefBenchRunner``: one display-link listener while a phase is open.
+@MainActor
+final class ChiefBenchRecorder {
+    private var token: FrameClock.Token?
+    private var open: Open?
+    private weak var observed: ConversationViewController?
+    /// When the conversation was pushed (CACurrentMediaTime), for the open's latency.
+    var openRequestedAt: CFTimeInterval?
+    /// A scripted scroll runs until then: its movement is the script's, not a shift.
+    var scriptedScrollUntil: CFTimeInterval = 0
+    /// Each frame as a JSON line, when the phase asked for a trace.
+    private(set) var trace: [String] = []
+    /// Where the main thread was while the last phase recorded: folded call stacks, one per
+    /// line with its sample count (``ChiefBenchStackSampler``).
+    private(set) var stacks = ""
+    private var sampler: ChiefBenchStackSampler?
+    var kept: () -> Int = { 0 }
+    private var sectionSeconds: [String: Double] = [:]
+    private var sectionCalls: [String: Int] = [:]
+
+    private struct Open {
+        var phase: ChiefBenchPhase
+        var traced: Bool
+        var started = CACurrentMediaTime()
+        var intervals: [Double] = []
+        var cpu: [Double] = []
+        var lastTimestamp: CFTimeInterval?
+        var lastCPU: Double?
+        var expected = 1.0 / 60
+        var previous: [String: CGFloat] = [:]
+        var previousOffset: CGFloat = 0
+        var previousVisible: CGFloat = 1
+        var updateMs: [Double] = []
+        var updatedThisFrame = false
+        /// The last two frames' common movement while coasting (nil: not a clean coasting frame).
+        var coast: [CGFloat?] = [nil, nil]
+        var loadingSince: CFTimeInterval?
+        var frameIndex = 0
+        var openSeen = false
+    }
+
+    var isRecording: Bool { open != nil }
+
+    func begin(_ name: String, still: Bool, traced: Bool) {
+        if open != nil { _ = end() }
+        var phase = ChiefBenchPhase(name: name, still: still)
+        phase.memoryStartMB = Self.footprintMB()
+        phase.memoryPeakMB = phase.memoryStartMB
+        open = Open(phase: phase, traced: traced)
+        trace = []
+        sectionSeconds = [:]
+        sectionCalls = [:]
+        ConversationBenchSections.record = { [weak self] name, seconds in
+            self?.sectionSeconds[name, default: 0] += seconds
+            self?.sectionCalls[name, default: 0] += 1
+        }
+        token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) }
+        stacks = ""
+        if sampler == nil { sampler = ChiefBenchStackSampler() }
+        sampler?.start()
+    }
+
+    func end() -> ChiefBenchPhase? {
+        guard let open else { return nil }
+        stacks = sampler?.stop() ?? ""
+        if let token { FrameClock.shared.unsubscribe(token) }
+        token = nil
+        self.open = nil
+        observed?.benchOnUpdate = nil
+        observed = nil
+        ConversationBenchSections.record = nil
+        var phase = open.phase
+        phase.sectionsMs = sectionSeconds.mapValues { Self.round($0 * 1000) }
+        phase.sectionCalls = sectionCalls
+        phase.seconds = Self.round(CACurrentMediaTime() - open.started, 3)
+        let stats = FrameIntervalStats(label: phase.name, intervals: open.intervals, expected: open.expected)
+        phase.frames = stats.frames
+        phase.expectedMs = Self.round(stats.expectedMs)
+        phase.p50Ms = stats.p50Ms
+        phase.p95Ms = stats.p95Ms
+        phase.p99Ms = stats.p99Ms
+        phase.maxMs = stats.maxMs
+        phase.hitches = stats.hitches
+        phase.hitchMsPerSecond = Self.round(stats.hitchMsPerSecond)
+        let cpu = open.cpu.map { $0 * 1000 }.sorted()
+        func percentile(_ values: [Double], _ p: Double) -> Double {
+            guard !values.isEmpty else { return 0 }
+            return Self.round(values[min(values.count - 1, max(0, Int((p * Double(values.count)).rounded(.up)) - 1))])
+        }
+        phase.cpuP50Ms = percentile(cpu, 0.5)
+        phase.cpuP95Ms = percentile(cpu, 0.95)
+        phase.cpuP99Ms = percentile(cpu, 0.99)
+        phase.cpuMaxMs = Self.round(cpu.last ?? 0)
+        let duration = max(0.001, stats.durationSeconds)
+        phase.cpuOver60Frames = cpu.filter { $0 > 1000.0 / 60 }.count
+        phase.cpuOver120Frames = cpu.filter { $0 > 1000.0 / 120 }.count
+        phase.cpuLate60MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 60) } / duration)
+        phase.cpuLate120MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 120) } / duration)
+        phase.softwareDrawMsPerSecond = Self.round(ChiefBenchStackSampler.milliseconds(in: stacks, under: "CGDrawingLayer") / duration)
+        let updates = open.updateMs.sorted()
+        phase.updateP95Ms = percentile(updates, 0.95)
+        phase.updateMaxMs = Self.round(updates.last ?? 0)
+        phase.memoryEndMB = Self.footprintMB()
+        phase.memoryPeakMB = max(phase.memoryPeakMB, phase.memoryEndMB)
+        if let controller = ChiefDemoHook.shared.controller {
+            let frame = controller.benchFrame()
+            sample(frame, controller, into: &phase)
+            phase.messagesEnd = frame.messageCount
+            phase.oldestSeqEnd = frame.oldestSeq
+            phase.newestSeqEnd = frame.newestSeq
+            phase.gapAtEnd = Self.round(Double(frame.gapToBottom))
+        }
+        phase.keptEnd = kept()
+        phase.stillShiftMax = Self.round(phase.stillShiftMax)
+        phase.stillShiftSum = Self.round(phase.stillShiftSum)
+        phase.rigidShiftMax = Self.round(phase.rigidShiftMax)
+        phase.flightJumpMax = Self.round(phase.flightJumpMax)
+        phase.readerShiftMax = Self.round(phase.readerShiftMax)
+        phase.followJumpMax = Self.round(phase.followJumpMax)
+        phase.memoryStartMB = Self.round(phase.memoryStartMB, 1)
+        phase.memoryPeakMB = Self.round(phase.memoryPeakMB, 1)
+        phase.memoryEndMB = Self.round(phase.memoryEndMB, 1)
+        return phase
+    }
+
+    private func sample(_ frame: ConversationBenchFrame, _ controller: ConversationViewController, into phase: inout ChiefBenchPhase) {
+        phase.messagesMax = max(phase.messagesMax, frame.messageCount)
+        phase.rowsMax = max(phase.rowsMax, frame.rowCount)
+        phase.layoutsMax = max(phase.layoutsMax, controller.benchLayoutCount)
+        phase.keptMax = max(phase.keptMax, kept())
+    }
+
+    private func observe(_ controller: ConversationViewController) {
+        guard observed !== controller else { return }
+        observed?.benchOnUpdate = nil
+        observed = controller
+        controller.benchOnUpdate = { [weak self] update in self?.updated(update) }
+    }
+
+    private func updated(_ update: ConversationBenchUpdate) {
+        guard var open else { return }
+        open.updateMs.append(update.milliseconds)
+        open.updatedThisFrame = true
+        open.phase.updates += 1
+        let moved = Double(update.moved)
+        if update.followsBottom, !open.phase.still {
+            if update.landsInPlace {
+                open.phase.screenLandings += 1
+            } else if moved > 0.5, !update.animated {
+                open.phase.followJumps += 1
+                open.phase.followJumpMax = max(open.phase.followJumpMax, moved)
+            }
+        } else {
+            open.phase.readerShiftMax = max(open.phase.readerShiftMax, moved)
+            if moved > 0.5 {
+                open.phase.readerShifts += 1
+                // Which update moved a reader, and which bubble it moved from where to where.
+                if open.traced, let controller = observed {
+                    let frame = controller.benchFrame()
+                    trace.append("{\"shift\":\(String(format: "%.2f", moved)),\"change\":\"\(update.change)\",\"row\":\"\(update.movedRowID ?? "")\","
+                        + "\"from\":\(String(format: "%.2f", Double(update.movedFrom))),\"to\":\(String(format: "%.2f", Double(update.movedTo))),"
+                        + "\"y\":\(String(format: "%.2f", Double(frame.offsetY))),\"topGap\":\(String(format: "%.2f", Double(frame.topGap))),"
+                        + "\"loading\":\(frame.showsLoadingRow),\"oldest\":\(frame.rowsOldestSeq ?? -1),\"msgs\":\(frame.messageCount),\"rows\":\(frame.rowCount)}")
+                }
+            }
+        }
+        self.open = open
+    }
+
+    private func tick(_ tick: FrameClock.Tick) {
+        guard var open else { return }
+        defer { self.open = open }
+        if tick.nominal > 0.001 { open.expected = tick.nominal }
+        let cpu = Self.mainThreadCPUSeconds()
+        var interval = 0.0
+        if let last = open.lastTimestamp {
+            interval = tick.timestamp - last
+            open.intervals.append(interval)
+            if let lastCPU = open.lastCPU { open.cpu.append(max(0, cpu - lastCPU)) }
+        }
+        open.lastTimestamp = tick.timestamp
+        defer { open.lastCPU = Self.mainThreadCPUSeconds() }
+        open.frameIndex += 1
+        if open.frameIndex % 15 == 0 { open.phase.memoryPeakMB = max(open.phase.memoryPeakMB, Self.footprintMB()) }
+
+        guard let controller = ChiefDemoHook.shared.controller else {
+            open.previous = [:]
+            open.coast = [nil, nil]
+            return
+        }
+        observe(controller)
+        let frame = controller.benchFrame()
+        if open.frameIndex % 15 == 0 { sample(frame, controller, into: &open.phase) }
+        // On screen: the tab keeps the conversation it showed before, laid out, while another
+        // tab is up, and that one is not open yet.
+        if !open.openSeen, controller.viewIfLoaded?.window != nil, frame.hasPositioned, !frame.rows.isEmpty,
+           let requested = openRequestedAt, requested >= open.started {
+            open.openSeen = true
+            open.phase.openMs = Self.round((tick.timestamp - requested) * 1000)
+        }
+        if frame.showsLoadingRow { open.phase.edgeFrames += 1 }
+        // The streaming reply is drawn over the end of the transcript: how far it reaches into
+        // the newest row on screen.
+        if let live = ChiefDemoHook.shared.container?.benchLiveFrame, live.height > 0.5, let newest = frame.rows.last {
+            open.phase.liveFrames += 1
+            let cover = Double(max(0, min(newest.bottom, live.maxY) - max(newest.top, live.minY)))
+            if cover > 0.5 { open.phase.liveCoverFrames += 1 }
+            open.phase.liveCoverMax = max(open.phase.liveCoverMax, Self.round(cover))
+        }
+        if frame.olderLoading {
+            if open.loadingSince == nil { open.loadingSince = tick.timestamp }
+        } else if let since = open.loadingSince {
+            open.phase.pageLandMs.append(Self.round((tick.timestamp - since) * 1000))
+            open.loadingSince = nil
+        }
+
+        // How far each row that was on screen in the last frame too has moved.
+        var low = CGFloat.greatestFiniteMagnitude, high = -CGFloat.greatestFiniteMagnitude
+        var deltas: [CGFloat] = []
+        var tops: [String: CGFloat] = [:]
+        tops.reserveCapacity(frame.rows.count)
+        for row in frame.rows {
+            tops[row.id] = row.top
+            guard let before = open.previous[row.id] else { continue }
+            let delta = row.top - before
+            deltas.append(delta)
+            low = min(low, delta)
+            high = max(high, delta)
+        }
+        let scripted = tick.timestamp < scriptedScrollUntil
+        let touched = frame.isTracking || frame.isDecelerating
+        var common: CGFloat?
+        if !deltas.isEmpty {
+            let largest = Double(max(abs(low), abs(high)))
+            let reading = !frame.isPinnedToBottom && !touched && !scripted
+            if (open.phase.still || reading), min(frame.visibleFraction, open.previousVisible) < 0.05 {
+                // The screen is still outside the window (a push's first frames).
+                open.phase.offscreenShiftMax = max(open.phase.offscreenShiftMax, Self.round(largest))
+            } else if open.phase.still || reading {
+                open.phase.stillShiftMax = max(open.phase.stillShiftMax, largest)
+                open.phase.stillShiftSum += largest
+                if largest > 0.5 { open.phase.stillShiftFrames += 1 }
+            }
+            if !frame.isPinnedToBottom || open.phase.still {
+                let rigid = Double(high - low)
+                open.phase.rigidShiftMax = max(open.phase.rigidShiftMax, rigid)
+                if rigid > 0.5 { open.phase.rigidShiftFrames += 1 }
+            }
+            deltas.sort()
+            common = deltas[deltas.count / 2]
+        }
+        // A coasting scroll's step changes smoothly: a frame whose step neither neighbour
+        // explains jumped. Only clean frames count (no finger, no edge, no dropped frame).
+        let clean = frame.isDecelerating && !frame.isTracking && !scripted && frame.gapToBottom > 4 && frame.topGap > 4
+            && interval > 0 && abs(interval - open.expected) < open.expected * 0.2
+        let step = clean ? common : nil
+        if let now = step, let middle = open.coast[1], let first = open.coast[0] {
+            let jump = Double(abs(middle - (first + now) / 2))
+            open.phase.flightJumpMax = max(open.phase.flightJumpMax, jump)
+            if jump > 0.5 { open.phase.flightJumpFrames += 1 }
+        }
+        open.coast = [open.coast[1], step]
+        open.previous = tops
+        open.previousOffset = frame.offsetY
+        open.previousVisible = frame.visibleFraction
+
+        if open.traced {
+            let first = frame.rows.first, last = frame.rows.last
+            func f(_ value: CGFloat) -> String { String(format: "%.2f", Double(value)) }
+            let live = ChiefDemoHook.shared.container?.benchLiveFrame
+            trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
+                + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"y\":\(f(frame.offsetY)),\"gap\":\(f(frame.gapToBottom)),"
+                + "\"composer\":\(f(frame.composerTop)),\"pinned\":\(frame.isPinnedToBottom),\"track\":\(frame.isTracking),"
+                + "\"decel\":\(frame.isDecelerating),\"upd\":\(open.updatedThisFrame),\"n\":\(frame.rows.count),\"msgs\":\(frame.messageCount),"
+                + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
+                + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
+                + "\"vis\":\(f(frame.visibleFraction)),\"liveTop\":\(live.map { f($0.minY) } ?? "null"),\"liveBottom\":\(live.map { f($0.maxY) } ?? "null"),"
+                + "\"common\":\(common.map { f($0) } ?? "null")}")
+        }
+        open.updatedThisFrame = false
+    }
+
+    static func round(_ value: Double, _ places: Int = 2) -> Double {
+        let scale = pow(10, Double(places))
+        return (value * scale).rounded() / scale
+    }
+
+    /// The process's memory footprint (`phys_footprint`, what iOS charges the app), in MB.
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Double(info.phys_footprint) / 1_048_576
+    }
+
+    /// User plus system CPU time of the calling (main) thread, in seconds.
+    static func mainThreadCPUSeconds() -> Double {
+        let thread = mach_thread_self()
+        defer { mach_port_deallocate(mach_task_self_, thread) }
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        func seconds(_ value: time_value_t) -> Double { Double(value.seconds) + Double(value.microseconds) / 1_000_000 }
+        return seconds(info.user_time) + seconds(info.system_time)
+    }
+}
+#endif

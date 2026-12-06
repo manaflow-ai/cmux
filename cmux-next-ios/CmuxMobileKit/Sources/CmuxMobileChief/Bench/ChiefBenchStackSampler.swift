@@ -1,0 +1,241 @@
+#if os(iOS) && DEBUG
+import Darwin
+import Foundation
+
+/// Samples the main thread's call stack while a bench phase records, so a phase can say where
+/// its main-thread time went beyond the sections the conversation times itself
+/// (`ConversationBenchSections`): a layout pass, a Core Animation commit, a SwiftUI update.
+///
+/// A helper thread stops the main thread every two milliseconds, reads its program counter and
+/// walks its frame records (each holds the caller's frame record and return address), and lets
+/// it run again; the walk stays inside the main thread's own stack, and nothing is allocated
+/// or locked while the main thread is stopped. Names are looked up when the phase ends.
+///
+/// The result is folded stacks, one per line, outermost first: `a;b;c 42` (42 samples ended in
+/// `c` called from `b` called from `a`). Samples of a main thread waiting for work are left
+/// out. `chief-bench.py --stacks` sums them by function.
+///
+/// arm64 only (every simulator host and phone the bench runs on); elsewhere it records nothing.
+final class ChiefBenchStackSampler: @unchecked Sendable {
+    /// Frames kept per sample, from the innermost out.
+    static let depth = 96
+    /// Time between samples.
+    static let intervalMicroseconds: UInt32 = 2000
+    /// Samples kept per phase (a minute and a half at the interval above).
+    static let capacity = 45_000
+    /// Stacks written per phase, the most sampled first.
+    static let stacksWritten = 600
+
+    private let target: thread_t
+    private let stackLow: UInt
+    private let stackHigh: UInt
+    private let lock = NSLock()
+    private var isRunning = false
+    private var done: DispatchSemaphore?
+    /// Samples end to end: a count, then that many addresses, innermost first.
+    private var samples: [UInt] = []
+
+    /// Call on the main thread: it is the thread sampled.
+    @MainActor
+    init() {
+        target = mach_thread_self()
+        let me = pthread_self()
+        let top = UInt(bitPattern: pthread_get_stackaddr_np(me))
+        stackHigh = top
+        stackLow = top - UInt(pthread_get_stacksize_np(me))
+    }
+
+    /// Starts sampling (a second start while one runs does nothing).
+    func start() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isRunning else { return }
+        isRunning = true
+        samples = []
+        let done = DispatchSemaphore(value: 0)
+        self.done = done
+        let thread = Thread { [self] in
+            run()
+            done.signal()
+        }
+        thread.name = "chief-bench-stacks"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    /// Stops sampling and returns the folded stacks, one per line; empty when nothing ran.
+    func stop() -> String {
+        lock.lock()
+        let wasRunning = isRunning
+        isRunning = false
+        let done = done
+        self.done = nil
+        lock.unlock()
+        guard wasRunning else { return "" }
+        done?.wait()
+        lock.lock()
+        let taken = samples
+        samples = []
+        lock.unlock()
+        return Self.folded(taken)
+    }
+
+    private func run() {
+        var frames = [UInt](repeating: 0, count: Self.depth)
+        var local: [UInt] = []
+        local.reserveCapacity(Self.capacity * 24)
+        var taken = 0
+        while taken < Self.capacity {
+            lock.lock()
+            let go = isRunning
+            lock.unlock()
+            if !go { break }
+            let count = frames.withUnsafeMutableBufferPointer { capture(into: $0) }
+            if count > 0 {
+                local.append(UInt(count))
+                local.append(contentsOf: frames[0..<count])
+                taken += 1
+            }
+            usleep(Self.intervalMicroseconds)
+        }
+        lock.lock()
+        samples = local
+        lock.unlock()
+    }
+
+    /// One sample: the main thread's stack, innermost first. Returns how many frames it wrote.
+    private func capture(into frames: UnsafeMutableBufferPointer<UInt>) -> Int {
+        #if arch(arm64)
+        guard thread_suspend(target) == KERN_SUCCESS else { return 0 }
+        defer { thread_resume(target) }
+        var state = arm_thread_state64_t()
+        var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &state) { pointer in
+            pointer.withMemoryRebound(to: natural_t.self, capacity: Int(count)) { thread_get_state(target, ARM_THREAD_STATE64, $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        var written = 0
+        frames[written] = UInt(state.__pc) & Self.addressMask
+        written += 1
+        // A frame record is two words on the stack: the caller's frame record, then the return
+        // address. Only records inside the main thread's stack, each above the last, are read.
+        var record = UInt(state.__fp)
+        while written < frames.count, record >= stackLow, record &+ 16 <= stackHigh, record & 0x7 == 0 {
+            guard let words = UnsafePointer<UInt>(bitPattern: record) else { break }
+            let caller = words[0]
+            let returnAddress = words[1] & Self.addressMask
+            if returnAddress == 0 { break }
+            frames[written] = returnAddress
+            written += 1
+            guard caller > record else { break }
+            record = caller
+        }
+        return written
+        #else
+        return 0
+        #endif
+    }
+
+    /// Keeps an address's 47 low bits (a pointer's signature, where there is one, is above them).
+    private static let addressMask: UInt = 0x0000_7FFF_FFFF_FFFF
+
+    // MARK: Names
+
+    /// Folds samples into `outer;...;inner count` lines, the most sampled first, leaving out
+    /// the samples of a main thread waiting for work.
+    static func folded(_ samples: [UInt]) -> String {
+        var names: [UInt: String] = [:]
+        func name(_ address: UInt, isReturnAddress: Bool) -> String {
+            // A return address is the instruction after the call: the call itself is one before.
+            let lookup = isReturnAddress ? address &- 1 : address
+            if let known = names[lookup] { return known }
+            let found = symbol(lookup)
+            names[lookup] = found
+            return found
+        }
+        var counts: [String: Int] = [:]
+        var index = 0
+        while index < samples.count {
+            let count = Int(samples[index])
+            let start = index + 1
+            index = start + count
+            guard count > 0, index <= samples.count else { break }
+            let leaf = name(samples[start], isReturnAddress: false)
+            if isWaiting(leaf) { continue }
+            var parts: [String] = []
+            parts.reserveCapacity(count)
+            for offset in stride(from: count - 1, through: 1, by: -1) {
+                parts.append(name(samples[start + offset], isReturnAddress: true))
+            }
+            parts.append(leaf)
+            counts[parts.joined(separator: ";"), default: 0] += 1
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .prefix(stacksWritten)
+            .map { "\($0.key) \($0.value)" }
+            .joined(separator: "\n")
+    }
+
+    /// The time (ms) of the folded stacks that pass through a function whose name contains
+    /// `name`: their samples, each one sampling interval long.
+    static func milliseconds(in folded: String, under name: String) -> Double {
+        var samples = 0
+        for line in folded.split(separator: "\n") where line.contains(name) {
+            guard let space = line.lastIndex(of: " "), let count = Int(line[line.index(after: space)...]) else { continue }
+            samples += count
+        }
+        return Double(samples) * Double(intervalMicroseconds) / 1000
+    }
+
+    /// Whether a sample's innermost function is the main thread waiting for its next event.
+    static func isWaiting(_ leaf: String) -> Bool {
+        leaf.hasPrefix("mach_msg") || leaf.hasPrefix("__psynch_cvwait") || leaf.hasPrefix("__semwait_signal")
+    }
+
+    /// The function at `address`, as `name (image)`; `? (image)` or `?` when it has no name.
+    static func symbol(_ address: UInt) -> String {
+        var info = Dl_info()
+        guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0 else { return "?" }
+        let image = info.dli_fname.map { (String(cString: $0) as NSString).lastPathComponent } ?? "?"
+        guard let raw = info.dli_sname else { return "? (\(image))" }
+        return "\(clean(demangled(String(cString: raw)))) (\(image))"
+    }
+
+    /// A Swift symbol in source form; any other name as it is.
+    static func demangled(_ name: String) -> String {
+        guard name.hasPrefix("$s") || name.hasPrefix("_$s") || name.hasPrefix("$S") else { return name }
+        return name.withCString { mangled in
+            guard let buffer = chiefBenchSwiftDemangle(mangled, UInt(strlen(mangled)), nil, nil, 0) else { return name }
+            defer { free(buffer) }
+            return String(cString: buffer)
+        }
+    }
+
+    /// One line, no separator characters, at most 180 characters (generic SwiftUI names run to
+    /// thousands).
+    static func clean(_ name: String) -> String {
+        var cleaned = ""
+        cleaned.reserveCapacity(min(name.count, 180))
+        var length = 0
+        for character in name {
+            if length == 180 {
+                cleaned.append("…")
+                break
+            }
+            cleaned.append(character == ";" || character.isNewline ? ":" : character)
+            length += 1
+        }
+        return cleaned
+    }
+}
+
+/// The Swift runtime's demangler: returns a `malloc`ed string for the caller to free, or nil.
+@_silgen_name("swift_demangle")
+private func chiefBenchSwiftDemangle(
+    _ mangledName: UnsafePointer<CChar>?,
+    _ mangledNameLength: UInt,
+    _ outputBuffer: UnsafeMutablePointer<CChar>?,
+    _ outputBufferSize: UnsafeMutablePointer<UInt>?,
+    _ flags: UInt32
+) -> UnsafeMutablePointer<CChar>?
+#endif

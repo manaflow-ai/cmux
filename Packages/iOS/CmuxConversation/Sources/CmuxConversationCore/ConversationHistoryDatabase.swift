@@ -111,6 +111,12 @@ final class ConversationHistoryDatabase {
                      [.text(conversation), .integer(Int64(beforeSeq)), .integer(Int64(limit))]).reversed()
     }
 
+    /// Up to `limit` messages newer than `afterSeq`, oldest first.
+    func newer(_ conversation: String, afterSeq: Int, limit: Int) throws -> [ConversationMessage] {
+        try messages("SELECT body FROM messages WHERE conversation = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+                     [.text(conversation), .integer(Int64(afterSeq)), .integer(Int64(limit))])
+    }
+
     func count(_ conversation: String) throws -> Int {
         try queryInt("SELECT COUNT(*) FROM messages WHERE conversation = ?", [.text(conversation)]) ?? 0
     }
