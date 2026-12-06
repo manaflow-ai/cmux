@@ -14808,6 +14808,9 @@ export class AcpmuxDirectClient {
     annotations?: Record<string, unknown>,
     /// "Fork first" on a risky step (acpmux fork_risky.rs): the app forks its machine before the allow.
     forkFirst?: { machine: string; clientKey: string },
+    /// A decline because the person answered in chat instead (pane/hatHost.ts, question/deliverAnswer.ts):
+    /// acpmux tells the agent their answer follows, never that they rejected it.
+    inChat = false,
   ): Promise<void> {
     const sessionId = session ?? this.actingSessionId;
     // Nothing was sent: refuse, so a waiting card lets the person answer again.
@@ -14838,6 +14841,7 @@ export class AcpmuxDirectClient {
       ...(optionId === undefined ? {} : { optionId }),
       ...(answers === undefined ? {} : { answers }),
       ...(annotations === undefined ? {} : { annotations }),
+      ...(inChat ? { inChat: true } : {}),
       ...gestureMeta(ticket),
     });
   }

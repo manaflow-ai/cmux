@@ -1076,6 +1076,10 @@ impl Hub {
                     return Err(super::web_control::lasting_grant_refused(kind.unwrap_or("?")));
                 }
                 let is_reject = matches!(kind, Some("reject_once" | "reject_always"));
+                // An answer given in chat only declines: it never grants anything.
+                if answerer.in_chat && !is_reject {
+                    return Err(RpcError::invalid_params("inChat goes only with a decline"));
+                }
                 // A remote browser cannot trust a folder on this machine
                 // (`acp.trust.set` is refused for it too, `remote_guard.rs`).
                 if web && !is_reject && super::questions::person_card(&p.request) {
@@ -1229,6 +1233,11 @@ impl Hub {
         });
         if let Some(by) = answered_by {
             outcome[ANSWERED_BY_SLOT] = by;
+        }
+        // Answered in chat (`inChat`): the agent is told the person's answer follows in their
+        // next message, not that they rejected the step (Leo, 2026-12-05: "ALSO THIS DOESNT WORK").
+        if answerer.in_chat {
+            outcome["_meta"]["acpmux"] = in_chat_reason();
         }
         // The asking task is gone: nothing writes the answer. Cut its fence and
         // tell the caller instead of acknowledging an answer that was never delivered.
@@ -1687,4 +1696,13 @@ impl Hub {
         self.append(session, "mux", "fork_checkpoint", record.clone());
         Ok(record)
     }
+}
+
+/// Why a question was declined when the person answered it in chat (`Answerer::in_chat`): the
+/// message the harness gives the agent instead of "The user rejected this action".
+pub(crate) const IN_CHAT_MESSAGE: &str = "The person answered in chat instead of picking an option; \
+their answer follows in their next message.";
+
+fn in_chat_reason() -> Value {
+    json!({"reason": "answered_in_chat", "message": IN_CHAT_MESSAGE})
 }

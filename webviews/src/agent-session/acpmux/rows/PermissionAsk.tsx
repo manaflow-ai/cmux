@@ -4,6 +4,7 @@ import { PermissionQuestion } from "../question/PermissionQuestion";
 import type { QuestionReply } from "../question/model";
 import { useT } from "../i18n";
 import { callNative } from "../callNative";
+import { deliverAnswer } from "../question/deliverAnswer";
 import type { PlanBuildElsewhere } from "../permissions/planBuild";
 
 /// Answers `permission` with the option a button or key picked; rejects when acpmux refused it, which
@@ -33,10 +34,11 @@ const buildPlan = (permission: AcpmuxPermission) => (target: PlanBuildElsewhere,
 const approveEditedPlan = (permission: AcpmuxPermission) => (plan: string) =>
   callNative("chat.plan.build", { permissionId: permission.permissionId, target: "here", plan });
 
-/// Sends a question card's reply: the harness's option (absent cancels) and its answers. The card
-/// shows a refusal (the promise rejects) and takes input again for a retry.
+/// Sends a question card's reply: the harness's option (absent cancels) and its answers. An answer
+/// the card can no longer give goes in chat (`deliverAnswer`); any other refusal rejects, which the
+/// card shows, and it takes input again for a retry.
 const replyToQuestion = (permission: AcpmuxPermission, sent: QuestionReply) =>
-  callNative("chat.permission", {
+  deliverAnswer(sent, permission.question, callNative, {
     permissionId: permission.permissionId,
     ...(sent.optionId === undefined ? {} : { optionId: sent.optionId }),
     ...(sent.answers === undefined ? {} : { answers: sent.answers }),

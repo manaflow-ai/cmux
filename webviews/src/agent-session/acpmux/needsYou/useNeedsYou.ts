@@ -5,6 +5,7 @@ import { answerFromHome, replyElsewhere } from "../homeInboxModel";
 import { revealTurnWhenShown } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import { reply, replyParams, selection, type QuestionReply } from "../question/model";
+import { deliverAnswer } from "../question/deliverAnswer";
 import { ATTENTION_OPEN_OP, useAttentionTabs } from "./attentionTabs";
 import type { AttentionTab } from "./attentionTabs";
 import { askContext } from "./context";
@@ -176,7 +177,7 @@ export function useNeedsYou({
         if (outcome === "answered") return;
         throw new Error();
       }
-      return callNative("chat.permission", replyParams(sent));
+      return deliverAnswer(sent, item.question);
     },
     context: (item: NeedsYouItem) => askContext(item, { ...(sessionId ? { sessionId } : {}), rows }, sessions),
     open: (item: NeedsYouItem, place: NeedsYouPlace) => void openElsewhere(item, place),
