@@ -297,10 +297,6 @@ test("a failed turn's card goes once a later turn finishes, and comes back if th
   expect(host.querySelector(".cv-turn-error")).toBeNull();
   // The footer row stays: the turn is history, not gone.
   expect(host.querySelector(".cv-turn-actions")).not.toBeNull();
-  // The error stays, as one line, and the footer is no longer the failed turn's always-shown row:
-  // that left a bare Fork glyph over the card's empty space (Leo, 2026-11-30).
-  expect(host.querySelector(".cv-turn-kept-error")?.textContent?.length ?? 0).toBeGreaterThan(0);
-  expect(host.querySelector(".cv-turn-actions--failed")).toBeNull();
 
   // A later turn that is still running or failed too does not clear it.
   const running = footers([...failedTurn, prompt("p2", 230_000), answer("a2", 240_000)]);
@@ -358,9 +354,6 @@ test("the card's × closes it for good, and only that chat's turn", async () => 
   expect(actionLabels()).not.toContain("Dismiss");
   await act(async () => dismiss.click());
   expect(host.querySelector(".cv-turn-error")).toBeNull();
-  // Closed, the error keeps its one line and the footer drops the always-shown failed row.
-  expect(host.querySelector(".cv-turn-kept-error")).not.toBeNull();
-  expect(host.querySelector(".cv-turn-actions--failed")).toBeNull();
   expect(isFailureDismissed("chat-a", "summary-12")).toBe(true);
   expect(JSON.parse(globalThis.localStorage?.getItem("cmux.agent.dismissedFailures") ?? "[]")).toContain(
     "chat-a:summary-12",

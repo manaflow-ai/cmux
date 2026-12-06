@@ -597,12 +597,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const chat = useContext(SteerChatContext);
   const dismissed = useFailureDismissed(chat, row.id);
   const showsCard = failed && !waiting && !row.recovered && !dismissed;
-  // The card gone (a later turn finished, or its ×), the error stays as one quiet line and the
-  // footer is an ordinary one: its controls show on hover, as every reply's do. Before, the footer
-  // kept the failed turn's always-shown look with nothing in it but Fork: a bare branch glyph over a
-  // line of empty space where the card had been (Leo, 2026-11-30: "THERE WAS A FUCKIGN ERROR MESSAGE
-  // AND THEN IT FUCKING DISAPPEARED AND NOW THERE'S A BARE DANGLING FUCKING BRANCH SYMBOL").
-  const keptError = failed && !waiting && !showsCard;
   const promptOnly = row.toolCount === 0 && !text && !copy && !row.turnWork?.length && !row.changedFiles;
   if (!failed && promptOnly && !stoppedWord) return null;
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
@@ -636,13 +630,12 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
           retryNote={retryNote}
         />
       )}
-      {keptError && <KeptFailure message={row.error} code={row.errorCode} route={route} />}
       {row.githubConnect && (
         <GitHubConnectCard need={row.githubConnect} phaseKey={`${row.id}:${row.githubConnect.callId}`} />
       )}
       <div
         className={
-          showsCard
+          failed && !waiting
             ? "cv-turn-actions cv-turn-actions--failed"
             : isEmptyFooter(row.resumable ? { ...row, resumable: undefined } : row)
               ? "cv-turn-actions cv-turn-actions--empty"
@@ -707,19 +700,6 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       </div>
       {!messages && timeline.panel}
     </>
-  );
-}
-
-/// A failed turn's error once its card is gone (`markRecovered`, or its ×): the cause in one quiet
-/// line, the agent's own words on its tooltip. An error never leaves the transcript; only its card's
-/// ways on do, since the chat went on.
-function KeptFailure({ message, code, route }: { message: string | undefined; code?: string; route?: FailureRoute }) {
-  const t = useT();
-  return (
-    <div className="cv-turn-kept-error" role="note" title={message}>
-      <AlertCircle size={ROW_ICON} />
-      <span className="cv-turn-kept-error__text">{failureCopy(t, message, route, code)}</span>
-    </div>
   );
 }
 

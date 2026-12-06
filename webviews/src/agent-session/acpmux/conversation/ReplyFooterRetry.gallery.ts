@@ -43,16 +43,6 @@ export default agentPaneEntry({
       note: "A failed last turn: its card leads with Retry (#34588), and the footer keeps the same Retry control.",
       snapshot: chat(twoTurns({ status: "failed", error: "Overloaded", durationMs: 3_000 })),
     },
-    "failed-then-recovered": {
-      note: "A failed turn the chat went on from (turns.ts markRecovered): its card is gone, the error stays as one quiet line, and the footer is the ordinary hover-only one. Before, the footer kept the failed turn's always-shown row with only Fork in it: a bare branch glyph over empty space (Leo, 2026-11-30).",
-      snapshot: chat([
-        user("Add a retry with backoff to the fetch helper", 9),
-        summary(8.4, { status: "failed", error: "Overloaded", durationMs: 3_000 }),
-        user("Try again", 6),
-        assistant("Added `withRetry` around `fetchJson`: three attempts, doubling from 200 ms.", 5.5),
-        summary(5.4, { status: "completed", durationMs: 12_000 }),
-      ]),
-    },
     stopped: {
       note: "A stopped last turn: Retry beside Copy, Continue after the buttons.",
       snapshot: chat(twoTurns({ status: "cancelled", durationMs: 9_000 })),

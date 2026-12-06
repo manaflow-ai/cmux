@@ -6873,28 +6873,6 @@ a.cv-sha:focus-visible {
 .acpmux-turnSummary[data-popup-within] .cv-turn-actions,
 /* A key inside the row, never a stale click focus (test/focus-within-reveal.test.ts). */
 .acpmux-turnSummary .cv-turn-actions:has(:focus-visible),
-/* A failed turn's error once its card is gone (TurnRows.tsx KeptFailure): one quiet line on the
-   shared meta row, where the card's cause was. */
-.cv-turn-kept-error {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-fixed-2);
-  min-height: var(--cv-meta-row);
-  color: var(--cv-text-muted);
-  font-family: var(--cv-font);
-  font-size: var(--text-body);
-  letter-spacing: var(--text-body--letter-spacing);
-}
-.cv-turn-kept-error > svg {
-  flex: none;
-  color: var(--agent-status-failure);
-}
-.cv-turn-kept-error__text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .acpmux-turnSummary .cv-turn-actions--failed,
 .acpmux-turnSummary .cv-turn-actions--resumable {
   opacity: 1;
