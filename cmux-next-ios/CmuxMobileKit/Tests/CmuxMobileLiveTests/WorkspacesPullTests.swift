@@ -260,8 +260,10 @@ import Testing
                 }
             }
         }
-        // One record of the whole table for the run's log.
-        print("PULL-TIMING-TABLE\n" + lines.joined(separator: "\n"))
+        // One record of the whole table: the run's log and its attachments (the PR's numbers).
+        let table = "PULL-TIMING-TABLE\n" + lines.joined(separator: "\n")
+        print(table)
+        Attachment.record(table, named: "pull-timing.txt")
     }
 }
 #endif
