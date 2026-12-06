@@ -1156,6 +1156,14 @@ class RePinPublication(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
 
+    def test_a_head_past_the_hold_with_a_failed_check_and_checks_still_queued_is_kept_to_two_hours(self):
+        # 2026-12-06: #75338 was moved at 90 min with its linux jobs still queued; each move restarted its CI.
+        result, state = self.run_repin(head_age_min=95, checks=("failure", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+        self.assertEqual(state["writes"], 0)
+
     def test_the_hold_holds_without_the_pull_request_token(self):
         # #39645 F1: the hold read the open PR with the pull-request token, so a
         # failed mint of that token turned the hold off and every publish moved
@@ -1179,8 +1187,8 @@ class RePinPublication(unittest.TestCase):
             "a failed check run": {"head_age_min": 20, "checks": ("success", "failure")},
             "a failed check run, and only an advisory one still running": {
                 "head_age_min": 20, "checks": ("failure", ["nightly app compile arm64 fleet job (advisory)", None])},
-            "a failed check with checks still running, past the hold": {"head_age_min": 95,
-                                                                       "checks": ("failure", None)},
+            "a failed check with checks still running, past the running hold": {"head_age_min": 125,
+                                                                               "checks": ("failure", None)},
             "a timed-out check run": {"head_age_min": 20, "checks": ("timed_out",)},
             "a check run that never started": {"head_age_min": 20, "checks": ("startup_failure",)},
             "a stale check run": {"head_age_min": 20, "checks": ("stale",)},
