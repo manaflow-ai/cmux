@@ -16,7 +16,7 @@
     "ENVIRONMENT": "local",
     "API_VERSION": "0.20.0",
     // Bundle ids phones may register push tokens for (test/apns-topics.test.ts pins dev and prod below).
-    "APNS_TOPICS": "dev.cmux.mobile,dev.cmux.mobile.prod,dev.cmux.app.internal,com.cmux.app",
+    "APNS_TOPICS": "dev.cmux.mobile,dev.cmux.mobile.prod,dev.cmux.app.internal,com.cmux.app,com.cmux.app.beta",
     // Stack projects whose users are accepted, primary first (src/auth.ts StackProject).
     "STACK_PROJECTS": "[{\"id\":\"454ecd03-1db2-4050-845e-4ce5b0cd9895\",\"label\":\"dev\",\"publishableClientKey\":\"pck_xb63160bwe9699vtxfzfj6emmxpafg5mkjrtp6ehzxv5g\",\"inviteCallbackUrl\":\"http://localhost:8102/handler/team-invitation\"},{\"id\":\"9790718f-14cd-4f7e-824d-eaf527a82b82\",\"label\":\"prod\",\"publishableClientKey\":\"\",\"inviteCallbackUrl\":\"https://cmux.com/handler/team-invitation\"}]"
   },
@@ -33,9 +33,9 @@
         "ENVIRONMENT": "dev",
         "API_VERSION": "0.20.0",
         // Bundle ids phones may register push tokens for: Debug/Demo, Production, the TestFlight app
-        // (cmux INTERNAL) and the App Store app (com.cmux.app). Notification extensions never register:
-        // APNs topics are the app's own bundle id.
-        "APNS_TOPICS": "dev.cmux.mobile,dev.cmux.mobile.demo,dev.cmux.mobile.prod,dev.cmux.app.internal,com.cmux.app",
+        // (cmux INTERNAL), the App Store app (com.cmux.app) and the public TestFlight beta (cmux β,
+        // com.cmux.app.beta). Notification extensions never register: APNs topics are the app's own bundle id.
+        "APNS_TOPICS": "dev.cmux.mobile,dev.cmux.mobile.demo,dev.cmux.mobile.prod,dev.cmux.app.internal,com.cmux.app,com.cmux.app.beta",
         // Connectivity alerts (PROTOCOL.md "Connectivity incidents"): every post, test route too, goes to
         // #cmux-next-ios-alerts. Channel ids are not secret; the bot token (SLACK_BOT_TOKEN) is.
         "CONNECTIVITY_ALERT_CHANNEL": "C0CHDSZJYU9",
@@ -75,8 +75,9 @@
       "vars": {
         "ENVIRONMENT": "prod",
         "API_VERSION": "0.20.0",
-        // The TestFlight app (cmux INTERNAL) and the App Store app (com.cmux.app), both on this Worker.
-        "APNS_TOPICS": "dev.cmux.mobile.prod,dev.cmux.app.internal,com.cmux.app",
+        // The TestFlight app (cmux INTERNAL), the App Store app (com.cmux.app) and the public TestFlight beta
+        // (cmux β, com.cmux.app.beta), all on this Worker.
+        "APNS_TOPICS": "dev.cmux.mobile.prod,dev.cmux.app.internal,com.cmux.app,com.cmux.app.beta",
         // Connectivity alerts: every post goes to #cmux-next-ios-alerts (channel ids are not secret).
         "CONNECTIVITY_ALERT_CHANNEL": "C0CHDSZJYU9",
         "CONNECTIVITY_ALERT_TEST_CHANNEL": "C0CHDSZJYU9",

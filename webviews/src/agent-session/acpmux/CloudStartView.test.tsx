@@ -302,7 +302,7 @@ test("a plan refusal shows the pricing card: cmux NEXT Plus, Pro and Max with Su
   expect(html).toContain("Machines up to 8 vCPU and 32 GB memory");
   expect(html).toContain("cmux NEXT Max");
   expect(html).toContain("$200 / month");
-  expect(html).toContain("Machines up to 16 vCPU and 64 GB memory");
+  expect(html).toContain("Machines up to 32 vCPU and 64 GB memory");
   // The first plan's Subscribe leads, and only it.
   expect(html).toMatch(
     /data-action="subscribe" data-plan="next_plus"[^>]*data-role="default"[^>]*>Subscribe<\/button>/,
@@ -952,7 +952,8 @@ test("the connection card offers the preserved send on This Mac", async () => {
     ),
   );
   const buttons = [...container.querySelectorAll("button")];
-  expect(buttons.map((button) => button.dataset.action)).toEqual(["addKey", "run-here", "dismiss"]);
+  // The card's one way in is Settings > Cloud > Cloud models (cloudSetup.ts `cloudSetupAction`), whatever the family.
+  expect(buttons.map((button) => button.dataset.action)).toEqual(["openSettings", "run-here", "dismiss"]);
   expect(buttons[1]?.textContent).toBe("Run on This Mac");
   expect(container.textContent).toContain(task);
   await act(async () => buttons[1]!.click());

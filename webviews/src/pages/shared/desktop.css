@@ -503,8 +503,9 @@ input[type="range"] {
 /* Everything clickable shows the arrow, its label and icons too, as in a native macOS app (user
    2026-10-30: "change all pointers back to cursor-default"; this replaces Leo's 2026-10-21 pointing
    hand). Zero specificity (:where), so a surface's own meaningful cursor still wins: text in a
-   field, a resize or drag cursor, zoom-in on an image. No sheet sets `cursor: pointer`
-   (clickable-cursor.test.ts, scripts/cmux-next/check-default-cursor.py).
+   field, a resize or drag cursor, zoom-in on an image. No sheet sets `cursor: pointer`, apart
+   from links in chat replies (Lucas 2026-12-05: agent-session/acpmux/chips/linkCursor.css;
+   clickable-cursor.test.ts, scripts/cmux-next/check-default-cursor.py).
    What is inside a clickable thing takes its cursor by inheritance (`cursor` inherits): the arrow
    over its label inside selectable text, since only `.selectable` itself sets the I-beam's `auto`
    (above), not its descendants, and a surface's own cursor on the clickable thing too, so a sent or

@@ -90,6 +90,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* IncludedZdrHint.tsx: its sentence ends on what it offers, so a narrow pane wraps it and cuts nothing. */
+.acpmux-cloud-hint[data-wrap="true"] .acpmux-cloud-hint-body {
+  overflow: visible;
+  white-space: normal;
+}
 .acpmux-cloud-hint-title {
   color: var(--agent-text);
   font-weight: 600;

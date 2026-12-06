@@ -71,12 +71,12 @@ for name in cmux acpmux optchat-chief; do
   if [[ -L "$bin" ]]; then echo "NCR $name path ${bin#"$app/"} -> $(readlink "$bin")"
   else echo "NCR $name path ${bin#"$app/"}"; fi
   ver="$(HOME="$work" bounded "$bin" --version 2>&1)"; rc=$?
-  ver="$(head -3 <<<"$ver" | tr '\n' ' ')"
+  ver="$(head -3 < <(printf '%s\n' "$ver") | tr '\n' ' ')"
   if [[ "$rc" -eq 142 ]]; then echo "NCR $name --version: no answer in 30 s"; status=1
   else echo "NCR $name --version: $ver"; fi
   if [[ "$name" == cmux ]]; then
     for verb in ${helps[@]+"${helps[@]}"}; do
-      IFS=+ read -r -a words <<<"$verb"
+      IFS=+ read -r -a words < <(printf '%s\n' "$verb")
       out="$(HOME="$work" bounded "$bin" "${words[@]}" --help 2>&1)"; rc=$?
       echo "NCR cmux ${words[*]} --help exit=$rc: $(printf '%s\n' "$out" | grep -m1 -v '^[[:space:]]*$')"
       [[ $rc -eq 0 ]] || status=1

@@ -105,7 +105,7 @@ for spec in ${trees[@]+"${trees[@]}"}; do
   (( code == 0 )) || { tail -n 60 "$log"; echo "STEPS-FAIL $tree terminal exit=$code"; exit "$code"; }
   fi
   [[ "+$benches+" == *+chat+* ]] || continue
-  IFS=, read -r -a plist <<<"$profiles"
+  IFS=, read -r -a plist < <(printf '%s\n' "$profiles")
   for p in "${plist[@]}"; do
     log="$work/$tree-chat-$p.log"
     set +e

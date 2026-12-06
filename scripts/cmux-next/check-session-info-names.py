@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Session Info is never called Inspector in its code (Leo, 2026-10-31: "WHY THE FUCK IS IT STILL
+"""Session Info is never called Inspector in its code (Leo, 2026-10-31: "Why is it still
 CALLED INSPECTOR IN THE CODE STOP CALLING IT THAT").
 
 The agent pane's right-hand panel is Session Info. webviews/test/session-info-name.test.ts keeps

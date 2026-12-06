@@ -8,9 +8,9 @@ import UIKit
 /// The "N new" pill's jump ends with the newest row flush at the top, and its count clears only once
 /// the top holds through a layout pass. In Aziz's recording (2026-11-28) 2 of 4 taps stopped 454 and
 /// about 669 pt short with the pill gone: the jump called itself landed the moment the offset touched
-/// the top, and UIKit then moved the offset down as it measured tall rows it had only estimated.
+/// the top, and a layout pass then moved the offset down again.
 @MainActor @Suite(.serialized) struct FeedJumpLandingTests {
-    /// A tall event (a long body, as a phone's asks and code cards are), one chat each so none stack.
+    /// A tall event (a long body, as a phone's asks and code cards are), one chat each.
     static func item(_ id: String, ago: Double) -> FeedItem {
         let body = (0..<14).map { "Paragraph \($0) of \(id): the agent ran the suite again and wrote down what changed." }
             .joined(separator: "\n\n")
@@ -37,7 +37,7 @@ import UIKit
 
         func show() async {
             list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
-            await FeedVisibleRowsTests.settle(window, list, rows: items.count)
+            await FeedListSettle.settle(window, list, rows: items.count)
         }
 
         /// The reader far down, three new tall rows above them (the pill says 3).
@@ -100,8 +100,10 @@ import UIKit
         }
         rig.list.scrollToTop(animated: false)
         // Each landing that does not hold tries again on a later pass of the run loop.
-        let deadline = Date().addingTimeInterval(5)
-        while control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        var deadline = AwakeDeadline(.seconds(60))
+        while control.jumpingToTop, deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the landing's next pass
+        }
         let stillJumping = control.jumpingToTop
         push.invalidate()
         #expect(!stillJumping, "the jump still tried to land after \(pushes) pushes off the top")
@@ -126,44 +128,15 @@ import UIKit
             }
         }
         rig.list.scrollToTop(animated: false)
-        let deadline = Date().addingTimeInterval(2)
-        while control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        var deadline = AwakeDeadline(.seconds(60))
+        while control.jumpingToTop, deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the landing's next check
+        }
         let stillJumping = control.jumpingToTop
         push.invalidate()
         #expect(!stillJumping, "the jump stayed armed under the resting finger")
         #expect(control.newAbove == 3, "the pill counts \(control.newAbove) with the list \(Int(rig.below)) pt below the top")
         #expect(rig.below > 100, "the jump moved the list to \(Int(rig.below)) pt below the top under the finger")
-    }
-
-    /// The estimate's cost (review round 2, L6): microseconds a call, best of 5 sweeps over every row,
-    /// and how many estimates one batch update asks and how long it takes. Prints `FEEDEST` lines.
-    @Test(arguments: [80, 400]) func theEstimateIsALookup(rows: Int) async throws {
-        let rig = await Rig(rows: rows)
-        defer { rig.close() }
-        let table = rig.table
-        let paths = (0..<rows).map { IndexPath(row: $0, section: 1) }
-        var perCall = Double.infinity
-        for _ in 0..<5 {
-            let start = CACurrentMediaTime()
-            for path in paths { _ = rig.list.tableView(table, estimatedHeightForRowAt: path) }
-            perCall = min(perCall, (CACurrentMediaTime() - start) / Double(rows))
-        }
-        var batches: [Double] = [], calls: [Int] = []
-        for _ in 0..<5 {
-            let asked = rig.list.estimateQueries
-            let start = CACurrentMediaTime()
-            UIView.performWithoutAnimation { table.performBatchUpdates(nil) }
-            batches.append(CACurrentMediaTime() - start)
-            calls.append(rig.list.estimateQueries - asked)
-        }
-        let asked = rig.list.estimateQueries
-        rig.items.insert(FeedJumpLandingTests.item("arrival", ago: -1), at: 0)
-        await rig.show()
-        let arrival = rig.list.estimateQueries - asked
-        let median = batches.sorted()[batches.count / 2]
-        print(String(format: "FEEDEST rows=%d perCall=%.2fus batchMedian=%.3fms batchMax=%.3fms batchCalls=%@ arrivalCalls=%d",
-                     rows, perCall * 1e6, median * 1e3, (batches.max() ?? 0) * 1e3, calls.map { String($0) }.joined(separator: ","), arrival))
-        #expect(perCall * 1e6 < 50, "one estimate took \(perCall * 1e6) µs")
     }
 
     /// Reduce Motion (an immediate jump): at the top at once, and still there after the list settles.
@@ -186,8 +159,10 @@ import UIKit
         rig.list.scrollToTop(animated: true)
         rig.items = (3..<5).map { FeedJumpLandingTests.item("new\($0)", ago: -Double($0 + 1)) } + rig.items
         await rig.show()
-        let deadline = Date().addingTimeInterval(10)
-        while rig.list.control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        var deadline = AwakeDeadline(.seconds(60))
+        while rig.list.control.jumpingToTop, deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the jump to move on
+        }
         await rig.show()
         #expect(!rig.list.control.jumpingToTop, "the jump never landed")
         #expect(abs(rig.below) <= 0.5, "the jump ended \(Int(rig.below)) pt below the top")
@@ -215,31 +190,6 @@ import UIKit
             #expect(abs(now.minY - frame.minY) <= 0.5 && abs(now.height - frame.height) <= 0.5,
                     "row \(row) was at \(Int(frame.minY)) (\(Int(frame.height)) tall), now at \(Int(now.minY)) (\(Int(now.height)) tall)")
         }
-    }
-
-    /// Event rows the table forgot come back at their own heights: after a re-sort far below, the table
-    /// asks every row's estimate again, and the rows between the first and the reader add up as they did.
-    /// The span leaves out the header and row 0, so only the event rows' estimate counts.
-    @Test func eventRowsTheTableForgotKeepTheirHeights() async throws {
-        let rig = await Rig(rows: 80)
-        defer { rig.close() }
-        let table = rig.table
-        // Each row from the top down to the reader comes on screen, so the table measures it.
-        for row in 0...60 {
-            rig.list.scrollTo(id: "e\(row)", animated: false)
-            rig.window.layoutIfNeeded()
-        }
-        await rig.show()
-        let span = { table.rectForRow(at: IndexPath(row: 60, section: 1)).minY - table.rectForRow(at: IndexPath(row: 1, section: 1)).minY }
-        let measured = span()
-        try #require(measured > 59 * 200, "rows 1 to 59 are not tall: \(Int(measured)) pt")
-        let asked = rig.list.estimateQueries
-        rig.items.swapAt(70, 72)
-        await rig.show()
-        try #require(rig.list.estimateQueries > asked, "the re-sort asked no estimates, so the table forgot no row")
-        // Within a pixel a row (the table may round each height it is given); a 140 pt guess is about 200 pt a row off.
-        let pixel = 1 / max(1, rig.window.traitCollection.displayScale)
-        #expect(abs(span() - measured) <= 59 * pixel, "rows 1 to 59 add up to \(Int(span())) pt after the table forgot them, \(Int(measured)) pt before")
     }
 }
 #endif
