@@ -858,11 +858,13 @@ function Columns({
         : undefined;
   // A search naming a level or Fast ("opus 5.5 medium fast", Lawrence 2026-11-10: "we should communicate
   // this better (that medium is selected)"; "codex sol high", Leo: "it should highlight the path"): the settings column shows what Enter lands, level checked and lit, Fast on.
-  const named =
-    query && focus && !picked && handPickedUnder !== query && (focus.effort || focus.fast) ? focus : undefined;
+  // It wins over a pick held from before this query (a chat that runs or holds Gemini 4 Neon at Medium,
+  // then "neon xhigh": user report 2026-12-06, Medium stayed checked and Return left it), not over a level
+  // or Fast picked by hand under this same query.
+  const named = query && focus && handPickedUnder !== query && (focus.effort || focus.fast) ? focus : undefined;
   const level =
-    picked?.effort ??
     named?.effort ??
+    picked?.effort ??
     mine?.effort ??
     (focus ? (focusRuns ? effort?.current : (focus.effort ?? carriedLevel(focus))) : undefined);
   // A level shows a check when really chosen: the session's, or picked here.
@@ -873,11 +875,14 @@ function Columns({
     ? focus?.offers?.find((offer) => keyOf(offer) === keyOf(picked))
     : focus?.offers?.find((offer) => offer.id === current && focus.family === families.current);
   const fastShown = focus ? (focusRuns ? !!fast : !!focus.canFast) : false;
-  const fastOn = picked
-    ? !!picked.fast
-    : named?.fast
-      ? true
+  const fastOn = named?.fast
+    ? true
+    : picked
+      ? !!picked.fast
       : (mine?.fast ?? (focus ? (focusRuns ? !!fast?.checked : carriedFast(focus)) : false));
+  /// Whether the level or Fast a query named differs from what the held or picked row already has.
+  const namedDiffers = (query: QuickModel, held: QuickModel) =>
+    (!!query.effort && query.effort !== held.effort) || (!!query.fast && !held.fast);
   // A model the harness cannot start takes no level, provider or Fast.
   const focusOff = !!focus?.disabled;
   /// The row with the check: the pick made here, else another harness's held model, else the running one.
@@ -1047,13 +1052,15 @@ function Columns({
       setFastOffFor(focusKey);
     } else {
       if (!picked) setFastOffFor(undefined);
-      hold(picked ?? focus, { ...(picked?.effort ? { effort: picked.effort } : {}), fast: on });
+      const shownLevel = named?.effort ?? picked?.effort;
+      hold(picked ?? focus, { ...(shownLevel ? { effort: shownLevel } : {}), fast: on });
     }
   };
   /// A provider of the shown model keeps the level and Fast picked here.
   const pickOffer = (offer: QuickModel) => {
     if (focusOff) return;
-    hold(offer, { ...(picked?.effort ? { effort: picked.effort } : {}), fast: fastOn });
+    const shownLevel = named?.effort ?? picked?.effort;
+    hold(offer, { ...(shownLevel ? { effort: shownLevel } : {}), fast: fastOn });
   };
   const runTune = (index: number) => {
     const row = tuneRows[index];
@@ -1150,7 +1157,8 @@ function Columns({
       }
       // Return commits: it lands the highlighted row and closes the menu.
       if (col === 2 && tuneKeys) runTune(tuneHl);
-      else if (col === 1 && focus && !picked) pickModel(hl);
+      // A row already picked or held lands again when the query names a level or Fast it does not have.
+      else if (col === 1 && focus && (!picked || (named && namedDiffers(named, picked)))) pickModel(hl);
       close();
       return;
     }
