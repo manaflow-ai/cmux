@@ -6,11 +6,15 @@ import XCTest
 /// bottom, captured in light and dark as `uistate~~native-scroll-edge~~<screen>-<place>~~<look>`.
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref HEAD_SHA \
-///       --arg shots --arg ux-parity=NativeScrollEdgeParityUITests --arg base=BASE_SHA [--arg device=iPhone,16e]
+///       --arg shots --arg ux-parity=NativeScrollEdgeChatParityUITests --arg base=BASE_SHA [--arg device=iPhone,16e]
+///
+/// The scenes are split over three suites (`NativeScrollEdgeChatParityUITests`,
+/// `NativeScrollEdgeWorkspaceParityUITests`, `NativeScrollEdgeScreensParityUITests`), one step each: all 27
+/// scenes in one step run past the controller's limit for a simulator step.
 ///
 /// The step fails these states on purpose (the edge is what changed); its before/after/diff stills are
 /// the evidence. Scrolls are held drags of fixed lengths, so both apps land on the same rows.
-final class NativeScrollEdgeParityUITests: UIStateCaptureCase {
+class NativeScrollEdgeParityUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     static let group = "native-scroll-edge"
 
@@ -104,39 +108,53 @@ final class NativeScrollEdgeParityUITests: UIStateCaptureCase {
         }
     }
 
-    @MainActor
-    func testNativeScrollEdgeStates() {
+    // MARK: Scenes by suite
+
+    /// The agent chat: in the workspace, on its own page and as a tab.
+    static var chatScenes: [Scene] {
         var scenes: [Scene] = []
         // The workspace agent chat under TabsKit's top bar, and its composer at the bottom.
-        scenes += Self.places("agent-chat", args: Self.workspace, env: Self.strip, opensAtEnd: true) { app in
-            Self.openWorkspace(app)
+        scenes += places("agent-chat", args: workspace, env: strip, opensAtEnd: true) { app in
+            openWorkspace(app)
         }
         // The agent chat with its composer (the bottom edge under the dock) on its own page and as a tab.
-        scenes += Self.places("chat-composer", args: ["-cmux-mobile-demo", "kbd-chat"], settle: 6, opensAtEnd: true) { app in
+        scenes += places("chat-composer", args: ["-cmux-mobile-demo", "kbd-chat"], settle: 6, opensAtEnd: true) { app in
             C.wait(app.textViews["chat.composer.field"], "the composer", timeout: 30)
         }
-        scenes += Self.places("tab-composer", args: ["-cmux-mobile-demo", "kbd-tab"], settle: 6, opensAtEnd: true) { app in
+        scenes += places("tab-composer", args: ["-cmux-mobile-demo", "kbd-tab"], settle: 6, opensAtEnd: true) { app in
             C.wait(app.textViews["chat.composer.field"], "the composer", timeout: 30)
         }
+        return scenes
+    }
+
+    /// The terminal, the tab grid and Chief.
+    static var workspaceScenes: [Scene] {
+        var scenes: [Scene] = []
         // The terminal: status bar and TabsKit's bar at the top, the composer card at the bottom.
-        scenes += Self.places("terminal", args: Self.workspace, env: Self.strip, opensAtEnd: true) { app in
-            C.steps([{ Self.openWorkspace(app) }, { Self.openTab(app, "zsh") }, { Self.fillTerminal(app) }])
+        scenes += places("terminal", args: workspace, env: strip, opensAtEnd: true) { app in
+            C.steps([{ openWorkspace(app) }, { openTab(app, "zsh") }, { fillTerminal(app) }])
         }
         // The tab grid's bars.
-        scenes += Self.places("tab-grid", args: Self.workspace,
-                              env: Self.strip.merging(["CMUX_MOBILE_MOCK_STRIP_TABS": "60"]) { $1 }, opensAtEnd: false) { app in
+        scenes += places("tab-grid", args: workspace,
+                         env: strip.merging(["CMUX_MOBILE_MOCK_STRIP_TABS": "60"]) { $1 }, opensAtEnd: false) { app in
             C.steps([
-                { Self.openWorkspace(app) },
-                { C.tap(app.buttons.matching(Self.tabsLabel).firstMatch, "Tabs") },
+                { openWorkspace(app) },
+                { C.tap(app.buttons.matching(tabsLabel).firstMatch, "Tabs") },
                 { C.wait(app.staticTexts["workspace.grid.title"], "the grid", timeout: 10) },
                 { C.pause(1.5); return nil },
             ])
         }
         // Chief (the conversation's header and composer).
-        scenes += Self.places("chief", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-long-history"],
-                              settle: 6, opensAtEnd: true) { _ in nil }
+        scenes += places("chief", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-long-history"],
+                         settle: 6, opensAtEnd: true) { _ in nil }
+        return scenes
+    }
+
+    /// Files and Artifacts, a diff file and a Chief voice call.
+    static var screensScenes: [Scene] {
+        var scenes: [Scene] = []
         // Files and Artifacts (its chip bar).
-        scenes += Self.places("artifacts", args: ["-cmux-mobile-demo", "disclosure-chat"], settle: 6, opensAtEnd: false) { app in
+        scenes += places("artifacts", args: ["-cmux-mobile-demo", "disclosure-chat"], settle: 6, opensAtEnd: false) { app in
             C.steps([
                 { C.tap(app.navigationBars.buttons["More"].firstMatch, "chat More", timeout: 30) },
                 { C.tap(C.label(app, contains: "Files and Artifacts"), "Files and Artifacts") },
@@ -144,11 +162,11 @@ final class NativeScrollEdgeParityUITests: UIStateCaptureCase {
             ])
         }
         // A diff file (its sticky header).
-        scenes += Self.places("diff", args: [], env: ["CMUX_MOBILE_LIST_SCREEN": "diff", "CMUX_MOBILE_LIST_COUNT": "6",
-                                                      "CMUX_MOBILE_LIST_PASSES": "0"], settle: 8, opensAtEnd: false) { _ in nil }
+        scenes += places("diff", args: [], env: ["CMUX_MOBILE_LIST_SCREEN": "diff", "CMUX_MOBILE_LIST_COUNT": "6",
+                                                 "CMUX_MOBILE_LIST_PASSES": "0"], settle: 8, opensAtEnd: false) { _ in nil }
         // A Chief voice call (its captions between the header and the controls).
-        scenes += Self.places("voice-call", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"],
-                              env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 6, opensAtEnd: true) { app in
+        scenes += places("voice-call", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"],
+                         env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 6, opensAtEnd: true) { app in
             C.steps([
                 { C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief") },
                 { let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
@@ -157,6 +175,24 @@ final class NativeScrollEdgeParityUITests: UIStateCaptureCase {
                 { C.pause(4); return nil },
             ])
         }
-        capture(scenes)
+        return scenes
     }
+}
+
+/// The agent chat's scenes (`NativeScrollEdgeParityUITests.chatScenes`).
+final class NativeScrollEdgeChatParityUITests: NativeScrollEdgeParityUITests {
+    @MainActor
+    func testNativeScrollEdgeChatStates() { capture(Self.chatScenes) }
+}
+
+/// The terminal's, the tab grid's and Chief's scenes.
+final class NativeScrollEdgeWorkspaceParityUITests: NativeScrollEdgeParityUITests {
+    @MainActor
+    func testNativeScrollEdgeWorkspaceStates() { capture(Self.workspaceScenes) }
+}
+
+/// Files and Artifacts', the diff file's and the voice call's scenes.
+final class NativeScrollEdgeScreensParityUITests: NativeScrollEdgeParityUITests {
+    @MainActor
+    func testNativeScrollEdgeScreensStates() { capture(Self.screensScenes) }
 }
