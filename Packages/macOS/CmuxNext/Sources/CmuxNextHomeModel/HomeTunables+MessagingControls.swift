@@ -1,7 +1,7 @@
 public import CmuxHomeCore
 public import CmuxNextDesignTokens
 
-extension HomeTunables {
+nonisolated extension HomeTunables {
     /// Shows the top-left Chats sidebar toggle and Compose buttons in Home (`HomeChatColumnView`,
     /// `HomeSidebarSplitView`), and allows opening the inner conversation list. Off by default
     /// (Lawrence 2026-12-05: remove the top-left buttons for now; toggleable in Debug Settings).
