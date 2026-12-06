@@ -77,16 +77,18 @@ import UIKit
         }
     }
 
-    /// The dev-build card as drawn, in both looks, at an iPhone 17's and an iPhone SE's card width, attached
-    /// to the result bundle for the PR. A blank capture fails.
-    @Test func recordTheDevBuildCard() throws {
-        let widget = try #require(ChiefWidgetCatalog.useCase("dev-build")?.variants.first?.widget)
+    /// The two cards that wrapped inside a phrase (the dev build's button detail, the compact approve card's
+    /// subtitle "… · saves $3.80/day") as drawn, in both looks, at an iPhone 17's and an iPhone SE's card
+    /// width, attached to the result bundle for the PR. A blank capture fails.
+    @Test(arguments: [("dev-build", 0), ("approve", 1)])
+    func recordTheCardsThatWrapped(useCase: String, variant: Int) throws {
+        let widget = try #require(ChiefWidgetCatalog.useCase(useCase)?.variants[variant].widget)
         for width in [CGFloat(374), 347] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let image = Self.render(ChiefWidgetCard(widget: widget), width: width, style: style)
-                #expect(Self.inkFraction(image, dark: style == .dark) > 0.005, "the \(style == .dark ? "dark" : "light") shot draws text")
-                let name = "detail-lines-dev-build-\(Int(width))-\(style == .dark ? "dark" : "light").png"
-                if let png = image.pngData() { Attachment.record(png, named: name) }
+                let look = style == .dark ? "dark" : "light"
+                #expect(Self.inkFraction(image, dark: style == .dark) > 0.005, "the \(look) shot draws text")
+                if let png = image.pngData() { Attachment.record(png, named: "detail-lines-\(widget.id)-\(Int(width))-\(look).png") }
             }
         }
     }

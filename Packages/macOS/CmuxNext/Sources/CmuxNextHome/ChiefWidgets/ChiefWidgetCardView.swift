@@ -45,7 +45,12 @@ struct ChiefWidgetCardBuilder {
 
     private func header(_ widget: ChiefWidget) -> NSView {
         var text: [NSView] = [cwLabel(widget.title, ink.title, ink.text, lines: 2)]
-        if let subtitle = widget.subtitle { text.append(cwLabel(subtitle, ink.detail, ink.secondary, lines: 2)) }
+        if let subtitle = widget.subtitle {
+            // Phrases joined by " · " break only between phrases, as the big button's detail does.
+            text.append(subtitle.contains(ChiefWidgetPhrases.separator)
+                ? CWPhraseLines(subtitle, font: ink.detail, color: ink.secondary) as NSView
+                : cwLabel(ChiefWidgetPhrases.phrases(subtitle).first ?? subtitle, ink.detail, ink.secondary, lines: 2))
+        }
         let words = cwColumn(text, spacing: 2)
         guard let symbol = widget.symbol else { return words }
         let glyph = cwSymbol(symbol, widget.tone == .neutral ? ink.secondary : ink.tone(widget.tone), size: 15, weight: .semibold)

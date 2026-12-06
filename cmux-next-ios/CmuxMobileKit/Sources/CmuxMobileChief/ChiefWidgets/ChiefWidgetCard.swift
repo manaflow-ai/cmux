@@ -44,7 +44,15 @@ struct ChiefWidgetCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: widget.title).font(.headline).foregroundStyle(.primary)
                 if let subtitle = widget.subtitle {
-                    Text(verbatim: subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    // Phrases joined by " · " break only between phrases, as the big button's detail does.
+                    Group {
+                        if subtitle.contains(ChiefWidgetPhrases.separator) {
+                            ChiefWidgetDetailLines(detail: subtitle)
+                        } else {
+                            Text(verbatim: ChiefWidgetPhrases.phrases(subtitle).first ?? subtitle).lineLimit(2)
+                        }
+                    }
+                    .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
