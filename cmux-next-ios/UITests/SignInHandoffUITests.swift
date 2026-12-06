@@ -15,7 +15,7 @@ import XCTest
 /// next one has settled (`-cmux-mobile-handoff-meter`, `HandoffMeter`), and the test judges those
 /// frames (`HandoffFrames`): the next screen comes over several frames, never in one (a cut: the
 /// email sheet fully up in one frame, setup in the next); no frame is the bare background; the screen
-/// that arrives does not move once it is there. A screenshot loop read one frame in five, which cannot
+/// that arrives holds still while it comes in and once it is there. A screenshot loop read one frame in five, which cannot
 /// tell a sheet that vanished from one that slid away fast. Light and dark. The run's `video` films
 /// it; `reducemotion=1` runs it with Reduce Motion.
 ///
@@ -161,6 +161,8 @@ final class SignInHandoffUITests: XCTestCase {
                                         "\(name): \(verdict.betweenFrames) frames between the screen being left and the next one (\(verdict.summary))")
         }
         if !home {
+            XCTAssertLessThanOrEqual(verdict.receded, HandoffFrames.recededShare,
+                                     "\(name): the next screen moved while it came in: its share fell back \(Int(verdict.receded * 100))% (\(verdict.summary))")
             XCTAssertTrue(verdict.movedAfterArriving.isEmpty,
                           "\(name): the screen moved after it arrived: frames \(verdict.movedAfterArriving) (\(verdict.summary))")
         }
@@ -474,6 +476,12 @@ private struct HandoffFrames {
     let blankFrames: [Int]
     /// Frames after `arrivedAt` further than 4% (and 1.5) from the settled screen.
     let movedAfterArriving: [Int]
+    /// How far `newShares` fell below its highest so far, from `leftAt` to `arrivedAt`: the next screen
+    /// moving while it came in. A crossfade or a slide over a screen that holds still only adds to it
+    /// (the provider rows and sign-out: 0 in every run). T48: setup's first page was laid out above
+    /// sign-in's keyboard and grew as the keyboard went down with the sheet, 3 to 16% back.
+    let receded: Double
+    static let recededShare = 0.03
 
     init?(_ frames: [MeterFrame]) {
         guard frames.count >= 3, let old = frames.first?.pixels, let end = frames.last?.pixels else { return nil }
@@ -524,15 +532,25 @@ private struct HandoffFrames {
         movedAfterArriving = arrived.map { first in
             distances.indices.filter { $0 > first && distances[$0] > max(1.5, 0.04 * scale) }
         } ?? []
+        receded = left.flatMap { left in
+            arrived.map { arrived in
+                var peak = 0.0, fall = 0.0
+                for index in left...arrived {
+                    peak = max(peak, newShares[index])
+                    fall = max(fall, peak - newShares[index])
+                }
+                return fall
+            }
+        } ?? 0
     }
 
     var summary: String {
         let sorted = gaps.dropFirst().sorted()
         let gap = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
-        return String(format: "frames=%d gap_p50=%.0fms gap_max=%.0fms span=%.1f biggest=%.2f@%d(gap %.0fms) between=%d%@ left=%@ arrived=%@ blank=%d moved=%d",
+        return String(format: "frames=%d gap_p50=%.0fms gap_max=%.0fms span=%.1f biggest=%.2f@%d(gap %.0fms) between=%d%@ left=%@ arrived=%@ blank=%d moved=%d receded=%.2f",
                       times.count, gap, sorted.last ?? 0, span, biggestStep.share, biggestStep.index, biggestStep.gapMs, betweenFrames,
                       movedUnread ? "(unread stall)" : "",
-                      leftAt.map(String.init) ?? "-", arrivedAt.map(String.init) ?? "-", blankFrames.count, movedAfterArriving.count)
+                      leftAt.map(String.init) ?? "-", arrivedAt.map(String.init) ?? "-", blankFrames.count, movedAfterArriving.count, receded)
     }
 }
 
