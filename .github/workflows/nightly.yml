@@ -2411,8 +2411,25 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
+      # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
+      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
+      # 15 min, with no API call, and attests again; a second failure still fails the job.
       - name: Attest immutable SSH daemon assets
+        id: attest_daemon
         if: needs.decide.outputs.build_only != 'true'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
+
+      - name: Pause before attesting again
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
+        timeout-minutes: 16
+        run: sleep 900
+
+      - name: Attest immutable SSH daemon assets (again)
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
