@@ -4095,7 +4095,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/setup/repo/*",
   "cmux-tui/crates/cmux-tui/src/cli/start_stages/*",
   "cmux-tui/crates/cmux-tui/src/cli/status/*",
-  "cmux-tui/crates/cmux-tui/src/cli/stress_mock/*",
   "cmux-tui/crates/cmux-tui/src/cli/terminal_talk/*",
   "cmux-tui/crates/cmux-tui/src/cli/tests/*",
   "cmux-tui/crates/cmux-tui/src/cli/theme_file/*",
