@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 
 import type { Locale } from "../../../../i18n/routing";
 import { buildAlternates } from "../../../../i18n/seo";
+import { AnalyticsChoice } from "./analytics-choice";
+import { analyticsPrivacySection, analyticsPrivacySectionId } from "./analytics";
 import { cmuxCloudPrivacySection } from "./cmux-cloud";
 import {
   type PrivacyPolicySection,
@@ -27,18 +29,25 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function PrivacyPolicyPage({ params }: PageProps) {
   const { locale } = await params;
   const content = privacyPolicyForLocale(locale);
-  const sections = [
+  const leadingSections = [
     ...content.sections.slice(0, 2),
     irohDisclosureForLocale(locale),
-    ...content.sections.slice(2),
   ];
+  const trailingSections = content.sections.slice(2);
 
   return (
     <>
       <h1>{content.title}</h1>
       <p>{lastUpdatedForLocale(locale)}</p>
-      {sections.map((section, index) => (
-        <PolicySection key={index} section={section} />
+      {leadingSections.map((section, index) => (
+        <PolicySection key={`leading-${index}`} section={section} />
+      ))}
+      <section id={analyticsPrivacySectionId}>
+        <PolicySection section={analyticsPrivacySection} />
+        <AnalyticsChoice />
+      </section>
+      {trailingSections.map((section, index) => (
+        <PolicySection key={`trailing-${index}`} section={section} />
       ))}
       <section id="cmux-cloud">
         <PolicySection section={cmuxCloudPrivacySection} />
@@ -48,26 +57,26 @@ export default async function PrivacyPolicyPage({ params }: PageProps) {
 }
 
 const lastUpdatedByLocale = {
-  en: "Last updated: November 24, 2026",
-  ja: "最終更新日: 2026 年 11 月 24 日",
-  "zh-CN": "最后更新：2026 年 11 月 24 日",
-  "zh-TW": "最後更新：2026 年 11 月 24 日",
-  ko: "최종 업데이트: 2026년 11월 24일",
-  de: "Zuletzt aktualisiert: 24. November 2026",
-  es: "Última actualización: 24 de noviembre de 2026",
-  fr: "Dernière mise à jour : 24 novembre 2026",
-  it: "Ultimo aggiornamento: 24 novembre 2026",
-  da: "Senest opdateret: 24. november 2026",
-  pl: "Ostatnia aktualizacja: 24 listopada 2026 r.",
-  ru: "Последнее обновление: 24 ноября 2026 г.",
-  bs: "Posljednje ažuriranje: 24. novembar 2026.",
-  ar: "آخر تحديث: 24 نوفمبر 2026",
-  no: "Sist oppdatert: 24. november 2026",
-  "pt-BR": "Última atualização: 24 de novembro de 2026",
-  th: "อัปเดตล่าสุด: 24 พฤศจิกายน 2026",
-  tr: "Son güncelleme: 24 Kasım 2026",
-  km: "បានធ្វើបច្ចុប្បន្នភាពចុងក្រោយ៖ 24 វិច្ឆិកា 2026",
-  uk: "Останнє оновлення: 24 листопада 2026 р.",
+  en: "Last updated: December 5, 2026",
+  ja: "最終更新日: 2026 年 12 月 5 日",
+  "zh-CN": "最后更新：2026 年 12 月 5 日",
+  "zh-TW": "最後更新：2026 年 12 月 5 日",
+  ko: "최종 업데이트: 2026년 12월 5일",
+  de: "Zuletzt aktualisiert: 5. Dezember 2026",
+  es: "Última actualización: 5 de diciembre de 2026",
+  fr: "Dernière mise à jour : 5 décembre 2026",
+  it: "Ultimo aggiornamento: 5 dicembre 2026",
+  da: "Senest opdateret: 5. december 2026",
+  pl: "Ostatnia aktualizacja: 5 grudnia 2026 r.",
+  ru: "Последнее обновление: 5 декабря 2026 г.",
+  bs: "Posljednje ažuriranje: 5. decembar 2026.",
+  ar: "آخر تحديث: 5 ديسمبر 2026",
+  no: "Sist oppdatert: 5. desember 2026",
+  "pt-BR": "Última atualização: 5 de dezembro de 2026",
+  th: "อัปเดตล่าสุด: 5 ธันวาคม 2026",
+  tr: "Son güncelleme: 5 Aralık 2026",
+  km: "បានធ្វើបច្ចុប្បន្នភាពចុងក្រោយ៖ 5 ធ្នូ 2026",
+  uk: "Останнє оновлення: 5 грудня 2026 р.",
 } satisfies Record<Locale, string>;
 
 function lastUpdatedForLocale(locale: string): string {
