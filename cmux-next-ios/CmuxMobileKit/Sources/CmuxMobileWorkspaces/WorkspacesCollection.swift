@@ -1645,6 +1645,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var knobEnds = (top: CGFloat(0), bottom: CGFloat(0))
     /// The shortest the system draws its indicator: a list long enough to ask for less gets this.
     static let knobShortest: CGFloat = 36
+    /// What the system keeps clear at each end of its indicator's track (read off the indicator's
+    /// own frame, iOS 27: it rests 3 pt inside the track's end). Left out, the indicator sat up to
+    /// 5 pt early; should the system change it, the place is off by under a hundredth of the track.
+    static let knobPad: CGFloat = 3
     /// `devswitch.workspaces.knob` = `pages`: the indicator shows the place in the pages held (the
     /// earlier way), not in the whole list.
     private static var knobShowsWholeList: Bool {
@@ -1663,7 +1667,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     ///     travel = (held - screen) / (all - screen) * (track - length)
     ///
     /// in rows' heights (the mean of the rows held stands for the rest: only the indicator's
-    /// place leans on it, by a few points). Nothing here reads or draws a row.
+    /// place leans on it, by a few points). The system keeps `knobPad` clear at each end of
+    /// whatever track it is given, so `track` here is the full one less both pads, and the
+    /// shortened one is given them back. Nothing here reads or draws a row.
     func placeKnob() {
         guard let collectionView else { return }
         var ends = (top: CGFloat(0), bottom: CGFloat(0))
@@ -1675,11 +1681,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         if Self.knobShowsWholeList, rows.before + rows.after > 0, rows.held > 0, visible > 0, held > visible, track > Self.knobShortest * 2 {
             let row = held / CGFloat(rows.held)
             let all = held + row * CGFloat(rows.before + rows.after)
-            let length = max(Self.knobShortest, track * visible / all)
-            let room = track - length
+            let run = track - Self.knobPad * 2
+            let length = max(Self.knobShortest, run * visible / all)
+            let room = run - length
             let top = row * CGFloat(rows.before) / (all - visible) * room
             let travel = (held - visible) / (all - visible) * room
-            ends = (max(0, top), max(0, track - top - travel - length))
+            ends = (max(0, top), max(0, run - top - travel - length))
         }
         // Whole points: the content's length moves by fractions as rows are measured.
         ends = (ends.top.rounded(), ends.bottom.rounded())
