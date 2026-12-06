@@ -596,4 +596,64 @@ struct NoticeLine: View {
         .accessibilityIdentifier("chat.notice")
     }
 }
+
+/// A turn the agent ran for a background command's end, as the Mac's `BackgroundTurnLine` draws
+/// it: the clock and one quiet line, "Background task finished: <task>" (a failure's clock in
+/// red). While the turn runs its words shimmer, as a running tool row's do; one that holds the
+/// turn's rows (an acknowledgement) opens them under it with a tap, as "Worked for" does.
+struct BackgroundTaskLine: View {
+    let line: ChatRow.BackgroundLine
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cmuxMobileDrawsStill) private var still
+
+    var body: some View {
+        if line.opens {
+            Button {
+                toggleDisclosure(holdFold, key: line.id, in: disclosures) { disclosures?.set(line.id, !line.open) }
+            } label: {
+                words
+                    // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .padding(.vertical, -6)
+            .accessibilityLabel(line.end.text)
+            .accessibilityValue(line.open ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("chat.backgroundTask")
+        } else {
+            // Nothing to open (a failure, a report, which draw under it): a line, no button.
+            words
+                .frame(minHeight: 32)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(line.end.text)
+                .accessibilityIdentifier("chat.backgroundTask")
+        }
+    }
+
+    private var words: some View {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+            Image(systemName: "clock")
+                .font(.system(size: 14))
+                .foregroundStyle(line.end.failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                .frame(width: 18)
+            Shimmer(active: line.running && !reduceMotion && !still) {
+                Text(line.end.text)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if line.opens {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(line.open ? 90 : 0))
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
 #endif

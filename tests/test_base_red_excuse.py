@@ -3367,6 +3367,25 @@ class StatusOnlyChecks(unittest.TestCase):
                                             "is success") for line in lines), lines)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
 
+    def test_a_success_status_the_pool_posted_with_no_actions_job_is_no_red(self):
+        """cmux#75310 at 9139817bf9c1 (2026-12-05): 'land gates (routed step-table checks)' is a success status from the
+        owned pool with no job of that name in any run that tested the commit; it was refused (red_not_excused).
+        A green status the pool posts is no red, and no run is read for it."""
+        name = "land gates (routed step-table checks)"
+        self.status = {"context": name, "state": "success", "description": "passed on the cmux pool",
+                       "target_url": "http://100.89.225.106:18765/v1/required-checks?head=" + HEAD}
+        lines = excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
+        self.assertTrue(any(line.startswith(f"excused '{name}': its newest status on {HEAD} is success")
+                            for line in lines), lines)
+        self.assertFalse([r for r in self.gh.routes if "/actions/runs/" in r])
+
+    def test_a_failed_pool_status_is_still_refused(self):
+        name = "land gates (routed step-table checks)"
+        self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
+                       "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
+
     def test_a_dispatch_run_named_for_the_head_tested_the_head_before_and_after(self):
         """cmux#63955 at 3bf87e15 (2026-11-28): cmux-next-hot-verify.yml's result run is a workflow_dispatch on the
         feat-cmux-next tip, so its head_sha is the tip, and its run name names the head it looked at. Before: tested
