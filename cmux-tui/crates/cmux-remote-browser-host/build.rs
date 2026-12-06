@@ -17,9 +17,16 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The app's CEF shim sources: rb_shim.mm takes its switch filter
+/// (command_line_apply.h) from there, so both hosts drop the same switches.
+const SWITCH_FILTER: &str = "../../../Packages/macOS/CmuxNext/CEFShim/src";
+
 fn main() {
     println!("cargo:rerun-if-changed=csrc/rb_shim.mm");
     println!("cargo:rerun-if-changed=csrc/rb_shim.h");
+    // The app's Chromium switch filter, shared with the app's CEF shim.
+    println!("cargo:rerun-if-changed={SWITCH_FILTER}/command_line_apply.h");
+    println!("cargo:rerun-if-changed={SWITCH_FILTER}/command_line_switches.h");
     println!("cargo:rerun-if-env-changed=CEF_PATH");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
@@ -55,6 +62,7 @@ fn main() {
         .warnings_into_errors(true)
         .flag(format!("-isystem{}", cef.display()))
         .include("csrc")
+        .include(SWITCH_FILTER)
         .flag("-fno-exceptions")
         .flag("-fno-rtti")
         .flag("-fobjc-arc")

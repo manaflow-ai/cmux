@@ -32,6 +32,7 @@
 #include "include/cef_request_context_handler.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_resource_request_handler.h"
+#include "include/cef_sandbox_mac.h"
 #include "include/cef_task.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_window.h"
@@ -39,6 +40,10 @@
 #include "include/wrapper/cef_library_loader.h"
 
 #include "rb_shim.h"
+// The app's switch filter (Packages/macOS/CmuxNext/CEFShim/src, on the include
+// path through build.rs): every sandbox-weakening switch is dropped, cmux's and
+// the process's own.
+#include "command_line_apply.h"
 
 @interface RbShimApplication : NSApplication <CefAppProtocol> {
  @private
@@ -707,9 +712,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (!process_type.empty()) {
       return;
     }
-    command_line->AppendSwitch("cmux-remote-presentation");
+    std::vector<std::string> switches = {"cmux-remote-presentation"};
     if (g_external_begin_frames) {
-      command_line->AppendSwitch("cmux-remote-begin-frames");
+      switches.push_back("cmux-remote-begin-frames");
     }
     // No login Keychain. Without this the network service waits for the
     // "Chromium Safe Storage" key before it reads cookies, so every http(s)
@@ -718,9 +723,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // app made it, so this background host, which can show no prompt, never
     // gets it. Its profile is fresh per launch and removed on exit, so there
     // is nothing at rest worth the Keychain.
-    command_line->AppendSwitch("use-mock-keychain");
-    command_line->AppendSwitch("no-first-run");
-    command_line->AppendSwitch("disable-field-trial-config");
+    switches.push_back("use-mock-keychain");
+    switches.push_back("no-first-run");
+    switches.push_back("disable-field-trial-config");
+    // Through the app's filter, as the app's own hosts do (shim_client.mm,
+    // browser_host_main.mm): a --no-sandbox or --single-process the host was
+    // started with is dropped here, before Chromium reads it.
+    for (const std::string& name : cmux_shim::ApplySwitches(command_line, switches)) {
+      NSLog(@"cmux remote browser host: Chromium switch refused (weakens the sandbox): %s",
+            name.c_str());
+    }
   }
   void OnContextInitialized() override {
     if (g_rp.set_needs_begin_frames_handler) {
@@ -756,14 +768,28 @@ int rb_shim_run(int argc,
       helper = true;
     }
   }
+  if (helper) {
+    // A Chromium subprocess when the helper apps hold copies of this binary
+    // (remote-browser-host-layout.sh; the small helper is
+    // rb_host_helper_main.mm). It enters Chromium's sandbox before the
+    // framework loads, as the app's helpers do (helper_main.mm): the
+    // renderer, GPU and utility processes run under their Seatbelt profiles.
+    CefScopedSandboxContext sandbox_context;
+    if (!sandbox_context.Initialize(argc, argv)) {
+      return 1;
+    }
+    CefScopedLibraryLoader helper_loader;
+    if (!helper_loader.LoadInHelper()) {
+      return 1;
+    }
+    CefMainArgs helper_args(argc, argv);
+    return CefExecuteProcess(helper_args, nullptr, nullptr);
+  }
   CefScopedLibraryLoader loader;
-  if (helper ? !loader.LoadInHelper() : !loader.LoadInMain()) {
+  if (!loader.LoadInMain()) {
     return 1;
   }
   CefMainArgs main_args(argc, argv);
-  if (helper) {
-    return CefExecuteProcess(main_args, nullptr, nullptr);
-  }
   if (!callbacks || !cache_dir) {
     return 2;
   }
@@ -782,7 +808,11 @@ int rb_shim_run(int argc,
       return 3;  // Not a remote presentation framework (API < 19).
     }
     CefSettings settings;
-    settings.no_sandbox = true;
+    // Chromium's sandbox stays on, as in Chrome and the app's own hosts
+    // (shim_process.mm, browser_host_main.mm): each helper enters it before
+    // CEF loads. tests/test_cef_sandbox_guard.py fails a host that turns it
+    // off; tests/sandbox_cef.rs checks the running helpers.
+    settings.no_sandbox = false;
     CefString(&settings.root_cache_path) = cache_dir;
     CefString(&settings.cache_path) = std::string(cache_dir) + "/profile";
     settings.log_severity = LOGSEVERITY_WARNING;
