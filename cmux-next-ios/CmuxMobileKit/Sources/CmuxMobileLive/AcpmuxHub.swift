@@ -2,6 +2,7 @@ import CmuxAgentQuestion
 import CmuxConnectivityTelemetry
 import CmuxMobileAgentChat
 import CmuxMobileArtifacts
+import enum CmuxMobileDesign.CmuxMobilePreferences
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -55,6 +56,11 @@ public final class AcpmuxHub {
     public private(set) var lastError: String?
     /// The link the channel rides on (artifact previews open `file` channels on it).
     @ObservationIgnored public var macLink: (any MacLink)?
+    /// Keep sends while offline: always on, no setting (Leo, 2026-12-03: "why is this even a
+    /// setting tho"). Read as each chat opens; only the duress tests turn it off, for a before column.
+    @ObservationIgnored var keepsSendsOffline: () -> Bool = { true }
+    /// Where the chats' kept sends go (``HeldSendStore``); nil: Application Support (tests set it).
+    @ObservationIgnored var heldSendsDirectory: URL?
 
     @ObservationIgnored var connection: AcpmuxConnection?
     /// Recovers this hub's channel when a read stalls on it (`AcpmuxHub+Steady.swift`): the live
@@ -754,6 +760,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         self.summary = summary
         records = AcpmuxRecords(sessionID: sessionID)
         restoreKept()
+        openSendStore(on: hub.keepsSendsOffline(), directory: hub.heldSendsDirectory)
         if hub.isReady { linkUp() }
     }
 
@@ -913,6 +920,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } else if attached {
             continuation.yield(.historyLoading(false))
         }
+        for event in restoredNotSent { continuation.yield(event) }
+        restoredNotSent.removeAll()
         let id = UUID()
         continuations[id] = continuation
         readers += 1
@@ -945,6 +954,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // Messages reach the Mac in the order they were sent: each waits for the one before
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
+            // Kept on disk: a photo's bytes are not, so a send with one keeps
+            // its text only (it comes back to the composer after an app kill).
+            keepSend(promptID: promptID, text: text, steer: steer,
+                     blocks: attachments.isEmpty ? Self.promptBlocks(text: text, attachments: []) : nil)
             let previous = promptChain
             promptChain = Task { [weak self] in
                 await previous?.value
@@ -1109,6 +1122,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func awaitPromptReply(_ prompt: HeldPrompt, connection: AcpmuxConnection, id: Int) async {
         do {
             _ = try await connection.reply(to: id)
+            sendEnded(prompt.promptID)
         } catch {
             promptFailed(prompt, error, written: true)
         }
@@ -1140,11 +1154,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let index = heldPrompts.firstIndex { $0.at > prompt.at } ?? heldPrompts.endIndex
         heldPrompts.insert(prompt, at: index)
         guard !expireHeldPrompts() else { return }
-        let wait = max(.zero, prompt.waitStart + heldPromptWindow - now())
-        Task { [weak self] in
-            try? await Task.sleep(for: wait)
-            self?.expireHeldPrompts()
-        }
+        expireHeldPrompts(after: max(.zero, prompt.waitStart + heldPromptWindow - now()))
         // The next link's `linkUp` writes them; a link that is up now gets them after a short
         // pause (not at once: one that just failed would be written to again in a loop).
         Task { [weak self] in
@@ -1158,6 +1168,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// they did.
     @discardableResult
     private func expireHeldPrompts() -> Bool {
+        // Keep sends while offline: no send comes back while the Mac is out of reach; the
+        // window counts from the link's return (``linkUp()``).
+        if keepsSends, hub?.isReady != true { return false }
         let window = heldPromptWindow
         let instant = self.now()
         guard heldPrompts.contains(where: { instant - $0.waitStart >= window }) else { return false }
@@ -1170,6 +1183,72 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason)
         }
         return true
+    }
+
+    private func expireHeldPrompts(after wait: Duration) {
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            self?.expireHeldPrompts()
+        }
+    }
+
+    // MARK: Keep sends while offline (HeldSendStore)
+
+    /// Keep sends while offline (always on), read when the chat opens: held sends wait
+    /// however long the Mac is out of reach and are kept on disk (``sendStore``) across an app kill.
+    private(set) var keepsSends = false
+    /// The chat's sends not ended yet, on disk; nil only when a test turns it off.
+    private var sendStore: HeldSendStore?
+    /// The link went down since the last ``linkUp()``, or has not been up for this chat yet (a
+    /// chat opened offline): the held sends' window starts again at the next one.
+    private var sendsWaitedOffline = true
+    /// Sends a previous run kept that come back not sent (cmux closed before they were ready to
+    /// go); the first reader gets them, since a not-sent notice is not history.
+    private var restoredNotSent: [AgentSessionEvent] = []
+
+    /// The sends a previous run kept are held again, in tap order, each as a
+    /// resend (it may be on the Mac already: acpmux runs a `promptId` once), for the next link.
+    private func openSendStore(on: Bool, directory: URL?) {
+        guard on,
+              var store = HeldSendStore(accountID: summary.accountID, macID: summary.macID, tabID: summary.id,
+                                        directory: directory) else { return }
+        keepsSends = true
+        let instant = now()
+        let wallNow = Date().timeIntervalSince1970 * 1000
+        let kept = store.load()
+        for entry in kept {
+            guard let blocks = entry.blocks else {
+                // A send with attachments (their bytes are not kept): its text comes back to the
+                // composer, as any send that did not go.
+                store.remove(entry.promptID)
+                restoredNotSent.append(.promptNotSent(text: entry.text, attachments: [], promptID: entry.promptID,
+                                                      reason: "Not sent: cmux closed before its attachments went."))
+                continue
+            }
+            let age = Duration.milliseconds(Int64(max(0, wallNow - entry.tappedMs)))
+            var prompt = HeldPrompt(text: entry.text, attachments: [], promptID: entry.promptID, steer: entry.steer,
+                                    resend: true, blocks: blocks, at: instant - age)
+            prompt.waitingSince = instant
+            heldPrompts.append(prompt)
+        }
+        sendStore = store
+        guard !kept.isEmpty else { return }
+        log.notice("\(kept.count, privacy: .public) kept send(s) of \(self.sessionID, privacy: .public) restored from disk")
+        guard !heldPrompts.isEmpty else { return }
+        expireHeldPrompts(after: heldPromptWindow)
+        flushHeldPrompts()
+    }
+
+    /// Keeps a send on disk until it ends; `blocks` nil for one with attachments.
+    private func keepSend(promptID: String, text: String, steer: Bool, blocks: [JSONValue]?) {
+        guard sendStore != nil else { return }
+        let tapped = sendStore?.entries.first { $0.promptID == promptID }?.tappedMs ?? Date().timeIntervalSince1970 * 1000
+        sendStore?.put(HeldSendStore.Entry(promptID: promptID, text: text, steer: steer, tappedMs: tapped, blocks: blocks))
+    }
+
+    /// The send was answered, or came back to the composer: nothing to keep.
+    private func sendEnded(_ promptID: String) {
+        sendStore?.remove(promptID)
     }
 
     // MARK: Messages shown while they wait (I62)
@@ -1276,6 +1355,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// A message that won't go: out of the chat (if it showed) and back to the composer, in one change.
     private func giveBack(text: String, attachments: [AgentAttachment], promptID: String, reason: String) {
+        sendEnded(promptID)
         let back = AgentSessionEvent.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason)
         guard let gone = unshow(promptID) else {
             emit(back)
@@ -1855,6 +1935,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         gapTask = nil
         saveKept()
+        sendsWaitedOffline = true
         emit(.status(.disconnected))
         shownLinkChanged()
         // A chat with history catches up again when the link comes back (a new chat stays new).
@@ -1894,6 +1975,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let pageTimeout: Duration = .seconds(30)
 
     func linkUp() {
+        if keepsSends, sendsWaitedOffline, hub?.isReady == true, !heldPrompts.isEmpty {
+            // Keep sends while offline: the window counts from the link's return, so a link that
+            // is up but stalls still gives them back.
+            let instant = now()
+            for index in heldPrompts.indices { heldPrompts[index].waitingSince = instant }
+            expireHeldPrompts(after: heldPromptWindow)
+        }
+        if hub?.isReady == true { sendsWaitedOffline = false }
         // Prompts a blip held go first, in order.
         flushHeldPrompts()
         if let hub, hub.isReady { shownLinkChanged() }
