@@ -4,7 +4,7 @@
 //! a client without the kind shows the card's Markdown. The card is checked here with the rules
 //! every client reads (schemas/chat-card/vectors.json), so what this prints always draws.
 //!
-//! It prints the fence: put it in a reply, or pipe it to a chat (`... | cmux chat send --to chief -`).
+//! It prints the fence: put it in a reply, or send it as a message (`cmux chat send --to chief --text "$(cmux chat card ...)"`).
 
 #[cfg(test)]
 mod tests;
@@ -22,7 +22,7 @@ usage: cmux chat card screen MACHINE [--address HOST] [--note TEXT] [--json]
                                [--destructive LABEL] [--id ID] [--json]
 
 Prints a chat card as a ```cmux-card fence: put it in a reply, or send it:
-  cmux chat card screen cmux-lawrence-2 | cmux chat send --to chief -
+  cmux chat send --to chief --text \"$(cmux chat card screen cmux-lawrence-2)\"
 
   screen     Opens Screen Sharing to MACHINE (an SSH alias, a tailnet or Bonjour name) and
              shows whether it answers; --address when the name is not the address

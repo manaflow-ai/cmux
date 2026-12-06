@@ -21,7 +21,7 @@
 //! wait HOST/NAME` waits for a chat on another machine; `cmux chat read|wait --to …` stays the
 //! Chief's.
 
-/// `cmux chat card KIND ...`: a chat card's fence, to send with `cmux chat send --to chief -` (card.rs).
+/// `cmux chat card KIND ...`: a chat card's fence, to send with `cmux chat send --to chief --text "$(cmux chat card ...)"` (card.rs).
 mod card;
 #[cfg(test)]
 mod tests;

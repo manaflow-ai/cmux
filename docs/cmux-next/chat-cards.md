@@ -17,7 +17,7 @@ cmux chat card screen cmux-lawrence-2
 cmux chat card preview http://localhost:5173/settings --title "Settings page"
 cmux chat card compare --columns Before,After --row "Light=/tmp/b-light.png,/tmp/a-light.png" --row "Dark=/tmp/b-dark.png,/tmp/a-dark.png"
 cmux chat card question "Buy Mobbin for the design gallery?" --reason money --option "Buy it=buy Mobbin" --option "Skip=skip Mobbin"
-cmux chat card screen cmux-lawrence-2 | cmux chat send --to chief -
+cmux chat send --to chief --text "$(cmux chat card screen cmux-lawrence-2)"
 ```
 
 ## Where cards draw
