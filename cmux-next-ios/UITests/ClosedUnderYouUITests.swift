@@ -250,6 +250,7 @@ final class ClosedUnderYouUITests: XCTestCase {
 
     // MARK: Helpers
 
+    @MainActor
     private func attachText(_ name: String, _ text: String) {
         let attachment = XCTAttachment(string: text)
         attachment.name = name
@@ -270,24 +271,29 @@ final class ClosedUnderYouUITests: XCTestCase {
         return app
     }
 
+    @MainActor
     private func closeNotice(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["closed.notice"].firstMatch
     }
 
     /// A line on screen: a static text, or the toast that combines its lines into one element.
+    @MainActor
     private func text(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     /// The strip's selected chip's tab id.
+    @MainActor
     private func selectedTab(_ app: XCUIApplication) -> String? {
         chips(app).first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
     }
 
+    @MainActor
     private func chipExists(_ app: XCUIApplication, _ id: String) -> Bool {
         chips(app).contains { $0.identifier == "tabs.strip.chip.\(id)" }
     }
 
+    @MainActor
     private func chips(_ app: XCUIApplication) -> [XCUIElementSnapshot] {
         guard let root = try? app.descendants(matching: .any)["tabs.strip"].firstMatch.snapshot() else { return [] }
         var found: [XCUIElementSnapshot] = []
@@ -299,6 +305,7 @@ final class ClosedUnderYouUITests: XCTestCase {
         return found
     }
 
+    @MainActor
     private func waitFor(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
@@ -308,10 +315,12 @@ final class ClosedUnderYouUITests: XCTestCase {
         return condition()
     }
 
+    @MainActor
     private func waitGone(_ element: XCUIElement, _ seconds: TimeInterval) -> Bool {
         waitFor(seconds) { !element.exists }
     }
 
+    @MainActor
     private func waitForKeyboard(_ app: XCUIApplication, shown: Bool, _ message: String) {
         XCTAssertTrue(waitFor(3) { (app.keyboards.count > 0) == shown }, message)
     }
