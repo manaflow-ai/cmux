@@ -419,6 +419,10 @@ path = "tests/test_gallery_select.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_gate_child_io_not_piped.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_generated_files_guard.py"
 lane = "linux-guard"
 
