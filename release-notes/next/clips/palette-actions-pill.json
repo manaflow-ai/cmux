@@ -1,6 +1,6 @@
 {
   "caption": "In the palette, Cmd-K opens the selected row's actions from the footer pill at the bottom right, and they shrink back into it.",
-  "frameInterval": 0.1,
+  "frameInterval": 0.25,
   "steps": [
     {
       "title": "Launch",
