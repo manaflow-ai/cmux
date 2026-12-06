@@ -75,6 +75,96 @@ final class ChiefComposerCaretUITests: XCTestCase {
         run.finish()
     }
 
+    /// His recording from 7 s to 15 s, frame by frame: a full line and a trailing newline, a tap at
+    /// the start, Return there (three lines), a tap on the empty first line, "ff" typed and deleted,
+    /// a tap at the second line's start and Delete (two lines again, the caret at the start), then
+    /// nothing. 2.3 s later his caret, untouched, came back from a blink 34 pt higher, only its
+    /// bottom showing at the field's top edge; it happened again at 28.7 s the same way. Each wait
+    /// here samples the caret every 0.1 s. Then the coordinator's variants: a tap on the caret (the
+    /// edit menu), the keyboard back from dismissed, three lines with a trailing newline, and a
+    /// scrolled draft.
+    @MainActor
+    func testCaretHoldsStillAtTheStartDark() {
+        let run = Run(test: self, look: "dark-hold", appearance: .dark, size: "UICTContentSizeCategoryXL")
+        run.focus()
+        run.fillLine("the states of several menus get ", then: "reset the menus once again", "draft fills the line")
+        run.type("\n", "trailing newline")
+        run.tapLineStart(1, "tap at the start")
+        run.type("\n", "return at the start (three lines)")
+        run.tapLineStart(1, "tap on the empty first line")
+        run.type("ff", "ff on the first line")
+        run.delete(4, "ff deleted, two more at the start")
+        run.tapLineStart(2, "tap at the second line's start")
+        run.delete(1, "the leading newline deleted")
+        run.delete(2, "two more at the start")
+        run.watch(8, "untouched at the start")
+        run.tapLineStart(1, "tap on the caret (edit menu)")
+        run.watch(4, "edit menu up")
+        run.dismissKeyboard("keyboard down")
+        run.tapLineStart(1, "keyboard up from a tap at the start")
+        run.watch(5, "keyboard back, untouched")
+        run.tapLineStart(1, "tap on the caret with the keyboard back (edit menu)")
+        run.watch(4, "edit menu with the keyboard back")
+        run.clear()
+        run.type("the states of several menus\nget reset\n", "three lines, a trailing newline")
+        run.tapLineStart(1, "tap at the start of three lines")
+        run.watch(5, "three lines, untouched")
+        run.tapLineStart(1, "tap on the caret in three lines (edit menu)")
+        run.watch(4, "three lines, edit menu up")
+        run.clear()
+        run.type((1...22).map { "line \($0)" }.joined(separator: "\n") + "\n", "a scrolled draft, a trailing newline")
+        run.tapLineStart(1, "tap at the first visible line of a scrolled draft")
+        run.watch(4, "scrolled, untouched")
+        run.tapLineStart(1, "tap on the caret in a scrolled draft (edit menu)")
+        run.watch(4, "scrolled, edit menu up")
+        run.clear()
+        run.finish()
+    }
+
+    /// Both of his caret jumps came 0.8 to 0.95 s before an edit menu, with no key and no other change
+    /// on screen: a finger held on the caret. Holding the caret lifts it above the finger to be
+    /// dragged, and a stationary hold ends in the edit menu. His caret stayed up there, blinking,
+    /// until the keyboard went down. Holds of 0.6, 1.2 and 2 s on the caret at the start of a full
+    /// line with a trailing newline, after the keyboard came back too, light and dark, then a hold
+    /// that drags the caret a little; each followed by a sampled wait.
+    @MainActor
+    func testCaretComesBackAfterAHoldOnItDark() { holdSequence(appearance: .dark, look: "dark-press") }
+
+    @MainActor
+    func testCaretComesBackAfterAHoldOnItLight() { holdSequence(appearance: .light, look: "light-press") }
+
+    @MainActor
+    private func holdSequence(appearance: XCUIDevice.Appearance, look: String) {
+        let run = Run(test: self, look: look, appearance: appearance, size: "UICTContentSizeCategoryXL")
+        run.focus()
+        run.fillLine("the states of several menus get ", then: "reset the menus once again", "draft fills the line")
+        run.type("\n", "trailing newline")
+        run.tapLineStart(1, "tap at the start")
+        for seconds in [0.6, 1.2, 2.0] {
+            run.holdOnCaret(seconds, "hold on the caret \(seconds) s")
+            run.watch(4, "after a \(seconds) s hold")
+        }
+        run.dismissKeyboard("keyboard down")
+        run.tapLineStart(1, "keyboard up from a tap at the start")
+        run.holdOnCaret(1.2, "hold on the caret with the keyboard back")
+        run.watch(4, "after the hold with the keyboard back")
+        run.holdOnCaret(1.0, "hold on the caret and drag it right", dragBy: 60)
+        run.watch(3, "after a drag")
+        run.holdOnCaret(1.0, "hold on the caret and drag it back", dragBy: -80)
+        run.watch(3, "after the drag back")
+        run.holdOnCaret(1.2, "hold on the caret, a thumb's jiggle", dragBy: 3)
+        run.watch(4, "after the jiggle")
+        // Between his two jumps he moved the caret with the space bar (the keyboard as a trackpad).
+        run.spaceBarTrackpad(by: 60, "space bar trackpad, right")
+        run.watch(3, "after the trackpad")
+        run.spaceBarTrackpad(by: -120, "space bar trackpad, back to the start")
+        run.watch(3, "after the trackpad back")
+        run.holdOnCaret(1.2, "hold on the caret after the trackpad")
+        run.watch(4, "after the hold that followed the trackpad")
+        run.clear()
+        run.finish()
+    }
+
     @MainActor
     private func azizSequence(appearance: XCUIDevice.Appearance, look: String, brim: Bool) {
         let run = Run(test: self, look: look, appearance: appearance, size: "UICTContentSizeCategoryXL")
@@ -208,11 +298,11 @@ private final class Run {
     var failures = 0
     /// This run switched to the emoji keyboard and not back.
     var onEmoji = false
-    /// UIKit's keyboard placeholder can keep the emoji keyboard's frame after the switch back to
-    /// letters. On iOS 27.2 at XXL text it stayed 60 pt higher while the screen and the keyboard
-    /// notification had the letters' (the 50-round loop, 2026-12-06). Until it agrees with the
-    /// notified keyboard again, the field is judged against the notified one, and the screenshot
-    /// must show the keyboard and the field where the notified keyboard and the probe put them.
+    /// UIKit's keyboard placeholder can lag the switch from the emoji keyboard back to letters. On
+    /// iOS 27.2 at XXL text it read a 407 pt keyboard (top 549 pt) while the screen and the keyboard
+    /// notification had the letters' 347 pt one (top 609 pt): the 50-round loop, 2026-12-06. Until it
+    /// agrees with the notified keyboard again, the field is judged against the notified one, and the
+    /// screenshot must show the keyboard and the field where the notified keyboard and the probe put them.
     var placeholderMayLag = false
     /// The current lag's screenshot is attached (one per lag).
     var lagShotAttached = false
@@ -295,6 +385,86 @@ private final class Run {
 
     func settle(_ seconds: TimeInterval, _ name: String) {
         Thread.sleep(forTimeInterval: seconds)
+        check(name)
+    }
+
+    /// A tap at the left end of line `line` (1 is the first) of the visible text.
+    func tapLineStart(_ line: Int, _ name: String) {
+        let reading = stable(timeout: 3)
+        let pitch = (reading.lineHeight ?? 22) + (reading.leading ?? 0)
+        let top = reading.visible?.0 ?? field.frame.minY
+        let y = top + 10 + (CGFloat(line) - 0.5) * pitch
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.frame.minX + 3, dy: y)).tap()
+        check(name, menuWait: 1.0)
+    }
+
+    /// A finger held on the caret for `seconds` (where the probe draws it), then lifted; moved
+    /// `dragBy` points along the line before lifting when given.
+    func holdOnCaret(_ seconds: TimeInterval, _ name: String, dragBy: CGFloat = 0) {
+        let reading = stable(timeout: 3)
+        let caret = reading.numbers("cr") ?? reading.numbers("crm")
+        let x = caret.flatMap { $0.count >= 3 ? $0[2] : nil } ?? field.frame.minX + 3
+        let y = caret.map { ($0[0] + $0[1]) / 2 } ?? field.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: x + 1, dy: y))
+        if dragBy == 0 {
+            from.press(forDuration: seconds)
+        } else {
+            from.press(forDuration: seconds, thenDragTo: origin.withOffset(CGVector(dx: x + 1 + dragBy, dy: y)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        check(name, menuWait: 1.0)
+    }
+
+    /// The space bar held until the keyboard turns into a trackpad, then dragged `dx` points: the
+    /// floating cursor moves the caret along the text.
+    func spaceBarTrackpad(by dx: CGFloat, _ name: String) {
+        let space = keyboard.keys["space"].exists ? keyboard.keys["space"] : keyboard.keys.matching(NSPredicate(format: "label ==[c] 'space'")).firstMatch
+        guard space.exists else {
+            print("T58 NOTE \(look) | no space key; keys: \(keyboard.keys.allElementsBoundByIndex.prefix(40).map(\.label))")
+            check(name)
+            return
+        }
+        let from = space.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 1.0, thenDragTo: from.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        check(name, menuWait: 0.8)
+    }
+
+    /// No input for `seconds`, the caret sampled every 0.1 s: his caret moved on its own, between
+    /// two blinks, seconds after the last touch. Fails on the first sample whose caret is a point
+    /// or more outside the visible text, then checks the step as usual.
+    func watch(_ seconds: TimeInterval, _ name: String) {
+        let deadline = Date().addingTimeInterval(seconds)
+        var samples = 0
+        var tops: [CGFloat] = []
+        var bad: (Reading, TimeInterval)?
+        let start = Date()
+        while Date() < deadline {
+            let r = read()
+            samples += 1
+            if let top = r.drawnCaret?.top { tops.append(top) }
+            if bad == nil, r.focused, let visible = r.visible,
+               [r.drawnCaret, r.caretRect].contains(where: { caret in
+                   guard let caret else { return false }
+                   return caret.top < visible.0 - 1 || caret.bottom > visible.1 + 1
+               }) {
+                bad = (r, Date().timeIntervalSince(start))
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "\(look)-watch-\(name)"
+                shot.lifetime = .keepAlways
+                test.add(shot)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let span = tops.isEmpty ? "-" : String(format: "%.2f-%.2f", tops.min()!, tops.max()!)
+        let line = "T58 WATCH \(look) | \(name) | \(bad == nil ? "ok" : "FAIL") | samples=\(samples) caretTops=\(span)"
+            + (bad.map { String(format: " firstBadAt=%.1fs | %@", $0.1, $0.0.summary) } ?? "")
+        print(line)
+        steps.append(line)
+        if let bad {
+            failures += 1
+            XCTFail("\(look) \(name): the caret left the visible text \(String(format: "%.1f", bad.1)) s into the wait\n\(bad.0.summary)")
+        }
         check(name)
     }
 
