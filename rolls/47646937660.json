@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47646937660",
+  "recorded_at": "2026-12-06T12:31:50Z",
+  "reason": "cmux-tui 2348e240b6d0 changes the image's cmux-tui (pinned cdada6d8a9da)",
+  "dry_run": false,
+  "cmux_tui": "2348e240b6d0cd0bc9149afe49335ce068fe3cdc",
+  "fixes": [
+    {
+      "sha": "2348e240b6d0cd0bc9149afe49335ce068fe3cdc",
+      "mergedAt": "2026-12-06T00:23:20-08:00",
+      "subject": "Remove the prompt coach card (revert #38893, #40382) (#74937)"
+    },
+    {
+      "sha": "8eb40e97ba273dfeef6c225bc407627b3db4dab4",
+      "mergedAt": "2026-12-06T00:21:56-08:00",
+      "subject": "acpmux: the app's own pane is never served as remote for life; it reconnects with this launch's token (#75318)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-06T12:31:50Z",
+    "snapshot_id": "sh-aad88f33f740413898255dba657f45f9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47646937660): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0d3e803cd6d1ae4064f369350f0cf96063f765cb",
+    "image": "cloud-native-auto-2348e240-47646937660-1",
+    "revision": "ci-47646937660-1",
+    "at": "2026-12-06T12:31:50Z"
+  },
+  "rolled_back": false
+}
