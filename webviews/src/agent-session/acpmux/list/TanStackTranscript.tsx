@@ -78,6 +78,7 @@ import { useListKeys } from "./useListKeys";
 import { useListLayoutWatch } from "./useListLayoutWatch";
 import { useListOpenHold } from "./useListOpenHold";
 import { useListFind, useListReveal } from "./useListReveal";
+import { useCopyDock } from "./useListStack";
 import { useClearTop, useListBox, useListDock, useRetryTarget } from "./useListView";
 import { useSentPrompts } from "./useSentPrompts";
 import { useTurnPointer } from "./useTurnPointer";
@@ -107,6 +108,11 @@ const ANCHOR_REST_MS = 400;
 const WHEEL_BREAK_PX = 4;
 /// Overscan rows above and below the viewport (keeps mounted DOM lean while preventing scroll blanks).
 const OVERSCAN = 6;
+/// On default tail open of long chats, lex exact Markdown estimates only for rows within this
+/// distance of the bottom (matching `VirtualTranscript.tsx`'s `(HISTORY_VIEWPORTS + 2) * 600`);
+/// older offscreen rows use cheap fallbacks on frame 1 so initial paint skips offscreen Markdown
+/// lexing, and refine after paint so scroll-anchor coordinates stay exact.
+const ROUGH_ABOVE_PX = 3600;
 /// Sentinel distinct from `undefined` so a transcript opened without `sessionId` still completes
 /// its initial positioning pass and clears `data-pending-scroll`.
 const UNPOSITIONED = Symbol("unpositioned");
@@ -315,6 +321,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     jumpButton = false,
     needsYou,
     dock,
+    dockPending = false,
     loading = false,
     coldOpen,
     onColdOpenShown,
@@ -402,13 +409,35 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const endReserve = Math.max(cardReserve, minimapBeside ? minimapReserve(box.width) : 0);
   const rowWidth = transcriptRowWidth(box.width, chatColumnOf(chatLook, chatScale), endReserve);
   const [restExtra] = useState(restRoom);
+  const copyDock = useCopyDock(dockPending, restExtra);
 
   // Pure-JS initial height and exact spacing-gap estimates (zero Pretext).
+  // Skip synchronous Markdown lexing for offscreen rows above the tail on cold open, then refine
+  // after first paint so scroll-anchor restoration stays exact.
+  const [refinedSession, setRefinedSession] = useState<string | undefined | typeof UNPOSITIONED>(UNPOSITIONED);
+  const roughAbove = !openAt && refinedSession !== sessionId ? ROUGH_ABOVE_PX : undefined;
   const [estimator] = useState(() => new ListEstimator());
   const estimate = useMemo(
-    () => estimator.estimate(rows, rowWidth, { registry, sessionId, look: chatLook, attachments: attachmentView }),
-    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView],
+    () =>
+      estimator.estimate(
+        rows,
+        rowWidth,
+        { registry, sessionId, look: chatLook, attachments: attachmentView },
+        roughAbove,
+      ),
+    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, roughAbove],
   );
+  useEffect(() => {
+    if (!estimate.rough) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setRefinedSession(sessionId), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [estimate.rough, sessionId]);
   useListKeptLayouts(estimator, {
     rows,
     width: rowWidth,
@@ -442,7 +471,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const firstGap = rows.length > 0 && estimateGaps.length > 0 ? estimateGaps[0]! : 0;
   const contentStart = topInset + THREAD_TOP;
-  const baseBottomPadding = Math.max(0, stack.space + restExtra);
+  const baseBottomPadding = Math.max(0, Math.max(stack.space, copyDock) + restExtra);
   const paddingEnd = baseBottomPadding + (turnAnchor?.tailRoom ?? 0);
 
   // Estimated content span (without footRoom) for openHold settling and foot-seating short chats.
@@ -539,6 +568,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const initialRect = useMemo(() => ({ width: box.width, height: box.height }), [box.width, box.height]);
+
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
     // and scrollTop stay preserved; `mountedRanges` unmounts row DOM while hidden.
@@ -556,6 +587,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     paddingStart,
     paddingEnd,
     initialOffset,
+    initialRect,
   });
 
   const virtualItems = virtualizer.virtualItems;
@@ -746,6 +778,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     setBehind(false);
     followingRef.current = true;
     setFollowingState(true);
+    setRefinedSession(UNPOSITIONED);
     virtualApi.measure();
   }, [sessionId, virtualApi, olderAsk]);
 
