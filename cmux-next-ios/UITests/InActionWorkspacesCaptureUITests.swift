@@ -12,7 +12,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static let list = ["-cmux-mobile-tab", "workspaces"]
 
     /// Iteration only: the scenes still to verify (nil: every scene, the final run).
-    static let focus: Set<String>? = nil
+    static let focus: Set<String>? = ["banner-pairing","banner-pairing-reset","banner-pairing-denied","banner-pairing-failed","banner-signed-out","link-status-line","pairing-failures","banner-refresh-failed","workspaces-scoped-connecting","workspace-tab-still-opening","workspace-tab-action-failed","terminal-chat-face-opening","screens-loading","screens-empty","panes-loading","panes-empty","tab-group-gone","move-tab-no-workspaces","command-palette-empty"]
 
     @MainActor
     func lane(_ scenes: [Scene]) {
@@ -30,7 +30,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     static func pageMenu(_ app: XCUIApplication) -> String? {
         // The Page Menu glyph (horizontal tabs off), else the paged strip's active chip, which carries the tab's menu.
         let glyph = app.buttons["Page Menu"].firstMatch
-        if glyph.waitForExistence(timeout: 2) { return C.tap(glyph, "Page Menu") }
+        if glyph.waitForExistence(timeout: 2), glyph.isHittable { return C.tap(glyph, "Page Menu") }
         // A terminal page: its title (`zsh, ~/…`) opens the page menu; a collapsed bar expands first.
         let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show toolbar'")).firstMatch
         if show.exists, C.onScreen(show) { show.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); C.pause(0.8) }
@@ -202,12 +202,14 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
         lane([
             Scene(id: "workspaces-scoped-failed", args: Self.list, faults: "live=fresh,daemon=mute",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "Can't connect to", timeout: 30, after: Self.unfilter),
-            // Filtering to the MacBook Pro moves the link there, and its dial never answers; its
-            // kept list (from an earlier read) has no rows.
-            Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=on,macs=two,link=hang,seed=mbp-empty",
-                  reach: { app in Self.filter(app, to: "mbp", after: 4) }, expect: "Connecting to", timeout: 25, after: Self.unfilter),
+            // Filtered to the MacBook Pro, which answered with no workspaces; its link drops 6 s in and
+            // every redial hangs: the kept (empty) list, the Mac online, the link redialing.
+            Scene(id: "workspaces-scoped-connecting", args: Self.list, faults: "live=on,macs=two,link=drop,daemon=empty",
+                  reach: { app in Self.filter(app, to: "mbp", after: 2) }, expect: "Connecting to", timeout: 40, after: Self.unfilter),
             Scene(id: "workspaces-scoped-others-mac", args: Self.list, faults: "live=fresh,macs=teammate",
                   reach: { app in Self.filter(app, to: "mac-studio", after: 2) }, expect: "belongs to a teammate", timeout: 25, after: Self.unfilter),
+            // Home's list over kept rows when the Mac's Home channel does not open.
+            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't refresh", timeout: 60),
             Scene(id: "chats-unavailable", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"],
                   faults: "live=on", reach: { app in C.pause(25); return C.scrollDown(app, times: 4) }, expect: "Chats:", timeout: 60),
             Scene(id: "mac-folders-errors", args: Self.list + ["-cmux-mobile-reset-folder-access"], faults: "live=on,folders=garbage",
@@ -319,7 +321,7 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
     @MainActor
     func testWorkspacePage() {
         let oneAtATime = Self.list + ["-cmux-mobile-mock-create-delay", "30", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
-        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "3", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
+        let quickOpen = Self.list + ["-cmux-mobile-mock-create-delay", "6", "-cmuxMobile.settings.horizontalTabs", "<false/>", "-devswitch.tabs.newTabNow", "off"]
         let newTerminal: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Terminal"), "New Terminal") }])
         }
@@ -327,28 +329,12 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "workspace-tab-opening-toast", args: oneAtATime, reach: { app in
                 C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") }, { newTerminal(app) }])
             }, expect: "Opening a terminal", timeout: 10),
-            // A second New Terminal while the first still opens. The pending tab's "Opening…" stands in
-            // the toast's place while it waits, so the refusal shows once the 3 s create ends (it stays
-            // 4 s): the second pick taps where the first one's controls were, at once.
+            // New Terminal twice through the Command Palette while the first still opens (6 s). The
+            // refusal toast shows once the first tab's "Opening…" ends, for 4 s.
             Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
-                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
-                         {
-                             let new = app.buttons["New"].firstMatch
-                             guard new.waitForExistence(timeout: 15) else { return "no New" }
-                             let newAt = CGVector(dx: new.frame.midX, dy: new.frame.midY)
-                             new.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                             let item = C.label(app, contains: "New Terminal")
-                             guard item.waitForExistence(timeout: 5) else { return "no New Terminal" }
-                             let itemAt = CGVector(dx: item.frame.midX, dy: item.frame.midY)
-                             let origin = app.coordinate(withNormalizedOffset: .zero)
-                             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                             C.pause(0.3)
-                             origin.withOffset(newAt).tap()
-                             C.pause(0.5)
-                             origin.withOffset(itemAt).tap()
-                             return nil
-                         }])
-            }, expect: "Still opening", timeout: 10, hold: 0),
+                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "New Terminal", row: "New Terminal") },
+                         { Self.palette(app, "New Terminal", row: "New Terminal") }])
+            }, expect: "Still opening", timeout: 12, hold: 0),
             // Close Tab on a workspace the Mac no longer has (`tabs.fail=gone`).
             Scene(id: "workspace-tab-action-failed", args: oneAtATime, faults: "tabs.fail=gone", reach: { app in
                 C.steps([{ Self.openZsh(app) }, { Self.palette(app, "Close Tab", row: "Close Tab") }])

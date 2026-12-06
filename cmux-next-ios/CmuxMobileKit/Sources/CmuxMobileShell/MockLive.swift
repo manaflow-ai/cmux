@@ -1,5 +1,6 @@
 // DEBUG only: mock mode's account on the real live path, with faults, for the in-action states report.
 #if os(iOS) && DEBUG
+import CmuxMobileChief
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -17,6 +18,7 @@ import Foundation
 /// - `link=hang|fail|drop|flap|slow:N`: the dial never answers / is refused / connects then drops
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
 /// - `svc=hang|fail|delete-fail`: the cmux service never answers / answers 503 (to everything, or to removals).
+/// - `chief=fail`: the Mac's Chief answers the coordinator's probe, then Home's list channel does not open.
 /// - `folders=garbage`: the Mac's folder answers are not its JSON.
 /// - `macs=offline|asleep|quit|teammate|none|two`: the Mac Studio is offline (with that reason), is a
 ///   teammate's, the team has no Macs, or the MacBook Pro is online too.
@@ -43,6 +45,8 @@ enum MockLive {
         store.teams = []
         store.activeTeamID = ""
         store.workspaces = []
+        // `chief=fail`: Home's rows kept from an earlier read (its cache), so the failed read shows over them.
+        if MockFaults.mode("chief") == "fail" { MacHomeFeed.shared.seedKeptRowsForDemo(count: 8, macID: studio) }
         let directory = FileManager.default.temporaryDirectory.appending(path: "mock-live-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
         if mode != "fresh" {
@@ -213,6 +217,7 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
     private var dead = false
     private var channels: [MockLiveChannel] = []
     private var nextID: UInt32 = 1
+    private var chiefOpens = 0
 
     init(transport: CmuxMobileTransport.TransportKind) {
         self.transport = transport
@@ -245,6 +250,15 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
             channel = MockLiveChannel(id: id) { _ in [] }
             channel.push(Data("<<not json>>".utf8))
             channel.end(nil)
+        case "chief" where MockFaults.mode("chief") == "fail":
+            // The coordinator's probe (`conversation-list`) is answered; the next channel, Home's
+            // list, does not open.
+            let first = lock.withLock { () -> Bool in
+                chiefOpens += 1
+                return chiefOpens == 1
+            }
+            guard first else { throw LinkError(code: "closed", message: "The Mac closed the channel") }
+            channel = MockLiveChannel(id: id, respond: MockLiveDaemon.respond)
         default:
             channel = MockLiveChannel(id: id) { _ in [] }
         }
