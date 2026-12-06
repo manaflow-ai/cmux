@@ -31,26 +31,37 @@ final class PhotosPickerSlideUITests: XCTestCase {
         var keyboardFrom: Double
         var keyboardTo: Double
         var keyboardMoved: Int
+        /// Seconds from the presentation's start to its first drawn frame (the trace's `lag`).
+        var lag: Double
         var reduceMotion: Bool
         var tapped: Double
         /// Wall clock when the presentation began (the trace's `wall`), to cut the recording to it.
         var began: Double
 
-        /// Slid in: drawn away from its resting place over several frames, starting well below it. With
-        /// Reduce Motion on, a cross-fade over several frames is the system's form of the same animation.
+        /// Slid in: drawn well below its resting place on its first frame, and away from it on another. One
+        /// presented without its animation is drawn at rest from its first frame (`moved` 0 on all 30 of the
+        /// base's first opens). A simulator stall in the middle of a slide can hide most of its frames (the
+        /// cmux-next-ios-2 carry, 17 Pro Max: 3 of 16, across one 365 ms gap), so two count. With Reduce
+        /// Motion on, a cross-fade over several frames is the system's form of the same animation.
         var animated: Bool {
-            (moved >= 4 && first - rest > 80) || (reduceMotion && fade >= 4)
+            (moved >= 2 && first - rest > 80) || (reduceMotion && fade >= 4)
         }
 
+        /// The trace drew the sheet first more than 250 ms after it began, at rest, so it cannot tell how it
+        /// came in (a document picker's first open, once: 0.76 s, while the recording shows it sliding). Every
+        /// snap the trace has read was drawn within 50 ms of its start, every slide within 125 ms.
+        var unread: Bool { !animated && lag > 0.25 }
+
         var json: String {
-            String(format: #"{"site":"%@","open":"%@","look":"%@","keyboard":"%@","vc":"%@","first":%.2f,"rest":%.2f,"moved":%ld,"fade":%ld,"frames":%ld,"kb0":%.2f,"kb1":%.2f,"kbmoved":%ld,"rm":%ld,"animated":%ld,"t":%.3f,"wall":%.3f}"#,
+            String(format: #"{"site":"%@","open":"%@","look":"%@","keyboard":"%@","vc":"%@","first":%.2f,"rest":%.2f,"moved":%ld,"fade":%ld,"frames":%ld,"kb0":%.2f,"kb1":%.2f,"kbmoved":%ld,"lag":%.3f,"rm":%ld,"animated":%ld,"unread":%ld,"t":%.3f,"wall":%.3f}"#,
                    site, open, look, keyboard, controller, first, rest, moved, fade, frames, keyboardFrom, keyboardTo,
-                   keyboardMoved, reduceMotion ? 1 : 0, animated ? 1 : 0, tapped, began)
+                   keyboardMoved, lag, reduceMotion ? 1 : 0, animated ? 1 : 0, unread ? 1 : 0, tapped, began)
         }
 
         var description: String {
             "\(site) \(open) open, keyboard \(keyboard), \(look): \(controller) first drawn at y=\(first), at rest y=\(rest), "
-                + "\(moved) of \(frames) frames away from rest, \(fade) faded; keyboard \(keyboardFrom) -> \(keyboardTo) over \(keyboardMoved) frames"
+                + "\(moved) of \(frames) frames away from rest, \(fade) faded, first drawn \(Int((lag * 1000).rounded())) ms after it began; "
+                + "keyboard \(keyboardFrom) -> \(keyboardTo) over \(keyboardMoved) frames"
         }
     }
 
@@ -121,7 +132,7 @@ final class PhotosPickerSlideUITests: XCTestCase {
     func present(_ app: XCUIApplication, path: String, site: String, open: String, look: Look, keyboard: String,
                  reduceMotion: Bool, trigger: @MainActor () -> String?) -> (Reading?, String?) {
         let before = Self.episodes(path).keys.max() ?? 0
-        let tapped = Date().timeIntervalSince1970
+        var tapped = Date().timeIntervalSince1970
         if let miss = trigger() { return (nil, miss) }
         var settled: (Int, String)?
         let done = NSPredicate { _, _ in
@@ -131,7 +142,16 @@ final class PhotosPickerSlideUITests: XCTestCase {
             settled = (newest, line)
             return true
         }
-        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 15)
+        let expectation = XCTNSPredicateExpectation(predicate: done, object: nil)
+        if XCTWaiter().wait(for: [expectation], timeout: 10) != .completed, (Self.sheets(path).keys.max() ?? 0) <= before {
+            // Nothing was presented: the menu closed without opening its item (16e, once in 30). Asked once more.
+            XCTContext.runActivity(named: "\(site) \(open): no sheet 10 s after the tap; asked once more") { _ in }
+            tapped = Date().timeIntervalSince1970
+            if let miss = trigger() { return (nil, miss) }
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 15)
+        } else if settled == nil {
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 5)
+        }
         guard let (index, _) = settled else {
             print("SHEETSLIDE-TREE \(site) \(open)\n\(app.debugDescription)")
             return (nil, "no sheet came to rest after the tap (\(site), \(open))")
@@ -153,7 +173,7 @@ final class PhotosPickerSlideUITests: XCTestCase {
                               first: number("first"), rest: number("rest"), moved: Int(number("moved")),
                               fade: Int(number("fade")), frames: Int(number("frames")),
                               keyboardFrom: number("kb0"), keyboardTo: number("kb1"), keyboardMoved: Int(number("kbmoved")),
-                              reduceMotion: reduceMotion, tapped: tapped, began: Double(Self.field(start, "wall") ?? "") ?? .nan)
+                              lag: number("lag"), reduceMotion: reduceMotion, tapped: tapped, began: Double(Self.field(start, "wall") ?? "") ?? .nan)
         print("SHEETSLIDE \(reading.json)")
         let note = XCTAttachment(string: reading.description + "\n" + lines.joined(separator: "\n"))
         note.name = "trace~~\(site)~~\(open)~~\(keyboard)~~\(look.rawValue)"
@@ -167,8 +187,22 @@ final class PhotosPickerSlideUITests: XCTestCase {
         sheets(path).filter { $0.value.contains { $0.contains(" settled ") } }.keys.sorted()
     }
 
+    /// Fails an open that snapped into place. One the trace could not see come in (`unread`) is noted instead;
+    /// `attachTable` fails a composer whose opens of one kind were all unread.
+    @MainActor
+    func expectSlide(_ reading: Reading) {
+        if reading.unread {
+            XCTContext.runActivity(named: "unread, not judged: \(reading)") { _ in }
+        } else {
+            XCTAssertTrue(reading.animated, "the sheet snapped into place: \(reading)")
+        }
+    }
+
     @MainActor
     func attachTable(_ site: String, _ readings: [Reading]) {
+        for open in Set(readings.map(\.open)).sorted() where readings.allSatisfy({ $0.open != open || $0.unread }) {
+            XCTFail("\(site): the trace saw none of its \(open) opens come in")
+        }
         let table = readings.map(\.description).joined(separator: "\n")
         let note = XCTAttachment(string: table)
         note.name = "readings~~\(site)"
@@ -291,7 +325,7 @@ final class PhotosPickerSlideUITests: XCTestCase {
                     }
                     if let reading {
                         readings.append(reading)
-                        XCTAssertTrue(reading.animated, "the sheet snapped into place: \(reading)")
+                        expectSlide(reading)
                     }
                     miss = dismiss(app, path: path, restingTop: reading?.rest)
                 }
@@ -381,7 +415,7 @@ final class PhotosPickerSlideUITests: XCTestCase {
                     if let reading = read(path, episode: index, site: site, open: which, look: look, keyboard: keyboard,
                                           reduceMotion: reduceMotion, tapped: .nan) {
                         readings.append(reading)
-                        XCTAssertTrue(reading.animated, "the sheet snapped into place: \(reading)")
+                        expectSlide(reading)
                     }
                     if number == 0 {
                         // Between the two opens: the sheet gone, the keyboard as the phase set it.
