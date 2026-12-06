@@ -3821,6 +3821,25 @@ class BaseRedWindow(unittest.TestCase):
         self.assertIn("writesTheRequestAfterTheReadyMarkerAndReturnsTheReply() (red on run 29)", text)
         self.assertIn("runs 29", text)
 
+    def test_a_head_failing_tests_that_each_fail_on_a_different_base_run_is_excused(self):
+        """Fire 57's detector (2026-12-06): main runs failed a different subset of one suite each run (hq Fleet tests
+        on runs 47700579166, 47699845646, 47696923541: resume_intact_probe on the newest, git_mirror on the two older).
+        A head test is the base's when any red verdict of the window (BASE_WINDOW within BASE_WINDOW_HOURS, back to
+        the first green) failed it, not only the newest; a head test none of them failed stays the head's (the flaky
+        agent_screen ConsoleUserTest that held hq#49967 failed on no main run)."""
+        third = "✘ Test mirrorKeepsEveryRole() recorded an issue at GitMirrorTests.swift:12:5: Expectation failed"
+        stranger = "✘ Test noArgvNamesTheConsoleUser() recorded an issue at AgentScreenTests.swift:305:9: failed"
+        self.gh.logs[1] = log(SWIFT, TEST_STEP, ISSUE, OTHER, third)
+        self.base(30, 12)  # the newest: OTHER alone
+        self.base(29, 11, (third,))
+        self.base(28, 10, (ISSUE,))
+        text = self.judge()
+        self.assertIn("writesTheRequestAfterTheReadyMarkerAndReturnsTheReply() (red on run 28)", text)
+        self.assertIn("mirrorKeepsEveryRole() (red on run 29)", text)
+        self.gh.logs[1] = log(SWIFT, TEST_STEP, ISSUE, OTHER, third, stranger)
+        with self.assertRaisesRegex(excuse.Refused, "noArgvNamesTheConsoleUser"):
+            self.judge()
+
     def test_the_newest_red_verdict_that_covers_every_test_reads_no_older_log(self):
         self.base(30, 12, (ISSUE,))
         self.base(29, 11, (ISSUE,))
