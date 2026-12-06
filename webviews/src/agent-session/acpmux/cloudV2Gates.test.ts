@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts and host words, not shipped UI.
 import { expect, test } from "bun:test";
-import type { CloudStart, CloudStartAnswer } from "./cloudRun";
+import type { CloudStart } from "./cloudRun";
 import { cloudPlansNamed, cloudSizeLocked } from "./cloudPlans";
 import { cloudStartSaid } from "./cloudRun";
 import { cloudStartBegun, cloudStartEnded, cloudStartWayOn } from "./cloudStartProgress";
@@ -22,7 +22,6 @@ const meta = (cloud: Record<string, unknown>) => cloudV2Meta({ "cmux.cloud": { b
 
 function start(refusal: CloudV2Refusal | undefined, over: Partial<CloudV2Port> = {}) {
   const asked: string[] = [];
-  const classic: CloudStart[] = [];
   const port: CloudV2Port = {
     on: () => true,
     family: () => undefined,
@@ -33,11 +32,8 @@ function start(refusal: CloudV2Refusal | undefined, over: Partial<CloudV2Port> =
     },
     ...over,
   };
-  const run = cloudV2Start((request) => {
-    classic.push(request);
-    return Promise.resolve<CloudStartAnswer>({ ok: true });
-  }, port);
-  return { run, asked, classic };
+  const run = cloudV2Start(port);
+  return { run, asked };
 }
 
 test("the bridge's word on a chat is read: a refusal with its code and details, or let in", () => {
@@ -66,7 +62,6 @@ test("a start Cloud lets in answers ok, once the opened chat's gates are asked",
   const let_in = start(undefined);
   expect(await let_in.run({ task: "fix it", home: true })).toEqual({ ok: true });
   expect(let_in.asked).toEqual(["cv2_1"]);
-  expect(let_in.classic).toEqual([]);
   // A port that cannot ask, or whose ask fails, changes nothing: the chat says what happened, as before.
   const none = start(undefined, { admitted: undefined });
   expect(await none.run({ task: "fix it", home: true })).toEqual({ ok: true });
@@ -121,13 +116,20 @@ test("a size the plan lacks: the card names the size and the plan with it, and R
   const answer = (await refused.run({ task: "fix it", home: true, size: "xl" } as CloudStart))!;
   expect(answer.ok).toBe(false);
   if (answer.ok) return;
-  expect(cloudSizeLocked(answer.details)).toEqual({ needed: "xl", allowed: "md", upgradePlan: "next_pro" });
+  expect(cloudSizeLocked(answer.details)).toEqual({
+    needed: "xl",
+    allowed: "md",
+    upgradePlan: "next_pro",
+    picked: true,
+  });
   const card = cloudStartEnded(cloudStartBegun("k", "fix it", undefined), "k", answer)!;
   expect(card).toMatchObject({
     state: "failed",
     code: "cloud_size_locked",
     retryable: true,
     sizeLocked: { needed: "xl", allowed: "md", upgradePlan: "next_pro" },
+    // The person picked the size and has no folder: nothing here is "this folder".
+    message: "Your plan does not include machines with 16 vCPU and 32 GB memory.",
   });
 });
 
@@ -158,15 +160,14 @@ test("a limit of the plan is said in Cloud's words, with Retry for after a machi
   expect(cloudStartWayOn(spent)).toEqual(["run-here", "dismiss"]);
 });
 
-test("off: the gates are never asked; the app's own start runs", async () => {
+test("a build with no bridge: the gates are never asked, and the start fails", async () => {
   const off = start({ code: "cloud_plan_required" }, { on: () => false });
-  expect(await off.run({ task: "fix it", home: true })).toEqual({ ok: true });
+  expect(await off.run({ task: "fix it", home: true })).toEqual({ ok: false, code: "cloud_start_failed" });
   expect(off.asked).toEqual([]);
-  expect(off.classic).toHaveLength(1);
   expect(CLOUD_V2_HARNESS).toBe("cloud-v2");
 });
 
-test("a machine list the bridge answered never hides a signed-out app, nor a list it could not read", async () => {
+test("a machine list the bridge answered never hides a signed-out app, and a list it could not read never signs out a signed-in one", async () => {
   const { cloudV2ListSignedIn } = await import("./cloudV2");
   expect(cloudV2ListSignedIn({ signedIn: true })).toBe(true);
   // An older app's reply names no state: the bridge answered, so the list shows.
@@ -174,6 +175,10 @@ test("a machine list the bridge answered never hides a signed-out app, nor a lis
   expect(cloudV2ListSignedIn(undefined)).toBe(true);
   // The app says signed out: signed out, whatever the bridge listed.
   expect(cloudV2ListSignedIn({ signedIn: false })).toBe(false);
-  // The bridge's list failed (its empty list says why): nothing is said of sign-in.
-  expect(cloudV2ListSignedIn({ signedIn: true }, "unauthorized")).toBe(false);
+  // The bridge's list failed (its empty list says why): the app's signed in stands (cmux#75337).
+  expect(cloudV2ListSignedIn({ signedIn: true }, "unauthorized")).toBe(true);
+  expect(cloudV2ListSignedIn({ signedIn: false }, "unauthorized")).toBe(false);
+  // An older app names no state: a list the bridge could not read does not say signed in.
+  expect(cloudV2ListSignedIn({}, "unauthorized")).toBeUndefined();
+  expect(cloudV2ListSignedIn(undefined, "unauthorized")).toBeUndefined();
 });

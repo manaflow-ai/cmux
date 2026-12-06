@@ -131,6 +131,12 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// preview of it (`QuickSlidePreviewStore`) is the page as it was left. Cheap; off the main
     /// thread where it can be. Default: nothing.
     func refreshCardStill(for id: TabsKitTab.ID)
+    /// Whether `id`'s page, while it is the tab on screen, can be copied from the screen for the
+    /// quick slide's preview of it (`QuickSlidePreviewStore.captureActive`): true for a page that
+    /// keeps changing and whose card is costly to build (a chat that streams), so its preview is
+    /// never built again while the person reads it. False for a page the screen copy may miss (a
+    /// terminal or a web view drawn by its own surface). Default false.
+    func capturesLivePage(for id: TabsKitTab.ID) -> Bool
     /// The touch that warmed a card became a scroll of the overview: let go of
     /// what ``warmAhead(_:)`` started. Default: nothing.
     func letGoWarmAhead()
@@ -161,6 +167,13 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
     /// stands between two panes). Default: all of `tabs`.
     func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab]
+    /// Whether a sideways drag that starts at `touch` may swipe the page to the tab beside it
+    /// (`devswitch.tabs.contentPaging`). The kit already leaves alone the leading edge (the back
+    /// swipe's, `TabsKitTheme.Metrics.pageSwipeEdge`), the bar, text being edited, a press held
+    /// before it moved, and a scroll view that can still scroll that way. Return false where the
+    /// page keeps its own sideways drags the kit cannot see: a web page (its carousels, maps and
+    /// sliders), a screen streamed from elsewhere, a key row. Default true.
+    func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -203,6 +216,7 @@ extension TabsDataSource {
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
     public func refreshCardStill(for id: TabsKitTab.ID) {}
+    public func capturesLivePage(for id: TabsKitTab.ID) -> Bool { false }
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
@@ -214,6 +228,31 @@ extension TabsDataSource {
     public var notice: String? { nil }
     public func clearNotice() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
+    public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
+}
+
+/// A finger that may start a page swipe to the tab beside it (`TabsDataSource.allowsContentPaging`).
+@MainActor
+public struct TabsKitPagingTouch {
+    /// The tab on screen.
+    public var tab: TabsKitTab
+    /// Where the finger went down, in the window's coordinates.
+    public var location: CGPoint
+    /// The window the finger is in.
+    public weak var window: UIWindow?
+    /// The view under the finger.
+    public weak var view: UIView?
+    /// The finger is on the tab's row above the toolbar (`accessory(for:context:)`, a web page's
+    /// address row), not on its page.
+    public var isOnAccessory: Bool
+
+    public init(tab: TabsKitTab, location: CGPoint, window: UIWindow?, view: UIView?, isOnAccessory: Bool) {
+        self.tab = tab
+        self.location = location
+        self.window = window
+        self.view = view
+        self.isOnAccessory = isOnAccessory
+    }
 }
 
 extension EnvironmentValues {

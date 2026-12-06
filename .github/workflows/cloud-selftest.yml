@@ -48,6 +48,9 @@ jobs:
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # The repository's bun: webviews/package.json devEngines (tests/test_ci_bun_pin.py).
+          bun-version: "1.4.4"
 
       - name: Run the self-test as stub accounts
         env:

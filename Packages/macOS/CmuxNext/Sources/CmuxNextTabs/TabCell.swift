@@ -161,6 +161,8 @@ final class TabCell {
     let iconLayer = CALayer()
     let titleLayer = ChromeTextLayer()
     let separatorLayer = TabCell.makeSeparatorLayer()
+    /// A colored tab's glass tint (`TabCell+Glass`): made on first need, removed when the tab has no color.
+    var glassLayer: CAGradientLayer?
     /// Fades the clipped title and runs its hover marquee (one mask layer,
     /// present only while the title is clipped).
     private(set) lazy var titleFade = TitleFade(textLayer: titleLayer, gate: Motion.tabs)
@@ -407,7 +409,11 @@ final class TabCell {
             }
             spinnerLayer?.colors = spinnerColors
             statusGlyphLayer?.colors = indicatorColors
-            iconLayer.contents = iconImage(tint: item.tint?.markColor ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            // A colored tab says its color with its glass tint, so its icon keeps the tab's own ink: the person's color
+            // wins over an agent's identity hue (#34670), which would otherwise draw a second color on the glass.
+            let tone = item.tint == nil ? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor : nil
+            iconLayer.contents = iconImage(tint: tone ?? text)
+            applyGlass()
             applySeparatorColor()
         }
         applyCloseColors()
@@ -555,6 +561,8 @@ final class TabCell {
         iconLayer.bounds = CGRect(origin: .zero, size: iconFrame.size)
         iconLayer.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
         layoutHibernationRing(iconFrame: iconFrame, visible: showsIconArt)
+        // `bounds` is the pill before a folder tab's foot: the tint stays on the tab, never down in the card.
+        layoutGlass(pill: bounds)
         // A hover that gives an untitled tab's slot to the x fades the icon and its marks with the x (and back).
         let fadesStatus = animatesCloseChange && !onPath && m.hoverCloseSwap != .instant
         setStatusMark(iconLayer, shown: showsIconArt, was: iconLayer.opacity, animated: fadesStatus, landsShown: true)

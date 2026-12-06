@@ -1087,7 +1087,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return nil
         }
         // The mock keeps tabs in its own store; a live Mac's list already has it.
-        if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+        if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
             store.appendTab(tab, to: workspaceID)
         }
         let id = tab.id
@@ -1261,7 +1261,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         defer { if shown { pendingTabTitle = nil } }
         do {
             let opened = try await creator.backend.openBrowserTab(url, besides: tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
@@ -1542,6 +1542,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// taken again from that page (a terminal's still off the main thread, a browser's snapshot)
     /// and an agent card catches up with its chat, so the quick slide's frozen preview of it is
     /// the tab as it was left, not as the grid last saw it.
+    /// A chat: its preview is a page of transcript (80 to 110 ms to build) that changes with every
+    /// token of a streaming answer, and its page is plain views the screen copy holds whole.
+    public func capturesLivePage(for id: TabsKitTab.ID) -> Bool {
+        workspaceTab(id)?.kind == .agent
+    }
+
     public func refreshCardStill(for id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id) else { return }
         switch tab.kind {
@@ -1783,7 +1789,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         defer { pendingTabTitle = nil }
         do {
             let opened = try await creator.backend.openLink(url, besides: tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: url) }
@@ -1814,7 +1820,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         defer { pendingTabTitle = nil }
         do {
             let created = try await creator.backend.newTab(besides: tab, at: position, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == created.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }
             if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { browsers[created.id] = BrowserTabModel(url: created.url) }
@@ -1847,7 +1853,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         defer { pendingTabTitle = nil }
         do {
             let copy = try await creator.backend.duplicateTab(tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == copy.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) != true {
                 store.appendTab(copy, to: workspaceID)
             }
             refreshTabs()
@@ -1883,7 +1889,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         defer { pendingTabTitle = nil }
         do {
             let opened = try await creator.backend.openLink(url, besides: tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
             // The terminal sent it to the Mac on purpose (Open on Mac, a Mac-only address): no rule moves it.
@@ -2011,7 +2017,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let next = removeTabHere(id)
             refreshTabs()
             // The mock keeps tabs in its own store; a live Mac's list already moved it.
-            if let landed, store.workspace(id: landed.id)?.tabs.contains(where: { $0.id == id }) == false {
+            if let landed, store.workspace(id: landed.id)?.tabStubs.contains(where: { $0.id == id }) == false {
                 store.appendTab(tab, to: landed.id)
             }
             surfaces[id] = nil
@@ -2221,7 +2227,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         defer { pendingTabTitle = nil }
         do {
             let copy = try await creator.backend.forkAgentChat(tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == copy.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) != true {
                 store.appendTab(copy, to: workspaceID)
             }
             refreshTabs()
@@ -2251,7 +2257,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             show(error, doing: "fork", tab.title)
             return false
         }
-        if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == copy.id }) != true {
+        if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) != true {
             store.appendTab(copy, to: workspaceID)
         }
         refreshTabs()
