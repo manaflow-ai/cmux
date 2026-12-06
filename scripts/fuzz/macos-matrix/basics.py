@@ -47,6 +47,10 @@ from fuzz import Guest, new_reports, report_kind  # noqa: E402
 from rfb import RFB  # noqa: E402
 
 TITLE = "cmux-matrix-page"
+# The page heading as OCR reads it. Vision reads the big serif heading's "cmu" as Cyrillic at times
+# ("стux-matrix-page", "стиx-matrix-page"), and its "x" may read as Cyrillic "х" too, so match from
+# the "x" on. The browser tab's label "matrix-page" never matches: the heading must be on screen.
+PAGE_HEADING_SEEN = r"[x\u0445]-matrix-page"
 PAGE_PORT = 8737
 ECHO_COMMAND = "echo cmux-matrix-$((6*7))"
 ECHO_OUTPUT = "cmux-matrix-42"
@@ -271,8 +275,7 @@ class Basics:
         state = self.cli("browser", btab, "state") if btab else {}
         if btab:
             self.cli("tab", btab, "show")
-        # OCR reads the big serif heading's "cm" as Cyrillic letters at times ("стux-matrix-page"): match the rest.
-        on_screen = self.sees("ux-matrix-page", 30)
+        on_screen = self.sees(PAGE_HEADING_SEEN, 30)
         self.result["browser_tab"] = btab
         self.step("browser", bool(btab) and "error" not in waited and on_screen,
                   {"open": opened, "wait": waited, "state": state, "screen_shows_page": on_screen})

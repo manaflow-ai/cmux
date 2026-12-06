@@ -1964,7 +1964,9 @@ jobs:
 
       - name: The NIGHTLY macOS VM matrix gate holds a build that fails on a supported macOS
         if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_macos_matrix_gate.py
+        run: |
+          python3 tests/test_ci_macos_matrix_gate.py
+          python3 tests/test_macos_matrix_browser_heading_ocr.py
 
       - name: Validate registered nightly release downloads
         if: ${{ !cancelled() && matrix.group == 'ci' }}
