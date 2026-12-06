@@ -204,7 +204,7 @@ const spanData: UpdateHighlights = {
   moreCount: 0,
   changelog: { from: "1.0.0-nightly.3912500000000", to: span[0]!.shortVersion },
 };
-// Nightly 4366188201001 as Leo saw it (2026-11-14, "theese are kinda crappy looking icons and
+// Nightly 4366188201001 as Leo saw it (2026-11-14, "theese are kinda poor looking icons and
 // stuff"): a Cloud row and an Other row that read as engineering notes, over the real span above.
 const leoNightly: ReleaseNotes = {
   ...span[0]!,
@@ -641,7 +641,7 @@ export default componentEntry<Props>({
   },
   variants: {
     "notes-release": {
-      note: "Picked and shipped (Leo 2026-11-14, on this popover: \"theese are kinda crappy looking icons and stuff\", then Claude Code's What's New sheet: \"here's how claude code does some of their what's new for example\"): New, Improved and Fixed in small capitals, one plain bullet sentence per change (imperative titles in the past tense, builder jargon folded into one Maintenance and fixes line with its count), the version a mono chip. Chosen over the area headers below because a change's kind is what a person scans for after an update, and a list with no glyphs cannot draw a bad one.",
+      note: "Picked and shipped (Leo 2026-11-14, on this popover: \"theese are kinda poor looking icons and stuff\", then Claude Code's What's New sheet: \"here's how claude code does some of their what's new for example\"): New, Improved and Fixed in small capitals, one plain bullet sentence per change (imperative titles in the past tense, builder jargon folded into one Maintenance and fixes line with its count), the version a mono chip. Chosen over the area headers below because a change's kind is what a person scans for after an update, and a list with no glyphs cannot draw a bad one.",
       props: { surface: "notes", data: leoNightlyData, span: leoSpanNightly, theme: "dark" },
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelectorAll(".wn-notes-kind").length > 1);

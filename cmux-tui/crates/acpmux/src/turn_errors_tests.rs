@@ -306,3 +306,58 @@ fn a_route_account_needing_reauth_is_waited_out_as_transport_not_capacity_or_sig
     assert!(!is_route_account_signed_out(pool));
     assert_eq!(resume_cause(pool, pool), Some("capacity"));
 }
+
+#[test]
+fn antigravity_network_and_transient_entity_not_found_errors_are_continued() {
+    let net = "There was a network issue connecting to the server, please try again.";
+    assert!(is_transport_error(net));
+    assert_eq!(transient_cause(net), Some("transport"));
+    assert_eq!(resume_cause(net, net), Some("transport"));
+
+    let entity_404 = "NOT_FOUND (code 404): Requested entity was not found.";
+    assert!(is_transient_not_found(entity_404));
+    assert!(!is_refused_request(entity_404));
+    assert_eq!(transient_cause(entity_404), Some("transport"));
+    assert_eq!(resume_cause(entity_404, entity_404), Some("transport"));
+
+    // Ordinary 404s and model-not-found errors remain non-retryable refused/model errors.
+    for m in [
+        "HTTP 404 Not Found",
+        "API Error: 404 not_found_error",
+        "NOT_FOUND (code 404): model not found",
+        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+    ] {
+        assert!(!is_transient_not_found(m), "{m}");
+        assert_eq!(resume_cause(m, m), None, "{m}");
+    }
+    assert!(model_not_available(
+        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found"
+    ));
+    assert!(model_not_available(
+        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found"
+    ));
+}
+
+/// The three failed first replies seen on moved Cloud chats, each a code of its own.
+#[test]
+fn failure_cause_names_the_moved_chats_first_replies() {
+    use super::failure_cause;
+    assert_eq!(
+        failure_cause(
+            "Claude is not signed in here. This Cloud machine's Claude has no model route"
+        ),
+        "cloud.not_signed_in"
+    );
+    assert_eq!(
+        failure_cause("remote chain refused: the sandbox canary shows no sandbox"),
+        "cloud.sandbox_refused"
+    );
+    assert_eq!(
+        failure_cause("API Error: 400 No cmux inference gateway is online for this team"),
+        "gateway.offline"
+    );
+    assert_eq!(failure_cause("API Error: 529 overloaded_error"), "capacity");
+    assert_eq!(failure_cause("You've hit your limit · resets 3pm"), "rate_limit");
+    assert_eq!(failure_cause("something else"), "unknown");
+}

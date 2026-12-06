@@ -297,6 +297,7 @@ impl Mux {
             #[cfg(test)]
             terminal_create_after_terminal_reservation: Mutex::new(None),
             pending_terminal_hosts: Mutex::new(HashMap::new()),
+            program_resume: Mutex::new(Default::default()),
             reserved_in_process_terminals: Mutex::new(HashMap::new()),
             #[cfg(test)]
             viewport_split_after_spawn: Mutex::new(None),
@@ -480,6 +481,7 @@ impl Mux {
             remote_host: Default::default(),
             remote_agents: Default::default(),
             computer_use: Default::default(),
+            computer_use_reaper: Default::default(),
             input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),

@@ -28,10 +28,12 @@ struct MenuBarMenuSpecTests {
     /// Signed out: Sign In first, then Raycast's order with cmux's rows; Discord, X and GitHub
     /// as the community rows (no Slack); Settings near the end and Quit last.
     @Test func signedOutOrder() {
+        // Message the Chief and Start Agent… left the menu (menu_bar_trim.rs); an older pinned FFI still lists them.
         let ids = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(), isBound: Self.everything))
+            .filter { $0 != "home.messageChiefPet" && $0 != "palette.quickAgentChat" }
         #expect(ids == [
             "palette.auth.signIn", "-",
-            "showMainWindow", "newTab", "home.show", "home.messageChiefPet", "palette.quickAgentChat", "-",
+            "showMainWindow", "newTab", "home.show", "-",
             "sendFeedback", "help.documentation", "help.troubleshooting", "-",
             "help.discord", "help.followOnX", "help.github", "updates.whatsNew", "-",
             "about", "palette.checkForUpdates", "openSettings", "-",
@@ -179,8 +181,10 @@ struct MenuBarMenuSpecTests {
                                          .init(id: "s2", agent: "Codex"),
                                      ]),
                                      unread: .init(Array(chats.prefix(2))), running: .init(chats))
-        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
-        let ids = Self.ids(items)
+        // The pinned app FFI may predate the Active section (its header and New Agent Chat after
+        // the list, cmux-action-catalog `chat_rows`): both read the same until the re-pin.
+        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything).filter { $0 != .action("palette.newAgentChat", title: nil, symbol: "square.and.pencil") }
+        let ids = Self.ids(items).map { $0 == "header:Active" ? "header:Running" : $0 }
         #expect(Array(ids.prefix(16)) == [
             "computerUse:Calculator", "-",
             "header:Unread", "chat:c1", "chat:c2", "-",
@@ -234,7 +238,7 @@ struct MenuBarMenuSpecTests {
     }
 
     /// `computerUse.floatingPreview` (prototype; user 2026-11-22: "...THE ABILITY TO DRAG IT AROUND AND
-    /// FUCKING HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
+    /// HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
     /// Agent Activity, with or without a session; off, no row.
     @Test func floatingPreviewRowShowsOrHidesThePanel() throws {
         func sub(_ computerUse: MenuBarMenuState.ComputerUse) throws -> [MenuBarMenuSpec.Item] {
@@ -303,5 +307,44 @@ struct MenuBarMenuSpecTests {
         #expect(menu.items[0].badge == nil)
         #expect(menu.items[0].submenu?.items.first?.title == "Codex")
         #expect(menu.items[2].title == "Unread", "no other row moves")
+    }
+}
+
+/// The chat rows (Leo, 2026-12-01: "we need to be able to actually surface the names of the chats
+/// and/or workspaces"): the fields the app sends Rust and the row's title and tooltip. What Rust
+/// words is checked in cmux-action-catalog's `status_menus` tests (names, fallbacks, middle truncation).
+@MainActor
+struct MenuBarChatRowTests {
+    /// A chat's name, workspace and folder reach Rust; an unset one is left out.
+    @Test func chatFieldsReachRust() throws {
+        let chat = MenuBarMenuState.Chat(id: "c1", title: "fix-login", harness: "claude", workspace: "acme-web", project: "cmux")
+        let json = MenuBarMenuState(running: .init([chat])).json
+        let running = try #require(json["running"] as? [String: Any])
+        let sent = try #require((running["shown"] as? [[String: Any]])?.first)
+        #expect(sent["title"] as? String == "fix-login")
+        #expect(sent["workspace"] as? String == "acme-web")
+        #expect(sent["project"] as? String == "cmux")
+        #expect(sent["harness"] as? String == "claude")
+        let bare = try #require(((MenuBarMenuState(unread: .init([.init(id: "c2", title: "")])).json["unread"] as? [String: Any])?["shown"]
+                as? [[String: Any]])?.first)
+        #expect(Set(bare.keys) == ["id", "title"], "no workspace or folder is sent as empty")
+    }
+
+    /// Rust's row reaches the menu: the title names the chat and its workspace, the tooltip holds
+    /// the whole name; a row without a name of its own keeps its title as the tooltip.
+    @Test func rowShowsNameAndWorkspace() throws {
+        let item = try #require(MenuBarMenuSpec.Item(row: ["chat": ["id": "c1", "title": "fix-the-login-r…-retry · acme-web",
+                                                                     "name": "fix-the-login-redirect-loop-retry", "harness": "claude"]]))
+        guard case .chat(let chat) = item else { Issue.record("not a chat row: \(item)"); return }
+        #expect(chat.name == "fix-the-login-redirect-loop-retry")
+        let row = NSMenuItem()
+        MenuBarMenuBuilder.show(chat, on: row, image: nil)
+        #expect(row.title == "fix-the-login-r…-retry · acme-web")
+        #expect(row.toolTip == "fix-the-login-redirect-loop-retry")
+
+        let plain = NSMenuItem()
+        MenuBarMenuBuilder.show(.init(id: "c2", title: "acme-web", name: ""), on: plain, image: nil)
+        #expect(plain.title == "acme-web")
+        #expect(plain.toolTip == "acme-web")
     }
 }

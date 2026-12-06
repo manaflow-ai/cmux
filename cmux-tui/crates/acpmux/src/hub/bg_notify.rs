@@ -443,12 +443,30 @@ impl Hub {
     }
 }
 
-/// The end's notice: its outcome as the title, `warn` unless it went well.
+/// The end's notice: its outcome as the title, `warn` unless it went well (an exit 0 whose
+/// command may hide a failure, `bg_run::exit_warning`, is not known to have gone well).
+///
+/// `outcome` is what the chat's line says (webviews `bgDoneNotice.ts`): `failed` only for an end that
+/// failed (a nonzero exit, stopped, killed, lost), `unverified` for an exit 0 whose command may hide
+/// a failure, `finished` otherwise. The severity stays `warn` for an unverified end, so the agent
+/// still looks; the person's line no longer calls an exit 0 a failure (Leo, 2026-12-04, on
+/// "Background task failed" for a task that exited 0: "wtf happened to the chat rendering?").
 fn end_notice(dir: &Path, record: &Record) -> Value {
     let view = bg_view(dir, record, 0);
     let (summary, status) = bg_run::outcome(&view);
-    let severity = if status == "ok" { "info" } else { "warn" };
-    json!({"sender": SENDER, "severity": severity, "title": summary})
+    let warned = view.get("exitWarning").is_some();
+    let severity = if status == "ok" && !warned { "info" } else { "warn" };
+    json!({"sender": SENDER, "severity": severity, "title": summary,
+        "outcome": end_outcome(status, warned)})
+}
+
+/// A task end's outcome for the chat's line (`end_notice`).
+fn end_outcome(status: &str, exit_warning: bool) -> &'static str {
+    match (status, exit_warning) {
+        ("ok", false) => "finished",
+        ("ok", true) => "unverified",
+        _ => "failed",
+    }
 }
 
 /// Whether a task end goes through the chat's inbox even into a running turn: one that went well
@@ -459,7 +477,7 @@ fn end_notice(dir: &Path, record: &Record) -> Value {
 /// These were held to the result class's deadline (15 minutes, `prompt_class::due_at`), which
 /// was the remaining way a task end woke its owner minutes late: an orphan's end because 35% of
 /// the turns it started did nothing (74 of 213 on one lane VM, 2026-11-26; Leo: "simply clear th
-/// bullshit"), a coordinator's to batch. But the owner may have ended its turn to wait for that
+/// nonsense"), a coordinator's to batch. But the owner may have ended its turn to wait for that
 /// very end, and the Chief then read the silence as "nothing woke it" and nudged it, which
 /// cancelled the late wake (a1193, 2026-11-28): one end, two wakes, minutes lost. Now each wakes
 /// within seconds as the lead's own does ([`end_hold`]); an orphan's exit-0 end with no output
@@ -471,8 +489,8 @@ fn holds_end(ok: bool, listed: bool, orphan: bool) -> bool {
 /// How long the lead's own exit-0 end waits in a plain chat's inbox before it wakes the chat,
 /// while another of the chat's tasks with `notify` runs (`company`): an end that comes within it
 /// goes in the same notice. One lane's 24 h (one lane VM, 2026-11-26): 1,177 of its 3,060 wakes
-/// (38%) were task ends, each a turn of its own. Leo: "us not getting fucking swamped by our own
-/// fucking wake-ups, our own tool calls".
+/// (38%) were task ends, each a turn of its own. Leo: "us not getting swamped by our own
+/// wake-ups, our own tool calls".
 ///
 /// It was 5 minutes, for every such end, and that was most of what made an acpmux chat slower
 /// than the same agent in a terminal, where Claude Code's own background command wakes it at
@@ -862,6 +880,15 @@ mod tests {
     use super::*;
     use crate::hub::inbox::Item;
     use crate::prompt_class::PromptClass;
+
+    /// Only a failed end says failed: an exit 0 a pipe may have hidden is unverified, not failed.
+    #[test]
+    fn an_exit_0_with_an_exit_warning_is_unverified_not_failed() {
+        assert_eq!(end_outcome("ok", false), "finished");
+        assert_eq!(end_outcome("ok", true), "unverified");
+        assert_eq!(end_outcome("failed", false), "failed");
+        assert_eq!(end_outcome("failed", true), "failed");
+    }
 
     /// The body names the task and carries only its last lines; a cut first line goes.
     #[test]

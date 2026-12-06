@@ -50,6 +50,9 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var size: CloudChatSize?
     /// The bytes the folder's copy sends, as the start's preflight counted them; nil when not counted.
     public var folderBytes: Int64?
+    /// The size a projected folder's whole listing and reads want (``sized(_:local:footprintAllowed:)``), within the
+    /// plan: its machine's create asks at least its vCPUs and memory. Nil: none past the chat size.
+    public var footprint: CloudChatSize?
     /// The largest size the account's plan gives, as the page read it (`cloudMachine.list` `plan.max_size`); nil: not known.
     public var planMax: CloudChatSize?
     /// Native Send authorization reserved before waiting for the speculative lease.
@@ -147,10 +150,9 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
         self.planMax = (params?["planMax"] as? String).flatMap(CloudChatSize.init(rawValue:)) // a size this app does not know: none
         // The Cloud options menu's picks: all well formed, or the start is refused (never run with part of them).
         guard let options = AgentPaneCloudStartOptions(params: params), options.snapshot == nil || machine == nil else { return nil }
-        // A snapshot's machine has the snapshot's own size and disk: the size and environment picks give way to it.
-        let size = options.snapshot == nil ? options.size : nil
-        (self.requestedSize, self.snapshot, self.envVars, self.mcpServers) = (size, options.snapshot, options.envVars, options.mcpServers)
-        self.size = size // a start with no folder to size keeps it; ``sized(_:local:)`` raises it for a folder
+        // A snapshot brings its own disk image (environment gives way to it), while a picked size still grows the restored machine.
+        (self.requestedSize, self.snapshot, self.envVars, self.mcpServers) = (options.size, options.snapshot, options.envVars, options.mcpServers)
+        self.size = options.size // a start with no folder to size keeps it; ``sized(_:local:)`` raises it for a folder
         if options.snapshot != nil { self.environment = nil }
     }
 
@@ -270,13 +272,25 @@ struct AgentPaneHandOff {
     /// The most a Cloud start or Sandboxed send waits for the send line, while it moves.
     nonisolated static let lineDrainLimit: Duration = .seconds(60)
 
+    /// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). The page starts a Cloud chat on the `cloud-v2` harness
+    /// (webviews acpmux `cloudV2.ts`); a `cloud.startChat` that still arrives starts nothing.
+    /// Off in a test process, as the Rust guards are under `cfg(test)`, so the tests of the kept code still run it.
+    nonisolated static let cloudV1Off = !TestProcess.isCurrent
+
+    /// The refusal of a `cloud.startChat` while v1 is off; nil when it may run.
+    static func v1Refusal(off: Bool = cloudV1Off) -> [String: Any]? {
+        off ? AgentPaneModel.unsupported("cloud.startChat") : nil
+    }
+
     private static let cloudLog = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
 
     /// `cloud.startChat`, and a refusal made here, before the App's start ran (the folder check, the
     /// gesture, an attachment), logged under `app.cloud` beside the App's own start failures: such a
     /// refusal never reaches CloudStartChat, so without this the log said nothing at all.
     func cloud(_ start: AgentPaneCloudStart) async -> [String: Any] {
-        let reply = await cloudChecked(start)
+        if let refusal = Self.v1Refusal() { return refusal } // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
+        let gesture = start.signedIn ? nil : takeGesture("cloud.startChat", ticket: start.gestureTicket, params: ["key": start.key]) // cmux#73990: take on arrival before any await
+        let reply = await cloudChecked(start, gesture: gesture)
         if let code = Self.refusedHere(reply) {
             Self.cloudLog.error("cloud start chat refused on this Mac before it reached Cloud (nothing was sent): \(code, privacy: .public)")
         }
@@ -301,7 +315,7 @@ struct AgentPaneHandOff {
         reply["ok"] as? Bool == false && (reply["error"] as? [String: Any])?["code"] as? String == CloudMachineCap.runHereCode
     }
 
-    private func cloudChecked(_ start: AgentPaneCloudStart) async -> [String: Any] {
+    private func cloudChecked(_ start: AgentPaneCloudStart, gesture: Bool?) async -> [String: Any] {
         // The folder is a path on this Mac: a chat on another machine never names one to copy.
         guard let run = model.onCloudStartChat, !model.chatIsElsewhere else { return AgentPaneModel.unsupported("cloud.startChat") }
         var start = start
@@ -346,7 +360,7 @@ struct AgentPaneHandOff {
         // The empty chat it replaces: its sign-in and set-up are this start's too (``AgentPaneModel/cloudStartReplaces``).
         if let chat = start.replacesChat, chat == model.sessionId { model.cloudStartReplaces = chat }
         let picksFolder = await AgentPaneCloudStart.picksFolder(start, transport: model.transport) // else a Send needs no gesture
-        return await held("cloud.startChat", replacing: start.replacesChat, gestureTicket: start.gestureTicket, gestureParams: ["key": start.key],
+        return await held("cloud.startChat", replacing: start.replacesChat, gesture: gesture,
                           signInGrant: grantKey, needsGesture: picksFolder) { [start] replacements, completion in
             var start = start
             if let completion, (completion.usesMachineLogin && completion.machine == nil)
@@ -378,12 +392,14 @@ struct AgentPaneHandOff {
     /// `signInGrant`: the start's key, authorized only by the click its sign-in kept (no gesture);
     /// without that click (withdrawn, spent or stale) the send is `cloud_sign_in_cancelled`.
     /// `needsGesture` false: a gesture is spent if there is one, but none refuses nothing, except for a seeded prompt (``AgentPaneUserGestures/automationSeedWaits``).
-    private func held(_ method: String, replacing chat: String? = nil, gestureTicket: String? = nil, gestureParams: [String: Any]? = nil,
+    /// `gesture`: taken on arrival (``takeGesture(_:ticket:params:)``); nil: taken here before the send line waits.
+    private func held(_ method: String, replacing chat: String? = nil, gesture taken: Bool? = nil,
                       signInGrant: String? = nil, needsGesture: Bool = true,
                       _ body: @MainActor (AcpmuxPaneReplacements, CloudSetup.SetupCompletion?) async -> [String: Any]) async -> [String: Any] {
         guard model.sessionId == nil || (chat != nil && model.sessionId == chat) else { return AgentPaneModel.unsupported(method) }
         let notNow = AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
         let transport = model.transport
+        let gesture = signInGrant == nil ? taken ?? takeGesture(method, ticket: nil, params: nil) : false
         // A start waits for the line while it moves (a busy daemon sends slowly); a fixed 5 s refused
         // a slow but working line as `unavailable_now`. A line that stops moving still refuses.
         guard await transport.lineDrained(quiet: .seconds(5), limit: Self.lineDrainLimit) else { return notNow }
@@ -401,11 +417,8 @@ struct AgentPaneHandOff {
             }
             completion = grant
             authorized = true
-        } else if let gestureTicket, let connection = transport.connection, let gestureParams {
-            authorized = transport.gestures.redeem(gestureTicket, connection: connection, method: method, params: gestureParams) || free
-        } else { // or the credit of the folder pick that spent the click (a too-big card's repository, #40957)
-            authorized = transport.gestures.consume() || transport.pickCredit.take(connection: transport.current, now: transport.gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) == true
-                || free
+        } else {
+            authorized = gesture || free
         }
         guard authorized else {
             replacements.endSandbox()

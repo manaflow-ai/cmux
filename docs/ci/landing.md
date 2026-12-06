@@ -192,7 +192,13 @@ Where things are:
   `ci.yml`'s `ci-status` does not run here; a red `risk evidence` or `merge freeze` keeps the PR out. A
   freeze can open after that check ran, so right before you merge, run
   `scripts/ci/merge_freeze.py check --repo manaflow-ai/cmux --pr N --base feat-cmux-next` and merge only
-  on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Don't wait for, rerun or fix base reds in
+  on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Then compile the merge commit with the
+  current tip: `python3 scripts/ci/merged_compile_gate.py --repo manaflow-ai/cmux --pr N --head <full head sha>
+  --base feat-cmux-next` (the build fleet, up to about 13 min; it skips a PR with no Swift or Rust compile input).
+  Merge on exit 0; 1 is a merge commit that does not compile, 3 is stale (the tip changed compile inputs, or
+  this PR's files during the compile: run it again), 75 is no verdict (say so on the PR). #73209 and #73303
+  were each green on their own base and together broke the build (2026-12-03). Don't wait for, rerun or fix
+  base reds in
   your PR; a red it causes keeps it out until you fix it. Don't merge with `gh-merge-green` here
   (`--revert` still works), and never with `--admin`.
 - **Into `main`, a PR merges on green CI of its own diff, with no review SHIP** (Leo, 2026-12-01: "we dont

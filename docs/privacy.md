@@ -108,11 +108,13 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `*.*.wdev.cmux.dev` | connects | a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's requests to that preview stack | only when the iPhone app's backend override names one | clear the backend override |
 | `*.atlassian.net` | connects | the Jira integration: your company's Jira site, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `*.r2.cloudflarestorage.com` | connects | a large chat attachment you upload or open in cmux Cloud: the file's bytes go to cmux's storage bucket through a presigned URL the cmux API made | the attachment file's bytes | when you upload or open a large chat attachment in cmux Cloud | don't attach large files in Cloud chats |
+| `account-api-staging.cmux.dev` | connects | cmux account deletion on staging, only in development and staging builds | your cmux account token and sign-in session, to check for an App Store subscription and delete the account | development and staging builds only, when you open Delete Account or delete your account | release builds use production |
+| `account-api.cmux.dev` | connects | cmux account deletion: deletes your cmux account, after checking for an App Store subscription that would keep renewing | your cmux account token and sign-in session | only when you open Delete Account or delete your account | don't delete your account |
 | `accounts.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `ai-gateway.vercel.sh` | connects | the Vercel AI Gateway API, when you add Vercel AI Gateway in Settings > Models | your prompts, the files and output the agent sends, and your Vercel AI Gateway key; the key alone when Settings reads its model list | when you add Vercel AI Gateway in Settings > Models, or an agent uses your Vercel AI Gateway key | remove the Vercel AI Gateway key in Settings > Models |
 | `aiplatform.googleapis.com` | connects | Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key | your prompts, the files and output the agent sends, and your Google Cloud key | when an agent uses your Vertex key | remove the Google Cloud key |
-| `antigravity-cli-auto-updater-974169037036.us-central1.run.app` | connects | the Antigravity CLI installer reads its release manifest here (Google's own script runs this request, not cmux) | a plain download request, no account data | when you install Antigravity | don't install Antigravity |
-| `antigravity.google` | connects | the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches | a plain download request, no account data | when you install Antigravity from the agent picker or `acpmux harness install antigravity` | don't install Antigravity |
+| `antigravity-cli-auto-updater-974169037036.us-central1.run.app` | connects | the Antigravity CLI's release manifest: Google's installer reads it to install `agy`, and cmux reads it to see whether an installed `agy` has an update (as it asks npm for other agent CLIs) | a plain download request naming this Mac's platform (`darwin_arm64`), no account data | when you install Antigravity, and when cmux checks agent CLIs for updates while `agy` is installed from Google's installer | don't install Antigravity |
+| `antigravity.google` | connects | the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here | a plain download request, no account data | when you install Antigravity from the agent picker or `acpmux harness install antigravity` | don't install Antigravity |
 | `api-staging.chatmux.dev` | connects | cmux's chat relay API on staging, only when chosen | your chatmux session's messages and your account token | only when you choose staging | release builds use production unless you choose staging |
 | `api.*.wdev.cmux.dev` | connects | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's API requests and account token | only when the iPhone app's backend override names one | clear the backend override |
 | `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude | your prompts, the files and output the agent sends, and your Anthropic key | when an agent uses your Anthropic key or sign-in | remove the Anthropic key or sign-in |
@@ -139,6 +141,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `api.morphllm.com` | connects | the Morph API, when you add Morph in Settings > Models | your prompts, the files and output the agent sends, and your Morph key; the key alone when Settings reads its model list | when you add Morph in Settings > Models, or an agent uses your Morph key | remove the Morph key in Settings > Models |
 | `api.open-meteo.com` | connects | the clock and weather widget's forecast, only when you install it (a customize template) | your city's coordinates | when the clock and weather widget refreshes | remove the widget (a customize template you installed) |
 | `api.openai.com` | connects | the OpenAI API: voice calls on iPhone, and when you use an OpenAI key | your prompts and agent output with your OpenAI key; on iPhone, voice call audio | when an agent uses your OpenAI key, or you start a voice call on iPhone | remove the OpenAI key; don't start voice calls |
+| `api.planetscale.com` | connects | the PlanetScale API, only when you run `cmux keys connect planetscale` or `cmux keys mint planetscale`, with `CMUX_KEYS_PLANETSCALE=1` set (off by default) | your PlanetScale service token and the branch password requests you run | only those two commands, with that variable set | don't run those commands |
 | `api.stack-auth.com` | connects | the sign-in service | your sign-in credentials and session token | when you sign in or the app refreshes your session | stay signed out |
 | `api.tailscale.com` | connects | the Tailscale API, only when you add a Cloud machine to your tailnet with an OAuth client: the Mac trades the client secret for a single-use key there, so the secret never reaches the machine | your Tailscale OAuth client ID and secret, and the request for a single-use auth key | only when you add a Cloud machine to your tailnet with an OAuth client | don't add Cloud machines to a tailnet with an OAuth client |
 | `api.together.ai` | connects | the Together AI API, when you add Together AI in Settings > Models | your prompts, the files and output the agent sends, and your Together AI key; the key alone when Settings reads its model list | when you add Together AI in Settings > Models, or an agent uses your Together AI key | remove the Together AI key in Settings > Models |
@@ -178,7 +181,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `cmux-platform-staging.debussy.workers.dev` | connects | cmux Cloud platform API on staging, only when chosen | your cmux account token and the Cloud requests you make | only when you choose staging | release builds use production unless you choose staging |
 | `cmux-staging.vercel.app` | connects | classic cmux Cloud's staging sign-in, only when staging is chosen | your sign-in on staging | only when you choose staging | release builds use production unless you choose staging |
 | `cmux-vnc-signal.debussy.workers.dev` | connects | screen sharing signaling between your devices | connection setup messages between your devices, no screen content | when you share a screen between your devices | don't share a screen |
-| `cmux.com` | connects | cmux's website and API: sign-in callback, hang reports (when telemetry is on), billing, docs and deep links | sign-in callbacks, billing and docs requests; hang reports only with telemetry on | when you sign in, open billing or docs; hang reports when they happen | `app.sendAnonymousTelemetry` off (the default) stops hang reports |
+| `cmux.com` | connects | cmux's website and API: sign-in callback, hang reports (when telemetry is on), Help > Send Feedback, billing, docs and deep links | sign-in callbacks, billing and docs requests; hang reports only with telemetry on; a Send Feedback report: the email, message and images you entered, with the app's version, build and commit, the macOS version, language, Mac model, chip, memory, architecture and displays | when you sign in, open billing or docs, or press Send in Send Feedback; hang reports when they happen | `app.sendAnonymousTelemetry` off (the default) stops hang reports; feedback goes only when you press Send |
 | `cmux.dev` | connects | cmux Cloud host name check; machine and preview URLs under it | your cmux account token and the Cloud requests you make | when you use cmux Cloud | don't sign in to cmux Cloud |
 | `codeload.github.com` | connects | a GitHub repository's archive at one commit, when you install an extension from it | an archive download request | when you install an extension from a GitHub repository | don't install extensions from GitHub |
 | `commons.wikimedia.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
@@ -218,6 +221,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `open.bigmodel.cn` | connects | the Zhipu BigModel API (Z.ai in mainland China), when you add it in Settings > Models | your prompts, the files and output the agent sends, and your Zhipu BigModel key; the key alone when Settings reads its model list | when you add Zhipu BigModel in Settings > Models, or an agent uses your Zhipu BigModel key | remove the Zhipu BigModel key in Settings > Models |
 | `openaccess-api.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `openaccess-cdn.clevelandart.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
+| `openclaw.ai` | connects | the OpenClaw installer's script (`openclaw.ai/install.sh`), which Install runs on a Mac without npm (with npm, Install uses the npm registry); a failed install also asks openclaw.ai whether the network is back | a plain download request, no account data | when you install OpenClaw from the agent picker or the Harnesses page | don't install OpenClaw |
 | `opencode.ai` | connects | OpenCode's config schema and installer, when you install OpenCode | a download request for the schema and installer | when you install OpenCode | don't install OpenCode |
 | `openrouter.ai` | connects | OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its API key page in your browser | the sign-in's one-time code for your OpenRouter key | when you connect OpenRouter | disconnect OpenRouter in Settings > Models |
 | `presence.cmux.dev` | connects | update channel push: tells the app a new build is out | an update-channel subscription, no account data | while the app runs, to learn a new build is out | no setting yet |
@@ -352,6 +356,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `openai.com` | opens | a site the address bar suggests before it is in your history |
 | `developers.openai.com` | opens | setup docs for an agent, opened from onboarding |
 | `platform.openai.com` | opens | a page to get an API key, opened from Settings |
+| `dash.cloudflare.com` | opens | Cloudflare's API token page, to get a key for Cloudflare AI Gateway, opened from Settings |
 | `www.qwant.com` | opens | a search engine, when you search with it |
 | `reddit.com` | opens | a site the address bar suggests before it is in your history |
 | `slack.com` | opens | a site the address bar suggests before it is in your history |
@@ -426,7 +431,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `myshopify.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `onrender.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `stripe.com` | identifier | a checkout host name the app recognizes |
-| `trycloudflare.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `vs-ssh.visualstudio.com` | identifier | a git host name, so it is not shown as one of your computers |
 | `m.youtube.com` | identifier | YouTube host names, to find captions in a page you have open |
 | `meet.google.com` | identifier | the Google Meet host name, so an agent finds the call you have open in a cmux browser tab to read its captions; never fetched by the app |
@@ -438,13 +442,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `github.io` | identifier | a shared hosting domain, so sites under it are told apart |
 | `gitlab.io` | identifier | a shared hosting domain, so sites under it are told apart |
 | `ngrok.io` | identifier | a shared hosting domain, so sites under it are told apart |
-| `ac.jp` | identifier | a public suffix, so sites under it are told apart |
-| `go.jp` | identifier | a public suffix, so sites under it are told apart |
 | `ne.jp` | identifier | a public suffix, so sites under it are told apart |
 | `or.jp` | identifier | a public suffix, so sites under it are told apart |
 | `azurewebsites.net` | identifier | a shared hosting domain, so sites under it are told apart |
 | `cloudfront.net` | identifier | a shared hosting domain, so sites under it are told apart |
-| `govt.nz` | identifier | a public suffix, so sites under it are told apart |
 | `bitbucket.org` | identifier | a known code forge, to read a module's source URL |
 | `altssh.bitbucket.org` | identifier | a git host name, so it is not shown as one of your computers |
 | `codeberg.org` | identifier | a known code forge, to read a module's source URL |
@@ -454,10 +455,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `schemas.microsoft.com` | identifier | the Task Scheduler XML namespace in acpmux's Windows logon task, never fetched |
 | `freestyle.sh` | identifier | a cloud host name the app recognizes |
 | `ac.uk` | identifier | a public suffix, so sites under it are told apart |
-| `ltd.uk` | identifier | a public suffix, so sites under it are told apart |
-| `me.uk` | identifier | a public suffix, so sites under it are told apart |
-| `plc.uk` | identifier | a public suffix, so sites under it are told apart |
-| `turn.cloudflare.com` | identifier | the TURN relay host the iPhone's blocked-network message asks IT to allow; the code never dials this name (the link's ICE servers come from the relay; config/network/allowlist.json lists it) |
 | `get.docker.com` | identifier | the Docker installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks Docker, the app never fetches it |
 | `mise.run` | identifier | the mise installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks mise, the app never fetches it |
 | `install.determinate.systems` | identifier | the Nix installer URL written into a migrated Nix project's Cloud machine setup line; the machine runs it when it lacks Nix, the app never fetches it |
@@ -465,19 +462,15 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `dot.net` | identifier | the .NET installer URL written into a Cloud machine setup line when a migrated devcontainer names the dotnet feature; the app never fetches it |
 | `aka.ms` | identifier | the Azure CLI installer URL written into a Cloud machine setup line when a migrated devcontainer names the azure-cli feature; the app never fetches it |
 | `git-lfs.github.com` | identifier | the version line of a Git LFS pointer file, matched when seeding a project, never fetched |
-| `1password.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `appstoreconnect.apple.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `atlassian.net` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `cloudflare.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `dash.cloudflare.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `dashboard.stripe.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `netlify.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `portal.azure.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `sentry.io` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
+| `sentry.io` | identifier | the host a Cloud chat's `SENTRY_AUTH_TOKEN` folder secret is pinned to (the app hands this name to cmux Cloud's vault with the secret and never connects to it), and a name the MCP connector list matches to Sentry |
 | `openai.azure.com` | identifier | an Azure OpenAI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `cognitiveservices.azure.com` | identifier | an Azure AI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `services.ai.azure.com` | identifier | an Azure AI Foundry host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `api.llama.com` | identifier | Meta's Llama API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.linear.app` | identifier | the host a Cloud chat's `LINEAR_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.perplexity.ai` | identifier | the host a Cloud chat's `PERPLEXITY_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.together.xyz` | identifier | the host a Cloud chat's `TOGETHER_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.vercel.com` | identifier | the host a Cloud chat's `VERCEL_TOKEN` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 
 ### Samples and placeholders
 
@@ -497,7 +490,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `mini.tail1234.ts.net` | example | a placeholder in a settings field |
 | `*.example.ts.net` | example | a device address in the Debug menu's sample device list |
 | `r.org` | example | a value in a self-check |
-| `www.bbc.co.uk` | example | a sample site in the iPhone site-monogram gallery |
 | `developers.cloudflare.com` | example | a link in a sample agent reply in the iPhone Feed's preview data |
 
 ### Text that looks like a host name
@@ -513,8 +505,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `prior.app` | not-a-host | the app bundle `cmux app try` sets aside |
 | `replaced.app` | not-a-host | the app bundle `cmux app try` sets aside when it replaces a copy |
 | `undone.app` | not-a-host | the app bundle `cmux app try undo` sets aside |
-| `runner-fork-guard.sh` | not-a-host | a script file name in the VM pool runner |
-| `runner-guest.sh` | not-a-host | a script file name in the VM pool runner |
 | `task.ai` | not-a-host | a symbol or icon name |
 | `argument.app` | not-a-host | a localized string key |
 | `toast.detail.io` | not-a-host | a localized string key |

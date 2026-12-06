@@ -67,6 +67,7 @@ extension BrowserChromeView: PaneHeaderBandHosting {
     // (`viewDidMoveToWindow` in BrowserChromeView+Extensions also calls it).
     override public func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
+        if superview != nil { updateColors() }
         headerBandReattachIfInstalled()
         syncPageOverlays() // a move to another pane in the same window
     }

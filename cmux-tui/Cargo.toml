@@ -136,7 +136,6 @@ members = [
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
-    "crates/cmux-place-cost",
     "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
     "crates/cmux-remote-web",
@@ -152,6 +151,7 @@ members = [
     "crates/cmux-composer-send",
     "crates/cmux-mobile-last-place",
     "crates/cmux-duress",
+    "crates/cmux-mock-codex",
     "crates/chatmux-relay",
     "crates/cmux-tui-machine-agent-protocol",
     "crates/cmux-tui-machine-protocol",
@@ -227,6 +227,7 @@ members = [
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
     "crates/cmux-mobile-core",
+    "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
     "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
@@ -343,7 +344,6 @@ default-members = [
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
-    "crates/cmux-place-cost",
     "crates/cmux-remote-protocol",
     "crates/cmux-braid-session",
     "crates/cmux-build-identity",
@@ -353,6 +353,7 @@ default-members = [
     "crates/cmux-hop-relay",
     "crates/cmux-fault",
     "crates/cmux-duress",
+    "crates/cmux-mock-codex",
     "crates/chatmux-relay",
     "crates/cmux-tui-machine-agent-protocol",
     "crates/cmux-tui-machine-protocol",
@@ -425,6 +426,7 @@ default-members = [
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
     "crates/cmux-mobile-core",
+    "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
     "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
@@ -520,7 +522,6 @@ cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
 cmux-tier-caps = { path = "crates/cmux-tier-caps" }
-cmux-place-cost = { path = "crates/cmux-place-cost" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
 cmux-conductor-import = { path = "crates/cmux-conductor-import" }
@@ -639,6 +640,8 @@ cmux-terminal-iface = { path = "crates/cmux-terminal-iface" }
 cmux-app-host = { path = "crates/cmux-app-host", default-features = false }
 cmux-terminal-sizing = { path = "crates/cmux-terminal-sizing" }
 cmux-mobile-core = { path = "crates/cmux-mobile-core" }
+# The iPhone Workspaces list's store and plan (cmux-next-ios I40 P3).
+cmux-mobile-workspaces-list = { path = "crates/cmux-mobile-workspaces-list" }
 cmux-feed-push-core = { path = "crates/cmux-feed-push-core" }
 cmux-cloud-wire = { path = "crates/cmux-cloud-wire" }
 cmux-phone-page = { path = "crates/cmux-phone-page" }

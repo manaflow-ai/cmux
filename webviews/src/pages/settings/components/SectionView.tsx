@@ -41,6 +41,7 @@ export function SectionView({
   target = null,
   targetRequired = false,
   missing = null,
+  landingKey,
 }: {
   section: string;
   focus: string | null;
@@ -53,8 +54,10 @@ export function SectionView({
   targetRequired?: boolean;
   /** The part of the link nothing matched, named at the top of the page. */
   missing?: string | null;
+  /** Per-navigation key so jumping to the same setting twice replays the spotlight. */
+  landingKey?: string;
 }) {
-  const absent = useLinkLanding(target, targetRequired);
+  const absent = useLinkLanding(target, targetRequired, targetRequired, landingKey);
   const unmatched = missing ?? (absent && target ? linkName(target) : null);
   const category = categoryById(section);
   const phase1Cards = PHASE1_CARDS[category.id];

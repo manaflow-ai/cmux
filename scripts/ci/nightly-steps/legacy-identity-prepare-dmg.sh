@@ -51,7 +51,7 @@ created="$(find next-in -maxdepth 1 -name '*.dmg' -print -quit)"
 hdiutil convert "$created" -quiet -format ULMO -ov -o "next-in/${CHANNEL_DMG_PREFIX}-arm64-${NIGHTLY_BUILD}.dmg"
 rm -f "$created"
 ./scripts/ci/signing-keychain.sh unlock
-/usr/bin/codesign --force --timestamp --keychain build.keychain \
+./scripts/codesign-retry.sh --force --timestamp --keychain build.keychain \
   --sign "$APPLE_SIGNING_IDENTITY" \
   "next-in/${CHANNEL_DMG_PREFIX}-arm64-${NIGHTLY_BUILD}.dmg"
 /usr/bin/codesign --verify --verbose=2 \

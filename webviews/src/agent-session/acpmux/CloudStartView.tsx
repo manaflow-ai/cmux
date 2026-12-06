@@ -24,6 +24,7 @@ import { CloudSetupCard } from "./conversation/CloudSetupCard";
 import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
 import type { CloudSetupAction } from "./cloudSetup";
+import { cloudInference } from "./cloudV2Inference";
 import { usePaneLanguage, useT, type Translate } from "./i18n";
 import { cloudPlanRecoveryLabels } from "./cloudPlanRecoveryLabels";
 import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
@@ -37,6 +38,8 @@ import {
   type CloudSizeLocked,
 } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
+import { CloudLimitActions } from "./CloudLimitActions";
+import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
 import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
@@ -433,6 +436,10 @@ const POLICY_REFUSALS: ReadonlySet<string> = new Set([
   "cloud_folder_too_big",
   "cloud_setup_required",
   "cloud_size_locked",
+  "cloud_machine_limit",
+  "cloud_saved_limit",
+  "cloud_hours_exhausted",
+  "cloud_inference_limit",
 ]);
 
 /// A folder too big to copy (cloudStartProgress `tooBig`): each repository inside it starts the chat there, then
@@ -655,6 +662,8 @@ export function CloudStartView({
   onOpenNewCloudChat,
   githubStore,
   planStore,
+  limitHandlers,
+  onReviewConsent = () => cloudInference.reviewForStart(),
   planTeamLook = "notice",
   setupStepsLook = "rail",
 }: {
@@ -692,6 +701,11 @@ export function CloudStartView({
   githubStore?: GitHubPickerStore;
   /// The pricing card's Subscribe and its wait for the plan (cloudPlanSubscribe.ts); the page's own when absent.
   planStore?: CloudPlanSubscribeStore;
+  /// A plan limit's Buy credits, Manage billing and Use my own login (CloudLimitActions.tsx); the app's own actions
+  /// when absent (galleries and tests pass theirs).
+  limitHandlers?: CloudLimitHandlers;
+  /// Opens the shared-data consent sheet for a start that needs the agreement; the page's own when absent.
+  onReviewConsent?: () => unknown;
   /// The plan-in-a-team look (galleries compare them); the pane draws `notice`.
   planTeamLook?: CloudPlanTeamLook;
   /// The first-send setup strip's look (galleries compare them); the pane draws `rail`.
@@ -725,7 +739,7 @@ export function CloudStartView({
   const rows = startupChecklist(start, t, now, language);
   const known = facts(start, t);
   const look = quietLook ?? experimentArm(cloudStartQuietLook);
-  const stage = look === "thinking" ? undefined : quietStage(start, rows, t);
+  const stage = look === "thinking" ? undefined : quietStage(start, rows, t, now);
   const openEnvironment = () => {
     const options = {
       ...((start.environmentId ?? start.environment)
@@ -1067,7 +1081,21 @@ export function CloudStartView({
       )}
       {/* The team's spending cap or the member's budget refused the machine (cloudStartProgress `spendRefusal`):
           the card says an admin can raise it; This Mac runs the same prompt now, Not now leaves the draft. */}
+      {/* A plan limit (cloudLimit.ts): how much is used and when it resets, then the upgrade, credits, the person's
+          own login, Retry and This Mac. */}
+      {failed && start.limit && (
+        <CloudLimitActions
+          limit={start.limit}
+          runHereLabel={planLabels.runHere}
+          {...(planStore ? { planStore } : {})}
+          {...(limitHandlers ? { handlers: limitHandlers } : {})}
+          {...(onRunHere ? { onRunHere } : {})}
+          {...(onRetry ? { onRetry } : {})}
+          {...(onDismiss ? { onDismiss } : {})}
+        />
+      )}
       {failed &&
+        !start.limit &&
         (start.code === "cloud_spend_cap" || start.code === "cloud_member_budget") &&
         (onRunHere || onDismiss) && (
           <span className="acpmux-cloud-ask__actions">
@@ -1088,6 +1116,21 @@ export function CloudStartView({
             )}
           </span>
         )}
+      {/* The backend asks for the shared-data agreement first (cloudV2StartRefused.ts): the sheet opened by itself
+          when its facts were known; this button opens it on the person's press when they were not. */}
+      {failed && start.code === "cloud_inference_consent_needed" && (
+        <span className="acpmux-cloud-ask__actions" data-cloud-consent="">
+          <button
+            type="button"
+            className="acpmux-cloud-ask__button"
+            data-action="review-consent"
+            data-role="default"
+            onClick={() => void onReviewConsent()}
+          >
+            {t("cloudIncluded.review")}
+          </button>
+        </span>
+      )}
       {failed && start.code === "cloud_folder_too_big" && start.tooBig && (
         <TooBigActions
           tooBig={start.tooBig}
@@ -1111,7 +1154,7 @@ export function CloudStartView({
           }}
         />
       )}
-      {failed && !planTeamRefusal && !sizeLocked && ((start.retryable && onRetry) || needsGitHub) && (
+      {failed && !planTeamRefusal && !sizeLocked && !start.limit && ((start.retryable && onRetry) || needsGitHub) && (
         <span className="acpmux-cloud-ask__actions">
           {needsGitHub && (
             <ConnectGitHubAction

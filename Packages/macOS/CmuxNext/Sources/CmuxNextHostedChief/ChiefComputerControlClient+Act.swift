@@ -34,7 +34,7 @@ extension ChiefComputerControlClient {
             } catch let failure as Failure {
                 return .failure(ActionWorkFailure(code: failure.code ?? "computer.unreachable", reason: failure.errorDescription ?? ""))
             } catch {
-                return .failure(ActionWorkFailure(String(describing: error)))
+                return .failure(ActionWorkFailure(log: String(describing: error)))
             }
         })
     }

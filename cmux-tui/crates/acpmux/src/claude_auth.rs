@@ -3,8 +3,8 @@
 //! `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock / Vertex /
 //! Foundry switches, `ANTHROPIC_BASE_URL`), the managed and user
 //! `settings.json` (`env`, `apiKeyHelper`, AWS credential helpers), the
-//! Claude home's `.credentials.json`. Never the macOS keychain item Claude
-//! Code keeps (`Claude Code-credentials`): acpmux never asks the login
+//! `claudeAiOauth` in the Claude home's `.credentials.json`. Never the macOS
+//! keychain item Claude Code keeps (`Claude Code-credentials`): acpmux never asks the login
 //! keychain on its own (cx-hh0vu). A `security` call from a tagged, DEV or
 //! ad hoc signed acpmux left keychain dialogs on GUI test hosts, and a
 //! locked keychain asks to unlock even for attributes. A sign-in kept only
@@ -61,7 +61,7 @@ pub struct Found {
     /// The sole file login is positively expired and cannot refresh. Never set on macOS,
     /// where an uninspected keychain login can still work, or with another credential source.
     pub expired_file_login: bool,
-    /// Project context was supplied and all candidate settings could be inspected.
+    /// Project context was supplied and all candidate files could be inspected.
     pub credential_sources_complete: bool,
 }
 
@@ -236,24 +236,49 @@ fn find_sources(env: &BTreeMap<String, String>, cwd: Option<&Path>) -> Found {
         Err(_) => {}
     }
     let credentials = home.join(".credentials.json");
-    if credentials.is_file() {
-        found.expired_file_login = !cfg!(target_os = "macos")
-            && found.sources.is_empty()
-            && std::fs::read(&credentials)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                .is_some_and(|json| unrefreshable_file_expiry(&json));
-        found
-            .sources
-            .push(format!("the sign-in saved in {}", tilde(&home.join(".credentials.json"))));
+    match std::fs::read(&credentials) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(json) => {
+                if let Some(oauth) = file_oauth(&json) {
+                    found.expired_file_login = !cfg!(target_os = "macos")
+                        && found.sources.is_empty()
+                        && unrefreshable_file_expiry(oauth);
+                    found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+                }
+            }
+            // A file that does not parse is kept as before, by its presence: Claude rewrites it on
+            // a token refresh, and a read in between must not drop a real sign-in.
+            Err(_) => {
+                found.credential_sources_complete = false;
+                found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+            }
+        },
+        // A file that exists but does not read now (EMFILE, EIO) is kept by its presence, as
+        // before: a passing error must not drop a real sign-in.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            found.credential_sources_complete = false;
+            if credentials.is_file() {
+                found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+            }
+        }
+        Err(_) => {}
     }
     found
 }
 
+/// Claude's own sign-in in `.credentials.json`: a non-empty `claudeAiOauth` object. Claude
+/// Code keeps MCP servers' tokens in the same file (`mcpOAuth`), so the file alone is no
+/// sign-in: on macOS its sign-in is in the keychain and the file often holds only those
+/// (2026-12-03: an `mcpOAuth`-only file was named as the agent's and the terminal's sign-in).
+fn file_oauth(json: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    json.get("claudeAiOauth")
+        .and_then(serde_json::Value::as_object)
+        .filter(|oauth| !oauth.is_empty())
+}
+
 /// Only a known OAuth expiry with no usable refresh token proves failure. Unknown fields,
 /// missing timestamps and malformed token shapes retain the existing presence-only evidence.
-fn unrefreshable_file_expiry(json: &serde_json::Value) -> bool {
-    let Some(oauth) = json.get("claudeAiOauth") else { return false };
+fn unrefreshable_file_expiry(oauth: &serde_json::Map<String, serde_json::Value>) -> bool {
     let has_access = oauth
         .get("accessToken")
         .and_then(|v| v.as_str())
@@ -368,10 +393,11 @@ pub fn forget(session_id: &str) {
     }
 }
 
-/// Claude's own words for "no usable sign-in": a missing login, and the API's refusal of the
-/// credential it sent ("Failed to authenticate. API Error: 401 … authentication_error"); and the
-/// cmux gateway's 401 for an agent with no team or owner key ("cmux: sign in required
-/// (agent.sign_in_required)", hq#11225), whichever agent shows it.
+/// Claude's own words for "no usable sign-in": a missing login, an expired credential or OAuth
+/// session, and the API's refusal of the credential it sent ("Failed to authenticate. API Error:
+/// 401 … authentication_error", "Failed to authenticate: OAuth session expired and could not be
+/// refreshed"); and the cmux gateway's 401 for an agent with no team or owner key ("cmux: sign in
+/// required (agent.sign_in_required)", hq#11225), whichever agent shows it.
 pub fn is_sign_in_failure(message: &str) -> bool {
     let m = message.to_lowercase();
     m.contains(crate::recovery::SIGN_IN_REQUIRED)
@@ -382,18 +408,20 @@ pub fn is_sign_in_failure(message: &str) -> bool {
         || m.contains("authentication_failed")
         || m.contains("authentication_error")
         || m.contains("failed to authenticate. api error")
+        || (m.contains("failed to authenticate:") && !is_revoked_token(message))
+        || is_expired_credential(message)
 }
 
-/// Whether `message` says a credential expired: "OAuth token has expired", "the token is
-/// expired", "credential expired", "expired API key". One matcher for every place that tells an
-/// expired sign-in from a missing one (a failed auth check, a failed turn), so the two never
-/// drift. Only a statement that one expired counts: "invalid token expiry", "the credential
-/// expires in 30 days" and a bare "session expired" do not.
+/// Whether `message` says a credential expired: "OAuth token has expired", "OAuth session
+/// expired", "the token is expired", "credential expired", "expired API key". One matcher for
+/// every place that tells an expired sign-in from a missing one (a failed auth check, a failed
+/// turn), so the two never drift. Only a statement that one expired counts: "invalid token
+/// expiry", "the credential expires in 30 days" and a bare "session expired" do not.
 pub fn is_expired_credential(message: &str) -> bool {
     // A constant pattern; the unit test proves it compiles.
     static EXPIRED: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r"(?i)\b(?:tokens?|credentials?|api keys?|logins?|sign-ins?)(?:\s+(?:has|have|is|are|was|were))?\s+expired\b|\bexpired\s+(?:(?:oauth|access|refresh|auth|authentication|session)\s+)?(?:tokens?|credentials?|api keys?|logins?|sign-ins?)\b",
+            r"(?i)\b(?:tokens?|credentials?|api keys?|logins?|sign-ins?|(?:oauth|auth|authentication|login|sign-in)\s+sessions?)(?:\s+(?:has|have|is|are|was|were))?\s+expired\b|\bexpired\s+(?:(?:oauth|access|refresh|auth|authentication|session)\s+)?(?:tokens?|credentials?|api keys?|logins?|sign-ins?)\b|\bexpired\s+(?:oauth|auth|authentication|login|sign-in)\s+sessions?\b",
         )
         .ok()
     });
@@ -589,6 +617,10 @@ fn compose(
             list(&terminal.sources),
             with_endpoint(terminal)
         ));
+    } else if cfg!(target_os = "macos") {
+        out.push_str(
+            " Your terminal's Claude sign-in may be in the macOS Keychain, which acpmux does not read.",
+        );
     } else {
         out.push_str(" Your terminal has no Claude sign-in either.");
     }

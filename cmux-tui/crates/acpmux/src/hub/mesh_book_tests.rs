@@ -103,6 +103,32 @@ async fn a_hub_machines_chat_is_listed_resolved_and_its_machine_is_a_peer() {
     assert_eq!(hub.remote_matches("machine-b/fix-login"), 0);
 }
 
+/// A hub machine the hub knows as a Cloud machine says `where: "cloud"` on its chats and its
+/// peer row; the person's other machines say `where: "device"`.
+#[tokio::test]
+async fn a_cloud_machines_rows_say_where_it_runs() {
+    let hub = hub();
+    let mut book = book();
+    book.daemons[1].cloud = true;
+    book.daemons.push(daemon("d-c", "machine-c", "person-1"));
+    book.sessions.push(session(
+        "0198f2a4-0000-7000-8000-00000000000e",
+        "desk",
+        "machine-c",
+        "d-c",
+        "ready",
+    ));
+    hub.apply_mesh_book(book, "person-1", Some("d-a"));
+    let all = hub.all_session_summaries();
+    let row = |id: &str| all.iter().find(|s| s["sessionId"] == id).cloned().expect("listed");
+    assert_eq!(row(B_ID)["where"], "cloud");
+    assert_eq!(row("0198f2a4-0000-7000-8000-00000000000e")["where"], "device");
+    let peers = hub.peers();
+    let peer = |name: &str| peers.iter().find(|p| p["name"] == name).cloned().expect("a peer");
+    assert_eq!(peer("machine-b")["where"], "cloud");
+    assert_eq!(peer("machine-c")["where"], "device");
+}
+
 /// The hub's row notices `events` holds now, as `(kind, row)`; other notices are skipped.
 fn notices(events: &mut tokio::sync::broadcast::Receiver<HubEvent>) -> Vec<(String, Value)> {
     let mut out = Vec::new();
@@ -848,6 +874,26 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     hub.apply_mesh_book(book(), "person-1", Some("d-a"));
     assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
+}
+
+#[tokio::test]
+async fn a_heartbeat_lists_past_256_open_chats_when_the_hub_takes_them() {
+    // cherry-chi-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
+    let hub = hub();
+    for i in 0..300 {
+        let meta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": format!("s{i}"), "name": format!("chat-{i}"),
+            "harness": "fake", "cwd": "/work", "status": "idle", "createdAt": 1, "updatedAt": i + 1,
+        }))
+        .expect("meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+        hub.update_live_session_index(&session);
+    }
+    assert_eq!(hub.mesh_rows().await.len(), crate::mesh::MAX_HEARTBEAT_SESSIONS);
+    let all = hub.mesh_rows_up_to(crate::mesh::heartbeat_session_limit(Some(1024))).await;
+    assert_eq!(all.len(), 300);
+    assert_eq!(all[0].session_id, "s299", "the most recently changed first");
 }
 
 /// A hub-served row carries the running call's start and bound as `turn.wchan`, the shape a

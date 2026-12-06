@@ -316,7 +316,8 @@ impl Http {
             // RULE (cx-kvmz, hq-84): Authorization, Content-Type, Content-Length and x-cmux-team
             // only, plus the client's x-cmux-build-space (a dev build's tag, no secret) and
             // `owner.op`'s x-cmux-client-version (the app's version, no secret) and
-            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret). The
+            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret) and the keyed
+            // start's x-cmux-acpmux-restart (the word `never`; owner.rs RESTART_HEADER). The
             // Worker's invocation log records every other header and the URL, so no other
             // header, no query and no path part that could hold a key is ever added.
             Auth::Owner | Auth::Worker => {
@@ -503,12 +504,40 @@ pub(crate) fn vm_error(status: u16, body: &[u8], header_code: Option<&str>) -> F
     }
 }
 
-/// The Worker's refusal: `{error: {code, message}}`.
+/// A Worker refusal: the one platform parser ([`super::turns::refusal_with`]), so the flat
+/// `{_tag, code, message, retryable}` a 503 can answer with keeps its code, message and
+/// `retryable` like the nested `{error: {code, message}}`.
 pub(crate) fn worker_error(status: u16, body: Option<&Value>) -> Failure {
-    let error = body.and_then(|b| b.get("error"));
-    let text =
-        |name: &str| error.and_then(|e| e.get(name)).and_then(Value::as_str).map(str::to_owned);
-    Failure::http(status, text("code"), text("message"))
+    super::turns::refusal_with(status, body, None)
+}
+
+#[cfg(test)]
+mod worker_error_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parts(f: Failure) -> (Option<String>, Option<String>, Option<bool>) {
+        match f {
+            Failure::Http { code, message, retryable, .. } => (code, message, retryable),
+            other => panic!("not http: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nested_and_flat_refusals_both_name_code_and_message() {
+        let nested = json!({"ok": false, "error": {"code": "a.b", "message": "nested"}});
+        assert_eq!(
+            parts(worker_error(400, Some(&nested))),
+            (Some("a.b".into()), Some("nested".into()), None)
+        );
+        let flat = json!({"_tag": "Unavailable", "code": "do.reset", "message": "cpu limit", "retryable": true});
+        assert_eq!(
+            parts(worker_error(503, Some(&flat))),
+            (Some("do.reset".into()), Some("cpu limit".into()), Some(true))
+        );
+        assert_eq!(parts(worker_error(500, Some(&json!({"x": 1})))), (None, None, None));
+        assert_eq!(parts(worker_error(500, None)), (None, None, None));
+    }
 }
 
 #[cfg(test)]

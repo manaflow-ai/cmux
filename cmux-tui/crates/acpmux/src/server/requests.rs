@@ -1549,8 +1549,11 @@ async fn fork_session(
     // owner's own daemon's is this machine's (`remote_guard::owner_control`).
     let remote_switch = conn.origin.web_class()
         && !super::remote_guard::owner_control(conn.origin, conn.auth, &params);
-    let retarget = super::fork_through::retarget(&params)?
-        .map(|r| crate::hub::Retarget { remote: remote_switch, ..r });
+    let retarget = super::fork_through::retarget(&params)?.map(|r| crate::hub::Retarget {
+        remote: remote_switch,
+        person: conn.is_person() && !conn.origin.web_class(),
+        ..r
+    });
     let switched = retarget.is_some();
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
@@ -2291,7 +2294,6 @@ async fn dispatch_method(
                     && (conn.is_person()
                         || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
                 unproven_owner,
-                coach: None,
                 agent,
                 class,
                 after_turn: None,
@@ -2358,11 +2360,6 @@ async fn dispatch_method(
                 Some(host) => format!("{}@{host}", conn.label()),
                 None => conn.label(),
             };
-            // A correction from the person, proven by the connection, never by a label: a send
-            // from the owner's terminal (`owner_terminal`) proves nobody (`prompt_coach.rs`).
-            if !agent_message && person_admitted(conn, &params) {
-                opts.coach = Some(sent_text.clone());
-            }
             // The person's answer to the suggestion the chat showed, if any (`suggestion_gate.rs`).
             if !agent_message && person_asks(conn) {
                 crate::suggestion_gate::note_prompt(
@@ -2533,7 +2530,7 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
+        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -2624,18 +2621,9 @@ async fn dispatch_method(
             Ok(json!({"warmed": warmed}))
         }
         method::MUX_PREWARM => {
-            // A Cloud machine's first home chat folder, warm before the chat exists
-            // (`hub/pool/reserved.rs`): this machine's own socket only.
             if params.get("reserveHome").and_then(Value::as_bool) == Some(true) {
-                if conn.origin != Origin::Local {
-                    return Err(RpcError::invalid_params(
-                        "reserveHome is asked on this machine's own socket only",
-                    ));
-                }
-                let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
-                // The harnesses and models the person set up (personal spares, ask-30d56720f6).
-                let shapes = crate::hub::parse_home_shapes(params.get("shapes"))?;
-                return heap(|| hub.reserve_home_warm(wait, shapes)).await;
+                let (local, caller) = (conn.origin == Origin::Local, conn.caller());
+                return heap(|| hub.reserve_home_from_params(&params, local, caller)).await;
             }
             let s = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_owned);
             // A Cloud chat's coming start (cmux#45953): its owner credential, from this machine's
@@ -2758,16 +2746,20 @@ async fn dispatch_method(
         }
         "_acpmux/place" => Ok(super::place::place(hub, &params).await),
         // Moves a chat from the place menu (`place_set.rs`): this machine's own clients only.
-        "_acpmux/place_set" | "_acpmux/place_undo" | "_acpmux/place_get"
+        "_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel"
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
         {
             Err(RpcError::invalid_params(
-                "_acpmux/place_set, place_undo and place_get answer on this machine's unix socket and the app's own pane only",
+                "the _acpmux/place_* moves answer on this machine's unix socket and the app's own pane only",
             ))
         }
-        "_acpmux/place_set" => super::place_set::set(hub, &params).await,
-        "_acpmux/place_undo" => super::place_set::undo(hub, &params).await,
-        "_acpmux/place_get" => super::place_set::get(hub, &params).await,
+        m @ ("_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel") => super::place_set::route(hub, m, &params).await,
         // A new chat's place mode and where it starts with it (`chat_place.rs`): the composer's
         // place picker and chip, on the same sockets `_acpmux/place` answers on.
         "_acpmux/chat_place" | "_acpmux/chat_place_set"
@@ -3864,8 +3856,7 @@ async fn dispatch_method(
                     .with_data(json!({"reason": "register.origin_refused"})));
                 }
             };
-            let req = crate::hub::register::RegisterRequest::from_params(&params)?;
-            hub.register_caller(pid, req).await
+            hub.register_request(pid, &params).await
         }
         method::MUX_INBOX_RELAY => {
             // As register: the session served is the one the kernel's pid runs under.
@@ -3957,7 +3948,9 @@ async fn dispatch_method(
             heap(|| hub.set_session_hold(&s, held)).await
         }
         method::MUX_FLEET_HOLD => hub.set_fleet_hold(&params),
-        method::MUX_WATCH_TAKE_OVER => super::chats::watch_take_over(hub, &params).await,
+        method::MUX_WATCH_TAKE_OVER => {
+            super::chats::watch_take_over(hub, &params, conn.origin).await
+        }
         method::MUX_RELEASE_TO_WATCH => {
             super::chats::release_to_watch(hub, &params, conn.origin, conn.socket_peer).await
         }

@@ -138,7 +138,7 @@ extension AgentPaneTransport {
             await afterAnalyze?()
             if batch.firstSent {
                 sentFirst = true
-                localAppToken = nil
+                localAppToken = nil; AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: true, socket: socket, asleep: beforePageWork != nil || pageSight.unseen, lastNotified: &lastNotifiedAsleep)
             }
             drainedBatches &+= 1
             for outcome in batch.outcomes { complete(outcome) }
@@ -330,9 +330,10 @@ extension AgentPaneTransport {
 
     /// The frame's paths against the pane's roots and the folders the user added.
     private func checkPathsInScope(_ box: FrameBox) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
-        let scope = AcpmuxPathPolicy.Scope(roots: roots(), gestureRoots: gestureRoots(), fillCwd: primaryRoot(),
+        var scope = AcpmuxPathPolicy.Scope(roots: roots(), gestureRoots: gestureRoots(), fillCwd: primaryRoot(),
                                            agentHome: agentHome(), home: homeFolder, granted: addedRoots,
                                            workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
+        scope.endsTerminal = endsTerminal
         return await Self.checkPaths(box, scope: scope)
     }
 
@@ -341,7 +342,7 @@ extension AgentPaneTransport {
     /// posted one under their grant too) ends the hold.
     private func automationSeedHolds(_ facts: Facts, personSent: @autoclosure () -> Bool) -> Bool {
         guard facts.method == "session/prompt", gestures.automationSeedWaits else { return false }
-        guard personSent() || gestures.consumePosted(for: "session/prompt") else { return true }
+        guard personSent() || gestures.consumePosted(for: "session/prompt") else { Self.logger.error("agent pane transport held prompt: automation seed waits for the person's Send session=\(facts.sessionId ?? "-", privacy: .public)"); return true }
         gestures.releaseAutomationSeed()
         return false
     }
@@ -368,7 +369,7 @@ extension AgentPaneTransport {
             // home folder (or above it) never by a plain click either: the pane asks about it first
             // (`workspace.useFolder`, cx-nn3e), and only that answer makes it a root.
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
-               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consume() {
+               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consumeForStart(connection: id) {
                 startGesture = true
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
@@ -382,7 +383,7 @@ extension AgentPaneTransport {
             case .success(let gestureRootsUsed):
                 // A folder of the new tab page's scan counts only when the user picked it.
                 if !gestureRootsUsed.isEmpty {
-                    guard gestures.consume() else {
+                    guard gestures.consumeForStart(connection: id) else {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
                     startGesture = true
@@ -391,7 +392,7 @@ extension AgentPaneTransport {
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
                 let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
-                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason)
+                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason, folder: refusal.outsidePath ?? refusal.missingPath)
             }
         }
         // The gesture rule: a ticket for its exact pick (R1: nothing else in `_meta`), else a live gesture.
@@ -571,7 +572,7 @@ extension AgentPaneTransport {
         }
         if facts.isFirst {
             sentFirst = true
-            localAppToken = nil
+            localAppToken = nil; AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: true, socket: socket, asleep: beforePageWork != nil || pageSight.unseen, lastNotified: &lastNotifiedAsleep)
         } else {
             noteSent(facts, relayID: relayID)
             // A Sign in that took the person's click opens its page too, with no second click.
@@ -630,6 +631,9 @@ extension AgentPaneTransport {
         }
         if let method = facts.method {
             sessions.sent(method: method, id: facts.pageID, handoff: facts.handoffId, owned: facts.foreignSource)
+        }
+        if facts.method == "session/prompt" {
+            lastPromptSentMs = UInt64(max(0, (Date().timeIntervalSince1970 * 1000).rounded()))
         }
     }
 }

@@ -207,7 +207,7 @@ if [[ -n "$crate_scope" ]]; then
     fi
   elif [[ "$crate_scope" =~ ^$scope_name(,$scope_name){0,7}$ ]]; then
     test_scope=()
-    IFS=, read -r -a scope_crates <<<"$crate_scope"
+    IFS=, read -r -a scope_crates < <(printf '%s\n' "$crate_scope")
     for crate in "${scope_crates[@]}"; do test_scope+=(-p "$crate"); done
   else
     echo "error: the crate scope must be crate names (letters, digits, - _) with commas, at most 8, or one CRATE:TARGET" >&2
@@ -296,7 +296,7 @@ if [[ -n "$affected_base" ]]; then
     || echo "affected: cannot fetch $affected_base"
   if git -C "$root" merge-base "$affected_base" HEAD >/dev/null 2>&1 \
       && affected_args="$(python3 "$root/scripts/ci/cargo_affected.py" --root "$root" --base "$affected_base")"; then
-    read -r -a test_scope <<<"$affected_args"
+    read -r -a test_scope < <(printf '%s\n' "$affected_args")
     if [[ "${#test_scope[@]}" -eq 0 ]]; then
       echo "gate-notice: affected: no cmux-tui crate is affected since ${affected_base:0:12}; no test to run"
       exit 0
@@ -459,7 +459,7 @@ load_base_red() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
     filter="" bead="" expires="" entry_os="" reason=""
-    IFS=$'\t' read -r filter bead expires entry_os reason <<<"$line"
+    IFS=$'\t' read -r filter bead expires entry_os reason < <(printf '%s\n' "$line")
     # --skip matches a substring in every test binary: a short filter hides too much.
     if [[ ! "$filter" =~ ^[A-Za-z0-9_:.-]{20,200}$ ]]; then
       echo "gate-notice: base-red ERROR: bad filter (20-200 of letters, digits, _ : . -; use the full test path): $line"; bad=1; continue
@@ -781,7 +781,7 @@ PY
   while IFS= read -r line; do
     echo "$line"
     [[ "$line" != "gate-notice: "* ]] || leak_notes+=("$line")
-  done <<<"$out"
+  done < <(printf '%s\n' "$out")
   return 0
 }
 workspace_tests() {
@@ -836,7 +836,7 @@ workspace_tests() {
     [[ -n "$line" ]] || continue
     echo "$line"
     rerun_notes+=("$line")
-  done <<<"$verdict"
+  done < <(printf '%s\n' "$verdict")
   [[ "$vrc" -eq 0 && "$rrc" -eq 0 ]] && return 0
   return "$rc"
 }
@@ -918,7 +918,7 @@ finish() {
   printf '%-28s %-22s %s\n' step result seconds
   local row
   for row in "${step_rows[@]}"; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-28s %-22s %s\n' "$a" "$b" "$c"
   done
   if [[ "$mode" == test || "$mode" == all || "$mode" == terminal ]] && [[ -f "$test_log" ]]; then
@@ -961,9 +961,12 @@ if [[ "$mode" == rd-host ]]; then
   # Clippy as the Screen Sharing helper builds the crate (link, computer-use: `cmux rd serve` and
   # the Computer Use worker) plus the bench client, then the library as cmux-tui links it for
   # `cmux rd` (link only), so code that only one of them reaches is still compiled and linted.
-  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use -- -D warnings
+  # browser-capture (web pages' screen capture in the helper) is checked ahead of the helper's
+  # builds turning it on: it is empty until the worker lands, and the change that fills it in also
+  # adds it to build-screen-sharing-helper.sh and nightly_pr_build.py.
+  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use,browser-capture -- -D warnings
   step "rd-host clippy (as cmux-tui links it)" cargo clippy --locked --lib --no-default-features --features link -- -D warnings
-  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use ${filter:+"$filter"}
+  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use,browser-capture ${filter:+"$filter"}
   finish
 fi
 copy_rd_bench() {
@@ -990,7 +993,7 @@ channel_triple=x86_64-unknown-linux-musl
 channel_out="$root/.build/artifacts/channel"
 channel_daemon_tests() {
   local members status=0
-  read -r -a members <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+  read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   ((${#members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
   cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
   return "$status"
@@ -1171,7 +1174,7 @@ fi
 # directory (cmux-tui): production targets only, every workspace crate against its baseline.
 panic_ratchet() {
   local flags rc=0 json="$root/.build/artifacts/panic-clippy.jsonl"
-  read -r -a flags <<<"$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)"
+  read -r -a flags < <(printf '%s\n' "$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)")
   ((${#flags[@]})) || { echo "error: rust_panic_ratchet.py --flags printed no flags" >&2; return 3; }
   mkdir -p "$root/.build/artifacts"
   cargo clippy --workspace --lib --bins --locked --message-format=json -- "${flags[@]}" >"$json" || rc=$?

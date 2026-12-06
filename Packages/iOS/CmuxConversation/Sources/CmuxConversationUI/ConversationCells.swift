@@ -63,13 +63,6 @@ final class MessageCell: UICollectionViewCell {
     private(set) lazy var accessibility = MessageCellAccessibility(cell: self)
 
     private(set) var model: MessageRowModel?
-    weak var activeTextSelection: BubbleTextSelectionView?
-    var selectableLabel: UILabel? {
-        if !textLabel.isHidden, (textLabel.attributedText?.length ?? 0) > 0 { return textLabel }
-        if !emojiLabel.isHidden, !(emojiLabel.text ?? "").isEmpty { return emojiLabel }
-        return nil
-    }
-
     private var previousRowID: String?
     /// The row's send flight is in the air (see `setFlightHidden`).
     var isFlightHidden = false
@@ -150,7 +143,6 @@ final class MessageCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        activeTextSelection?.end()
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
         previousRowID = nil
@@ -190,11 +182,6 @@ final class MessageCell: UICollectionViewCell {
     }
 
     private func configureContents(model: MessageRowModel, layout: MessageCellLayout, text: NSAttributedString) {
-        if let selection = activeTextSelection, selection.rowID != model.rowID ||
-            selection.frame != (layout.textFrame ?? layout.emojiFrame.map { MessageCellLayout.emojiGlyphFrame(in: $0) }) ||
-            selection.text != (layout.textFrame == nil ? model.message.text : text.string) {
-            selection.end()
-        }
         let wasScheduled = self.model?.rowID == model.rowID && self.model?.message.isScheduled == true
         self.model = model
         self.cellLayout = layout
@@ -458,7 +445,7 @@ final class MessageCell: UICollectionViewCell {
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
         while imageViews.count < layout.imageFrames.count {
-            let view = UIImageView()
+            let view = ConversationPhotoView(frame: .zero)
             view.contentMode = .scaleAspectFill
             view.clipsToBounds = true
             view.layer.cornerRadius = ConversationTheme.bubbleCornerRadius
@@ -1046,6 +1033,37 @@ extension UIView {
     func setUntransformedFrame(_ frame: CGRect) {
         bounds = CGRect(origin: bounds.origin, size: frame.size)
         center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+}
+/// A photo balloon. Until (or unless) its bytes decode it shows a photo glyph on the
+/// placeholder fill, never a blank balloon (I27: a photo whose bytes never came drew as
+/// a tall empty gray bubble).
+final class ConversationPhotoView: UIImageView {
+    private let glyph = UIImageView(image: UIImage(systemName: "photo"))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glyph.contentMode = .scaleAspectFit
+        glyph.tintColor = ConversationTheme.secondaryText
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        addSubview(glyph)
+        updateGlyph()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var image: UIImage? {
+        didSet { updateGlyph() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
+    }
+
+    private func updateGlyph() {
+        glyph.isHidden = image != nil
     }
 }
 #endif

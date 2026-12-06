@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 # The one Linux label (scripts/ci/one_linux_label.py) replaced the RUNNER_POOLS linux sizes.
 POOL = "'cmux-linux'"
+# A Docker job on the pool asks for a pool VM: cmux-linux and cmux-has-netem as one label array (645ed920,
+# "Docker jobs on cmux-linux ask for a pool VM"): web-validation.yml's database, cmux-next-terminal.yml's
+# swift-terminal-linux.
+POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 TARGETS = {
@@ -75,7 +79,9 @@ class RunnerSetTests(unittest.TestCase):
         ephemeral = "|| vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}"
         cases = {
             ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-linux' }}",
+            # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
+            # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
@@ -121,7 +127,7 @@ class RunnerSetTests(unittest.TestCase):
                         self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-fleet-linux-x64' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
-                        self.assertIn(POOL, runs_on)
+                        self.assertTrue(POOL in runs_on or runs_on.endswith(f"|| {POOL_NETEM} }}}}"), runs_on)
                     self.assertNotIn("vars.LINUX_RUNNER || 'blacksmith-", runs_on)
                     self.assertNotIn("CI_CLOUD_OVERFLOW_SAVED && 'blacksmith-", runs_on)
                     self.assertNotIn("outputs.map", runs_on)

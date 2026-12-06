@@ -35,105 +35,64 @@ struct ScreenTitle: ToolbarContent {
 
 struct HomeScreen: View {
     let shell: ShellModel
-    @Environment(\.shellWindowLayout) private var layout
 
     var body: some View {
         @Bindable var shell = shell
-        ListDetailSplit(layout: layout) {
-            // Two-pane: the chats beside the open one, in a stack of their own for the title bar.
-            NavigationStack { conversations }
-        } detail: {
-            NavigationStack(path: $shell.homePath) {
-                Group {
-                    if layout.twoPane {
-                        DetailPlaceholder(title: "Pick a chat", systemImage: "bubble.left.and.bubble.right")
-                    } else {
-                        conversations
+        NavigationStack(path: $shell.homePath) {
+            ConversationsHome(store: shell.store, macFilter: shell.macFilter,
+                              reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
+                              selectMac: shell.live.map { live in { live.select(macID: $0) } },
+                              inviteToTeam: { email in
+                                  guard let team = shell.store.activeTeam else { return }
+                                  shell.sendInvite(email: email, to: team)
+                              }, open: { route in
+                if let chief = route.chiefRoute {
+                    shell.homePath.append(chief)
+                } else if case let .agent(destination) = route {
+                    shell.homePath.append(destination)
+                } else if case let .mac(conversation) = route {
+                    shell.homePath.append(conversation)
+                } else if case let .cloud(conversation) = route, CloudGate.enabled {
+                    shell.homePath.append(conversation)
+                }
+            }) {
+                SidebarToolbarItem(sidebar: shell.sidebar)
+                // Cloud chats: none on the iPhone for now (CloudGate).
+                if CloudGate.enabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cloud chats", systemImage: "cloud") {
+                            shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
+                        }
                     }
                 }
-                .agentChatDestinations()
             }
-        }
-    }
-
-    private var conversations: some View {
-        ConversationsHome(store: shell.store, macFilter: shell.macFilter,
-                          reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
-                          selectMac: shell.live.map { live in { live.select(macID: $0) } },
-                          inviteToTeam: { email in
-                              guard let team = shell.store.activeTeam else { return }
-                              shell.sendInvite(email: email, to: team)
-                          }, open: { route in
-            // Two-pane: a chat replaces the open one beside the list instead of stacking on it.
-            if layout.twoPane { shell.homePath = NavigationPath() }
-            if let chief = route.chiefRoute {
-                shell.homePath.append(chief)
-            } else if case let .agent(destination) = route {
-                shell.homePath.append(destination)
-            } else if case let .mac(conversation) = route {
-                shell.homePath.append(conversation)
-            } else if case let .cloud(conversation) = route {
-                shell.homePath.append(conversation)
-            }
-        }) {
-            SidebarToolbarItem(sidebar: shell.sidebar)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Cloud chats", systemImage: "cloud") {
-                    shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
-                }
-            }
+            .agentChatDestinations()
+            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
+            .navigationBarOwned(.visible)
         }
     }
 }
 
 struct WorkspacesScreen: View {
     let shell: ShellModel
-    @Environment(\.shellWindowLayout) private var layout
+    /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
+    /// when no connection banner applies (``WorkspacesList/updatingNotice``).
+    @State private var listUpdating = false
 
     var body: some View {
+        list
+    }
+
+    private var list: some View {
         @Bindable var shell = shell
-        ListDetailSplit(layout: layout) {
-            // Two-pane: the workspaces beside the open one, in a stack of their own for the title bar.
-            NavigationStack {
-                workspaces
-                    .toolbar { SidebarToolbarItem(sidebar: shell.sidebar) }
-            }
-        } detail: {
-            NavigationStack(path: $shell.workspacesPath) {
-                Group {
-                    if layout.twoPane {
-                        DetailPlaceholder(title: "Pick a workspace", systemImage: "square.stack.3d.up")
-                    } else {
-                        workspaces
-                            .toolbar {
-                                // WorkspacesList owns the title and the Mac chip row.
-                                SidebarToolbarItem(sidebar: shell.sidebar)
-                            }
-                    }
-                }
-                .navigationDestination(for: Workspace.self) { ws in
-                    WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
-                                    openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
-                }
-                .cmuxMobileBanner(workspacesBanner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
-            }
-        }
-    }
-
-    /// The shell's banner, less a link state ("Mac offline", "Can't reach") while the list's Mac
-    /// panel says the same with its last-seen time and Retry (cmux#52200 walk: the chip sat over
-    /// the panel's icon). A banner with words to read (pairing, signed out) still shows.
-    private var workspacesBanner: ConnectionBannerState? {
-        guard let banner = shell.banner else { return nil }
-        if banner.isLinkState, shell.workspacesPath.isEmpty, shell.workspacesMacPanelShown { return nil }
-        return banner
-    }
-
-    private var workspaces: some View {
-        WorkspacesList(
+        // Read here, not only in the destination: a new value re-runs this body, so the page
+        // that is up gets its new identity even when the path's value stayed the same.
+        let page = shell.workspacePage
+        return NavigationStack(path: $shell.workspacesPath) {
+            WorkspacesList(
                 store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
                 reconnect: shell.live.map { live in
-                    { macID in live.recover(macID: macID) }
+                    { macID in live.retry(macID: macID) }
                 },
                 linking: shell.live.map { live in
                     MacLinking(link: { live.select(macID: $0) }, canLink: { live.canLink(macID: $0) },
@@ -142,19 +101,31 @@ struct WorkspacesScreen: View {
                 refresh: shell.live.map { live in { await live.refreshWorkspaces() } } ?? Self.rigRefresh,
                 retryLoad: { await shell.retryWorkspaces() },
                 switchTeam: { shell.switchTeam(to: $0) },
-                openAccount: {
-                    shell.tab = .settings
-                    shell.settingsPath = [.account]
-                },
+                openAccount: { shell.navigate([.tab(.settings), .settings([.account])]) },
+                terminal: shell.terminalTabs,
                 filter: shell.macFilter,
-                macPanelShown: { shown in if shell.workspacesMacPanelShown != shown { shell.workspacesMacPanelShown = shown } },
-                rememberedWorkspaceID: shell.lastWorkspaceID
-            ) { workspace in
-                // Two-pane: a workspace replaces the open one beside the list instead of stacking on it.
-                if layout.twoPane { shell.workspacesPath = [workspace] } else { shell.workspacesPath.append(workspace) }
-            }
-            .background(theme.colors.bg.color.ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
+                updating: $listUpdating
+            ) { shell.workspacesPath.append($0) }
+                .background(theme.colors.bg.color.ignoresSafeArea())
+                .navigationBarTitleDisplayMode(.inline)
+                // The list's own bar (title, Teams, New Workspace), back after the workspace page that
+                // hides it, however the page opened (a tap, a link, the launch restore; Aziz 2026-12-04).
+                .navigationBarOwned(.visible)
+                .navigationDestination(for: Workspace.self) { ws in
+                    WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
+                                    openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
+                        // Built again when a link or notification shows a workspace over it (`navigate`, `.workspaces`).
+                        .id("\(ws.id)#\(page)")
+                }
+                .toolbar {
+                    // WorkspacesList owns the title and the Mac chip row.
+                    SidebarToolbarItem(sidebar: shell.sidebar)
+                }
+                // One toast: a connection banner ("Reconnecting…", "Offline", pairing) wins over
+                // "Updating…", which says only that the rows are being read again.
+                .cmuxMobileBanner(shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil),
+                                  retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
+        }
     }
 
     /// Mock mode has no live refresh; the pull-to-refresh rig gives the list one

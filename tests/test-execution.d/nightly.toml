@@ -83,6 +83,11 @@ path = "tests/test_nightly_early_webviews.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_failure_suspects.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_failure_suspects.py"
+
+[[test]]
 path = "tests/test_nightly_fallback_covers.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_covers.py"
@@ -91,6 +96,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_nightly_fallback_predicate_agree.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_predicate_agree.py"
+
+[[test]]
+path = "tests/test_nightly_ffi_promotion.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
@@ -188,6 +197,10 @@ path = "tests/test_nightly_next_fix_forward.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_gates.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_guard.py"
 lane = "linux-guard"
 
@@ -243,17 +256,16 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the one-job nightly-next path (vars.NIGHTLY_NEXT_ONE_JOB, the nightly-next-one job on cmux15's signer label) of nightly.yml: its gate, label, concurrency, signing admission, no app artifact hop, the stray-process checks before its secrets, and that the split jobs skip only when it is on; run python3 tests/test_nightly_next_one_job.py yourself after changing either path (about 2 s, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_next_pkg_in_one.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_post_publish.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_promotion_queue.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_next_pkg_in_one.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_pkg_in_one.py"
 
 [[test]]
 path = "tests/test_nightly_next_push_slot_at_build.py"
@@ -370,6 +382,10 @@ path = "tests/test_nightly_publication_marker.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_publish_gates.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_publish_guard.py"
 lane = "linux-guard"
 
@@ -391,6 +407,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_product_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_report_cause.py"
 lane = "linux-guard"
 
 [[test]]
@@ -439,13 +459,12 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_spm_artifact_preflight.py"
 
 [[test]]
-path = "tests/test_nightly_step_coverage.py"
+path = "tests/test_nightly_status.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_failure_suspects.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_failure_suspects.py"
+path = "tests/test_nightly_step_coverage.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_stop_if_publish_doomed.py"

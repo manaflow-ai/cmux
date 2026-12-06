@@ -19,12 +19,14 @@ pub(crate) use send_async::{list_lines as sent_list_lines, status_line as sent_s
 mod extra;
 pub(crate) mod fanout;
 mod history_upkeep;
+mod host_drain;
 pub(crate) mod launch;
 pub(crate) mod ls;
 pub(crate) mod ls_archived;
 mod ls_leads;
 mod ls_pages;
 mod ls_tools;
+mod machine_unreachable;
 pub use ls::LsArgs;
 mod move_end;
 mod parent;

@@ -100,15 +100,15 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
 
   // The transcript places the reply under a card by its first estimate (cardHeight.ts
   // nextStepCardHeight) until the card draws: the card must draw exactly that tall, in a pane that can
-  // send and in each that cannot (Lucas, 2026-11-24: the same card read only), with a recap, a cut
+  // send and in each that cannot (Lucas, 2026-11-24: the same card read only), a wrap-up, a cut
   // question and Show more, a wrapped answer, answered and superseded. The gallery frame writes both.
   const HOLDS = [
     "box-choices",
     "box-watching",
     "box-bridged",
     "box-watching-large",
-    "wrap-up-recap-large",
-    "wrap-up-recap-answered-large",
+    "wrap-up-large",
+    "wrap-up-answered-large",
     "box-long-large",
     "box-subagent",
     "box-disconnected",
@@ -119,10 +119,9 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
     "box-wrapping-watching",
     "box-long",
     "box-long-watching",
-    "wrap-up-recap",
-    "wrap-up-recap-watching",
-    "wrap-up-recap-answered",
-    "wrap-up-recap-only",
+    "wrap-up",
+    "wrap-up-watching",
+    "wrap-up-answered",
     "box-answered",
     "box-answered-typed",
     "box-superseded",
@@ -193,6 +192,8 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
             expect(await page.evaluate(() => document.documentElement.dataset.galleryReady)).toBe("1");
             if (cards) await page.locator(".acpmux-next-step").first().waitFor();
             expect(await page.locator(".acpmux-next-step").count()).toBe(cards);
+            // The transcript's NextStepCard is the only copy: the composer hat never draws a duplicate band.
+            expect(await page.locator(".acpmux-hat-questions__body").count()).toBe(0);
             if (variant === "answered") expect(await page.locator(".acpmux-next-step__answer").count()).toBe(0);
             // View Only reaches the card through the pane (subagents/restart.ts answerBlock): its
             // answers read as a list, nothing to press or type, and the reason in the last row.
@@ -232,6 +233,7 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
         throw new Error(`no next-step box; attach ${seen.attach.join(" | ")}; page: ${seen.text}`, { cause: error });
       });
       expect(await card.textContent()).toContain("Checked the folder: it is empty.");
+      expect(await page.locator(".acpmux-hat-questions__body").count()).toBe(0);
       expect(await card.locator(".acpmux-next-step__answer .acpmux-next-step__label").allTextContents()).toEqual([
         expect.stringContaining("Yes, add README"),
         "No thanks",

@@ -18,8 +18,9 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     }
 
     /// Whether AutoCloud is on (`cloud.autoCloud`, Settings > Machines); a missing or non-boolean value is off.
+    /// AutoCloud is gated behind `labs.autoCloud` until launch: with that flag off, `cloud.autoCloud` reads as off.
     public func autoCloud(in root: JSONValue) -> Bool {
-        root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault
+        CmuxConfigSnapshot.autoCloudLab(in: root) && (root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault)
     }
 
     /// Whether a Cloud chat saves a whole-machine checkpoint between turns (`cloud.turnCheckpoints`);
@@ -28,7 +29,7 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
     }
 
-    /// Whether a Cloud start carries this Mac's GitHub CLI login to the person's own machine: on unless the person's
+    /// Whether a Cloud start carries this Mac's GitHub login (gh's, else git's saved GitHub token, cmux#73991) to the person's own machine: on unless the person's
     /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
     /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
     /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).
@@ -77,7 +78,12 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
 
     /// The concrete shape for `cloud.defaultMachineSize`, or nil for `auto` (the platform's standard start shape).
     public func defaultMachineShape(in root: JSONValue) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
-        switch defaultMachineSize(in: root) {
+        Self.machineShape(for: defaultMachineSize(in: root))
+    }
+
+    /// The concrete shape for a machine size (`sm`..`2xl`), or nil for `auto`.
+    public static func machineShape(for size: CloudDefaultMachineSize) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        switch size {
         case .auto: nil
         case .sm: (cpu: 2, memoryMb: 4096, diskMb: 20480)
         case .md: (cpu: 4, memoryMb: 8192, diskMb: 32768)
@@ -85,6 +91,11 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         case .xl: (cpu: 16, memoryMb: 32768, diskMb: 131072)
         case .twoXL: (cpu: 32, memoryMb: 65536, diskMb: 131072)
         }
+    }
+
+    /// The concrete shape for a raw size string (`sm`, `md`, `lg`, `xl`, `2xl`), or nil for `auto` or unknown.
+    public static func machineShape(rawSize: String) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        CloudDefaultMachineSize(rawValue: rawSize).flatMap(machineShape(for:))
     }
 
     /// What a new Cloud workspace starts with; a missing or unknown value inherits.

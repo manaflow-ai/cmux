@@ -288,8 +288,11 @@ def child_path(search_path, dirs, found):
     and kept: the next commit with the same tools reuses it once every entry reads back
     as planned, so a commit makes no new paths. macOS fseventsd keeps a record of every
     path it has seen until reboot, and a new directory of a link per PATH name each
-    commit (about a thousand) was one of the busiest makers of new paths on a busy Mac."""
-    for base in (tempfile.gettempdir(), "/tmp"):
+    commit (about a thousand) was one of the busiest makers of new paths on a busy Mac.
+    Under acpmux each session has its own TMPDIR, so it goes in the per-user directory
+    above them (shared_base): one per tool set for the user, not one per session
+    (cherry-chi-2, 2026-11-30: 110 copies, 283k inodes, filled the inode table of /tmp)."""
+    for base in shared_base() + (tempfile.gettempdir(), "/tmp"):
         if base.startswith("/") and os.path.isdir(base) \
                 and not any(within(real(base), directory) for directory in dirs):
             break
@@ -341,6 +344,23 @@ def fill(staging, shims, links, stubbed):
         sys.exit(1)
     for name, kind in stubbed.items():
         link(os.path.join(shims, ".stub", kind), staging, os.path.join(NOT_LISTED, name))
+
+
+def shared_base():
+    """The per-user directory that holds the per-session TMPDIRs of acpmux
+    (/tmp/acpmux-<uid>/t/<daemon>/<session>), when this hook runs in such a session and
+    TMPDIR is still the one of that session; else nothing. Private to this user (owned_dir), it
+    outlives each session, so the kept PATH directory is reused across sessions."""
+    session = os.environ.get("ACPMUX_SESSION_TMPDIR", "")
+    if not session.startswith("/"):
+        return ()
+    session = real(session)
+    if not within(real(tempfile.gettempdir()), session):
+        return ()
+    user = os.path.dirname(os.path.dirname(os.path.dirname(session)))
+    if os.path.basename(os.path.dirname(os.path.dirname(session))) != "t" or not owned_dir(user):
+        return ()
+    return (user,)
 
 
 def owned_dir(path):
@@ -981,7 +1001,7 @@ if (( ${#STAGED_RUST_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                 PACKAGE_PATHS=()
                 while IFS=$'\t' read -r root path; do
                     [[ "$root" == "$package_root" ]] && PACKAGE_PATHS+=("$REPO_ROOT/$path")
-                done <<<"$RUST_ENTRIES"
+                done < <(printf '%s\n' "$RUST_ENTRIES")
                 # The rustfmt of the toolchain CI's cargo fmt uses for this
                 # package. rustfmt keeps a stable style across versions, so
                 # without that toolchain the PATH rustfmt still formats.
@@ -1028,7 +1048,7 @@ if (( ${#STAGED_RUST_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                     "$TOOL_CAT" "$RUSTFMT_OUT" >"$path"
                     "$TOOL_GIT" add -- "$path"
                 done
-            done <<<"$RUST_ROOTS"
+            done < <(printf '%s\n' "$RUST_ROOTS")
         fi
     fi
 fi
