@@ -3,10 +3,11 @@
 //! autocloud and such").
 //!
 //! It runs `acpmux session place SESSION --on PLACE --json` (acpmux `chat_place.rs`), which makes
-//! the move one Auto `set`: the store's fenced handoff. From the person's terminal any move goes;
-//! from an agent's shell only its own chat: off the Mac while AutoCloud is on, and home to the
-//! Mac, also from the Cloud machine it runs on; any other move is asked of the person in cmux
-//! ("asked; approve in cmux (ask ID)"; `--wait` waits for their answer, and for the move to land). An agent in a chat has the same move as its `move_chat` tool.
+//! the move one Auto `set`: the store's fenced handoff. Any move goes, from the person's terminal
+//! or any agent's shell, for any chat (Leo, 2026-12-05: drop the agent chat-move refusal; agents
+//! should just run the move); the daemon logs who moved it and `--reason`. An agent in a chat has
+//! the same move as its `move_chat` tool. The handoff answers `moving` at once; `--wait` waits
+//! for the move to land (the chat is where it was sent) or says why it did not.
 
 use std::time::Duration;
 
@@ -26,9 +27,8 @@ Moves the chat SESSION (with none, the chat this runs in) to where it should run
   local   this Mac; the Cloud's changes come back into the folder
   cloud   cmux Cloud, staying there when the Mac comes back
 
-From an agent's shell only its own chat moves: back to local, also from the Cloud machine it
-runs on; any other move is asked of the person in cmux: the answer is
-\"asked; approve in cmux (ask ID)\", and with --wait the move's own answer once they chose.
+Anyone may move any chat, from the person's terminal or an agent's shell; the move's log
+names who moved it and the --reason. --wait returns once the chat has landed.
 
   cmux chat move --on cloud          # from an agent: its own chat
   cmux chat move s-1 --on cloud
@@ -196,9 +196,9 @@ pub(super) fn run_place(
             }
         };
     }
-    // `--wait` waits for the move itself, not only for a person's answer: the store's handoff
-    // answers `moving` at once, and the chat lands (or stays) a while later. Leo, on a move that
-    // returned `moving` in 1.5 s: "you can just run it on nightly and it's immediately obvious".
+    // `--wait` waits for the move itself: the store's handoff answers `moving` at once, and the
+    // chat lands (or stays) a while later. Leo, on a move that returned `moving` in 1.5 s: "you
+    // can just run it on nightly and it's immediately obvious".
     if wait {
         if let Ok(value) = &result {
             if value["status"] == "moving" {
@@ -214,13 +214,6 @@ pub(super) fn run_place(
         }
     }
     match result {
-        // An ask says one line a person reads: where to approve it.
-        Ok(value)
-            if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) =>
-        {
-            println!("{}", value["message"].as_str().unwrap_or("asked; approve in cmux"));
-            0
-        }
         Ok(value) => wire::print_local_success(&value, global.output),
         Err(error) => wire::print_local_error(&error, global.output, 1),
     }
