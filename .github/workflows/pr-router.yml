@@ -163,6 +163,10 @@ jobs:
             ci/test-reads.txt
             ci/shell-guard-reads.txt
             .github/workflows/
+            .github/actions/
+            .github/actionlint.yaml
+            scripts/ci/workflow_start_lint.py
+            scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
@@ -173,6 +177,26 @@ jobs:
       # are often not ones its own CI runs, so this reads every workflow of the merge commit, here, on every head.
       - name: Every reusable-workflow call stays within its caller's permissions
         run: python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
+      # A workflow GitHub cannot parse starts 0 jobs, so no check of its own can catch it: cmux#75631 put timeout-minutes
+      # on a job that calls a reusable workflow (invalid, actionlint syntax-check) and merged at 10:42Z 2026-12-06; every
+      # push run of cmux-tui-artifacts.yml then failed instantly. The lint (scripts/ci/workflow_start_lint.py) lived only
+      # in cmux-next-guards.yml, which the router starts on the full tier, and #75631's router run started no guards
+      # (a cheap head), so it never ran. Here it runs on every head that touches .github/, whatever its tier: it
+      # fails only on an actionlint finding the change adds.
+      - name: A change to a workflow adds no actionlint syntax finding
+        env:
+          ACTIONLINT_VERSION: "1.7.12-manaflow.1"
+          ACTIONLINT_SHA256: "9446e75901c9bc4447fa6cc1706b7b1b0c1af77fac1586a7c227170c902ecc25"
+          ACTIONLINT_ASSET_ID: "656977422"
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          if ! git diff --name-only HEAD^1 HEAD | grep -qE '^\.github/'; then
+            echo "no .github/ file changed: no workflow can have stopped starting"
+            exit 0
+          fi
+          ./scripts/ci/install-actionlint.sh
+          python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1
       # The route step's previous-head reads (Actions runs, cmux/land-tier, compares) on the job token draw on the
       # repository's REST hour, which ran dry within minutes of each reset on 2026-11-28 (run 46159124593, 15:18Z:
       # "rate-limited until 15:55Z"); an unread answer keeps the affected landing tier, so 50 of 61 heavy update-branch
