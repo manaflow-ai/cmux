@@ -134,13 +134,13 @@ final class TerminalCopyMode {
             startLineSelection(lines: count, surface: surface)
             if copyModeCopySelection(surface: surface) { exit() }
         case .scrollLines(let delta):
-            scroll("scroll_page_lines:\(Self.clampedLines(delta * count))", surface: surface)
+            scroll(.scrollPageLines, "\(Self.clampedLines(delta * count))")
         case .scrollPage(let delta):
-            scroll(delta < 0 ? "scroll_page_up" : "scroll_page_down", times: count, surface: surface)
+            scroll(delta < 0 ? .scrollPageUp : .scrollPageDown, times: count)
         case .scrollHalfPage(let delta):
-            scroll(delta < 0 ? "scroll_page_fractional:-0.5" : "scroll_page_fractional:0.5", times: count, surface: surface)
+            scroll(.scrollPageFractional, delta < 0 ? "-0.5" : "0.5", times: count)
         case .jumpToPrompt(let delta):
-            scroll("jump_to_prompt:\(Self.clampedLines(delta * count))", surface: surface)
+            scroll(.jumpToPrompt, "\(Self.clampedLines(delta * count))")
         case .scrollToTop:
             moveCopyModeCursor(.home, count: 1, surface: surface)
         case .scrollToBottom:
@@ -160,14 +160,15 @@ final class TerminalCopyMode {
 
     // MARK: Ghostty
 
-    /// A one-cell selection at the terminal cursor, scrolled into view.
+    /// A one-cell selection at the terminal cursor; when the person scrolled
+    /// back (the cursor is below the screen), at the start of the bottom
+    /// visible row, so the view stays where they look. False only before the
+    /// surface has a grid. (Scrolling to the cursor first refused: Ghostty
+    /// runs `scroll_to_bottom` later, on its IO thread.)
     private func placeCursorAtTerminalCursor(_ surface: ghostty_surface_t) -> Bool {
         var metrics = ghostty_surface_grid_metrics_s()
-        guard ghostty_surface_grid_metrics(surface, &metrics) else { return false }
-        if !metrics.cursor_in_viewport {
-            _ = view.performBindingAction("scroll_to_bottom")
-            guard ghostty_surface_grid_metrics(surface, &metrics), metrics.cursor_in_viewport else { return false }
-        }
+        guard ghostty_surface_grid_metrics(surface, &metrics), metrics.rows > 0 else { return false }
+        guard metrics.cursor_in_viewport else { return ghostty_surface_select_viewport_cell(surface, 0, metrics.rows - 1) }
         return ghostty_surface_select_viewport_cell(surface, metrics.cursor_column, metrics.cursor_row)
     }
 
@@ -186,7 +187,7 @@ final class TerminalCopyMode {
     private func startLineSelection(lines: Int, surface: ghostty_surface_t) {
         guard ghostty_surface_select_lines(surface) else { return }
         for _ in 1..<max(1, CopyModeKeys.clampCount(lines)) {
-            _ = view.performBindingAction("adjust_selection:down")
+            _ = view.performBindingAction(.adjustSelection, CopyModeMove.down.rawValue)
         }
         _ = ghostty_surface_select_lines(surface)
         session?.selection = .line
@@ -195,7 +196,7 @@ final class TerminalCopyMode {
     /// Moves the cursor, or the selection's moving end while selecting.
     private func moveCopyModeCursor(_ move: CopyModeMove, count: Int, surface: ghostty_surface_t) {
         for _ in 0..<CopyModeKeys.clampCount(count) {
-            _ = view.performBindingAction("adjust_selection:\(move.rawValue)")
+            _ = view.performBindingAction(.adjustSelection, move.rawValue)
         }
         switch session?.selection ?? .off {
         case .off: collapseToEnd(surface)
@@ -204,10 +205,16 @@ final class TerminalCopyMode {
         }
     }
 
-    /// Scrolls the viewport. Without a selection the cursor stays on screen:
-    /// it moves to the nearest visible row in its column.
-    private func scroll(_ action: String, times: Int = 1, surface: ghostty_surface_t) {
-        for _ in 0..<CopyModeKeys.clampCount(times) { _ = view.performBindingAction(action) }
+    /// Scrolls the viewport. Ghostty scrolls later, on its IO thread; its
+    /// scrollbar update then runs ``syncCursor()``, which keeps the cursor on
+    /// screen.
+    private func scroll(_ action: GhosttyBindingAction.Name, _ parameter: String? = nil, times: Int = 1) {
+        for _ in 0..<CopyModeKeys.clampCount(times) { _ = view.performBindingAction(action, parameter) }
+    }
+
+    /// Without a selection the cursor stays on screen: a scroll that moved it
+    /// off puts it on the nearest visible row in its column.
+    private func keepCursorOnScreen(_ surface: ghostty_surface_t) {
         guard session?.selection == .off, let end = selectionEnd(surface), !end.in_viewport else { return }
         var metrics = ghostty_surface_grid_metrics_s()
         guard ghostty_surface_grid_metrics(surface, &metrics), metrics.rows > 0 else { return }
@@ -234,6 +241,7 @@ final class TerminalCopyMode {
             self.session?.selection = .off
             _ = placeCursorAtTerminalCursor(surface)
         }
+        keepCursorOnScreen(surface)
         var metrics = ghostty_surface_grid_metrics_s()
         guard self.session?.selection == .off,
               let end = selectionEnd(surface), end.in_viewport,

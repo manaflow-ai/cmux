@@ -57,9 +57,9 @@ import Testing
         }
 
         /// One key press as AppKit delivers it to the focused terminal.
-        @MainActor func press(_ character: String, keyCode: Int) {
+        @MainActor func press(_ character: String, keyCode: Int, modifiers: NSEvent.ModifierFlags = []) {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
-                let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0,
                                              windowNumber: window.windowNumber, context: nil, characters: character,
                                              charactersIgnoringModifiers: character, isARepeat: false,
                                              keyCode: UInt16(keyCode))!
@@ -77,7 +77,7 @@ import Testing
         let rows = try #require(h.metrics?.rows)
 
         // Scrolled back: the shell's cursor is below the screen.
-        _ = h.view.performBindingAction("scroll_to_top")
+        _ = h.view.performBindingAction(.scrollToTop)
         try await h.wait { h.metrics.map { !$0.cursor_in_viewport } ?? false }
         try #require(h.metrics.map { !$0.cursor_in_viewport } == true, "scroll_to_top left the cursor on screen")
 
@@ -92,6 +92,29 @@ import Testing
         h.press("k", keyCode: kVK_ANSI_K)
         let moved = try #require(h.cursor)
         #expect(moved.row == start.row - 1 && moved.in_viewport)
+    }
+
+    /// Ctrl-B scrolls a page back. Ghostty scrolls later, on its IO thread, so the cursor that
+    /// had to stay on screen was clamped against the old viewport: it was left off screen, and
+    /// the next k scrolled the view back to it.
+    @Test func aScrollKeyKeepsTheCursorOnScreenAndKMovesItThere() async throws {
+        let h = try Harness()
+        defer { h.close() }
+        let lines = (1...200).map { "line \($0)" }.joined(separator: "\r\n")
+        h.io.send(.output(Data(lines.utf8)))
+        try await h.wait { h.metrics.map { $0.cursor_in_viewport && $0.cursor_row > 0 && $0.cursor_row == $0.rows - 1 } ?? false }
+        let rows = try #require(h.metrics?.rows)
+        #expect(h.view.toggleCopyMode())
+
+        h.press("\u{02}", keyCode: kVK_ANSI_B, modifiers: .control)
+        try await h.wait { h.metrics.map { !$0.cursor_in_viewport } ?? false && h.cursor?.in_viewport == true }
+        #expect(h.metrics?.cursor_in_viewport == false, "Ctrl-B did not scroll back")
+        let clamped = try #require(h.cursor)
+        #expect(clamped.in_viewport && clamped.row == Int32(rows) - 1, "the cursor was left off screen")
+
+        h.press("k", keyCode: kVK_ANSI_K)
+        #expect(h.cursor?.row == clamped.row - 1)
+        #expect(h.metrics?.cursor_in_viewport == false, "k scrolled the view back to the bottom")
     }
 
     @Test func copyModeStartsOnTheShellsCursorWhenItIsOnScreen() async throws {

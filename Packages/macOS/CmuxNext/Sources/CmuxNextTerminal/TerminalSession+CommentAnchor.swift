@@ -1,3 +1,4 @@
+import CmuxNextCopyMode
 import Foundation
 import GhosttyNextKit
 
@@ -37,12 +38,12 @@ extension TerminalSession {
         guard let row = TerminalCommentAnchor.locate(quote, in: screen, near: rows.lowerBound) else { return false }
         let total = Int(bar.totalRows), visible = max(Int(bar.visibleRows), 1)
         let top = min(max(row - visible / 3, 0), max(total - visible, 0))
-        _ = surfaceView.performBindingAction("scroll_to_row:\(top)")
+        _ = surfaceView.performBindingAction(.scrollToRow, "\(top)")
         let column = TerminalCommentAnchor.column(of: quote, in: screen[row])
         guard let line = UInt16(exactly: row - top), let cell = UInt16(exactly: column),
               ghostty_surface_select_viewport_cell(surface, cell, line) else { return true }
-        for _ in 0..<min(rows.count - 1, 4096) { _ = surfaceView.performBindingAction("adjust_selection:down") }
-        _ = surfaceView.performBindingAction("adjust_selection:end_of_line")
+        for _ in 0..<min(rows.count - 1, 4096) { _ = surfaceView.performBindingAction(.adjustSelection, CopyModeMove.down.rawValue) }
+        _ = surfaceView.performBindingAction(.adjustSelection, CopyModeMove.endOfLine.rawValue)
         return true
     }
 
