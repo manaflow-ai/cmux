@@ -1896,7 +1896,7 @@ private struct HermesFixtureProcessReader: CmuxTopProcessReading {
     func resourceUsage(for pid: Int) -> rusage_info_v4? { nil }
     func processName(pid: Int, fallback: String) -> String { fallback }
     func processPath(pid: Int) -> String? { nil }
-    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScope? { nil }
+    func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScopeProbeResult { .unavailable }
     func matches(pid: Int, key: CmuxTopProcessScopeCacheKey) -> Bool { false }
     func processHasExited(pid: Int) -> Bool { false }
 }
