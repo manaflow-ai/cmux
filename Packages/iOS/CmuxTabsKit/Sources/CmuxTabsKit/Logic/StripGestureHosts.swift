@@ -78,7 +78,7 @@ struct StripGestureHosts: Equatable, Sendable {
     /// What has lost the view that would end it: the quick slide in `phase`, and a strip drag
     /// that is moving the page (`stripDragging`).
     func stranded(quickSlide phase: QuickSlidePhase, stripDragging: Bool) -> Stranded {
-        Stranded()
+        Stranded(quickSlide: phase.endedBy.map { !hosts($0) } ?? false, stripDrag: stripDragging && !strip)
     }
 
     /// A strip gesture whose view left before it ended.
@@ -99,6 +99,8 @@ enum StripRelease {
     /// the Mac closed as the finger lifted). Nil: no entry to land on, so the swipe ends where it
     /// is.
     static func entry(_ requested: Int, count: Int, active: Int?) -> Int? {
-        (0..<count).contains(requested) ? requested : nil
+        let entries = 0..<count
+        if entries.contains(requested) { return requested }
+        return active.flatMap { entries.contains($0) ? $0 : nil }
     }
 }

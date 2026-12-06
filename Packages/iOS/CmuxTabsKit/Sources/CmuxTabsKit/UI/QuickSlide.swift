@@ -75,6 +75,25 @@ let quickSlideSpace = TabsScreenSpace.name
         hover = nil
     }
 
+    /// The view that would end this quick slide went before it did (`StripGestureHosts`): it
+    /// closes where it is, with no jump and no animation (nothing draws it now), and nothing of it
+    /// is left for the next one. A landing in flight stops: none of its later steps runs.
+    func close() {
+        let closed = phase
+        interruptLanding()
+        frames.stop()
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            dockOpen = 0
+            landProgress = 0
+            landingTarget = nil
+            landFrom = nil
+        }
+        trace = "\(closed) closed: its view went"
+        end()
+    }
+
     /// The dock's finger moved to screen `x`: the entry under it, the fisheye's focus on its spring
     /// (Reduce Motion: at once), and edge scrolling while it rests at a screen edge.
     func dockFollow(_ x: CGFloat, geometry g: QuickSlideGeometry) {
@@ -432,8 +451,9 @@ struct QuickSlideLayer: View {
             guard state.phase == .landing, let target = state.landingTarget, new != target else { return }
             abandonLanding()
         }
-        // The layer went (a zoom to the grid started): a landing in flight ends with it.
-        .onDisappear { if state.phase == .landing { abandonLanding() } }
+        // The layer going (a zoom to the grid started) closes a landing in flight, and every other
+        // phase this layer ends: the tabs screen does it, which outlives the layer
+        // (`StripGestureHosts`), so a dock let go after the layer went is closed too.
     }
 
     // MARK: Dock (fisheye, `dock`)
@@ -503,7 +523,7 @@ struct QuickSlideLayer: View {
                                                       QuickSlideLanding.curve.x2, QuickSlideLanding.curve.y2,
                                                       duration: QuickSlideLanding.duration)
 
-    /// The landing stops where it is (another tab opened, or the layer went): no later step of it
+    /// The landing stops where it is (another tab opened): no later step of it
     /// runs, and the dock fades out without opening its tab.
     private func abandonLanding() {
         state.interruptLanding()
