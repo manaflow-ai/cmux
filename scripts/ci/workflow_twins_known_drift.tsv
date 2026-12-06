@@ -64,7 +64,6 @@
 .github/workflows/storage-maintenance.yml	r2-census-binaries
 .github/workflows/storage-maintenance.yml	r2-census-cef
 .github/workflows/storage-maintenance.yml	r2-census-ci-cache
-.github/workflows/test-feed-reply-providers.yml	verify
 .github/workflows/tui-publish-pypi.yml	publish
 .github/workflows/update-homebrew.yml	update-cask
 .github/workflows/vercel-auth-health.yml	check

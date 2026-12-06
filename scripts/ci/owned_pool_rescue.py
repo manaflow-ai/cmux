@@ -428,7 +428,6 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/reload-build.yml",
     ".github/workflows/remote-daemon.yml",
     ".github/workflows/terminal-hang-diagnostics.yml",
-    ".github/workflows/test-feed-reply-providers.yml",  # feat-cmux-next only
     # feat-cmux-next's manual Cloud chat proof: both proof jobs take the owned gui pool on attempt 1 while
     # CI_PR_POOL_OWNED is 1, and a re-run takes the macos_26 pool.
     ".github/workflows/cloud-chat-proof.yml",
