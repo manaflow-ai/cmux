@@ -318,7 +318,9 @@ impl Classifier {
                 // Not waiting on the person any more (answered, running, ended), or an ask of it answered: its asks
                 // are not open. The record names no ask, so a session still waiting on another one (parallel asks)
                 // rings none of them: the person was just there to answer.
-                // The person's own answer (a policy's `permission_auto` may be for a tool call that opened no ask).
+                // An ask of the session decided (by the person, or by a policy switch that approves the pending asks;
+                // the record names neither the ask nor who). A policy's `permission_auto` alone may be for a tool call
+                // that opened no ask, so it ends none.
                 let answered = record == Some("permission_decision");
                 if let Some(id) = session.get("sessionId").and_then(Value::as_str)
                     && (session.get("status").and_then(Value::as_str).is_some_and(|s| s != "waiting")

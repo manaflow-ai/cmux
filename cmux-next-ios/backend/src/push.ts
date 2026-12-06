@@ -419,15 +419,15 @@ const fnv = (text: string): string => {
   return h.toString(16).padStart(16, "0")
 }
 
+/** An ask the Mac may ring again when the person leaves (an acpmux ask, `p-<permissionId>`; ASCII ids). */
+const ringable = (e: Pick<NotifyEvent, "eventId" | "kind">): boolean =>
+  (e.kind === "question" || e.kind === "permission") && e.eventId.startsWith("p-")
+
 /**
  * The APNs collapse id (at most 64 bytes): one per session for a finished turn, an error or a Chief reply,
  * so a newer one replaces the older on the lock screen; each ask keeps its own (every one needs an answer);
  * a terminal notification collapses per daemon ledger id.
  */
-/** An ask the Mac may ring again when the person leaves (an acpmux ask, `p-<permissionId>`; ASCII ids). */
-const ringable = (e: Pick<NotifyEvent, "eventId" | "kind">): boolean =>
-  (e.kind === "question" || e.kind === "permission") && e.eventId.startsWith("p-")
-
 export const collapseId = (e: Pick<NotifyEvent, "eventId" | "kind" | "sessionId" | "notificationId"> & { readonly macId?: string }): string => {
   // Ledger ids repeat across Macs: scoped by Mac, so one Mac's notification never replaces another's.
   if (e.kind === "terminal" && e.notificationId) {

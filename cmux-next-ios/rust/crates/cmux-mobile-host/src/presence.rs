@@ -113,11 +113,6 @@ pub fn subscribe() -> watch::Receiver<Presence> {
     sender().subscribe()
 }
 
-/// Whether a push of `kind` is an ask the person answers (a question or a permission).
-pub fn is_ask(kind: &str) -> bool {
-    matches!(kind, "question" | "permission")
-}
-
 #[cfg(target_os = "macos")]
 mod mac {
     use std::ffi::{CString, c_char, c_void};

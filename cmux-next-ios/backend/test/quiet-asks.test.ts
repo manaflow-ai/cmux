@@ -55,5 +55,8 @@ describe("quiet asks", () => {
     // Other asks (a Needs-you item, `feed-<id>`) keep their whole id: two of them never share a banner.
     const feed = `feed-${"y".repeat(54)}`
     expect(collapseId({ ...ask, eventId: `${feed}a` })).not.toBe(collapseId({ ...ask, eventId: `${feed}b` }))
+    // Only an ask is cut: another kind with a `p-` id and no session keeps 64 characters.
+    const { sessionId: _, ...bare } = ask
+    expect(collapseId({ ...bare, kind: "terminal", eventId: `p-${"z".repeat(62)}` })).toHaveLength(64)
   })
 })

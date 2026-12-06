@@ -896,6 +896,8 @@ mod tests {
         assert_eq!(e.tab_id.as_deref(), Some("s7"));
         assert_eq!(e.notification_id.as_deref(), Some("50"));
         assert_eq!(e.state.as_deref(), Some("waiting"));
+        // No alert: its hooks never say when it is answered, so it rings, also at the Mac (CMUX-2252).
+        assert_eq!(e.alert, None);
         // The question, not the tool name, is the title.
         assert_eq!(e.title.as_deref(), Some("Which branch?"));
         assert_eq!(e.body, None);
