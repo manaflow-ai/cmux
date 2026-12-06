@@ -19,6 +19,7 @@ def load():
     sys.path.insert(0, str(SCRIPT.parent))
     spec = importlib.util.spec_from_file_location("rust_live", SCRIPT)
     module = importlib.util.module_from_spec(spec)
+    sys.modules["rust_live"] = module  # dataclasses look their module up while the file runs
     spec.loader.exec_module(module)
     return module
 
