@@ -309,15 +309,44 @@ def parse_time(value: object) -> dt.datetime | None:
     return moment if moment.tzinfo is not None else None
 
 
+# NEED CLASS MEMBERS (RFD 0185 section 5.3): a member may be a label array, e.g. ["cmux-mac", "cmux-s"], so a need
+# class's runs-on reads `fromJSON(vars.RUNNER_POOLS || '{}').mac_s || fromJSON('["cmux-mac","cmux-s"]')`. Inside the
+# writer it is one string, its words joined by WORD_JOIN (member_key()), so every per-label table works on it as
+# before; render() writes it back as the array a runs-on takes (hq's hq_runner_pools.py holds the same rule). Leo,
+# 2026-12-06: "Stop having the Glaeda labels; we're retiring them in favour of better easier ones".
+WORD_JOIN = "+"
+
+
+def member_key(member: object) -> str | None:
+    """A label as is, a label array as its words joined by WORD_JOIN, else None (empty, a non-string or repeated
+    word, a word holding WORD_JOIN)."""
+    if isinstance(member, str):
+        return member
+    if (isinstance(member, list) and member and len(set(member)) == len(member)
+            and all(isinstance(w, str) and w.strip() and WORD_JOIN not in w for w in member)):
+        return member[0] if len(member) == 1 else WORD_JOIN.join(member)
+    return None
+
+
+def composite(label: object) -> bool:
+    return isinstance(label, str) and WORD_JOIN in label
+
+
 def load_pools(path: Path = RUNNERS, env: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
     """The declared pools. `env` is accepted for older callers and changes nothing: no variable adds a member."""
     del env
     pools = json.loads(path.read_text(encoding="utf-8"))["pools"]
-    return {name: spec for name, spec in pools.items() if not name.startswith("$")}
+    pools = {name: spec for name, spec in pools.items() if not name.startswith("$")}
+    for name, spec in pools.items():
+        keys = [member_key(m) for m in spec.get("members") or ()]
+        if None in keys:
+            raise ValueError(f"pools.{name} lists a member that is neither a label nor an array of distinct labels")
+        spec["members"] = keys
+    return pools
 
 
 def members(spec: Mapping[str, Any]) -> list[str]:
-    return list(dict.fromkeys(spec["members"]))
+    return list(dict.fromkeys(key for key in map(member_key, spec["members"]) if key is not None))
 
 
 X64_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
@@ -458,8 +487,8 @@ def parse_value(raw: str | None, pools: Mapping[str, Mapping[str, Any]]) -> tupl
     for name, spec in pools.items():
         if name not in value:
             continue
-        if isinstance(value[name], str) and value[name] in allowed(spec, pools):
-            clean[name] = value[name]
+        if member_key(value[name]) is not None and member_key(value[name]) in allowed(spec, pools):
+            clean[name] = member_key(value[name])
         else:
             dropped.append(f"{VARIABLE}.{name}={value[name]!r} is not a member of "
                            f"pools.{name}; reset")
@@ -522,7 +551,7 @@ def value_problems(value: Mapping[str, Any], pools: Mapping[str, Mapping[str, An
     members (allowed())."""
     found = []
     for name, spec in sorted(pools.items()):
-        label = value.get(name)
+        label = member_key(value.get(name))
         if not isinstance(label, str) or not label:
             found.append(f"{VARIABLE} has no {name}: every job reading fromJSON(vars.{VARIABLE}).{name} fails")
         elif label not in allowed(spec, pools):
@@ -1318,7 +1347,9 @@ def spill_target(candidates: Sequence[str], slow_label: str, passed: set[str], c
 
 
 def render(value: Mapping[str, Any]) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    out = {key: label.split(WORD_JOIN) if not str(key).startswith("_") and composite(label) else label
+           for key, label in value.items()}
+    return json.dumps(out, sort_keys=True, separators=(",", ":"))
 
 
 def _health(switch: Any, env: Mapping[str, str]) -> Mapping[str, Any] | None:

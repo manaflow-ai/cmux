@@ -939,7 +939,7 @@ class Wiring(unittest.TestCase):
         self.assertLess(build_at, save_at)
         self.assertEqual(save["with"]["backend"], "r2")
         written = save["with"]["key"]
-        suffix = "${{ (needs.decide-main.outputs.head_sha || needs.decide.outputs.head_sha) }}"
+        suffix = "${{ needs.decide.outputs.head_sha }}"
         self.assertEqual(written, "${{ steps.derived-data-seed-key.outputs.scoped }}" + suffix)
         _, scope = named(seeder, "Scope DerivedData seed key")
         self.assertEqual(scope["env"]["FINGERPRINT"], "${{ steps.compilation-cache-key.outputs.fingerprint }}")
