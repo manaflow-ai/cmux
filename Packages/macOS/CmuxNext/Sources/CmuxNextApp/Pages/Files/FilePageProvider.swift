@@ -28,9 +28,6 @@ protocol FilePageHosting: AnyObject {
     func openExternal(_ url: URL)
     /// Another file, through the file routing (its own page tab).
     func openFile(_ url: URL)
-    /// ``openExternal(_:)`` and ``openFile(_:)`` for a link Shift-clicked in the page (`split`): the split on the right.
-    func openExternal(_ url: URL, split: Bool)
-    func openFile(_ url: URL, split: Bool)
     /// A cmux app link (`cmux://workspace/ws_…` and the other deep links) opened inside this app,
     /// never through the system; false when the app does not open it.
     func openAppLink(_ url: URL) -> Bool
@@ -56,8 +53,6 @@ extension FilePageHosting {
     var showsOmnibar: Bool { false }
     func historyChanged(canBack: Bool, canForward: Bool) {}
     func run(_ run: RunbookRun, cwd: String) -> Bool { false }
-    func openExternal(_ url: URL, split: Bool) { openExternal(url) }
-    func openFile(_ url: URL, split: Bool) { openFile(url) }
 }
 
 /// One file page tab's `cmux.markdown.*` or `cmux.editor.*` namespace (diff-host.md S6 "Markdown
@@ -502,9 +497,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     }
 
     private func openLink(_ params: JSONValue, host: any FilePageHosting, userGesture: Bool) async throws {
-        guard let href = params["href"]?.stringValue else { throw PageError.invalidParams("href is required") }
-        // A Shift-click (the page sends `split`): the split on the right.
-        let split = params["split"]?.boolValue == true
+        guard let href = params["href"]?.stringValue, case let split = params["split"]?.boolValue == true else { throw PageError.invalidParams("href is required") }
         if kind == .markdown, params["kind"]?.stringValue == "file" {
             // A file link names a path on the file's machine; only this Mac's open from here.
             guard files.isLocal else { throw PageError(code: kind.op("forbidden"), message: try path(params["target"]).path) }
@@ -517,7 +510,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
                 guard await host.confirmOpen(target, userGesture: userGesture) else { throw PageError.cancelled }
                 userChose(target)
             }
-            return host.openFile(target, split: split)
+            if split, let host = host as? FilePageSplitLinks { return host.openSplit(file: target) }; return host.openFile(target)
         }
         if params["kind"]?.stringValue == "app" {
             // A cmux deep link opens inside the app or not at all; it never reaches the system.
@@ -530,7 +523,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
               ["http", "https", "mailto", "tel"].contains(scheme) else {
             throw PageError.invalidParams("links open only http(s), mailto: and tel:")
         }
-        host.openExternal(url, split: split)
+        if split, (host as? FilePageSplitLinks)?.openSplit(external: url) == true { return }; host.openExternal(url)
     }
 
     private func resolveLinks(_ params: JSONValue, host: any FilePageHosting) async throws -> JSONValue {

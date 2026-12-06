@@ -119,8 +119,7 @@ extension ActionRegistry {
                 // A menu-only short title (the palette keeps the action's title).
                 if let label = labels[id] { item.title = label }
                 // Built per click: names the target's change (Pin or Unpin, over the label), says why it is disabled.
-                ActionTargetTitles.decorate(item, id: descriptor.id, invocation: invocation, in: self)
-                ContextMenuClickHints.decorate(item, id: descriptor.id)
+                ActionTargetTitles.decorate(item, id: descriptor.id, invocation: invocation, in: self); ContextMenuClickHints.decorate(item, id: descriptor.id)
                 if item.isEnabled { rowSubmenus.attach(to: item, id: descriptor.id, target: target, machineID: machineID) }
                 items.append(item)
             case .submenu(let id, let children):

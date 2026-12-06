@@ -4,7 +4,7 @@ public import AppKit
 /// Split Right shows "Shift-Click" (a Shift-click on a link opens it there, `LinkRouter.opensInSplit`).
 @MainActor
 enum ContextMenuClickHints {
-    static let hints: [ActionID: () -> String] = ["browser.link.openInSplit": { shiftClick }]
+    static let hints: [ActionID: () -> String] = ["browser.link.openInSplit": { ContextMenuClickHints.shiftClick }]
 
     static var shiftClick: String {
         String(localized: "contextMenu.hint.shiftClick", defaultValue: "Shift-Click", bundle: .localizedModule)

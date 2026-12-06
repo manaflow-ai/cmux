@@ -541,9 +541,7 @@ extension PageWebView {
     private func openOutside(_ url: URL, modifiers: NSEvent.ModifierFlags) {
         externalLinkModifiers = modifiers
         let other = LinkRouter.isOtherTarget(modifiers), split = LinkRouter.opensInSplit(modifiers)
-        (onOpenExternal ?? { [weak self] in
-            if let self { LinkRouter.shared.open($0, otherTarget: other, split: split, from: self) } else { LinkRouter.shared.open($0, otherTarget: other) }
-        })(url)
+        (onOpenExternal ?? { [weak self] url in self.map { LinkRouter.shared.open(url, otherTarget: other, split: split, from: $0) } ?? LinkRouter.shared.open(url, otherTarget: other) })(url)
     }
 
     /// Chromium's request for `url`, one of the page's dynamic paths: what the WebKit scheme handler

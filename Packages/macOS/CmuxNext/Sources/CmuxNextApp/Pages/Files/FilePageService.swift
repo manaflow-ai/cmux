@@ -323,7 +323,7 @@ final class FilePageService: InternalPageProvider {
         if let pane = services.paneController(showingTab: key) { pane.apply(pane.snapshot()) }
     }
 
-    fileprivate func pane(of key: String) -> PaneController? {
+    func pane(of key: String) -> PaneController? {
         services.paneController(showingTab: key) ?? services.windows.active?.focusedPane
     }
 
@@ -369,11 +369,9 @@ final class FilePageService: InternalPageProvider {
 
     /// A web link clicked in the page: the link setting (``LinkRouter``, cmux browser or the default
     /// browser) and, in cmux, beside the page's pane (``LinkOpener``).
-    /// `split` (a Shift-click): the split on the right, as everywhere (``LinkRouter/openInSplit(_:source:)``).
-    fileprivate func openExternal(_ url: URL, from key: String, split: Bool = false) {
+    fileprivate func openExternal(_ url: URL, from key: String) {
         switch url.scheme?.lowercased() {
         case "http", "https":
-            if split, let pane = pane(of: key), LinkRouter.shared.openInSplit(url, source: pane.selectedTab?.id) { return }
             guard LinkRouter.shared.target(for: url) == .cmuxBrowser else { return LinkRouter.shared.open(url, in: .system) }
             if let pane = pane(of: key) { services.linkOpener.openWeb(url, from: pane, background: false) } else { NSWorkspace.shared.openInBackground(url) }
         default:
@@ -386,8 +384,8 @@ final class FilePageService: InternalPageProvider {
     }
 
     /// A file link clicked in the page opens beside the page's pane (``LinkOpener``).
-    fileprivate func openFile(_ url: URL, from key: String, split: Bool = false) {
-        services.linkOpener.openFile(url, from: pane(of: key), markdown: FilePageKind.isMarkdown(url), splitRight: split)
+    fileprivate func openFile(_ url: URL, from key: String) {
+        services.linkOpener.openFile(url, from: pane(of: key), markdown: FilePageKind.isMarkdown(url))
     }
 
     /// A runbook's Run (a new terminal beside the page, ``LinkOpener``) or Run all (an agent chat whose prompt is
@@ -545,8 +543,8 @@ final class FilePageService: InternalPageProvider {
 
 /// One tab's ``FilePageHosting``: the service, scoped to that tab.
 final class FilePageTabHost: FilePageHosting {
-    private weak var service: FilePageService?
-    private let key: String
+    private(set) weak var service: FilePageService?
+    let key: String
 
     init(service: FilePageService, key: String) {
         self.service = service
@@ -569,8 +567,6 @@ final class FilePageTabHost: FilePageHosting {
     func opened(_ url: URL) { service?.opened(url, in: key) }
     func openExternal(_ url: URL) { service?.openExternal(url, from: key) }
     func openFile(_ url: URL) { service?.openFile(url, from: key) }
-    func openExternal(_ url: URL, split: Bool) { service?.openExternal(url, from: key, split: split) }
-    func openFile(_ url: URL, split: Bool) { service?.openFile(url, from: key, split: split) }
     func openAppLink(_ url: URL) -> Bool { service?.openAppLink(url) ?? false }
     func edited(_ url: URL, text: String, baseHash: String?, writable: Bool) -> RecoveryDraftAcceptance {
         service?.edited(url, text: text, baseHash: baseHash, writable: writable, from: key) ?? .kept

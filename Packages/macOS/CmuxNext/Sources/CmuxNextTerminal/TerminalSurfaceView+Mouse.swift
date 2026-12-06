@@ -46,11 +46,9 @@ extension TerminalSurfaceView {
     }
 
     public override func mouseUp(with event: NSEvent) {
-        previousPressureStage = 0
-        session?.model.linkClickFlags = event.modifierFlags
+        previousPressureStage = 0; session?.model.linkClickFlags = event.modifierFlags  // the click's keys, for a link it opens
         defer {
-            session?.model.linkClickFlags = nil
-            linkPressInCapture = false
+            linkPressInCapture = false; session?.model.linkClickFlags = nil
             selectionHint.released()
             if let surface { ghostty_surface_mouse_pressure(surface, 0, 0) }
         }
