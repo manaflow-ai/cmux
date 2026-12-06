@@ -3383,6 +3383,17 @@ class StatusOnlyChecks(unittest.TestCase):
         name = "land gates (routed step-table checks)"
         self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
                        "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
+        # No base commit carries the status (the pool posts none on the base): the base-status comparison reads the
+        # base's recent commits, and an unmocked read failed the test, not the judgement.
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            if "/commits?sha=feat-cmux-next&" in route:
+                self.gh.routes.append(route)
+                return []
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
         with self.assertRaises(excuse.Refused):
             excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
 
