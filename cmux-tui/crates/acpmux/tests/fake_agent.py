@@ -1488,6 +1488,38 @@ def handle_prompt(rid, params):
                      "content": {"type": "text", "text": "cursor " + json.dumps(res, sort_keys=True)}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "elicit-question: Q" asks Q through ACP `elicitation/create` the way
+    # Antigravity's `ask_question` does (`q1` select + `q1_other` write-in) and
+    # echoes the client's JSON reply.
+    if text.startswith("elicit-question:"):
+        question_text = text[16:].strip()
+        res = request("elicitation/create", {
+            "sessionId": sid,
+            "mode": "form",
+            "message": "The agent has a question.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q1": {
+                        "type": "string",
+                        "title": question_text,
+                        "oneOf": [
+                            {"const": "opt_a", "title": "Option A"},
+                            {"const": "opt_b", "title": "Option B"},
+                        ],
+                    },
+                    "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": f"Optional free-form answer to: {question_text}",
+                    },
+                },
+            },
+        })
+        update(sid, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": "elicit " + json.dumps(res, sort_keys=True)}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "gate-ask: PATH" blocks on the FIFO at PATH (as "gate:"), then asks
     # like "ask:"; "drift-ask: MODE" changes its own mode to MODE, then asks.
     # Both let a test change the session between the dispatch and the ask.

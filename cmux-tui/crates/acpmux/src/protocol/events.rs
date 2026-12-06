@@ -174,6 +174,11 @@ pub struct EventsParams {
     /// to its id and the start of its text (`Hub::prompt_index`). `limit` and `maxBytes` bound the
     /// page; `hasMore` says an older page remains, whose `beforeSeq` is the first event's seq.
     pub prompt_index: Option<bool>,
+    /// With `promptIndex`: whether to scan the raw log to attach reply previews (`true` by default).
+    /// `false` skips the 4 MiB raw-log reply scan so thousands of prompt heads load in one fast read.
+    pub include_replies: Option<bool>,
+    /// Whether to include `turnOpener` for a page that opens mid-turn.
+    pub turn_opener: Option<bool>,
     /// Only this subagent's own records: the updates acpmux tagged with it and those that start
     /// or change it (`EventFilter::of_subagent`). A subagent pane reads its subagent with it.
     pub subagent: Option<String>,
