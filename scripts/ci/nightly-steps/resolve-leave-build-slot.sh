@@ -60,11 +60,14 @@ leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
   yielded_to="$(newer_run_url "$1")"
+  # Not "${yielded_to:-...'s...}": macOS /bin/bash 3.2 reads an apostrophe inside ${...} in double quotes as a quote
+  # and the whole script stops parsing (signing-keychain-macos.yml bash32-syntax, after cmux#75676).
+  [[ -n "$yielded_to" ]] || yielded_to="the newer push's run"
   {
     echo "### Yielded, built nothing"
-    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the newer push's run}); nothing from this run is published."
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` ($yielded_to); nothing from this run is published."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the newer push's run}"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to $yielded_to"
   exit 0
 }
 current="$(next_head)"
