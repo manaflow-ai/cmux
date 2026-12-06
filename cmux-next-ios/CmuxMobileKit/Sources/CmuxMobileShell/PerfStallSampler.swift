@@ -183,7 +183,8 @@ final class PerfStallSampler: Sendable {
     /// with none, the library it was in.
     static func cause(_ all: [Frame]) -> String {
         let frames = held(all)
-        if let own = frames.first(where: { $0.own && asks($0.symbol) }) { return short(own.symbol) }
+        // By its short name: a copy the linker merged with another carries a lead (`merged outlined ...`).
+        if let own = frames.first(where: { $0.own && asks(short($0.symbol)) }) { return short(own.symbol) }
         guard let leaf = frames.first else { return "no stack" }
         let named = frames.first { !$0.own && !runtimes.contains($0.image) && $0.past <= nameReach && $0.symbol != "?" && !$0.symbol.hasPrefix("<") }
         return named.map { "system: \(short($0.symbol)) (\($0.image))" } ?? "system: \(leaf.image)"
