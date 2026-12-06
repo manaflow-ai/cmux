@@ -24,7 +24,8 @@ import pathlib
 import re
 import sys
 
-GATE = re.compile(r"#\[cfg\(all\(test, acpmux_tests_(\w+)(?:, [^\n]*)?\)\)\]")
+# The shard cfg may follow other cfgs: `#[cfg(all(test, unix, acpmux_tests_rest))]`.
+GATE = re.compile(r"#\[cfg\(all\(test, (?:[^\n]*?, )?acpmux_tests_(\w+)(?:, [^\n]*)?\)\)\]")
 
 
 INNER = re.compile(r"\A(?:\s*//[^\n]*\n)*\s*#!\[cfg\(acpmux_tests_(\w+)\)\]")
