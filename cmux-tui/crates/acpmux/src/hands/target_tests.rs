@@ -48,10 +48,12 @@ fn every_action_runs_as_one_the_files_call_takes() {
     }
 }
 
+#[cfg(unix)]
 fn sh(line: &str) -> Vec<String> {
     vec![SHELL.into(), "-c".into(), line.into()]
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn small_output_comes_back_whole_with_no_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -72,6 +74,7 @@ async fn small_output_comes_back_whole_with_no_file() {
     assert_eq!(std::fs::read_dir(&spill).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_big_stream_stays_here_whole_and_comes_back_as_head_and_tail() {
     let dir = tempfile::tempdir().unwrap();
@@ -92,6 +95,7 @@ async fn a_big_stream_stays_here_whole_and_comes_back_as_head_and_tail() {
     assert_eq!(std::fs::metadata(path).unwrap().len(), bytes);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_cancelled_run_kills_its_process_group() {
     let dir = tempfile::tempdir().unwrap();
