@@ -6,7 +6,8 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
     public var pid: Int32
     public var launched: Date
     /// It ended with no fatal signal, no uncaught exception and no quit anyone asked for: a SIGKILL (jetsam, Force
-    /// Quit, `kill -9`) or a power loss.
+    /// Quit, `kill -9`) or a power loss. Only a run that had crash reports on counts: turning reports on later never
+    /// sends what happened while they were off (as `SystemCrashForwarder`).
     public var unexplained: Bool
     /// Its last crash context: footprint, peak, memory pressure level, and when it was taken.
     public var context: CrashContext?
@@ -14,7 +15,7 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
     public init(pid: Int32, launched: Date, signal: Int32?, exception: Bool, quitting: Bool?, context: CrashContext?) {
         self.pid = pid
         self.launched = launched
-        unexplained = signal == nil && !exception && quitting != true
+        unexplained = signal == nil && !exception && quitting != true && context?.reporting == true
         self.context = context
     }
 
@@ -45,7 +46,8 @@ public nonisolated struct PreviousRunEnd: Sendable, Equatable {
         }
         guard pressure == "critical" || footprint >= highFootprintMegabytes || (pressure != nil && peak >= highFootprintMegabytes)
         else { return nil }
-        let uptime = context.map { Int(max(0, $0.updated.timeIntervalSince(launched))) }
+        // A lower bound: the last marker write (an action, a pressure change, the 60 s survival mark).
+        let uptime = context.map { Int(max(0, ($0.measured ?? $0.updated).timeIntervalSince(launched))) }
         return MemoryPressureReport(kind: .previousOOM, footprintMegabytes: footprint, exit: MemoryExit(
             process: processName, peakFootprintMegabytes: peak > 0 ? peak : nil, uptimeSeconds: uptime, memoryPressure: pressure))
     }

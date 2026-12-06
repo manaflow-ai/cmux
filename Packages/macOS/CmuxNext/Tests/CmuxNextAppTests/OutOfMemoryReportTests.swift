@@ -216,12 +216,13 @@ nonisolated struct OutOfMemoryReportTests {
     // MARK: The app's own end, at the next launch
 
     static func previousRun(pressure: String? = nil, footprint: Int = 900, peak: Int? = 1_500, signal: Int32? = nil,
-                            quitting: Bool = false) -> PreviousRunEnd {
+                            quitting: Bool = false, reporting: Bool? = true) -> PreviousRunEnd {
         let launched = Date(timeIntervalSince1970: 1_790_000_000)
-        var context = CrashContext(updated: launched.addingTimeInterval(3_600), windows: 1, workspaces: 3,
+        var context = CrashContext(updated: launched.addingTimeInterval(60), windows: 1, workspaces: 3,
                                    tabKinds: ["pty", "browser"], focusedPane: "pty", browserEngine: "ready", browserFailures: 0,
-                                   footprintMegabytes: footprint, actions: [], memoryPressure: pressure)
+                                   footprintMegabytes: footprint, actions: [], memoryPressure: pressure, reporting: reporting)
         context.footprintPeakMegabytes = peak
+        context.measured = launched.addingTimeInterval(3_600)
         return PreviousRunEnd(pid: 4242, launched: launched, signal: signal, exception: false, quitting: quitting, context: context)
     }
 
@@ -269,6 +270,10 @@ nonisolated struct OutOfMemoryReportTests {
                 "a crash is Sentry's own crash event")
         #expect(Self.previousRun(pressure: "normal").memoryExit(jetsamKill: nil, processName: "cmux") == nil,
                 "normal is no pressure")
+        #expect(Self.previousRun(pressure: "critical", reporting: false).memoryExit(jetsamKill: nil, processName: "cmux") == nil,
+                "a run with crash reports off is never reported by a later run with them on")
+        #expect(Self.previousRun(pressure: "critical", reporting: nil).memoryExit(jetsamKill: nil, processName: "cmux") == nil,
+                "an older marker, which does not say, counts as off")
     }
 
     @Test func thePreviousRunsJetsamKillIsFoundByPidAfterItsLaunch() throws {
@@ -309,6 +314,8 @@ nonisolated struct OutOfMemoryReportTests {
         #expect(read.context?.memoryPressure == "warning")
         #expect(read.context?.footprintMegabytes == 977)
         #expect(read.context?.footprintPeakMegabytes == 4_321)
+        #expect(read.context?.reporting == true)
+        #expect(read.context?.measured != nil, "each write stamps when the footprint was read: the uptime's lower bound")
     }
 
     @Test func aCorruptRecordsHugeNumbersNeverTrap() {

@@ -71,7 +71,7 @@ extension AppServices {
                                 tabKinds: workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map(\.kind.rawValue),
                                 focusedPane: windows.active?.focusedPane?.selectedTab?.kind.rawValue, browserEngine: cache.cef.startReport.state,
                                 browserFailures: cache.cef.crashLog.total, footprintMegabytes: 0,
-                                actions: CrashContext.actions(runs, now: Date(), nowUptimeNanos: ActionBudgetMonitor.now()), memoryPressure: memoryPressure.level?.rawValue)
+                                actions: CrashContext.actions(runs, now: Date(), nowUptimeNanos: ActionBudgetMonitor.now()), memoryPressure: memoryPressure.level?.rawValue, reporting: crashReporting.reporter.isStarted)
         }
         // Needs you's marked tabs (tab-attention-v1) for every agent page and the palette.
         attentionTabsWatch = AttentionTabsWatch(tabs: attentionTabs, machines: { [weak self] in
