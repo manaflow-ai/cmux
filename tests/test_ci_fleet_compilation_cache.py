@@ -346,6 +346,8 @@ class FleetCacheTests(unittest.TestCase):
         sources, module maps) map to /^dd and a moved or slotted DerivedData still hits."""
         callers = {
             "scripts/ci/compile-app-host-test-product.sh": 'CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash',
+            "scripts/ci/cmux-next-ios-sim.sh": 'CMUX_FLEET_CAS_DERIVED_DATA="$dd_root/dd-device" bash',
+            "cmux-next-ios/scripts/testflight-build.sh": 'CMUX_FLEET_CAS_DERIVED_DATA="$work/dd" bash',
         }
         for path, call in callers.items():
             text = (ROOT / path).read_text()
