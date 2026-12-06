@@ -25,6 +25,7 @@ pub(super) struct Data {
     pub roots: Vec<String>,
     manifest: Vec<u8>,
     stage: String,
+    extra_stages: Vec<String>,
 }
 
 pub(super) fn quote(s: &str) -> String {
@@ -488,7 +489,14 @@ pub(super) async fn precopy(
     let stage = output(Some(target_ssh), "set -eu; command -v rsync >/dev/null; command -v python3 >/dev/null; umask 077; d=\"${ACPMUX_MOVE_STAGE_DIR:-$HOME/.cache/moves}\"; mkdir -p -- \"$d\"; mktemp -d \"$d/lane-data.XXXXXXXX\"").await?;
     let stage = String::from_utf8(stage)?.trim_end().to_owned();
     plain_top(Path::new(&stage))?;
-    let mut data = Data { bytes_copied: 0, bytes_delta: 0, roots, manifest: bytes, stage };
+    let mut data = Data {
+        bytes_copied: 0,
+        bytes_delta: 0,
+        roots,
+        manifest: bytes,
+        stage,
+        extra_stages: Vec::new(),
+    };
     let result = async {
         for (i, root) in data.roots.iter().enumerate() {
             let to = format!("{}/{i}", data.stage);
@@ -507,6 +515,89 @@ pub(super) async fn precopy(
 }
 
 // Directory descriptors anchor every lookup so a symlink swap cannot redirect publication.
+// Worktree placement is only authoritative after prepare. If pre-copy landed on
+// another filesystem, reserve a private stage in the physical checkout before
+// the frozen delta. Nested mount points still fail the per-root install guard.
+const CHECKOUT_STAGE_SCRIPT: &str = r#"
+import os, sys, uuid
+TOP, STAGE = sys.argv[1:3]
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+def physical(path):
+    if not path.startswith('/'):
+        raise RuntimeError('lane-data staging requires an absolute physical path')
+    fd = os.open('/', flags)
+    try:
+        for part in path.split('/')[1:]:
+            if part in ('', '.', '..'):
+                raise RuntimeError('unsafe lane-data stage component')
+            nxt = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+top, stage = physical(TOP), physical(STAGE)
+try:
+    if os.fstat(top).st_dev != os.fstat(stage).st_dev:
+        name = '.acpmux-lane-stage-' + uuid.uuid4().hex
+        os.mkdir(name, mode=0o700, dir_fd=top)
+        print(TOP + '/' + name)
+finally:
+    os.close(stage)
+    os.close(top)
+"#;
+
+// A local copy on an SSH peer has no network I/O of its own. Keep a control
+// pipe open and supervise its process group remotely so driver cancellation
+// cannot leave rsync writing after the move has aborted.
+const LOCAL_COPY_SCRIPT: &str = r#"
+import os, select, signal, subprocess, sys, time
+source, target, bound, remote = sys.argv[1:5]
+remote = remote == '1'
+stopping = False
+def stop(signum, frame):
+    global stopping
+    stopping = True
+for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+    signal.signal(signum, stop)
+# Keep the remote group leader alive (or unreaped) until group cleanup. The
+# private stdout pipe reports rsync's status; stdin holds the leader open.
+script = 'rsync -a --delete -- "$1/" "$2/" >&2; rc=$?; printf "%s\\n" "$rc"; IFS= read -r release'
+child = subprocess.Popen(['sh', '-c', script, 'lane-copy', source, target],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         start_new_session=remote)
+result = None
+try:
+    deadline = time.monotonic() + float(bound)
+    while result is None:
+        if stopping:
+            raise RuntimeError('lane-data local-copy supervisor was stopped')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('destination-local lane-data copy timed out')
+        ready, _, _ = select.select([sys.stdin, child.stdout], [], [], min(0.2, remaining))
+        if sys.stdin in ready and not os.read(sys.stdin.fileno(), 1):
+            raise RuntimeError('lane-data move driver disconnected')
+        if child.stdout in ready:
+            status = child.stdout.readline(20)
+            if not status or not status.strip().isdigit():
+                raise RuntimeError('destination-local rsync status missing')
+            result = int(status)
+finally:
+    if remote:
+        # No poll/wait has reaped this owned group leader, even if it died.
+        try: os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+    elif result is None or result:
+        # Local children share Endpoint's group so cancellation kills them too.
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+    child.stdin.close()
+    child.wait(timeout=5)
+if result:
+    raise RuntimeError('destination-local rsync failed: ' + str(result))
+"#;
+
 // Both kernels provide an atomic no-replace directory rename; unsupported kernels fail closed.
 const INSTALL_SCRIPT: &str = r#"
 import ctypes, json, os, sys
@@ -568,7 +659,7 @@ try:
         parent = descend(top, parts[:-1], create=True)
         parents.append((parent, parts[-1], str(i)))
         if os.fstat(stage).st_dev != os.fstat(parent).st_dev:
-            raise RuntimeError('lane-data stage and checkout are on different filesystems; set ACPMUX_MOVE_STAGE_DIR on the target to the checkout filesystem')
+            raise RuntimeError('lane-data destination parent and checkout-local stage are on different filesystems; use a destination without nested mount points')
         try: os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
         except FileNotFoundError: pass
         else: raise RuntimeError('lane-data destination already exists: ' + root + '; source is retained; use a fresh destination checkout')
@@ -612,6 +703,46 @@ fn install_script(top: &str, stage: &str, roots: &[String]) -> Result<String> {
 }
 
 impl Data {
+    async fn colocate_stage(&mut self, target_ssh: &str, target_top: &str) -> Result<()> {
+        let script = format!(
+            "python3 -c {} {} {}",
+            quote(CHECKOUT_STAGE_SCRIPT),
+            quote(target_top),
+            quote(&self.stage)
+        );
+        let bytes = output(Some(target_ssh), &script).await?;
+        let stage = String::from_utf8(bytes)?.trim_end().to_owned();
+        if stage.is_empty() {
+            return Ok(());
+        }
+        plain_top(Path::new(&stage))?;
+        // Record the reservation before starting the copy: the caller cleans it
+        // on every finish error, while the original remains recoverable.
+        self.extra_stages.push(stage.clone());
+        let script = format!(
+            "python3 -c {} {} {} {} {}",
+            quote(LOCAL_COPY_SCRIPT),
+            quote(&self.stage),
+            quote(&stage),
+            COPY_BOUND.as_secs(),
+            u8::from(!target_ssh.is_empty())
+        );
+        let mut cmd = command(Some(target_ssh), &script)?;
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit());
+        let mut endpoint = Endpoint::spawn(cmd, None)?;
+        // Child::wait closes its stdin unless we retain this handle separately.
+        let _control = endpoint.child.stdin.take().context("local-copy control pipe missing")?;
+        let status = tokio::time::timeout(COPY_BOUND, endpoint.child.wait())
+            .await
+            .context("destination-local lane-data copy timed out; source retained")??;
+        if !status.success() {
+            bail!("destination-local lane-data copy failed ({status}); source retained");
+        }
+        let retained = self.extra_stages.last_mut().context("reserved stage missing")?;
+        *retained = std::mem::replace(&mut self.stage, stage);
+        Ok(())
+    }
+
     pub(super) fn paths(&self) -> Vec<String> {
         self.roots.clone()
     }
@@ -629,6 +760,7 @@ impl Data {
             bail!("lane-data registration changed before the freeze; retry the move");
         }
         validate(source_ssh, source_top, &self.roots).await?;
+        self.colocate_stage(target_ssh, target_top).await?;
         for (i, root) in self.roots.iter().enumerate() {
             self.bytes_delta += copy(
                 source_ssh,
@@ -647,7 +779,17 @@ impl Data {
     }
 
     pub(super) async fn cleanup(&self, target_ssh: &str) -> Result<()> {
-        output(Some(target_ssh), &format!("rm -rf -- {}", quote(&self.stage))).await?;
+        let mut errors = Vec::new();
+        for stage in self.extra_stages.iter().chain(std::iter::once(&self.stage)) {
+            if let Err(error) =
+                output(Some(target_ssh), &format!("rm -rf -- {}", quote(stage))).await
+            {
+                errors.push(error.to_string());
+            }
+        }
+        if !errors.is_empty() {
+            bail!("lane-data stage cleanup failed: {}", errors.join("; "));
+        }
         Ok(())
     }
 }

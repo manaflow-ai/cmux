@@ -198,3 +198,124 @@ async fn a_failed_rsync_endpoint_ends_without_waiting_for_the_copy_bound() {
     assert_eq!(std::fs::read(top.join("payload")).unwrap(), b"keep the source intact");
     assert_eq!(std::fs::read(there.join("occupied")).unwrap(), b"not a directory");
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cross_filesystem_publication_reclaims_both_stages_and_preserves_links_and_modes() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let source = tempfile::tempdir().unwrap();
+    let target =
+        tempfile::tempdir_in("/dev/shm").expect("Linux fixture requires shared memory tmpfs");
+    let top = std::fs::canonicalize(source.path()).unwrap();
+    let there = std::fs::canonicalize(target.path()).unwrap();
+    std::fs::create_dir_all(top.join(".cmux")).unwrap();
+    std::fs::write(top.join(MANIFEST), br#"["payload"]"#).unwrap();
+    std::fs::create_dir(top.join("payload")).unwrap();
+    std::fs::write(top.join("payload/executable"), b"carried across devices").unwrap();
+    std::fs::set_permissions(
+        top.join("payload/executable"),
+        std::fs::Permissions::from_mode(0o751),
+    )
+    .unwrap();
+    symlink("executable", top.join("payload/link")).unwrap();
+    let mut data = precopy(None, "", &top).await.unwrap().unwrap();
+    use std::os::unix::fs::MetadataExt as _;
+    assert_ne!(
+        std::fs::metadata(&data.stage).unwrap().dev(),
+        std::fs::metadata(&there).unwrap().dev(),
+        "fixture must exercise a real cross-filesystem publication"
+    );
+    let original_stage = data.stage.clone();
+    data.finish(None, "", &top, &there).await.unwrap();
+    assert!(!data.extra_stages.is_empty(), "a destination-local reservation was used");
+    assert_eq!(std::fs::read(there.join("payload/executable")).unwrap(), b"carried across devices");
+    assert_eq!(
+        std::fs::metadata(there.join("payload/executable")).unwrap().permissions().mode() & 0o777,
+        0o751
+    );
+    assert_eq!(std::fs::read_link(there.join("payload/link")).unwrap(), Path::new("executable"));
+    assert!(!Path::new(&original_stage).exists());
+    assert!(!Path::new(&data.stage).exists());
+    assert_eq!(
+        std::fs::read_dir(&there).unwrap().count(),
+        1,
+        "no private stage remains in destination readback"
+    );
+    assert!(top.join("payload/executable").exists(), "source remains until caller retirement");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn destination_local_copy_disconnect_reaps_rsync_and_its_descendants() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use tokio::io::AsyncBufReadExt as _;
+    let bin = tempfile::tempdir().unwrap();
+    let fake = bin.path().join("rsync");
+    std::fs::write(&fake, "#!/bin/sh\nprintf 'ready\\n'\nsleep 30 &\nwait\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script =
+        format!("python3 -c {} /unused-source /unused-target 30 1", quote(LOCAL_COPY_SCRIPT));
+    let mut cmd = command(None, &script).unwrap();
+    cmd.env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
+    let control = endpoint.child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(endpoint.child.stderr.take().unwrap());
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(3), stdout.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(line, "ready\n");
+    drop(control);
+    let status = tokio::time::timeout(Duration::from_secs(3), endpoint.child.wait())
+        .await
+        .expect("disconnect must end the supervisor promptly")
+        .unwrap();
+    assert!(!status.success());
+    line.clear();
+    use tokio::io::AsyncReadExt as _;
+    let mut tail = Vec::new();
+    tokio::time::timeout(Duration::from_secs(3), stdout.read_to_end(&mut tail))
+        .await
+        .expect("no descendant may retain the output pipe")
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelling_destination_local_copy_reaps_rsync_and_its_descendants() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use tokio::io::AsyncBufReadExt as _;
+    let bin = tempfile::tempdir().unwrap();
+    let fake = bin.path().join("rsync");
+    std::fs::write(&fake, "#!/bin/sh\nprintf 'ready\\n'\nsleep 30 &\nwait\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script =
+        format!("python3 -c {} /unused-source /unused-target 30 0", quote(LOCAL_COPY_SCRIPT));
+    let mut cmd = command(None, &script).unwrap();
+    cmd.env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
+    let _control = endpoint.child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(endpoint.child.stderr.take().unwrap());
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(3), stdout.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(line, "ready\n");
+    drop(endpoint);
+    line.clear();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), stdout.read_line(&mut line))
+            .await
+            .expect("cancellation cannot leave rsync or descendants writing")
+            .unwrap(),
+        0
+    );
+}

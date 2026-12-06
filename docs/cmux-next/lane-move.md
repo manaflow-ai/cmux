@@ -41,7 +41,7 @@ refused. Registered data transfers automatically; no move flag enables it.
 The driver relays rsync between the source and destination, so they need not
 reach each other. Both need rsync and Python 3 installed; source cleanup also requires lsof. A live pass stages the data in a
 private destination folder; after the chat freezes, a final delta includes
-changed and deleted files. Installation precedes session commit. Failure keeps
+changed and deleted files. If the pre-copy stage and the prepared checkout are on different filesystems, the destination first copies that stage into a private checkout-local directory. This extra local copy contributes to the frozen interval; it is not network transfer accounting. The original stage stays recoverable until copying completes, and both stages are reclaimed on completion or a handled failure. Registered roots on additional nested mounts fail closed; use a destination without nested mount points. Installation precedes session commit. Failure keeps
 the source chat recoverable and its files intact. Destination data roots must
 be absent: existing data is never overwritten. If session commit fails after data
 installation, that destination copy is retained for recovery and a retry needs
