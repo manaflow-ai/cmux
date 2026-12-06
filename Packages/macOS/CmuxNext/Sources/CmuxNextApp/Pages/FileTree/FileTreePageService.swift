@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextDaemonService
 import typealias CmuxNextBridge.StripTabID
 import typealias CmuxNextDaemon.SurfaceID
 import CmuxNextIcons
@@ -90,14 +91,27 @@ final class FileTreePageService: InternalPageProvider {
         var tab = tabs[key] ?? Tab()
         let link = tab.link, onMachine = tab.machine != nil
         let fileAccess = services.viewers.editorPages.machineFiles(on: tab.machine, noFollow: onMachine)
+        // The session host's remote reads, typed here: inside the initializer's argument list these closures
+        // (through Optional.map) had no contextual type, and the compiler failed to diagnose the expression.
+        var listRemote: (@MainActor (URL) async throws -> Data?)?
+        var reachesThroughLink: (@MainActor (String) async -> Bool)?
+        if let git = link {
+            listRemote = { (dir: URL) async throws -> Data? in
+                do {
+                    let data: Data = try await git.read("git.files.list", params: ["path": .string(dir.path)])
+                    return data
+                } catch {
+                    if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }
+                    return nil
+                }
+            }
+            reachesThroughLink = { (path: String) async -> Bool in await git.reachesThroughLink(path) }
+        }
         let provider = FileTreePageProvider(
             folder: tab.folder, onMachine: onMachine, files: fileAccess,
             noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
-            listRemote: link.map { git in { dir in
-                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
-                catch is AgentPaneGitFailure { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
-            } },
-            reachesThroughLink: link.map { git in { path in await git.reachesThroughLink(path) } }
+            listRemote: listRemote,
+            reachesThroughLink: reachesThroughLink
         ) { [weak self] file in
             guard let self else { return FileTreeStrings.unavailable }
             return await self.open(file, from: key)

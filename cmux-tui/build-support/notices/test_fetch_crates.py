@@ -3,11 +3,16 @@
 an interrupted git checkout and never serves another revision with the same
 seven-character prefix."""
 
+import hashlib
+import io
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch_crates
@@ -52,6 +57,75 @@ class FetchGitKeptCache(unittest.TestCase):
         fetch_crates.fetch_git(self.cache, self.source)
         self.assertEqual(git("-C", str(dest), "rev-parse", "HEAD"), self.rev)
         self.assertEqual((dest / "LICENSE").read_text(), "one\n")
+
+
+def crate_bytes(name: str, version: str, text: str) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        data = text.encode()
+        info = tarfile.TarInfo(f"{name}-{version}/LICENSE")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class CrateSources(unittest.TestCase):
+    """A crates.io crate is read from the source cache by its lock checksum before crates.io; every source is counted."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cache = self.root / "cache"
+        self.store = self.root / "store"
+        (self.store / "sha256").mkdir(parents=True)
+        self.data = crate_bytes("dep", "1.0.0", "mit\n")
+        self.sum = hashlib.sha256(self.data).hexdigest()
+        self.package = {"name": "dep", "version": "1.0.0", "checksum": self.sum}
+        for key in fetch_crates.SOURCES:
+            fetch_crates.SOURCES[key] = 0
+        env = mock.patch.dict(os.environ, {"CMUX_SOURCE_CACHE_URL": f"file://{self.store}"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def put(self, data: bytes) -> None:
+        (self.store / "sha256" / self.sum).write_bytes(data)
+
+    def test_hit_reads_the_store_not_crates_io(self):
+        self.put(self.data)
+        with mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 1)
+
+    def test_miss_falls_back_to_crates_io_and_counts_it(self):
+        with mock.patch.object(fetch_crates, "retry", lambda what, call: self.data):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual(fetch_crates.SOURCES["crates_io"], 1)
+        self.assertEqual(fetch_crates.SOURCES["cas_read"], 0)
+
+    def test_wrong_bytes_in_the_store_are_a_miss(self):
+        self.put(crate_bytes("dep", "1.0.0", "evil\n"))
+        with mock.patch.object(fetch_crates, "retry", lambda what, call: self.data):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((fetch_crates.SOURCES["cas_read"], fetch_crates.SOURCES["crates_io"]), (0, 1))
+        self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
+
+    def test_local_directory_counts_only_when_its_crate_verifies(self):
+        self.put(self.data)
+        fetch_crates.fetch_crate(self.cache, self.package)
+        fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual((fetch_crates.SOURCES["cas_read"], fetch_crates.SOURCES["local_verified"]), (1, 1))
+        fetch_crates.kept_crate(self.cache, self.package).write_bytes(b"damaged")
+        fetch_crates.fetch_crate(self.cache, self.package)  # fails the check: read again from the store
+        self.assertEqual((fetch_crates.SOURCES["cas_read"], fetch_crates.SOURCES["local_verified"]), (2, 1))
+
+    def test_legacy_directory_without_a_store_is_not_counted(self):
+        fetch_crates.crate_dir(self.cache, self.package).mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"CMUX_SOURCE_CACHE_URL": ""}):
+            fetch_crates.fetch_crate(self.cache, self.package)
+        self.assertEqual(fetch_crates.SOURCES["local_unverified"], 1)
+        self.assertEqual(fetch_crates.SOURCES["local_verified"], 0)
 
 
 if __name__ == "__main__":
