@@ -31,6 +31,8 @@ final class ScriptedVoiceCallLink: VoiceCallLink {
     }
 
     func open(session: Data) async throws {
+        // In-action states report (`call.connect=hang|fail|keyRejected|quota`): the connect never ends, or fails.
+        try await MockFaults.connect("call.connect", isClosed: { [weak self] in self?.closed ?? true })
         try await pause(.milliseconds(1400)) // the HTTPS offer/answer and DTLS, as a real call takes
         emit(["type": "session.created"])
         Task { [weak self] in await self?.userTurn() }

@@ -69,7 +69,16 @@ public struct KeychainOpenAIKeyStore: OpenAIKeyStoring {
 @Observable
 public final class OpenAIKeyModel {
     /// The signed-in account's model; the shell sets the account.
-    public static let shared = OpenAIKeyModel()
+    public static let shared: OpenAIKeyModel = {
+        #if DEBUG
+        // In-action states report (`openai.key=none`): no key from an earlier run's Keychain.
+        if MockFaults.mode("openai.key") == "none" {
+            let memory = MemoryOpenAIKeyStore()
+            return OpenAIKeyModel(makeStore: { _ in memory })
+        }
+        #endif
+        return OpenAIKeyModel()
+    }()
 
     public private(set) var hasKey = false
     /// "sk-…AB12": enough to tell keys apart, never the key.

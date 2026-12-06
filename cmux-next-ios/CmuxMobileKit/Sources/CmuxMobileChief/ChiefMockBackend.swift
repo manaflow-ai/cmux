@@ -25,19 +25,34 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet,
                         linkDrill: quiet ? nil : LinkDrill(arguments: ProcessInfo.processInfo.arguments))
         self.sleep = sleep
+        if ChiefMockControl.faulted || MockFaults.mode("chief.reply") != nil {
+            let log = failureLog
+            let engine = engine
+            Task { await engine.useFailureLog(log) }
+        }
         if !showsLiveDemo, !quiet {
             questionFeed.update([ChiefMockScript.question], seq: ChiefMockScript.questionSeq)
         }
         // Opt-in synthetic live state for before/after simulator captures.
         if showsLiveDemo {
+            // `CMUX_MOBILE_FAULTS=chief.live=running` (in-action states report): a step still running in its details.
+            let details: [ChiefLive.Detail] = MockFaults.mode("chief.live") == "running" ? [
+                .init(id: "demo-thought", kind: .thought, text: "The sample project's tests live under Tests/; run them first."),
+                .init(id: "demo-tool", kind: .tool, title: "Bash", text: "swift test --package-path sample", isRunning: true),
+            ] : []
             liveFeed.update(ChiefLive(key: "conv_chief_local\u{0}\(identity.chiefID)\u{0}demo-run", step: "demo-reply",
                 text: String(repeating: "Checking the sample project and writing up the results.\n", count: 800)
                     + "The checks passed. The reply keeps its newest words in view.",
-                activity: "Checking the sample project"))
+                activity: "Checking the sample project", details: details))
         }
     }
 
     let sleep: Sleep
+    /// Failed turns by message id (`chief.reply` faults), read as ``ChiefDaemonBackend/failureLog`` is.
+    public let failureLog = ChiefFailureLog()
+    /// The Mac's Chief control (`chief.engine.get`, `.set`, `chief.stop`) over a mock link, only with a
+    /// `chief.engine` fault (in-action states report): nil keeps the mock Chief without one, as before.
+    public private(set) lazy var control: ChiefControl? = ChiefMockControl.make()
     /// The seeded transcript's last message asks to allow a command.
     public let questionFeed = ChiefQuestionFeed()
 
@@ -53,6 +68,8 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         if beforeSeq == nil, ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-slow-history") {
             await sleep(.seconds(5))
         }
+        // `CMUX_MOBILE_FAULTS=chief.history=hang|slow=N`: the newest page never comes, or comes late.
+        if beforeSeq == nil { await MockFaults.wait("chief.history") }
         return await engine.history(beforeSeq: beforeSeq, limit: limit)
     }
 
@@ -143,6 +160,23 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
 
         /// No transcript and no replies (``ChiefMockBackend/init(identity:now:sleep:quiet:)``).
         let quiet: Bool
+        /// The backend's failed turns (``ChiefMockBackend/failureLog``).
+        var failureLog: ChiefFailureLog?
+
+        func useFailureLog(_ log: ChiefFailureLog) { failureLog = log }
+
+        /// The failed turn `chief.reply` asks for, as the brain's note words it.
+        static func faultFailure() -> ChiefTurnFailure? {
+            let note: String
+            switch MockFaults.mode("chief.reply") {
+            case "unreachable"?: note = "(turn failed on claude: API Error: 503 service unavailable)"
+            case "busy"?: note = "(turn failed on claude: API Error: 429 rate limit reached)"
+            case "signin"?: note = "(turn failed on claude: API Error: 401 unauthorized, please run /login)"
+            case "other"?: note = "(turn failed on claude: the harness exited)"
+            default: return nil
+            }
+            return ChiefTurnFailure(text: note)
+        }
 
         /// Armed until the first send (``LinkDrill``).
         private var linkDrill: LinkDrill?
@@ -169,6 +203,8 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
 
         func connect(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) {
             self.continuation = continuation
+            // `CMUX_MOBILE_FAULTS=chief.connect=hang`: the Mac's Chief never says hello (no `meID`).
+            if MockFaults.mode("chief.connect") == "hang" { return }
             continuation.yield(.connected(info: identity.info(id: conversationID), meID: identity.meID, lagged: false))
             continuation.yield(.readState(ConversationReadState(lastReadSeq: headSeq, unreadCount: 0, headSeq: headSeq)))
         }
@@ -274,6 +310,19 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
                 ? ChiefMockScript.photoReply(count: message.attachments.count)
                 : ChiefMockScript.reply(to: message.text, index: replyIndex)
             replyIndex += 1
+            // `CMUX_MOBILE_FAULTS=chief.reply=unreachable|busy|signin|other`: the turn fails as the brain
+            // reports one (its trailing note), recorded as ``ChiefDaemonBackend`` records it.
+            if let failure = Self.faultFailure() {
+                await sleep(.milliseconds(900))
+                let seq = headSeq + 1
+                let answer = ConversationMessage(id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)",
+                                                 senderID: identity.chiefID, sentAt: Date(), text: failure.displayText)
+                failureLog?.record(failure, messageID: answer.id)
+                store(answer)
+                emit(answer)
+                continuation?.yield(.typing(participantID: identity.chiefID, isTyping: false))
+                return
+            }
             // Typing time grows with the reply, as a person's would. `CMUX_MOBILE_CHIEF_TYPING_SECONDS`
             // holds it longer for a recording of the typing bubble (recording pace, not synchronization).
             let typing = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHIEF_TYPING_SECONDS"].flatMap(Double.init)

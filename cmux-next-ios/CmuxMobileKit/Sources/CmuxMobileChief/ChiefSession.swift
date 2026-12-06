@@ -143,6 +143,10 @@ public final class ChiefSession {
         chiefTarget = Self.target(of: backend, macID: nil, previous: nil)
         store = ConversationStore(backend: backend)
         control = (backend as? ChiefDaemonBackend)?.control
+        #if DEBUG
+        // The mock Chief's control over a mock link (in-action states report, `chief.engine` faults).
+        if control == nil { control = (backend as? ChiefMockBackend)?.control }
+        #endif
         // `self.`: the `transcriptKey` parameter is only the fixed key; the property falls back
         // to the Chief target (a Chief made on its backend, such as the mock at launch).
         store.useTranscriptCache(transcripts, key: self.transcriptKey)
@@ -176,7 +180,8 @@ public final class ChiefSession {
         if let fixedTranscriptKey { return fixedTranscriptKey }
         if let chiefTarget { return chiefTarget }
         #if DEBUG
-        if backend is ChiefMockBackend { return "mock" }
+        // A `chief.history` fault (in-action states report) keeps nothing: the first open's own load shows.
+        if backend is ChiefMockBackend { return MockFaults.mode("chief.history") == nil ? "mock" : nil }
         #endif
         return nil
     }
@@ -238,6 +243,9 @@ public final class ChiefSession {
         store = ConversationStore(backend: backend)
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
+        #if DEBUG
+        if control == nil { control = (backend as? ChiefMockBackend)?.control }
+        #endif
         // The kept report stays on screen until this connection reads one.
         engineReport = macID.flatMap { preferences.engineReport(macID: $0) }
         engineReportIsCurrent = false
@@ -297,6 +305,15 @@ public final class ChiefSession {
 
     /// The account this session's store was last bound to (nil: never bound).
     @ObservationIgnored private var boundAccount: String??
+
+    /// The failed turns `backend` records: the Mac's Chief, or (DEBUG) the mock's `chief.reply` faults.
+    private static func failureLog(of backend: any ConversationBackend) -> ChiefFailureLog? {
+        if let daemon = backend as? ChiefDaemonBackend { return daemon.failureLog }
+        #if DEBUG
+        if let mock = backend as? ChiefMockBackend, MockFaults.mode("chief.reply") != nil { return mock.failureLog }
+        #endif
+        return nil
+    }
 
     /// The Chief `backend` talks to (``chiefTarget``). An offline backend
     /// keeps the Chief that was open: what is written meanwhile is for it.
@@ -696,7 +713,7 @@ public final class ChiefSession {
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in
             message.senderID == identity.chiefID
-                ? (backend as? ChiefDaemonBackend)?.failureLog.failure(messageID: message.id) : nil
+                ? Self.failureLog(of: backend)?.failure(messageID: message.id) : nil
         }
         if failure != lastTurnFailure || (failure == nil ? nil : newest?.id) != lastTurnFailureID {
             lastTurnFailure = failure

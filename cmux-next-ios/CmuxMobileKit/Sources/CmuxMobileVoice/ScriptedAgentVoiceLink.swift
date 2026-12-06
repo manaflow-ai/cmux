@@ -31,6 +31,8 @@ final class ScriptedAgentVoiceLink: VoiceCallLink {
     }
 
     func open(session: Data) async throws {
+        // In-action states report (`voice.connect=hang|fail|keyRejected|quota`): the connect never ends, or fails.
+        try await MockFaults.connect("voice.connect", isClosed: { [weak self] in self?.closed ?? true })
         try await pause(.milliseconds(900)) // the offer/answer, as a real connect takes
         emit(["type": "session.created"])
         Task { [weak self] in await self?.userSpeaks() }

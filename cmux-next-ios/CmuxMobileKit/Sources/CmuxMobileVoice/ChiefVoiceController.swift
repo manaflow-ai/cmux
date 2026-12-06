@@ -69,9 +69,11 @@ public final class ChiefVoiceController {
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
         #if DEBUG
         let recorder = AudioSessionRecorder(session: .sharedInstance())
+        // The in-action states report's faults (`voicenote.*`); each passes through when unset.
         return ChiefVoiceController(
-            sources: sources, recorder: recorder, transcriber: OnDeviceSpeechTranscriber(locale: .current),
-            microphone: MicrophonePermission(), notesRoot: directory,
+            sources: sources, recorder: MockFaultRecorder(inner: recorder),
+            transcriber: MockFaultTranscriber(inner: OnDeviceSpeechTranscriber(locale: .current)),
+            microphone: MockFaultMicrophone(inner: MicrophonePermission()), notesRoot: directory,
             noTranscript: { seconds in VoiceText.noTranscript(seconds: Int(seconds.rounded())) },
             interruptions: recorder.interruptions()
         )
@@ -159,6 +161,14 @@ public final class ChiefVoiceController {
                 guard let self, let sources, self.accountID == accountID, sources.activeUserID == accountID else {
                     throw AccountChanged()
                 }
+                #if DEBUG
+                // In-action states report (`voicenote.deliver=hang|fail`): Chief never takes it, or is offline.
+                switch MockFaults.mode("voicenote.deliver") {
+                case "hang"?: try await MockFaults.hang()
+                case "fail"?: throw ChiefNotConnected()
+                default: break
+                }
+                #endif
                 // Chief offline: the note stays in its own outbox (VoiceNoteOutbox) for the next try.
                 guard sources.primary.send(ConversationComposeMessage(text: text)) else { throw ChiefNotConnected() }
             },

@@ -640,6 +640,10 @@ public final class MacHomeFeed {
     /// showing it then asks again (``sessionEpoch``).
     public func session(for route: MacConversationRoute) async throws -> ChiefSession {
         if let session = sessions[route.conversationID] { return session }
+        #if DEBUG
+        // In-action states report (`home.open=hang`): the mock Mac's conversation never opens.
+        if link == nil, MockFaults.mode("home.open") != nil { await MockFaults.wait("home.open") }
+        #endif
         guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
         let mine = generation
         let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
@@ -853,6 +857,18 @@ public final class MacHomeFeed {
     /// ``reload(cap:)`` with the cap timed on `clock` (tests pass one that moves only when told to).
     public func reload<C: Clock<Duration>>(cap: Duration, on clock: C) async {
         refresh(relist: false, read: .all)
+        #if DEBUG
+        // In-action states report (`home.reload=hang|slow=N`): the mock Mac's read takes that long
+        // (none answers: there is no link), up to the cap a real read has.
+        if client == nil, !opening, MockFaults.mode("home.reload") != nil {
+            if let seconds = MockFaults.slowSeconds("home.reload") {
+                try? await Task.sleep(for: .seconds(seconds))
+            } else {
+                try? await clock.sleep(for: cap)
+            }
+            return
+        }
+        #endif
         guard client != nil || opening else { return }
         readWaiterCount += 1
         let id = readWaiterCount

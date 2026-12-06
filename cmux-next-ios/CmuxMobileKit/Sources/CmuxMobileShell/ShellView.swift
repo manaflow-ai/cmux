@@ -230,6 +230,8 @@ struct ShellView: View {
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
+            // The in-action states report's Home and Chief faults (`CMUX_MOBILE_FAULTS`), before any demo.
+            MockChiefFaults.runIfConfigured(shell: shell)
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)

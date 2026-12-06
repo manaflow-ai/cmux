@@ -135,6 +135,10 @@ public struct OpenAIKeyVerifier: Sendable {
         var request = URLRequest(url: base.appendingPathComponent("models").appendingPathComponent(model))
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 15
+        #if DEBUG
+        // In-action states report (`openai.keyCheck=hang|STATUS`): OpenAI's answer, without the network.
+        let http: any VoiceCallHTTP = MockFaults.mode("openai.keyCheck") != nil ? MockKeyCheckHTTP() : self.http
+        #endif
         do {
             let (_, response) = try await http.perform(request)
             switch response.statusCode {

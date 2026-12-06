@@ -28,6 +28,15 @@ public final class MockMacLink: MacLink, @unchecked Sendable {
         return MockChannel(id: id, service: service, responder: responder)
     }
 
+    /// A channel at once (no await), for a DEBUG mock that needs one in a synchronous init.
+    public func channelNow(service: String) -> any LinkChannel {
+        let id = lock.withLock { () -> UInt32 in
+            defer { nextChannel += 2 }
+            return nextChannel
+        }
+        return MockChannel(id: id, service: service, responder: responder)
+    }
+
     public func ping() async throws -> UInt32 { 12 }
 
     public var connectedPath: LinkPathKind? { .direct }

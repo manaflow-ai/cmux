@@ -1,4 +1,5 @@
 import AppIntents
+import CmuxMobileChief
 import CmuxMobileModel
 
 /// New Agent Chat from Shortcuts, Siri, Spotlight or the Action Button: the phone's form of
@@ -44,6 +45,13 @@ extension NewAgentChatIntent {
             var intent = MessageChiefIntent()
             intent.message = message
             _ = try? await intent.perform()
+        case "voice-note":
+            // The Action Button's Record Voice Note (in-action states report). It waits for the
+            // account's Chiefs, as a press after launch does.
+            for _ in 0..<40 where ChiefSources.shared.activeUserID == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            _ = try? await RecordChiefVoiceNoteIntent().perform()
         default:
             return
         }

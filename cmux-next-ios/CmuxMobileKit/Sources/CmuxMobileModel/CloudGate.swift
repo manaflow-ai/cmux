@@ -21,5 +21,16 @@ public enum CloudGate {
     /// The one value: false until Cloud is rebuilt for the iPhone. A task-local so the dormant Cloud
     /// code's own tests can still run it (`CloudGate.$enabled.withValue(true) { … }`); nothing in the
     /// app sets it.
-    @TaskLocal public static var enabled = false
+    @TaskLocal public static var enabled = launchDefault
+
+    /// False, except in a DEBUG run of the in-action states report that asks for the dormant Cloud
+    /// screens (`CMUX_MOBILE_FAULTS=cloud.gate=on`): it flips only this value.
+    static var launchDefault: Bool {
+        #if DEBUG
+        let raw = ProcessInfo.processInfo.environment["CMUX_MOBILE_FAULTS"] ?? ""
+        return raw.split(separator: ",").contains("cloud.gate=on")
+        #else
+        return false
+        #endif
+    }
 }

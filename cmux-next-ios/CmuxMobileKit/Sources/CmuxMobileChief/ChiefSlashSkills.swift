@@ -111,7 +111,21 @@ extension ChiefSession {
     /// What `/` lists in this Chief's composer now: the mock's own skills,
     /// else the Mac Chief's engine report (the kept one while a read runs).
     public var slashSkillList: ChiefSlashSkillList {
+        #if DEBUG
+        // In-action states report: `chief.slash=empty` lists no skills; `chief.slash=mac` reads the
+        // mock Chief's list as the Mac Chief's, through its control (`chief.engine` faults).
+        switch MockFaults.mode("chief.slash") {
+        case "empty"? where backend is ChiefMockBackend: return .loaded([])
+        case "mac"? where backend is ChiefMockBackend: return macSlashSkillList
+        default: break
+        }
+        #endif
         if let source = backend as? any ChiefSlashSkillSource { return .loaded(source.slashSkills) }
+        return macSlashSkillList
+    }
+
+    /// The Mac Chief's `/` list from its engine report.
+    private var macSlashSkillList: ChiefSlashSkillList {
         if let skills = engineReport?.offered.skills { return .loaded(skills) }
         guard control != nil else { return .none }
         // A current report without the list: the Mac's Chief is older.

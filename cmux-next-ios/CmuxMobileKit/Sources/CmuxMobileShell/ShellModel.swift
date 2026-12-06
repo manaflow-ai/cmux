@@ -629,6 +629,8 @@ final class ShellModel {
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
             #if DEBUG
+            // The in-action states report's Feed routes (`CMUX_MOBILE_FAULTS`; none without it).
+            if mockMode { MockFeedFaults.installRouting() }
             // `-cmux-mobile-mock-mac-terminals answers|silent` (mock mode): terminals attach to an
             // in-process Mac through the live attach path, so a UI test sees New Tab's takeover
             // attach and Retry start an attach (MockMacTerminals, cmux#74169).
