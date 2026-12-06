@@ -1371,9 +1371,8 @@ pub struct SessionResourceConfig {
     pub disk_mb: Option<u64>,
     /// `cpuClass`: the CPU class a macOS session's harness runs at once its
     /// start is over (it starts at normal), `dynamic`, `background` or `normal` (`cpu_class.rs`). Env `ACPMUX_SESSION_CPU_CLASS`
-    /// overrides it, a profile's env overrides both. Unset: `dynamic`, a terminal shell's
-    /// priority and disk tier that yields only during measured contention (`normal` for a Claude
-    /// Code launcher and Codex's `app-server`, `cpu_class::default_for`). `normal` never yields.
+    /// overrides it, a profile's env overrides both. Unset: `dynamic` (`normal` for a Claude
+    /// Code launcher and Codex's `app-server`, `cpu_class::default_for`); `normal` never yields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_class: Option<crate::cpu_class::CpuClass>,
 }
