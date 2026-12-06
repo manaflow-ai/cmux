@@ -882,8 +882,8 @@ pub fn own_machine(session: &str, before: Option<&str>, machines: &[Machine]) ->
     }
 }
 
-pub mod failure;
 pub mod bridge;
+pub mod failure;
 pub mod verdict;
 
 #[cfg(test)]
