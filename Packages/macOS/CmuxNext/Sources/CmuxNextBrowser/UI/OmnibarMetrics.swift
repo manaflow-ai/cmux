@@ -37,7 +37,7 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     public var starIconSize: CGFloat
     /// The star's button and hover plate: Helium's, a square the bar's height less its edge inset on each side (24 pt on
     /// Compact's 28 pt bar; Lucas 2026-11-18: "match it 1:1"), or a density's `omnibarStarPlateSize` (Default's 28 pt,
-    /// Compact's padding around its 16 pt star).
+    /// Compact's padding around its 16 pt star) less what the bar is shorter than the density's own `omnibarHeight`.
     public var starPlateSize: CGFloat
     /// The star's ink height over its drawing side: 27 rows at 2x on a 23.5 pt side.
     public static let starInkRatio: CGFloat = 13.5 / 23.5
@@ -92,8 +92,12 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
         // A density's `omnibarTrailingIconSize` (Helium's `kLocationBarTrailingIconSize` 18, Chrome's 20).
         trailingIconSize = min(tokens.tokens["omnibarTrailingIconSize"].map { CGFloat($0) } ?? tokens.resolve(compact: 18, comfortable: 20), barHeight - 6)
         extensionsIconSize = min(tokens.tokens["omnibarExtensionsGlyphSize"].map { CGFloat($0) } ?? toolbarIconSize, buttonSize)
-        starPlateSize = min(barHeight, tokens.tokens["omnibarStarPlateSize"].map { CGFloat($0) }
-            ?? max(0, barHeight - 2 * (tokens.tokens["omnibarEdgeInset"].map { CGFloat($0) } ?? 2)))
+        // A density's plate is for the density's own bar (Default's 28 pt on `omnibarHeight` 34: 3 pt from the bar's top
+        // and bottom). A shorter bar (a tab tall: Default's 30 pt) keeps that gap: 24 pt. At 28 pt the plate filled
+        // the bar, and the pointer's plate and the star's had no room side by side (Lucas 2026-12-05).
+        let shorter = max(0, (tokens.tokens["omnibarHeight"].map { CGFloat($0) } ?? barHeight) - barHeight)
+        starPlateSize = min(barHeight, max(0, tokens.tokens["omnibarStarPlateSize"].map { CGFloat($0) - shorter }
+            ?? barHeight - 2 * (tokens.tokens["omnibarEdgeInset"].map { CGFloat($0) } ?? 2)))
         starIconSize = min(tokens.tokens["omnibarStarGlyphSize"].map { CGFloat($0) } ?? toolbarIconSize,
                            starPlateSize / Self.starInkRatio)
     }
