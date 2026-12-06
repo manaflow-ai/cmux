@@ -249,6 +249,9 @@ impl Mux {
         self.reconcile_terminal_ports();
         let ephemeral = self.read_registry_state(crate::state::store::ephemeral_workspaces)?;
         for workspace_id in ephemeral {
+            // Noted first: one the close keeps (failing closed) stays hidden from a remote
+            // device's streams, which read nothing while nothing was noted (incognito_stream.rs).
+            crate::state::store::note_ephemeral(&workspace_id);
             self.close_ephemeral_workspace(&workspace_id, TerminalCloseGuard::None)?;
         }
         Ok(())
