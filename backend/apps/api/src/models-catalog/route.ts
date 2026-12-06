@@ -75,7 +75,7 @@ const routerModelInfo = (doc: Json) => {
   }
 }
 
-/** Marks every killed model `disabled` (the picker hides it; the models.dev overlay never re-adds it). */
+/** Marks every killed model `disabled` (the picker hides it; the models.dev overlay of acpmux builds before 2026-12-06 never re-adds it). */
 export const applyKills = (doc: Json, kills: ReadonlyArray<Kill>) => {
   for (const h of doc.harnesses as Array<Json>) {
     for (const m of h.models as Array<Json>) {
