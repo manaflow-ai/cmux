@@ -574,7 +574,6 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       const thread = document.querySelector<HTMLElement>(".acpmux-thread");
       const w = window as unknown as { __translates: number };
       w.__translates = 0;
-      (window as unknown as { __followTrace: unknown[] }).__followTrace = [];
       if (thread)
         new MutationObserver(() => {
           if (thread.style.translate) w.__translates += 1;
@@ -619,17 +618,6 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         translates: await page.evaluate(() => (window as unknown as { __translates: number }).__translates),
       };
       await writeFile(path.join(PROBE_OUT, `${name}-${scenario}-frames.json`), JSON.stringify(frames));
-      await writeFile(
-        path.join(PROBE_OUT, `${name}-${scenario}-trace.json`),
-        JSON.stringify(
-          await page.evaluate(() => {
-            const w = window as unknown as { __followTrace: unknown[] };
-            const out = w.__followTrace;
-            w.__followTrace = [];
-            return out;
-          }),
-        ),
-      );
     }
     console.log(`PROBE ${name} ${JSON.stringify(results)}`);
     await writeFile(path.join(PROBE_OUT, `${name}-summary.json`), JSON.stringify(results, null, 2));
