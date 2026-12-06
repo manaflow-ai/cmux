@@ -165,6 +165,12 @@ fn updates() -> Vec<Update> {
             value: json!(1.5),
             shown: |extra: &Value| extra["zoom"] == 1.5,
         },
+        Update {
+            name: "color",
+            field: "color",
+            value: json!("purple"),
+            shown: |extra: &Value| extra["color"] == "purple",
+        },
     ]
 }
 

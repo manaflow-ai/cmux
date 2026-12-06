@@ -6,6 +6,7 @@ extension Intent {
         case .moveTab: "move-tab"
         case .renameTab: "rename-tab"
         case .setTabPinned: "set-tab-pinned"
+        case .setTabColor: "set-tab-color"
         case .renamePane: "rename-pane"
         case .renameScreen: "rename-screen"
         case .setScreenColor: "set-screen-color"

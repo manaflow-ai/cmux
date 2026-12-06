@@ -14,6 +14,8 @@ public enum Intent: Sendable, Hashable {
     case renameTab(surface: SurfaceID, name: String?)
     /// `set-tab-pinned`.
     case setTabPinned(surface: SurfaceID, pinned: Bool)
+    /// `tab.update` with `color` (tab-color-v1, a palette token); nil clears it.
+    case setTabColor(surface: SurfaceID, color: String?)
     /// `rename-pane`; nil or empty clears the name (shown as nil).
     case renamePane(pane: PaneID, name: String?)
     /// `rename-screen`; nil or empty clears the name (shown as nil).
