@@ -4878,6 +4878,75 @@ def head_status(repo: str, sha: str, name: str, github) -> dict | None:
     return next((found for found in statuses if found.get("context") == name), None)
 
 
+FAST_GATES_PEERS = 2  # other fast-gates runs that must fail the same gate with the same lines
+FAST_GATES_PEER_RUNS = 12  # the workflow's newest completed runs listed
+FAST_GATES_LOG_TIME = re.compile(r"^\s*\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+FAST_GATES_PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.(?:yml|yaml|py|rs|swift|ts|tsx|js|sh|json|toml|md|txt))\b")
+FAST_GATES_GATE_FAILED = re.compile(r"^(?P<gate>.+?): failed \(exit \d+\)")
+FAST_GATES_NOISE = re.compile(r"^(real|user|sys)\s+[\d.]+$")
+
+
+def fast_gates_red_lines(log: str) -> dict[str, list[str]]:
+    """{failed gate: its FAIL or path-naming lines} read from a `fast gates` job's log. A gate is one `##[group]`
+    section the log closes with `NAME: failed (exit N)`; its lines lose the runner's time stamp and the timing rows."""
+    lines = [FAST_GATES_LOG_TIME.sub("", line).rstrip() for line in log.splitlines()]
+    failed = {m["gate"] for line in lines if (m := FAST_GATES_GATE_FAILED.match(line))}
+    reds: dict[str, list[str]] = {}
+    gate: str | None = None
+    for line in lines:
+        if line.startswith("##[group]"):
+            gate = line.removeprefix("##[group]").strip()
+        elif line.startswith("##[endgroup]"):
+            gate = None
+        elif gate in failed and line and not FAST_GATES_NOISE.match(line) and (
+                line.startswith("FAIL") or FAST_GATES_PATH.search(line)):
+            reds.setdefault(gate, []).append(line)
+    return {name: reds.get(name, []) for name in failed}
+
+
+def fast_gates_run_reds(repo: str, run: int, github) -> dict[str, list[str]] | None:
+    """The failed gates of RUN's `fast gates` job and their red lines; None when no such failed job or log is read."""
+    jobs = [job for page in github.json(f"repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100",
+                                        paginate=True) for job in page.get("jobs") or []]
+    job = next((found for found in jobs if str(found.get("name")).rsplit(" / ", 1)[-1] == "fast gates"
+                and found.get("conclusion") == "failure"), None)
+    return None if job is None else fast_gates_red_lines(github.log(repo, job))
+
+
+def fast_gates_shared_red(repo: str, base: str, sha: str, run: int, github) -> str | None:
+    """The audit line when the failed fast-gates RUN's red is the base's, not the PR's: every red line of every failed
+    gate names a repo file this PR does not change (identity by file, not by job name: 2026-12-02, cmux#72324 changed
+    Rust files only and was refused as "the pull request's own" for `cmux-next-ios-kit.yml:699`, a bare bash 3.2
+    array expansion #72566 left on the base), and FAST_GATES_PEERS other fast-gates runs failed the same gate with the
+    same lines. None (so the refusal stands) when any of that is unread or unmatched."""
+    try:
+        own = changed_in_full(repo, base, sha, github)
+        reds = fast_gates_run_reds(repo, run, github)
+        if own is None or not reds or any(not lines for lines in reds.values()):
+            return None
+        changed = own[0]
+        paths = {path for lines in reds.values() for line in lines for path in FAST_GATES_PATH.findall(line)}
+        if not paths or any(path in changed for path in paths):
+            return None
+        info = github.json(f"repos/{repo}/actions/runs/{run}")
+        listed = github.json(f"repos/{repo}/actions/workflows/{info['workflow_id']}/runs?status=completed"
+                             f"&per_page={FAST_GATES_PEER_RUNS}")
+        peers = []
+        for other in (listed.get("workflow_runs") if isinstance(listed, dict) else None) or []:
+            if len(peers) >= FAST_GATES_PEERS:
+                break
+            if other.get("id") == run or other.get("conclusion") != "failure":
+                continue
+            if fast_gates_run_reds(repo, other["id"], github) == reds:
+                peers.append(str(other["id"]))
+        if len(peers) < FAST_GATES_PEERS:
+            return None
+    except (Refused, KeyError, TypeError, ValueError):
+        return None
+    return (f"run {run}'s red names only files this PR does not change ({', '.join(sorted(paths))[:300]}) and "
+            f"failed the same way in fast-gates runs {', '.join(peers)}: the base's red, not the PR's own")
+
+
 def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
                suites: SuiteChecks | None = None, evidence: "Evidence | None" = None) -> dict | str | None:
     """The completed Actions job behind commit status NAME on SHA, or None when SHA has no status NAME. A red
@@ -4902,6 +4971,8 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         description = status.get("description") or ""
         tested = re.search(r"\bbase ([0-9a-f]{40})\b", description)
         run = re.search(r"/actions/runs/(\d+)", status.get("target_url") or "")
+        if base and run and (line := fast_gates_shared_red(repo, base, sha, int(run[1]), github)) is not None:
+            return f"excused '{name}': {line}"
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
