@@ -104,7 +104,7 @@ struct MobileTerminalSizingSettingTests {
         let mobile = try #require(SettingsPageLayout().categories().first { $0.spec.id == "mobile" })
         let rows = mobile.groups.flatMap(\.rows).filter { $0.hasPrefix("mobile.") }
         #expect(rows == ["mobile.allowIPhoneConnections", "mobile.siteDataHandoff", "mobile.phoneFolderAccess",
-                         "mobile.autoApprovePhones", "mobile.terminalSizing"])
+                         "mobile.autoApprovePhones", "mobile.startFromPhone", "mobile.terminalSizing"])
         // Only the person (here or on the phone, through the daemon) changes it.
         #expect(SettingsSchema.agentRefusedKeys["mobile.siteDataHandoff"] == .userOnly)
         #expect(SettingsSchema.agentRefusedKeys["mobile.terminalSizing"] == .userOnly)

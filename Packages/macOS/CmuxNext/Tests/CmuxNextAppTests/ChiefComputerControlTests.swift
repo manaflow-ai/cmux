@@ -112,7 +112,7 @@ struct ChiefComputerControlTests {
             let takeOver = await Self.run(services, ["machine": .string(machine), "action": .string("take_over")], origin: origin)
             #expect(takeOver.refusal?.hasPrefix("computer.user_origin_required") == true, "\(origin)")
         }
-        #expect(services.cloud.computerControl.state(.machine(machine)) == .chief)
+        #expect(services.cloud.computerControl.state(.machine(machine))?.holder == .chief)
     }
 
     @Test func aRunWithoutAMachineOrWithAnUnknownActionIsRefused() async {
