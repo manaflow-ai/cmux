@@ -36,6 +36,59 @@ pub fn time() -> u64 {
     installed().1
 }
 
+/// This build's source stamps: its commit (`CMUX_TUI_BUILD_COMMIT`, else
+/// `CMUX_MUX_BUILD_COMMIT`) and its Ghostty commit (`CMUX_TUI_GHOSTTY_COMMIT`);
+/// an empty stamp counts as none. They change on every commit, so the binary
+/// reads them and calls [`install_stamps`] beside [`install`]: read here, each
+/// new stamp recompiled this whole library (hq handbook
+/// per-commit-stamp-rebuilds-the-library.md).
+#[derive(Clone, Copy, Default)]
+struct Stamps {
+    commit: Option<&'static str>,
+    ghostty_commit: Option<&'static str>,
+}
+
+static STAMPS: OnceLock<Stamps> = OnceLock::new();
+
+/// Sets this build's commit and Ghostty commit. A second call keeps the first.
+pub fn install_stamps(commit: Option<&'static str>, ghostty_commit: Option<&'static str>) {
+    let _ = STAMPS.set(Stamps {
+        commit: commit.filter(|commit| !commit.is_empty()),
+        ghostty_commit: ghostty_commit.filter(|commit| !commit.is_empty()),
+    });
+}
+
+fn stamps() -> Stamps {
+    *STAMPS.get_or_init(compiled_in_stamps)
+}
+
+/// The commit this build was stamped with; `None` for an unstamped build.
+pub fn commit() -> Option<&'static str> {
+    stamps().commit
+}
+
+/// The Ghostty commit this build was stamped with; `None` when unstamped.
+pub fn ghostty_commit() -> Option<&'static str> {
+    stamps().ghostty_commit
+}
+
+#[cfg(any(test, feature = "hotpatch", feature = "windows-thin-exe"))]
+fn compiled_in_stamps() -> Stamps {
+    Stamps {
+        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
+        // CMUX_MUX_BUILD_COMMIT (no stamp).
+        commit: option_env!("CMUX_TUI_BUILD_COMMIT")
+            .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
+            .filter(|commit| !commit.is_empty()),
+        ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT").filter(|commit| !commit.is_empty()),
+    }
+}
+
+#[cfg(not(any(test, feature = "hotpatch", feature = "windows-thin-exe")))]
+fn compiled_in_stamps() -> Stamps {
+    Stamps::default()
+}
+
 #[cfg(any(test, feature = "hotpatch", feature = "windows-thin-exe"))]
 fn compiled_in() -> (&'static str, u64) {
     (cmux_build_identity::BUILD_IDENTITY, cmux_build_identity::BUILD_TIME)
