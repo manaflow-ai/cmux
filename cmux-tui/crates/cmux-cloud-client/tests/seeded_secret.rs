@@ -9,7 +9,7 @@ const HOST: &str = "cloud-api.cmux.dev";
 
 #[tokio::test]
 async fn the_bearer_rides_only_in_authorization() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_build_space::init_process(Ok(None));
     capture::install().unwrap();
     let base = format!("https://{HOST}");

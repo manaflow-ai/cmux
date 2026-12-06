@@ -67,6 +67,9 @@ use controller::marker_skip;
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
 
+#[path = "host_self_update_signed.rs"]
+pub(crate) mod signed;
+
 #[path = "host_self_update_ring.rs"]
 pub(crate) mod ring_tick;
 
@@ -223,7 +226,7 @@ const CONTROLLER_FETCH: WebFetch = WebFetch {
 
 impl WebFetch {
     async fn body(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = crate::happy_dial::http_client()
             .https_only(self.https_only)
             .redirect(reqwest::redirect::Policy::none())
@@ -419,22 +422,19 @@ pub(super) async fn prepare(
     if paths.cloud_vm.exists() && !own_unit(&paths.unit) {
         bail!("this host is a cmux Cloud VM: `cmux link machine update --to-bundled` updates it");
     }
-    let url = channel_url(channel)?;
+    channel_url(channel)?;
     let Some(lease) = Lease::take(&paths.home)? else {
         return Ok(Prepared::Locked);
     };
-    // The R2 channel is read every run (cmux-rd follows it), but an R2 that
-    // cannot be read fails only the R2 path: the controller's marker still
-    // updates acpmux, so the update never depends on a service we do not run.
-    let feed = match fetch.get(&url, CHANNEL_MAX_BYTES).await {
-        Err(e) => Err(format!("reading the {channel} channel ({url}): {e}")),
-        Ok(body) => {
-            Channel::parse(&body).map_err(|e| format!("the {channel} channel ({url}): {e:#}"))
+    let keys = cmux_signed_envelope::linux_release::trusted_keys();
+    let feed_result =
+        signed::fetch_channel(&paths.home, fetch, channel, &keys, &[], signed::now_secs()).await;
+    let (feed, tui_source) = match feed_result {
+        Ok((feed, from_signed)) => {
+            let src = Ok(TuiSource::of(&feed, paths.target, from_signed));
+            (Ok(feed), src)
         }
-    };
-    let tui_source = match &feed {
-        Ok(feed) => Ok(TuiSource::of(feed, paths.target)),
-        Err(why) => Err(why.clone()),
+        Err(why) => (Err(why.clone()), Err(why)),
     };
     // cmux-rd first: a restart of acpmux below never waits on it, and its
     // outcome never fails acpmux's update.

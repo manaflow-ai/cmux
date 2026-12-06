@@ -62,7 +62,7 @@ impl fmt::Debug for TlsTrust {
 }
 
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// The bundled web PKI (Mozilla's roots, compiled in).

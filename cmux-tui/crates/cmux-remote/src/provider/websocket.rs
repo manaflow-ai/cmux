@@ -560,6 +560,10 @@ impl LinkGroup for WebSocketLinkGroup {
 /// acpmux, 2026-11-28: a quarter to 40% of its on-CPU samples). None while no root is found: the
 /// connect fails as before, and the next one looks again.
 pub(crate) fn native_tls() -> Option<tokio_tungstenite::Connector> {
+    // Install the aws-lc-rs provider before any `None` fallback reaches tokio-tungstenite's
+    // implicit `rustls::ClientConfig::builder()`, which panics when both `ring` and `aws-lc-rs`
+    // are compiled in without a process default.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     static CONFIG: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
     if let Some(config) = CONFIG.get() {
         return Some(tokio_tungstenite::Connector::Rustls(Arc::clone(config)));
@@ -571,7 +575,7 @@ pub(crate) fn native_tls() -> Option<tokio_tungstenite::Connector> {
         return None;
     }
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .ok()?

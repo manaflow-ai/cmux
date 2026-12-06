@@ -566,7 +566,7 @@ fn env_nonempty(name: &str) -> Option<String> {
 }
 
 pub(super) fn run(global: &GlobalArgs, args: &Args) -> i32 {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {

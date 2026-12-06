@@ -92,6 +92,7 @@ fn save_private(file: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    cmux_screen_host::signal::install_tls_provider();
     let options = options();
     let pairing = load_pairing(&options)?;
     log(format!("cmux screen host (Rust): {} ({:?} backend)", pairing.name, options.backend));

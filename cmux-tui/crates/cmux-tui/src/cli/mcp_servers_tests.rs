@@ -247,7 +247,7 @@ fn a_loopback_server_is_marked_and_asked_again_with_its_port() {
 /// tests/egress_seeded.json names this test for `cmux_tui::cli::mcp_servers`.
 #[tokio::test]
 async fn seeded_secrets_ride_only_where_the_platform_needs_them() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDmcpBearer-0d47";
     let team = "SEEDmcpTeam-a2f9";

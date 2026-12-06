@@ -83,7 +83,7 @@ pub struct HttpRegistryFetch;
 
 impl RegistryFetch for HttpRegistryFetch {
     fn get(&self, url: &str) -> Result<Vec<u8>, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

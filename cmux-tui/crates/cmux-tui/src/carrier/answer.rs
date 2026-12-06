@@ -560,7 +560,7 @@ impl HttpSource {
         credential: Credential,
         team: Option<String>,
     ) -> Result<Self, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let space = cmux_build_space::headers().map_err(|e| e.to_string())?;
         // A black-holed SYN costs 1 s per address, then a new socket (`connect_retry`); the last
         // try connects with no connect timeout. Both clients carry the space, and go through the

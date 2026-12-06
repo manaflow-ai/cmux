@@ -68,6 +68,8 @@ pub fn connect() {
 }
 
 fn receive(uri: &str) -> io::Result<()> {
+    // A wss:// devserver builds its TLS config from the process default provider.
+    cmux_egress::install_tls_provider();
     let (mut socket, _) = tungstenite::connect(uri).map_err(io::Error::other)?;
     eprintln!("cmux-tui: hotpatch: connected to the devserver");
     loop {

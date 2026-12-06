@@ -756,6 +756,10 @@ jobs:
           test -d "$out/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
           echo "published https://files.cmux.com/cmux-next-web/$KEY/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        if: ${{ !inputs.pr && !inputs.ref }}
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and upload the pointer
         if: ${{ !inputs.pr && !inputs.ref }}
         env:
@@ -764,6 +768,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           KEY: ${{ needs.build.outputs.key }}
           CHANNEL: ${{ github.ref_name == 'nightly-next' && 'nightly' || 'every-merge' }}
           CAS_RESULT: ${{ needs.cas.result }}

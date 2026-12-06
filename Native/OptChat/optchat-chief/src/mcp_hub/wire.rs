@@ -256,11 +256,11 @@ pub struct HttpWire {
 
 impl HttpWire {
     pub fn new(url: &str, headers: Headers, on_message: OnMessage) -> Self {
-        let agent = ureq::AgentBuilder::new()
+        let agent = optchat_host::tls::agent_builder()
             .redirects(0)
             .timeout_connect(Duration::from_secs(15))
             .build();
-        let stream_agent = ureq::AgentBuilder::new()
+        let stream_agent = optchat_host::tls::agent_builder()
             .redirects(0)
             .timeout_connect(Duration::from_secs(15))
             .build();

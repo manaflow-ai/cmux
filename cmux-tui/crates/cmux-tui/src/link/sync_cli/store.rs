@@ -499,7 +499,7 @@ struct Client {
 
 impl Client {
     fn new(config: &Config) -> anyhow::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
         let http = cmux_egress::client_builder("cmux_tui::link::sync_cli::store")

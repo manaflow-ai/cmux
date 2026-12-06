@@ -89,8 +89,11 @@ def make(args):
             fail(f"--refuse {key!r} is no update key (64 hex digits, the pointer's `key`)")
         if key not in refuse:
             refuse.append(key)
+    now = int(time.time())
     payload = {"schema": SCHEMA, "purpose": PURPOSE, "channel": args.channel, "serial": serial + 1,
-               "published_at": int(time.time()), "pieces": pieces, "refuse": sorted(refuse)}
+               "published_at": now, "pieces": pieces, "refuse": sorted(refuse)}
+    if args.expires_days > 0:
+        payload["expires_at"] = now + args.expires_days * 86400
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     if len(data.encode()) > MAX_PAYLOAD_BYTES:
         fail("the switch file is too large for the app to take; drop old refuse entries")
@@ -112,6 +115,8 @@ def main(argv):
     p.add_argument("--refuse", action="append", default=[], metavar="KEY")
     p.add_argument("--allow", action="append", default=[], metavar="KEY")
     p.add_argument("--all-live", action="store_true")
+    p.add_argument("--expires-days", type=int, default=30,
+                   help="days until expires_at on the switch file (default 30; 0 omits expires_at)")
     sub.add_parser("pieces")
     args = parser.parse_args(argv)
     if args.command == "pieces":

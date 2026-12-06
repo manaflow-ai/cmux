@@ -33,7 +33,7 @@ pub(super) enum Fetched {
 
 /// Fetches `names` (paths under [`NOTES_URL`]) at once and checks each against its signature.
 pub(super) fn fetch_all(names: &[String]) -> Vec<Result<Fetched, String>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => return names.iter().map(|_| Err(error.to_string())).collect(),

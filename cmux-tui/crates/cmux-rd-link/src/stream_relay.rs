@@ -78,9 +78,24 @@ pub(super) fn frame(packet: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// Builds `rustls::ClientConfig` with the workspace's `aws-lc-rs` provider (`X25519MLKEM768`
+/// first) trusting `roots`.
+fn client_config_with_roots(
+    roots: rustls::RootCertStore,
+) -> Result<Arc<rustls::ClientConfig>, String> {
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| e.to_string())?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
 /// The TLS client settings, read once per process: the OS trust store, not a compiled-in
 /// root list (a bundled list kept trusting the leaked emSign roots, manaflow-ai/cmux#25452),
-/// and the workspace's ring provider.
+/// and the workspace's aws-lc-rs provider (`X25519MLKEM768` first).
 fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
     static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
     CONFIG
@@ -91,14 +106,7 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
             if added == 0 {
                 return Err("no platform root certificates".to_owned());
             }
-            let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-            Ok(Arc::new(config))
+            client_config_with_roots(roots)
         })
         .clone()
 }
@@ -115,6 +123,8 @@ pub(super) struct StreamRelay {
     tcp: TcpStream,
     /// TLS: the name the server's certificate must carry; the connection once TCP is up.
     tls_name: Option<rustls::pki_types::ServerName<'static>>,
+    /// Test-only TLS config override (custom roots for loopback tests).
+    custom_tls: Option<Arc<rustls::ClientConfig>>,
     tls: Option<Box<rustls::ClientConnection>>,
     phase: Phase,
     /// Framed bytes not yet taken by the socket (TCP) or by rustls (TLS).
@@ -127,6 +137,15 @@ impl StreamRelay {
     pub(super) fn connect(
         server: SocketAddr,
         tls_name: Option<&str>,
+        now_us: u64,
+    ) -> io::Result<Self> {
+        Self::connect_with(server, tls_name, None, now_us)
+    }
+
+    fn connect_with(
+        server: SocketAddr,
+        tls_name: Option<&str>,
+        custom_tls: Option<Arc<rustls::ClientConfig>>,
         now_us: u64,
     ) -> io::Result<Self> {
         let tls_name = tls_name
@@ -151,6 +170,7 @@ impl StreamRelay {
         Ok(Self {
             tcp: socket.into(),
             tls_name,
+            custom_tls,
             tls: None,
             phase: Phase::Connecting { deadline_us: now_us.saturating_add(CONNECT_US) },
             out: Vec::new(),
@@ -194,7 +214,11 @@ impl StreamRelay {
                 Ok(true) => {
                     self.phase = Phase::Open { deadline_us };
                     if let Some(name) = self.tls_name.clone() {
-                        let mut tls = rustls::ClientConnection::new(tls_config()?, name)
+                        let config = match self.custom_tls.clone() {
+                            Some(config) => config,
+                            None => tls_config()?,
+                        };
+                        let mut tls = rustls::ClientConnection::new(config, name)
                             .map_err(|e| format!("tls: {e}"))?;
                         tls.set_buffer_limit(Some(MAX_BACKLOG));
                         self.tls = Some(Box::new(tls));
