@@ -18,7 +18,7 @@ import type { MachineSize } from "../index.ts";
 // shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
 // sizes are the live plans' (8 / 32 / 64 at once).
 
-export const PRICING_VERSION = "2026-12-05.7";
+export const PRICING_VERSION = "2026-12-05.8";
 
 /** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
@@ -40,7 +40,7 @@ export type PricingProfileNumbers = {
   zdr_service_tier: "standard" | "flex";
 };
 export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
-  strict: { machine_minutes: { next_plus: 30_000, next_pro: 90_000, next_max: 360_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
+  strict: { machine_minutes: { next_plus: 30_000, next_pro: 90_000, next_max: 400_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 3, zdr_service_tier: "flex" },
   generous: { machine_minutes: { next_plus: 45_000, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 3, zdr_service_tier: "standard" },
 };
 export const DEFAULT_PRICING_PROFILE: PricingProfile = "strict";
@@ -106,7 +106,7 @@ export type PlanPricing = {
  * | ----------- | ----------------------- | ------------------- | ----------- |
  * | Plus  $20   | 30,000                  | $8                  | $24         |
  * | Pro   $50   | 90,000                  | $20                 | $60         |
- * | Max   $200  | 360,000                 | $80                 | $240        |
+ * | Max   $200  | 400,000                 | $80                 | $240        |
  */
 const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_usd: number, upgrade_to: PricedPlanId | null, machines: Omit<PlanPricing["machines"], "minutes_included">, auto_top_up: PlanPricing["inference"]["auto_top_up"]): PlanPricing => ({
   id,

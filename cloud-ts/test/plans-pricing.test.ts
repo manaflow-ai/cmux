@@ -99,7 +99,7 @@ test("the table: every plan has a positive, finite number for every quota, and e
   expect(table(PLAN_PRICING)).toEqual([
     [8, 30_000, 8, 24],
     [32, 90_000, 20, 60],
-    [64, 360_000, 80, 240],
+    [64, 400_000, 80, 240],
   ]);
   expect(planPricingFor("strict")).toEqual(PLAN_PRICING);
   expect(PRICING_PROFILES.strict.zdr_service_tier).toBe("flex");
