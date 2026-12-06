@@ -213,7 +213,9 @@ impl HubCarrier {
             let now = state.borrow_and_update().clone();
             eprintln!(
                 "HG5T {} carrier pid={} state={:?} handover={}",
-                cmux_relay::hg5_ms(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis()),
                 std::process::id(),
                 now,
                 self.handover.on()
