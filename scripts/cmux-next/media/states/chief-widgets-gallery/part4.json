@@ -1,0 +1,48 @@
+{
+ "title": "Chief Widgets Gallery: 34 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 4)",
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 3,
+   "shot": false
+  },
+  {
+   "title": "34. Workspace done, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 34,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r34-workspace-v1-light"
+   }
+  },
+  {
+   "title": "34. Workspace done, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 34,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r34-workspace-v1-dark"
+   }
+  }
+ ]
+}
