@@ -290,11 +290,20 @@ impl Hub {
         params["_meta"] = json!({"steer": true, "promptId": prompt_id});
         // Until the agent answers it, Send now can stop the agent's step for it
         // (`queue_edit.rs`); a queued prompt sent now stops it right away.
+        // The person's own words: a stop of the agent's step for them is the person's
+        // (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an agent's or acpmux's
+        // message).
+        let persons_words =
+            super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
+                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let step_now = {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let author = crate::author::of_provenance(opts.provenance.as_ref());
             now.waiting.insert(prompt_id.clone(), author.map(str::to_owned));
+            if persons_words {
+                now.persons.insert(prompt_id.clone());
+            }
             // The turn it starts if its agent reads it after this one ended (`carried_turn.rs`).
             // A family message's continuation speaks for its sender (`turns.rs`).
             let from = opts
@@ -326,8 +335,7 @@ impl Hub {
             // The person's own words stop the step: no line after them may say no one asked
             // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
             // agent's or acpmux's message sent now).
-            if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
-                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
+            if persons_words
                 && let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
             {
                 meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
@@ -492,6 +500,7 @@ impl Hub {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             now.waiting.remove(&prompt_id);
+            now.persons.remove(&prompt_id);
             now.sent.remove(&prompt_id);
             // No steer waits on an older carried turn any more (`carried_turn.rs`).
             if now.waiting.is_empty() {

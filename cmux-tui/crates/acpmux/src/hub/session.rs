@@ -17,6 +17,10 @@ pub(super) struct SteerNow {
     pub(super) waiting: std::collections::HashMap<String, Option<String>>,
     /// Queued prompts sent now: their steer stops the agent's current step.
     pub(super) step: std::collections::HashSet<String>,
+    /// The steers of `waiting` that are the person's own words: a Send now on one of them is
+    /// their stop, and nothing may say no one asked for it (`queue_edit.rs` `step_now`,
+    /// `claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`).
+    pub(super) persons: std::collections::HashSet<String>,
     /// What each steer of `waiting` is, by prompt id: the turn it starts when its agent reads
     /// it after the turn it was steered into ended (`carried_turn.rs`).
     pub(super) sent: std::collections::HashMap<String, super::carried_turn::SteerSent>,
