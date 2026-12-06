@@ -100,6 +100,7 @@ import Testing
         case .dictionary:
             let entries = children.map { entry -> String in
                 let pair = Array(Mirror(reflecting: entry.value).children)
+                guard pair.count == 2 else { return inner(entry.value) }
                 return "\(inner(pair[0].value)): \(inner(pair[1].value))"
             }
             return "[" + entries.sorted().joined(separator: ", ") + "]"
@@ -128,6 +129,9 @@ import Testing
         let mirror = Mirror(reflecting: value)
         switch mirror.displayStyle {
         case .set?, .dictionary?:
+            // Only the standard Set and Dictionary are hash-ordered; an ordered type with the same display style
+            // (`KeyValuePairs`, an ordered dictionary) keeps its order and its own text.
+            guard value is any HashOrderedCollection else { return false }
             return mirror.children.count > 1 || mirror.children.contains { holdsUnorderedEntries($0.value) }
         case .collection?, .optional?, .tuple?:
             return mirror.children.contains { holdsUnorderedEntries($0.value) }
@@ -166,6 +170,14 @@ import Testing
             renders.insert(Self.describe(map))
         }
         #expect(renders == ["[\"alpha\": 1, \"bravo\": 4, \"charlie\": 3, \"delta\": 0, \"echo\": 2]"], "\(renders.sorted())")
+    }
+
+    /// An ordered collection with a dictionary's display style keeps its order: reordering it changes what people
+    /// see, so the baseline must show it.
+    @Test func orderedPairsKeepTheirOrder() {
+        let pairs: KeyValuePairs<String, Int> = ["delta": 0, "alpha": 1]
+        #expect(Self.describe(pairs) == String(describing: pairs))
+        #expect(Self.describe([pairs]) == String(describing: [pairs]))
     }
 
     static func render() -> String {
@@ -214,3 +226,9 @@ import Testing
             """)
     }
 }
+
+/// The standard library's hash-ordered collections: their description lists entries in a per-instance order
+/// (``DefaultRenderBaselineTests/canonical(_:nested:)`` sorts them). Nothing else conforms.
+private protocol HashOrderedCollection {}
+extension Set: HashOrderedCollection {}
+extension Dictionary: HashOrderedCollection {}
