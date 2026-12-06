@@ -232,6 +232,8 @@ final class PerfHub {
         var samples: [PerfSample]
         var events: [PerfEvent]
         var causes: [PerfCause]
+        /// With `causes=N` only: the same holds by what began the work.
+        var roots: [PerfCause] = []
     }
 
     private func answer(_ request: PerfServer.Request) async -> PerfServer.Reply {
@@ -243,8 +245,10 @@ final class PerfHub {
             let since = request.query["since"].flatMap(Int.init) ?? max(0, monitor.seq - 600)
             let page = monitor.since(sample: since, event: request.query["events"].flatMap(Int.init) ?? 0)
             // `causes=N`: that many causes (a bench script adds up a whole run's); else the dashboard's table.
-            let causes = request.query["causes"].flatMap(Int.init).map { monitor.topCauses(min($0, PerfMonitor.causeLimit + 1)) }
-            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events, causes: causes ?? monitor.topCauses))
+            let asked = request.query["causes"].flatMap(Int.init).map { min($0, PerfMonitor.causeLimit + 1) }
+            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events,
+                                     causes: asked.map { monitor.topCauses($0) } ?? monitor.topCauses,
+                                     roots: asked.map { monitor.topRoots($0) } ?? []))
         case ("GET", "/api/state"):
             return Self.encoded(state())
         case ("POST", "/api/bench/start"):

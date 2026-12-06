@@ -69,6 +69,7 @@ final class PerfMonitor: NSObject {
     func resetWatch() {
         watch?.reset()
         causes = [:]
+        roots = [:]
     }
 
     /// What held the main thread since the monitor started or the last `resetWatch()` (a bench
@@ -88,7 +89,19 @@ final class PerfMonitor: NSObject {
         }
     }
 
+    /// The same holds by what began the work (`PerfStallSampler.root`), the most time first.
+    func topRoots(_ limit: Int) -> [PerfCause] {
+        roots.values.sorted { ($0.totalMs, $0.cause) > ($1.totalMs, $1.cause) }.prefix(max(0, limit)).map { root in
+            var root = root
+            root.totalMs = Self.round1(root.totalMs)
+            root.cpuMs = Self.round1(root.cpuMs)
+            root.maxMs = Self.round1(root.maxMs)
+            return root
+        }
+    }
+
     private var causes: [String: PerfCause] = [:]
+    private var roots: [String: PerfCause] = [:]
     /// Causes kept apart; past these, a new one adds to "other causes".
     static let causeLimit = 200
     static let causesShown = 15
@@ -108,6 +121,15 @@ final class PerfMonitor: NSObject {
                 entry.stack = part.stack
             }
             causes[key] = entry
+        }
+        for part in hold.roots {
+            let key = roots[part.cause] != nil || roots.count < Self.causeLimit ? part.cause : "other roots"
+            var entry = roots[key] ?? PerfCause(cause: key)
+            entry.count += 1
+            entry.totalMs += part.ms
+            entry.cpuMs += hold.ms > 0 ? hold.cpuMs * part.ms / hold.ms : 0
+            entry.maxMs = max(entry.maxMs, part.ms)
+            roots[key] = entry
         }
         // The stack of the cause that took most of it.
         if hold.ms >= Self.stackEventBar, let most = hold.parts.first { event("stack", value: hold.ms, detail: most.stack) }

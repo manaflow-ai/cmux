@@ -66,8 +66,9 @@ final class PerfStallSampler: Sendable {
     /// library exports is another function's (most of UIKit's are not exported at all).
     static let nameReach: UInt = 4096
 
-    private static let depth: Int32 = 128
-    nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 128)
+    /// Deep enough for a SwiftUI update inside a layout pass to reach the function that began it (`root`).
+    private static let depth: Int32 = 256
+    nonisolated(unsafe) private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 256)
     nonisolated(unsafe) private static var captured: Int32 = 0
     nonisolated(unsafe) private static var mainThread: pthread_t?
     nonisolated(unsafe) private static var mainPort: thread_act_t = 0
@@ -81,11 +82,13 @@ final class PerfStallSampler: Sendable {
     }
 
     /// One hold of the main thread: how long, how much of it the thread itself ran (the rest it
-    /// waited: for another process, the disk, a lock, or a core), and its causes.
+    /// waited: for another process, the disk, a lock, or a core), its causes, and the same time
+    /// shared by what began the work (`root`; a part's `stack` is empty there).
     struct Hold: Sendable, Equatable {
         var ms: Double
         var cpuMs: Double
         var parts: [Part]
+        var roots: [Part] = []
     }
 
     private struct State {
@@ -162,6 +165,7 @@ final class PerfStallSampler: Sendable {
             if ms >= Self.bar * 1000, ms < Self.ceiling, !stacks.isEmpty {
                 let cpuMs = max(0, PerfReader.threadSeconds(Self.mainPort) - cpuBefore) * 1000
                 if known.count > 50_000 { known = [:] }
+                var began: [(line: String, cause: String)] = []
                 let described = stacks.map { stack -> (line: String, cause: String) in
                     let frames = stack.map { address -> Frame in
                         if let frame = known[address] { return frame }
@@ -169,9 +173,10 @@ final class PerfStallSampler: Sendable {
                         known[address] = frame
                         return frame
                     }
+                    began.append(("", Self.root(frames)))
                     return (Self.line(frames), Self.cause(frames))
                 }
-                let hold = Hold(ms: ms, cpuMs: min(cpuMs, ms), parts: Self.parts(described, ms: ms))
+                let hold = Hold(ms: ms, cpuMs: min(cpuMs, ms), parts: Self.parts(described, ms: ms), roots: Self.parts(began, ms: ms))
                 let report = state.withLock { $0.generation == generation ? $0.report : nil }
                 if let report { Task { @MainActor in report(hold) } }
             }
@@ -262,6 +267,16 @@ final class PerfStallSampler: Sendable {
         guard let leaf = frames.first else { return "no stack" }
         let named = frames.first { !$0.own && !runtimes.contains($0.image) && $0.past <= nameReach && $0.symbol != "?" && !$0.symbol.hasPrefix("<") }
         return named.map { "system: \(short($0.symbol)) (\($0.image))" } ?? "system: \(leaf.image)"
+    }
+
+    /// What began the work on a stack: the app's outermost function on it (a display-link tick, a
+    /// view's body, the list's apply), where `cause` is its innermost. The causes say which
+    /// function ran; this says for whom: a text measured inside a layout pass reads the same in
+    /// both the scroll's cells and an apply's, and only its root tells them apart.
+    static func root(_ all: [Frame]) -> String {
+        let frames = held(all)
+        if let own = frames.last(where: { $0.own && asks(short($0.symbol)) }) { return short(own.symbol) }
+        return "system"
     }
 
     /// Libraries every stack ends in, whatever asked for the work.
