@@ -498,9 +498,12 @@ try:
         seen["blank_tab"] = (opened.get("created") or [None])[0] if isinstance(opened.get("created"), list) else opened
         # The open leaves the test page selected: select the blank tab by its tab strip button, as a click does.
         ax("click", "", f"cmux.tabs.tab.{seen['blank_tab']}", name="select_blank")
-        seen["blank_shown"] = bool(wait(lambda: js("location.href") == "about:blank", 10))
+        # No page script on this tab (`js`): any page operation marks a tab agent-driven, and an agent-driven tab
+        # never loads an extension's page (AgentURLPolicy), typed or not.
+        seen["blank_shown"] = bool(wait(lambda: ax("has", "about:blank") or ax("has", "New Tab"), 10))
         if opts.record:
-            seen["clip"] = rpc("debug.window_record", {"dir": os.path.join(opts.out, "rec-signin"), "seconds": 20})
+            clip = lambda: rpc("debug.window_record", {"dir": os.path.join(opts.out, "rec-signin"), "seconds": 25})  # noqa: E731
+            wait(lambda: "running" not in str((clip() or {}).get("error", "")), 8, 0.25)
         login = f"chrome-extension://{extension}/popup/index.html#/login"
         typing = lambda: any(k in str(focus().get("first_responder")) for k in ("Text", "Field", "Omni"))  # noqa: E731
         seen["location"] = (rpc("debug.key", {"key": "l", "modifiers": ["command"]}) or {}).get("trace")
@@ -515,8 +518,6 @@ try:
             seen["responder_ax"] = focus().get("first_responder")
         dump("0-typed")
         seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
-        seen["after_go"] = wait_stable(lambda: js("location.href"), "the blank tab", timeout=6, interval=0.25, reads=6,
-                                       raise_on_timeout=False)
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
