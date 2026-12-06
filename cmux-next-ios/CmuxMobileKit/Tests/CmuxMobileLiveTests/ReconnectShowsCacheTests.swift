@@ -123,11 +123,14 @@ import UIKit
             if blank, blankSince == nil { blankSince = now }
             if !blank, let since = blankSince { numbers.blankMs += (now - since) * 1000; blankSince = nil }
         }
-        func waitUntil(_ seconds: Double = 5, _ condition: () -> Bool) async throws {
-            let deadline = CACurrentMediaTime() + seconds
-            while !condition(), CACurrentMediaTime() < deadline {
+        // Samples the page while it waits. The bound counts only time the test process was awake
+        // (``AwakeDeadline``) and only ends a wait that would hang: 5 s of wall clock ran out before
+        // the reattach when other suites held the main actor (T38: still "Can't reach" at the end).
+        func waitUntil(_ seconds: Double = 60, _ condition: () -> Bool) async throws {
+            var deadline = AwakeDeadline(.milliseconds(Int(seconds * 1000)))
+            while !condition(), deadline.hasTimeLeft() {
                 sample()
-                try await Task.sleep(for: .milliseconds(5)) // test: samples the page until a deadline
+                try await Task.sleep(for: .milliseconds(5)) // test: samples the page while it waits
             }
             sample()
         }
