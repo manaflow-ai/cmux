@@ -52,7 +52,7 @@
 PROMPT_COMMAND="${PROMPT_COMMAND##*__cmux_bash_bootstrap_marker__}"
 _CMUX_BOOTSTRAP_WELCOME_FILE="${CMUX_SHOW_WELCOME_FILE:-}"; unset CMUX_SHOW_WELCOME_FILE
 while [[ "$PROMPT_COMMAND" == [[:space:]\;]* ]]; do PROMPT_COMMAND="${PROMPT_COMMAND#?}"; done
-_cmux_ghostty_hook_queued=$'(^|[;&|({\n])[[:space:]]*__ghostty_hook([[:space:];&|)}]|$)'
+_cmux_ghostty_hook_queued=$'(^|[;&|({\n])[[:space:]]*__ghostty_hook([[:space:];&|)}<>]|$)'
 for _cmux_prompt_entry in "${PROMPT_COMMAND[@]}"; do [[ "$_cmux_prompt_entry" =~ $_cmux_ghostty_hook_queued ]] && _CMUX_BASH_GHOSTTY_HOOK_PRIMED=1; done
 if [[ "${CMUX_LOAD_GHOSTTY_BASH_INTEGRATION:-0}" == "1" && -n "${GHOSTTY_RESOURCES_DIR:-}" ]]; then
     _cmux_ghostty_bash="$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
