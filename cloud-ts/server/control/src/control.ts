@@ -434,20 +434,10 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
-    const before = this.links.get(m.id);
     await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
-    // The link from before the pause is the machine's only if something still answers on it: a wake that starts
-    // the agent again (a provider that installs it anew) leaves the old socket open here for a moment, and a
-    // prompt sent on it reached nobody, with the chat left waiting for an answer that never came.
-    const held = this.links.get(m.id);
-    if (held && held === before && !(await this.pinged(m.id, held)) && this.links.get(m.id) === held) {
-      this.links.delete(m.id);
-      this.unlinkedSince.set(m.id, Date.now());
-      held.close?.();
-    }
     if (!this.links.has(m.id)) await Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]);
     if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
   }
@@ -1096,7 +1086,19 @@ export class Control {
       this.endWithMachine(t);
       throw machineDeleted();
     }
-    if (m.state === "paused") await this.resumeMachine(m.id);
+    if (m.state === "paused") {
+      const before = this.links.get(m.id);
+      await this.resumeMachine(m.id);
+      // The link from before the pause is the machine's only if something still answers on it: a wake that starts
+      // the agent again (a provider that installs it anew) leaves the old socket open here for a moment, and a
+      // prompt sent on it reached nobody, with the chat left waiting for an answer that never came.
+      const held = this.links.get(m.id);
+      if (held && held === before && !(await this.pinged(m.id, held)) && this.links.get(m.id) === held) {
+        this.links.delete(m.id);
+        this.unlinkedSince.set(m.id, Date.now());
+        held.close?.();
+      }
+    }
     // A machine that never dials in (it did not come back from pause) is an answer too, not a request that never ends.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, rej) => {

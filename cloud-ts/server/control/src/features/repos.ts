@@ -178,7 +178,9 @@ export function publicGitText(text: string): string {
  */
 export function cloneFailureText(repo: { url: string; owner: string; name: string }, raw: string, o: { credential: boolean; timeoutMs?: number }): string {
   const text = publicGitText(raw);
-  const host = /^(?:\w+:\/\/)?(?:[^@/\s]+@)?([A-Za-z0-9.-]+)/.exec(repo.url.replace(/^(\w+:\/\/)[^/@]+@/, "$1"))?.[1] ?? "github.com";
+  // A deployment that clones through a cache of its own names a loopback address: the repository is GitHub's.
+  const named = /^(?:\w+:\/\/)?(?:[^@/\s]+@)?(\[[^\]]+\]|[A-Za-z0-9.-]+)/.exec(repo.url.replace(/^(\w+:\/\/)[^/@]+@/, "$1"))?.[1];
+  const host = !named || /^(127\.0\.0\.1|localhost|\[::1\])$/.test(named) ? "github.com" : named;
   const where = `${host}/${repo.owner ? `${repo.owner}/` : ""}${repo.name}`;
   const login = o.credential
     ? "the GitHub account connected to cmux Cloud cannot read it. Check the name, or give that account access to the repository"

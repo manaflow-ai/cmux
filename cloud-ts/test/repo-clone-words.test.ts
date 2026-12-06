@@ -53,6 +53,7 @@ test("a clone that needs a login, one the network stopped and one that ran out o
   expect(cloneFailureText(acme, "repo/ensure timed out: the machine did not connect", { credential: true })).toBe(
     "github.com/acme/nope was not cloned: the Cloud machine stopped answering before the clone began. Send again to retry.",
   );
+  expect(cloneFailureText({ url: "http://127.0.0.1:47380/github.com/acme/nope.git", owner: "acme", name: "nope" }, "clone failed: remote: Repository not found.", { credential: true })).toStartWith("github.com/acme/nope was not found");
   // Anything else keeps git's words, with the repository named.
   expect(cloneFailureText(acme, "checkout nope-branch failed: error: pathspec 'nope-branch' did not match", { credential: true })).toBe(
     "github.com/acme/nope: checkout nope-branch failed: error: pathspec 'nope-branch' did not match",
