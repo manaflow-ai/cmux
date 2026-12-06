@@ -205,6 +205,11 @@ export interface UpstreamClientService {
   readonly instanceFingerprint: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:read"> }) => Effect.Effect<string>;
   /** Reads saved-disk metadata without running guest code, including when retired. */
   readonly statFile: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:files"> }, path: string) => Effect.Effect<FileStatRecord, UpstreamError>;
+  /**
+   * Sets this owned VM's provider idle timeout (PATCH, then a read that confirms it). Never starts, wakes or pauses the
+   * VM: a running VM keeps running until it has been quiet that long.
+   */
+  readonly setIdleTimeout: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }, seconds: number) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Irreversibly fences this owned VM; success requires a confirmed zero budget and no running compute. */
   readonly retireVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Ensure resource floors on exactly this owned VM; never deletes it on failure. */

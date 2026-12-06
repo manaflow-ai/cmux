@@ -188,3 +188,137 @@ fn a_newer_daemons_event_kind_is_skipped() {
     let fx = w.event(Event::Closed { reason: "bye".into() });
     assert!(matches!(fx[0], Effect::CloseClient));
 }
+
+fn noting() -> Wire {
+    Wire::new(Config {
+        session: Some("s1".into()),
+        host: Some("h".into()),
+        links_alias: Some("registry:1".into()),
+        notes_chat: true,
+        ..Config::default()
+    })
+}
+
+#[test]
+fn fork_through_a_turn_notes_the_child_then_answers() {
+    let mut w = noting();
+    let step = w.frame(
+        r#"{"id":4,"method":"acp.session.fork","params":{"sessionId":"s1","throughSeq":7}}"#,
+    );
+    let (task, verb, args) = call(&step.effects);
+    assert_eq!((verb, args), ("fork", json!({"through_seq": 7})));
+    let fx = w.done(task, Ok(r#"{"sessionId":"f1"}"#.into()));
+    assert_eq!(
+        fx[0],
+        Effect::NoteSide {
+            side: "f1".into(),
+            parent: "s1".into(),
+            hosts: vec![Some("h".into()), Some("registry:1".into())]
+        }
+    );
+    assert_eq!(frames(&fx)[0]["result"], json!({"sessionId": "f1"}));
+    let step =
+        w.frame(r#"{"id":5,"method":"acp.session.fork","params":{"sessionId":"s1","live":true}}"#);
+    let (task, _, args) = call(&step.effects);
+    assert_eq!(args, json!({"through_seq": null}));
+    assert_eq!(code(&frames(&w.done(task, Ok("{}".into())))[0]), "agent_session.refused");
+}
+
+#[test]
+fn fork_refuses_other_shapes_and_read_only() {
+    let mut w = noting();
+    for params in [
+        r#"{"sessionId":"s1","throughSeq":7,"model":"m"}"#,
+        r#"{"sessionId":"s1","throughSeq":7,"prompt":"hi"}"#,
+        r#"{"sessionId":"s1","throughSeq":7,"live":true}"#,
+        r#"{"sessionId":"s2","throughSeq":7}"#,
+    ] {
+        let frame = format!(r#"{{"id":1,"method":"acp.session.fork","params":{params}}}"#);
+        assert_eq!(code(&frames(&w.frame(&frame).effects)[0]), "remote.unsupported", "{params}");
+    }
+    let mut r = attached(true);
+    let fx =
+        r.frame(r#"{"id":1,"method":"acp.session.fork","params":{"sessionId":"s1","live":true}}"#);
+    assert_eq!(code(&frames(&fx.effects)[0]), "agent_session.read_only");
+}
+
+#[test]
+fn initialize_lists_fork_where_served() {
+    let mut w = Wire::new(Config { serves_fork: true, ..Config::default() });
+    let f = &frames(&w.frame(r#"{"id":1,"method":"initialize"}"#).effects)[0];
+    assert_eq!(f["result"]["_meta"]["acpmux"]["operations"], json!(["acp.session.fork"]));
+    let mut a = attached(false);
+    let step = a.frame(r#"{"id":1,"method":"initialize"}"#);
+    let Effect::Probe { task, fork: true, .. } = step.effects[0] else { panic!() };
+    let f = &frames(&a.done(task, Ok(r#"{"fork":false}"#.into())))[0];
+    assert!(f["result"]["_meta"]["acpmux"].get("operations").is_none());
+}
+
+#[test]
+fn attach_and_change_note_the_chat_and_close_detaches_once() {
+    let mut w = noting();
+    let step = w.frame(r#"{"id":2,"method":"_acpmux/attach","params":{"sessionId":"s1"}}"#);
+    let (task, _, _) = call(&step.effects);
+    let long = "x".repeat(5000);
+    let summary = json!({"session": {"sessionId": "r1", "title": long, "icon": "bytes",
+        "indicator": "working", "unread": true, "formerNames": (0..10).map(|i| i.to_string()).collect::<Vec<_>>()}});
+    let fx = w.done(task, Ok(summary.to_string()));
+    let Effect::NoteChat { note: 1, summary, hosts, alias } = &fx[0] else { panic!("{fx:?}") };
+    assert_eq!(hosts, &vec!["h".to_owned(), "registry:1".to_owned()]);
+    assert_eq!(alias.as_deref(), Some("s1"));
+    assert_eq!(summary["title"].as_str().unwrap().len(), 4096);
+    assert!(summary.get("icon").is_none());
+    assert_eq!(summary["indicator"], "working");
+    assert_eq!(summary["formerNames"], json!(["2", "3", "4", "5", "6", "7", "8", "9"]));
+    // A change of this chat is noted under the id it was checked against.
+    let change = json!({"sessionId": "r1", "session": {"sessionId": "other", "title": "t"}});
+    let fx = w.event(Event::Changed { data: change.to_string() });
+    let Effect::NoteChat { note: 2, summary, .. } = &fx[0] else { panic!("{fx:?}") };
+    assert_eq!(summary["sessionId"], "r1");
+    let fx = w.cancel();
+    let Effect::DetachChats { notes } = &fx[0] else { panic!("{fx:?}") };
+    assert_eq!(notes.len(), 4);
+    assert!(w.cancel().is_empty());
+}
+
+#[test]
+fn read_only_or_quiet_wire_notes_nothing() {
+    let mut w = Wire::new(Config {
+        session: Some("s1".into()),
+        host: Some("h".into()),
+        ..Config::default()
+    });
+    let change = json!({"sessionId": "s1", "session": {"title": "t"}});
+    let fx = w.event(Event::Changed { data: change.to_string() });
+    assert!(!fx.iter().any(|e| matches!(e, Effect::NoteChat { .. })));
+    assert!(w.cancel().iter().all(|e| !matches!(e, Effect::DetachChats { .. })));
+}
+
+#[test]
+fn host_calls_go_to_the_policy_unless_read_only() {
+    let mut w = attached(false);
+    let data = json!({"callId": 9, "operation": "tab.open", "params": {"url": "x"}}).to_string();
+    let fx = w.event(Event::HostCall { data: data.clone() });
+    assert_eq!(
+        fx,
+        vec![Effect::HostCall {
+            call_id: 9,
+            operation: "tab.open".into(),
+            params: json!({"url": "x"})
+        }]
+    );
+    let mut r = attached(true);
+    let fx = r.event(Event::HostCall { data });
+    assert!(matches!(fx[0], Effect::HostReply { call_id: 9, code: "agent_session.read_only", .. }));
+    assert!(w.event(Event::HostCall { data: r#"{"operation":"x"}"#.into() }).is_empty());
+}
+
+#[test]
+fn a_claude_finish_tells_the_app() {
+    let mut w = attached(false);
+    let step = w.frame(r#"{"id":3,"method":"_acpmux/agent_login/finish","params":{"sessionId":"s1","loginId":"l","code":"c"}}"#);
+    let (task, verb, _) = call(&step.effects);
+    assert_eq!(verb, "login");
+    let fx = w.done(task, Ok(r#"{"agent":"claude","signedIn":true}"#.into()));
+    assert_eq!(fx[0], Effect::ClaudeSignedIn);
+}

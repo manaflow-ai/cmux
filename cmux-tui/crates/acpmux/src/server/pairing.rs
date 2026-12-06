@@ -84,11 +84,13 @@ pub(super) fn admit(
 
 /// The origin and proof a paired machine's connection is served with:
 /// `client` as a peer daemon, `read-only` as Web with the read-only gate,
-/// `phone` as Web with its own id (what its Full-access setting reads).
+/// `phone` as the Mac app's own pane (`LocalApp`) with its own id: a paired phone is the person's
+/// own device, approved on the Mac at pairing, and gets what the app gets there (Aziz with
+/// Lawrence and Leo, 2026-12-05: pairing is the only gate), no Web folder roots or asking modes.
 pub(super) fn origin_of(device: &DeviceAuth) -> (Origin, ConnAuth) {
     match device.role {
         Role::ReadOnly => (Origin::Web, ConnAuth::ReadOnlyDevice),
-        Role::Phone => (Origin::Web, ConnAuth::Device),
+        Role::Phone => (Origin::LocalApp, ConnAuth::Device),
         _ => (Origin::Peer, ConnAuth::Device),
     }
 }
@@ -255,6 +257,7 @@ pub(super) async fn dispatch(
             | method::MUX_MACHINE_ENROLL
             | method::MUX_MACHINE_LEAVE_IF_AUTO
             | method::MUX_MACHINE_SIGNED_IN
+            | method::MUX_MACHINE_JOIN_APPLY
     ) {
         return None;
     }
@@ -293,6 +296,7 @@ pub(super) async fn dispatch(
             super::machine_enroll::leave_if_auto(hub, conn, params).await
         }
         method::MUX_MACHINE_SIGNED_IN => super::sign_in_follow::signed_in(hub, conn, params).await,
+        method::MUX_MACHINE_JOIN_APPLY => super::machine_enroll::join_apply(hub, conn).await,
         _ => issue(hub, conn, params).await,
     })
 }

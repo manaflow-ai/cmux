@@ -160,3 +160,41 @@ fn case_collisions_follow_the_source_filesystem() {
         assert_eq!(entry.size, size, "{path}");
     }
 }
+
+#[test]
+fn stream_writer_matches_manifest_encode_bit_for_bit() {
+    let mut manifest = Manifest::build(
+        9,
+        vec![
+            file("a/b.txt", 12),
+            file("a/secret.key", 42),
+            file("z.txt", 3),
+            Item {
+                path: "lnk".into(),
+                kind: Kind::Link,
+                mode: 0o777,
+                size: 0,
+                mtime_ns: 4,
+                link: Some("z.txt".into()),
+            },
+        ],
+    )
+    .unwrap();
+    let secret = manifest.resolve("a/secret.key").unwrap();
+    manifest.keep_home(secret, "secret: key files are shared only on purpose").unwrap();
+    let z = manifest.resolve("z.txt").unwrap();
+    manifest.set_hash(z, [0xab; 32]).unwrap();
+
+    let mut out = Vec::new();
+    let mut writer = ManifestStreamWriter::new(&mut out, manifest.len() as u64).unwrap();
+    for entry in manifest.entries() {
+        writer.write_entry(entry).unwrap();
+    }
+    let kept: Vec<(u32, &str)> = manifest.kept.iter().map(|(&k, v)| (k, v.as_str())).collect();
+    let hashes: Vec<(u32, [u8; 32])> = manifest.hashes.iter().map(|(&k, &v)| (k, v)).collect();
+    let (_, raw_bytes) = writer.finish(&kept, &hashes).unwrap();
+
+    assert_eq!(raw_bytes, manifest.raw_len().unwrap());
+    assert_eq!(out, manifest.encode().unwrap());
+    assert_eq!(Manifest::decode(&out).unwrap(), manifest);
+}

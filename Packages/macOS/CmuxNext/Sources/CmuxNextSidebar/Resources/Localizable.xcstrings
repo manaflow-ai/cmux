@@ -45613,134 +45613,266 @@
         }
       }
     },
-    "sidebar.workspaceColorPlayground.standard": {
-      "comment": "Debug playground row: the app's own workspace color look, a quiet short bar.",
+    "sidebar.workspaceColorPlayground.glass": {
+      "comment": "Debug playground row: the app's own workspace color look, a glass tint of the color lit along the row's top edge.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quiet pill (app)"
+            "value": "Glass Tint (app)"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "شريط هادئ (التطبيق)"
+            "value": "صبغة زجاجية (التطبيق)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tiha pilula (aplikacija)"
+            "value": "Stakleni ton (aplikacija)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Diskret pille (app)"
+            "value": "Glastone (app)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dezente Pille (App)"
+            "value": "Glastönung (App)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Píldora discreta (app)"
+            "value": "Tinte de cristal (app)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pastille discrète (app)"
+            "value": "Teinte verre (app)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pillola discreta (app)"
+            "value": "Tinta vetro (app)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "控えめなピル（アプリ）"
+            "value": "ガラスの色合い（アプリ）"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "គ្រាប់ស្ងាត់ (កម្មវិធី)"
+            "value": "ពណ៌កញ្ចក់ (កម្មវិធី)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "은은한 알약 (앱)"
+            "value": "유리 색조 (앱)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Diskret pille (app)"
+            "value": "Glasstone (app)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dyskretna pigułka (aplikacja)"
+            "value": "Szklany odcień (aplikacja)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pílula discreta (app)"
+            "value": "Tom de vidro (app)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Тихая пилюля (приложение)"
+            "value": "Стеклянный оттенок (приложение)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แคปซูลเรียบ (แอป)"
+            "value": "สีกระจก (แอป)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sade hap (uygulama)"
+            "value": "Cam tonu (uygulama)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Тиха пігулка (застосунок)"
+            "value": "Скляний відтінок (застосунок)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Viên mờ (ứng dụng)"
+            "value": "Sắc kính (ứng dụng)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "低调胶囊（应用）"
+            "value": "玻璃色调（应用）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "低調膠囊（應用）"
+            "value": "玻璃色調（應用）"
+          }
+        }
+      }
+    },
+    "sidebar.workspaceColorPlayground.leftRail": {
+      "comment": "Debug playground row: the Left Rail workspace color look (workspaceColors.indicatorStyle leftRail), a quiet short bar.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quiet pill (Left Rail)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "شريط هادئ (شريط جانبي)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tiha pilula (Lijeva traka)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diskret pille (Venstre streg)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dezente Pille (Linker Balken)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Píldora discreta (Barra izquierda)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pastille discrète (Barre à gauche)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pillola discreta (Barra sinistra)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "控えめなピル（左端のバー）"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្រាប់ស្ងាត់ (របារខាងឆ្វេង)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "은은한 알약 (왼쪽 막대)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diskret pille (Venstre strek)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dyskretna pigułka (Lewy pasek)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pílula discreta (Barra à esquerda)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Тихая пилюля (Полоса слева)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แคปซูลเรียบ (แถบด้านซ้าย)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sade hap (Sol çubuk)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Тиха пігулка (Смуга ліворуч)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Viên mờ (Thanh bên trái)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "低调胶囊（左侧竖条）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "低調膠囊（左側直條）"
           }
         }
       }

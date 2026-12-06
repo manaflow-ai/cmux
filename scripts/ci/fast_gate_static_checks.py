@@ -65,6 +65,10 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      (PKG, "webviews/", "cmux-next-ios/", S + "check-ui-text-budget")),
     ("No new SwiftUI (macOS UI is AppKit)",
      ["python3", "-I", S + "check-no-swiftui.py", "{root}"], ("Packages/", S + "check-no-swiftui")),
+    ("No new unbounded calls in acpmux",
+     ["python3", "-I", S + "check-unbounded-calls.py", "--root", "{root}", "--ratchet",
+      "{root}/" + S + "unbounded-calls-ratchet.json", "{root}/cmux-tui/crates/acpmux/src"],
+     ("cmux-tui/crates/acpmux/src/", S + "check-unbounded-calls", S + "unbounded-calls-ratchet")),
     ("No literal state roots (per-build isolation S7, cx-is1kf.8)",
      ["bash", S + "check-state-roots.sh", "{root}", "--strict-rows"],
      ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
@@ -82,6 +86,15 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
     ("Workspace Swift package groups",
      ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
      ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
+    # 2026-12-03: #73635 added agents.desktopSessions.enabled to the settings schema without a published-keys.txt row;
+    # no check on the pull request read the registry (ci/steps.toml's persisted-formats is land-tier), so the base's
+    # cmux_next_persisted_settings_keys_published_or_retired went red (fixed by #73951). Same checker as that step;
+    # seconds, no cargo. A finding the base already has is base debt, a new one fails the pull request.
+    ("Persisted formats ship their migration (settings keys published or retired)",
+     ["python3", "-I", "scripts/ci/persisted_formats.py", "--root", "{root}"],
+     ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
+      "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
+      "scripts/ci/fast_gate_static_checks.py")),
 ]
 
 TIMEOUT_S = 600

@@ -35,6 +35,8 @@ mod browser_host_history;
 mod browser_provider;
 /// The Linux and Windows Computer Use worker the daemon supervises.
 pub mod computer_use_host;
+/// Computer Use sessions whose owner is gone: not listed, ended on the worker.
+mod computer_use_reaper;
 /// Where the daemon finds the first-party app packages (cx-0uo1, cx-e0cs).
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
@@ -242,6 +244,7 @@ pub use model::{
 pub(crate) use mux::BatchCloseTarget;
 #[cfg(any(unix, windows))]
 pub use mux::process_census;
+pub use mux::program_resume::AgentResumeMatcher;
 pub use mux::{
     AgentActivity, AgentPresence, AgentRecord, AgentSource, AgentState, AppliedLayout, AppliedPane,
     CellPixelUpdate, CellPixelUpdateFailure, ColumnDockError, ColumnDockOutcome, ConfigReloadError,
@@ -273,6 +276,10 @@ pub use resource_api::{ResourceMachineRequest, ResourceMachineService};
 pub use resource_selector::{ResolvedResourcePath, ResourceSelectors, ResourceTarget};
 pub use shell_integration::AGENT_SHIMS_ENV;
 pub use short_id::assign_short_ids;
+pub use state::layout_sizing::{
+    CLOSE_SIZING_POLICY_CAPABILITY, CloseSizingPolicy, LAYOUT_REVISION_FENCE_CAPABILITY,
+    SPLIT_SIZING_POLICY_CAPABILITY, STALE_LAYOUT_REVISION_CODE, SplitSizingPolicy,
+};
 pub use surface::{
     AttachFrame, AttachFrameReceiver, AttachStream, BrowserAttachState, BrowserFrame,
     BrowserFrameStream, BrowserFrameUpdate, BrowserSource, BrowserStatus,

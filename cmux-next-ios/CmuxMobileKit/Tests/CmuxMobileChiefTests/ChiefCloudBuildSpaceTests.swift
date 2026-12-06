@@ -1,4 +1,5 @@
 import CMUXAuthCore
+import CmuxMobileModel
 import Foundation
 import Testing
 @testable import CmuxMobileChief
@@ -81,7 +82,18 @@ import Testing
         #expect(seen.last?.value(forHTTPHeaderField: "X-Cmux-Build-Space") == nil)
     }
 
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03): no build has a Cloud config.
+    @Test func noConfigWhileCloudIsRemoved() {
+        #expect(!CloudGate.enabled)
+        #expect(ChiefCloudConfig.current(environment: ["CMUX_MOBILE_CLOUD_API_BASE": "https://cloud-api-staging.cmux.dev"],
+                                         buildSpace: CMUXBuildSpaceState(devBuild: true, devTag: "feat-x")) == nil)
+    }
+
     @Test func theConfigCarriesTheBuildSpaceToItsClient() throws {
+        try CloudGate.$enabled.withValue(true) { try configCarriesTheBuildSpace() }
+    }
+
+    private func configCarriesTheBuildSpace() throws {
         let space = CMUXBuildSpaceState(devBuild: true, devTag: "feat-x")
         let config = try #require(ChiefCloudConfig.current(environment: ["CMUX_MOBILE_CLOUD_API_BASE": "https://cloud-api-staging.cmux.dev"],
                                                            buildSpace: space))
