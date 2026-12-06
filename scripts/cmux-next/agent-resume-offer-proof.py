@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """GUI proof: an agent CLI without hooks, started in a terminal, raises the resume offer toast
-("Turn on resume for Antigravity?": Turn On, Never for Antigravity, close = Not now), and
+("Install agent startup hook": Install, Never, close = Not now), and
 Settings holds the same choices (Offer Resume for Other Agents, Never Offer Resume For; the Agent
 integrations card's Ask switches are covered by webviews/src/pages/settings/agentIntegrations.test.tsx).
 
 Launches the tagged app itself (no activation, a scratch cmux.json, an isolated Chief home). A
 stand-in `agy` (a shell script that prints one line and waits) runs in the first terminal, so the
 daemon sees a command start whose program word is `agy` (Antigravity). Nothing is installed: the
-script never presses Turn On. It writes window shots ($NX_CAPTURE) to --out:
+script never presses Install. It writes window shots to --out ($NX_CAPTURE, or the app's own
+`window screenshot` on a host without a Screen Recording grant):
 
   1-terminal-agy.png    the main window after `agy` started (with the feature: the toast)
   2-settings-agents.png the Settings window on the resume rows (--setting)
@@ -68,7 +69,14 @@ def rpc(method, params=None, timeout=30):
 
 
 def cli(*args):
-    env = dict(os.environ, CMUX_TAG=opts.tag)
+    # The debug CLI finds the tag's bundled CLI under CMUX_DERIVED_DATA: point it at --app, so an app
+    # that reload.sh did not build (a downloaded dev build) answers too.
+    products = os.path.join(SCRATCH, "dd", "Build", "Products", "Debug")
+    linked = os.path.join(products, f"cmux DEV {opts.tag}.app")
+    if not os.path.lexists(linked):
+        os.makedirs(products, exist_ok=True)
+        os.symlink(os.path.abspath(opts.app), linked)
+    env = dict(os.environ, CMUX_TAG=opts.tag, CMUX_DERIVED_DATA=os.path.join(SCRATCH, "dd"))
     done = subprocess.run([CLI, "--app-socket", SOCKET, *args], env=env, capture_output=True, text=True, timeout=60)
     safe_print("cli", " ".join(args)[:80], "->", done.returncode, (done.stdout + done.stderr).strip()[-200:], flush=True)
     return done
@@ -135,6 +143,9 @@ def shot(pid, name, window_id=None):
         args = ["bash", CAPTURE, "shot", "--pid", str(pid), "--window-id", str(window_id), "--out", out]
     done = subprocess.run(args, capture_output=True, text=True, timeout=120)
     safe_print("shot", name, done.returncode, (done.stdout + done.stderr).strip()[-300:], flush=True)
+    if done.returncode != 0 or not os.path.exists(out):
+        # No Screen Recording grant on the host: the app's own window image needs none.
+        done = cli("window", "screenshot", "--out", out)
     check(done.returncode == 0 and os.path.exists(out), f"{name} is captured")
 
 
@@ -193,6 +204,13 @@ try:
 
     check(bool(wait(offer_toast, 20, step=0.5)) or opts.setting != "sessions.askAgentResume",
           "the app lists the resume offer toast for Antigravity")
+    if opts.setting == "sessions.askAgentResume":
+        listed = [t for w in (rpc("debug.toast") or {}).get("windows", []) for t in w.get("toasts", [])
+                  if t.get("id") == "agentResumeOffer.antigravity"]
+        offer = listed[0] if listed else {}
+        words = (offer.get("message"), offer.get("action"), offer.get("secondary"), offer.get("close"))
+        check(words == ("Install agent startup hook", "Install", "Never", "Not now") and "Antigravity" in (offer.get("detail") or ""),
+              f"the offer reads Install agent startup hook: Install, Never, Not now (got {words})")
     main = next((w for w in windows(app.pid) if w.get("is_on_screen") and w.get("title", "").startswith("cmux")), None)
     shot(app.pid, "1-terminal-agy.png", main.get("window_id") if main else None)
 

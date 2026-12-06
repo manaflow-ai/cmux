@@ -3,10 +3,11 @@ public import CmuxNextAgentIntegrations
 import CmuxNextDesign
 public import CmuxNextSettings
 
-/// The toast of ``AgentResumeOffers``: "Turn on resume for Antigravity?" when an agent CLI
-/// without cmux's hooks starts in a terminal (the daemon's `agent-resume-offer`). Turn On installs
-/// its hooks, Never for Antigravity stops asking about it, and closing it (or letting it time out)
-/// is Not Now: the next start asks again. "Don't ask for any agent" is Settings > Agents
+/// The toast of ``AgentResumeOffers``: "Install agent startup hook" when an agent CLI without
+/// cmux's hooks starts in a terminal (the daemon's `agent-resume-offer`; Lawrence, 2026-12-02: "a
+/// toast, asking them if they want to install agent startup hook ... no/never show again"). Install
+/// adds its hooks, Never stops asking about that agent, and the close button (Not now) or a time
+/// out keeps nothing: the next start asks again. "Don't ask for any agent" is Settings > Agents
 /// (`sessions.askAgentResume`), where the per-agent choices are too.
 extension AgentResumeOffers {
     /// Offers shown as toasts in `window()`; `cli` is the bundled CLI that runs
@@ -20,12 +21,13 @@ extension AgentResumeOffers {
             report: { offer, outcome in Self.report(offer, outcome, in: window()) })
     }
 
-    /// The offer as a toast: the question, why in its details, Turn On and Never for <name>.
+    /// The offer as a toast: the question, which agent and why in its details, Install, Never, and
+    /// close as Not now.
     static func toast(_ offer: Offer) -> CmuxToast {
-        CmuxToast(id: "agentResumeOffer.\(offer.agent)", kind: "agentResumeOffer", message: AgentResumeStrings.ask(offer.name),
-                  detail: AgentResumeStrings.why(offer.name), action: CmuxToast.Action(title: AgentResumeStrings.turnOn),
-                  secondaryAction: CmuxToast.Action(title: AgentResumeStrings.never(offer.name)),
-                  duration: .seconds(20), cause: .background)
+        CmuxToast(id: "agentResumeOffer.\(offer.agent)", kind: "agentResumeOffer", message: AgentResumeStrings.ask,
+                  detail: AgentResumeStrings.why(offer.name), action: CmuxToast.Action(title: AgentResumeStrings.install),
+                  secondaryAction: CmuxToast.Action(title: AgentResumeStrings.never),
+                  duration: .seconds(20), cause: .background, closeTitle: AgentResumeStrings.notNow)
     }
 
     /// Shows `offer` in `window`; with none, it is Not Now (asked again at the next start).
@@ -68,14 +70,19 @@ extension AgentResumeOffers {
 
 /// The offer's words (Resources/AgentResume.xcstrings). The agent's name is its own, never translated.
 enum AgentResumeStrings {
-    static func ask(_ name: String) -> String { text("agentResume.ask", "Turn on resume for %@?", name) }
+    static var ask: String { word("agentResume.ask", "Install agent startup hook") }
     static func why(_ name: String) -> String {
-        text("agentResume.why", "cmux adds %@’s hooks, so its session comes back after a crash or restart.", name)
+        text("agentResume.why", "%@ started without it. With the hook, cmux brings its session back after a crash or restart.", name)
     }
-    static var turnOn: String { String(localized: "agentResume.turnOn", defaultValue: "Turn On", table: "AgentResume", bundle: .localizedModule) }
-    static func never(_ name: String) -> String { text("agentResume.never", "Never for %@", name) }
-    static func on(_ name: String) -> String { text("agentResume.on", "Resume is on for %@", name) }
-    static func failed(_ name: String) -> String { text("agentResume.failed", "Couldn’t turn on resume for %@", name) }
+    static var install: String { word("agentResume.turnOn", "Install") }
+    static var never: String { word("agentResume.never", "Never") }
+    static var notNow: String { word("agentResume.notNow", "Not now") }
+    static func on(_ name: String) -> String { text("agentResume.on", "Startup hook installed for %@", name) }
+    static func failed(_ name: String) -> String { text("agentResume.failed", "Couldn’t install the startup hook for %@", name) }
+
+    private static func word(_ key: StaticString, _ english: String.LocalizationValue) -> String {
+        String(localized: key, defaultValue: english, table: "AgentResume", bundle: .localizedModule)
+    }
 
     private static func text(_ key: StaticString, _ english: String.LocalizationValue, _ name: String) -> String {
         String(format: String(localized: key, defaultValue: english, table: "AgentResume", bundle: .localizedModule), name)
