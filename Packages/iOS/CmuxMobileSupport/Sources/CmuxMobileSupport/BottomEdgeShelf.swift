@@ -38,9 +38,12 @@ public final class BottomEdgeShelf: UIView {
 
     /// `scrollView`'s bottom scroll edge follows `bar`. iOS 26: through a new shelf, returned for the
     /// caller to lay behind the bar's glass over the same rect. iOS 27: `bar` is the container itself
-    /// (``isNeeded``), and nil is returned.
+    /// (``isNeeded``), replacing a bottom container it had, and nil is returned.
     public static func bottomEdge(following bar: UIView, of scrollView: UIScrollView) -> BottomEdgeShelf? {
         if isNeeded { return BottomEdgeShelf(scrollView: scrollView) }
+        for case let old as UIScrollEdgeElementContainerInteraction in bar.interactions where old.edge == .bottom {
+            bar.removeInteraction(old)
+        }
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = scrollView
         edge.edge = .bottom

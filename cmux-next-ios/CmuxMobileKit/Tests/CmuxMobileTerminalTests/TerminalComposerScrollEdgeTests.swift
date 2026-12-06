@@ -52,10 +52,13 @@ import UIKit
         let host = try #require(composer, "the composer's hosting view is in the window")
         let names = containers.map { NSStringFromClass(type(of: $0)) }
         if #available(iOS 27.0, *) {
+            // The dock: the stack holding the composer whose rect is the dock's, as before the shelf.
             #expect(containers.count == 1, "one bottom edge container, the dock: \(names)")
             let dock = try #require(containers.first)
             #expect(host.isDescendant(of: dock), "the dock holds the composer: \(names)")
-            #expect(!dock.subviews.contains { NSStringFromClass(type(of: $0)).hasSuffix(".BottomEdgeShelf") })
+            #expect(dock !== screen.view && dock !== window, "the container is the dock, not the page")
+            let edge = dock.interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.first
+            #expect(edge?.scrollView != nil && edge?.edge == .bottom)
             return
         }
         #expect(containers.count == 1, "one bottom edge container, the dock's shelf: \(names)")
