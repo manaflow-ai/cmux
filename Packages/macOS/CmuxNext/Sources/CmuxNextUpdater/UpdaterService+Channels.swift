@@ -23,7 +23,7 @@ extension UpdaterService {
         // verdict, read once the feed says which builds those are.
         let items = await feed.filter { item in before.map { KeptVersionStore.isNewer($0, than: item.version) } ?? true }
         let tip = identity.isTipBuild
-        let ahead = tip ? [] : ChannelTrack.nightlyFeedOnly(items, index: index, followed: ring).prefix(limit).map(\.version)
+        let ahead = tip ? [] : ChannelTrack.nightlyFeedOnly(items, index: index, followed: ring).prefix(limit)
         async let aheadVerdicts = Self.verdicts(for: Array(ahead), in: folder)
         let allVerdicts = (await verdicts).merging(await aheadVerdicts) { first, _ in first }
         return ChannelTrack.tracks(index: recent, verdicts: allVerdicts, pulled: await pulled,
