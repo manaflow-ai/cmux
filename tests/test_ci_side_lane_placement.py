@@ -2797,7 +2797,7 @@ class AppFfiBuildPlacement(unittest.TestCase):
         return evaluate(runs_on_route(workflow["jobs"]["build"], "build"), build), lines
 
     def test_ordinary_attempts_take_the_nightly_slot_whatever_the_runners(self):
-        idle = runner("cmux14", labels=(self.PROMOTE,))
+        idle = runner("promote-mini-1", labels=(self.PROMOTE,))
         for why, kwargs in {"idle promote runner": {"runners": [idle]}, "idle side mini": {"runners": [runner("mini-a-glaeda-3")]},
                             "no free slot": {"runners": [], "free": (0, 0)}, "re-run": {"runners": [idle], "attempt": "2"},
                             "dispatch": {"runners": [], "event": "workflow_dispatch"},
@@ -2810,7 +2810,7 @@ class AppFfiBuildPlacement(unittest.TestCase):
                 self.assertNotIn("app-ffi-build", lines.get("blacksmith_12_jobs", "") + lines.get("blacksmith_6_jobs", ""))
 
     def test_a_bots_re_run_past_attempt_2_takes_the_side_lane(self):
-        label, lines = self.route([runner("cmux14", labels=(self.PROMOTE,))], attempt="3", actor=self.BOT)
+        label, lines = self.route([runner("promote-mini-1", labels=(self.PROMOTE,))], attempt="3", actor=self.BOT)
         self.assertEqual(label, SIDE)
         self.assertEqual(lines["promote_runner"], "")
 
@@ -2828,7 +2828,7 @@ class AppFfiBuildPlacement(unittest.TestCase):
         self.assertEqual(label, self.NIGHTLY)
 
     def test_a_re_run_never_takes_the_promote_pool(self):
-        idle = runner("cmux14", labels=(self.PROMOTE,))
+        idle = runner("promote-mini-1", labels=(self.PROMOTE,))
         for actor in ("teamleaderleo", self.BOT):
             label, lines = self.route([idle], attempt="3", actor=actor)
             self.assertEqual(lines["promote_runner"], "")
