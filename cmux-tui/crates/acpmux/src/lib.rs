@@ -175,6 +175,7 @@ pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
+pub(crate) mod pack_counters;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
 pub mod spec_exec;
