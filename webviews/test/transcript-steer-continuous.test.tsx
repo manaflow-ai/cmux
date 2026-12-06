@@ -235,7 +235,7 @@ test("a real Stop still reads You stopped after", async () => {
       ["mux", "user_message", { text: "Fix the flaky login test", promptId: "p-1", turnId: "turn-1" }, 0],
       ["mux", "turn_started", { promptId: "p-1", turnId: "turn-1" }, 0],
       ["in", "tool_call", call("t-1", "bun test login"), 20],
-      ["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }, 40],
+      ["mux", "turn_result", { status: "cancelled", turnId: "turn-1", stoppedBy: "person" }, 40],
       ["mux", "user_message", { text: "try again", promptId: "p-2", turnId: "turn-2" }, 60],
       ["mux", "turn_started", { promptId: "p-2", turnId: "turn-2" }, 60],
       ["in", "tool_call", call("t-2", "bun test login --retry"), 70],
@@ -257,7 +257,7 @@ test("a prompt sent now after a real Stop leaves the Stop as it was", async () =
       ["mux", "turn_started", { promptId: "p-1", turnId: "turn-1" }, 0],
       ["in", "tool_call", call("t-1", "bun test login"), 20],
       ["mux", "queued", { text: "then the logout path", promptId: "p-2", turnId: "turn-2" }, 30],
-      ["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }, 40],
+      ["mux", "turn_result", { status: "cancelled", turnId: "turn-1", stoppedBy: "person" }, 40],
       ["mux", "queue_order", { promptId: "p-2", order: ["p-2"], next: true }, 50],
       ["mux", "dequeued", { promptId: "p-2" }, 50],
       ["mux", "user_message", { text: "then the logout path", promptId: "p-2", turnId: "turn-2" }, 50],
@@ -435,7 +435,7 @@ test("an older page cut off after a Send now does not make the next real Stop re
   const { client, rows, push } = await clientOf(history, open.length);
   await client.loadOlder();
   // The person presses Stop.
-  push(recordFrom(history.length + 1, [["mux", "turn_result", { status: "cancelled", turnId: "turn-3" }, 120]]));
+  push(recordFrom(history.length + 1, [["mux", "turn_result", { status: "cancelled", turnId: "turn-3", stoppedBy: "person" }, 120]]));
   const view = turnView(rows(), new Set());
   const stopped = view.filter((row) => row.kind === WORKED && row.status === "cancelled");
   expect(stopped).toHaveLength(1);
@@ -513,14 +513,26 @@ test("a turn that failed while a Send now waited still shows its failure", async
 
 /// The chain up to acpmux taking the Send now: `p-2` waits, sent now, while turn-1 runs.
 const sentNow: Step[] = steerChain.slice(0, 6);
-const cancelAt = (seconds: number): Step => ["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }, seconds];
-/// The drawn turn of the first prompt reads "You stopped after" (timed to its answer, 40s in), and
-/// its summary ends the turn.
-function readsStopped(rows: AcpmuxRow[], working = false) {
+/// acpmux ending turn-1 (for a Send now it took, or one that then fell through); `person` when the
+/// person's own Stop ended it, which alone reads "You stopped after" (Leo: "this wasn't an i stopped
+/// case though").
+const cancelAt = (seconds: number, by?: "person"): Step => [
+  "mux",
+  "turn_result",
+  { status: "cancelled", turnId: "turn-1", ...(by && { stoppedBy: by }) },
+  seconds,
+];
+/// The drawn turn of the first prompt reads stopped (timed to its answer, 40s in), and its summary
+/// ends the turn: "You stopped after" for the person's own Stop, else "Stopped after".
+function readsStopped(
+  rows: AcpmuxRow[],
+  key: "turn.stopped" | "turn.stoppedAfter" = "turn.stoppedAfter",
+  working = false,
+) {
   const view = turnView(rows, new Set(), { working });
   const stopped = view.filter((row) => row.kind === WORKED && row.status === "cancelled");
   expect(stopped).toHaveLength(1);
-  expect(workedLabel(translate, stopped[0]!)).toBe(translate("turn.stopped", { time: "55s" }));
+  expect(workedLabel(translate, stopped[0]!)).toBe(translate(key, { time: "55s" }));
   const summary = rows.find((row) => row.kind === "turnSummary")!;
   expect(summary.continued).toBeUndefined();
   expect(view.some((row) => row.kind === "turnSummary" && row.status === "cancelled")).toBe(true);
@@ -600,11 +612,11 @@ test("Stop, then Send now before the cancel lands: the turn reads stopped", asyn
   const { client, rows, push } = await clientOf(head);
   await client.cancel();
   push(
-    record([...sentNow, cancelAt(55)])
+    record([...sentNow, cancelAt(55, "person")])
       .slice(4)
       .map((event, index) => ({ ...event, seq: head.length + 1 + index })),
   );
-  readsStopped(rows());
+  readsStopped(rows(), "turn.stopped");
 });
 
 test("a Send now whose request the dropped socket fails still continues the turn", async () => {

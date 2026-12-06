@@ -250,7 +250,7 @@ test("stopped footer keeps a subdued duration label and no footer Continue contr
   const { WorkedFor, TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
   const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
   root = createRoot(host);
-  const row = summary(0.9, { status: "interrupted", durationMs: 5_000, resumable: true });
+  const row = summary(0.9, { status: "interrupted", stoppedBy: "person", durationMs: 5_000, resumable: true });
   await act(async () =>
     root!.render(
       <TurnActionsContext.Provider value={{ resume: async () => {} }}>

@@ -150,6 +150,10 @@ impl Hub {
     /// and the next one be about to start. A Stop of an idle chat with nothing queued holds nothing.
     pub async fn person_stop(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), RpcError> {
         let turn = session.turn().map(|t| t.turn_id);
+        if let Some(turn_id) = &turn {
+            *session.person_stopped_turn.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(turn_id.clone());
+        }
         if turn.is_some() || session.queued() > 0 {
             self.hold_agent_messages(session, turn.as_deref().unwrap_or_default());
         }

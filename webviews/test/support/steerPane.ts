@@ -517,8 +517,15 @@ export async function steerPaneTests(part: SteerPanePart): Promise<void> {
         await drawn(page);
         expect(await page.getByRole("button", { name: "Continue", exact: true }).count()).toBe(0);
         expect(await page.locator(RUNNING_COMPACTION).count()).toBe(1);
-        record("turn_end", { stopReason: "cancelled", turnId: "turn-1" });
-        record("turn_result", { status: "cancelled", stopReason: "cancelled", turnId: "turn-1", cancelForced: true });
+        // The person's Stop ended it (acpmux `stoppedBy`), so it reads "You stopped after".
+        record("turn_end", { stopReason: "cancelled", turnId: "turn-1", stoppedBy: "person" });
+        record("turn_result", {
+          status: "cancelled",
+          stopReason: "cancelled",
+          turnId: "turn-1",
+          cancelForced: true,
+          stoppedBy: "person",
+        });
         record("status", { status: "idle" });
         await page.locator(".cv-worked", { hasText: /^You stopped after / }).waitFor({ timeout: 5_000 });
         // Read the stopped turn at rest after any end-of-turn motion.
@@ -659,8 +666,8 @@ export async function steerPaneTests(part: SteerPanePart): Promise<void> {
         const page = await openChat({ stoppedWord: true });
         await page.getByRole("button", { name: "Stop" }).click();
         await until(() => cancels.length > 0, "Stop's session/cancel");
-        record("turn_end", { stopReason: "cancelled", turnId: "turn-1" });
-        record("turn_result", { status: "cancelled", turnId: "turn-1", cancelForced: true });
+        record("turn_end", { stopReason: "cancelled", turnId: "turn-1", stoppedBy: "person" });
+        record("turn_result", { status: "cancelled", turnId: "turn-1", cancelForced: true, stoppedBy: "person" });
         summary.status = "idle";
         socket?.send(
           JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { session: summary } }),

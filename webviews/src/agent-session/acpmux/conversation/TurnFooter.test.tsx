@@ -74,7 +74,10 @@ test("the buttons lead the footer row, then its age, with no Worked for", () => 
 });
 
 test("a turn stopped within a second still says it stopped", () => {
-  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled" }))).toBe("You stopped after 0s");
+  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled", stoppedBy: "person" }))).toBe(
+    "You stopped after 0s",
+  );
+  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled" }))).toBe("Stopped after 0s");
 });
 
 test("a turn whose work folds under Worked for says nothing in its footer", () => {
