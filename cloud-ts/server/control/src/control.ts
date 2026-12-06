@@ -137,7 +137,7 @@ export class Control {
   private t0= new Map<string, number>(); // threadId -> start time (performance.now)
   // `open`: the terminal's open as sent, kept until the machine answers with the terminal's first bytes. A link that
   // drops before then (a machine just woken may dial twice) took the open with it, so the next link is sent it again.
-  private termOwners = new Map<string, { machineId: string; sub: Subscriber; open?: ToMachine }>();
+  private termOwners = new Map<string, { machineId: string; sub: Subscriber; open?: ToMachine; keys?: Promise<void> }>();
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
   private pingTimer: (() => void) | null = null;
@@ -1225,9 +1225,25 @@ export class Control {
     this.termOwners.set(termId, { machineId, sub, open });
     link.send(open);
   }
+  /**
+   * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that
+   * answers nothing: keys sent on it were lost, and the terminal looked frozen for good. So a quiet link is asked
+   * first and the machine woken (`waitLink`), and the keys of one terminal go out in the order they came.
+   */
   termInput(termId: string, data: string) {
     const o = this.termOwners.get(termId);
-    if (o) this.links.get(o.machineId)?.send({ op: "term.input", termId, data });
+    if (!o) return;
+    const l = this.links.get(o.machineId);
+    const quiet = this.o.driver.capabilities.pausesIdle && (!l || l.lastRx === undefined || Date.now() - l.lastRx >= (this.o.linkQuietMs ?? 15_000));
+    if (l && !quiet && !o.keys) return l.send({ op: "term.input", termId, data });
+    const sent = (o.keys ?? Promise.resolve())
+      .then(() => this.waitLink(o.machineId))
+      .then((link) => link.send({ op: "term.input", termId, data }))
+      .catch(() => undefined)
+      .finally(() => {
+        if (o.keys === sent) o.keys = undefined;
+      });
+    o.keys = sent;
   }
   termResize(termId: string, cols: number, rows: number) {
     const o = this.termOwners.get(termId);
