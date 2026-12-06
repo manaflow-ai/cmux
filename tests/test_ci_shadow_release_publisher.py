@@ -78,6 +78,22 @@ class CompareTest(unittest.TestCase):
         self.assertIsNone(shadow.compare(None, real, C1, "9", "t")["match"])
         self.assertIsNone(real["build"])
 
+    def test_matches_by_build_when_the_real_feed_has_no_source_commit(self):
+        # The real nightly-next feed lists no cmux:sourceCommit, so its manifest is unknown;
+        # the bundle name's build number (cmux-next-arm64-7.dmg) still compares.
+        pick = shadow.pick([C1, C2, C3], self.digests.get, store(self.objects), PREFIX)
+        bare = lambda build: f"<rss><channel><item><sparkle:version>{build}</sparkle:version></item></channel></rss>".encode()
+        same = shadow.real_side(bare(7), self.digests.get, store(self.objects), PREFIX)
+        stale = shadow.real_side(bare(6), self.digests.get, store(self.objects), PREFIX)
+        row = shadow.compare(pick, same, C1, "9", "t")
+        self.assertEqual((row["match"], row["match_by"], row["shadow_build"]), (True, "build", 7))
+        self.assertFalse(shadow.compare(pick, stale, C1, "9", "t")["match"])
+
+    def test_bundle_sha_wins_over_build(self):
+        pick = shadow.pick([C1, C2, C3], self.digests.get, store(self.objects), PREFIX)
+        same = shadow.real_side(feed((7, C2)), self.digests.get, store(self.objects), PREFIX)
+        self.assertEqual(shadow.compare(pick, same, C1, "9", "t")["match_by"], "bundle_sha256")
+
 
 class FeedTest(unittest.TestCase):
     def test_copies_the_real_signed_item_for_the_built_commit(self):

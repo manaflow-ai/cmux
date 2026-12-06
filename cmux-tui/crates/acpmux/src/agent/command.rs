@@ -658,6 +658,15 @@ fn build_harness_command(
     // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
     crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
+    // Never a background gateway priority in the env acpmux starts the agent with, whoever set
+    // it (the hub, a profile, `agents.env`, the daemon's own env): every process the agent
+    // starts inherits it (`subrouter_priority::is_background`). Any harness, any route. A shell
+    // the harness argv itself runs (`bash -lc`) can export its own; acpmux does not see that.
+    if command_env_with(&cmd, !remote_environment).iter().any(|(k, v)| {
+        k == crate::subrouter_priority::ENV && crate::subrouter_priority::is_background(v)
+    }) {
+        cmd.env_remove(crate::subrouter_priority::ENV);
+    }
     // A Chief turn or compactor (fresh process per turn): one sticky
     // subrouter account, so its prompt cache stays readable (subrouter_session.rs).
     let claude_code = profile.kind == crate::config::HarnessKind::ClaudeStdio
@@ -744,6 +753,28 @@ fn build_harness_command(
     #[cfg(target_os = "linux")]
     if remote_environment {
         crate::linux_sandbox::scrub_loader_env(&mut cmd);
+    }
+    // And never a background priority line in the headers the agent and its children send
+    // (`subrouter_priority::custom_headers`), on any harness or route. A value left with no
+    // line (a login's lone background line, stripped above or here) goes, not an empty one.
+    {
+        let env = command_env_with(&cmd, !remote_environment);
+        let headers = env
+            .iter()
+            .find(|(n, _)| n == crate::subrouter_session::HEADERS_ENV)
+            .map(|(_, v)| v.clone());
+        if let Some(headers) = headers {
+            let kept = crate::subrouter_priority::custom_headers(
+                |k| (k == crate::subrouter_session::HEADERS_ENV).then(|| headers.clone()),
+                false,
+            )
+            .unwrap_or(headers);
+            if kept.trim().is_empty() {
+                cmd.env_remove(crate::subrouter_session::HEADERS_ENV);
+            } else {
+                cmd.env(crate::subrouter_session::HEADERS_ENV, kept);
+            }
+        }
     }
     // `agents.envExclude`, last: whoever set a name (the daemon, the login shell, a profile,
     // `agents.env`, acpmux above), the agent never gets it; acpmux's session wiring stays.
