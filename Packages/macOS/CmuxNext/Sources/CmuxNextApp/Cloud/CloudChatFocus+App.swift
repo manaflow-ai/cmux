@@ -90,10 +90,11 @@ extension CloudFrontedChats {
         if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return false }
         if kind == .terminal || kind == .browser, offersCloudTools(chat, services: services) { // a Cloud v2 chat: its page opens the machine's, as its header does
             // The page's `tab.open` lands at `place` of `source` (CloudToolPlaces); `onOpened` waits for it there.
-            let places = services.agentTabs.cloudToolPlaces, kept = byPerson && place != .besideChat && source != nil
-            if kept, let source { places.expect(place, in: source, chat: chat.key, browser: kind == .browser, landed: onOpened) } else { places.forget(chat: chat.key, browser: kind == .browser) }
-            if let v2 = services.agentTabs.views[services.agentTabs.tabKey(chat.key, machine: chat.machine)]?.openCloudTool(browser: kind == .browser, url: url, byPerson: byPerson) { if v2, !kept { onOpened?() }; return v2 }
-            places.forget(chat: chat.key, browser: kind == .browser)
+            // Keyed by the chat's settled tab id, the one its page's `tab.open` is routed by.
+            let places = services.agentTabs.cloudToolPlaces, kept = byPerson && place != .besideChat && source != nil, tab = services.agentTabs.tabKey(chat.key, machine: chat.machine)
+            if kept, let source { places.expect(place, in: source, chat: tab.key, browser: kind == .browser, landed: onOpened) } else { places.forget(chat: tab.key, browser: kind == .browser) }
+            if let v2 = services.agentTabs.views[tab]?.openCloudTool(browser: kind == .browser, url: url, byPerson: byPerson) { if v2, !kept { onOpened?() }; return v2 }
+            places.forget(chat: tab.key, browser: kind == .browser)
         }
         let folder = cwd ?? (chat.key.isEmpty ? nil : services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon))
         if let override = services.agentTabs.frontedChats.openToolOverride { let ok = override(kind == .browser, chat, folder, typing) ?? false; if ok { onOpened?() }; return ok }
