@@ -20,13 +20,24 @@ public nonisolated struct MetricTunable: Sendable {
 
     /// The value chrome uses now. Observation-tracked (density, cmux.json
     /// override and Debug Settings override).
-    @MainActor public var value: CGFloat { Metrics.scale(tunable.resolve(Metrics.pick(compactValue, comfortable, key, token: name, glyph: glyph))) }
+    @MainActor public var value: CGFloat { reply.value }
     /// The value set for this metric by a Debug Settings override, `appearance.metrics.*` (`key`) or the density's
     /// own `tokens[name]`, at the UI scale; nil when it follows the density's compact and comfortable pair. A metric
     /// whose default is a sum of other metrics (the tab strip's inactive minimum) uses that sum when this is nil.
-    @MainActor public var explicitValue: CGFloat? {
-        let set = tunable.override ?? key.flatMap { DesignSettings.shared.overrides[$0] } ?? Metrics.tokens.tokens[name].map { CGFloat($0) }
-        return set.map { Metrics.scale($0) }
+    @MainActor public var explicitValue: CGFloat? { reply.explicitValue }
+    /// `tokens.settings_metric_value` at the live density, overrides and interface scale, kept until one changes.
+    @MainActor private var reply: MetricTunableReply {
+        let memos = Metrics.memo
+        let memo = memos.metrics[name] ?? { let made = TokenMemo<MetricTunableReply>(); memos.metrics[name] = made; return made }()
+        return memo.value {
+            let settings = DesignSettings.shared
+            let request = MetricTunableRequest(
+                key: name, tokens: Metrics.tokens, overrides: key == nil ? [:] : settings.overrideValues,
+                compactTabs: tight != nil && Metrics.compactTabs, override: tunable.override,
+                interfaceScale: settings.interfaceScaleEnabled ? settings.interfaceScale : 1)
+            return memos.core.value("tokens.settings_metric_value", request, as: MetricTunableReply.self,
+                                    else: MetricTunableReply(value: compact, explicitValue: nil))
+        }
     }
     /// The compact value in effect: `tight` under Compact tabs, else `compact`.
     @MainActor var compactValue: CGFloat { tight.flatMap { Metrics.compactTabs ? $0 : nil } ?? compact }
@@ -43,6 +54,21 @@ public nonisolated struct MetricTunable: Sendable {
             code: "MetricTunables.\(name)") { Metrics.pick(tight.flatMap { Metrics.compactTabs ? $0 : nil } ?? compact, comfortable, key, token: name, glyph: glyph) }
         return MetricTunable(name: name, compact: compact, comfortable: comfortable, tight: tight, key: key, glyph: glyph, tunable: tunable)
     }
+}
+
+/// `tokens.settings_metric_value`'s request: the metric by name and the live values its rule reads.
+nonisolated struct MetricTunableRequest: Encodable, Sendable {
+    var key: String
+    var tokens: DensityTokens
+    var overrides: [String: CGFloat]
+    var compactTabs: Bool
+    var override: CGFloat?
+    var interfaceScale: CGFloat
+}
+
+nonisolated struct MetricTunableReply: Decodable, Sendable {
+    var value: CGFloat
+    var explicitValue: CGFloat?
 }
 
 /// Every density metric and fixed chrome constant behind `Metrics`. The
