@@ -455,13 +455,7 @@ impl Hub {
             .and_then(|c| c.get("loadSession"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let steering = init
-            .get("_meta")
-            .and_then(|m| m.get("steering"))
-            .and_then(|s| s.get("supported"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        session.steering.store(steering, Ordering::SeqCst);
+        let steering = super::steer_end::handover::note_init(session, &init);
         {
             let mut m = session.meta.lock().unwrap();
             m.agent_info = init.get("agentInfo").cloned();
