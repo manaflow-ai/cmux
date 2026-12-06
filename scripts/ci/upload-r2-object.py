@@ -422,7 +422,7 @@ def _download(args: argparse.Namespace) -> int:
 def _size_deadline(started: float, deadline: float, expected: str | None) -> None:
     """Stretch this attempt's alarm to what the object's size needs at the slowest
     rate that is not a trickle. A flat 300 s was sized for a 30 MB binary; the
-    305 MB nightly-next DMG read back from cmux30 at about 1 MB/s ran past it on
+    305 MB nightly-next DMG read back at about 1 MB/s ran past it on
     all four attempts and the build never reached the feed (run 47636171499,
     2026-12-06). A trickle (4-35 KB/s) still trips it."""
     if expected is None or not expected.isdigit():
