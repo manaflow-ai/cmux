@@ -70,12 +70,11 @@ pub fn reason(ports: u64) -> String {
     format!("launchd Mach ports {ports} >= {OVER} (macOS panics at {PORT_CAP})")
 }
 
-/// A read in flight: its ticket, when it started and its `top`'s pid once spawned.
+/// A read in flight: its ticket and when it started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Read {
     ticket: u64,
     started: Instant,
-    pid: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -87,15 +86,6 @@ struct State {
     read_at: Option<Instant>,
     reading: Option<Read>,
     next_ticket: u64,
-}
-
-/// What [`Cache::claim`] asks of its caller.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Turn {
-    /// Start a read with this ticket.
-    pub(crate) read: Option<u64>,
-    /// End this `top`: its read ran past [`READ_TIMEOUT`] and was given up.
-    pub(crate) kill: Option<u32>,
 }
 
 /// The last reading and when the next one is due. Only macOS reads one; other
@@ -120,34 +110,26 @@ impl Cache {
         (now.saturating_duration_since(at) < STALE_AFTER).then_some(ports)
     }
 
-    /// Whether to start a read at `now` (one is due and none runs), and a read to
-    /// give up: one past [`READ_TIMEOUT`] counts as a failed read at its start.
-    pub(crate) fn claim(&self, now: Instant) -> Turn {
+    /// The ticket of a read to start at `now`: one is due and none runs. A read
+    /// still open past [`READ_TIMEOUT`] is given up, as a failed read at its start
+    /// (its own thread already ended its `top`: [`read_top`] waits no longer).
+    pub(crate) fn claim(&self, now: Instant) -> Option<u64> {
         let mut state = self.lock();
-        let mut turn = Turn::default();
         if let Some(read) = state.reading {
             if now.saturating_duration_since(read.started) < READ_TIMEOUT {
-                return turn;
+                return None;
             }
-            turn.kill = read.pid;
             state.reading = None;
             state.read_at = Some(read.started);
         }
         let due = state.read_at.is_none_or(|at| now.saturating_duration_since(at) >= READ_EVERY);
-        if due {
-            let ticket = state.next_ticket;
-            state.next_ticket = ticket.wrapping_add(1);
-            state.reading = Some(Read { ticket, started: now, pid: None });
-            turn.read = Some(ticket);
+        if !due {
+            return None;
         }
-        turn
-    }
-
-    /// Notes the pid of read `ticket`'s `top`.
-    pub(crate) fn spawned(&self, ticket: u64, pid: u32) {
-        if let Some(read) = self.lock().reading.as_mut().filter(|r| r.ticket == ticket) {
-            read.pid = Some(pid);
-        }
+        let ticket = state.next_ticket;
+        state.next_ticket = ticket.wrapping_add(1);
+        state.reading = Some(Read { ticket, started: now });
+        Some(ticket)
     }
 
     /// Ends read `ticket`; a failed read (`None`) keeps the last value. A read
@@ -176,16 +158,10 @@ pub fn current() -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
         static CACHE: Cache = Cache::new();
-        let turn = CACHE.claim(Instant::now());
-        if let Some(pid) = turn.kill.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
-            // SAFETY: plain syscall; the pid is this process's own `top` child, still
-            // unreaped (its thread reaps it and then stores, which this read no longer takes).
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-        if let Some(ticket) = turn.read {
+        if let Some(ticket) = CACHE.claim(Instant::now()) {
             let started = std::thread::Builder::new()
                 .name("launchd-ports".into())
-                .spawn(move || CACHE.store(ticket, read_top(ticket, &CACHE), Instant::now()));
+                .spawn(move || CACHE.store(ticket, read_top(), Instant::now()));
             if started.is_err() {
                 CACHE.store(ticket, None, Instant::now());
             }
@@ -198,19 +174,25 @@ pub fn current() -> Option<u64> {
     }
 }
 
+/// One `top` read, given up after [`READ_TIMEOUT`]. The `Child` owns `top`: a read
+/// given up drops it, which ends and reaps it. `top -l 1` for one pid writes a few
+/// hundred bytes, far under a pipe's buffer, so it never blocks on the pipe while
+/// this waits for its exit.
 #[cfg(target_os = "macos")]
-fn read_top(ticket: u64, cache: &Cache) -> Option<u64> {
-    use std::process::{Command, Stdio};
-    let child = Command::new("/usr/bin/top")
+fn read_top() -> Option<u64> {
+    use cmux_process::{Command, Stdio};
+    use std::io::Read as _;
+    let mut child = Command::new("/usr/bin/top")
         .args(["-l", "1", "-stats", "pid,ports", "-pid", "1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    cache.spawned(ticket, child.id());
-    let out = child.wait_with_output().ok()?;
-    out.status.success().then(|| parse_top(&String::from_utf8_lossy(&out.stdout)))?
+    let status = child.wait_timeout(READ_TIMEOUT).ok()??;
+    let mut text = String::new();
+    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    status.success().then(|| parse_top(&text))?
 }
 
 #[cfg(test)]
