@@ -78,11 +78,29 @@ nonisolated struct OutOfMemoryReportTests {
         return url
     }
 
+    /// The parts of a captured event the tests read (an `Event` is not Sendable).
+    struct Sent: Sendable, Equatable {
+        var tags: [String: String]
+        var fingerprint: [String]
+        var ints: [String: Int]
+        var lists: [String: [String]]
+
+        init(_ event: Event) {
+            tags = event.tags ?? [:]
+            fingerprint = event.fingerprint ?? []
+            ints = (event.extra ?? [:]).compactMapValues { $0 as? Int }
+            lists = (event.extra ?? [:]).compactMapValues { $0 as? [String] }
+        }
+    }
+
     /// Captured events, from the forwarder's queue.
     final class Captured: Sendable {
-        private let events = Mutex<[Event]>([])
-        var all: [Event] { events.withLock { $0 } }
-        func add(_ event: Event) { events.withLock { $0.append(event) } }
+        private let events = Mutex<[Sent]>([])
+        var all: [Sent] { events.withLock { $0 } }
+        func add(_ event: Event) {
+            let sent = Sent(event)
+            events.withLock { $0.append(sent) }
+        }
     }
 
     // MARK: The jetsam record
@@ -137,12 +155,12 @@ nonisolated struct OutOfMemoryReportTests {
         #expect(forwarder.forwardNew(now: start.addingTimeInterval(10)).map(\.lastPathComponent) == [file.lastPathComponent])
         let event = try #require(captured.all.first)
         #expect(captured.all.count == 1, "one event per record")
-        #expect(event.tags?["memory_event"] == "jetsam_kill")
-        #expect(event.tags?["process"] == "cmux Helper (Renderer)")
-        #expect(event.tags?["jetsam_reason"] == "per-process-limit")
-        #expect(event.extra?["peak_footprint_mb"] as? Int == 200)
-        #expect(event.extra?["uptime_seconds"] as? Int == 600)
-        #expect(event.extra?["other_processes"] as? [String] == ["cmux:46810"], "the 46.8 GB daemon rides along")
+        #expect(event.tags["memory_event"] == "jetsam_kill")
+        #expect(event.tags["process"] == "cmux Helper (Renderer)")
+        #expect(event.tags["jetsam_reason"] == "per-process-limit")
+        #expect(event.ints["peak_footprint_mb"] == 200)
+        #expect(event.ints["uptime_seconds"] == 600)
+        #expect(event.lists["other_processes"] == ["cmux:46810"], "the 46.8 GB daemon rides along")
         #expect(event.fingerprint == ["memory-pressure", "jetsam_kill", "cmux Helper (Renderer)"])
 
         #expect(forwarder.forwardNew(now: start.addingTimeInterval(20)).isEmpty, "a record is sent once")
@@ -172,9 +190,9 @@ nonisolated struct OutOfMemoryReportTests {
         }
         forwarder.forwardNew(now: start.addingTimeInterval(10))
         #expect(captured.all.count == 1, "one event for the process, not one per record")
-        #expect(captured.all.first?.tags?["memory_event"] == "jetsam_largest")
-        #expect(captured.all.first?.tags?["process"] == "cmux")
-        #expect(captured.all.first?.extra?["footprint_mb"] as? Int == 46_001)
+        #expect(captured.all.first?.tags["memory_event"] == "jetsam_largest")
+        #expect(captured.all.first?.tags["process"] == "cmux")
+        #expect(captured.all.first?.ints["footprint_mb"] == 46_001)
     }
 
     @Test func withCrashReportsOffNoJetsamRecordIsReadOrSent() throws {
@@ -214,9 +232,9 @@ nonisolated struct OutOfMemoryReportTests {
         #expect(report.exit == MemoryExit(process: "cmux", peakFootprintMegabytes: 1_500, uptimeSeconds: 3_600,
                                           memoryPressure: "critical"))
         #expect(report.uptimeNanos == 3_600_000_000_000, "the previous run's uptime, not this launch's")
-        let event = report.event()
-        #expect(event.tags?["memory_pressure"] == "critical")
-        #expect(event.extra?["peak_footprint_mb"] as? Int == 1_500)
+        let event = Sent(report.event())
+        #expect(event.tags["memory_pressure"] == "critical")
+        #expect(event.ints["peak_footprint_mb"] == 1_500)
     }
 
     @Test func aJetsamRecordOfThePreviousRunsPidMakesItAJetsamKill() throws {
