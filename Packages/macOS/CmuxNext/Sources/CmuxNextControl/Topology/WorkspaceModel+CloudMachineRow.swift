@@ -16,7 +16,7 @@ package extension WorkspaceModel {
 
 package extension DaemonStore {
     var cloudMachineWorkspaceRows: [CmuxNextSettings.JSONValue] {
-        let placements = registryID.map { personal.workspaces(session: $0) } ?? [:]
+        let placements: [String: PersonalWorkspace] = registryID.map { personal.workspaces(session: $0) } ?? [:]
         let names = Dictionary((personal.groups + groups).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         return workspaces.map { workspace in
             let place = placements[workspace.id]
