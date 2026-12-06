@@ -103,6 +103,17 @@ runs:
         rustup_home = pathlib.Path(
             os.environ.get("RUSTUP_HOME") or pathlib.Path.home() / ".rustup"
         )
+        # A runner host can carry a rustup home the runner user cannot write (a root-owned /opt/rustup:
+        # "could not create temp file ... Permission denied", every job on that host red). Use a private
+        # home under the runner's temp dir for this job instead, and tell the later steps.
+        if rustup_home.exists() and not os.access(rustup_home, os.W_OK | os.X_OK):
+            private_home = pathlib.Path(os.environ.get("RUNNER_TEMP") or "/tmp") / "rustup-home"
+            print(f"::warning::{rustup_home} is not writable by this runner; using {private_home}")
+            private_home.mkdir(parents=True, exist_ok=True)
+            rustup_home = private_home
+            os.environ["RUSTUP_HOME"] = str(private_home)
+            with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                print(f"RUSTUP_HOME={private_home}", file=env_file)
         lock_file = None
         try:
             import fcntl
