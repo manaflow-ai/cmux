@@ -21,6 +21,11 @@ public final class LaunchGate: Sendable {
         case transient, untrusted, diskFull = "disk_full", failed
     }
 
+    /// What the person sees (`launch_gate::Notice`).
+    public enum Notice: String, Sendable, Equatable {
+        case none, untrusted, diskFull = "disk_full", down
+    }
+
     /// The launch was held: the executable was refused as untrusted and has not changed since.
     public struct Blocked: Error, Sendable, Equatable {
         public let executable: String
@@ -175,6 +180,22 @@ public final class LaunchGate: Sendable {
     /// Launches this gate let through.
     public var launches: Int { (Self.decode(state.withLock { $0.gate })["launches"] as? NSNumber)?.intValue ?? 0 }
 
+    /// What the person sees now. `socketAnswers`: a daemon accepted a connection on the socket just now.
+    public func notice(socketAnswers: Bool) -> Notice {
+        let gate = Self.decode(state.withLock { $0.gate })
+        let reply = DaemonLaunchRules.call("launch_gate_notice", ["gate": gate, "nowMs": nowMs(), "socketAnswers": socketAnswers])
+        return (reply as? String).flatMap(Notice.init(rawValue:)) ?? .none
+    }
+
+    /// What the person sees for a streak of `failedInARow` failures of `failure`'s class that began
+    /// `failingFor` ago (``DaemonRecovery``, which counts the session daemon's ensures itself).
+    public static func notice(_ failure: Failure, failedInARow: Int, failingFor: Duration, socketAnswers: Bool) -> Notice {
+        let failingMs = milliseconds(failingFor)
+        let gate: [String: Any] = ["failedInARow": failedInARow, "last": failure.rawValue, "failingSinceMs": 0]
+        let reply = DaemonLaunchRules.call("launch_gate_notice", ["gate": gate, "nowMs": failingMs, "socketAnswers": socketAnswers])
+        return (reply as? String).flatMap(Notice.init(rawValue:)) ?? .none
+    }
+
     /// The wait before the launch after `failedInARow` failures in a row, in ms (`launch_gate::backoff_ms`).
     public static func backoffMs(failedInARow: Int) -> Int {
         (DaemonLaunchRules.call("launch_gate_backoff_ms", ["failedInARow": max(0, failedInARow)]) as? NSNumber)?.intValue ?? 0
@@ -193,6 +214,12 @@ public final class LaunchGate: Sendable {
         default: input["kind"] = "other"
         }
         return classify(["error": input])
+    }
+
+    /// The class of a session daemon failure of which only the words are kept (``DaemonStartFailure``).
+    public static func classify(detail: String, diskFull: Bool) -> Failure {
+        if diskFull { return .diskFull }
+        return classify(["error": ["kind": "launch_failed", "detail": detail, "description": detail]])
     }
 
     /// The class of an acpmux launcher failure, by its case name (`untrustedExecutable`, `exited`...).

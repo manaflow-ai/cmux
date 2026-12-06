@@ -119,6 +119,22 @@ struct LaunchGateTests {
         #expect(value == 1)
     }
 
+    @Test func noNoticeWhileADaemonAnswersOrRetriesCanStillSucceed() {
+        // A daemon answers on the socket: nothing, whatever failed and for however long.
+        for failure in [LaunchGate.Failure.failed, .untrusted, .diskFull, .transient] {
+            #expect(LaunchGate.notice(failure, failedInARow: 500, failingFor: .seconds(3_600), socketAnswers: true) == .none)
+        }
+        // Transient failures (another owner's state, an owner restarting): never.
+        #expect(LaunchGate.notice(.transient, failedInARow: 500, failingFor: .seconds(3_600), socketAnswers: false) == .none)
+        // Others: not inside their window.
+        #expect(LaunchGate.notice(.failed, failedInARow: 2, failingFor: .seconds(600), socketAnswers: false) == .none)
+        #expect(LaunchGate.notice(.failed, failedInARow: 3, failingFor: .seconds(119), socketAnswers: false) == .none)
+        #expect(LaunchGate.notice(.failed, failedInARow: 3, failingFor: .seconds(120), socketAnswers: false) == .down)
+        #expect(LaunchGate.notice(.untrusted, failedInARow: 1, failingFor: .seconds(9), socketAnswers: false) == .none)
+        #expect(LaunchGate.notice(.untrusted, failedInARow: 1, failingFor: .seconds(10), socketAnswers: false) == .untrusted)
+        #expect(LaunchGate.notice(.diskFull, failedInARow: 1, failingFor: .zero, socketAnswers: false) == .diskFull)
+    }
+
     @Test func theIncidentsEnsureFailuresAreTransient() {
         let differentState = DaemonError.launchFailed(#"exit 1: {"code":"server.different_state","details":{},"message":"the session's running owner serves another state directory","retryable":false}"#)
         #expect(LaunchGate.classify(ensure: differentState) == .transient)
@@ -130,8 +146,8 @@ struct LaunchGateTests {
     }
 
     /// The incident through the gate: a launcher whose callers ask every 20 ms, its executable a temp
-    /// file swapped for an untrusted build and then back. Launches per second stay bounded, and the
-    /// daemon is back on the first ask after the trusted file returns.
+    /// file swapped for an untrusted build and then back. Launches per second stay bounded, nothing is
+    /// drawn but the reinstall words, and the daemon is back on the first ask after the trusted file returns.
     @Test func swappingTheExecutableUnderARunningLauncherStaysBoundedAndQuiet() async throws {
         let trusted = "team-signed build"
         let (dir, exe) = try Self.tempExecutable(trusted)
@@ -160,6 +176,9 @@ struct LaunchGateTests {
                     backAt = now
                 } catch {}
             }
+            let notice = gate.notice(socketAnswers: false)
+            #expect(notice == .none || notice == .untrusted, "at \(now) ms the notice was \(notice)")
+            #expect(gate.notice(socketAnswers: true) == .none)
             clock.advance(tick)
         }
         let busiest = launchesBySecond.values.max() ?? 0
