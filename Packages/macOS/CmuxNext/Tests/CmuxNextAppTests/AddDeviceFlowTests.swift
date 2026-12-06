@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextMobile
 @testable import CmuxNextServer
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 
@@ -306,18 +307,30 @@ import Testing
         #expect((page["rows"] as? [[String: Any]])?.count == 2)
     }
 
+    /// The window runs on a manual clock, so a loaded runner's wall clock never decides the count.
     @Test func peerChangesShareOneSpacedReadAndEndOnTheLastState() async throws {
         let cli = FakeCLI()
-        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) })
+        let clock = ManualClock()
+        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) },
+                                        peerReadClock: clock)
         directory.peerReadEvery = .milliseconds(300)
         let lists = { cli.calls.filter { $0 == ["device", "list", "--json"] }.count }
         for _ in 0..<20 { directory.refreshForPeerChange() }
-        try await Task.sleep(for: .milliseconds(100))
+        let first = try #require(directory.peerRead)
+        await first.value
         #expect(lists() == 1, "a burst of peer changes starts one read")
         for _ in 0..<20 { directory.refreshForPeerChange() }
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(directory.peerRead == first, "changes inside the window start no read of their own")
+        try await clock.waitForSleeper()
+        clock.advance(by: .milliseconds(299))
+        #expect(clock.sleeperCount == 1, "the window is still open")
         #expect(lists() == 1, "changes inside the window wait for the trailing read")
-        try await Task.sleep(for: .milliseconds(500))
+        clock.advance(by: .milliseconds(1))
+        // The trailing read opens the next window, so its timer sleeping on the clock means the read started.
+        try await clock.waitForSleeper()
+        let trailing = try #require(directory.peerRead)
+        #expect(trailing != first)
+        await trailing.value
         #expect(lists() == 2, "the trailing read runs once the window ends")
         await directory.refresh()
         #expect(lists() == 3, "a person's own refresh reads at once")
