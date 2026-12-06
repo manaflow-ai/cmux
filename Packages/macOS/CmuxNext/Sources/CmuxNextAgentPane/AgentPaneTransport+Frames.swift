@@ -363,14 +363,13 @@ extension AgentPaneTransport {
         if facts.needsPathCheck, !remoteWire {
             var result = await checkPathsInScope(box)
             guard id == current, self.socket === socket else { return .stop(.staleConnection) }
-            // A folder outside every root that the user typed: their gesture adds it as a root, at
-            // once and without a sheet (Lawrence 2026-10-07, "Remove dialogues."). A folder harness
-            // never: its program comes from that folder, so outside the roots it stays refused. The
-            // home folder (or above it) never by a plain click either: the pane asks about it first
-            // (`workspace.useFolder`, cx-nn3e), and only that answer makes it a root.
+            // A folder outside every root: a new chat on this Mac starts there with no gesture (``startsFreely(_:)``,
+            // cmux#74853); any other frame's typed folder needs the person's gesture, which adds it as a root. A folder
+            // harness never (its program comes from that folder); home or above never: the pane asks first (cx-nn3e).
+            let freeStart = Self.startsFreely(facts)
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, refusal.outsidePath != nil,
-               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, gestures.consumeForStart(connection: id) {
-                startGesture = true
+               !facts.harnessEnable, !refusal.outsideIsHomeOrAbove, freeStart || gestures.consumeForStart(connection: id) {
+                startGesture = !freeStart
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
                 guard let checked = await Self.grantTypedFolders(result, grant: { self.grant($0) }, recheck: {
@@ -381,12 +380,12 @@ extension AgentPaneTransport {
             }
             switch result {
             case .success(let gestureRootsUsed):
-                // A folder of the new tab page's scan counts only when the user picked it.
+                // A folder of the new tab page's scan counts only when the user picked it (a new chat's start is that pick).
                 if !gestureRootsUsed.isEmpty {
-                    guard gestures.consumeForStart(connection: id) else {
+                    guard freeStart || gestures.consumeForStart(connection: id) else {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
-                    startGesture = true
+                    startGesture = startGesture || !freeStart
                     addedRoots += gestureRootsUsed.filter { !addedRoots.contains($0) }
                 }
             case .failure(let refusal):
