@@ -407,6 +407,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             if placed {
                 meta["autoPlace"] = json!(true);
+            } else if args.host.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case("auto")) {
+                // A machine the caller named is the chat's pin (`wake_place.rs` `pinned`).
+                meta["pinHere"] = json!(true);
             }
             if args.force_admit {
                 meta["forceAdmit"] = json!(true);

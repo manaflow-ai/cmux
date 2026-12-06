@@ -315,7 +315,7 @@ thread_local! {
 /// Where the registry is read from: `registry_path`, else, with no copy there
 /// (a refresh that renames or rewrites it), where the last good copy came from,
 /// so that copy keeps the cap's warning. Only a host that never read one has no registry.
-pub(super) fn registry_source() -> (PathBuf, bool) {
+pub(crate) fn registry_source() -> (PathBuf, bool) {
     registry_path().unwrap_or_else(|| {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         (last.as_ref().map(|k| k.path.clone()).unwrap_or_default(), false)
