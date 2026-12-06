@@ -10,6 +10,13 @@
 # step's xcodebuild through this script, inside its xcodebuild lock, so both builds hold one lock.
 #
 # Usage: stale-module-second-build.sh DERIVED_DATA LOG COMMAND [ARG...]
+# Before the first build, and before clearing anything on a stale failure, restamp-binary-headers.py gives every
+# binary-target header whose content differs from the DerivedData's copy a fresh mtime: the build then rebuilds
+# those modules (incremental). An artifact keeps its release's mtimes, so a pin that moves to an artifact
+# released before the kept module was built otherwise keeps the old module on every try. The first build
+# unpacks a new pin's artifact itself, so a stale failure restamps and builds again before it clears the
+# build state; only a build that is still stale after that clears it (a cold build).
+#
 #   LOG  the file that the command's output goes to. The caller sends the output there; this script
 #        only reads it. Its own line goes to stdout, and to fd 4 when the caller keeps a terminal
 #        there while stdout is a log (reload.sh does).
@@ -21,12 +28,26 @@ usage="usage: stale-module-second-build.sh DERIVED_DATA LOG COMMAND [ARG...]"
 derived_data="$1"; log="$2"
 shift 2
 
+say() {
+  echo "$1"
+  if { true >&4; } 2>/dev/null; then echo "==> $1" >&4; fi
+}
+restamp() { python3 -I "$here/restamp-binary-headers.py" "$derived_data" 2>&1 || true; }
+
+restamp
 status=0
 "$@" || status=$?
 if (( status )) && "$here/stale-pcm-retry-needed.sh" "$log"; then
-  said="stale module: second build (the first build exited $status; clearing the build state of $derived_data)"
-  echo "$said"
-  if { true >&4; } 2>/dev/null; then echo "==> $said" >&4; fi
+  restamped="$(restamp)"
+  echo "$restamped"
+  if [[ "$restamped" =~ ^restamp-binary-headers:\ [1-9] ]]; then
+    say "stale module: second build after restamping changed binary-target headers (the first build exited $status)"
+    status=0
+    "$@" || status=$?
+  fi
+fi
+if (( status )) && "$here/stale-pcm-retry-needed.sh" "$log"; then
+  say "stale module: second build (the first build exited $status; clearing the build state of $derived_data)"
   "$here/clear-stale-scheme-build-state.sh" "$derived_data"
   status=0
   "$@" || status=$?

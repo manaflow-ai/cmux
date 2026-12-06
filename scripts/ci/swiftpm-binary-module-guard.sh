@@ -360,6 +360,18 @@ xcode_binary_module_guard() {
   if [ -n "$digest" ] && [ "$digest" = "$previous" ]; then
     return 0
   fi
+  # The headers changed since a build this guard recorded: give each changed header a fresh mtime
+  # (restamp-binary-headers.py), so the build rebuilds those modules and what imports them, instead of
+  # removing every build output (a cold build per pin move). The kept module was stale only because the
+  # unpacked artifact keeps its release's mtimes, older than the module; the build rebuilds a module whose
+  # input is newer than it. CMUX_XCODE_BINARY_HEADER_RESTAMP=0 removes the outputs as before; the
+  # callers' stale-module retry stays the backstop.
+  if [ -n "$digest" ] && [ -n "$previous" ] && [ "${CMUX_XCODE_BINARY_HEADER_RESTAMP:-1}" != 0 ] \
+      && python3 -I "$(dirname "${BASH_SOURCE[0]}")/../cmux-next/restamp-binary-headers.py" "$derived"; then
+    printf '%s\n' "$digest" > "$stamp"
+    echo "ci-phase binary-target headers changed since the last build in $derived: restamped the changed ones (an incremental build)"
+    return 0
+  fi
   # Only build outputs need removing: a new DerivedData (a runner's temp dir)
   # holds at most the packages the resolve just fetched.
   for entry in "$derived"/* "$derived"/.[!.]*; do
