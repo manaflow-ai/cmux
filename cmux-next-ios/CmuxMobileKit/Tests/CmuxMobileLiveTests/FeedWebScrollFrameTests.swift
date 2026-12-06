@@ -103,7 +103,7 @@ extension FeedWebEngineBoundTests {
     /// simulator run of the kit runs it after the rest, alone, through scripts/ci/ios_kit_measured_alone.py). Every
     /// `@MainActor` suite shares the main thread, so beside the other Feed suites their work landed in the measured
     /// frames: moving-frame CPU p50 7.90 ms, p99 32.8 ms and 12 frames past the budget, against 0.85, 4.69 and none
-    /// alone on the same Mac (T43; T38's runs 463928b7 and 9af6fa01 on aws-m4pro-7).
+    /// alone on the same Mac (T43; T38's runs 463928b7 and 9af6fa01).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "reads the main thread's CPU time: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func aRowThatScrollsInAndMeasuresCostsTheMovingFeedNoFrame() async throws {
