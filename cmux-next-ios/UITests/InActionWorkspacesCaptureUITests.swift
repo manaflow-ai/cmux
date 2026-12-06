@@ -382,30 +382,21 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                          { C.wait(app.navigationBars["Search Tabs"], "Search Tabs", timeout: 8) },
                          { C.showKeyboard(app, field: app.searchFields.firstMatch, "tab search") }, { app.typeText("zzqqxx"); return nil }])
             }, expect: "No Results", timeout: 10),
-            // Last of the page's scenes: a second New Terminal while the first still opens (the app
-            // can stall here under the UI test's queries, which would end the method).
-            // The refusal shows once the first's "Opening…" ends (a 5 s create) and stays 4 s.
+            // Last of the page's scenes: the tab group page's New Tab in Group, tapped twice while the
+            // first (a 5 s create) is still opening: the second says so.
             Scene(id: "workspace-tab-still-opening", args: quickOpen, reach: { app in
-                C.steps([{ Self.openCmux(app) }, { C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
+                C.steps([{ Self.openZsh(app) }, { Self.palette(app, "New Tab Group", row: "New Tab Group") }, { C.pause(6); return nil },
+                         { Self.palette(app, "Tab Group", row: "Tab Group:") },
                          {
-                             // The second pick taps where the first one's controls were (no query while
-                             // the overview changes), 3.5 s into the 5 s create.
-                             let new = app.buttons["New"].firstMatch
-                             guard new.waitForExistence(timeout: 15) else { return "no New" }
-                             let origin = app.coordinate(withNormalizedOffset: .zero)
-                             let newAt = CGVector(dx: new.frame.midX, dy: new.frame.midY)
-                             origin.withOffset(newAt).tap()
-                             let item = C.label(app, contains: "New Terminal")
-                             guard item.waitForExistence(timeout: 5) else { return "no New Terminal" }
-                             let itemAt = CGVector(dx: item.frame.midX, dy: item.frame.midY)
-                             origin.withOffset(itemAt).tap()
-                             C.pause(2.5)
-                             origin.withOffset(newAt).tap()
+                             let add = app.buttons["New Tab in Group"].firstMatch
+                             guard add.waitForExistence(timeout: 10) else { return "no New Tab in Group" }
+                             let at = add.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                             at.tap()
                              C.pause(1)
-                             origin.withOffset(itemAt).tap()
+                             at.tap()
                              return nil
                          }])
-            }, expect: "Still opening", timeout: 10, hold: 0),
+            }, expect: "Still opening", timeout: 6, hold: 0),
         ])
     }
 
