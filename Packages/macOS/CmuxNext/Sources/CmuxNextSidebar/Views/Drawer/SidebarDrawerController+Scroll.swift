@@ -1,15 +1,17 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextWakeups
 
 /// Window-level trackpad horizontal swipe tracking for ``SidebarDrawerController``.
 ///
 /// Capturing `.scrollWheel` events via a local window monitor guarantees that once a 1:1 drawer
-/// gesture begins inside the sidebar, every `.changed`, `.ended`, `.cancelled`, and `.momentum`
-/// event stays bound to the drawer even as `drawerView` slides underneath the pointer.
+/// gesture begins inside the sidebar, every `.changed`, `.stationary`, `.ended`, `.cancelled`, and
+/// `.momentum` event stays bound to the drawer even as `drawerView` slides underneath the pointer.
 extension SidebarDrawerController {
     func windowChanged(_ window: NSWindow?) {
         scrollMonitor?.remove()
         scrollMonitor = nil
+        dragWatchdog.cancel()
         if pager != nil, let container {
             let drawerW = container.model.drawer.resolvedWidth(baseSidebarWidth: container.model.width)
             releaseDrag(drawerWidth: drawerW, time: ProcessInfo.processInfo.systemUptime)
@@ -17,9 +19,9 @@ extension SidebarDrawerController {
         gesture.reset()
         guard let window else { return }
         let token = DrawerScrollMonitorToken()
-        token.value = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak window] event in
+        token.value = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak window, weak token] event in
             guard let self, let window else {
-                token.remove()
+                token?.remove()
                 return event
             }
             return self.handleMonitoredScroll(event, in: window)
@@ -27,21 +29,38 @@ extension SidebarDrawerController {
         scrollMonitor = token
     }
 
+    private func armDragWatchdog() {
+        dragWatchdog.schedule(after: .milliseconds(2500)) { @MainActor [weak self] in
+            self?.releaseActiveDragIfInterrupted()
+        }
+    }
+
+    private func releaseActiveDragIfInterrupted() {
+        guard pager != nil, let container else { return }
+        gesture.reset()
+        let drawerW = container.model.drawer.resolvedWidth(baseSidebarWidth: container.model.width)
+        releaseDrag(drawerWidth: drawerW, time: ProcessInfo.processInfo.systemUptime)
+    }
+
     private func handleMonitoredScroll(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
-        guard event.window === window, event.hasPreciseScrollingDeltas,
-              let container, !container.model.isHidden, container.model.style != .rail,
-              !container.isHiddenOrHasHiddenAncestor else {
+        guard let eventWindow = event.window,
+              eventWindow === window || eventWindow.parent === window else {
+            return event
+        }
+        guard event.hasPreciseScrollingDeltas else { return event }
+        guard let container, !container.model.isHidden, container.model.style != .rail,
+              !container.model.isFloating, !container.isHiddenOrHasHiddenAncestor else {
             if pager != nil, let container {
-                let drawerW = container.model.drawer.resolvedWidth(baseSidebarWidth: container.model.width)
-                releaseDrag(drawerWidth: drawerW, time: event.timestamp)
+                snap()
+                container.apply()
+            } else {
+                gesture.reset()
             }
-            gesture.reset()
             return event
         }
 
         let phase = Self.gesturePhase(of: event)
-        let local = container.convert(event.locationInWindow, from: nil)
-        let inside = container.bounds.contains(local)
+        let inside = eventWindow === window && hitRectContains(windowPoint: event.locationInWindow, in: container)
         let action = gesture.handle(
             phase: phase,
             deltaX: event.scrollingDeltaX,
@@ -56,6 +75,7 @@ extension SidebarDrawerController {
         case .passThrough:
             return event
         case .consume:
+            if pager != nil { armDragWatchdog() }
             return nil
         case let .beginDrawer(deltaX):
             beginDrag(initialDeltaX: deltaX, drawerWidth: drawerW, time: event.timestamp)
@@ -67,6 +87,21 @@ extension SidebarDrawerController {
             releaseDrag(drawerWidth: drawerW, time: event.timestamp)
             return nil
         }
+    }
+
+    private func hitRectContains(windowPoint: NSPoint, in container: SidebarContainerView) -> Bool {
+        let local = container.convert(windowPoint, from: nil)
+        var rect = container.bounds
+        let reach = container.visualPaneReach
+        if reach > 0 {
+            if container.side == .left {
+                rect.size.width += reach
+            } else {
+                rect.origin.x -= reach
+                rect.size.width += reach
+            }
+        }
+        return rect.contains(local)
     }
 
     private func canStartDrawerSwipe(sumX: CGFloat, in container: SidebarContainerView) -> Bool {
@@ -82,17 +117,20 @@ extension SidebarDrawerController {
               let idx = list.firstIndex(of: active) else {
             return true
         }
-        return idx == 0
+        return container.side == .right ? idx == list.count - 1 : idx == 0
     }
 
     func beginDrag(initialDeltaX: CGFloat, drawerWidth: CGFloat, time: TimeInterval) {
         guard let container else { return }
         stopSettle()
+        container.widthMotion.stop()
+        container.widthLeg = nil
         pager = SidebarDrawerPager(isOpen: container.model.drawer.isOpen, initialProgress: progress)
         samples = [(time, initialDeltaX)]
         ownsWidthAnimation = true
         container.isWidthAnimating = true
         updateVisibility(settled: false)
+        armDragWatchdog()
         applyDrag(deltaX: initialDeltaX, drawerWidth: drawerWidth)
     }
 
@@ -101,6 +139,7 @@ extension SidebarDrawerController {
             beginDrag(initialDeltaX: deltaX, drawerWidth: drawerWidth, time: time)
             return
         }
+        armDragWatchdog()
         samples.append((time, deltaX))
         samples.removeAll { time - $0.time > 0.1 }
         applyDrag(deltaX: deltaX, drawerWidth: drawerWidth)
@@ -119,6 +158,7 @@ extension SidebarDrawerController {
     }
 
     func releaseDrag(drawerWidth: CGFloat, time: TimeInterval) {
+        dragWatchdog.cancel()
         guard let container, let active = pager else { return }
         pager = nil
         samples.removeAll { time - $0.time > 0.1 }
@@ -145,6 +185,7 @@ extension SidebarDrawerController {
         if event.phase.contains(.mayBegin) { return .mayBegin }
         if event.phase.contains(.began) { return .began }
         if event.phase.contains(.changed) { return .changed }
+        if event.phase.contains(.stationary) { return .stationary }
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return .ended }
         return .none
     }

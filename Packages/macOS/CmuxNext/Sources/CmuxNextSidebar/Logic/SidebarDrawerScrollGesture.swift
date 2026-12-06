@@ -10,6 +10,7 @@ nonisolated struct SidebarDrawerScrollGesture: Equatable, Sendable {
         case mayBegin
         case began
         case changed
+        case stationary
         case ended
         case momentumBegan
         case momentumChanged
@@ -20,7 +21,7 @@ nonisolated struct SidebarDrawerScrollGesture: Equatable, Sendable {
     enum Action: Equatable, Sendable {
         /// Pass the event through untouched to AppKit / underlying scroll views.
         case passThrough
-        /// Swallow the event (e.g. trailing momentum after a drawer swipe) without moving the drawer.
+        /// Swallow the event (e.g. stationary pause or trailing momentum) without moving the drawer.
         case consume
         /// Lock the gesture to the drawer and apply the accumulated horizontal delta immediately.
         case beginDrawer(deltaX: CGFloat)
@@ -79,6 +80,14 @@ nonisolated struct SidebarDrawerScrollGesture: Equatable, Sendable {
             state = .undecided(sumX: deltaX, sumY: deltaY)
             return evaluateUndecided(sumX: deltaX, sumY: deltaY, canStartDrawer: canStartDrawer, canCatchAnimation: canCatchAnimation)
 
+        case .stationary:
+            switch state {
+            case .drawer, .consumeMomentum:
+                return .consume
+            case .undecided, .passthrough, .idle:
+                return .passThrough
+            }
+
         case .changed:
             switch state {
             case .drawer:
@@ -88,11 +97,11 @@ nonisolated struct SidebarDrawerScrollGesture: Equatable, Sendable {
                 let ny = sumY + deltaY
                 state = .undecided(sumX: nx, sumY: ny)
                 return evaluateUndecided(sumX: nx, sumY: ny, canStartDrawer: canStartDrawer, canCatchAnimation: canCatchAnimation)
-            case .consumeMomentum:
-                return .consume
             case .passthrough:
                 return .passThrough
-            case .idle:
+            case .consumeMomentum, .idle:
+                // A non-momentum `.changed` means any prior zero-momentum gesture has finished.
+                state = .idle
                 guard insideSidebar else { return .passThrough }
                 state = .undecided(sumX: deltaX, sumY: deltaY)
                 return evaluateUndecided(sumX: deltaX, sumY: deltaY, canStartDrawer: canStartDrawer, canCatchAnimation: canCatchAnimation)

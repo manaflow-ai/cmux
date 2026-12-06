@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextWakeups
 
 /// Coordinates the swipe-in sidebar drawer inside ``SidebarContainerView``:
 /// 1:1 trackpad swipe tracking via a window-level scroll monitor (``SidebarDrawerController+Scroll``),
@@ -16,6 +17,7 @@ final class SidebarDrawerController {
     var pager: SidebarDrawerPager?
     var gesture = SidebarDrawerScrollGesture()
     var scrollMonitor: DrawerScrollMonitorToken?
+    let dragWatchdog = DemandTimer(owner: "sidebar.drawer.drag-watchdog")
     var samples: [(time: TimeInterval, dx: CGFloat)] = []
     /// Current normalized reveal progress: 0 = workspace sidebar, 1 = drawer open.
     var progress: CGFloat = 0
@@ -74,7 +76,7 @@ final class SidebarDrawerController {
 
     private func syncFromModel() {
         guard let container else { return }
-        if container.model.style == .rail, container.model.drawer.isOpen {
+        if container.model.style == .rail || container.model.isFloating, container.model.drawer.isOpen {
             container.model.drawer.isOpen = false
         }
         let drawer = container.model.drawer
@@ -97,7 +99,7 @@ final class SidebarDrawerController {
 
     func syncSide() {
         syncContent()
-        layoutInClip()
+        applyGeometry(progress: progress)
     }
 
     func handleResizeDrag(proposed: CGFloat) {
@@ -111,20 +113,22 @@ final class SidebarDrawerController {
             container.model.drawer.customWidth = clamped
             container.targetWidth = clamped
             container.widthConstraint.constant = clamped
-            layoutInClip()
+            applyGeometry(progress: progress, drawerWidth: clamped, containerWidth: clamped)
         }
     }
 
     func snap() {
         guard let container else { return }
         stopSettle()
+        dragWatchdog.cancel()
         pager = nil
         gesture.reset()
         if ownsWidthAnimation {
             ownsWidthAnimation = false
             container.isWidthAnimating = false
         }
-        let open = container.model.drawer.isOpen && !container.isPanelCollapsed && container.model.style != .rail
+        let open = container.model.drawer.isOpen && !container.isPanelCollapsed
+            && container.model.style != .rail && !container.model.isFloating
         progress = open ? 1 : 0
         applyGeometry(progress: progress)
         updateVisibility(settled: true)
@@ -133,6 +137,7 @@ final class SidebarDrawerController {
     func closeForEditing() {
         guard let container else { return }
         stopSettle()
+        dragWatchdog.cancel()
         pager = nil
         gesture.reset()
         if ownsWidthAnimation {
@@ -150,16 +155,16 @@ final class SidebarDrawerController {
 
     func setOpen(_ open: Bool) {
         guard let container else { return }
-        if open, container.model.style == .rail { return }
+        if open, container.model.style == .rail || container.model.isFloating { return }
         if container.model.isHidden, open {
             stopSettle()
             pager = nil
             gesture.reset()
             container.model.drawer.isOpen = true
+            container.model.presentation = .shown
             progress = 1
             applyGeometry(progress: 1)
             updateVisibility(settled: true)
-            container.model.presentation = .shown
             return
         }
         if container.model.drawer.isOpen != open {
@@ -169,13 +174,16 @@ final class SidebarDrawerController {
     }
 
     func syncModelOpenState() {
-        guard let container, pager == nil else { return }
-        if container.isPanelCollapsed || container.model.style == .rail {
-            if progress > 0.001 || !drawerView.isHidden || settleLeg != nil {
+        guard let container else { return }
+        if container.isPanelCollapsed || container.model.style == .rail || container.model.isFloating {
+            let wasInteractive = isInteractive
+            if wasInteractive || progress > 0.001 || !drawerView.isHidden {
                 snap()
+                if wasInteractive { container.apply() }
             }
             return
         }
+        guard pager == nil else { return }
         let wanted: CGFloat = container.model.drawer.isOpen ? 1 : 0
         if let leg = settleLeg, abs(leg.toProgress - wanted) < 0.001 { return }
         guard abs(progress - wanted) > 0.001 else {
@@ -194,6 +202,9 @@ final class SidebarDrawerController {
 
     func animate(toOpen open: Bool) {
         guard let container, let settleMotion else { return }
+        stopSettle()
+        container.widthMotion.stop()
+        container.widthLeg = nil
         let baseW = container.model.width
         let drawerW = container.model.drawer.resolvedWidth(baseSidebarWidth: baseW)
         let targetProgress: CGFloat = open ? 1 : 0
@@ -265,39 +276,40 @@ final class SidebarDrawerController {
     func applyGeometry(progress p: CGFloat, drawerWidth: CGFloat? = nil, containerWidth: CGFloat? = nil) {
         guard let container else { return }
         let baseW = container.model.width
-        let reach = container.isPanelCollapsed ? 0 : container.paneReach
+        let reach = activePaneReach(in: container, progress: p)
         container.setDrawerPanelShift(p * (baseW + reach))
         container.needsLayout = true
-        placeDrawerView(progress: p, drawerWidth: drawerWidth, containerWidth: containerWidth, preferPanelFrame: false)
+        placeDrawerView(progress: p, drawerWidth: drawerWidth, containerWidth: containerWidth)
     }
 
-    /// Places `drawerView` directly flush against `panel`'s laid-out edge during transitions,
-    /// or full-bleed inside `clip` when settled open.
-    private func placeDrawerView(progress p: CGFloat, drawerWidth: CGFloat? = nil,
-                                 containerWidth: CGFloat? = nil, preferPanelFrame: Bool = true) {
-        guard let container, let clip, let panel else { return }
+    /// Places `drawerView` using the exact algebraic edge of `panel` inside `clip`, avoiding the
+    /// 1-frame stale `panel.frame` lag of parent-before-child AppKit layout passes and keeping
+    /// `drawerView` at fixed `drawerTotalW` (never squishing rows while collapsing).
+    private func placeDrawerView(progress p: CGFloat, drawerWidth: CGFloat? = nil, containerWidth: CGFloat? = nil) {
+        guard let container, let clip else { return }
         let baseW = container.model.width
         let drawerW = drawerWidth ?? container.model.drawer.resolvedWidth(baseSidebarWidth: baseW)
-        let reach = container.isPanelCollapsed ? 0 : container.paneReach
+        let reach = activePaneReach(in: container, progress: p)
         let drawerTotalW = drawerW + reach
+        let width = containerWidth ?? container.widthConstraint.constant
+        let shift = p * (baseW + reach)
         let height = clip.bounds.height
         drawerView.showsTransitionSeam = p > 0.001 && p < 0.999
 
-        if p >= 0.999 {
-            let fullW = clip.bounds.width > 0 ? clip.bounds.width : drawerTotalW
-            drawerView.frame = NSRect(x: 0, y: 0, width: fullW, height: height)
-        } else if p <= 0.001 {
-            let currentW = clip.bounds.width > 0 ? clip.bounds.width : (containerWidth ?? container.widthConstraint.constant) + reach
-            let offX: CGFloat = container.side == .left ? -drawerTotalW : currentW
-            drawerView.frame = NSRect(x: offX, y: 0, width: drawerTotalW, height: height)
-        } else if preferPanelFrame, panel.frame.width > 0 {
-            let x: CGFloat = container.side == .left ? panel.frame.minX - drawerTotalW : panel.frame.maxX
-            drawerView.frame = NSRect(x: x, y: 0, width: drawerTotalW, height: height)
+        let drawerX: CGFloat = if container.side == .left {
+            // panel.frame.minX == (width + reach) + shift - (baseW + reach) == width - baseW + shift
+            width - baseW + shift - drawerTotalW
         } else {
-            let currentW = (containerWidth ?? container.widthConstraint.constant) + reach
-            let x: CGFloat = container.side == .left ? (p - 1) * drawerTotalW : currentW - p * drawerTotalW
-            drawerView.frame = NSRect(x: x, y: 0, width: drawerTotalW, height: height)
+            // panel.frame.maxX == (baseW + reach) - shift
+            baseW + reach - shift
         }
+        drawerView.frame = NSRect(x: drawerX, y: 0, width: drawerTotalW, height: height)
+    }
+
+    private func activePaneReach(in container: SidebarContainerView, progress p: CGFloat) -> CGFloat {
+        if container.model.isFloating { return 0 }
+        if container.isPanelCollapsed, !container.model.drawer.isOpen, p <= 0.001 { return 0 }
+        return container.paneReach
     }
 
     func updateVisibility(settled: Bool) {
