@@ -92,7 +92,7 @@ rcgen = { version = "0.14" }
 regex = { version = "1" }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "http2", "json", "query", "rustls-no-provider", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "form", "http2", "json", "query", "rustls-no-provider", "stream"] }
 ring = { version = "0.17", features = ["std"] }
 rquickjs = { version = "0.14", features = ["allocator"] }
 rquickjs-core = { version = "0.14", default-features = false, features = ["allocator", "std"] }
@@ -228,7 +228,7 @@ rcgen = { version = "0.14" }
 regex = { version = "1" }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "http2", "json", "query", "rustls-no-provider", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "form", "http2", "json", "query", "rustls-no-provider", "stream"] }
 ring = { version = "0.17", features = ["std"] }
 rquickjs = { version = "0.14", features = ["allocator"] }
 rquickjs-core = { version = "0.14", default-features = false, features = ["allocator", "std"] }
@@ -300,7 +300,6 @@ mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 noq-udp = { version = "1" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
-reqwest = { version = "0.13", default-features = false, features = ["form"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "stdio", "system", "termios", "time"] }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit-mut"] }
@@ -326,7 +325,6 @@ mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 noq-udp = { version = "1" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
-reqwest = { version = "0.13", default-features = false, features = ["form"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "stdio", "system", "termios", "time"] }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", default-features = false, features = ["fold"] }
@@ -352,7 +350,6 @@ mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 noq-udp = { version = "1" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
-reqwest = { version = "0.13", default-features = false, features = ["form"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "stdio", "system", "termios", "time"] }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit-mut"] }
@@ -378,7 +375,6 @@ mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 noq-udp = { version = "1" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
-reqwest = { version = "0.13", default-features = false, features = ["form"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "stdio", "system", "termios", "time"] }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", default-features = false, features = ["fold"] }
@@ -406,7 +402,6 @@ objc2 = { version = "0.6" }
 objc2-core-foundation = { version = "0.3" }
 objc2-foundation = { version = "0.3" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
-reqwest = { version = "0.13", default-features = false, features = ["form"] }
 rustix = { version = "1", features = ["fs", "mm", "param", "stdio", "termios"] }
 security-framework-sys = { version = "2" }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
@@ -434,7 +429,6 @@ objc2 = { version = "0.6" }
 objc2-core-foundation = { version = "0.3" }
 objc2-foundation = { version = "0.3" }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
-reqwest = { version = "0.13", default-features = false, features = ["form"] }
 rustix = { version = "1", features = ["fs", "mm", "param", "stdio", "termios"] }
 security-framework-sys = { version = "2" }
 simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }

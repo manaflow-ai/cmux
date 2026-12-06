@@ -14,6 +14,7 @@ workspace = true
 anyhow.workspace = true
 cmux-process.workspace = true
 cmux-tui-core.workspace = true
+cmux-tui-core-server.workspace = true
 cmux-tui-localization.workspace = true
 cmux-tui-machine-agent-protocol.workspace = true
 cmux-tui-support.workspace = true

@@ -18,6 +18,7 @@ cmux-cloud-wire.workspace = true
 cmux-json.workspace = true
 cmux-process.workspace = true
 cmux-tui-core.workspace = true
+cmux-tui-core-server.workspace = true
 cmux-tui-localization.workspace = true
 cmux-tui-support.workspace = true
 libc.workspace = true

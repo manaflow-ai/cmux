@@ -50,6 +50,7 @@ cmux-server.workspace = true
 cmux-server-core.workspace = true
 cmux-sync.workspace = true
 cmux-tui-core.workspace = true
+cmux-tui-core-server.workspace = true
 cmux-tui-localization.workspace = true
 cmux-tui-support.workspace = true
 cmux-unix-socket.workspace = true

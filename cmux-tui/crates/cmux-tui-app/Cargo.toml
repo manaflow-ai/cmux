@@ -27,6 +27,7 @@ cmux-process.workspace = true
 cmux-tag-cache.workspace = true
 cmux-tui-cdp.workspace = true
 cmux-tui-core.workspace = true
+cmux-tui-core-server.workspace = true
 cmux-tui-localization.workspace = true
 cmux-tui-machine-protocol.workspace = true
 cmux-tui-support.workspace = true
@@ -60,7 +61,7 @@ tokio.workspace = true
 windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
-cmux-tui-core = { workspace = true, features = ["bundled-identify"] }
+cmux-tui-core-server = { workspace = true, features = ["bundled-identify"] }
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
 cmux-tui-support = { workspace = true, features = ["test-support"] }
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
