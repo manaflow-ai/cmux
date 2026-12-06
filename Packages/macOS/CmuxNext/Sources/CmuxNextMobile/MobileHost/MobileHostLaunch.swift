@@ -176,6 +176,11 @@ public struct MobileHostLaunch: Sendable, Equatable {
         line(["type": "drop_phone", "phone_device_id": phoneDeviceID])
     }
 
+    /// Why the app lets hostd go: hostd says it on its signaling socket and answers `went_offline`.
+    public static func goingOfflineLine(_ reason: MobileHostOfflineReason) -> Data {
+        line(["type": "going_offline", "reason": reason.rawValue])
+    }
+
     /// The person's per-chat Remote Control choice. Persistence and enforcement stay in
     /// `cmux-mobile-host`; this line is only an intent sent to the running host.
     public static func sessionExposureLine(sessionID: String, allowed: Bool) -> Data {

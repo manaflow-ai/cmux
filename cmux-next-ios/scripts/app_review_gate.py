@@ -259,6 +259,35 @@ BILLING_ENABLED = re.compile(r"\bstatic\s+let\s+billingEnabled\s*=\s*(true|false
 # Sandbox, or an "In-app purchases:" section. Saying the purchases are removed (the 2.1(b) reply)
 # promises none.
 BILLING_OFF_PROMISES = re.compile(r'"Subscribe"|"Restore Purchases"|"Manage Subscription"|"Plans?"|\bSandbox\b|^In-app purchases?:', re.I | re.M)
+# 4.2.7 (remote desktop clients): what a submission's notes must say, each by a pattern. cmux is
+# a client for cmux on the user's own Macs, signed in to the same account, not a remote desktop or
+# a thin client for a cloud service, and it reaches the Mac directly or through a relay (T3 Code
+# audit, 2026-12-05: a mirror of specific software must otherwise be LAN-only under 4.2.7(a)).
+REMOTE_DESKTOP_NOTES = (
+    ("the guideline (4.2.7)", r"\b4\.2\.7\b"),
+    ("the user's own Macs, signed in to the same cmux account", r"(?i)\bsame cmux account\b"),
+    ("not a remote desktop or cloud thin client", r"(?i)\bnot a remote desktop\b[^.]*\bthin client\b"),
+    ("how it connects: directly, or through a relay", r"(?i)\brelay\b"),
+)
+# The one place each unfinished feature is gated (CmuxMobileModel's UnfinishedFeature). Screen
+# Sharing streams the Mac's whole screen: shown in a Release build, it makes the app a remote
+# desktop client that the 4.2.7 answer in the notes says it is not.
+UNFINISHED_FEATURES = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/UnfinishedFeatures.swift"
+# 2.3.6: the age rating answers App Store Connect holds, recorded in the repository
+# (asc_review_package.py preflight compares them with App Store Connect before a submission).
+AGE_RATING_FILE = "cmux-next-ios/AppStoreReview/age-rating.json"
+# The answers the record must give: App Store Connect's ageRatingDeclarations attributes.
+AGE_RATING_KEYS = (
+    "advertising", "ageAssurance", "gambling", "healthOrWellnessTopics", "lootBox", "messagingAndChat",
+    "parentalControls", "socialMedia", "unrestrictedWebAccess", "userGeneratedContent",
+    "alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons",
+    "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
+    "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
+    "violenceRealisticProlongedGraphicOrSadistic",
+)
+# A web view with an address bar: the browser tab opens any website, which the questionnaire
+# calls unrestricted web access.
+WEB_BROWSER = re.compile(r"\bWKWebView\b")
 # Blockers the app already had when pushes and pull requests started failing on
 # new ones; a fix removes its entry, and nothing is ever added to dodge a red.
 KNOWN_BLOCKERS_FILE = "cmux-next-ios/AppStoreReview/known-blockers.json"
@@ -1057,6 +1086,53 @@ class Lint:
                 self.add("review-notes.sign-in", "2.1", "blocker",
                          "the App Review notes give no demo account or sign-in steps", notes_rel)
 
+    def check_review_precautions(self) -> None:
+        """The precautions from the T3 Code audit (2026-12-05) a source tree can prove: the notes
+        answer 4.2.7, Screen Sharing stays out of Release builds, and the age rating answers are
+        recorded and say what the app does."""
+        self.ran("review-precautions")
+        # 4.2.7: Screen Sharing's one Release switch is off (every lane: a TestFlight build is a Release one).
+        path = self.root / UNFINISHED_FEATURES
+        text = path.read_text(errors="ignore") if path.is_file() else ""
+        if not re.search(r"\bcase screenSharing\b", text) or not re.search(r"\bvar releaseEnabled: Bool \{\s*false\s*\}", text):
+            self.add("appstore.screen-sharing-hidden", "4.2.7", "blocker",
+                     "Screen Sharing is not held off in Release builds (UnfinishedFeature.releaseEnabled is not `{ false }` "
+                     "with a screenSharing case): the Mac's whole screen on the iPhone makes the app the remote desktop "
+                     "client the review notes say it is not. Ship it only with a new 4.2.7 answer, and update this check",
+                     UNFINISHED_FEATURES)
+        if not self.strict:
+            return
+        # 4.2.7: the notes say what the app is and how it reaches the Mac.
+        notes_rel = REVIEW_NOTES_BY_LANE.get(self.lane, REVIEW_NOTES)
+        notes = self.root / notes_rel
+        said = notes.read_text(errors="ignore") if notes.is_file() else ""
+        said = re.sub(r"^##.*(?:\n|$)", "", said, flags=re.M)
+        missing = [what for what, pattern in REMOTE_DESKTOP_NOTES if not re.search(pattern, said)]
+        if missing:
+            self.add("review-notes.remote-desktop", "4.2.7", "blocker",
+                     "the App Review notes do not answer 4.2.7 (remote desktop clients); they never say "
+                     + "; ".join(missing), notes_rel)
+        # 2.3.6: the age rating answers are recorded and match what the app does.
+        record_path = self.root / AGE_RATING_FILE
+        try:
+            record = json.loads(record_path.read_text())
+            answers = record["answers"]
+            assert isinstance(answers, dict)
+        except (OSError, ValueError, KeyError, TypeError, AssertionError) as exc:
+            self.add("metadata.age-rating", "2.3.6", "blocker",
+                     f"no readable age rating record ({type(exc).__name__}): record App Store Connect's answers in "
+                     f"{AGE_RATING_FILE} (asc age-rating view --app <id>)", AGE_RATING_FILE)
+            return
+        unanswered = [key for key in AGE_RATING_KEYS if key not in answers]
+        if unanswered:
+            self.add("metadata.age-rating", "2.3.6", "blocker",
+                     f"the age rating record gives no answer for {', '.join(unanswered)}", AGE_RATING_FILE)
+        browser = next((p for p, t in self.linked_texts().items() if WEB_BROWSER.search(t)), None)
+        if browser is not None and answers.get("unrestrictedWebAccess") is not True:
+            self.add("metadata.age-rating", "2.3.6", "blocker",
+                     "the app has a web browser that opens any website, but the age rating record answers "
+                     "unrestrictedWebAccess false", f"{AGE_RATING_FILE} ({self.rel(browser)})")
+
     def check_background_modes(self, plist: dict, where: str) -> None:
         """2.5.4: every background mode is used for its purpose by the code a shipping build
         compiles (DEBUG-only voice code keeps no `audio` mode in a Release build)."""
@@ -1526,6 +1602,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
         lint.check_privacy_manifests()
         lint.check_store_rules()
         lint.check_common_rejection_rules(lint.project_info())
+        lint.check_review_precautions()
         for rel in APPSTORE_ENTITLEMENTS:
             if lint.strict and (root / rel).is_file():
                 ents = plistlib.loads((root / rel).read_bytes())
@@ -1727,6 +1804,11 @@ def asc_validated_version(path: Path) -> str:
 
 
 def guideline_for_asc(code: str) -> str:
+    # asc_review_package.py preflight's checks (asc-preflight.json).
+    if code.startswith("age_rating"):
+        return "2.3.6"
+    if code.startswith("review.demo_account"):
+        return "2.1"
     if code.startswith("privacy"):
         return "5.1.1"
     if code.startswith(("screenshots", "metadata")):

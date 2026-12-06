@@ -78,6 +78,10 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
+    "CMUX_NEXT_PERF_CRON_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
     "NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": {
       "fallback": "another runner pool",
       "after_minutes": 10,
@@ -99,7 +103,7 @@
       "note": "Kept in the maintainers' notes."
     },
     "CI_OVERFLOW_LINUX": {
-      "fallback": "another runner pool",
+      "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
       "after_minutes": 5
     },
     "CI_FORK_LINUX_RUNNER": {
@@ -138,10 +142,6 @@
     },
     "CI_CLOUD_OVERFLOW_SAVED": {
       "fallback": "another runner pool",
-      "after_minutes": 5
-    },
-    "CI_OVERFLOW_LINUX": {
-      "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
       "after_minutes": 5
     },
     "CI_CONTROL_RUNNER": {
@@ -352,6 +352,10 @@
     "CI_REPAIR_SKIP_FLEET": {
       "fallback": "another runner pool",
       "after_minutes": 10
+    },
+    "SIGNER_HANDOFF_RUNNER": {
+      "fallback": "none by design: unset skips the one-shot job (its if: needs the variable), and the keys must land on the one signing Mac named, so no other pool may take it",
+      "after_minutes": 5
     }
   },
   "nightly_workflow_marker": "nightly",

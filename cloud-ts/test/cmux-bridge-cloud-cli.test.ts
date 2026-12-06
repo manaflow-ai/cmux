@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CLOUD_OPS, cloudCommand, cloudContext, findOp, handleCloudMcp, parseArgs } from "../apps/cmux-bridge/src/cli-cloud.ts";
+import { CLOUD_OPS, cloudCommand, cloudContext, findOp, handleCloudMcp, parseArgs, startNotes } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { type Plane, afterAll, beforeAll, start, test } from "./plane.ts";
 import { git, makeRepo, tmp } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
@@ -239,7 +239,8 @@ test("a chat on a repository, then its machine: list, pause, wake, start another
   const second = await cloud(["start-chat", "--prompt", "second", "--machine", machine, "--wait", "--timeout", "60"]);
   expect(second.json).toMatchObject({ machine_id: machine, state: "ended" });
 
-  const deleted = await cloud(["machines", "delete", machine]);
+  // `--yes` is taken (a script's habit) and changes nothing: the command asks nothing.
+  const deleted = await cloud(["machines", "delete", machine, "--yes"]);
   expect(deleted.json).toEqual({ machine_id: machine, name: expect.any(String), deleted: true });
   const after = await cloud(["machines", "list"]);
   expect(after.json.machines.find((m: { machine_id: string }) => m.machine_id === machine)).toBeUndefined();
@@ -365,3 +366,30 @@ test("the bridge program itself takes `cloud` and `mcp`", async () => {
   expect(answers.find((a) => a.id === 1)?.result.serverInfo.name).toBe("cmux-cloud-v2");
   expect(answers.find((a) => a.id === 2)?.result.structuredContent).toMatchObject({ ok: true });
 }, 60_000);
+
+test("doctor says when the plan's machines are all taken, where the backend names the cap", async () => {
+  const { machineRoom } = await import("../apps/cmux-bridge/src/cli-cloud");
+  const plan = { cloud: true, enforced: true, upgrade: null };
+  expect(machineRoom(plan)).toEqual({});
+  expect(machineRoom({ ...plan, machines: null })).toEqual({});
+  expect(machineRoom({ ...plan, machines: { max: 20, held: 3 } })).toEqual({ machines: { held: 3, max: 20 }, at_machine_limit: false });
+  expect(machineRoom({ ...plan, machines: { max: 20, held: 20 } })).toEqual({ machines: { held: 20, max: 20 }, at_machine_limit: true });
+});
+
+test("a start's own steps that failed are its notes: the newest word of each, never an agent's tool call", () => {
+  const th = "th_abc";
+  const ev = (id: string, status: string, detail?: string, title = "Environment e1") => ({ ev: { t: "tool", id, title, status, ...(detail ? { detail } : {}) } });
+  expect(
+    startNotes(th, [
+      ev(`env-${th}`, "running"),
+      ev(`env-${th}`, "failed", "the vault would not grant this machine the environment's secrets, so the chat started without them: API_KEY."),
+      ev(`repo-${th}`, "running", undefined, "Clone acme/app"),
+      ev(`repo-${th}`, "completed", undefined, "Clone acme/app"),
+      // The agent's own tool call that failed is no note of the start.
+      ev("toolu_01", "failed", "exit 1", "Bash"),
+      { ev: { t: "text" } },
+    ]),
+  ).toEqual([{ title: "Environment e1", detail: "the vault would not grant this machine the environment's secrets, so the chat started without them: API_KEY." }]);
+  // A step that failed and then went through says nothing.
+  expect(startNotes(th, [ev(`env-${th}`, "failed", "x"), ev(`env-${th}`, "completed")])).toEqual([]);
+});
