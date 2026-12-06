@@ -135,7 +135,6 @@ release_runner() {
     "$HOME/cmux-tui-target/main"|"$HOME/cmux-tui-target/next") ;;
     *)
       printf 'no warm target family linked at cmux-tui/target; nothing to commit\n'
-      sync || true
       phone_home_with_retry completed || echo "warning: could not report completed" >&2
       exit 0 ;;
   esac
@@ -150,7 +149,10 @@ release_runner() {
       "$repo_root" "$target_dir/.cmux-testbox-source-mtimes.tsv" \
       || echo "warning: could not record source mtimes" >&2
   fi
-  sync || true
+  # Flush only the warm target's filesystem, bounded: a bare `sync` waits on every
+  # filesystem of a shared host and held the hold-cap test past its 60 s bound
+  # (main run 47336621570).
+  timeout 120 sync -f "$target_dir" || true
   phone_home_with_retry completed || echo "warning: could not report completed" >&2
   exit 0
 }

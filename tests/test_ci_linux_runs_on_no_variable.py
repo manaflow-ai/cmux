@@ -193,6 +193,8 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertEqual([bool(VAR.search(OVERFLOW_SWITCH.sub("", v))) and is_linux(v) for v in values],
                          [True, False, False])
         self.assertFalse(VAR.search("${{ fromJSON(github.event.inputs.labels) }}"))
+        self.assertFalse(VAR.search("${{ fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}"))
+        self.assertTrue(VAR.search("${{ fromJSON(vars.RUNNER_POOLS).linux }}"))
 
 
 if __name__ == "__main__":
