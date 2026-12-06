@@ -72,6 +72,7 @@ on:
       - "Resources/**"
       - "Assets.xcassets/**"
       - "AppIcon.icon/**"
+      - "AppIcons/**"
       - "App/**"
       - "**/*.rs"
       - "**/Cargo.toml"

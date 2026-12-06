@@ -50,6 +50,7 @@
         "*/Info.plist",
         "Resources/**",
         "AppIcon.icon/**",
+        "AppIcons/**",
         "Assets.xcassets/**",
         "ghostty",
         "ghostty-next",
