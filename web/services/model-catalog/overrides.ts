@@ -77,7 +77,9 @@ const GATEWAY_VARIANTS = [
 
 /** The catalog's `searchWords`: spellings the app's model search reads besides model names. A word added
  *  here reaches every app at its next catalog refresh (about an hour), with no app release. The app
- *  keeps its own copy of these as a fallback and never lets a word here change one it already knows. */
+ *  keeps its own copy of these as a fallback and never lets a word here change one it already knows.
+ *  A level or mode spelling is never a model word: pick one no model name uses ("pro", "mini" would
+ *  hide those models from search). */
 export const SEARCH_WORDS: SearchWords = {
   efforts: {
     medium: ["med", "mid"],

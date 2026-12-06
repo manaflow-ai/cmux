@@ -294,7 +294,8 @@ describe("model menu search over a realistic catalog", () => {
         pick?.kind === "combo"
           ? { harness: pick.harness, model: pick.model, effort: pick.effort ?? null, fast: pick.fast === true }
           : pick?.kind === "land"
-            ? { harness: "claude", model: pick.model, effort: null, fast: false }
+            ? // `onLand` lands a model of the chat's own harness only (ModelPicker pickQuick): Claude Code.
+              { harness: "claude", model: pick.model, effort: null, fast: false }
             : { harness: "", model: "", effort: null, fast: false, other: pick };
       const summary = `${context}; Return landed ${JSON.stringify(landed)}`;
       expect(got.harness, summary).toMatch(want.harness);
@@ -326,6 +327,8 @@ describe("search words delivered with the catalog", () => {
     try {
       // Before: the bundled words know none of them.
       let landed = await openPicker(bundled as ModelCatalog);
+      await type("neon");
+      expect(highlighted()?.id, "the menu lists Gemini 4 Neon").toBe("gemini-4-neon");
       await type("neon ludicrous");
       expect(highlighted(), "an unknown word finds nothing").toBeUndefined();
       act(() => root?.unmount());
@@ -345,7 +348,12 @@ describe("search words delivered with the catalog", () => {
       landed = await openPicker(catalog);
       await type("opus ucx");
       await pressReturn();
-      expect(landed.at(-1)).toMatchObject({ kind: "combo", harness: "claude", effort: "ultracode" });
+      expect(landed.at(-1)).toMatchObject({
+        kind: "combo",
+        harness: "claude",
+        model: "claude-opus-5-5",
+        effort: "ultracode",
+      });
       act(() => root?.unmount());
       root = undefined;
 

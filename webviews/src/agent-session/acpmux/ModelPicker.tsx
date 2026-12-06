@@ -40,7 +40,7 @@ import { useHarnessUpdates } from "./harnessUpdateList";
 import { HarnessUpdatesSection, HarnessUpdateButton } from "./HarnessUpdates";
 import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./modelPickerLayout";
 import { curatedSections, modelSections } from "./modelSections";
-import { ModelSearchIndex, type SearchOptions } from "./modelSearch";
+import { FUZZY_TIER, ModelSearchIndex, type SearchOptions } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
 import {
   effortWords,
@@ -1411,7 +1411,8 @@ export function ModelPicker(given: ModelPickerProps) {
         seen.add(model);
         const effort = landedEffort(model, typed, index.offersMode(at, typed));
         const fast = landedFast(model, typed);
-        const tier = index.tier(at, typed);
+        // Placed as the index places the harness (ModelSearchIndex.find), by the words the matches were found by.
+        const tier = index.tier(at, words === typed.words ? typed : { ...typed, words }) + (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
         // The menu heads each harness's matches with its name; one a pick signs in first says so.
         const setup = signInNoteFor(entry);
         const hint = [model.provider, effort, fast ? fastText : undefined, setup].filter(Boolean).join(" · ");

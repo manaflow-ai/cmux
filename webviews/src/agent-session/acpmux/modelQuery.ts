@@ -76,7 +76,7 @@ export function queryWords(catalog?: SearchWords): QueryWords {
   const modes = new Map<string, string>();
   for (const words of [BUILT_IN_SEARCH_WORDS, catalog]) {
     addSpellings(efforts, words?.efforts, () => true);
-    addSpellings(modes, words?.modes, (id) => id.toLowerCase() in MODE_EFFORT);
+    addSpellings(modes, words?.modes, (id) => Object.hasOwn(MODE_EFFORT, id.toLowerCase()));
   }
   // A word is one thing: a mode spelling that also names an effort stays the effort.
   for (const word of efforts.keys()) modes.delete(word);
@@ -250,7 +250,10 @@ export function queryFlatWords(query: ParsedQuery): string[] {
 /// A family followed by a version ("astra-6.2"), which also names the id that ends "6.2-astra".
 const FAMILY_VERSION = /^([a-z]+)-(\d+(?:\.\d+)*)$/;
 
-/// `fitsQuery` on a model's `keys`, with the query's `flatWords` (queryFlatWords).
+/// `fitsQuery` on a model's `keys`, with the query's `flatWords` (queryFlatWords). This and
+/// `fitsQuery`/`matchingModels` keep the older filter (a named level or Fast drops a model that lacks it)
+/// as the reference the search tests compare with; the picker's search (modelSearch.ts) orders by them
+/// instead (`levelFit`).
 export function fitsKeys(
   keys: SearchKeys,
   model: QueryModel,
@@ -319,10 +322,15 @@ export function landedEffort(
   const has = listed.find((effort) => effort.toLowerCase() === wanted);
   if (query.mode && offersMode && has) return query.mode;
   if (listed.length === 0 || has) return modelEffort(model, wanted);
-  return nearestLevel(
+  const recommended = model.defaultEffort?.toLowerCase();
+  const nearest = nearestLevel(
     wanted,
-    listed.map((id) => ({ id, name: id, ...(id === model.defaultEffort ? { recommended: true } : {}) })),
+    listed.map((effort) => {
+      const id = effort.toLowerCase();
+      return { id, name: id, ...(id === recommended ? { recommended: true } : {}) };
+    }),
   );
+  return modelEffort(model, nearest);
 }
 
 /// Whether the query landed Fast on `model`: it named Fast and the model does not say it has none.

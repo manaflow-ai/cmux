@@ -162,9 +162,12 @@ export class ModelSearchIndex<M extends QueryModel, E> {
 
     // Each harness's tier (lower first), from its best match: a harness the query names, then what
     // its catalog lists for the effort, mode and Fast the query named.
+    // Read from the rows that hold the typed words; a harness matched only by letters in order or a
+    // typo ("neon" in "Nemotron") takes its place from those, after every harness that holds them.
+    const text = words.join(" ");
     const tierOf = new Map<E, number>();
     for (const row of matched) {
-      const tier = this.tier(row.at, query);
+      const tier = this.tier(row.at, query) + (this.text.holdsWords(row.at, text) ? 0 : FUZZY_TIER);
       const was = tierOf.get(row.entry);
       if (was === undefined || tier < was) tierOf.set(row.entry, tier);
     }
@@ -172,7 +175,6 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     // One stable sort by harness tier (a harness's rows stay together, catalog order within a tier).
     const rows = tiers.size > 1 ? [...matched].sort((a, b) => tierOf.get(a.entry)! - tierOf.get(b.entry)!) : matched;
     // The words hold in the row's texts (matchStrength's tiers), or only fuzzily (after all of them).
-    const text = words.join(" ");
     const strength = (row: SearchRow<M, E>) =>
       this.text.holdsWords(row.at, text) ? matchStrength(row.model.name, words) : 4;
     const ranked = newestFirstBySection(
@@ -195,13 +197,15 @@ const queryKey = (query: ParsedQuery) =>
 const NO_MODES: readonly string[] = [];
 
 /// A match's place among the harnesses (lower first): a harness the query names, then how its catalog
-/// stands to the level, mode and Fast the query named. The chat's own harness lists a model that lacks
-/// the level at its nearest one, as good as a harness that lists no levels (and ahead of it in catalog
-/// order): "opus 4.5 max" on a Claude Code chat lands Claude Code's Opus 4.5 at High, not a router's.
-/// A harness's place is its best match's.
+/// stands to the level, mode and Fast the query named: it lists them, then the chat's own harness (it
+/// lands a level the model lacks at its nearest one: "opus 4.5 max" on a Claude Code chat lands Claude
+/// Code's Opus 4.5 at High, not a router's), then a harness that lists no levels, then one that lacks
+/// them. A harness's place is its best match's.
 export function searchTier(harnessNamed: boolean, fit: LevelFit, own = false): number {
-  return (harnessNamed ? 0 : 3) + (fit === "fits" ? 0 : fit === "unknown" || own ? 1 : 2);
+  return (harnessNamed ? 0 : 4) + (fit === "fits" ? 0 : own ? 1 : fit === "unknown" ? 2 : 3);
 }
+/// Added to the tier of a match found only by letters in order or a typo.
+export const FUZZY_TIER = 8;
 
 /// Whether a query word names harness `name` (a word of the name starts with it: "copilot" names
 /// GitHub Copilot, "pi" names Pi but not Copilot). Two letters at least: one names too much.

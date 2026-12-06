@@ -336,6 +336,8 @@ fn spelling_ok(word: &str) -> bool {
         && chars.all(|c| (c.is_alphanumeric() && !c.is_uppercase()) || ".+-".contains(c))
 }
 
+/// A malformed `searchWords` is dropped, never the catalog: the picker keeps its built-in words, and a
+/// bad spelling must not stop every other catalog update (a withdrawn model among them).
 fn check_search_words(words: &SearchWords) -> Result<(), CatalogError> {
     let tables = [("efforts", &words.efforts), ("modes", &words.modes), ("models", &words.models)];
     for (name, table) in tables {
@@ -396,8 +398,9 @@ pub fn parse(body: &[u8]) -> Result<Catalog, CatalogError> {
     ensure(catalog.providers.iter().all(|(id, p)| slug_ok(id) && text_ok(&p.name)), || {
         "a provider is malformed".into()
     })?;
-    if let Some(words) = &catalog.search_words {
-        check_search_words(words)?;
+    if let Some(Err(e)) = catalog.search_words.as_ref().map(check_search_words) {
+        tracing::warn!("model catalog: searchWords ignored: {e}");
+        catalog.search_words = None;
     }
     sanitize(&mut catalog);
     Ok(catalog)

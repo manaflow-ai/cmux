@@ -451,7 +451,7 @@ export function searchGroups(
   // among those, a family the query names or whose catalog lists what it named first (`tier`), each
   // in rail order.
   const rank = (group: QuickSearchGroup) =>
-    Math.min(...group.rows.map((row) => row.rank ?? 0)) * 16 + Math.min(...group.rows.map((row) => row.tier ?? 0));
+    Math.min(...group.rows.map((row) => row.rank ?? 0)) * 32 + Math.min(...group.rows.map((row) => row.tier ?? 0));
   return [...groups.values()]
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {
