@@ -6103,11 +6103,7 @@ jobs:
           LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
         run: scripts/ci/cmux-tui-mark-daemon-tested.sh "$KEY_V2" "$LEGACY_KEY"
 
-      # The feat-cmux-next channel moves here, right after the marker, not in point-feat-channel's own job: that
-      # job's runner setup and checkout took about 2.5 of its 3 minutes on the path from a merge to every Linux
-      # host (run 45557717558: marker 06:37:09Z, channel written 06:40:37Z; goal fleet-core-skew, RFD 0178:
-      # "fixes hot-swap to every session on merge"). The same script, so the same daemon-tested check, forward-only
-      # compare-and-swap and git fallback. A failed point here leaves `pointed` unset and point-feat-channel tries.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
       - name: Point the feat-cmux-next channel at this tree
         id: point
         if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
@@ -6206,20 +6202,7 @@ jobs:
             echo "::warning title=Team-signed tree not requested::gh workflow run cmux-tui-team-signed.yml --ref nightly-next failed (the file may not be on nightly-next yet); dispatch it by hand with -f commit=$SHA"
           fi
 
-  # Linux hosts keep their daemon on the newest feat-cmux-next build by
-  # themselves (`acpmux host self-update`, run by their acpmux-update.timer):
-  # they read cmux-tui/channels/feat-cmux-next.json, the tree key, commit and
-  # acpmux sha256s of the newest feat-cmux-next push whose tree is published
-  # and daemon-tested. Every such push points it there, also one whose tree
-  # another run tested (publish-tree-tested is then skipped); the script
-  # checks the marker and moves the pointer only forward, failing closed. No
-  # concurrency group: GitHub would replace a pending job with the next one to
-  # queue, which may be an older push's. Runs that overlap are safe because the
-  # write is a compare-and-swap (tests/test_cmux_tui_point_channel.py).
-  # A tested tree from an earlier run can advance the channel while this window's publisher is
-  # still building/testing. Keep this independent of coalesce and publish-tree-tested: otherwise
-  # every skipped push waits for the same window that stranded the channel (2026-11-27).
-  # The marker job still points immediately on a pass; point-feat-channel remains its fallback.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
   keep-feat-channel:
     name: keep the feat-cmux-next channel on the newest tested tree
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
@@ -6275,13 +6258,7 @@ jobs:
       group: cmux-tui-point-feat-${{ github.ref }}
       cancel-in-progress: false
     needs: [tree-preflight, publish-tree-tested]
-    # A dispatch on feat-cmux-next points too (Leo, 2026-11-25: "really accelerate efficiency improvements
-    # dev builds etc. they cannot be slow. do not catch-22 yourselves."): pushes coalesce into one build an hour, so a
-    # merged acpmux fix waited up to an hour (or a failed hour, two) before Linux hosts could install it. The script
-    # records GITHUB_SHA, the commit this run checked out, and moves only forward past the channel's commit, only
-    # to a daemon-tested tree, so a dispatch of an older or untested commit leaves the channel as it is.
-    # A run that wrote the marker already pointed in publish-tree-tested (outputs.pointed): this job runs for a
-    # tree another run tested (publish-tree-tested skipped) or when that point step failed.
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' && needs.publish-tree-tested.outputs.pointed != 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
@@ -6319,11 +6296,7 @@ jobs:
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh feat-cmux-next "$KEY"
 
-      # The in-between, owned: any run on feat-cmux-next points the channel at the newest published,
-      # daemon-tested tree it skipped, whichever run published or tested it. Before, only that tree's
-      # own run could point at it, so a tested tree whose run never pointed (62687afe550b at 3cd71dcc6bb2,
-      # 2026-11-23) held the channel 170+ commits behind until a later tree passed. Leo, 2026-11-23:
-      # "but why is it a job. we own/should own the in-between. like ci v2. we own the end to end."
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
       - name: Point the channel at any tested tree it skipped (channel keeper)
         if: ${{ !cancelled() }}
         env:
