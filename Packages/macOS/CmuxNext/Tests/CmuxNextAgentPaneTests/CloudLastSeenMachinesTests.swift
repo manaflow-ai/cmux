@@ -1,4 +1,5 @@
 import CmuxNextCloud
+@testable import CmuxNextCompat
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -47,12 +48,12 @@ struct CloudLastSeenMachinesTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         lastSeen.keep(machines, for: account)
         await lastSeen.settled()
-        lastSeen.markReadyAtLaunch(for: account) // off: nothing may show, so nothing is ready
+        await lastSeen.markReadyAtLaunch(for: account) // off: nothing may show, so nothing is ready
         #expect(!lastSeen.markedReady)
         defaults.set(true, forKey: CloudLastSeenMachines.showKey)
-        lastSeen.markReadyAtLaunch(for: ["someone-else", "t-last-seen"]) // no kept list for this account
+        await lastSeen.markReadyAtLaunch(for: ["someone-else", "t-last-seen"]) // no kept list for this account
         #expect(!lastSeen.markedReady)
-        lastSeen.markReadyAtLaunch(for: account)
+        await lastSeen.markReadyAtLaunch(for: account)
         #expect(lastSeen.markedReady)
     }
 
@@ -61,17 +62,17 @@ struct CloudLastSeenMachinesTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         lastSeen.keep(machines, for: account)
         await lastSeen.settled()
-        let shown = try #require(lastSeen.shown(for: account))
+        let shown = try #require(await lastSeen.shown(for: account))
         #expect(shown.machines == machines)
         #expect(shown.at == clock.now)
-        #expect(lastSeen.shown(for: ["u-last-seen", "another-team"]) == nil)
-        #expect(lastSeen.shown(for: ["someone-else", "t-last-seen"]) == nil)
+        #expect(await lastSeen.shown(for: ["u-last-seen", "another-team"]) == nil)
+        #expect(await lastSeen.shown(for: ["someone-else", "t-last-seen"]) == nil)
         // Signed out keeps nothing; off (the default) shows nothing, though the list is still kept.
         lastSeen.keep(machines, for: [nil, nil])
         await lastSeen.settled()
         #expect(files(dir).count == 1)
         defaults.set(false, forKey: CloudLastSeenMachines.showKey)
-        #expect(lastSeen.shown(for: account) == nil)
+        #expect(await lastSeen.shown(for: account) == nil)
         let refreshes = Refreshes()
         #expect(await lastSeen.inventory(for: account, team: nil, teams: []) { refreshes.count += 1; return true } == nil)
         #expect(refreshes.count == 0)
@@ -88,13 +89,13 @@ struct CloudLastSeenMachinesTests {
         lastSeen.keep(machines, for: account)
         await lastSeen.settled()
         #expect(try kept(dir) == first)
-        #expect(lastSeen.shown(for: account)?.at == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(await lastSeen.shown(for: account)?.at == Date(timeIntervalSince1970: 1_800_000_000))
         // A change is written.
         clock.now += 60
         lastSeen.keep([machines[0]], for: account)
         await lastSeen.settled()
         #expect(try kept(dir) != first)
-        #expect(lastSeen.shown(for: account)?.machines == [machines[0]])
+        #expect(await lastSeen.shown(for: account)?.machines == [machines[0]])
         // So is the same list an hour on, so an app left running never ages out its own list.
         let changed = try kept(dir)
         clock.now += 3600
@@ -116,7 +117,7 @@ struct CloudLastSeenMachinesTests {
         lastSeen.forget()
         await lastSeen.settled()
         #expect(files(dir) == ["notes.json"])
-        #expect(lastSeen.shown(for: account) == nil)
+        #expect(await lastSeen.shown(for: account) == nil)
     }
 
     @Test func backgroundRefreshesBackOffWhileReadsFail() async throws {
@@ -194,4 +195,34 @@ struct CloudLastSeenMachinesTests {
         let list = try #require(await AgentPaneCloudMachineRequest.list.reply(cloud, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
         #expect(list["lastSeenAt"] != nil)
     }
+
+    #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin) // the meter is compiled only with the detector
+    /// RFD 0226 slice 4: the kept list's file read is a `blocking`-class op. `shown(for:)` awaits it off the main
+    /// thread; the old path read it inline on the main actor (`readNow` from here is exactly that). The meter
+    /// (``blockingBridgeCall(_:_:)``) records main-thread calls and their time. Prints both, the PR's before and after.
+    @Test func theKeptListReadNeverRunsOnTheMainThread() async throws {
+        let (lastSeen, dir, _, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        lastSeen.keep(machines, for: account)
+        await lastSeen.settled()
+        let calls = 200
+        let request = CloudLastSeenMachines.Load(dir: dir.path, user: "u-last-seen", team: "t-last-seen", now: 1_800_000_000_000)
+
+        let before = BlockingViolationTable(startsDrain: false)
+        BlockingViolationTable.$scoped.withValue(before) {
+            for _ in 0..<calls { _ = CloudLastSeenMachines.readNow(request) } // the old path: inline on main
+        }
+        let after = BlockingViolationTable(startsDrain: false)
+        await BlockingViolationTable.$scoped.withValue(after) {
+            for _ in 0..<calls { _ = await lastSeen.shown(for: account) }
+        }
+        let was = BlockingDetector(table: before).bridgeCalls.first { $0.op == "cloud_machine_last_seen_load" }
+        let now = BlockingDetector(table: after).bridgeCalls.first { $0.op == "cloud_machine_last_seen_load" }
+        print("rfd0226-slice4 cloud_machine_last_seen_load, \(calls) calls: before (inline) \(was?.slowCalls ?? 0) on the main thread, "
+            + "main-thread time total \(was?.totalNanos ?? 0) ns, per call \((was?.totalNanos ?? 0) / UInt64(calls)) ns, max \(was?.maxNanos ?? 0) ns; "
+            + "after (shown(for:)) \(now?.slowCalls ?? 0) on the main thread, \(now?.totalNanos ?? 0) ns")
+        #expect((was?.slowCalls ?? 0) == calls)
+        #expect((now?.slowCalls ?? 0) == 0, "the kept list's read ran on the main thread")
+    }
+    #endif
 }

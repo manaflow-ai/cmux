@@ -1,4 +1,5 @@
 public import CmuxNextCloud
+import CmuxNextCompat
 public import Foundation
 
 /// The machine list each team last answered, kept on this Mac so a cold start with the control
@@ -41,19 +42,35 @@ public final class CloudLastSeenMachines {
     public var shows: Bool { defaults.bool(forKey: Self.showKey) }
 
     /// The kept list for `account` (`[user id, team id]`) when it may be shown now; nil otherwise.
-    public func shown(for account: [String?]) -> (at: Date, machines: [AgentPaneCloudMachines.Machine])? {
+    ///
+    /// The file read is a `blocking`-class bridge op (RFD 0226, slice 4: `cloud_machine_last_seen_load` reads the kept
+    /// file off disk), so it runs on the global executor and the main actor only awaits the answer.
+    public func shown(for account: [String?]) async -> (at: Date, machines: [AgentPaneCloudMachines.Machine])? {
         guard shows, let dir, let user = account.first ?? nil, !user.isEmpty else { return nil }
         let request = Load(dir: dir, user: user, team: account.count > 1 ? account[1] : nil, now: Self.ms(now()))
-        guard let snapshot = CloudMachineRules().call("cloud_machine_last_seen_load", request, as: LoadReply.self)?.snapshot else { return nil }
+        guard let snapshot = await Self.read(request) else { return nil }
         if !markedReady { markedReady = true; AgentPaneLaunchTimings.shared.mark(Self.readyMark) }
         return (Date(timeIntervalSince1970: Double(snapshot.at) / 1000), snapshot.machines.map(Self.machine))
     }
 
     /// Reads the kept list for `account` once at launch, so ``readyMark`` says when it is ready without the picker
     /// asking; a no-op once marked or while the kept list is off (`shows`). Nothing is drawn.
-    public func markReadyAtLaunch(for account: [String?]) {
+    public func markReadyAtLaunch(for account: [String?]) async {
         guard !markedReady else { return }
-        _ = shown(for: account)
+        _ = await shown(for: account)
+    }
+
+    /// The kept file's read, off the caller's actor. A call that reaches the main thread anyway is recorded for
+    /// `debug.blocking` under `cloud_machine_last_seen_load` ([`blockingBridgeCall`]).
+    @concurrent private static func read(_ request: Load) async -> Snapshot? {
+        readNow(request)
+    }
+
+    /// The read itself, on whatever thread calls it (the bench's "before" calls it from the main actor).
+    nonisolated static func readNow(_ request: Load) -> Snapshot? {
+        blockingBridgeCall("cloud_machine_last_seen_load") {
+            CloudMachineRules().call("cloud_machine_last_seen_load", request, as: LoadReply.self)?.snapshot
+        }
     }
 
     /// A cold start's answer to the picker: the kept list for `account` marked last seen (never
@@ -64,7 +81,7 @@ public final class CloudLastSeenMachines {
     /// fresh list), the kept list again when it did not.
     public func inventory(for account: [String?], team: AgentPaneCloudMachines.Team?, teams: [AgentPaneCloudMachines.Team], fresh: Bool = false,
                           refresh: @escaping @MainActor () async -> Bool) async -> AgentPaneCloudMachines.Inventory? {
-        guard let kept = shown(for: account) else { return nil }
+        guard let kept = await shown(for: account) else { return nil }
         if fresh {
             if await refreshNow(refresh) { return nil }
         } else if refreshing == nil, refreshDue {
@@ -133,7 +150,7 @@ public final class CloudLastSeenMachines {
 
     private nonisolated static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
-    private nonisolated struct Row: Codable, Sendable {
+    nonisolated struct Row: Codable, Sendable {
         var id: String, name: String, stage: String
         var evictAt: Int64?
         var size: Size?
@@ -149,12 +166,12 @@ public final class CloudLastSeenMachines {
                                        size: row.size.map { .init(cpu: $0.cpu, memoryMb: $0.memoryMb, diskMb: $0.diskMb) })
     }
 
-    private nonisolated struct Size: Codable, Sendable { var cpu: Int?, memoryMb: Int?, diskMb: Int? }
+    nonisolated struct Size: Codable, Sendable { var cpu: Int?, memoryMb: Int?, diskMb: Int? }
     private nonisolated struct Save: Encodable, Sendable { var dir: String, user: String, team: String?, at: Int64, machines: [Row] }
     private nonisolated struct SaveReply: Decodable { var ok: Bool, written: Bool? }
-    private nonisolated struct Load: Encodable { var dir: String, user: String, team: String?, now: Int64 }
-    private nonisolated struct LoadReply: Decodable { var snapshot: Snapshot? }
-    private nonisolated struct Snapshot: Decodable { var at: Int64, machines: [Row] }
+    nonisolated struct Load: Encodable { var dir: String, user: String, team: String?, now: Int64 }
+    nonisolated struct LoadReply: Decodable { var snapshot: Snapshot? }
+    nonisolated struct Snapshot: Decodable { var at: Int64, machines: [Row] }
     private nonisolated struct RefreshDue: Encodable { var failures: UInt32, sinceLastMs: Int64? }
     private nonisolated struct RefreshDueReply: Decodable { var due: Bool }
 }
