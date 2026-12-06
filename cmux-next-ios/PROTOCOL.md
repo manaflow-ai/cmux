@@ -1308,14 +1308,19 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   home_confirmed?}`, or any other field the daemon's `agent-session-start`
   takes from the Mac app (an older Mac refuses every other field); hostd adds
   `app_host`, this Mac's own agent tab host, and answers `unavailable` when the
-  Mac app has no such host.
+  Mac app has no such host. `agent-session-trust {surface, cwd, level?,
+  home_confirmed?}` gets the same `app_host` when the phone names none
+  (`agent-session-trust-app-tab-v1`), so the phone's Trust Folder for that tab
+  lands in the acpmux the start reads trust from.
   The daemon starts acpmux `session/new` with no policy (the person's default
   permission mode, as on the Mac), in `cwd` or else the store's start folder
   for the tab's workspace, binds the session to the tab and answers `{surface,
   session, harness, conversation, timings_ms}`. Refusals the phone acts on:
   `agent_session.bound` with `data.session` (the Mac started it first: attach
   to that session), `agent_session.untrusted_folder` with `data.cwd` (ask the
-  person, answer acpmux `acp.trust.set` from the phone, start again),
+  person, answer `agent-session-trust` with `level` on this line, or acpmux
+  `acp.trust.set` on a Mac without `agent-session-trust-app-tab-v1`, start
+  again),
   `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
   `home_confirmed: true`), `agent_session.harness_missing`. Spec:
   cmux-tui/spec/commands.md, agent-session-start.

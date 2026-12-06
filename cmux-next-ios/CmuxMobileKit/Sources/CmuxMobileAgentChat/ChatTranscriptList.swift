@@ -943,6 +943,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
 
+    /// A tap on the status bar: the transcript controller goes to the top its own way (`scrollTranscript`).
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        scrollDelegate?.scrollViewShouldScrollToTop?(scrollView) ?? true
+    }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         scrollDelegate?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
         if !decelerate {
@@ -1838,6 +1843,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
+        // The native ones among them are laid out on every core at once first; the loop below then
+        // finds each made.
+        var together: [ChatNativeLayouts.Job] = []
+        gather: for turnIndex in (boundary..<end).reversed() {
+            guard let turn = shownTurns[staged[turnIndex]], !turn.unready.isEmpty else { continue }
+            for id in turn.ids.reversed() where turn.unready.contains(id) {
+                guard together.count < Self.steadySyncRows else { break gather }
+                guard let row = rows[id], !streamsOffScreen(row), let job = lookup.job(for: id) else { continue }
+                together.append(job)
+            }
+        }
+        if cellWidth > 0 { lookup.layouts.makeTogether(together) }
         var index = end - 1
         while index >= boundary {
             let turnID = staged[index]
@@ -2194,6 +2211,8 @@ final class ChatRowLookup {
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
         case .worked(let line):
             hasher.combine(line.open)
+        case .backgroundLine(let line):
+            hasher.combine(line.open)
         case .prompt:
             hasher.combine(disclosures.isOpen(PromptFold.key(rowID: row.id)))
         case .chiefContext:
@@ -2356,7 +2375,7 @@ extension ChatRow {
 
     static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "worked", "tool", "toolGroup", "edit", "plan", "permission", "question",
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "other",
-                                  "subagentOf", "subagentFooter"]
+                                  "subagentOf", "subagentFooter", "backgroundLine"]
 
     /// The SwiftUI reuse pool: one per kind, so a reused cell keeps its view structure.
     var hostedReuseKey: String {
@@ -2383,6 +2402,7 @@ extension ChatRow {
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
         case .notice: "notice"
+        case .backgroundLine: "backgroundLine"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
         }
@@ -2452,6 +2472,7 @@ extension ChatRow {
         case .thought, .tool, .toolGroup, .working: return 32
         // One tool-row line; a long host line wraps.
         case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
+        case .backgroundLine(let line): return max(32, lines(line.end.text, chars: 7.8) * 20 + 12)
         // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
         // when the answer follows. A third of a point off per line moved every row under it as each came
         // in (40 answer-only turns, one "Worked for" each).

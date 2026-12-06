@@ -2774,6 +2774,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
 
+      - name: Validate iOS live supervise reads a running app from the host's process list
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_app_running.py
+
       - name: Validate pair-e2e keeps one Mac DerivedData per slot for a rerun of the same tree
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_pair_mac_dd.py

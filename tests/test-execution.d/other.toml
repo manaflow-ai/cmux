@@ -68,6 +68,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_asc_subscription_records.py"
 
 [[test]]
+path = "tests/test_ask_golden_tree.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_attachment_caps_guard.py"
 lane = "linux-guard"
 
