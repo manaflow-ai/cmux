@@ -4,20 +4,20 @@ import XCTest
 /// T48 (Aziz, 2026-12-05): "the transition from any login screen to onboarding should be smoother",
 /// then "code success to onboarding had no transition for me". Every way into the signed-in app and
 /// back out, with the mock account (DEBUG `CMUX_MOBILE_MOCK_AUTH`, signed out by `CMUX_MOBILE_CLEAR_AUTH`,
-/// each email step taking `CMUX_MOBILE_MOCK_AUTH_DELAY` as a network round trip would):
+/// each sign-in taking `CMUX_MOBILE_MOCK_AUTH_DELAY` as a network round trip would):
 ///
 /// - email: the code step's last character verifies, and setup opens (default and accessibility text);
 /// - a provider row (Google; Apple and GitHub end in the same `CmuxMobileAuthModel.signIn(with:)`);
 /// - a returning account (setup done) by email and by provider, into Home;
 /// - sign-out from Settings, back to Welcome.
 ///
-/// The screen is read as often as the simulator gives a screenshot (about one display frame in four)
-/// from just before the sign-in completes until the next screen has settled, and each read is measured
-/// against the settled screen (`HandoffReads`). A hand-off moves the screen from one to the other: no
-/// read jumps most of the way at once (a cut: the email sheet fully up in one read, Setup fully there
-/// in the next), no read is the bare background, the old screen's controls are gone once the new one's
-/// are there, and the screen that arrives does not move after it settles. Light and dark. Run it with
-/// the step's `video` for the 60 fps recording, and with `reducemotion=1` for Reduce Motion.
+/// The app reads its window at every display frame from the update that changes its screen until the
+/// next one has settled (`-cmux-mobile-handoff-meter`, `HandoffMeter`), and the test judges those
+/// frames (`HandoffFrames`): the screen being left goes over several frames, never in one (a cut: the
+/// email sheet fully up in one frame, setup in the next); no frame is the bare background; the screen
+/// that arrives does not move once it is there. A screenshot loop read one frame in five, which cannot
+/// tell a sheet that vanished from one that slid away fast. Light and dark. The run's `video` films
+/// it; `reducemotion=1` runs it with Reduce Motion.
 final class SignInHandoffUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -50,18 +50,11 @@ final class SignInHandoffUITests: XCTestCase {
         for look in ["light", "dark"] { signOutRoute(look) }
     }
 
-    /// PROTOTYPE (T48, removed before landing): each hand-off style side by side.
-    @MainActor func testPrototypeStyles() {
-        for under in ["cut", "fade"] { emailRoute("light", setupDone: false, style: "fade,\(under)") }
-        for open in ["fade", "push", "zoom"] { providerRoute("light", setupDone: false, style: "\(open),cut") }
-    }
-
     // MARK: Routes
 
-    @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false, style: String? = nil) {
-        let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
-        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType,
-                         extra: ["-cmux-mobile-email", "aziz@cmux.dev"] + (style.map { ["-cmux-mobile-handoff-style", $0] } ?? []))
+    @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false) {
+        let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)"
+        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType, extra: ["-cmux-mobile-email", "aziz@cmux.dev"])
         defer { app.terminate() }
         let checkEmail = app.staticTexts["Check your email"]
         XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
@@ -72,35 +65,36 @@ final class SignInHandoffUITests: XCTestCase {
         let tip = app.buttons["Continue"].firstMatch
         if tip.waitForExistence(timeout: 1.5) { tip.tap() }
         field.typeText("42424")
-        pause(1.2)
+        pause(0.8)
         mark("\(name): the code's last character")
-        let reads = readScreen(for: 2.8) { field.typeText("2") }
+        field.typeText("2")
         let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+        let frames = meterFrames(app, name)
         XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in, \(setupDone ? "Home" : "setup")\n\(app.debugDescription)")
         XCTAssertFalse(checkEmail.exists, "\(name): the code step is gone once \(setupDone ? "Home" : "setup") is there")
         XCTAssertFalse(app.buttons["Continue with email"].exists, "\(name): Welcome is gone once \(setupDone ? "Home" : "setup") is there")
-        judge(name, reads: reads, app: app, arrived: arrived, still: !setupDone)
+        judge(name, frames: frames, app: app, arrived: arrived, still: !setupDone)
     }
 
-    @MainActor private func providerRoute(_ look: String, setupDone: Bool, style: String? = nil) {
-        let name = "provider\(setupDone ? "-returning" : "")-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
-        let app = launch(look, signedIn: false, setupDone: setupDone, extra: style.map { ["-cmux-mobile-handoff-style", $0] } ?? [])
+    @MainActor private func providerRoute(_ look: String, setupDone: Bool) {
+        let name = "provider\(setupDone ? "-returning" : "")-\(look)"
+        let app = launch(look, signedIn: false, setupDone: setupDone)
         defer { app.terminate() }
         let google = app.buttons["Continue with Google"]
         XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
         pause(3.5)  // the welcome's intro settles
         mark("\(name): Continue with Google")
-        let reads = readScreen(for: 2.2) { google.tap() }
+        google.tap()
         let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+        let frames = meterFrames(app, name)
         XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in\n\(app.debugDescription)")
         XCTAssertFalse(google.exists, "\(name): Welcome is gone once the next screen is there")
-        judge(name, reads: reads, app: app, arrived: arrived, still: !setupDone)
+        judge(name, frames: frames, app: app, arrived: arrived, still: !setupDone)
     }
 
-    @MainActor private func signOutRoute(_ look: String, style: String? = nil) {
-        let name = "sign-out-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
-        let app = launch(look, signedIn: true, setupDone: true,
-                         extra: ["-cmux-mobile-tab", "settings"] + (style.map { ["-cmux-mobile-handoff-style", $0] } ?? []))
+    @MainActor private func signOutRoute(_ look: String) {
+        let name = "sign-out-\(look)"
+        let app = launch(look, signedIn: true, setupDone: true, extra: ["-cmux-mobile-tab", "settings"])
         defer { app.terminate() }
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 40), "\(name): Settings\n\(app.debugDescription)")
         // The row is at the end of the list, drawn once scrolled to.
@@ -112,41 +106,45 @@ final class SignInHandoffUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "\(name): the confirmation\n\(app.debugDescription)")
         pause(1.0)
         mark("\(name): Sign out")
-        let reads = readScreen(for: 2.2) { confirm.tap() }
+        confirm.tap()
         let welcome = app.buttons["Continue with email"]
+        let frames = meterFrames(app, name)
         XCTAssertTrue(welcome.waitForExistence(timeout: 10), "\(name): Welcome\n\(app.debugDescription)")
         XCTAssertFalse(app.tabBars.firstMatch.exists, "\(name): Home is gone once Welcome is there")
-        judge(name, reads: reads, app: app, arrived: welcome, still: true)
+        judge(name, frames: frames, app: app, arrived: welcome, still: true)
     }
 
     // MARK: Judging
 
-    /// Reads the screen after the hand-off has settled and judges every read (see the class comment).
+    /// Judges the meter's frames (see the class comment), and that the arrived screen stays put after.
     /// `still`: the screen that arrives has nothing moving of its own (setup's first page, Welcome),
-    /// so it must not change at all once settled; Home's mock content may.
-    @MainActor private func judge(_ name: String, reads: [ScreenRead], app: XCUIApplication, arrived: XCUIElement, still: Bool) {
-        pause(0.8)
+    /// so it must not change once settled; Home's mock content may.
+    @MainActor private func judge(_ name: String, frames: [MeterFrame]?, app: XCUIApplication, arrived: XCUIElement, still: Bool) {
+        pause(0.5)
         let frame = arrived.frame
         let settled = XCUIScreen.main.screenshot()
         pause(1.2)
         let later = XCUIScreen.main.screenshot()
         XCTAssertEqual(arrived.frame.minY, frame.minY, accuracy: 0.5, "\(name): the arriving screen's control stays put")
         XCTAssertEqual(arrived.frame.minX, frame.minX, accuracy: 0.5, "\(name): the arriving screen's control stays put")
-        guard let verdict = HandoffReads(reads: reads, settled: settled.image, later: later.image) else {
-            return XCTFail("\(name): no screen reads to judge")
+        if still, let a = Pixels(settled.image, width: 118), let b = Pixels(later.image, width: 118) {
+            XCTAssertLessThan(a.distance(b), 1.0, "\(name): the screen changed after it settled")
         }
+        guard let frames else { return }
+        guard let verdict = HandoffFrames(frames) else { return XCTFail("\(name): the meter's frames could not be read") }
         print("T48-HANDOFF \(name) \(verdict.summary)")
-        attach(name, reads: reads, verdict: verdict, settled: settled)
+        attach(name, frames: frames, verdict: verdict)
         XCTAssertGreaterThan(verdict.span, 6, "\(name): the screens before and after differ (\(verdict.summary))")
-        XCTAssertTrue(verdict.blankReads.isEmpty, "\(name): a read showed only the background: \(verdict.blankReads) (\(verdict.summary))")
-        XCTAssertLessThan(verdict.biggestStep.fraction, HandoffReads.cutFraction,
-                          "\(name): the screen jumped \(Int(verdict.biggestStep.fraction * 100))% of the way between two reads \(Int(verdict.biggestStep.gap * 1000)) ms apart: a cut, not a transition (\(verdict.summary))")
-        XCTAssertGreaterThanOrEqual(verdict.betweenReads, 1,
-                                    "\(name): no read between the old screen and the new one (\(verdict.summary))")
+        XCTAssertNotNil(verdict.arrivedAt, "\(name): the next screen settled within the meter's run (\(verdict.summary))")
+        XCTAssertTrue(verdict.blankFrames.isEmpty,
+                      "\(name): \(verdict.blankFrames.count) frames showed only the background: \(verdict.blankFrames) (\(verdict.summary))")
+        XCTAssertLessThan(verdict.biggestStep.share, HandoffFrames.cutShare,
+                          "\(name): \(Int(verdict.biggestStep.share * 100))% of the screen being left went between frame \(verdict.biggestStep.index - 1) and frame \(verdict.biggestStep.index), \(Int(verdict.biggestStep.gapMs)) ms apart: a cut, not a transition (\(verdict.summary))")
+        XCTAssertGreaterThanOrEqual(verdict.betweenFrames, HandoffFrames.minBetweenFrames,
+                                    "\(name): \(verdict.betweenFrames) frames between the screen being left and the next one (\(verdict.summary))")
         if still {
-            XCTAssertLessThan(verdict.drift, 1.0, "\(name): the screen changed after it settled (\(verdict.summary))")
             XCTAssertTrue(verdict.movedAfterArriving.isEmpty,
-                          "\(name): the screen moved after it arrived: reads \(verdict.movedAfterArriving) (\(verdict.summary))")
+                          "\(name): the screen moved after it arrived: frames \(verdict.movedAfterArriving) (\(verdict.summary))")
         }
     }
 
@@ -162,6 +160,7 @@ final class SignInHandoffUITests: XCTestCase {
         // their spinners show, and the action that starts them has returned before they end.
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "1.2"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                "-cmux-mobile-handoff-meter",
                                 "-cmuxMobile.setupComplete", setupDone ? "YES" : "NO",
                                 "-cmuxMobile.settings.appearance", look]
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
@@ -170,38 +169,85 @@ final class SignInHandoffUITests: XCTestCase {
         return app
     }
 
-    /// Screenshots as fast as the simulator gives them: one before `action`, then for `seconds` after it.
-    @MainActor private func readScreen(for seconds: TimeInterval, _ action: () -> Void) -> [ScreenRead] {
-        let start = Date()
-        var reads = [ScreenRead(time: 0, shot: XCUIScreen.main.screenshot())]
-        action()
-        while Date().timeIntervalSince(start) < seconds {
-            let shot = XCUIScreen.main.screenshot()
-            reads.append(ScreenRead(time: Date().timeIntervalSince(start), shot: shot))
+    /// The meter's frames of the hand-off, once its run has ended (`HandoffMeter`'s probe says `done=1`).
+    @MainActor private func meterFrames(_ app: XCUIApplication, _ name: String) -> [MeterFrame]? {
+        let probe = app.staticTexts["debug.handoff-meter"].firstMatch
+        guard probe.waitForExistence(timeout: 15) else {
+            XCTFail("\(name): no hand-off meter: the screen never changed\n\(app.debugDescription)")
+            return nil
         }
-        return reads
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'done=1'"), object: probe)
+        guard XCTWaiter().wait(for: [done], timeout: 20) == .completed else {
+            XCTFail("\(name): the hand-off meter did not finish: \(probe.value as? String ?? "nil")")
+            return nil
+        }
+        let value = probe.value as? String ?? ""
+        guard let dir = value.split(separator: " ").first(where: { $0.hasPrefix("dir=") })
+            .map({ String($0.dropFirst(4)).replacingOccurrences(of: "%20", with: " ") }),
+              let index = try? String(contentsOfFile: dir + "/index.txt", encoding: .utf8) else {
+            XCTFail("\(name): the hand-off meter's frames are not readable: \(value)")
+            return nil
+        }
+        var frames: [MeterFrame] = []
+        for line in index.split(separator: "\n") {
+            var fields: [String: String] = [:]
+            for part in line.split(separator: " ") {
+                let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
+                if pair.count == 2 { fields[pair[0]] = pair[1] }
+            }
+            guard let n = fields["n"].flatMap(Int.init), let t = fields["t"].flatMap(Double.init),
+                  let image = UIImage(contentsOfFile: dir + String(format: "/%03d.png", n)),
+                  let pixels = Pixels(image) else { continue }
+            frames.append(MeterFrame(t: t, gapMs: fields["gap"].flatMap(Double.init) ?? 0, image: image, pixels: pixels))
+        }
+        return frames
     }
 
-    /// The reads from just before the screen started to change to just after it arrived, and the settled screen.
-    @MainActor private func attach(_ name: String, reads: [ScreenRead], verdict: HandoffReads, settled: XCUIScreenshot) {
+    /// The frames from just before the screen started to change to just after it arrived, as one
+    /// picture, and every frame's measures as text.
+    @MainActor private func attach(_ name: String, frames: [MeterFrame], verdict: HandoffFrames) {
         let first = max(0, (verdict.leftAt ?? 0) - 1)
-        let last = min(reads.count - 1, (verdict.arrivedAt ?? reads.count - 1) + 1)
-        for index in first...last where index - first < 14 {
-            let shot = XCTAttachment(screenshot: reads[index].shot, quality: .medium)
-            shot.name = String(format: "handoff~%@~%02d~t%04dms~d%03d", name, index, Int(reads[index].time * 1000),
-                               Int(verdict.distances[index] / max(verdict.span, 0.001) * 100))
-            shot.lifetime = .keepAlways
-            add(shot)
+        let last = min(frames.count - 1, (verdict.arrivedAt ?? frames.count - 1) + 2)
+        var picks = Array(first...last)
+        if picks.count > 24 { picks = (0..<24).map { picks[$0 * (picks.count - 1) / 23] } }
+        let size = frames[0].image.size
+        let tile = CGSize(width: size.width * 2, height: size.height * 2)
+        let label: CGFloat = 26
+        let columns = min(8, picks.count)
+        let rows = (picks.count + columns - 1) / columns
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: CGFloat(columns) * (tile.width + 4) + 4,
+                                                         height: CGFloat(rows) * (tile.height + label + 4) + 4), format: format).image { context in
+            UIColor.gray.setFill()
+            context.fill(CGRect(origin: .zero, size: context.format.bounds.size))
+            for (slot, index) in picks.enumerated() {
+                let origin = CGPoint(x: 4 + CGFloat(slot % columns) * (tile.width + 4), y: 4 + CGFloat(slot / columns) * (tile.height + label + 4))
+                UIColor.black.setFill()
+                context.fill(CGRect(x: origin.x, y: origin.y, width: tile.width, height: label))
+                let bad = verdict.blankFrames.contains(index) || (index == verdict.biggestStep.index && verdict.biggestStep.share >= HandoffFrames.cutShare)
+                let text = String(format: "#%d %d ms\nleft %.0f%%", index, Int(frames[index].t * 1000), verdict.oldShares[index] * 100)
+                (text as NSString).draw(in: CGRect(x: origin.x + 2, y: origin.y + 1, width: tile.width - 4, height: label),
+                                        withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 9, weight: .medium),
+                                                         .foregroundColor: bad ? UIColor.systemRed : UIColor.white])
+                frames[index].image.draw(in: CGRect(x: origin.x, y: origin.y + label, width: tile.width, height: tile.height))
+            }
         }
-        let end = XCTAttachment(screenshot: settled, quality: .medium)
-        end.name = "handoff~\(name)~settled"
-        end.lifetime = .keepAlways
-        add(end)
+        let strip = XCTAttachment(image: sheet)
+        strip.name = "handoff~\(name)~frames"
+        strip.lifetime = .keepAlways
+        add(strip)
+        let values = XCTAttachment(string: verdict.summary + "\n" + frames.indices.map {
+            String(format: "#%d t=%.4f gap=%.1f left=%.3f to-go=%.3f%@", $0, frames[$0].t, frames[$0].gapMs, verdict.oldShares[$0],
+                   verdict.distances[$0] / max(verdict.span, 0.001), verdict.blankFrames.contains($0) ? " BLANK" : "")
+        }.joined(separator: "\n"))
+        values.name = "handoff~\(name)~values"
+        values.lifetime = .keepAlways
+        add(values)
     }
 
     /// A named moment, for cutting the run's recording: the attachment's timestamp is when it happened.
     @MainActor private func mark(_ step: String) {
-        print("T48-MARK \(String(format: "%.3f", Date().timeIntervalSince1970)) \(step)")
         let note = XCTAttachment(string: step)
         note.name = "mark~\(step)"
         note.lifetime = .keepAlways
@@ -214,87 +260,97 @@ final class SignInHandoffUITests: XCTestCase {
     }
 }
 
-/// One screenshot and when it was taken, in seconds from the read's start.
-struct ScreenRead {
-    let time: TimeInterval
-    let shot: XCUIScreenshot
+/// One frame the app's hand-off meter read: when (seconds from the screen change), the gap from the
+/// frame before, and its pixels.
+struct MeterFrame {
+    let t: TimeInterval
+    let gapMs: Double
+    let image: UIImage
+    let pixels: Pixels
 }
 
-/// The reads of a hand-off, each measured against the settled screen as the mean difference of their
-/// colors (0 to 255) at a tenth of the size. A crossfade or a slide changes that distance a little at a
-/// time; a cut changes it all at once.
-struct HandoffReads {
-    /// A step between two reads larger than this share of the whole change is a cut. A sheet's
-    /// slide read every 80 ms moves up to about two thirds of the way between two reads; a cut
-    /// moves all of it.
-    static let cutFraction = 0.8
-    /// Distance to the settled screen of every read.
+/// The meter's frames of one hand-off. Frame 0 is the screen being left, read in the update that
+/// changed it; the last frame is the screen that arrived, settled. Measured over the pixels where those
+/// two differ:
+///
+/// - `oldShares`: how much of the screen being left each frame still shows, from its colors: 1 at
+///   frame 0, 0 once that screen is gone. A crossfade lowers it a little each frame; a slide, by the
+///   part that has moved; a cut, from about 1 to about 0 between two frames.
+/// - `distances`: how far each frame is from the settled screen (mean channel difference, 0 to 255).
+struct HandoffFrames {
+    /// More than this share of the screen being left going between two frames read in a row is a cut.
+    /// A cut: the email sheet (T48) went at once, 75 to 90% of it between two frames. The slowest
+    /// frame-to-frame step of a crossfade or a slide over a quarter of a second or more is under 40%.
+    static let cutShare = 0.5
+    /// Frames read between the last one at the screen being left and the first at the next screen.
+    static let minBetweenFrames = 2
+
     let distances: [Double]
+    let oldShares: [Double]
     let times: [TimeInterval]
-    /// The largest distance: the screen before the hand-off.
+    let gaps: [Double]
+    /// The distance of the screen being left from the settled one.
     let span: Double
-    /// The largest change between two reads in a row, as a share of `span`, and the time between them.
-    let biggestStep: (index: Int, fraction: Double, gap: TimeInterval)
-    /// Reads after the last one at the old screen and before the first one at the new screen.
-    let betweenReads: Int
-    /// The last read still at the old screen (90% of the way or more) and the first at the new one (within 4%).
+    /// The largest drop of `oldShares` between two frames read in a row.
+    let biggestStep: (index: Int, share: Double, gapMs: Double)
+    /// The last frame still showing 90% or more of the screen being left, and the first within 4% of
+    /// the settled screen after it.
     let leftAt: Int?
     let arrivedAt: Int?
-    /// Reads that show only the background color (no text, no controls).
-    let blankReads: [Int]
-    /// Reads after `arrivedAt` that are further than 4% (and 1.5) from the settled screen.
+    let betweenFrames: Int
+    /// Frames that show only the background color (no text, no controls), when neither screen does.
+    let blankFrames: [Int]
+    /// Frames after `arrivedAt` further than 4% (and 1.5) from the settled screen.
     let movedAfterArriving: [Int]
-    /// Settled to 1.2 s later.
-    let drift: Double
 
-    init?(reads: [ScreenRead], settled: UIImage, later: UIImage) {
-        guard let end = Thumb(settled), let after = Thumb(later) else { return nil }
-        let thumbs = reads.compactMap { Thumb($0.shot.image) }
-        guard thumbs.count == reads.count, !thumbs.isEmpty else { return nil }
-        let times = reads.map(\.time)
-        let distances = thumbs.map { $0.distance(end) }
-        let span = distances.max() ?? 0
+    init?(_ frames: [MeterFrame]) {
+        guard frames.count >= 3, let old = frames.first?.pixels, let end = frames.last?.pixels else { return nil }
+        let changed = old.differing(from: end)
+        let distances = frames.map { $0.pixels.distance(end) }
+        let span = distances[0]
         let scale = max(span, 0.001)
-        var biggest = (index: 0, fraction: 0.0, gap: 0.0)
-        for index in distances.indices.dropFirst() {
-            let fraction = abs(distances[index] - distances[index - 1]) / scale
-            if fraction > biggest.fraction { biggest = (index, fraction, times[index] - times[index - 1]) }
+        let reach = max(old.distance(end, over: changed), 0.001)
+        let oldShares = frames.map { max(0, min(1, 1 - $0.pixels.distance(old, over: changed) / reach)) }
+        var biggest = (index: 0, share: 0.0, gapMs: 0.0)
+        for index in frames.indices.dropFirst() {
+            let drop = oldShares[index - 1] - oldShares[index]
+            if drop > biggest.share { biggest = (index, drop, frames[index].gapMs) }
         }
-        let arrived = distances.firstIndex { $0 <= 0.04 * scale }
-        self.times = times
+        let left = oldShares.indices.last { oldShares[$0] >= 0.9 }
+        let arrived = left.flatMap { left in distances.indices.first { $0 > left && distances[$0] <= 0.04 * scale } }
         self.distances = distances
+        self.oldShares = oldShares
+        times = frames.map(\.t)
+        gaps = frames.map(\.gapMs)
         self.span = span
         biggestStep = biggest
-        let left = distances.indices.last { $0 < (arrived ?? distances.count) && distances[$0] >= 0.9 * scale }
-        arrivedAt = arrived
         leftAt = left
-        betweenReads = left.flatMap { left in arrived.map { max(0, $0 - left - 1) } } ?? 0
-        blankReads = thumbs.indices.filter { thumbs[$0].isBlank }
+        arrivedAt = arrived
+        betweenFrames = left.flatMap { left in arrived.map { max(0, $0 - left - 1) } } ?? 0
+        blankFrames = old.isBlank || end.isBlank ? [] : frames.indices.filter { frames[$0].pixels.isBlank }
         movedAfterArriving = arrived.map { first in
             distances.indices.filter { $0 > first && distances[$0] > max(1.5, 0.04 * scale) }
         } ?? []
-        drift = end.distance(after)
     }
 
     var summary: String {
-        let gaps = zip(times.dropFirst(), times).map { $0 - $1 }.sorted()
-        let gap = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
-        let shares = zip(times, distances).map { String(format: "%d:%.0f", Int($0 * 1000), $1 / max(span, 0.001) * 100) }
-        return String(format: "reads=%d gap_p50=%dms span=%.1f biggest=%.2f@%d(gap %dms) between=%d left=%@ arrived=%@ blank=%d moved=%d drift=%.2f d=[%@]",
-                      times.count, Int(gap * 1000), span, biggestStep.fraction, biggestStep.index, Int(biggestStep.gap * 1000),
-                      betweenReads, leftAt.map(String.init) ?? "-", arrivedAt.map(String.init) ?? "-", blankReads.count,
-                      movedAfterArriving.count, drift, shares.joined(separator: " "))
+        let sorted = gaps.dropFirst().sorted()
+        let gap = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+        return String(format: "frames=%d gap_p50=%.0fms gap_max=%.0fms span=%.1f biggest=%.2f@%d(gap %.0fms) between=%d left=%@ arrived=%@ blank=%d moved=%d",
+                      times.count, gap, sorted.last ?? 0, span, biggestStep.share, biggestStep.index, biggestStep.gapMs, betweenFrames,
+                      leftAt.map(String.init) ?? "-", arrivedAt.map(String.init) ?? "-", blankFrames.count, movedAfterArriving.count)
     }
 }
 
-/// A screenshot at a tenth of its width, RGB.
-struct Thumb {
-    static let width = 118
-    let pixels: [UInt8]
+/// An image's RGB pixels, at its own size or scaled to `width`.
+struct Pixels {
+    let width: Int
+    let height: Int
+    let rgb: [UInt8]
 
-    init?(_ image: UIImage) {
+    init?(_ image: UIImage, width target: Int? = nil) {
         guard let cg = image.cgImage, cg.width > 0 else { return nil }
-        let width = Self.width, height = max(1, cg.height * Self.width / cg.width)
+        let width = target ?? cg.width, height = max(1, cg.height * width / cg.width)
         var data = [UInt8](repeating: 0, count: width * height * 4)
         let drawn: Bool = data.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
@@ -305,36 +361,54 @@ struct Thumb {
             return true
         }
         guard drawn else { return nil }
-        pixels = data
+        self.width = width
+        self.height = height
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for i in 0..<(width * height) {
+            rgb[i * 3] = data[i * 4]
+            rgb[i * 3 + 1] = data[i * 4 + 1]
+            rgb[i * 3 + 2] = data[i * 4 + 2]
+        }
+        self.rgb = rgb
     }
 
-    /// The mean difference of the color channels, 0 to 255.
-    func distance(_ other: Thumb) -> Double {
-        guard pixels.count == other.pixels.count, !pixels.isEmpty else { return 255 }
-        var sum = 0
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            sum += abs(Int(pixels[index]) - Int(other.pixels[index]))
-            sum += abs(Int(pixels[index + 1]) - Int(other.pixels[index + 1]))
-            sum += abs(Int(pixels[index + 2]) - Int(other.pixels[index + 2]))
+    /// The pixels whose colors differ clearly (a channel by more than 24) from `other`'s.
+    func differing(from other: Pixels) -> [Int] {
+        guard rgb.count == other.rgb.count else { return [] }
+        return (0..<(width * height)).filter { i in
+            max(abs(Int(rgb[i * 3]) - Int(other.rgb[i * 3])), abs(Int(rgb[i * 3 + 1]) - Int(other.rgb[i * 3 + 1])),
+                abs(Int(rgb[i * 3 + 2]) - Int(other.rgb[i * 3 + 2]))) > 24
         }
-        return Double(sum) / Double(pixels.count / 4 * 3)
+    }
+
+    /// The mean difference of the color channels, 0 to 255, over all pixels or over `pixels`.
+    func distance(_ other: Pixels, over pixels: [Int]? = nil) -> Double {
+        guard rgb.count == other.rgb.count, !rgb.isEmpty else { return 255 }
+        var sum = 0, count = 0
+        func add(_ i: Int) {
+            sum += abs(Int(rgb[i * 3]) - Int(other.rgb[i * 3])) + abs(Int(rgb[i * 3 + 1]) - Int(other.rgb[i * 3 + 1]))
+                + abs(Int(rgb[i * 3 + 2]) - Int(other.rgb[i * 3 + 2]))
+            count += 3
+        }
+        if let pixels { pixels.forEach(add) } else { (0..<(width * height)).forEach(add) }
+        return count == 0 ? 0 : Double(sum) / Double(count)
     }
 
     /// Under 1.5% of the pixels differ clearly from the most common color: the bare background (the
     /// status bar's few characters stay under it).
     var isBlank: Bool {
         var counts: [Int: Int] = [:]
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            let key = Int(pixels[index] >> 3) << 10 | Int(pixels[index + 1] >> 3) << 5 | Int(pixels[index + 2] >> 3)
+        for i in 0..<(width * height) {
+            let key = Int(rgb[i * 3] >> 3) << 10 | Int(rgb[i * 3 + 1] >> 3) << 5 | Int(rgb[i * 3 + 2] >> 3)
             counts[key, default: 0] += 1
         }
         guard let mode = counts.max(by: { $0.value < $1.value })?.key else { return true }
         let r = (mode >> 10 & 31) << 3 + 4, g = (mode >> 5 & 31) << 3 + 4, b = (mode & 31) << 3 + 4
         var ink = 0
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            let d = max(abs(Int(pixels[index]) - r), abs(Int(pixels[index + 1]) - g), abs(Int(pixels[index + 2]) - b))
+        for i in 0..<(width * height) {
+            let d = max(abs(Int(rgb[i * 3]) - r), abs(Int(rgb[i * 3 + 1]) - g), abs(Int(rgb[i * 3 + 2]) - b))
             if d > 24 { ink += 1 }
         }
-        return Double(ink) / Double(pixels.count / 4) < 0.015
+        return Double(ink) / Double(width * height) < 0.015
     }
 }
