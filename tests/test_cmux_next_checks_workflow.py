@@ -5109,7 +5109,9 @@ class ChecksBringNodeAndTimeoutToAMini(unittest.TestCase):
         # The host's python3 makes a venv whose python runs this interpreter (PyYAML in), pip a no-op: no network.
         wrapper = f'#!/bin/sh\n[ "$1 $2" = "-m pip" ] && exit 0\nexec {shlex.quote(sys.executable)} "$@"\n'
         (self.bin / "python3").write_text(
-            "#!/bin/sh\nif [ \"$1 $2\" = \"-m venv\" ]; then mkdir -p \"$3/bin\"\n"
+            # The real-path query (scripts/ci/venv-with-packages.sh) names this fake, so its venv stays the fake one.
+            "#!/bin/sh\ncase \"$1 $2\" in \"-c \"*os.path.realpath*) echo \"$0\"; exit 0;; esac\n"
+            "if [ \"$1 $2\" = \"-m venv\" ]; then mkdir -p \"$3/bin\"\n"
             f"  for p in python python3; do printf '%s' {shlex.quote(wrapper)} > \"$3/bin/$p\"; chmod +x \"$3/bin/$p\"; done\n"
             f"  exit 0\nfi\nexec {shlex.quote(sys.executable)} \"$@\"\n")
         (self.bin / "python3").chmod(0o755)

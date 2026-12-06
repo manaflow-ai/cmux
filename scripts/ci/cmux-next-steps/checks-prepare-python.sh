@@ -10,9 +10,13 @@ bin="$RUNNER_TEMP/checks-venv/bin"
 # The venv is made from python3's real path (scripts/ci/venv-with-packages.sh says why).
 py="$(python3 -c 'import os, sys; print(os.path.realpath(sys.executable))')"
 if ! "$py" -m venv "$RUNNER_TEMP/checks-venv"; then
-  echo "::warning title=checks preflight::${RUNNER_NAME:-this runner}: python3 -m venv could not seed pip (ensurepip); using the system pip"
+  echo "::warning title=checks preflight::${RUNNER_NAME:-this runner}: $py -m venv failed (no ensurepip?); using the system pip"
   rm -rf -- "$RUNNER_TEMP/checks-venv"
   "$py" -m venv --without-pip --system-site-packages "$RUNNER_TEMP/checks-venv"
+fi
+if ! "$bin/python" -I -c 'import encodings' >/dev/null 2>&1; then
+  echo "::error title=checks preflight::${RUNNER_NAME:-this runner}: a venv made from $py cannot import its standard library"
+  exit 1
 fi
 "$bin/python" -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 Pillow==11.3.0
 # Why: docs/ci/cmux-next-workflow-notes.md#note-533

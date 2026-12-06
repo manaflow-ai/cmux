@@ -11,7 +11,7 @@ set -euo pipefail
 dir="$1"; shift
 py="$(python3 -c 'import os, sys; print(os.path.realpath(sys.executable))')"
 if ! "$py" -m venv --system-site-packages "$dir"; then
-  echo "::warning title=venv::${RUNNER_NAME:-this runner}: python3 -m venv could not seed pip (ensurepip); a venv without pip"
+  echo "::warning title=venv::${RUNNER_NAME:-this runner}: $py -m venv failed (no ensurepip?); a venv without pip"
   rm -rf -- "$dir"
   "$py" -m venv --without-pip --system-site-packages "$dir"
 fi
