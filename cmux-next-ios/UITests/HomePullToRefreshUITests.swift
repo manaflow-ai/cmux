@@ -3,7 +3,9 @@ import XCTest
 /// The user, 2026-11-23: "the Chiefs list should have swipe to refresh just like the Workspaces
 /// list does." Home's pull to refresh: idle, a short pull, a full pull that refreshes, then done,
 /// in light and in dark. While it refreshes, its wheel is the only thing that says so: no
-/// "Reconnecting…" toast over it (Aziz, 2026-12-04, on his iPhone).
+/// "Reconnecting…" toast over it (Aziz, 2026-12-04, on his iPhone). The wheel goes 2 s after the lift at
+/// the latest (`ListPullToRefresh.longestHoldAfterLift`); a read still out then speaks in Home's toast
+/// exactly as a read with no pull does: "Reconnecting…" (the pull's retry is still running).
 final class HomePullToRefreshUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -66,22 +68,125 @@ final class HomePullToRefreshUITests: XCTestCase {
             // The pull's wheel is the one thing that says Home is reaching the Mac (Aziz, 2026-12-04:
             // "when pull to refresh is specifcially used we must let it be the mechanism for
             // indicsting connectinv rather then showing a new toast"). The rig's refresh is Home's
-            // own retry with a slow read (8 s), so a toast it brings shows within the first 3 s.
-            let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch
-            let toastShowed = toast.waitForExistence(timeout: 3)
+            // own retry with a slow read (8 s): no Reconnecting toast while the wheel turns.
+            let lifted = Date()
+            let toastWithWheel = reconnectingWhileTheWheelTurns(app, lifted: lifted)
             attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertFalse(toastShowed, "a pull to refresh showed a Reconnecting toast beside its own wheel")
-            // The read is still out (8 s), but the wheel is gone and the slot closed by now.
-            // (The ledger's `lastTurnMs` is the wheel's own end; the readout's `refreshing` is the read's.)
-            let after = readout(app)
-            XCTAssertFalse(after.contains("lastTurnMs=-1"), "the wheel still turned 3 s after the lift; \(after)")
-            sleep(10)
+            XCTAssertNil(toastWithWheel, "a pull to refresh showed a Reconnecting toast beside its own wheel; \(toastWithWheel ?? "")")
+            // The read is still out (8 s), but the wheel is gone and the slot closed by now: the toast says
+            // what the running retry says with no pull, "Reconnecting…" (2026-12-06: it stayed silent
+            // until the read ended, as if the wheel still turned).
+            XCTAssertTrue(waitUntil(timeout: 4) { !self.readout(app).contains("lastTurnMs=-1") },
+                          "the wheel still turned 4 s after the lift; \(readout(app))")
+            let toast = reconnecting(app)
+            let spoke = toast.waitForExistence(timeout: 3)
+            attach(app, "ptr-2b-after-the-wheel-\(mode)")
+            XCTAssertTrue(spoke, "the wheel ended at its deadline with the read still out, and Home's toast stayed silent; \(readout(app))")
+            // The read answers: the toast goes.
+            XCTAssertTrue(toast.waitForNonExistence(timeout: 10), "the toast stayed after the read answered; \(readout(app))")
+            sleep(2)
             // Done: the slot closed, the rows back under the search field, or at the list's top.
             XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2,
                           "the rows moved when the refresh ended (\(first.frame.minY)); \(readout(app))")
             attach(app, "ptr-3-done-\(mode)")
             app.terminate()
         }
+    }
+
+    /// A read that never answers, on a live list and over a dropped link (light and dark): while the wheel
+    /// turns, no "Reconnecting…" (the dropped link keeps the toast it had); once the wheel has gone at its
+    /// deadline, the toast is the one Home shows for a retry with no pull, "Reconnecting…". Before
+    /// (2026-12-06), the pull counted as running until its read ended, so the toast stayed silent (or
+    /// stayed on what it said before the pull) for as long as the read hung.
+    @MainActor
+    func testToastAfterTheWheelLiveLight() { toastAfterTheWheel(demo: "home-pull-refresh", mode: "light") }
+    @MainActor
+    func testToastAfterTheWheelLiveDark() { toastAfterTheWheel(demo: "home-pull-refresh", mode: "dark") }
+    @MainActor
+    func testToastAfterTheWheelLinkDownLight() { toastAfterTheWheel(demo: "retry-home-offline", mode: "light") }
+    @MainActor
+    func testToastAfterTheWheelLinkDownDark() { toastAfterTheWheel(demo: "retry-home-offline", mode: "dark") }
+
+    @MainActor
+    private func toastAfterTheWheel(demo: String, mode: String) {
+        let app = launch(demo, mode: mode, refreshSeconds: 600)
+        defer { app.terminate() }
+        let name = "\(demo == "home-pull-refresh" ? "live" : "linkdown")-\(mode)"
+        let first = app.buttons["home.row.stress-4"]
+        XCTAssertTrue(first.waitForExistence(timeout: 30), "rows\n\(app.debugDescription)")
+        let banner = app.descendants(matching: .any).matching(identifier: "connection.banner").firstMatch
+        if demo == "retry-home-offline" {
+            // The dropped link's toast, once the link has been down for its grace.
+            XCTAssertTrue(banner.waitForExistence(timeout: 10), "\(name): no toast over a dropped link before the pull")
+        } else {
+            sleep(1)
+        }
+        let before = banner.exists ? banner.label : "none"
+        attach(app, "toast-\(name)-1-before")
+        fullPull(app)
+        let lifted = Date()
+        let during = readout(app)
+        XCTAssertTrue(during.contains("began=1"), "\(name): the full pull did not refresh; \(during)")
+        let toastWithWheel = reconnectingWhileTheWheelTurns(app, lifted: lifted)
+        attach(app, "toast-\(name)-2-wheel")
+        XCTAssertNil(toastWithWheel, "\(name): a Reconnecting toast showed beside the pull's wheel; \(toastWithWheel ?? "")")
+        // The wheel goes at its deadline, the read still out.
+        XCTAssertTrue(waitUntil(timeout: 4) { !self.readout(app).contains("lastTurnMs=-1") },
+                      "\(name): the wheel still turned 4 s after the lift; \(readout(app))")
+        let toast = reconnecting(app)
+        let spoke = toast.waitForExistence(timeout: 3)
+        let shown = banner.exists ? banner.label : "none"
+        attach(app, "toast-\(name)-3-after-the-wheel")
+        let record = ToastRecord(name: name, before: before, after: shown, readout: readout(app))
+        add(record.attachment)
+        XCTAssertTrue(spoke, "\(name): the wheel ended at its deadline with the read still out, and Home's toast did not say "
+            + "Reconnecting (before the pull: \(before); now: \(shown)); \(readout(app))")
+        // It stays while the read is out: a retry with no pull says so until it answers.
+        sleep(2)
+        XCTAssertTrue(toast.exists, "\(name): the Reconnecting toast went with the read still out; \(readout(app))")
+        XCTAssertTrue(readout(app).contains("reading=true"), "\(name): the read ended; \(readout(app))")
+    }
+
+    /// What a toast case records: the toast before the pull and after the wheel, and the readout.
+    private struct ToastRecord {
+        let name: String, before: String, after: String, readout: String
+        var attachment: XCTAttachment {
+            let attachment = XCTAttachment(string: "\(name): toast before the pull \(before) | after the wheel \(after) | \(readout)")
+            attachment.name = "toast-\(name)-record"
+            attachment.lifetime = .keepAlways
+            return attachment
+        }
+    }
+
+    /// Home's "Reconnecting…" toast.
+    @MainActor
+    private func reconnecting(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch
+    }
+
+    /// Looks for a Reconnecting toast while the wheel turns (the readout's `refreshing`, read after the
+    /// toast so a wheel that ended between the two reads never counts), until the wheel ends or 1.9 s after
+    /// the lift. Returns what it saw when both showed at once, else nil.
+    @MainActor
+    private func reconnectingWhileTheWheelTurns(_ app: XCUIApplication, lifted: Date) -> String? {
+        let toast = reconnecting(app)
+        while Date().timeIntervalSince(lifted) < 1.9 {
+            let showing = toast.exists
+            let state = readout(app)
+            guard state.contains("refreshing=true") else { return nil }
+            if showing { return "toast \(toast.label) with the wheel turning; \(state)" }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func waitUntil(timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "wait")], timeout: 0.2)
+        }
+        return condition()
     }
 
     /// The pull control's own state (DEBUG, with the rig's refresh): attached, furthest pull, refreshes.
