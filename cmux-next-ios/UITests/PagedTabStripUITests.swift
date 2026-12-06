@@ -145,15 +145,20 @@ final class PagedTabStripUITests: XCTestCase {
         assertActive(app, "t-strip-long", "three flings reach the last tab")
         report(app, "\(a)-long")
 
-        // The active chip opens the tab's menu, the drawer out of its chip (cmux#74924). It covers
-        // the page, so it closes with its own close button: a tap at the middle of the screen
-        // picked one of its rows (Command Palette…), and the grid never came.
+        // The active chip opens the tab's menu. The drawer out of its chip (cmux#74924) covers the
+        // page, so it closes with its own close button: a tap at the middle of the screen picked one
+        // of its rows (Command Palette…), and the grid never came. A native menu (a branch without
+        // the drawer) closes with a tap outside it.
         let active = chip(app, "t-strip-long")
         if active.isHittable { active.tap() }
         pause(1.0)
         shot(app, "\(a)-08-active-chip-menu")
         let close = app.buttons["tabs.tabDrawer.close"].firstMatch
-        if close.waitForExistence(timeout: 3) { close.tap() }
+        if close.waitForExistence(timeout: 3) {
+            close.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        }
         pause(0.8)
 
         // The grid: a tab of another pane opens in the same row of every pane's tabs.
