@@ -244,18 +244,17 @@ impl Paths {
         self.selector.chosen().is_some() && self.selector.current().is_none()
     }
 
-    /// Something authenticated arrived on the chosen route within its
-    /// silence window: suspect or not, it still delivers. A probe answered
-    /// late (behind a queue, or lost by itself) makes a route suspect while
-    /// the session's own datagrams keep coming back on it.
-    pub fn chosen_heard_lately(&self, now: Instant) -> bool {
-        let Some(id) = self.selector.chosen() else { return false };
+    /// When the chosen route counts as silent: one silence window after the
+    /// last authenticated datagram on it. Until then it still delivers,
+    /// suspect or not. A probe answered late (behind a queue, or lost by
+    /// itself) makes a route suspect while the session's own datagrams keep
+    /// coming back on it. `None`: no route is chosen, or nothing ever
+    /// arrived on it.
+    pub fn chosen_silent_at(&self) -> Option<Instant> {
+        let id = self.selector.chosen()?;
         let window = silence_window(self.selector.path(id).and_then(|view| view.rtt_us));
-        self.entries
-            .iter()
-            .find(|entry| entry.id == id)
-            .and_then(|entry| entry.last_heard)
-            .is_some_and(|at| now.saturating_duration_since(at) < window)
+        let heard = self.entries.iter().find(|entry| entry.id == id)?.last_heard?;
+        Some(heard + window)
     }
 
     /// The selector holds a path, alive or suspect: it decides the route,

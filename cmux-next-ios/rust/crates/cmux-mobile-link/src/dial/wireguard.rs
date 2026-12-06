@@ -1805,10 +1805,20 @@ impl HybridUnderlay {
     /// seconds for nothing. If such a route does fall silent before its
     /// probe is answered, the tunnel is told then (it asks on every pass).
     fn note_suspect_silence(&mut self, now: Instant) {
-        if self.suspect_replayed && !self.suspect_told && !self.paths.chosen_heard_lately(now) {
+        if self.suspect_silence_due(now).is_some_and(|at| now >= at) {
             self.suspect_told = true;
             self.path_changed = true;
         }
+    }
+
+    /// When the suspect route's silence is to be reported, while that
+    /// report is still owed: the moment its silence window ends, or `now`
+    /// for a route nothing ever arrived on.
+    fn suspect_silence_due(&self, now: Instant) -> Option<Instant> {
+        if !self.suspect_replayed || self.suspect_told {
+            return None;
+        }
+        Some(self.paths.chosen_silent_at().unwrap_or(now))
     }
 
     /// The route that went quiet answers again, or the selector left it: the
@@ -1987,7 +1997,14 @@ impl Underlay for HybridUnderlay {
 
     fn poll_probes(&mut self, now: Instant) -> DueProbes {
         self.drain_control();
-        self.paths.poll(now)
+        let mut due = self.paths.poll(now);
+        // A suspect route that still delivered a moment ago: the tunnel
+        // passes again when its silence window ends, so a cut is reported
+        // then and not at the tunnel's next send or timer.
+        if let Some(at) = self.suspect_silence_due(now) {
+            due.next = Some(due.next.map_or(at, |next| next.min(at)));
+        }
+        due
     }
 
     fn on_pong(&mut self, path: PathId, id: u64, now: Instant) {
@@ -3229,9 +3246,17 @@ mod tests {
         let (path, probe) = suspect_while_delivering(&mut underlay, route).await;
         underlay.transmit(b"sprayed", SendClass::Bulk);
         assert!(!underlay.take_path_change(), "still delivering");
-        tokio::time::advance(Duration::from_millis(60)).await;
-        assert!(!underlay.take_path_change(), "60 ms without a datagram is not silence yet");
-        tokio::time::advance(Duration::from_millis(60)).await;
+        // The tunnel is woken when the route's silence window ends (four
+        // round trips, at least 100 ms), not at its next send or timer.
+        let wake = underlay.poll_probes(Instant::now()).next.expect("a wake is asked for");
+        let wait = wake - Instant::now();
+        assert!(
+            wait >= Duration::from_millis(100) && wait <= Duration::from_millis(200),
+            "woken in {wait:?}"
+        );
+        tokio::time::advance(wait - Duration::from_millis(1)).await;
+        assert!(!underlay.take_path_change(), "a millisecond short of the window is not silence yet");
+        tokio::time::advance(Duration::from_millis(1)).await;
         assert!(underlay.take_path_change(), "the suspect route fell silent");
         assert!(!underlay.take_path_change(), "told once per change");
         underlay.on_pong(path, probe, Instant::now());
