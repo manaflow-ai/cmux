@@ -1629,11 +1629,16 @@ def newer_ci_run_waiting(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any
 
 
 def newer_run_at_head(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    """A later run of `run`'s workflow and event at its branch and head, not cancelled: it took over.
+    """A later run of `run`'s workflow and event at its branch and head, not cancelled or skipped: it took over.
 
     A `labeled` ci.yml run queued behind `run` in the same concurrency group is
     one. Re-running `run` would replay its event (cancel-in-progress included)
     over the newer run, so category e never re-runs a run that has one.
+
+    A skipped run answers nothing for the head: pr-router.yml's run on a pull
+    request's `edited` event (a body or title edit) concludes `skipped`, and
+    counting it left PR #74498's cancelled pr-router run 47343361673 never re-run
+    (janitor run 47349683793, 2026-12-04).
 
     A workflow_dispatch has none: each dispatch is its own request
     (cmux-tui.yml runs each in its own `cmux-tui-<request_id>` group, never
@@ -1647,7 +1652,8 @@ def newer_run_at_head(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]])
         if (int(other.get("id") or 0) > int(run.get("id") or 0)
                 and other.get("path") == run.get("path") and other.get("event") == run.get("event")
                 and other.get("head_branch") == run.get("head_branch") and other.get("head_sha") == run.get("head_sha")
-                and run_head_owner(other) == run_head_owner(run) and other.get("conclusion") != "cancelled"):
+                and run_head_owner(other) == run_head_owner(run)
+                and other.get("conclusion") not in ("cancelled", "skipped")):
             return other
     return None
 
