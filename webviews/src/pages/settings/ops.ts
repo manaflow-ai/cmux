@@ -6,6 +6,7 @@
 // Hand-written until the cmux-pane-protocol schemars macro generates the client.
 
 import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
 import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
@@ -848,6 +849,9 @@ export interface AllotmentView {
 }
 
 export type AllotmentPosition = AllotmentDecision["position"];
+
+/** What Settings > Cloud > Included models can change (`cmux.settings.cloud.inference.set`). */
+export type CloudInferenceChange = "agree" | "revoke" | "team:on" | "team:off";
 
 /** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
 export type CloudPlanLimits = {
@@ -2925,6 +2929,14 @@ export type SettingsOps = {
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
   "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
+  /** Settings > Cloud > Included models: the backend's inference status (`GET /v1/model-route/inference`,
+   * cloud-ts protocol ext/model-route.ts `InferenceStatus`) passed through. Refused where the host has no such
+   * part: the section then draws nothing. */
+  "cmux.settings.cloud.inference.get": [Record<string, never>, InferenceTiers];
+  /** The person's click on that section: agree to or revoke shared-data mode, or (a team admin) allow or forbid
+   * it for the team (`PUT /v1/model-route/retention`); answers the status after it. The host runs it only on a
+   * click in Settings. */
+  "cmux.settings.cloud.inference.set": [{ change: CloudInferenceChange }, InferenceTiers];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */
