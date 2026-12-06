@@ -349,6 +349,9 @@ impl Hub {
                     // first, and prompts to it wait for that (`peer_snapshot/restore.rs`). Before
                     // the notice, so no message the notice wakes goes ahead of them.
                     if matches!(notice, PeerNotice::Connected) {
+                        // A cold peer's rows name where each copy goes back from: read back
+                        // from disk before the restore (`peer_cold.rs`).
+                        this.read_cold_peer(&peer);
                         this.restore_peer_journals(&peer, generation);
                     }
                     let run_of = this.batchable_change(&peer, &notice).map(str::to_owned);
